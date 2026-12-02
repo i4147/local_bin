@@ -1,0 +1,775 @@
+#!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
+
+import argparse
+import difflib
+import io
+import os
+import stat
+import sys
+import tempfile
+import tokenize
+from collections import defaultdict
+from concurrent.futures import as_completed, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast, Iterable, Iterator, Literal, TypeGuard
+
+import libcst as cst
+from libcst.metadata import MetadataWrapper, ScopeProvider
+from libcst.metadata.scope_provider import (
+    Access,
+    AnnotationScope,
+    ClassScope,
+    ComprehensionScope,
+    FunctionScope,
+    GlobalScope,
+    ImportAssignment,
+    Scope,
+)
+from loguru import logger
+
+OwnerNode = cst.FunctionDef | cst.ClassDef
+OwnerScope = FunctionScope | ClassScope
+SmallImport = cst.Import | cst.ImportFrom
+ColorMode = Literal["auto", "always", "never"]
+
+DEFAULT_WORKERS: int = 8
+DISCOVER_SUFFIXES: frozenset[str] = frozenset({".py", ".pyw"})
+SKIP_DIRS: frozenset[str] = frozenset({
+    ".cache",
+    ".git",
+    ".hg",
+    ".mypy_cache",
+    ".nox",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "env",
+    "node_modules",
+    "venv",
+})
+
+
+@dataclass(frozen=True, slots=True)
+class FileResult:
+    path: Path
+    changed: bool
+    diff: str = ""
+    error: str | None = None
+
+
+@dataclass(slots=True)
+class DiscoveryState:
+    seen: set[Path] = field(default_factory=set)
+    discovered: int = 0
+    errors: int = 0
+
+
+class InvalidPythonError(ValueError):
+    pass
+
+
+def is_termux() -> bool:
+    if "TERMUX_VERSION" in os.environ or "PREFIX" in os.environ and "com.termux" in os.environ["PREFIX"]:
+        return True
+    return Path("/data/data/com.termux").exists()
+
+
+def resolve_worker_count(jobs_arg: str) -> int:
+    cpu_count = os.cpu_count() or 2
+    if jobs_arg == "auto":
+        if is_termux():
+            return max(1, min(4, cpu_count))
+        return max(1, min(DEFAULT_WORKERS, cpu_count))
+    try:
+        parsed = int(jobs_arg)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"Invalid --jobs value: {jobs_arg!r} (expected 'auto' or positive integer)") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError(f"--jobs must be at least 1, got {parsed}")
+    return parsed
+
+
+def binding_name(alias: cst.ImportAlias) -> str:
+    if alias.asname is not None:
+        return cst.ensure_type(alias.asname.name, cst.Name).value
+    expr: cst.BaseExpression = alias.name
+    while isinstance(expr, cst.Attribute):
+        expr = expr.value
+    return cst.ensure_type(expr, cst.Name).value
+
+
+def is_import(node: cst.CSTNode) -> TypeGuard[SmallImport]:
+    return isinstance(node, (cst.Import, cst.ImportFrom))
+
+
+def is_future_import(node: cst.CSTNode) -> bool:
+    return (isinstance(node, cst.ImportFrom) and isinstance(node.module, cst.Name) and
+            node.module.value == "__future__" and not node.relative)
+
+
+def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None:
+    access_scope = scope
+    current = scope
+    while current is not None and not isinstance(current, GlobalScope):
+        node = getattr(current, "node", None)
+        if isinstance(current, FunctionScope) and isinstance(node, cst.FunctionDef):
+            return node, current
+        if isinstance(current, ClassScope) and isinstance(node, cst.ClassDef):
+            if current is access_scope or (isinstance(access_scope, AnnotationScope) and
+                                           access_scope.parent is current):
+                return node, current
+        parent = getattr(current, "parent", None)
+        if parent is current:
+            break
+        current = parent if isinstance(parent, Scope) else None
+    return None
+
+
+def root_name(node: cst.CSTNode) -> str | None:
+    current: cst.CSTNode = node
+    while isinstance(current, cst.Attribute):
+        current = current.value
+    return current.value if isinstance(current, cst.Name) else None
+
+
+def references_import(ref: Access, name: str, assignments: Iterable[ImportAssignment]) -> bool:
+    if not isinstance(ref.scope, (FunctionScope, ComprehensionScope)):
+        return True
+    if root_name(ref.node) != name:
+        return True
+    root_assignments = set(ref.scope[name])
+    return any(assignment.name == name and assignment in root_assignments for assignment in assignments)
+
+
+class CommentFinder(cst.CSTVisitor):
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: bool = False
+
+    def visit_Comment(self, node: cst.Comment) -> bool | None:
+        self.found = True
+        return False
+
+
+def contains_comment(node: cst.CSTNode) -> bool:
+    finder = CommentFinder()
+    node.visit(finder)
+    return finder.found
+
+
+def subset_import(
+    original: SmallImport,
+    aliases: Iterable[cst.ImportAlias],
+    *,
+    inserted: bool,
+) -> SmallImport:
+    names = list(aliases)
+    if not names:
+        raise ValueError("subset_import requires at least one alias")
+    if isinstance(original, cst.Import):
+        names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        return original.with_changes(
+            names=names,
+            semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon,
+        )
+    if isinstance(original.names, cst.ImportStar):
+        raise ValueError("Cannot subset wildcard import")
+    if original.lpar is not None:
+        original_last = original.names[-1]
+        names[-1] = names[-1].with_changes(comma=original_last.comma)
+    else:
+        names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+    return original.with_changes(
+        names=names,
+        semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon,
+    )
+
+
+def is_docstring(stmt: cst.BaseStatement) -> bool:
+    if not isinstance(stmt, cst.SimpleStatementLine) or not stmt.body:
+        return False
+    first = stmt.body[0]
+    return isinstance(first, cst.Expr) and isinstance(first.value, (cst.SimpleString, cst.ConcatenatedString))
+
+
+def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -> cst.IndentedBlock:
+    if isinstance(body, cst.SimpleStatementSuite):
+        indented = cst.IndentedBlock(
+            body=[cst.SimpleStatementLine(
+                body=list(body.body),
+                trailing_whitespace=body.trailing_whitespace,
+            )])
+    elif isinstance(body, cst.IndentedBlock):
+        indented = body
+    else:
+        raise TypeError(f"Unsupported suite type for block insertion: {type(body).__name__}")
+
+    statements: list[cst.BaseStatement] = list(indented.body)
+    if statements and isinstance(statements[0], cst.SimpleStatementLine):
+        first = statements[0]
+        if is_docstring(first) and len(first.body) > 1:
+            doc = first.body[0].with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
+            statements[:1] = [
+                cst.SimpleStatementLine(body=[doc], leading_lines=first.leading_lines),
+                first.with_changes(body=first.body[1:], leading_lines=()),
+            ]
+    index = 1 if statements and is_docstring(statements[0]) else 0
+    statements[index:index] = imports
+    return indented.with_changes(body=statements)
+
+
+class GlobalDeclarations(cst.CSTVisitor):
+
+    def __init__(self, scopes: dict[cst.CSTNode, Scope]) -> None:
+        super().__init__()
+        self.scopes = scopes
+        self.names: dict[Scope, set[str]] = defaultdict(set)
+
+    def visit_Global(self, node: cst.Global) -> bool | None:
+        scope = self.scopes.get(node)
+        if scope is not None:
+            self.names[scope].update(item.name.value for item in node.names)
+        return False
+
+
+def analyze(
+    module: cst.Module,
+    wrapper: MetadataWrapper,
+) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
+    scopes = cast(dict[cst.CSTNode, Scope], wrapper.resolve(ScopeProvider))
+    global_scope = scopes.get(module)
+    if not isinstance(global_scope, GlobalScope):
+        raise RuntimeError("Expected GlobalScope for module root")
+
+    declarations = GlobalDeclarations(scopes)
+    module.visit(declarations)
+
+    assignments_by_alias: dict[tuple[int, int], list[ImportAssignment]] = defaultdict(list)
+    for assignment in global_scope.assignments:
+        if isinstance(assignment, ImportAssignment):
+            as_name_id = id(assignment.as_name) if assignment.as_name is not None else 0
+            assignments_by_alias[(id(assignment.node), as_name_id)].append(assignment)
+
+    plan: dict[tuple[int, int], SmallImport | None] = {}
+    inserts: dict[int, list[cst.BaseStatement]] = defaultdict(list)
+
+    future_annotations = any(
+        isinstance(stmt, cst.SimpleStatementLine) and any(
+            isinstance(small, cst.ImportFrom) and is_future_import(small) and
+            not isinstance(small.names, cst.ImportStar) and any(
+                isinstance(alias.name, cst.Name) and alias.name.value == "annotations"
+                for alias in small.names)
+            for small in stmt.body)
+        for stmt in module.body)
+
+    for i, statement in enumerate(module.body):
+        if not isinstance(statement, cst.SimpleStatementLine):
+            continue
+        for j, small in enumerate(statement.body):
+            if not is_import(small):
+                continue
+            if is_future_import(small) or isinstance(small.names, cst.ImportStar):
+                continue
+
+            groups: dict[int, list[cst.ImportAlias]] = defaultdict(list)
+            kept: list[cst.ImportAlias] = []
+
+            for alias in small.names:
+                name = binding_name(alias)
+                bound_node: cst.CSTNode = alias.asname.name if alias.asname is not None else alias.name
+                assignments = assignments_by_alias.get((id(small), id(bound_node)), [])
+                global_name_assignments = global_scope[name]
+                if not assignments or len(global_name_assignments) != 1 or name == "__all__":
+                    kept.append(alias)
+                    continue
+
+                references: set[Access] = set()
+                for assignment in assignments:
+                    for ref in assignment.references:
+                        if isinstance(ref, Access) and references_import(ref, name, assignments):
+                            references.add(ref)
+
+                destinations: dict[int, tuple[OwnerNode, OwnerScope]] = {}
+                unsafe = not references
+                for ref in references:
+                    if ref.is_annotation and (future_annotations or
+                                              isinstance(ref.node, (cst.SimpleString, cst.ConcatenatedString))):
+                        unsafe = True
+                        break
+                    result = owner_for_access(ref.scope)
+                    if result is None:
+                        unsafe = True
+                        break
+                    owner, owner_scope = result
+                    if name in declarations.names.get(owner_scope, set()) or owner_scope[name]:
+                        unsafe = True
+                        break
+                    destinations[id(owner)] = result
+
+                if unsafe:
+                    kept.append(alias)
+                    continue
+
+                for owner_id in destinations:
+                    groups[owner_id].append(alias)
+
+            if not groups:
+                continue
+
+            split = bool(kept) or len(groups) > 1
+            comment_on_line = contains_comment(statement)
+            comment_in_import = contains_comment(small)
+            if (split and comment_in_import) or (comment_on_line and (split or len(statement.body) > 1)):
+                continue
+
+            all_to_one = not kept and len(groups) == 1
+            if all_to_one and len(statement.body) == 1:
+                owner_id = next(iter(groups))
+                leading = (statement.leading_lines if any(
+                    line.comment is not None for line in statement.leading_lines) else ())
+                moved_line: cst.SimpleStatementLine = statement.with_changes(
+                    body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)],
+                    leading_lines=leading,
+                )
+                if (isinstance(small.semicolon, cst.Semicolon) and
+                        isinstance(small.semicolon.whitespace_after, cst.SimpleWhitespace) and
+                        statement.trailing_whitespace.comment is not None):
+                    spacing = small.semicolon.whitespace_after.value + statement.trailing_whitespace.whitespace.value
+                    moved_line = moved_line.with_changes(trailing_whitespace=statement.trailing_whitespace.with_changes(
+                        whitespace=cst.SimpleWhitespace(value=spacing)))
+                inserts[owner_id].append(moved_line)
+            else:
+                for owner_id, aliases in groups.items():
+                    imported: SmallImport
+                    if all_to_one:
+                        imported = small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
+                    else:
+                        imported = subset_import(small, aliases, inserted=True)
+                    inserts[owner_id].append(cst.SimpleStatementLine(body=[imported]))
+
+            plan[(i, j)] = subset_import(small, kept, inserted=False) if kept else None
+
+    return plan, inserts
+
+
+class ImportMover(cst.CSTTransformer):
+
+    def __init__(
+        self,
+        plan: dict[tuple[int, int], SmallImport | None],
+        inserts: dict[int, list[cst.BaseStatement]],
+    ) -> None:
+        super().__init__()
+        self.plan = plan
+        self.inserts = inserts
+
+    def leave_FunctionDef(
+        self,
+        original_node: cst.FunctionDef,
+        updated_node: cst.FunctionDef,
+    ) -> cst.FunctionDef:
+        lines = self.inserts.get(id(original_node))
+        if not lines:
+            return updated_node
+        return updated_node.with_changes(body=block_for_insertion(updated_node.body, lines))
+
+    def leave_ClassDef(
+        self,
+        original_node: cst.ClassDef,
+        updated_node: cst.ClassDef,
+    ) -> cst.ClassDef:
+        lines = self.inserts.get(id(original_node))
+        if not lines:
+            return updated_node
+        return updated_node.with_changes(body=block_for_insertion(updated_node.body, lines))
+
+    def leave_Module(
+        self,
+        original_node: cst.Module,
+        updated_node: cst.Module,
+    ) -> cst.Module:
+        new_body: list[cst.BaseStatement] = []
+        first_original_index: int | None = None
+        for i, (original, updated) in enumerate(zip(original_node.body, updated_node.body)):
+            if not isinstance(original, cst.SimpleStatementLine):
+                if first_original_index is None:
+                    first_original_index = i
+                new_body.append(updated)
+                continue
+            assert isinstance(updated, cst.SimpleStatementLine)
+            items: list[cst.SmallStatement] = []
+            last_kept = -1
+            for j, updated_small in enumerate(updated.body):
+                replacement = self.plan.get((i, j), updated_small)
+                if replacement is not None:
+                    items.append(replacement)
+                    last_kept = j
+            if items:
+                if last_kept < len(original.body) - 1:
+                    items[-1] = items[-1].with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
+                if first_original_index is None:
+                    first_original_index = i
+                new_body.append(updated.with_changes(body=items))
+        if new_body and first_original_index and isinstance(new_body[0], cst.SimpleStatementLine):
+            first = new_body[0]
+            leading = list(first.leading_lines)
+            while leading and leading[0].comment is None:
+                leading.pop(0)
+            new_body[0] = first.with_changes(leading_lines=leading)
+        return updated_node.with_changes(body=new_body)
+
+
+def validate_python_code(source: str, *, filename: str = "<string>", encoding: str = "utf-8") -> None:
+    if source.startswith("\ufeff") and encoding.lower().replace("_", "-") == "utf-8-sig":
+        source = source[1:]
+    try:
+        compile(source.encode(encoding), filename, "exec", dont_inherit=True)
+    except (SyntaxError, UnicodeError, ValueError) as exc:
+        raise InvalidPythonError(f"Invalid Python generated for {filename}: {exc}") from exc
+
+
+def move_imports(source: str, *, filename: str = "<string>", encoding: str = "utf-8") -> str:
+    bom = "\ufeff" if source.startswith("\ufeff") else ""
+    wrapper = MetadataWrapper(cst.parse_module(source[len(bom):]))
+    plan, inserts = analyze(wrapper.module, wrapper)
+    transformed = wrapper.module.visit(ImportMover(plan, inserts))
+    assert isinstance(transformed, cst.Module)
+    result = bom + transformed.code
+    validate_python_code(result, filename=filename, encoding=encoding)
+    return result
+
+
+def _make_diff(path: Path, before: str, after: str) -> str:
+    return "".join(line + "\n" for line in difflib.unified_diff(
+        before.splitlines(),
+        after.splitlines(),
+        fromfile=str(path),
+        tofile=str(path),
+        lineterm="",
+    ))
+
+
+def _color_enabled(mode: ColorMode, stream: Any) -> bool:
+    isatty = getattr(stream, "isatty", None)
+    return mode == "always" or (mode == "auto" and callable(isatty) and bool(isatty()))
+
+
+def _style(text: str, ansi_code: str, enabled: bool) -> str:
+    return f"\x1b[{ansi_code}m{text}\x1b[0m" if enabled else text
+
+
+def color_diff(diff: str, *, enabled: bool) -> str:
+    if not enabled:
+        return diff
+    output: list[str] = []
+    for line in diff.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        newline = line[len(content):]
+        if content.startswith(("--- ", "+++ ")):
+            code = "1;36"
+        elif content.startswith("@@"):
+            code = "36"
+        elif content.startswith("-"):
+            code = "31"
+        elif content.startswith("+"):
+            code = "32"
+        else:
+            output.append(line)
+            continue
+        output.append(_style(content, code, True) + newline)
+    return "".join(output)
+
+
+def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        info.st_mode,
+        info.st_nlink,
+    )
+
+
+def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
+    target = path.resolve(strict=True)
+    if original.st_nlink > 1:
+        raise RuntimeError(f"Cannot atomically replace hard-linked file: {path}")
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                mode="wb",
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                dir=target.parent,
+                delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, stat.S_IMODE(original.st_mode))
+        if _stat_identity(target.stat()) != _stat_identity(original):
+            raise RuntimeError(f"File changed during processing; refusing overwrite: {path}")
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _process_one(path: Path, *, dry_run: bool, include_diff: bool) -> FileResult:
+    try:
+        original = path.stat()
+        raw = path.read_bytes()
+        if _stat_identity(path.stat()) != _stat_identity(original):
+            raise RuntimeError(f"File changed while being read: {path}")
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
+        source = raw.decode(encoding)
+        del raw
+        updated = move_imports(source, filename=str(path), encoding=encoding)
+        if updated == source:
+            return FileResult(path=path, changed=False)
+        if original.st_nlink > 1:
+            raise RuntimeError(f"Cannot atomically replace hard-linked file: {path}")
+        diff = _make_diff(path, source, updated) if include_diff else ""
+        if not dry_run:
+            _write_atomic(path, updated.encode(encoding), original)
+        return FileResult(path=path, changed=True, diff=diff)
+    except Exception as exc:
+        return FileResult(path=path, changed=False, error=f"{type(exc).__name__}: {exc}")
+
+
+def process_file(path: Path) -> FileResult:
+    result = _process_one(path, dry_run=False, include_diff=False)
+    if result.error is not None:
+        logger.error("Failed {}: {}", path, result.error)
+        raise RuntimeError(f"Failed {path}: {result.error}")
+    if result.changed:
+        print(f"Updated {path}")
+    else:
+        print(f"No changes for {path}")
+    return result
+
+
+def discover_files(
+        paths: list[Path],
+        state: DiscoveryState,
+        extra_excludes: frozenset[str] = frozenset(),
+) -> Iterator[Path]:
+    excluded = SKIP_DIRS | extra_excludes
+
+    def unique(path: Path) -> Iterator[Path]:
+        try:
+            resolved = path.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            logger.error("Cannot resolve {}: {}", path, exc)
+            state.errors += 1
+            return
+        if resolved not in state.seen:
+            state.seen.add(resolved)
+            state.discovered += 1
+            yield path
+
+    def on_walk_error(exc: OSError) -> None:
+        logger.error("Cannot scan directory: {}", exc)
+        state.errors += 1
+
+    for raw_path in paths:
+        try:
+            if raw_path.name in extra_excludes:
+                continue
+            if raw_path.is_file():
+                yield from unique(raw_path)
+            elif raw_path.is_dir():
+                for root, directories, names in os.walk(
+                        raw_path,
+                        topdown=True,
+                        followlinks=False,
+                        onerror=on_walk_error,
+                ):
+                    directories[:] = sorted(name for name in directories if name not in excluded)
+                    root_path = Path(root)
+                    for name in sorted(names):
+                        if name in excluded:
+                            continue
+                        candidate = root_path / name
+                        if candidate.suffix in DISCOVER_SUFFIXES and not candidate.is_symlink():
+                            yield from unique(candidate)
+            else:
+                logger.error("Not a file or directory: {}", raw_path)
+                state.errors += 1
+        except (OSError, RuntimeError) as exc:
+            logger.error("Cannot inspect {}: {}", raw_path, exc)
+            state.errors += 1
+
+
+def _configure_logging(mode: ColorMode) -> None:
+    logger.remove()
+    logger.add(
+        sys.stderr,
+        format="<level>{level}</level>: {message}",
+        colorize=_color_enabled(mode, sys.stderr),
+        backtrace=False,
+        diagnose=False,
+    )
+
+
+class LoggingArgumentParser(argparse.ArgumentParser):
+
+    def error(self, message: str) -> None:
+        logger.error("Argument error: {}", message)
+        self.print_usage(sys.stderr)
+        raise SystemExit(2)
+
+
+def build_parser() -> LoggingArgumentParser:
+    parser = LoggingArgumentParser(
+        description=("Move module imports into every function/class that uses them. "
+                     "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=("Examples:\n"
+                "  python move_imports.py                          # recurse through .\n"
+                "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n"
+                "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n"
+                "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n"
+                "  python move_imports.py --diff --color always .  # colored patch only\n"
+                "\n--check, --diff, and --dry-run never write files.\n"
+                "LibCST parses each source file in memory; paths/results stream, file text does not."),
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[Path(".")],
+        metavar="PATH",
+        help="Python file(s) and/or recursive directories (default: .)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="exit with status 1 if any files would be modified without writing changes",
+    )
+    parser.add_argument(
+        "--diff",
+        action="store_true",
+        help="show a colored unified diff without changing any files",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report files that would change without changing them",
+    )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        default="auto",
+        metavar="N|auto",
+        help="worker count or 'auto' (default: auto; Termux-aware)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional directory or file name to skip (repeatable)",
+    )
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="when to color diffs and status output (default: auto)",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_logging("auto")
+    args = build_parser().parse_intermixed_args(argv)
+    raw_paths = cast(list[Path], args.paths)
+    paths = raw_paths if raw_paths else [Path(".")]
+    mode = cast(ColorMode, args.color)
+    check_requested = cast(bool, args.check)
+    diff_requested = cast(bool, args.diff)
+    dry_run = cast(bool, args.dry_run) or diff_requested or check_requested
+    extra_excludes = frozenset(cast(list[str], args.exclude))
+    workers = resolve_worker_count(cast(str, args.jobs))
+
+    _configure_logging(mode)
+    state = DiscoveryState()
+    files_iter = discover_files(paths, state, extra_excludes=extra_excludes)
+    try:
+        first = next(files_iter, None)
+    except Exception:
+        logger.exception("Discovery failed before workers could start")
+        return 1
+
+    if first is None:
+        if not state.errors:
+            logger.warning("No Python source files found")
+        return 1 if state.errors else 0
+
+    mode_name = "diff" if diff_requested else "check" if check_requested else "dry-run" if dry_run else "write"
+    logger.info("Starting {} worker(s) in {} mode", workers, mode_name)
+    color = _color_enabled(mode, sys.stdout)
+    changed = 0
+    unchanged = 0
+    file_errors = 0
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [executor.submit(_process_one, first, dry_run=dry_run, include_diff=diff_requested)]
+            for path in files_iter:
+                futures.append(executor.submit(_process_one, path, dry_run=dry_run, include_diff=diff_requested))
+
+            for fut in as_completed(futures):
+                result = fut.result()
+                if result.error is not None:
+                    logger.error("Failed {}: {}", result.path, result.error)
+                    file_errors += 1
+                elif result.changed:
+                    changed += 1
+                    if diff_requested:
+                        sys.stdout.write(color_diff(result.diff, enabled=color))
+                    else:
+                        message = f"Would update {result.path}" if dry_run else f"Updated {result.path}"
+                        print(_style(message, "33" if dry_run else "32", color))
+                else:
+                    unchanged += 1
+                    if not diff_requested:
+                        print(_style(f"No changes for {result.path}", "36", color))
+    except KeyboardInterrupt:
+        logger.error(
+            "Interrupted after {} changes; completed file writes remain applied",
+            changed,
+        )
+        return 130
+    except Exception:
+        logger.exception(
+            "Parallel processing failed after {} changes; completed writes remain",
+            changed,
+        )
+        return 1
+
+    errors = state.errors + file_errors
+    summary = f"{changed} changed, {unchanged} unchanged, {errors} errors"
+    logger.info("Finished {} files: {}", state.discovered, summary)
+    if not diff_requested:
+        print(_style(summary, "36", color))
+    if errors:
+        return 1
+    if check_requested and changed > 0:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
