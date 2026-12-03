@@ -225,7 +225,7 @@ def _path_to_attr(path: str) -> str | None:
     p = path.strip().replace("\\", "/")
     if not p.endswith(".py"):
         return None
-    p = p[:-len(".py")]
+    p = p[: -len(".py")]
     parts = [part for part in p.split("/") if part and part != "."]
     if not parts:
         return None
@@ -245,7 +245,8 @@ def _render_diff(original: str, converted: str, path: Path) -> str:
             converted.splitlines(keepends=True),
             fromfile=f"{path} (original)",
             tofile=f"{path} (setuptools)",
-        ))
+        )
+    )
 
 
 def _filter_diagnostics(diags: list[Diagnostic], opts: ConvertOptions) -> tuple[list[Diagnostic], bool]:
@@ -279,17 +280,16 @@ def _print_diagnostics(result: ConversionResult, opts: ConvertOptions) -> None:
 
 def _print_json(results: Sequence[ConversionResult]) -> None:
     payload = {
-        "results": [{
-            "path": str(r.path),
-            "changed": r.changed,
-            "wrote_to": str(r.wrote_to) if r.wrote_to else None,
-            "exit_code": r.exit_code,
-            "diagnostics": [{
-                "code": d.code,
-                "level": d.level,
-                "message": d.message
-            } for d in r.diagnostics],
-        } for r in results]
+        "results": [
+            {
+                "path": str(r.path),
+                "changed": r.changed,
+                "wrote_to": str(r.wrote_to) if r.wrote_to else None,
+                "exit_code": r.exit_code,
+                "diagnostics": [{"code": d.code, "level": d.level, "message": d.message} for d in r.diagnostics],
+            }
+            for r in results
+        ]
     }
     print(json.dumps(payload, indent=2))
 
@@ -680,10 +680,12 @@ def _apply_version_file(
     existing = st_scm.get("version_file")
     if existing is not None and str(existing) != version_file_str:
         if opts.merge_policy == "abort":
-            raise ConversionError(f"[tool.setuptools_scm].version_file is already "
-                                  f"{str(existing)!r}, conflicting with Hatch "
-                                  f"{version_file_str!r}. Use --merge-policy=keep or "
-                                  "--merge-policy=overwrite.")
+            raise ConversionError(
+                f"[tool.setuptools_scm].version_file is already "
+                f"{str(existing)!r}, conflicting with Hatch "
+                f"{version_file_str!r}. Use --merge-policy=keep or "
+                "--merge-policy=overwrite."
+            )
         if opts.merge_policy == "keep":
             _diag(
                 diags,
@@ -883,11 +885,11 @@ def _atomic_write(
     mtime = st.st_mtime if st else None
 
     with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=target.parent,
-            delete=False,
-            newline="",
+        mode="w",
+        encoding="utf-8",
+        dir=target.parent,
+        delete=False,
+        newline="",
     ) as tmp:
         tmp.write(content)
         tmp_path = Path(tmp.name)

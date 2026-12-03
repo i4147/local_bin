@@ -222,8 +222,9 @@ class StripCommentsAndDocstrings(cst.CSTTransformer):
         self._shebang_pending: bool = has_shebang
 
     # -- comments ---------------------------------------------------------- #
-    def leave_EmptyLine(self, original_node: cst.EmptyLine,
-                        updated_node: cst.EmptyLine) -> cst.EmptyLine | cst.RemovalSentinel:
+    def leave_EmptyLine(
+        self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
+    ) -> cst.EmptyLine | cst.RemovalSentinel:
         """Delete comment-only lines, keeping shebang and type/fmt comments."""
         comment = updated_node.comment
         if self._shebang_pending:
@@ -275,8 +276,11 @@ class StripCommentsAndDocstrings(cst.CSTTransformer):
         if not isinstance(body, cst.IndentedBlock) or not body.body:
             return body
         first = body.body[0]
-        if (not isinstance(first, cst.SimpleStatementLine) or not first.body or
-                not _is_docstring_statement(first.body[0])):
+        if (
+            not isinstance(first, cst.SimpleStatementLine)
+            or not first.body
+            or not _is_docstring_statement(first.body[0])
+        ):
             return body
         self.docstrings_removed += 1
         rest_of_line = first.body[1:]
@@ -324,7 +328,7 @@ def _decode_source(raw: bytes, fallback: str | None) -> tuple[str, str, bytes]:
     _check_declared_encoding(raw)
     bom = b""
     if raw.startswith(codecs.BOM_UTF8):
-        bom, raw = codecs.BOM_UTF8, raw[len(codecs.BOM_UTF8):]
+        bom, raw = codecs.BOM_UTF8, raw[len(codecs.BOM_UTF8) :]
     try:
         return raw.decode("utf-8"), "utf-8", bom
     except UnicodeDecodeError as exc:
@@ -364,7 +368,8 @@ def _make_diff(path: Path, old: str, new: str) -> str:
             new.splitlines(keepends=True),
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
-        ))
+        )
+    )
     return diff if not diff or diff.endswith("\n") else diff + "\n"
 
 
@@ -498,14 +503,16 @@ def iter_python_files(targets: Iterable[Path], excludes: frozenset[str]) -> Iter
                 yield resolved
             continue
         for root, dirnames, filenames in (
-            (Path(root), dirs, files) for root, dirs, files in os.walk(resolved, onerror=_log_walk_error)):
+            (Path(root), dirs, files) for root, dirs, files in os.walk(resolved, onerror=_log_walk_error)
+        ):
             dirnames[:] = sorted(d for d in dirnames if d not in excludes and not d.endswith(".egg-info"))
             for name in sorted(filenames):
                 candidate = root / name
                 if candidate.is_symlink():
                     continue
-                if (candidate.suffix in PY_SUFFIXES or
-                    (not candidate.suffix and _looks_like_python_script(candidate))) and candidate not in seen:
+                if (
+                    candidate.suffix in PY_SUFFIXES or (not candidate.suffix and _looks_like_python_script(candidate))
+                ) and candidate not in seen:
                     seen.add(candidate)
                     yield candidate
 
@@ -581,9 +588,11 @@ def print_summary(summary: Summary, *, options: Options, interrupted: bool = Fal
     print()
     if interrupted:
         print("Interrupted - partial results:")
-    print(f"Files: {summary.scanned} scanned, {summary.changed} changed, "
-          f"{summary.unchanged} unchanged, {summary.skipped} skipped, "
-          f"{summary.failed} failed, {summary.missing} missing")
+    print(
+        f"Files: {summary.scanned} scanned, {summary.changed} changed, "
+        f"{summary.unchanged} unchanged, {summary.skipped} skipped, "
+        f"{summary.failed} failed, {summary.missing} missing"
+    )
     print(f"Removed: {summary.comments:,} comments and {summary.docstrings:,} docstrings")
     print(f"Total space {verb}: {summary.bytes_saved:,} bytes ({pct:.1f}% of {summary.bytes_processed:,})")
 

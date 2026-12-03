@@ -110,7 +110,6 @@ def _looks_like_code(values: Iterable[str]) -> bool:
 
 
 class Stripper(cst.CSTTransformer):
-
     def __init__(self, mode: Mode, *, remove_blank_lines: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -216,8 +215,9 @@ class Stripper(cst.CSTTransformer):
             return isinstance(value.evaluated_value, str)
         return False
 
-    def _rewrite_smalls(self, smalls: Sequence[cst.BaseSmallStatement], *,
-                        drop_docstring: bool) -> tuple[list[cst.BaseSmallStatement], bool]:
+    def _rewrite_smalls(
+        self, smalls: Sequence[cst.BaseSmallStatement], *, drop_docstring: bool
+    ) -> tuple[list[cst.BaseSmallStatement], bool]:
         out: list[cst.BaseSmallStatement] = []
         changed = False
         for index, small in enumerate(smalls):
@@ -229,8 +229,9 @@ class Stripper(cst.CSTTransformer):
             out[-1] = out[-1].with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
         return out, changed
 
-    def _rewrite(self, body: Sequence[cst.BaseStatement], *,
-                 drop_docstring: bool) -> tuple[list[cst.BaseStatement], list[cst.EmptyLine]]:
+    def _rewrite(
+        self, body: Sequence[cst.BaseStatement], *, drop_docstring: bool
+    ) -> tuple[list[cst.BaseStatement], list[cst.EmptyLine]]:
         out: list[cst.BaseStatement] = []
         pending: list[cst.EmptyLine] = []
         for position, statement in enumerate(body):
@@ -251,8 +252,9 @@ class Stripper(cst.CSTTransformer):
             out.append(current)
         return out, pending
 
-    def leave_IndentedBlock(self, original_node: cst.IndentedBlock,
-                            updated_node: cst.IndentedBlock) -> cst.IndentedBlock:
+    def leave_IndentedBlock(
+        self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
+    ) -> cst.IndentedBlock:
         """Return the transformed IndentedBlock node."""
         if id(original_node) not in self._doc_suites:
             return updated_node
@@ -344,10 +346,10 @@ def make_diff(before: str, after: str, name: str) -> str:
 
     output: list[str] = []
     for line in difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{name}",
-            tofile=f"b/{name}",
+        before.splitlines(keepends=True),
+        after.splitlines(keepends=True),
+        fromfile=f"a/{name}",
+        tofile=f"b/{name}",
     ):
         output.append(line)
         if not line.endswith("\n"):
@@ -514,10 +516,12 @@ def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bo
                 candidates.extend(shlex.split(word))
         except ValueError:
             return False
-        interpreter = Path(next(
-            (word for word in candidates if not word.startswith("-") and "=" not in word),
-            "",
-        )).name
+        interpreter = Path(
+            next(
+                (word for word in candidates if not word.startswith("-") and "=" not in word),
+                "",
+            )
+        ).name
     return re.fullmatch(r"(?:python|pypy)(?:[23](?:\.\d+)*)?", interpreter) is not None
 
 
@@ -530,15 +534,16 @@ def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
     except ValueError:
         return True
     return any(
-        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns
+    )
 
 
 def pathlib_walk_files(
-        root_dir: Path,
-        *,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    root_dir: Path,
+    *,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     """Yield pathlib walk files from the supplied input."""
     pending = [root_dir]
@@ -573,20 +578,24 @@ def pathlib_walk_files(
 def _fastwalk_parent_ok(parent: Path, root: Path, exclude_dirs: frozenset[str], excludes: tuple[str, ...]) -> bool:
     current = parent
     while current not in (root, current.parent):
-        if (is_skip_dir(current) or current.name in exclude_dirs or is_excluded(current, root, excludes) or
-                current.is_symlink()):
+        if (
+            is_skip_dir(current)
+            or current.name in exclude_dirs
+            or is_excluded(current, root, excludes)
+            or current.is_symlink()
+        ):
             return False
         current = current.parent
     return True
 
 
 def iter_python_files(
-        root_dir: Path,
-        *,
-        use_fastwalk: bool = False,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    root_dir: Path,
+    *,
+    use_fastwalk: bool = False,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     "Yield python files from the supplied input."
     root_dir = Path(Path(root_dir.expanduser()).absolute())
@@ -624,23 +633,23 @@ def iter_python_files(
 
 
 def iter_input_files(
-        inputs: Iterable[Path],
-        *,
-        use_fastwalk: bool = False,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    inputs: Iterable[Path],
+    *,
+    use_fastwalk: bool = False,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     "Yield input files from the supplied input."
     seen: set[Path] = set()
     for input_path in inputs:
         try:
             for path in iter_python_files(
-                    input_path,
-                    use_fastwalk=use_fastwalk,
-                    exclude_dirs=exclude_dirs,
-                    excludes=excludes,
-                    issues=issues,
+                input_path,
+                use_fastwalk=use_fastwalk,
+                exclude_dirs=exclude_dirs,
+                excludes=excludes,
+                issues=issues,
             ):
                 if path not in seen:
                     seen.add(path)
@@ -697,7 +706,8 @@ def make_rich_ui(color_mode: str) -> tuple[Progress, Callable[[str], None]]:
         TimeElapsedColumn,
     )
     from rich.progress import (
-        Progress as RichProgress,)
+        Progress as RichProgress,
+    )
     from rich.text import Text
 
     force_terminal = True if color_mode == "always" else False if color_mode == "never" else None
@@ -722,9 +732,13 @@ def make_rich_ui(color_mode: str) -> tuple[Progress, Callable[[str], None]]:
 
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
-    parser = argparse.ArgumentParser(description=("Strip comments and docstrings from Python files safely. Shebangs, "
-                                                  "module docstrings, tool directives, and commented-out code are "
-                                                  "always preserved."))
+    parser = argparse.ArgumentParser(
+        description=(
+            "Strip comments and docstrings from Python files safely. Shebangs, "
+            "module docstrings, tool directives, and commented-out code are "
+            "always preserved."
+        )
+    )
     parser.add_argument(
         "inputs",
         nargs="*",
@@ -749,8 +763,10 @@ def build_parser() -> argparse.ArgumentParser:
         "-a",
         "--all",
         action="store_true",
-        help=("Strip comments and docstrings; shebangs, module docstrings, "
-              "directives, and commented-out code are still preserved"),
+        help=(
+            "Strip comments and docstrings; shebangs, module docstrings, "
+            "directives, and commented-out code are still preserved"
+        ),
     )
     parser.add_argument(
         "--remove-blank-lines",
@@ -839,8 +855,8 @@ def configure_logging(args: argparse.Namespace, emit: Callable[[str], None] | No
             sys.stderr,
             level=args.log_level,
             format=log_format,
-            colorize=args.color == "always" or
-            (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
+            colorize=args.color == "always"
+            or (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
         )
     file_format = "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}"
     try:
@@ -917,13 +933,17 @@ def main() -> int:
             for output in (args.error_log, args.log_file, args.report_json)
             if output is not None
         }
-        paths = sorted(path for path in iter_input_files(
-            inputs,
-            use_fastwalk=args.fastwalk,
-            exclude_dirs=frozenset(args.exclude_dir),
-            excludes=tuple(args.exclude),
-            issues=discovery_issues,
-        ) if path not in outputs)
+        paths = sorted(
+            path
+            for path in iter_input_files(
+                inputs,
+                use_fastwalk=args.fastwalk,
+                exclude_dirs=frozenset(args.exclude_dir),
+                excludes=tuple(args.exclude),
+                issues=discovery_issues,
+            )
+            if path not in outputs
+        )
     except (ImportError, AttributeError) as exc:
         logger.exception(
             "Cannot load fastwalk.walk_files API: {}. Install your custom fastwalk package.",
@@ -978,8 +998,9 @@ def main() -> int:
                     })
                 if result.error:
                     errors += 1
-                    logger.bind(traceback=result.traceback,
-                                file_path=str(result.path)).error("{}: {}", result.path.name, result.error)
+                    logger.bind(traceback=result.traceback, file_path=str(result.path)).error(
+                        "{}: {}", result.path.name, result.error
+                    )
                 elif result.skipped:
                     skipped += 1
                     logger.warning("Skipped {}: {}", result.path, result.skip_reason)
@@ -1039,10 +1060,7 @@ def main() -> int:
                     "errors": errors,
                     "source_bytes_reduced": total,
                     "elapsed_seconds": perf_counter() - started,
-                    "discovery_errors": [{
-                        "path": str(issue.path),
-                        "error": issue.error
-                    } for issue in discovery_issues],
+                    "discovery_errors": [{"path": str(issue.path), "error": issue.error} for issue in discovery_issues],
                     "files": report_rows,
                 },
             )

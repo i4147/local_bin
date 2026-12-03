@@ -178,10 +178,10 @@ def walk_files(
         err_out.print(f"[yellow]warning:[/yellow] walk failed for {directory}: {error}")
 
     for root, directories, files in os.walk(
-            directory,
-            topdown=True,
-            onerror=on_walk_error,
-            followlinks=False,
+        directory,
+        topdown=True,
+        onerror=on_walk_error,
+        followlinks=False,
     ):
         root_path = Path(root)
         directories[:] = [name for name in directories if name not in skip_dirs and not (root_path / name).is_symlink()]
@@ -294,9 +294,9 @@ def _iter_directory(
     err_console: Console,
 ) -> Iterator[Path]:
     for path in walk_files(
-            root,
-            skip_dirs=options.skip_dirs,
-            err_console=err_console,
+        root,
+        skip_dirs=options.skip_dirs,
+        err_console=err_console,
     ):
         try:
             relative = path.relative_to(root)
@@ -307,11 +307,11 @@ def _iter_directory(
             continue
 
         if _should_accept_candidate(
-                path,
-                root,
-                options,
-                seen,
-                err_console,
+            path,
+            root,
+            options,
+            seen,
+            err_console,
         ):
             yield path
 
@@ -333,11 +333,11 @@ def _inspect_explicit_root(
 
         if raw_root.is_file():
             if _should_accept_candidate(
-                    raw_root,
-                    raw_root.parent,
-                    options,
-                    seen,
-                    err_console,
+                raw_root,
+                raw_root.parent,
+                options,
+                seen,
+                err_console,
             ):
                 yield raw_root
             return
@@ -943,11 +943,13 @@ def _print_summary(
         lines.append(f"Size total: {format_bytes(total_before)} -> {format_bytes(total_after)}")
 
     console.print()
-    console.print(Panel(
-        "\n".join(lines),
-        title="Run Summary",
-        expand=False,
-    ))
+    console.print(
+        Panel(
+            "\n".join(lines),
+            title="Run Summary",
+            expand=False,
+        )
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1210,7 +1212,9 @@ class _CLIArgs(argparse.Namespace):
     timeout: float
 
 
-def _options_from_namespace(args: _CLIArgs,) -> tuple[list[Path], DiscoveryOptions, MinifyOptions, DisplayOptions]:
+def _options_from_namespace(
+    args: _CLIArgs,
+) -> tuple[list[Path], DiscoveryOptions, MinifyOptions, DisplayOptions]:
     roots = [Path(path) for path in args.paths] if args.paths else [Path()]
 
     suffixes = frozenset(args.ext) if args.ext is not None else DEFAULT_SUFFIXES
@@ -1271,11 +1275,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         no_color=display_options.no_color,
     )
 
-    discovered_files = list(iter_js_files(
-        roots,
-        discovery_options,
-        err_console=err_console,
-    ))
+    discovered_files = list(
+        iter_js_files(
+            roots,
+            discovery_options,
+            err_console=err_console,
+        )
+    )
 
     total_files = len(discovered_files)
     counters: dict[StatusTag, int] = dict.fromkeys(STATUS_TAGS, 0)
@@ -1286,12 +1292,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         for index, result in enumerate(
-                _iter_results(
-                    discovered_files,
-                    minify_options,
-                    jobs=jobs,
-                ),
-                start=1,
+            _iter_results(
+                discovered_files,
+                minify_options,
+                jobs=jobs,
+            ),
+            start=1,
         ):
             if not args.quiet:
                 _emit_terser_output(result, console, err_console)
@@ -1324,7 +1330,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             if display_options.max_errors is not None and counters["ERROR"] >= display_options.max_errors:
                 err_console.print(
-                    f"[red]Stopping early after reaching --max-errors={display_options.max_errors}.[/red]")
+                    f"[red]Stopping early after reaching --max-errors={display_options.max_errors}.[/red]"
+                )
                 break
 
     except KeyboardInterrupt:

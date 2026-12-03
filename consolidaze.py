@@ -106,7 +106,7 @@ def indented(code: str, prefix: str = "    ") -> str:
 
 
 def stem_of(path: Path) -> str:
-    return path.name[:-len(path.suffix)] if path.suffix else path.name
+    return path.name[: -len(path.suffix)] if path.suffix else path.name
 
 
 # ---------------------------------------------------------------------------
@@ -182,12 +182,12 @@ PYTHON_SUFFIXES: set[str] = {".py"}
 
 
 def discover_package(
-        target: Path,
-        *,
-        package_name: str | None = None,
-        exclude_packages: Sequence[str] = (),
-        include_data: bool = True,
-        data_exclude: Sequence[str] = (),
+    target: Path,
+    *,
+    package_name: str | None = None,
+    exclude_packages: Sequence[str] = (),
+    include_data: bool = True,
+    data_exclude: Sequence[str] = (),
 ) -> Package:
     """Walk *target* and collect modules and data files."""
     target = target.resolve()
@@ -217,19 +217,22 @@ def discover_package(
         candidates: list[Path] = []
         for base in roots:
             candidates.extend(
-                d for d in sorted(base.iterdir()) if d.is_dir() and
-                (d / "__init__.py").exists() and d.name not in SKIP_DIRS and d.name not in NON_PACKAGE_DIRS)
+                d
+                for d in sorted(base.iterdir())
+                if d.is_dir()
+                and (d / "__init__.py").exists()
+                and d.name not in SKIP_DIRS
+                and d.name not in NON_PACKAGE_DIRS
+            )
         modules = [
             f for f in sorted(target.iterdir()) if f.suffix == ".py" and f.name not in {"setup.py", "conftest.py"}
         ]
         if not candidates and len(modules) == 1 and not package_name:
             source = modules[0]
             pkg = Package(root=target, name=source.stem)
-            pkg.modules[source.stem] = SourceFile(module_name=source.stem,
-                                                  path=source,
-                                                  relpath=source.name,
-                                                  is_package=False,
-                                                  source=read_source(source))
+            pkg.modules[source.stem] = SourceFile(
+                module_name=source.stem, path=source, relpath=source.name, is_package=False, source=read_source(source)
+            )
             return pkg
         if package_name:
             match = [d for d in candidates if d.name == package_name]
@@ -253,8 +256,10 @@ def discover_package(
             root, name = candidates[0], candidates[0].name
         elif not candidates:
             names = ", ".join(f.name for f in modules) or "nothing"
-            die(f"{target} does not contain a package (no __init__.py); "
-                f"found: {names}. Pass --package-name to pick a module")
+            die(
+                f"{target} does not contain a package (no __init__.py); "
+                f"found: {names}. Pass --package-name to pick a module"
+            )
         else:
             names = ", ".join(str(d.relative_to(target)) for d in candidates)
             die(f"{target} contains several packages ({names}); pass --package-name or point at the package directory")
@@ -417,9 +422,12 @@ def has_future_annotations(tree: "cst.Module") -> bool:
     for stmt in tree.body:
         if isinstance(stmt, cst.SimpleStatementLine):
             for small in stmt.body:
-                if (isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" and
-                        isinstance(small.names, Sequence) and
-                        any(isinstance(a, cst.ImportAlias) and _dotted(a.name) == "annotations" for a in small.names)):
+                if (
+                    isinstance(small, cst.ImportFrom)
+                    and _dotted(small.module) == "__future__"
+                    and isinstance(small.names, Sequence)
+                    and any(isinstance(a, cst.ImportAlias) and _dotted(a.name) == "annotations" for a in small.names)
+                ):
                     return True
         elif isinstance(stmt, cst.EmptyLine):
             continue
@@ -808,9 +816,7 @@ def analyze_scopes(pkg: Package) -> dict[str, ModuleScopes]:
             name_scopes=builder.name_scopes,
             name_nodes=builder.name_nodes,
             id_positions=builder.id_positions,
-            parents={
-                id(node): parent for node, parent in parents.items()
-            },
+            parents={id(node): parent for node, parent in parents.items()},
             future_annotations=builder.future_annotations,
         )
     return result
@@ -1089,7 +1095,8 @@ class PackageIndex:
                             self.future_features.update(
                                 a.name.value
                                 for a in child.names
-                                if isinstance(a, cst.ImportAlias) and isinstance(a.name, cst.Name))
+                                if isinstance(a, cst.ImportAlias) and isinstance(a.name, cst.Name)
+                            )
                             continue
                         found.append(child)
             self.import_nodes[name] = found
@@ -1132,7 +1139,7 @@ class PackageIndex:
         if drop:
             if drop > len(parts):
                 return ""
-            parts = parts[:len(parts) - drop]
+            parts = parts[: len(parts) - drop]
         base = ".".join(parts)
         return f"{base}.{dotted}" if dotted else base
 
@@ -1157,8 +1164,9 @@ class PackageIndex:
                     out.append((alias.name.value, _pos(scopes, alias.name)))
         return out
 
-    def resolve_import_node(self, module_name: str,
-                            node: "cst.Import | cst.ImportFrom") -> list[tuple[str, tuple[int, int], Any]]:
+    def resolve_import_node(
+        self, module_name: str, node: "cst.Import | cst.ImportFrom"
+    ) -> list[tuple[str, tuple[int, int], Any]]:
         """[(local name, position, Resolution)] for one import statement."""
         out: list[tuple[str, tuple[int, int], Any]] = []
         bindings = self._bind_positions(module_name, node)
@@ -1247,8 +1255,10 @@ class PackageIndex:
                     if target:
                         self.star_targets.setdefault(module_name, []).append(target)
                     else:
-                        warn(f"{module_name}: star import from an external module "
-                             f"is kept verbatim and may shadow merged names")
+                        warn(
+                            f"{module_name}: star import from an external module "
+                            f"is kept verbatim and may shadow merged names"
+                        )
         for _ in range(len(self.pkg.modules) + 2):
             before = {m: dict(p) for m, p in self.public.items()}
             self._resolve_alias_fixpoint()
@@ -1301,9 +1311,13 @@ class PackageIndex:
             return
         names: list[str] | None = None
         for stmt in tree.body:
-            if (isinstance(stmt, cst.SimpleStatementLine) and len(stmt.body) == 1 and
-                    isinstance(stmt.body[0], cst.Assign) and isinstance(stmt.body[0].targets[0].target, cst.Name) and
-                    stmt.body[0].targets[0].target.value == "__all__"):
+            if (
+                isinstance(stmt, cst.SimpleStatementLine)
+                and len(stmt.body) == 1
+                and isinstance(stmt.body[0], cst.Assign)
+                and isinstance(stmt.body[0].targets[0].target, cst.Name)
+                and stmt.body[0].targets[0].target.value == "__all__"
+            ):
                 try:
                     value = ast.literal_eval(_render_statement(stmt).split("=", 1)[1])
                 except Exception:  # noqa: BLE001 - computed __all__ stays dynamic
@@ -1329,8 +1343,8 @@ class PackageIndex:
             public = self.public.setdefault(module_name, {})
             prefix = module_name + "."
             for other in sorted(self.pkg.modules):
-                if other.startswith(prefix) and "." not in other[len(prefix):]:
-                    public.setdefault(other[len(prefix):], ModRef(other))
+                if other.startswith(prefix) and "." not in other[len(prefix) :]:
+                    public.setdefault(other[len(prefix) :], ModRef(other))
 
     # -- lookups used by the renamer --------------------------------------
     def resolution_for(self, module_name: str, name: str) -> Any:
@@ -1390,9 +1404,9 @@ def call(name: str, *args: "cst.BaseExpression") -> "cst.Call":
     return cst.Call(func=cst.Name(name), args=[cst.Arg(a) for a in args])
 
 
-def getattr_(expr: "cst.BaseExpression",
-             attr: str,
-             fallback: "cst.BaseExpression | None" = None) -> "cst.BaseExpression":
+def getattr_(
+    expr: "cst.BaseExpression", attr: str, fallback: "cst.BaseExpression | None" = None
+) -> "cst.BaseExpression":
     if fallback is None:
         fallback = cst.Name("_PKG_MISSING")
     return call("getattr", expr, cst.SimpleString(json.dumps(attr)), fallback)
@@ -1451,8 +1465,9 @@ def name_of(ref: Any, ext: "ExternalRegistry") -> str:
     if isinstance(ref, ModRef):
         return "__pkg_module__({!r}, {!r})".format(ref.module, ref.module.rpartition(".")[2])
     if isinstance(ref, RuntimeAttrRef):
-        return "getattr(__pkg_module__({!r}, {!r}), {!r}, _PKG_MISSING)".format(ref.module,
-                                                                                ref.module.rpartition(".")[2], ref.attr)
+        return "getattr(__pkg_module__({!r}, {!r}), {!r}, _PKG_MISSING)".format(
+            ref.module, ref.module.rpartition(".")[2], ref.attr
+        )
     if isinstance(ref, ExtRef):
         if ref.kind == "module":
             return ext.module(ref.module)
@@ -1848,13 +1863,19 @@ class Renamer(cst.CSTTransformer):
         return target
 
     def leave_Assign(self, original: "cst.Assign", updated: "cst.Assign") -> "cst.Assign":
-        if (self.all_values is None and self._statement_level() and len(original.targets) == 1 and
-                isinstance(original.targets[0].target, cst.Name) and original.targets[0].target.value == "__all__"):
+        if (
+            self.all_values is None
+            and self._statement_level()
+            and len(original.targets) == 1
+            and isinstance(original.targets[0].target, cst.Name)
+            and original.targets[0].target.value == "__all__"
+        ):
             values = _literal_list(original.value)
             if values is not None:
                 self.all_values = values
         return updated.with_changes(
-            targets=[t.with_changes(target=self._rename_target(t.target)) for t in updated.targets])
+            targets=[t.with_changes(target=self._rename_target(t.target)) for t in updated.targets]
+        )
 
     def leave_For(self, original: "cst.For", updated: "cst.For") -> Any:
         # note: a ``for`` loop is left to the emitter untouched, so it is marked
@@ -1892,7 +1913,8 @@ class Renamer(cst.CSTTransformer):
             return cst.Pass()
         if isinstance(target, (cst.Tuple, cst.List)):
             elements = [
-                element for element in target.elements
+                element
+                for element in target.elements
                 if isinstance(element.value, cst.Name) and element.value.value in self.own
             ]
             if not elements:
@@ -1942,8 +1964,9 @@ class Renamer(cst.CSTTransformer):
             return lines[0]
         return cst.FlattenSentinel(lines)
 
-    def leave_SimpleStatementSuite(self, original: "cst.SimpleStatementSuite",
-                                   updated: "cst.SimpleStatementSuite") -> Any:
+    def leave_SimpleStatementSuite(
+        self, original: "cst.SimpleStatementSuite", updated: "cst.SimpleStatementSuite"
+    ) -> Any:
         if not any(isinstance(small, (cst.Import, cst.ImportFrom)) for small in original.body):
             return updated
         kept, extra, missing = self._split_imports(list(updated.body), list(original.body))
@@ -1965,9 +1988,7 @@ class Renamer(cst.CSTTransformer):
         return updated.with_changes(body=body)
 
     def _split_imports(
-        self,
-        smalls: list["cst.BaseSmallStatement"],
-        originals: list["cst.BaseSmallStatement"] | None = None
+        self, smalls: list["cst.BaseSmallStatement"], originals: list["cst.BaseSmallStatement"] | None = None
     ) -> tuple[list["cst.BaseSmallStatement"], list[cst.SimpleStatementLine], list[str]]:
         """Replace import statements by assignments to the merged names."""
         kept: list[cst.BaseSmallStatement] = []
@@ -2111,8 +2132,9 @@ def _is_prefixed(index: "PackageIndex", module_name: str, local: str) -> bool:
     return entry is not None and entry.global_name != local
 
 
-def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", index: "PackageIndex",
-                       ext: "ExternalRegistry") -> list["cst.SimpleStatementLine"]:
+def import_assignments(
+    module_name: str, node: "cst.Import | cst.ImportFrom", index: "PackageIndex", ext: "ExternalRegistry"
+) -> list["cst.SimpleStatementLine"]:
     """Replace one import statement by assignments to the merged names."""
     if isinstance(node, cst.ImportFrom) and isinstance(node.names, cst.ImportStar):
         target = index.absolute_target(module_name, node)
@@ -2130,33 +2152,40 @@ def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", in
     lines: list[cst.SimpleStatementLine] = []
     for local, ref in pairs:
         register_ref(ref, ext)
-        if (isinstance(ref, (ExtRef, ObjRef)) and name_of(ref, ext) == local and
-                not _is_prefixed(index, module_name, local)):
+        if (
+            isinstance(ref, (ExtRef, ObjRef))
+            and name_of(ref, ext) == local
+            and not _is_prefixed(index, module_name, local)
+        ):
             # the merged import block already binds this exact name
             continue
         if isinstance(ref, LiteralRef):
             lines.append(
-                cst.SimpleStatementLine(body=[
-                    cst.Assign(
-                        targets=[cst.AssignTarget(cst.Name(local))],
-                        value=cst.parse_expression(
-                            repr({
-                                "__name__": module_name,
-                                "__package__": module_name
-                            }.get(ref.value, ref.value)),
-                            config=parser_config(),
-                        ),
-                    )
-                ]))
+                cst.SimpleStatementLine(
+                    body=[
+                        cst.Assign(
+                            targets=[cst.AssignTarget(cst.Name(local))],
+                            value=cst.parse_expression(
+                                repr({"__name__": module_name, "__package__": module_name}.get(ref.value, ref.value)),
+                                config=parser_config(),
+                            ),
+                        )
+                    ]
+                )
+            )
             continue
         if isinstance(ref, ObjRef) and ref.global_name == local and not _is_prefixed(index, module_name, local):
             continue
         lines.append(
             cst.SimpleStatementLine(
-                body=[cst.Assign(
-                    targets=[cst.AssignTarget(cst.Name(local))],
-                    value=expr_for_ref(ref, ext),
-                )]))
+                body=[
+                    cst.Assign(
+                        targets=[cst.AssignTarget(cst.Name(local))],
+                        value=expr_for_ref(ref, ext),
+                    )
+                ]
+            )
+        )
     if not lines:
         # the import sat alone in a suite (an if/try body): keep it valid
         lines.append(cst.SimpleStatementLine(body=[cst.Pass()]))
@@ -2167,7 +2196,8 @@ def _is_future(stmt: cst.CSTNode) -> bool:
     """``from __future__ import ...`` statement."""
     if isinstance(stmt, cst.SimpleStatementLine):
         return bool(stmt.body) and all(
-            isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" for small in stmt.body)
+            isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" for small in stmt.body
+        )
     return False
 
 
@@ -2273,7 +2303,7 @@ def is_text_data(path: Path) -> bool:
 
 
 def _wrap_string(value: str, width: int) -> str:
-    chunks = [value[i:i + width] for i in range(0, len(value), width)] or [""]
+    chunks = [value[i : i + width] for i in range(0, len(value), width)] or [""]
     if len(chunks) == 1:
         return json.dumps(chunks[0])
     inner = "\n".join("    " + json.dumps(chunk) for chunk in chunks)
@@ -2292,8 +2322,12 @@ OTHER_EXPR: str = "other"
 
 
 def is_docstring(stmt: "cst.CSTNode") -> bool:
-    return (isinstance(stmt, cst.SimpleStatementLine) and len(stmt.body) == 1 and isinstance(stmt.body[0], cst.Expr) and
-            isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+    return (
+        isinstance(stmt, cst.SimpleStatementLine)
+        and len(stmt.body) == 1
+        and isinstance(stmt.body[0], cst.Expr)
+        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+    )
 
 
 def classify_statement(stmt: "cst.CSTNode") -> str:
@@ -2305,8 +2339,8 @@ def classify_statement(stmt: "cst.CSTNode") -> str:
         if is_docstring(stmt):
             return DOC_EXPR
         if all(
-                isinstance(small, (cst.Assign, cst.AnnAssign, cst.AugAssign, cst.Pass, cst.Expr))
-                for small in stmt.body):
+            isinstance(small, (cst.Assign, cst.AnnAssign, cst.AugAssign, cst.Pass, cst.Expr)) for small in stmt.body
+        ):
             return ASSIGN_EXPR
     return OTHER_EXPR
 
@@ -2419,8 +2453,10 @@ def _import_bound_names(small: "cst.BaseSmallStatement") -> set[str]:
         if isinstance(small.names, cst.ImportStar):
             return names
         for alias in small.names:
-            names.add(alias.evaluated_alias or
-                      (alias.name.value if isinstance(alias.name, cst.Name) else _dotted(alias.name).split(".")[-1]))
+            names.add(
+                alias.evaluated_alias
+                or (alias.name.value if isinstance(alias.name, cst.Name) else _dotted(alias.name).split(".")[-1])
+            )
     elif isinstance(small, cst.Import):
         for alias in small.names:
             dotted = _dotted(alias.name)
@@ -2518,7 +2554,8 @@ def load_names_of(stmt: "cst.CSTNode", own: dict[str, Any]) -> set[str]:
 
 
 def topological_statements(
-    statements: list[tuple["cst.CSTNode", set[str], set[str]]],) -> tuple[list["cst.CSTNode"], list["cst.CSTNode"]]:
+    statements: list[tuple["cst.CSTNode", set[str], set[str]]],
+) -> tuple[list["cst.CSTNode"], list["cst.CSTNode"]]:
     """Order statements so every definition precedes its uses.
 
     Statements that bind the same name (``@overload`` stubs followed by the
@@ -3406,8 +3443,10 @@ def render_runtime(meta: dict[str, Any], pkg: Package) -> str:
 #: a comment that is still meaningful after stripping: linters and tools read
 #: these from the source text, and a ``# type:`` comment carries information a
 #: type checker uses
-DIRECTIVE_COMMENT = re.compile(r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|"
-                               r"-\*-|coding[:=]|!/)")
+DIRECTIVE_COMMENT = re.compile(
+    r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|"
+    r"-\*-|coding[:=]|!/)"
+)
 #: a short comment at the top of a module that names the original file
 FILE_HEADER = re.compile(r"#\s*(from|source|generated)\b", re.IGNORECASE)
 
@@ -3434,9 +3473,12 @@ class _StripTransformer(cst.CSTTransformer):
         return cst.RemoveFromParent()
 
     def _is_docstring(self, node: cst.CSTNode) -> bool:
-        return (isinstance(node, cst.SimpleStatementLine) and len(node.body) == 1 and
-                isinstance(node.body[0], cst.Expr) and isinstance(node.body[0].value,
-                                                                  (cst.SimpleString, cst.ConcatenatedString)))
+        return (
+            isinstance(node, cst.SimpleStatementLine)
+            and len(node.body) == 1
+            and isinstance(node.body[0], cst.Expr)
+            and isinstance(node.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+        )
 
     def _strip_body(self, body: ast.Module, keep_first: bool):
         if not body:
@@ -3463,8 +3505,11 @@ class _StripTransformer(cst.CSTTransformer):
 
     def leave_SimpleStatementSuite(self, original: Any, updated: Any) -> cst.CSTNode:
         body = list(updated.body)
-        if (body and isinstance(body[0], cst.Expr) and isinstance(body[0].value,
-                                                                  (cst.SimpleString, cst.ConcatenatedString))):
+        if (
+            body
+            and isinstance(body[0], cst.Expr)
+            and isinstance(body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+        ):
             self.dropped += 1
             body = body[1:] or [cst.Pass()]
         return updated.with_changes(body=body)
@@ -3578,11 +3623,11 @@ def _six_module(module: str) -> str | None:
     if module in SIX_MOVES_MAP:
         return SIX_MOVES_MAP[module]
     if module.startswith("six.moves."):
-        tail = module[len("six.moves."):]
+        tail = module[len("six.moves.") :]
         if tail in SIX_MOVES_PREFIX:
             return SIX_MOVES_PREFIX[tail]
         if tail.startswith("urllib"):
-            return "urllib" + tail[len("urllib"):].replace("_", ".")
+            return "urllib" + tail[len("urllib") :].replace("_", ".")
         return SIX_MOVES_PREFIX.get(tail.replace(".", "_"))
     return None
 
@@ -3611,8 +3656,12 @@ class _SixTransformer(cst.CSTTransformer):
         if len(updated.body) != 1:
             return updated
         small = updated.body[0]
-        if not (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "six" and
-                not isinstance(small.names, cst.ImportStar)):
+        if not (
+            isinstance(small, cst.ImportFrom)
+            and not small.relative
+            and _dotted(small.module) == "six"
+            and not isinstance(small.names, cst.ImportStar)
+        ):
             return updated
         lines = []
         for alias in small.names:
@@ -3725,8 +3774,9 @@ class _OsPathTransformer(cst.CSTTransformer):
             base = wrap(args[0].value)
             if len(args) == 1:
                 return base
-            return cst.Call(func=cst.Attribute(base, cst.Name("joinpath")),
-                            args=[cst.Arg(arg.value) for arg in args[1:]])
+            return cst.Call(
+                func=cst.Attribute(base, cst.Name("joinpath")), args=[cst.Arg(arg.value) for arg in args[1:]]
+            )
         if method in _OSPATH_PROPERTY and len(args) == 1:
             self.report.append(f"os.path.{method} -> Path.{_OSPATH_PROPERTY[method]}")
             return cst.Attribute(wrap(args[0].value), cst.Name(_OSPATH_PROPERTY[method]))
@@ -3760,8 +3810,12 @@ class _DropUnusedOsPath(cst.CSTTransformer):
             small = statement.body[0]
             if isinstance(small, cst.Import):
                 return all(_dotted(a.name) == "os.path" for a in small.names)
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "os" and
-                    not isinstance(small.names, cst.ImportStar)):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "os"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
                 return all(a.name.value == "path" and a.asname is None for a in small.names)
         return False
 
@@ -3771,8 +3825,12 @@ def _bare_os_path(tree: "cst.Module") -> bool:
         if not isinstance(statement, cst.SimpleStatementLine):
             continue
         for small in statement.body:
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "os" and
-                    not isinstance(small.names, cst.ImportStar)):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "os"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
                 if any(isinstance(alias, cst.ImportAlias) and alias.name.value == "path" for alias in small.names):
                     return True
     return False
@@ -3785,11 +3843,16 @@ def _ensure_pathlib_import(tree: "cst.Module") -> "cst.Module":
         if not isinstance(statement, cst.SimpleStatementLine):
             continue
         for small in statement.body:
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "pathlib" and
-                    not isinstance(small.names, cst.ImportStar)):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "pathlib"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
                 if any(
-                        isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None
-                        for alias in small.names):
+                    isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None
+                    for alias in small.names
+                ):
                     return tree
     body = list(tree.body)
     index = 0
@@ -3797,8 +3860,12 @@ def _ensure_pathlib_import(tree: "cst.Module") -> "cst.Module":
         index = 1
     while index < len(body):
         statement = body[index]
-        if (isinstance(statement, cst.SimpleStatementLine) and len(statement.body) == 1 and
-                isinstance(statement.body[0], cst.ImportFrom) and _dotted(statement.body[0].module) == "__future__"):
+        if (
+            isinstance(statement, cst.SimpleStatementLine)
+            and len(statement.body) == 1
+            and isinstance(statement.body[0], cst.ImportFrom)
+            and _dotted(statement.body[0].module) == "__future__"
+        ):
             index += 1
             continue
         break
@@ -3872,8 +3939,9 @@ class Emitter:
         self.module_rank: dict[str, int] = {}
         self.body_orders: dict[str, dict[int, int]] = {}
         #: module name -> (statements by source position, assigned, identities)
-        self._module_renders: dict[str, tuple[dict[Any, list[cst.CSTNode]], dict[int, int], set[str], dict[str,
-                                                                                                           str]]] = {}
+        self._module_renders: dict[
+            str, tuple[dict[Any, list[cst.CSTNode]], dict[int, int], set[str], dict[str, str]]
+        ] = {}
         #: module name -> {name it imports from the package: merged name}
         self.module_imported: dict[str, dict[str, str]] = {}
         self.future_bindings: dict[str, dict[str, str]] = {}
@@ -3936,10 +4004,14 @@ class Emitter:
         }
         chunks: dict[str, list[str]] = {key: [] for key in self.buckets}
         self.lazy_annotations[module_name] = any(
-            _is_future_import(small) and
-            any(isinstance(alias, cst.ImportAlias) and _dotted(alias.name) == "annotations"
-                for alias in small.names)
-            for stmt in body if _is_import_statement(stmt) for small in stmt.body)  # type: ignore[union-attr]
+            _is_future_import(small)
+            and any(
+                isinstance(alias, cst.ImportAlias) and _dotted(alias.name) == "annotations" for alias in small.names
+            )
+            for stmt in body
+            if _is_import_statement(stmt)
+            for small in stmt.body
+        )  # type: ignore[union-attr]
         self._render_into(chunks, module_name, ordered, "definitions", late)
         self._render_into(chunks, module_name, effects, "module level code")
         self._render_into(chunks, module_name, deferred, "deferred")
@@ -4006,8 +4078,10 @@ class Emitter:
             if previous is not None:
                 if previous != text and name not in self.legacy_conflicts:
                     self.legacy_conflicts.add(name)
-                    warn(f"{name!r} is imported by several modules and refers "
-                         f"to different objects; dynamic lookups use the first")
+                    warn(
+                        f"{name!r} is imported by several modules and refers "
+                        f"to different objects; dynamic lookups use the first"
+                    )
                 continue
             self.legacy_names[name] = text
             lines.append(text)
@@ -4088,8 +4162,11 @@ class Emitter:
             elif isinstance(stmt, cst.ClassDef):
                 # a class body runs when the class statement executes, so it
                 # can only use functions if it is emitted after them
-                key = ("code" if (_ast_runtime_loads(ast.parse(textwrap.dedent(code)).body[0]) &
-                                  self.function_names) else "classes")
+                key = (
+                    "code"
+                    if (_ast_runtime_loads(ast.parse(textwrap.dedent(code)).body[0]) & self.function_names)
+                    else "classes"
+                )
             elif origin != "definitions" or (late and id(stmt) in late):
                 key = "code"
             elif isinstance(stmt, cst.SimpleStatementLine):
@@ -4110,8 +4187,8 @@ class Emitter:
             chunks[key].append(code)
 
     def _rename_module(
-            self, module_name: str,
-            nodes: list[cst.CSTNode]) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int]]:
+        self, module_name: str, nodes: list[cst.CSTNode]
+    ) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int]]:
         """Rename a slice of a module, in the order the statements are written.
 
         A module is renamed as a whole, once: the import rebinding of a
@@ -4215,8 +4292,11 @@ class Emitter:
         self.early_wiring.append("\n".join(chunks))
 
         # 2. the modules that exist
-        self.early_wiring.append("_PKG_MODULE_NAMES = frozenset({\n" +
-                                 "\n".join(f"    {name!r}," for name in sorted(self.pkg.modules)) + "\n})")
+        self.early_wiring.append(
+            "_PKG_MODULE_NAMES = frozenset({\n"
+            + "\n".join(f"    {name!r}," for name in sorted(self.pkg.modules))
+            + "\n})"
+        )
         packages = sorted(m for m, f in self.pkg.modules.items() if f.is_package)
         self.early_wiring.append("_PKG_PACKAGES.extend([\n" + "\n".join(f"    {name!r}," for name in packages) + "\n])")
 
@@ -4333,9 +4413,11 @@ class Emitter:
             if self.ext.is_import_name(attr):
                 # ``string`` is the tomlkit.string() function, yet binding it
                 # here would shadow the ``string`` module the merged code uses
-                warn(f"the package exports {attr!r}, which is also an import of "
-                     f"the merged file; it stays reachable as "
-                     f"{self.pkg.name}.{attr} but not as a bare name")
+                warn(
+                    f"the package exports {attr!r}, which is also an import of "
+                    f"the merged file; it stays reachable as "
+                    f"{self.pkg.name}.{attr} but not as a bare name"
+                )
                 continue
             reference = public[attr]
             if isinstance(reference, ModRef):
@@ -4382,7 +4464,8 @@ class Emitter:
                                __pkg_new_module(_pkg_mod_name, _pkg_parent,
                                                 _pkg_is_package))
             del _pkg_mod_name, _pkg_parent, _pkg_is_package
-        """).strip("\n"))
+        """).strip("\n")
+        )
         return "\n".join(lines)
 
     # -- assembly ----------------------------------------------------------
@@ -4409,8 +4492,10 @@ class Emitter:
                 changed = bool(moved)
             self.buckets[key] = blocks
         for blocks, name, kind in pending:
-            warn(f"the {kind} {name} is created in the module level code "
-                 f"section: it needs something that is defined there")
+            warn(
+                f"the {kind} {name} is created in the module level code "
+                f"section: it needs something that is defined there"
+            )
         parts: list[str] = [self._docstring()]
         if "annotations" in self.index.future_features:
             parts.append("from __future__ import annotations")
@@ -4418,8 +4503,10 @@ class Emitter:
         parts.append(render_runtime(self.meta, self.pkg))
         nulls = list(getattr(self.ext, "optional_roots", ()))
         if nulls:
-            parts.append("# placeholders the optional-import guard binds\n"
-                         "_PKG_OPTIONAL_NULLS_SET = frozenset(" + repr(nulls) + ")")
+            parts.append(
+                "# placeholders the optional-import guard binds\n"
+                "_PKG_OPTIONAL_NULLS_SET = frozenset(" + repr(nulls) + ")"
+            )
         if self.pkg.data:
             parts.append(_section("data files (inlined)", self._data_lines()))
         for key, title in (
@@ -4460,17 +4547,19 @@ class Emitter:
         modules = len(self.pkg.modules)
         data = len(self.pkg.data)
         extra = f" and {data} data file(s)" if data else ""
-        return ("#!/usr/bin/env python3\n"
-                "# -*- coding: utf-8 -*-\n"
-                f'"""Single file build of {name} {version}.\n'
-                "\n"
-                f"Generated by consolidate.py from {modules} module(s){extra}.\n"
-                "\n"
-                f"The modules of the {self.pkg.name!r} package are registered in\n"
-                "sys.modules, their data files are inlined and the public API is\n"
-                "exported at module level, so this file can be dropped next to\n"
-                "code that imports the package.\n"
-                '"""')
+        return (
+            "#!/usr/bin/env python3\n"
+            "# -*- coding: utf-8 -*-\n"
+            f'"""Single file build of {name} {version}.\n'
+            "\n"
+            f"Generated by consolidate.py from {modules} module(s){extra}.\n"
+            "\n"
+            f"The modules of the {self.pkg.name!r} package are registered in\n"
+            "sys.modules, their data files are inlined and the public API is\n"
+            "exported at module level, so this file can be dropped next to\n"
+            "code that imports the package.\n"
+            '"""'
+        )
 
     def _import_block(self) -> str:
         statements = [line for line in self.ext.statements() if not line.startswith("from __future__ import")]
@@ -4537,7 +4626,8 @@ class Emitter:
 
             _PKG_SCRIPTS = {_pkg_script: __pkg_entry_point(_pkg_script)
                             for _pkg_script in _PKG_ENTRY_POINTS}
-        ''').strip("\n"))
+        ''').strip("\n")
+        )
         return _bar("cli entry points", lines)
 
     def _main_block(self) -> str:
@@ -4575,8 +4665,12 @@ def _statement_imports(code: str) -> set[str]:
         return set()
     needed: set[str] = set()
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "__pkg_module__" and
-                node.args):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "__pkg_module__"
+            and node.args
+        ):
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 needed.add(first.value)
@@ -4610,7 +4704,6 @@ def _section(title: str, chunks: Iterable[str]) -> str:
 
 
 class _NotLiteral:
-
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return "<not a literal>"
 
@@ -4651,7 +4744,7 @@ class _StatementPositions(cst.CSTVisitor):
 
     def on_visit(self, node: "cst.CSTNode") -> bool:
         if isinstance(
-                node,
+            node,
             (cst.SimpleStatementLine, cst.If, cst.Try, cst.For, cst.While, cst.With, cst.ClassDef, cst.FunctionDef),
         ):
             self._number(node)
@@ -4707,8 +4800,9 @@ def _docstring_value(stmt: cst.CSTNode) -> str:
     return ""
 
 
-def register_import(module_name: str, node: "cst.Import | cst.ImportFrom", index: PackageIndex,
-                    ext: ExternalRegistry) -> None:
+def register_import(
+    module_name: str, node: "cst.Import | cst.ImportFrom", index: PackageIndex, ext: ExternalRegistry
+) -> None:
     """Register the external imports one import statement needs."""
     if isinstance(node, cst.Import):
         for alias in node.names:
@@ -4854,11 +4948,11 @@ sys.exit(main())
 
 
 def verify(
-        single_file: Path,
-        pkg: Package,
-        python: str = sys.executable,
-        extra_modules: Sequence[str] = (),
-        notes: list[str] | None = None,
+    single_file: Path,
+    pkg: Package,
+    python: str = sys.executable,
+    extra_modules: Sequence[str] = (),
+    notes: list[str] | None = None,
 ) -> tuple[bool, str]:
     """Import the package and the merged file separately and compare them."""
     origin = pkg.root
@@ -4931,12 +5025,9 @@ def _run_script(script: Path, cwd: Path, python: str, site: Path | None = None) 
         env.pop("PYTHONPATH", None)
     env["PYTHONHASHSEED"] = "0"  # set ordering must not make runs disagree
     try:
-        result = subprocess.run([python, str(script)],
-                                cwd=str(cwd),
-                                env=env,
-                                capture_output=True,
-                                text=True,
-                                timeout=600)
+        result = subprocess.run(
+            [python, str(script)], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=600
+        )
     except subprocess.TimeoutExpired:
         log(f"the script timed out in {cwd}")
         return None
@@ -4957,11 +5048,9 @@ def _normalise_paths(value: Any, base: Path) -> Any:
 def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -> dict[str, Any] | None:
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
-    result = subprocess.run([python, "-I", str(script), str(site or cwd or "")],
-                            cwd=str(cwd),
-                            env=env,
-                            capture_output=True,
-                            text=True)
+    result = subprocess.run(
+        [python, "-I", str(script), str(site or cwd or "")], cwd=str(cwd), env=env, capture_output=True, text=True
+    )
     if not result.stdout.strip():
         log(f"probe produced no output in {cwd}:\n{result.stderr[-2000:]}")
         return None
@@ -5040,16 +5129,16 @@ def _soft(value: Any) -> bool:
 NOTE_ONLY: set[str] = {"__dir__"}
 
 
-def compare_reports(reference: dict[str, Any],
-                    merged: dict[str, Any],
-                    pkg_name: str,
-                    notes: list[str] | None = None) -> list[str]:
+def compare_reports(
+    reference: dict[str, Any], merged: dict[str, Any], pkg_name: str, notes: list[str] | None = None
+) -> list[str]:
     """Compare two probe reports and describe every difference."""
     notes = [] if notes is None else notes
     problems: list[str] = []
     if reference.get("import_error") or merged.get("import_error"):
-        problems.append("importing the package failed:\n" +
-                        str(merged.get("import_error", reference.get("import_error"))))
+        problems.append(
+            "importing the package failed:\n" + str(merged.get("import_error", reference.get("import_error")))
+        )
         return problems
     modules = reference.get("modules", {})
     other = merged.get("modules", {})
@@ -5065,8 +5154,9 @@ def compare_reports(reference: dict[str, Any],
             if expected.get(key) != actual.get(key):
                 problems.append(f"{name}: {key} is {actual.get(key)!r}, expected {expected.get(key)!r}")
         for attr in ("__doc__",):
-            if expected.get("attrs", {}).get(attr, {}).get("value") != actual.get("attrs", {}).get(attr,
-                                                                                                   {}).get("value"):
+            if expected.get("attrs", {}).get(attr, {}).get("value") != actual.get("attrs", {}).get(attr, {}).get(
+                "value"
+            ):
                 problems.append(f"{name}.{attr}: differs")
         expected_attrs = expected.get("attrs", {})
         actual_attrs = actual.get("attrs", {})
@@ -5356,13 +5446,16 @@ def validate_order(text: str, origin: str = "<generated>") -> list[str]:
     env = constant_environment(tree)
     # with postponed evaluation annotations are strings, never read at run time
     annotations_lazy = any(
-        isinstance(statement, ast.ImportFrom) and statement.module == "__future__" and any(alias.name == "annotations"
-                                                                                           for alias in statement.names)
-        for statement in tree.body)
+        isinstance(statement, ast.ImportFrom)
+        and statement.module == "__future__"
+        and any(alias.name == "annotations" for alias in statement.names)
+        for statement in tree.body
+    )
 
     def check(node: ast.AST, loads: set[str]) -> None:
         missing = sorted(
-            name for name in loads if name not in bound and name not in conditional and not _is_builtin(name))
+            name for name in loads if name not in bound and name not in conditional and not _is_builtin(name)
+        )
         if missing:
             problems.append(f"line {getattr(node, 'lineno', 0)}: {missing} used before definition")
 
@@ -5624,8 +5717,11 @@ def _order_blocks(blocks: list[str]) -> list[str]:
     provider: dict[str, int] = {}
     # a block that only deletes a name does not provide it: ``del helper``
     # comes after the last use, so it must never be what a use waits for
-    for position, (block, _names, _needs) in (enumerate(zip(blocks, *[infos] * 0)) if False else enumerate(
-        (block, infos[i][0], infos[i][1]) for i, block in enumerate(blocks))):
+    for position, (block, _names, _needs) in (
+        enumerate(zip(blocks, *[infos] * 0))
+        if False
+        else enumerate((block, infos[i][0], infos[i][1]) for i, block in enumerate(blocks))
+    ):
         if _block_only_deletes(str(block)) is not None:
             continue
         for name in info_declares(infos[position], block):
@@ -5683,7 +5779,6 @@ def _block_loads(code: str) -> set[str]:
 
 
 class _AllLoads(ast.NodeVisitor):
-
     def __init__(self) -> None:
         self.names: set[str] = set()
 
@@ -5763,7 +5858,6 @@ def _ast_stores_all(node: ast.AST) -> set[str]:
     """Every name a node binds anywhere inside it (comprehensions included)."""
 
     class Collector(ast.NodeVisitor):
-
         def __init__(self) -> None:
             self.names: set[str] = set()
 
@@ -5940,8 +6034,10 @@ def consolidate(options: "Options") -> Path:
     options.output.parent.mkdir(parents=True, exist_ok=True)
     options.output.write_text(text, encoding="utf-8")
     if options.output.name != pkg.name + ".py":
-        warn(f"the file is named {options.output.name!r}: `import {pkg.name}` "
-             f"only works if it is named {pkg.name + '.py'!r}")
+        warn(
+            f"the file is named {options.output.name!r}: `import {pkg.name}` "
+            f"only works if it is named {pkg.name + '.py'!r}"
+        )
     if not options.quiet:
         log(f"wrote {options.output} ({len(text.splitlines())} lines, {len(text) / 1024:.1f} KiB)")
     if options.check:
@@ -5996,14 +6092,12 @@ def build_parser() -> argparse.ArgumentParser:
             """),
     )
     parser.add_argument("target", type=Path, help="package directory, module file or project root")
-    parser.add_argument("-o",
-                        "--output",
-                        type=Path,
-                        required=True,
-                        help="path of the generated file (name it <pkg>.py)")
-    parser.add_argument("--package-name",
-                        default=None,
-                        help="import name of the package when it differs from the directory name")
+    parser.add_argument(
+        "-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)"
+    )
+    parser.add_argument(
+        "--package-name", default=None, help="import name of the package when it differs from the directory name"
+    )
     parser.add_argument(
         "-x",
         "--exclude",
@@ -6012,18 +6106,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="submodule or subpackage to leave out (repeatable)",
     )
-    parser.add_argument("--data-exclude",
-                        action="append",
-                        default=None,
-                        metavar="GLOB",
-                        help="glob of data paths to skip (repeatable)")
+    parser.add_argument(
+        "--data-exclude", action="append", default=None, metavar="GLOB", help="glob of data paths to skip (repeatable)"
+    )
     parser.add_argument("--no-data", action="store_true", help="do not inline data files")
     parser.add_argument("--verify", action="store_true", help="compare the merged file with the real package")
-    parser.add_argument("--module",
-                        action="append",
-                        default=[],
-                        metavar="NAME",
-                        help="extra submodule to exercise during --verify")
+    parser.add_argument(
+        "--module", action="append", default=[], metavar="NAME", help="extra submodule to exercise during --verify"
+    )
     parser.add_argument("--check", action="store_true", help="compile the generated file and self-check order")
     parser.add_argument("--no-main", action="store_true", help="do not emit the __main__ block")
     parser.add_argument("--no-headers", action="store_true", help="omit the per-module banner comments")

@@ -83,7 +83,7 @@ def unescape(text: str) -> bytes:
             char = text[i]
             i += 1
             if char == "x":
-                digits = text[i:i + 2]
+                digits = text[i : i + 2]
                 if len(digits) != 2 or not re.fullmatch(r"[0-9a-fA-F]{2}", digits):
                     raise ValueError("expected two hex digits after \\x")
                 value = int(digits, 16)
@@ -256,7 +256,7 @@ class MagicRule:
             equal = data.startswith(self.value, self.offset)
             matched = equal if self.operator == "=" else not equal
         else:
-            actual = int.from_bytes(data[self.offset:self.offset + self.size], self.byteorder)
+            actual = int.from_bytes(data[self.offset : self.offset + self.size], self.byteorder)
             if self.mask is not None:  # A zero mask is meaningful.
                 actual &= self.mask
             if self.operator == "x":
@@ -323,7 +323,7 @@ def load_rules(path: str | os.PathLike[str]) -> tuple[MagicRule, ...]:
                     op = re.match(r"!=|[=<> &^!]", token)
                     if op:
                         operator = "!=" if op[0] == "!" else op[0]
-                        token = token[len(op[0]):]
+                        token = token[len(op[0]) :]
                     value = unescape(token) if kind == "string" else parse_number(token)
                 rule = MagicRule(parse_number(offset), kind, operator, value, message, mask)
                 (roots if level == 0 else stack[level - 1].children).append(rule)
@@ -411,12 +411,9 @@ def _text_result(data: bytes) -> Result | None:
 
 
 class Detector:
-
-    def __init__(self,
-                 rules: Iterable[MagicRule] = (),
-                 *,
-                 read_size: int = DEFAULT_READ_SIZE,
-                 text: bool = True) -> None:
+    def __init__(
+        self, rules: Iterable[MagicRule] = (), *, read_size: int = DEFAULT_READ_SIZE, text: bool = True
+    ) -> None:
         if not 1 <= read_size <= MAX_READ_SIZE:
             raise ValueError(f"read_size must be between 1 and {MAX_READ_SIZE}")
         self.rules = tuple(rules)
@@ -429,7 +426,7 @@ class Detector:
     def identify(self, data: bytes | bytearray | memoryview) -> Result:
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError("identify() requires bytes, bytearray, or memoryview")
-        data = bytes(data[:self.read_size])
+        data = bytes(data[: self.read_size])
         if not data:
             return Result("application/x-empty", "Empty file")
         for rule in self.rules:
@@ -544,8 +541,11 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     for path in args.paths:
         try:
-            result = (detector.identify(sys.stdin.buffer.read(detector.read_size))
-                      if path == "-" else detector.identify_file(path, follow_symlinks=not args.no_follow_symlinks))
+            result = (
+                detector.identify(sys.stdin.buffer.read(detector.read_size))
+                if path == "-"
+                else detector.identify_file(path, follow_symlinks=not args.no_follow_symlinks)
+            )
         except (OSError, ValueError) as exc:
             status = 1
             if args.json:

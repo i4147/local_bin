@@ -147,8 +147,13 @@ def is_parser_ctor(node: ast.AST) -> bool:
 
 def is_parse_call(node: ast.AST, var: str) -> bool:
     "Return whether parse call."
-    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "parse_args" and
-            isinstance(node.func.value, ast.Name) and node.func.value.id == var)
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "parse_args"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == var
+    )
 
 
 def is_main_guard(node: ast.AST) -> TypeGuard[ast.If]:
@@ -160,7 +165,8 @@ def is_main_guard(node: ast.AST) -> TypeGuard[ast.If]:
         return False
     sides = [t.left, *t.comparators]
     return any(isinstance(s, ast.Name) and s.id == "__name__" for s in sides) and any(
-        isinstance(s, ast.Constant) and s.value == "__main__" for s in sides)
+        isinstance(s, ast.Constant) and s.value == "__main__" for s in sides
+    )
 
 
 def py_name(name: str) -> str:
@@ -250,7 +256,7 @@ class Source:
         return self.pos(node.end_lineno, node.end_col_offset)
 
     def seg(self, node: ast.stmt | ast.expr) -> str:
-        return self.data[self.start(node):self.end(node)].decode()
+        return self.data[self.start(node) : self.end(node)].decode()
 
     def line_start(self, lineno: int) -> int:
         return self.line_starts[lineno - 1]
@@ -269,7 +275,7 @@ class Source:
     def after_line(self, lineno: int, text: str) -> None:
         """Insert text after a line, making sure the line is newline-terminated."""
         pos = self.line_end(lineno)
-        if pos > 0 and self.data[pos - 1:pos] != b"\n":
+        if pos > 0 and self.data[pos - 1 : pos] != b"\n":
             text = "\n" + text
         self.replace(pos, pos, text)
 
@@ -287,7 +293,6 @@ class Source:
 
 
 class Ctx:
-
     def __init__(self, src: Source, tree: ast.Module) -> None:
         "Initialize the instance state from the supplied arguments."
         self.src = src
@@ -380,8 +385,8 @@ def convert_type(node: ast.expr, ctx: Ctx) -> tuple[str, str | None]:
     if d in {"int", "float", "str", "bool", "Path", "pathlib.Path"}:
         return d, None
     if isinstance(node, ast.Call) and dotted(node.func) in {
-            "argparse.FileType",
-            "FileType",
+        "argparse.FileType",
+        "FileType",
     }:
         mode = literal(node.args[0]) if node.args else "r"
         if mode not in FILE_TYPES:
@@ -474,8 +479,13 @@ def convert_add_argument(call: ast.Call, ctx: Ctx, panel: str | None) -> Param |
     choices_node = kws.get("choices")
     if choices_node is not None:
         choices = literal(choices_node)
-        if (isinstance(choices, (list, tuple, set, frozenset)) and choices and
-                all(isinstance(c, str) for c in choices) and elem == "str" and parser_kw is None):
+        if (
+            isinstance(choices, (list, tuple, set, frozenset))
+            and choices
+            and all(isinstance(c, str) for c in choices)
+            and elem == "str"
+            and parser_kw is None
+        ):
             elem, members = make_enum(name, list(choices), ctx)
             enum_used = True
             if isinstance(default_val, str) and default_val in members:
@@ -505,7 +515,8 @@ def convert_add_argument(call: ast.Call, ctx: Ctx, panel: str | None) -> Param |
             expr = src.seg(kws["version"]) if "version" in kws else '""'
         cb = ctx.unique("_version_callback")
         ctx.extra_defs.append(
-            f"def {cb}(value: bool) -> None:\n    if value:\n        typer.echo({expr})\n        raise typer.Exit()\n")
+            f"def {cb}(value: bool) -> None:\n    if value:\n        typer.echo({expr})\n        raise typer.Exit()\n"
+        )
         p.ann, p.default, p.internal = "bool", "False", True
         p.kw["callback"], p.kw["is_eager"] = cb, "True"
     elif action in {"store", "append", "extend"}:
@@ -588,8 +599,14 @@ def dedupe(cmd: Cmd, ctx: Ctx) -> None:
             result.append(p)
             continue
         first_long = next((f for f in first.flags if f.startswith("--") and "/" not in f), None)
-        if (first.flag_value is not None and p.flag_value is not None and first.flag_value != p.flag_value and
-                first_long and len(p.flags) == 1 and p.flags[0].startswith("--")):
+        if (
+            first.flag_value is not None
+            and p.flag_value is not None
+            and first.flag_value != p.flag_value
+            and first_long
+            and len(p.flags) == 1
+            and p.flags[0].startswith("--")
+        ):
             on, off = (first_long, p.flags[0]) if first.flag_value else (p.flags[0], first_long)
             first.flags = [f"{on}/{off}"] + [f for f in first.flags if f != first_long]
             first.flag_value = None
@@ -622,11 +639,17 @@ def locate_parser(tree: ast.Module) -> Loc:
     owners += [n for n in tree.body if is_main_guard(n)]
     for owner in owners:
         for st in owner.body:
-            if (isinstance(st, ast.Assign) and is_parser_ctor(st.value) and len(st.targets) == 1 and
-                    isinstance(st.targets[0], ast.Name)):
+            if (
+                isinstance(st, ast.Assign)
+                and is_parser_ctor(st.value)
+                and len(st.targets) == 1
+                and isinstance(st.targets[0], ast.Name)
+            ):
                 return Loc(owner, owner.body, st)
-    msg = ("ArgumentParser(...) must be assigned to a plain variable at the top level of a function, "
-           "the __main__ block or the module")
+    msg = (
+        "ArgumentParser(...) must be assigned to a plain variable at the top level of a function, "
+        "the __main__ block or the module"
+    )
     raise ConversionError(msg)
 
 
@@ -650,20 +673,29 @@ def analyze(loc: Loc, ctx: Ctx) -> Analysis:
             continue
         if not started:
             continue
-        if (isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) and
-                isinstance(st.value, ast.Call)):
+        if (
+            isinstance(st, ast.Assign)
+            and len(st.targets) == 1
+            and isinstance(st.targets[0], ast.Name)
+            and isinstance(st.value, ast.Call)
+        ):
             call, f, tgt = st.value, st.value.func, st.targets[0].id
             if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in table:
                 ref = table[f.value.id]
                 if f.attr in {
-                        "add_argument_group",
-                        "add_mutually_exclusive_group",
+                    "add_argument_group",
+                    "add_mutually_exclusive_group",
                 } and ref.kind in {"parser", "group"}:
-                    title = (str_literal(call.args[0]) if call.args else str_literal(
-                        next(
-                            (k.value for k in call.keywords if k.arg == "title"),
-                            None,
-                        )))
+                    title = (
+                        str_literal(call.args[0])
+                        if call.args
+                        else str_literal(
+                            next(
+                                (k.value for k in call.keywords if k.arg == "title"),
+                                None,
+                            )
+                        )
+                    )
                     excl = f.attr == "add_mutually_exclusive_group"
                     excl_list: list[Param] | None = [] if excl else None
                     group = Ref(
@@ -673,10 +705,15 @@ def analyze(loc: Loc, ctx: Ctx) -> Analysis:
                         excl=excl_list,
                     )
                     if excl_list is not None:
-                        required = (literal(next(
-                            (k.value for k in call.keywords if k.arg == "required"),
-                            None,
-                        )) is True)
+                        required = (
+                            literal(
+                                next(
+                                    (k.value for k in call.keywords if k.arg == "required"),
+                                    None,
+                                )
+                            )
+                            is True
+                        )
                         ref.cmd.exclusive.append((excl_list, required))
                     table[tgt] = group
                     an.handled.append(st)
@@ -787,7 +824,8 @@ def exclusive_checks(cmd: Cmd, ctx: Ctx) -> list[str]:
             )
             continue
         conds = ", ".join(
-            f"bool({p.name})" if p.ann == "bool" or "count" in p.kw else f"{p.name} is not None" for p in group)
+            f"bool({p.name})" if p.ann == "bool" or "count" in p.kw else f"{p.name} is not None" for p in group
+        )
         label = ", ".join(p.flags[0] if p.flags else p.name for p in group)
         out += [
             f"if sum(({conds},)) > 1:",
@@ -825,9 +863,13 @@ def plan_inline(tree: ast.Module, src: Source, loc: Loc, an: Analysis) -> Inline
     owner, body = loc.owner, loc.body
     idx = body.index(an.creation)
     pst, var = None, None
-    for st in body[idx + 1:]:
-        if (isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) and
-                is_parse_call(st.value, an.parser_var)):
+    for st in body[idx + 1 :]:
+        if (
+            isinstance(st, ast.Assign)
+            and len(st.targets) == 1
+            and isinstance(st.targets[0], ast.Name)
+            and is_parse_call(st.value, an.parser_var)
+        ):
             pst, var = st, st.targets[0].id
             break
         if isinstance(st, ast.Expr) and is_parse_call(st.value, an.parser_var):
@@ -842,12 +884,18 @@ def plan_inline(tree: ast.Module, src: Source, loc: Loc, an: Analysis) -> Inline
         return "parser is configured after parse_args()"
     allowed = {id(n) for st in [*an.handled, an.creation, pst] for n in ast.walk(st)}
     errors = []
-    for st in body[pidx + 1:]:
+    for st in body[pidx + 1 :]:
         for n in ast.walk(st):
-            if (isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and
-                    isinstance(n.value.func, ast.Attribute) and n.value.func.attr == "error" and
-                    isinstance(n.value.func.value, ast.Name) and n.value.func.value.id in an.table and
-                    len(n.value.args) == 1 and not n.value.keywords):
+            if (
+                isinstance(n, ast.Expr)
+                and isinstance(n.value, ast.Call)
+                and isinstance(n.value.func, ast.Attribute)
+                and n.value.func.attr == "error"
+                and isinstance(n.value.func.value, ast.Name)
+                and n.value.func.value.id in an.table
+                and len(n.value.args) == 1
+                and not n.value.keywords
+            ):
                 errors.append(n)
                 allowed.update(id(x) for x in ast.walk(n.value.func))
     for st in body:
@@ -871,7 +919,8 @@ def plan_inline(tree: ast.Module, src: Source, loc: Loc, an: Analysis) -> Inline
         if owner not in tree.body:
             return "parser lives in a nested function"
         calls = [
-            n for n in ast.walk(tree)
+            n
+            for n in ast.walk(tree)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == owner.name
         ]
         refs = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == owner.name]
@@ -887,12 +936,14 @@ def plan_inline(tree: ast.Module, src: Source, loc: Loc, an: Analysis) -> Inline
         if plan.entry is None:
             return f"{owner.name}() is not called from module level / the __main__ block"
         e = plan.entry
-        plan.exit_codes = (isinstance(e, ast.Expr) and isinstance(e.value, ast.Call) and
-                           dotted(e.value.func) in {"sys.exit", "exit", "quit"}) or (isinstance(e, ast.Raise) and
-                                                                                     isinstance(e.exc, ast.Call) and
-                                                                                     dotted(e.exc.func) == "SystemExit")
-        m = re.compile(r"(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(->[^:]*?)?\s*:",
-                       re.DOTALL).match(src.data[src.start(owner):].decode())
+        plan.exit_codes = (
+            isinstance(e, ast.Expr)
+            and isinstance(e.value, ast.Call)
+            and dotted(e.value.func) in {"sys.exit", "exit", "quit"}
+        ) or (isinstance(e, ast.Raise) and isinstance(e.exc, ast.Call) and dotted(e.exc.func) == "SystemExit")
+        m = re.compile(r"(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(->[^:]*?)?\s*:", re.DOTALL).match(
+            src.data[src.start(owner) :].decode()
+        )
         if not m:
             return "could not parse the function signature"
         plan.header_end = src.start(owner) + len(m.group(0).encode())
@@ -901,7 +952,7 @@ def plan_inline(tree: ast.Module, src: Source, loc: Loc, an: Analysis) -> Inline
         if owner.body[0].lineno <= owner.lineno:
             return "one-line __main__ block"
     else:
-        tail = body[pidx + 1:]
+        tail = body[pidx + 1 :]
         if any(is_main_guard(s) for s in tail):
             return "parse_args() at module level followed by a __main__ block"
         if var and any(isinstance(n, ast.Name) and n.id == var for s in body[:pidx] for n in ast.walk(s)):
@@ -914,7 +965,7 @@ def apply_inline(tree: ast.Module, src: Source, ctx: Ctx, loc: Loc, an: Analysis
     owner, body, pst, var = loc.owner, loc.body, plan.pst, plan.var
     root = an.root
     pidx = body.index(pst)
-    tail = body[pidx + 1:]
+    tail = body[pidx + 1 :]
     removed = {id(s) for s in an.handled} | {id(an.creation), id(pst)}
     kept = [s for s in body if id(s) not in removed]
     dests = {p.dest: p.name for p in root.params if not p.internal}
@@ -925,13 +976,18 @@ def apply_inline(tree: ast.Module, src: Source, ctx: Ctx, loc: Loc, an: Analysis
         ok = set()
         for st in tail:
             for n in ast.walk(st):
-                if (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load) and isinstance(n.value, ast.Name) and
-                        n.value.id == var and n.attr in dests):
+                if (
+                    isinstance(n, ast.Attribute)
+                    and isinstance(n.ctx, ast.Load)
+                    and isinstance(n.value, ast.Name)
+                    and n.value.id == var
+                    and n.attr in dests
+                ):
                     attrs.append(n)
                     ok.add(id(n.value))
-        if any(isinstance(n, ast.Name) and n.id == var and id(n) not in ok
-               for st in tail
-               for n in ast.walk(st)) or set(dests.values()) & identifiers_in(kept):
+        if any(isinstance(n, ast.Name) and n.id == var and id(n) not in ok for st in tail for n in ast.walk(st)) or set(
+            dests.values()
+        ) & identifiers_in(kept):
             mode = "ns"
     lines = cmd_prologue(root, ctx)
     if mode == "ns":
@@ -1042,30 +1098,36 @@ def render_bridge(ctx: Ctx, an: Analysis, run: str) -> str:
         return f"{deco}\ndef {name}{render_sig(cmd.params, ' -> None')}:\n{body}"
 
     if not multi:
-        out.append(func(
-            f"@{ctx.app}.command({cmd_kwargs(root)})",
-            ctx.unique("cli"),
-            root,
-            state_update(root, []),
-        ))
-    else:
-        if root.params or root.defaults:
-            out.append(func(
-                f"@{ctx.app}.callback()",
-                ctx.unique("_root"),
+        out.append(
+            func(
+                f"@{ctx.app}.command({cmd_kwargs(root)})",
+                ctx.unique("cli"),
                 root,
                 state_update(root, []),
-            ))
+            )
+        )
+    else:
+        if root.params or root.defaults:
+            out.append(
+                func(
+                    f"@{ctx.app}.callback()",
+                    ctx.unique("_root"),
+                    root,
+                    state_update(root, []),
+                )
+            )
         for sub in an.subs:
             assert sub.name is not None
             extra = [(an.sub_dest, q(sub.name))] if an.sub_dest else []
             fname = ctx.unique("cmd_" + py_name(sub.name))
-            out.append(func(
-                f"@{ctx.app}.command({cmd_kwargs(sub, sub.name)})",
-                fname,
-                sub,
-                state_update(sub, extra),
-            ))
+            out.append(
+                func(
+                    f"@{ctx.app}.command({cmd_kwargs(sub, sub.name)})",
+                    fname,
+                    sub,
+                    state_update(sub, extra),
+                )
+            )
     out.append(f'if __name__ == "__main__":\n{INDENT}{ctx.app}()')
     return "\n\n\n".join(part.rstrip() for part in out) + "\n"
 
@@ -1074,8 +1136,10 @@ def apply_bridge(tree: ast.Module, src: Source, ctx: Ctx, loc: Loc, an: Analysis
     "Apply bridge."
     entry = find_entry(tree)
     if loc.owner is tree or entry is None:
-        msg = (f"unsupported layout ({reason}). Move the parser into a function (or the __main__ block) "
-               "so it can be converted.")
+        msg = (
+            f"unsupported layout ({reason}). Move the parser into a function (or the __main__ block) "
+            "so it can be converted."
+        )
         raise ConversionError(msg)
     ctx.need("SimpleNamespace", "click")
     ctx.extra_defs.append(BRIDGE_DEFS)
@@ -1113,15 +1177,22 @@ def apply_bridge(tree: ast.Module, src: Source, ctx: Ctx, loc: Loc, an: Analysis
         )
         src.after_line(call_node.end_lineno, block)
     ctx.warnings.append(
-        f"note: used the bridge layout ({reason}); `args = parser.parse_args()` still exists in the output")
+        f"note: used the bridge layout ({reason}); `args = parser.parse_args()` still exists in the output"
+    )
 
 
 def check_leftovers(tree: ast.AST, an: Analysis, ctx: Ctx) -> None:
     "Check leftovers."
     handled = {id(n) for st in an.handled for n in ast.walk(st)}
     for n in ast.walk(tree):
-        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in PARSER_METHODS and
-                isinstance(n.func.value, ast.Name) and n.func.value.id in an.table and id(n) not in handled):
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr in PARSER_METHODS
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id in an.table
+            and id(n) not in handled
+        ):
             ctx.warn(
                 n,
                 f"{n.func.attr}() is not at the top level of the parser block - NOT converted",
@@ -1152,8 +1223,12 @@ def finalize(text: str, ctx: Ctx) -> str:
     for i, node in enumerate(tree.body):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             anchor = node
-        elif (i == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and
-              isinstance(node.value.value, str)):
+        elif (
+            i == 0
+            and isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
             doc = node
         else:
             break
@@ -1163,8 +1238,9 @@ def finalize(text: str, ctx: Ctx) -> str:
         keep = []
         for a in node.names:
             bname = a.asname or a.name.split(".")[0]
-            is_argparse = (a.name.split(".")[0] == "argparse"
-                           if isinstance(node, ast.Import) else node.module == "argparse")
+            is_argparse = (
+                a.name.split(".")[0] == "argparse" if isinstance(node, ast.Import) else node.module == "argparse"
+            )
             if is_argparse and a.name != "*" and bname not in used:
                 continue
             keep.append(a)
@@ -1173,8 +1249,11 @@ def finalize(text: str, ctx: Ctx) -> str:
             if not keep:
                 src.delete_stmt(node)
             else:
-                new = (ast.Import(names=keep) if isinstance(node, ast.Import) else ast.ImportFrom(
-                    module=node.module, names=keep, level=node.level))
+                new = (
+                    ast.Import(names=keep)
+                    if isinstance(node, ast.Import)
+                    else ast.ImportFrom(module=node.module, names=keep, level=node.level)
+                )
                 src.replace(src.start(node), src.end(node), ast.unparse(new))
     missing = [n for n in ctx.needed if n not in bound]
     std = sorted(

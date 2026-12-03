@@ -156,7 +156,9 @@ def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(description="Convert a vCard (.vcf) file to JSON or CSV.",)
+    parser = argparse.ArgumentParser(
+        description="Convert a vCard (.vcf) file to JSON or CSV.",
+    )
     parser.add_argument(
         "input",
         type=Path,

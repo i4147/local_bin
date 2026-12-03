@@ -87,18 +87,20 @@ def build_html(sections: Sequence[tuple[str, str]]) -> str:
     out.append("<!DOCTYPE html>")
     out.append('<html lang="en"><head><meta charset="utf-8">')
     out.append(f"<title>Python {version} Standard Library</title>")
-    out.append("<style>"
-               "body{font-family:system-ui,sans-serif;max-width:1000px;"
-               "margin:2em auto;padding:0 1em;line-height:1.4;}"
-               "h1{border-bottom:2px solid #333;}"
-               ".module{margin-top:2.5em;border-top:1px solid #ccc;padding-top:1em;}"
-               "pre{background:#f4f4f4;padding:.6em;overflow-x:auto;}"
-               ".toc{columns:3;column-gap:2em;}"
-               ".toc ul{padding-left:1.2em;margin:.3em 0;}"
-               ".toc a{text-decoration:none;color:#0b5fbf;}"
-               "a{color:#0b5fbf;}"
-               "dt{font-family:monospace;}"
-               "</style>")
+    out.append(
+        "<style>"
+        "body{font-family:system-ui,sans-serif;max-width:1000px;"
+        "margin:2em auto;padding:0 1em;line-height:1.4;}"
+        "h1{border-bottom:2px solid #333;}"
+        ".module{margin-top:2.5em;border-top:1px solid #ccc;padding-top:1em;}"
+        "pre{background:#f4f4f4;padding:.6em;overflow-x:auto;}"
+        ".toc{columns:3;column-gap:2em;}"
+        ".toc ul{padding-left:1.2em;margin:.3em 0;}"
+        ".toc a{text-decoration:none;color:#0b5fbf;}"
+        "a{color:#0b5fbf;}"
+        "dt{font-family:monospace;}"
+        "</style>"
+    )
     out.append("</head><body>")
     out.append(f"<h1>Python {version} Standard Library</h1>")
     out.append(f"<p>Generated {generated} on {sys.platform} &mdash; {len(sections)} modules.</p>")

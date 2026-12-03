@@ -136,7 +136,9 @@ def dedup_value(value: Any) -> Any:
     return value
 
 
-def expand_inputs(input_specs: Sequence[str],) -> tuple[list[Path], list[tuple[Path, str]]]:
+def expand_inputs(
+    input_specs: Sequence[str],
+) -> tuple[list[Path], list[tuple[Path, str]]]:
     """Expand inputs."""
     paths: list[Path] = []
     failed: list[tuple[Path, str]] = []
@@ -191,20 +193,20 @@ def write_json_exclusively(path: Path, value: Any, sort_keys: bool = False) -> N
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Merge JSON files with matching schemas, including bilingual string dictionaries.")
-    parser.add_argument("inputs",
-                        nargs="+",
-                        help="Input JSON files or glob patterns; quote patterns containing wildcards")
+        description="Merge JSON files with matching schemas, including bilingual string dictionaries."
+    )
+    parser.add_argument(
+        "inputs", nargs="+", help="Input JSON files or glob patterns; quote patterns containing wildcards"
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path.cwd(),
         help="Directory for a randomly named output file (default: current directory)",
     )
-    parser.add_argument("--output",
-                        type=Path,
-                        default=None,
-                        help="Write to this exact path; existing files are not overwritten")
+    parser.add_argument(
+        "--output", type=Path, default=None, help="Write to this exact path; existing files are not overwritten"
+    )
     parser.add_argument(
         "--conflict",
         choices=["last", "first", "list", "error"],
@@ -218,11 +220,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Remove duplicate list items and repeated values after merging",
     )
-    parser.add_argument("-s",
-                        "--sort-keys",
-                        action="store_true",
-                        default=False,
-                        help="Sort object keys in the output JSON")
+    parser.add_argument(
+        "-s", "--sort-keys", action="store_true", default=False, help="Sort object keys in the output JSON"
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",

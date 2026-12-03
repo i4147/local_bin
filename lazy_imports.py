@@ -504,8 +504,11 @@ def classify_context(name_node: Any, builder: Any):
                 return ("function", p, detail)
             if any(cur is d for d in p.decorator_list):
                 detail = "decorator of %s()" % p.name
-            elif (cur is p.args or any(cur is d for d in p.args.defaults) or
-                  any(cur is d for d in p.args.kw_defaults if d is not None)):
+            elif (
+                cur is p.args
+                or any(cur is d for d in p.args.defaults)
+                or any(cur is d for d in p.args.kw_defaults if d is not None)
+            ):
                 detail = "default argument of %s()" % p.name
         elif isinstance(p, ast.ClassDef):
             if any(cur is b for b in p.body):
@@ -523,7 +526,6 @@ def classify_context(name_node: Any, builder: Any):
 
 
 class Analyzer:
-
     def __init__(self, path: Path, source: str, tree: ast.AST, constraint_names: Any, star_imported: Any) -> None:
         self.path = path
         self.source = source
@@ -717,7 +719,8 @@ class Analyzer:
                 fake = ast.Name(id=alias.name, ctx=ast.Load())
                 fake.lineno = alias.stmt.lineno
                 alias.uses.append(
-                    UseSite(fake, "runtime_annot", None, "quoted reference inside an evaluated annotation"))
+                    UseSite(fake, "runtime_annot", None, "quoted reference inside an evaluated annotation")
+                )
             elif alias.name in self.lazy_annot_names and not self.uses_get_type_hints:
                 fake = ast.Name(id=alias.name, ctx=ast.Load())
                 fake.lineno = alias.stmt.lineno
@@ -746,7 +749,7 @@ class Analyzer:
 def side_effect_reason(analyzer: Any, alias: Any) -> str | None:
     """Return a reason string when the alias must stay for side effects."""
     lines = analyzer.source_lines
-    text = "\n".join(lines[alias.stmt.lineno - 1:alias.stmt.end_lineno]).lower()
+    text = "\n".join(lines[alias.stmt.lineno - 1 : alias.stmt.end_lineno]).lower()
     if "noqa" in text:
         return 'flagged with "# noqa"'
     for marker in SIDE_EFFECT_MARKERS:
@@ -788,9 +791,11 @@ def keep_reason_for(analyzer: Any, alias: Any):
     if "class" in kinds:
         return "needed at import time (class-level attribute)"
     if "runtime_annot" in kinds:
-        return "used in runtime-evaluated annotations (%s)" % ("annotations are evaluated via get_type_hints()"
-                                                               if analyzer.uses_get_type_hints else
-                                                               "file lacks 'from __future__ import annotations'")
+        return "used in runtime-evaluated annotations (%s)" % (
+            "annotations are evaluated via get_type_hints()"
+            if analyzer.uses_get_type_hints
+            else "file lacks 'from __future__ import annotations'"
+        )
     return None
 
 
@@ -831,7 +836,6 @@ def decide(analyzer: Any) -> None:
 
 
 class Rewriter:
-
     def __init__(self, analyzer: Any) -> None:
         self.a = analyzer
         self.source = analyzer.source
@@ -901,13 +905,13 @@ class Rewriter:
         if tail.strip().startswith("#"):
             end = line_end
         if end < len(self.source):
-            if self.source[end:end + 2] == "\r\n":
+            if self.source[end : end + 2] == "\r\n":
                 end += 2
-            elif self.source[end:end + 1] == "\n":
+            elif self.source[end : end + 1] == "\n":
                 end += 1
         # collapse a leftover blank line between two blank lines
-        before = self.source[max(0, start - 2):start]
-        if before.endswith("\n\n") and self.source[end:end + 1] == "\n":
+        before = self.source[max(0, start - 2) : start]
+        if before.endswith("\n\n") and self.source[end : end + 1] == "\n":
             end += 1
         self.add_edit(start, end, "")
 
@@ -925,7 +929,7 @@ class Rewriter:
         for st in owner.body:
             if st.lineno > owner.lineno:
                 line = self.lines[st.lineno - 1]
-                stripped = line[:len(line) - len(line.lstrip())]
+                stripped = line[: len(line) - len(line.lstrip())]
                 if stripped.strip() == "":
                     return stripped
         return None
@@ -993,8 +997,10 @@ class Rewriter:
                 x.keep_reason = reason
             x.targets = None
             x.to_typing = False
-        self.logs.append("%s:%d: kept %s at module level (%s)" %
-                         (self.a.path.name, stmt.lineno, self.canonical_stmt(stmt, aliases), reason))
+        self.logs.append(
+            "%s:%d: kept %s at module level (%s)"
+            % (self.a.path.name, stmt.lineno, self.canonical_stmt(stmt, aliases), reason)
+        )
 
     def run(self) -> None:
         a = self.a
@@ -1025,8 +1031,10 @@ class Rewriter:
                     moving.remove(x)
                     bad.append(x)
             if bad:
-                self.logs.append("%s:%d: kept %s at module level (one-line target function)" %
-                                 (self.a.path.name, stmt.lineno, self.canonical_stmt(stmt, bad)))
+                self.logs.append(
+                    "%s:%d: kept %s at module level (one-line target function)"
+                    % (self.a.path.name, stmt.lineno, self.canonical_stmt(stmt, bad))
+                )
 
             moving = [x for x in aliases if x.targets]
             to_tc = [x for x in aliases if x.to_typing]
@@ -1046,12 +1054,15 @@ class Rewriter:
             # commit: function insertions
             for x in moving:
                 if a.verbose_logging:
-                    self.logs.append("%s:%d: moved %s into %s()" % (
-                        self.a.path.name,
-                        stmt.lineno,
-                        self.canonical_stmt(stmt, [x]),
-                        ", ".join(f.name for f in x.targets),
-                    ))
+                    self.logs.append(
+                        "%s:%d: moved %s into %s()"
+                        % (
+                            self.a.path.name,
+                            stmt.lineno,
+                            self.canonical_stmt(stmt, [x]),
+                            ", ".join(f.name for f in x.targets),
+                        )
+                    )
                 for f in x.targets:
                     entry = moves.setdefault(id(f), (f, []))
                     xs = [y for y in moving if f in y.targets]
@@ -1109,7 +1120,7 @@ def scan_repo_constraints(root: Path, target_names: Iterable[Any]) -> tuple[dict
             if node.level:
                 if node.level - 1 > len(parts):
                     continue
-                base = parts[:len(parts) - (node.level - 1)] if node.level > 1 else parts
+                base = parts[: len(parts) - (node.level - 1)] if node.level > 1 else parts
                 resolved = ".".join(base + ([node.module] if node.module else []))
             else:
                 resolved = node.module
@@ -1141,9 +1152,7 @@ def constraints_for(path: Path) -> tuple[Any, bool]:
 # --------------------------------------------------------------------------
 
 
-def read_source(path: Path) -> tuple[
-        str,
-]:
+def read_source(path: Path) -> tuple[str,]:
     """Read the file honouring PEP 263 encoding declarations; return (text, enc)."""
     import io
     import tokenize
@@ -1184,7 +1193,8 @@ def diff_text(path: Path, old: str, new: str) -> str:
             new.splitlines(keepends=True),
             fromfile="%s (before)" % path,
             tofile="%s (after)" % path,
-        ))
+        )
+    )
 
 
 def process_file(path: Path, args: list[Any]) -> tuple[bool, list[Any]]:
@@ -1209,8 +1219,10 @@ def process_file(path: Path, args: list[Any]) -> tuple[bool, list[Any]]:
 
     for x in analyzer.candidates:
         if x.keep_reason and x.keep_reason != SILENT and (args.verbose or log_always(x.keep_reason)):
-            logs.append("%s:%d: kept %s at module level (%s)" %
-                        (path.name, x.stmt.lineno, rewriter.canonical_stmt(x.stmt, [x]), x.keep_reason))
+            logs.append(
+                "%s:%d: kept %s at module level (%s)"
+                % (path.name, x.stmt.lineno, rewriter.canonical_stmt(x.stmt, [x]), x.keep_reason)
+            )
     logs.extend(rewriter.logs)
 
     if not rewriter.edits:
@@ -1231,8 +1243,10 @@ def process_file(path: Path, args: list[Any]) -> tuple[bool, list[Any]]:
         with open(path, "w", encoding=encoding, newline="") as fh:
             fh.write(new_source)
     verb = "would rewrite" if (args.check or args.diff) else "rewrote"
-    logs.append("%s: %s (%d import(s) moved into functions, %d under TYPE_CHECKING)" %
-                (path.name, verb, move_count, typing_count))
+    logs.append(
+        "%s: %s (%d import(s) moved into functions, %d under TYPE_CHECKING)"
+        % (path.name, verb, move_count, typing_count)
+    )
     return True, logs
 
 

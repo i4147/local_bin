@@ -52,7 +52,6 @@ except ImportError:
     _HAS_LOGURU = False
 
     class _FallbackLogger:
-
         def info(self, m: str) -> None:
             print(m)
 
@@ -320,7 +319,7 @@ def _worker_decompress_xz(args: tuple[str, bool, bool]) -> FileResult:
         return FileResult(src, False, "not a .xz file")
     try:
         if handle_tar_xz and src.name.endswith(TAR_XZ_SUFFIX):
-            out_dir = src.with_name(src.name[:-len(TAR_XZ_SUFFIX)])
+            out_dir = src.with_name(src.name[: -len(TAR_XZ_SUFFIX)])
             out_dir.mkdir(exist_ok=True)
             with tarfile.open(src, "r:xz") as tar:
                 tar.extractall(path=out_dir, filter="data")
@@ -369,8 +368,8 @@ def _worker_tar_dir(args: tuple[str, int, bool, bool]) -> dict[str, Any]:
             raise FileExistsError(msg)
         orig_size = dir_size(src)
         with (
-                lzma.open(dst, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz_f,
-                tarfile.open(fileobj=xz_f, mode="w", dereference=False) as tar,
+            lzma.open(dst, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz_f,
+            tarfile.open(fileobj=xz_f, mode="w", dereference=False) as tar,
         ):
             tar.add(src, arcname=src.name, recursive=True)
         if verify:
@@ -443,8 +442,11 @@ def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
             with tarfile.open(fileobj=buf, mode="w") as tar:
                 tar.add(src, arcname=src.name)
             cdata = _pylzma_compress_blob(buf.getvalue())
-            dst = ((out_dir / f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}")
-                   if out_dir else src.with_name(f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}"))
+            dst = (
+                (out_dir / f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}")
+                if out_dir
+                else src.with_name(f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}")
+            )
             atomic_write(dst, cdata)
             if not keep:
                 shutil.rmtree(src)
@@ -487,7 +489,7 @@ def _worker_pylzma_un7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
         data = src.read_bytes()
         raw = _pylzma_decompress_blob(data)
         if src.name.endswith(f"{TAR_SUFFIX}{SEVENZ_SUFFIX}"):
-            stem = src.name[:-len(f"{TAR_SUFFIX}{SEVENZ_SUFFIX}")]
+            stem = src.name[: -len(f"{TAR_SUFFIX}{SEVENZ_SUFFIX}")]
             target_dir = (out_dir / stem) if out_dir else src.with_name(stem)
             target_dir.mkdir(parents=True, exist_ok=True)
             with tarfile.open(fileobj=io.BytesIO(raw), mode="r") as tar:
@@ -504,7 +506,7 @@ def _worker_pylzma_un7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
                 was_tarred=True,
             )
         if src.name.endswith(SEVENZ_SUFFIX):
-            stem = src.name[:-len(SEVENZ_SUFFIX)]
+            stem = src.name[: -len(SEVENZ_SUFFIX)]
             dst = (out_dir / stem) if out_dir else src.with_name(stem)
             atomic_write(dst, raw)
             if not keep:
@@ -530,7 +532,7 @@ def _chunked_compress_file(src: Path, dst: Path, chunk_size: int, workers: int) 
     data = src.read_bytes()
     total = len(data)
     n_chunks = (total + chunk_size - 1) // chunk_size
-    chunks = [data[i * chunk_size:(i + 1) * chunk_size] for i in range(n_chunks)]
+    chunks = [data[i * chunk_size : (i + 1) * chunk_size] for i in range(n_chunks)]
     with Pool(processes=workers) as pool:
         compressed = pool.map(_pylzma_compress_chunk, chunks)
     with dst.open("wb") as fh:
@@ -673,7 +675,8 @@ def _print_summary(results: Sequence[FileResult]) -> None:
 
 def _tar_top_level_dirs(root: Path, preset: int, workers: int) -> list[dict[str, Any]]:
     subdirs = [
-        p for p in root.iterdir()
+        p
+        for p in root.iterdir()
         if p.is_dir() and not p.is_symlink() and not p.name.startswith(".") and p.name not in SKIP_DIRS
     ]
     if not subdirs:
@@ -799,9 +802,11 @@ def cmd_tar_dirs(args: argparse.Namespace) -> int:
             mark = "✅" if r["success"] else "❌"
             if r["success"]:
                 ratio = r["compressed_size"] / r["original_size"] * 100 if r["original_size"] else 0.0
-                print(f"{mark} {r['message']:<45} took={r['elapsed']:.1f}s "
-                      f"{format_size(r['original_size'])} → "
-                      f"{format_size(r['compressed_size'])} ({ratio:.1f}%)")
+                print(
+                    f"{mark} {r['message']:<45} took={r['elapsed']:.1f}s "
+                    f"{format_size(r['original_size'])} → "
+                    f"{format_size(r['compressed_size'])} ({ratio:.1f}%)"
+                )
                 ok += 1
             else:
                 print(f"{mark} {r['message']}  took={r['elapsed']:.1f}s")
@@ -976,9 +981,12 @@ def cmd_lzma_chunk(args: argparse.Namespace) -> int:
         worker = _worker_lzma_chunk_decompress
     else:
         files = [
-            p for p in cwd.glob("*") if p.is_file() and not p.is_symlink() and not any(
-                p.name.endswith(s)
-                for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip")) and p.stat().st_size >= 1024
+            p
+            for p in cwd.glob("*")
+            if p.is_file()
+            and not p.is_symlink()
+            and not any(p.name.endswith(s) for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip"))
+            and p.stat().st_size >= 1024
         ]
         if not files:
             print("No files to compress")
@@ -1046,29 +1054,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_PRESET,
         help=f"xz preset 0-9 (default: {DEFAULT_PRESET})",
     )
-    sub_0.add_argument("--threads",
-                       type=int,
-                       default=DEFAULT_THREADS,
-                       help=f"Threads per compression job (default: {DEFAULT_THREADS})")
+    sub_0.add_argument(
+        "--threads", type=int, default=DEFAULT_THREADS, help=f"Threads per compression job (default: {DEFAULT_THREADS})"
+    )
     sub_0.add_argument(
         "--backend",
         choices=["auto", "lzma_mt", "lzmamt", "lzma"],
         default="auto",
         help="Compression backend (default: auto)",
     )
-    sub_0.add_argument("-e",
-                       "--extensions",
-                       action="append",
-                       default=None,
-                       help="Only compress files with these extensions")
-    sub_0.add_argument("--no-skip-compressed",
-                       action="store_true",
-                       default=False,
-                       help="Do not skip already-compressed extensions")
-    sub_0.add_argument("--tar-subdirs",
-                       action="store_true",
-                       default=False,
-                       help="Tar top-level subdirs first, then compress")
+    sub_0.add_argument(
+        "-e", "--extensions", action="append", default=None, help="Only compress files with these extensions"
+    )
+    sub_0.add_argument(
+        "--no-skip-compressed", action="store_true", default=False, help="Do not skip already-compressed extensions"
+    )
+    sub_0.add_argument(
+        "--tar-subdirs", action="store_true", default=False, help="Tar top-level subdirs first, then compress"
+    )
     sub_0.add_argument(
         "--auto-tar-dirs",
         action="store_true",
@@ -1086,16 +1089,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub_0.set_defaults(func=cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="Recursively decompress .xz files")
-    sub_1.add_argument("--handle-tar-xz",
-                       action="store_true",
-                       default=False,
-                       help="Extract `*.tar.xz` files into directories")
+    sub_1.add_argument(
+        "--handle-tar-xz", action="store_true", default=False, help="Extract `*.tar.xz` files into directories"
+    )
     sub_1.set_defaults(func=cmd_decompress)
     sub_2 = subparsers.add_parser("tar-dirs", help="Pack each top-level subdirectory into .tar.xz")
-    sub_2.add_argument("directory",
-                       nargs="?",
-                       default=".",
-                       help="Directory containing the subdirectories (default: cwd)")
+    sub_2.add_argument(
+        "directory", nargs="?", default=".", help="Directory containing the subdirectories (default: cwd)"
+    )
     sub_2.add_argument(
         "--preset",
         type=int,
@@ -1104,10 +1105,9 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"xz preset 0-9 (default: {DEFAULT_PRESET})",
     )
     sub_2.add_argument("--keep-orig", action="store_true", default=False, help="Keep the source subdirectory")
-    sub_2.add_argument("--no-verify",
-                       action="store_true",
-                       default=False,
-                       help="Skip archive verification (faster, riskier)")
+    sub_2.add_argument(
+        "--no-verify", action="store_true", default=False, help="Skip archive verification (faster, riskier)"
+    )
     sub_2.set_defaults(func=cmd_tar_dirs)
     sub_3 = subparsers.add_parser("archive-cwd", help="Archive cwd to ../<cwd>.tar.xz and delete it")
     sub_3.set_defaults(func=cmd_archive_cwd)
@@ -1115,20 +1115,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub_4.add_argument("paths", nargs="*", help="Files / directories (default: cwd recursively)")
     sub_4.add_argument("-d", "--decompress", action="store_true", default=False, help="Decompress mode")
     sub_4.add_argument("-k", "--keep", action="store_true", default=False, help="Keep originals after processing")
-    sub_4.add_argument("--output-dir",
-                       default=None,
-                       help="Write outputs into this directory (compress_pylzma.py behaviour)")
-    sub_4.add_argument("--tar-subdirs",
-                       action="store_true",
-                       default=False,
-                       help="(Accepted for parity; directories are always tarred)")
+    sub_4.add_argument(
+        "--output-dir", default=None, help="Write outputs into this directory (compress_pylzma.py behaviour)"
+    )
+    sub_4.add_argument(
+        "--tar-subdirs", action="store_true", default=False, help="(Accepted for parity; directories are always tarred)"
+    )
     sub_4.set_defaults(func=cmd_7z)
     sub_5 = subparsers.add_parser("lzma-chunk", help="pylzma chunked .lzma codec (max compression)")
-    sub_5.add_argument("-c",
-                       "--compress",
-                       action=argparse.BooleanOptionalAction,
-                       default=True,
-                       help="Compress (default)")
+    sub_5.add_argument(
+        "-c", "--compress", action=argparse.BooleanOptionalAction, default=True, help="Compress (default)"
+    )
     sub_5.add_argument("-d", "--decompress", action="store_true", default=False, help="Decompress .lzma files")
     sub_5.add_argument(
         "--chunk-size",

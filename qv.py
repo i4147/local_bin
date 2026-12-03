@@ -545,7 +545,7 @@ def _decode(raw: bytes, encoding: str, detect: bool) -> tuple[str, str | None]:
 def _hex_dump(raw: bytes) -> str:
     lines = []
     for off in range(0, len(raw), 16):
-        chunk = raw[off:off + 16]
+        chunk = raw[off : off + 16]
         hexes = " ".join(f"{b:02x}" for b in chunk)
         ascii_ = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
         lines.append(f"{off:08x}  {hexes:<47}  {ascii_}")
@@ -581,7 +581,7 @@ def load_file(path: Path, root: Path, args: argparse.Namespace) -> LoadedFile:
     if binary:
         if args.binary == "skip":
             return LoadedFile(path, rel, [], size, binary=True, sha256=sha)
-        head = raw[:args.binary_bytes]
+        head = raw[: args.binary_bytes]
         dump = _hex_dump(head) if args.binary == "hex" else _b64_dump(head)
         return LoadedFile(path, rel, [], size, binary=True, binary_dump=dump, sha256=sha)
 
@@ -660,8 +660,12 @@ def apply_content_policy(all_lines: list[str], policy: ContentPolicy) -> tuple[l
         items = [(i, t.rstrip()) for i, t in items]
 
     if policy.range_start is not None or policy.range_end is not None:
-        items = [(i, t) for i, t in items if (policy.range_start is None or i >= policy.range_start) and
-                 (policy.range_end is None or i <= policy.range_end)]
+        items = [
+            (i, t)
+            for i, t in items
+            if (policy.range_start is None or i >= policy.range_start)
+            and (policy.range_end is None or i <= policy.range_end)
+        ]
 
     if policy.grep is not None:
         items = _grep_filter(items, policy.grep, policy.invert, policy.context)
@@ -670,12 +674,12 @@ def apply_content_policy(all_lines: list[str], policy: ContentPolicy) -> tuple[l
 
     if policy.range_start is None and policy.range_end is None:
         if policy.head is not None and len(items) > policy.head:
-            items = items[:policy.head]
+            items = items[: policy.head]
         elif policy.tail is not None and len(items) > policy.tail:
-            items = items[-policy.tail:]
+            items = items[-policy.tail :]
 
     if policy.max_lines is not None and len(items) > policy.max_lines:
-        items = items[:policy.max_lines]
+        items = items[: policy.max_lines]
 
     return items, matched, total
 
@@ -689,7 +693,7 @@ def _format_line(idx: int, text: str, args: argparse.Namespace, highlight: re.Pa
     if args.tab_width:
         text = text.expandtabs(args.tab_width)
     if args.truncate_lines and len(text) > args.truncate_lines:
-        text = text[:max(0, args.truncate_lines - 1)] + "…"
+        text = text[: max(0, args.truncate_lines - 1)] + "…"
     if highlight is not None and args.color != "never":
         text = highlight.sub(lambda m: f"\033[1;31m{m.group(0)}\033[0m", text)
     if args.line_numbers:
@@ -1047,7 +1051,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="fileview",
         description=(
-            "Page through files. By default only the head of each file is shown; use -f/--full for complete content."),
+            "Page through files. By default only the head of each file is shown; use -f/--full for complete content."
+        ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("root", nargs="?", default=".", help="root directory to scan")

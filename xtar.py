@@ -75,7 +75,8 @@ RAW_TYPES: frozenset[str] = frozenset({"zst", "br", "lz4"})
 PY7ZR_ERRORS: tuple[type[BaseException], ...] = tuple(
     getattr(py7zr.exceptions, name)
     for name in ("Py7zrError", "ArchiveError", "Bad7zFile")
-    if hasattr(py7zr.exceptions, name))
+    if hasattr(py7zr.exceptions, name)
+)
 ARCHIVE_ERRORS: tuple[type[BaseException], ...] = (
     tarfile.TarError,
     lzma.LZMAError,
@@ -179,8 +180,8 @@ def open_tar(path: Path, compression_type: str) -> Generator[tarfile.TarFile]:
             yield tar
         return
     with (
-            decompression_stream(path, compression_type) as reader,
-            tarfile.open(fileobj=reader, mode="r|") as tar,
+        decompression_stream(path, compression_type) as reader,
+        tarfile.open(fileobj=reader, mode="r|") as tar,
     ):
         yield tar
 
@@ -266,8 +267,8 @@ def extract_archive(archive_path: Path) -> bool:
             src: BinaryIO
             dst: BinaryIO
             with (
-                    decompression_stream(archive_path, compression_type) as src,
-                    open(target, "wb") as dst,
+                decompression_stream(archive_path, compression_type) as src,
+                open(target, "wb") as dst,
             ):
                 shutil.copyfileobj(src, dst)
             names = [target.name]
@@ -292,7 +293,8 @@ def find_archives(directory: str = ".") -> list[Path]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Extract supported archives; originals are removed after successful extraction.")
+        description="Extract supported archives; originals are removed after successful extraction."
+    )
     parser.add_argument(
         "archives",
         nargs="*",

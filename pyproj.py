@@ -32,8 +32,9 @@ GITHUB_API: Final[str] = "https://api.github.com"
 DEFAULT_BRANCH: Final[str] = "main"
 SCAFFOLD_VERSION: Final[str] = "2.0.0"
 DEFAULT_VERSION: Final[str] = "0.1.0"
-DEFAULT_CONFIG_PATH: Final[Path] = (Path(os.environ.get("XDG_CONFIG_HOME",
-                                                        Path.home() / ".config")) / "scaffold" / "config.toml")
+DEFAULT_CONFIG_PATH: Final[Path] = (
+    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "scaffold" / "config.toml"
+)
 RESERVED_NAMES: Final[set[str]] = {
     "test",
     "tests",
@@ -479,8 +480,13 @@ def render_setup_py(cfg: ProjectConfig) -> str:
             else:
                 ext_args = f'Extension("{cfg.name}", ["{pkg}/__init__.pyx"]'
             exts = [
-                ext_args + (", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) +
-                            "]" if cfg.cython_include_dirs else "") + ")"
+                ext_args
+                + (
+                    ", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]"
+                    if cfg.cython_include_dirs
+                    else ""
+                )
+                + ")"
             ]
             if cfg.with_cli:
                 if cfg.cython_pure_python:
@@ -492,32 +498,39 @@ def render_setup_py(cfg: ProjectConfig) -> str:
                 ext_args = f'Extension("{cfg.name}", ["{cfg.name}.py"]'
             else:
                 ext_args = f'Extension("{cfg.name}", ["{cfg.name}.pyx"]'
-            extra = (", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) +
-                     "]" if cfg.cython_include_dirs else "")
+            extra = (
+                ", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]"
+                if cfg.cython_include_dirs
+                else ""
+            )
             exts = [ext_args + extra + ")"]
         ext_lines = ",\n    ".join(exts)
-        return ("from setuptools import Extension, setup\n"
-                "from Cython.Build import cythonize\n\n"
-                "extensions = [\n    " + ext_lines + ",\n]\n\n"
-                "setup(\n"
-                "    ext_modules=cythonize(\n"
-                "        extensions,\n"
-                f"        compiler_directives={{{d_str}}},\n"
-                f"        annotate={cfg.cython_annotate},\n"
-                "    ),\n"
-                ")\n")
+        return (
+            "from setuptools import Extension, setup\n"
+            "from Cython.Build import cythonize\n\n"
+            "extensions = [\n    " + ext_lines + ",\n]\n\n"
+            "setup(\n"
+            "    ext_modules=cythonize(\n"
+            "        extensions,\n"
+            f"        compiler_directives={{{d_str}}},\n"
+            f"        annotate={cfg.cython_annotate},\n"
+            "    ),\n"
+            ")\n"
+        )
     return SETUP_PY_SHIM
 
 
 def render_setup_cfg(cfg: ProjectConfig) -> str:
     "Render setup cfg."
     if cfg.layout == "package":
-        return ("[options]\n"
-                "package_dir =\n    = src\n"
-                "packages = find:\n"
-                f"python_requires = {cfg.python}\n\n"
-                "[options.packages.find]\n"
-                "where = src\n")
+        return (
+            "[options]\n"
+            "package_dir =\n    = src\n"
+            "packages = find:\n"
+            f"python_requires = {cfg.python}\n\n"
+            "[options.packages.find]\n"
+            "where = src\n"
+        )
     if cfg.layout == "single":
         return f"[options]\npy_modules = {cfg.name}\npython_requires = {cfg.python}\n"
     return f"[options]\npython_requires = {cfg.python}\n"
@@ -530,36 +543,42 @@ def render_init_py(cfg: ProjectConfig) -> str:
 
 def render_cli_py_typer(cfg: ProjectConfig) -> str:
     "Render cli py typer."
-    return ("import typer\n"
-            "from rich.console import Console\n\n"
-            "app = typer.Typer()\n"
-            "console = Console()\n\n\n"
-            "@app.command()\n"
-            "def main() -> None:\n"
-            '    console.print("Hello from ' + cfg.name + '")\n\n\n'
-            'if __name__ == "__main__":\n'
-            "    app()\n")
+    return (
+        "import typer\n"
+        "from rich.console import Console\n\n"
+        "app = typer.Typer()\n"
+        "console = Console()\n\n\n"
+        "@app.command()\n"
+        "def main() -> None:\n"
+        '    console.print("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "    app()\n"
+    )
 
 
 def render_cli_py_argparse(cfg: ProjectConfig) -> str:
     "Render cli py argparse."
-    return ("import argparse\n\n\n"
-            "def main() -> None:\n"
-            '    parser = argparse.ArgumentParser(prog="' + cfg.name + '")\n'
-            "    parser.parse_args()\n"
-            '    print("Hello from ' + cfg.name + '")\n\n\n'
-            'if __name__ == "__main__":\n'
-            "        raise SystemExit(main())\n")
+    return (
+        "import argparse\n\n\n"
+        "def main() -> None:\n"
+        '    parser = argparse.ArgumentParser(prog="' + cfg.name + '")\n'
+        "    parser.parse_args()\n"
+        '    print("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "        raise SystemExit(main())\n"
+    )
 
 
 def render_cli_py_click(cfg: ProjectConfig) -> str:
     "Render cli py click."
-    return ("import click\n\n\n"
-            "@click.command()\n"
-            "def main() -> None:\n"
-            '    click.echo("Hello from ' + cfg.name + '")\n\n\n'
-            'if __name__ == "__main__":\n'
-            "        raise SystemExit(main())\n")
+    return (
+        "import click\n\n\n"
+        "@click.command()\n"
+        "def main() -> None:\n"
+        '    click.echo("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "        raise SystemExit(main())\n"
+    )
 
 
 def render_cli_py(cfg: ProjectConfig) -> str:
@@ -664,16 +683,20 @@ def render_test(cfg: ProjectConfig) -> str:
         has_main = cfg.with_cli or cfg.module_vars
     if cfg.tests_framework == "unittest":
         if has_main:
-            return ("import unittest\n\n"
-                    f"from {import_target} import main\n\n\n"
-                    "class TestMain(unittest.TestCase):\n"
-                    "    def test_main(self) -> None:\n"
-                    "            raise SystemExit(main())\n")
-        return ("import unittest\n\n"
-                f"import {import_target}\n\n\n"
-                "class TestImport(unittest.TestCase):\n"
-                "    def test_import(self) -> None:\n"
-                f"        self.assertIsNotNone({import_target})\n")
+            return (
+                "import unittest\n\n"
+                f"from {import_target} import main\n\n\n"
+                "class TestMain(unittest.TestCase):\n"
+                "    def test_main(self) -> None:\n"
+                "            raise SystemExit(main())\n"
+            )
+        return (
+            "import unittest\n\n"
+            f"import {import_target}\n\n\n"
+            "class TestImport(unittest.TestCase):\n"
+            "    def test_import(self) -> None:\n"
+            f"        self.assertIsNotNone({import_target})\n"
+        )
     if has_main:
         return f"from {import_target} import main\n\n\ndef test_main() -> None:\n        raise SystemExit(main())\n"
     return f"import {import_target}\n\n\ndef test_import() -> None:\n    assert {import_target} is not None\n"
@@ -694,55 +717,61 @@ def render_license(cfg: ProjectConfig) -> str:
 
 def render_pre_commit(_cfg: ProjectConfig) -> str:
     "Render pre commit."
-    return ("repos:\n"
-            "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
-            "    rev: v0.6.9\n"
-            "    hooks:\n"
-            "      - id: ruff\n"
-            "      - id: ruff-format\n"
-            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
-            "    rev: v4.6.0\n"
-            "    hooks:\n"
-            "      - id: trailing-whitespace\n"
-            "      - id: end-of-file-fixer\n"
-            "      - id: check-yaml\n"
-            "      - id: check-toml\n"
-            "      - id: check-added-large-files\n")
+    return (
+        "repos:\n"
+        "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+        "    rev: v0.6.9\n"
+        "    hooks:\n"
+        "      - id: ruff\n"
+        "      - id: ruff-format\n"
+        "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+        "    rev: v4.6.0\n"
+        "    hooks:\n"
+        "      - id: trailing-whitespace\n"
+        "      - id: end-of-file-fixer\n"
+        "      - id: check-yaml\n"
+        "      - id: check-toml\n"
+        "      - id: check-added-large-files\n"
+    )
 
 
 def render_ci_github(cfg: ProjectConfig) -> str:
     "Render ci github."
-    return ("name: CI\n"
-            "on: [push, pull_request]\n"
-            "jobs:\n"
-            "  test:\n"
-            "    runs-on: ubuntu-latest\n"
-            "    strategy:\n"
-            "      matrix:\n"
-            '        python-version: ["3.11", "3.12", "3.13"]\n'
-            "    steps:\n"
-            "      - uses: actions/checkout@v4\n"
-            "      - uses: actions/setup-python@v5\n"
-            "        with:\n"
-            "          python-version: ${{ matrix.python-version }}\n"
-            '      - run: pip install -e ".[dev]"\n'
-            "      - run: ruff check .\n"
-            "      - run: mypy .\n"
-            "      - run: pytest\n")
+    return (
+        "name: CI\n"
+        "on: [push, pull_request]\n"
+        "jobs:\n"
+        "  test:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    strategy:\n"
+        "      matrix:\n"
+        '        python-version: ["3.11", "3.12", "3.13"]\n'
+        "    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/setup-python@v5\n"
+        "        with:\n"
+        "          python-version: ${{ matrix.python-version }}\n"
+        '      - run: pip install -e ".[dev]"\n'
+        "      - run: ruff check .\n"
+        "      - run: mypy .\n"
+        "      - run: pytest\n"
+    )
 
 
 def render_ci_gitlab(_cfg: ProjectConfig) -> str:
     "Render ci gitlab."
-    return ("stages:\n"
-            "  - test\n\n"
-            "test:\n"
-            "  image: python:3.12\n"
-            "  stage: test\n"
-            "  script:\n"
-            '    - pip install -e ".[dev]"\n'
-            "    - ruff check .\n"
-            "    - mypy .\n"
-            "    - pytest\n")
+    return (
+        "stages:\n"
+        "  - test\n\n"
+        "test:\n"
+        "  image: python:3.12\n"
+        "  stage: test\n"
+        "  script:\n"
+        '    - pip install -e ".[dev]"\n'
+        "    - ruff check .\n"
+        "    - mypy .\n"
+        "    - pytest\n"
+    )
 
 
 def render_dockerfile(cfg: ProjectConfig) -> str:
@@ -767,12 +796,14 @@ def render_docs_index_md(cfg: ProjectConfig) -> str:
 
 def render_sphinx_conf(cfg: ProjectConfig) -> str:
     "Render sphinx conf."
-    return (f'project = "{cfg.name}"\n'
-            f'release = "{cfg.version}"\n'
-            "extensions = []\n"
-            "templates_path = []\n"
-            "exclude_patterns = []\n"
-            'html_theme = "alabaster"\n')
+    return (
+        f'project = "{cfg.name}"\n'
+        f'release = "{cfg.version}"\n'
+        "extensions = []\n"
+        "templates_path = []\n"
+        "exclude_patterns = []\n"
+        'html_theme = "alabaster"\n'
+    )
 
 
 def render_docs_index_rst(cfg: ProjectConfig) -> str:
@@ -792,16 +823,20 @@ def render_readme(cfg: ProjectConfig) -> str:
 def render_repo_templates(cfg: ProjectConfig) -> dict[Path, str]:
     "Render repo templates."
     templates: dict[Path, str] = {}
-    templates[Path(".github") / "ISSUE_TEMPLATE" /
-              "bug_report.md"] = ("---\nname: Bug report\nabout: Report a bug\n---\n\n"
-                                  "**Describe the bug**\n\n**To reproduce**\n\n**Expected behavior**\n")
+    templates[Path(".github") / "ISSUE_TEMPLATE" / "bug_report.md"] = (
+        "---\nname: Bug report\nabout: Report a bug\n---\n\n"
+        "**Describe the bug**\n\n**To reproduce**\n\n**Expected behavior**\n"
+    )
     templates[Path(".github") / "ISSUE_TEMPLATE" / "feature_request.md"] = (
-        "---\nname: Feature request\nabout: Suggest an idea\n---\n\n**Describe the feature**\n\n**Use case**\n")
+        "---\nname: Feature request\nabout: Suggest an idea\n---\n\n**Describe the feature**\n\n**Use case**\n"
+    )
     templates[Path(".github") / "PULL_REQUEST_TEMPLATE.md"] = (
-        "## Summary\n\n## Testing\n\n## Checklist\n- [ ] Tests added\n- [ ] Docs updated\n")
+        "## Summary\n\n## Testing\n\n## Checklist\n- [ ] Tests added\n- [ ] Docs updated\n"
+    )
     templates[Path("CONTRIBUTING.md")] = f"# Contributing to {cfg.name}\n\nPRs welcome!\n"
     templates[Path("CODE_OF_CONDUCT.md")] = (
-        "# Contributor Covenant Code of Conduct\n\nBe respectful and constructive.\n")
+        "# Contributor Covenant Code of Conduct\n\nBe respectful and constructive.\n"
+    )
     templates[Path("SECURITY.md")] = "# Security Policy\n\nPlease report vulnerabilities privately.\n"
     return templates
 
@@ -1289,8 +1324,7 @@ def build_config_from_args(args: argparse.Namespace) -> ProjectConfig:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=
-        "Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects."
+        description="Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects."
     )
     parser.add_argument("pkgname", nargs="?", default=None, help="Package name (or old name for --rename)")
     parser.add_argument(

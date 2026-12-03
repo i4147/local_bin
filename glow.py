@@ -32,10 +32,12 @@ from dh import atomic_write
 try:
     from loguru import logger
 except ImportError as _exc:
-    sys.stderr.write("glow.py: 'loguru' is required. Install dependencies with:\n"
-                     "  pip install loguru rich markdown-it-py markdownify beautifulsoup4 "
-                     "linkify-it-py pygments\n"
-                     "or run with:  uv run glow.py --help\n")
+    sys.stderr.write(
+        "glow.py: 'loguru' is required. Install dependencies with:\n"
+        "  pip install loguru rich markdown-it-py markdownify beautifulsoup4 "
+        "linkify-it-py pygments\n"
+        "or run with:  uv run glow.py --help\n"
+    )
     raise SystemExit(3) from _exc
 
 if sys.platform != "win32":
@@ -75,9 +77,11 @@ DEFAULT_MAX_BYTES: Final = 25 * 1024 * 1024
 HTML_EXTS: Final = frozenset({".html", ".htm", ".xhtml", ".shtml"})
 DOC_EXTS: Final = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mdx", ".txt", ".html", ".htm", ".xhtml"})
 
-ANSI_RE: Final = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]"
-                            r"|\x1b\][^\x07]*(?:\x07|\x1b\\)"
-                            r"|\x1b[@-Z\\-_]")
+ANSI_RE: Final = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x1b\][^\x07]*(?:\x07|\x1b\\)"
+    r"|\x1b[@-Z\\-_]"
+)
 TAG_RE: Final = re.compile(r"<[^>]*>")
 RESET: Final = "\x1b[0m"
 
@@ -309,7 +313,7 @@ def pad_ansi(text: str, width: int) -> str:
         return truncate_ansi(text, width)
     pad = " " * missing
     if text.endswith(RESET):
-        return text[:-len(RESET)] + pad + RESET
+        return text[: -len(RESET)] + pad + RESET
     return text + pad
 
 
@@ -591,8 +595,10 @@ class HtmlBlock:
 Block: TypeAlias = Heading | Paragraph | CodeBlock | QuoteBlock | ListBlock | TableBlock | RuleBlock | HtmlBlock
 LinkRef: TypeAlias = tuple[str, str | None]
 
-_REF_RE: Final = re.compile(r"^ {0,3}\[(?P<label>[^\]]+)\]:\s*<?(?P<url>[^>\s]+)>?"
-                            r"(?:\s+(?:\"(?P<t1>.*?)\"|'(?P<t2>.*?)'|\((?P<t3>.*?)\)))?\s*$")
+_REF_RE: Final = re.compile(
+    r"^ {0,3}\[(?P<label>[^\]]+)\]:\s*<?(?P<url>[^>\s]+)>?"
+    r"(?:\s+(?:\"(?P<t1>.*?)\"|'(?P<t2>.*?)'|\((?P<t3>.*?)\)))?\s*$"
+)
 _INLINE_RE: Final = re.compile(
     r"""
       (?P<escape>\\[\\`*_{}\[\]()#+\-.!>~|/])
@@ -618,8 +624,10 @@ _ATX_RE: Final = re.compile(r"^ {0,3}(?P<hashes>#{1,6})(?:\s+(?P<text>.*?))?\s*$
 _SETEXT_RE: Final = re.compile(r"^ {0,3}(?P<underline>=+|-+)\s*$")
 _HR_RE: Final = re.compile(r"^ {0,3}(?P<char>\*|-|_)(?:\s*(?P=char)){2,}\s*$")
 _QUOTE_RE: Final = re.compile(r"^ {0,3}>[ ]?(?P<content>.*)$")
-_LIST_RE: Final = re.compile(r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])"
-                             r"(?P<space>[ \t]+)(?P<content>.*)$")
+_LIST_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])"
+    r"(?P<space>[ \t]+)(?P<content>.*)$"
+)
 _TASK_RE: Final = re.compile(r"^\[(?P<x>[ xX])\]\s*(?P<rest>.*)$")
 _TABLE_DELIM_RE: Final = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$")
 _HTML_BLOCK_RE: Final = re.compile(
@@ -666,7 +674,7 @@ def parse_inline(
 
     for m in _INLINE_RE.finditer(source):
         if m.start() > pos:
-            add_text(source[pos:m.start()])
+            add_text(source[pos : m.start()])
         pos = m.end()
 
         if m.group("escape") is not None:
@@ -768,9 +776,16 @@ def _starts_block(line: str, next_line: str) -> bool:
     if not line.strip():
         return False
     return bool(
-        _FENCE_RE.match(line) or _ATX_RE.match(line) or _HR_RE.match(line) or _SETEXT_RE.match(line) or
-        _QUOTE_RE.match(line) or _LIST_RE.match(line) or _REF_RE.match(line) or _HTML_BLOCK_RE.match(line) or
-        (_TABLE_DELIM_RE.match(next_line) and "|" in line))
+        _FENCE_RE.match(line)
+        or _ATX_RE.match(line)
+        or _HR_RE.match(line)
+        or _SETEXT_RE.match(line)
+        or _QUOTE_RE.match(line)
+        or _LIST_RE.match(line)
+        or _REF_RE.match(line)
+        or _HTML_BLOCK_RE.match(line)
+        or (_TABLE_DELIM_RE.match(next_line) and "|" in line)
+    )
 
 
 def parse_list(
@@ -819,7 +834,7 @@ def parse_list(
                 break
             cur_indent = len(cur) - len(cur.lstrip())
             if cur_indent > indent:
-                item_lines.append(cur[indent + 2:])
+                item_lines.append(cur[indent + 2 :])
                 i += 1
             else:
                 nm = _LIST_RE.match(cur)
@@ -853,13 +868,13 @@ def parse_table(
     aligns = _table_aligns(delim_cells)
     if len(aligns) < len(header_cells):
         aligns += ["none"] * (len(header_cells) - len(aligns))
-    aligns = aligns[:len(header_cells)]
+    aligns = aligns[: len(header_cells)]
     headers = tuple(parse_inline(cell, refs, allow_html=allow_html) for cell in header_cells)
     i = start + 2
     rows: list[tuple[tuple[InlineNode, ...], ...]] = []
     while i < len(lines) and lines[i].strip() and "|" in lines[i]:
         cells = _split_table_row(lines[i])
-        cells = (cells + [""] * len(header_cells))[:len(header_cells)]
+        cells = (cells + [""] * len(header_cells))[: len(header_cells)]
         rows.append(tuple(parse_inline(cell, refs, allow_html=allow_html) for cell in cells))
         i += 1
     return TableBlock(headers, tuple(aligns), tuple(rows)), i
@@ -904,19 +919,23 @@ def parse_blocks(
         if m:
             body = (m.group("text") or "").strip()
             body = re.sub(r"\s+#+\s*$", "", body).rstrip()
-            out.append(Heading(
-                len(m.group("hashes")),
-                parse_inline(body, refs, allow_html=allow_html),
-            ))
+            out.append(
+                Heading(
+                    len(m.group("hashes")),
+                    parse_inline(body, refs, allow_html=allow_html),
+                )
+            )
             i += 1
             continue
 
         if i + 1 < n and line.strip() and _SETEXT_RE.match(lines[i + 1]):
             level = 1 if lines[i + 1].strip().startswith("=") else 2
-            out.append(Heading(
-                level,
-                parse_inline(line.strip(), refs, allow_html=allow_html),
-            ))
+            out.append(
+                Heading(
+                    level,
+                    parse_inline(line.strip(), refs, allow_html=allow_html),
+                )
+            )
             i += 2
             continue
 
@@ -1141,7 +1160,6 @@ def _style_line(line: StyledLine, *, width: int, color: bool, pad_codes: SgrCode
 
 
 class BuiltinRenderer:
-
     def __init__(
         self,
         *,
@@ -1293,7 +1311,9 @@ class BuiltinRenderer:
                 segments_to_ansi(
                     [Segment(seg.text, codes + seg.codes) for seg in line],
                     color=self.color,
-                ) for line in self._inline(nodes)).strip()
+                )
+                for line in self._inline(nodes)
+            ).strip()
 
         widths = [len(cell_text(h)) for h in block.headers]
         for row in block.rows:
@@ -1329,11 +1349,13 @@ class BuiltinRenderer:
         out.append(border("├", "┼", "┤"))
         for row in block.rows:
             cells = (list(row) + [()] * n)[:n]
-            out.append(ansi(
-                border_codes,
-                row_line([cell_text(c) for c in cells]),
-                enabled=self.color,
-            ))
+            out.append(
+                ansi(
+                    border_codes,
+                    row_line([cell_text(c) for c in cells]),
+                    enabled=self.color,
+                )
+            )
         out.append(border("└", "┴", "┘"))
         return out
 
@@ -1466,18 +1488,25 @@ def _table_to_html(block: TableBlock, *, allow_html: bool) -> str:
 
     aligns = block.aligns
     head = "\n".join(th(cell, aligns[i] if i < len(aligns) else "none") for i, cell in enumerate(block.headers))
-    rows = "\n".join("<tr>\n" + "\n".join(
-        td(cell, aligns[i] if i < len(aligns) else "none")
-        for i, cell in enumerate(row[:len(block.headers)])) + "\n</tr>"
-                     for row in block.rows)
+    rows = "\n".join(
+        "<tr>\n"
+        + "\n".join(
+            td(cell, aligns[i] if i < len(aligns) else "none") for i, cell in enumerate(row[: len(block.headers)])
+        )
+        + "\n</tr>"
+        for row in block.rows
+    )
     return "<table>\n<thead>\n<tr>\n" + head + "\n</tr>\n</thead>\n<tbody>\n" + rows + "\n</tbody>\n</table>"
 
 
 def markdown_to_html_builtin(text: str, opts: Options) -> str:
-    return (blocks_to_html(
-        parse_markdown(text, allow_html=opts.allow_html),
-        allow_html=opts.allow_html,
-    ).rstrip() + "\n")
+    return (
+        blocks_to_html(
+            parse_markdown(text, allow_html=opts.allow_html),
+            allow_html=opts.allow_html,
+        ).rstrip()
+        + "\n"
+    )
 
 
 def _taskify_html(fragment: str) -> str:
@@ -1499,8 +1528,10 @@ def _taskify_html(fragment: str) -> str:
 
 def markdown_to_html(text: str, opts: Options) -> str:
     if opts.allow_html:
-        logger.warning("--allow-html is on: raw HTML (including scripts) is passed through "
-                       "unsanitised; only use it with trusted input")
+        logger.warning(
+            "--allow-html is on: raw HTML (including scripts) is passed through "
+            "unsanitised; only use it with trusted input"
+        )
     if has_module("markdown_it"):
         try:
             from markdown_it import MarkdownIt
@@ -1609,7 +1640,7 @@ def _code_language(pre: Any) -> str:
         for cls in classes if isinstance(classes, list) else str(classes).split():
             for prefix in ("language-", "lang-", "highlight-"):
                 if cls.startswith(prefix):
-                    return cls[len(prefix):]
+                    return cls[len(prefix) :]
     except Exception:
         pass
     return ""
@@ -1752,7 +1783,6 @@ def html_to_markdown_plain(text: str) -> str:
     import html.parser
 
     class _Parser(html.parser.HTMLParser):
-
         def __init__(self) -> None:
             "Initialize the instance state from the supplied arguments."
             super().__init__(convert_charrefs=True)
@@ -1769,17 +1799,17 @@ def html_to_markdown_plain(text: str) -> str:
             if self.skip:
                 return
             if tag in {
-                    "p",
-                    "div",
-                    "br",
-                    "li",
-                    "tr",
-                    "table",
-                    "ul",
-                    "ol",
-                    "blockquote",
-                    "pre",
-                    "hr",
+                "p",
+                "div",
+                "br",
+                "li",
+                "tr",
+                "table",
+                "ul",
+                "ol",
+                "blockquote",
+                "pre",
+                "hr",
             }:
                 self.out.append("\n")
             if re.fullmatch(r"h[1-6]", tag):
@@ -1825,15 +1855,15 @@ def html_to_markdown_plain(text: str) -> str:
             if tag == "a":
                 self.out.append(f"]({getattr(self, '_href', '')})")
             if tag in {
-                    "p",
-                    "div",
-                    "li",
-                    "tr",
-                    "table",
-                    "ul",
-                    "ol",
-                    "blockquote",
-                    "pre",
+                "p",
+                "div",
+                "li",
+                "tr",
+                "table",
+                "ul",
+                "ol",
+                "blockquote",
+                "pre",
             }:
                 self.out.append("\n")
             if re.fullmatch(r"h[1-6]", tag):
@@ -1876,8 +1906,9 @@ def html_to_markdown(text: str, opts: Options) -> str:
             backend = "stdlib"
             result = html_to_markdown_plain(cleaned)
     except Exception as exc:
-        logger.opt(exception=opts.verbose).warning("HTML -> Markdown ({}) failed: {}; using simple fallback", backend,
-                                                   exc)
+        logger.opt(exception=opts.verbose).warning(
+            "HTML -> Markdown ({}) failed: {}; using simple fallback", backend, exc
+        )
         try:
             result = html_to_markdown_plain(cleaned)
         except Exception as inner:
@@ -2115,8 +2146,8 @@ def detect_format(src: Source, text: str, declared: str | None, opts: Options) -
     if head.startswith(("<!doctype html", "<html")):
         return "html"
     if re.match(
-            r"<(?:head|body|div|p|h[1-6]|table|ul|ol|blockquote|pre|section|article)\b",
-            head,
+        r"<(?:head|body|div|p|h[1-6]|table|ul|ol|blockquote|pre|section|article)\b",
+        head,
     ):
         return "html"
     return "markdown"
@@ -2199,8 +2230,12 @@ def run_to_html(docs: Sequence[Document], opts: Options) -> str:
         return standalone_html(fragments, opts)
     if len(fragments) == 1:
         return fragments[0][1].rstrip() + "\n"
-    return ('\n\n<hr class="doc-separator">\n\n'.join(
-        f"<!-- {html.escape(title)} -->\n\n{fragment.strip()}" for title, fragment in fragments) + "\n")
+    return (
+        '\n\n<hr class="doc-separator">\n\n'.join(
+            f"<!-- {html.escape(title)} -->\n\n{fragment.strip()}" for title, fragment in fragments
+        )
+        + "\n"
+    )
 
 
 def run_to_markdown(docs: Sequence[Document], opts: Options) -> str:
@@ -2514,7 +2549,6 @@ def print_doctor(opts: Options) -> None:
 
 
 class GlowArgumentParser(argparse.ArgumentParser):
-
     def error(self, message: str) -> NoReturn:
         raise UsageError(message)
 
@@ -2523,14 +2557,18 @@ def build_parser() -> GlowArgumentParser:
     "Build parser."
     parser = GlowArgumentParser(
         prog=APP_NAME,
-        description=("Render Markdown in your terminal, page through it, and convert "
-                     "between Markdown and HTML.  No subprocess / os.system is used."),
-        epilog=("examples:\n"
-                "  glow.py README.md\n"
-                "  glow.py -p docs/                 browse page by page\n"
-                "  glow.py --to-html README.md -o README.html --standalone\n"
-                "  glow.py --to-markdown page.html -o page.md\n"
-                "  curl-less: glow.py https://example.com/README.md -p\n"),
+        description=(
+            "Render Markdown in your terminal, page through it, and convert "
+            "between Markdown and HTML.  No subprocess / os.system is used."
+        ),
+        epilog=(
+            "examples:\n"
+            "  glow.py README.md\n"
+            "  glow.py -p docs/                 browse page by page\n"
+            "  glow.py --to-html README.md -o README.html --standalone\n"
+            "  glow.py --to-markdown page.html -o page.md\n"
+            "  curl-less: glow.py https://example.com/README.md -p\n"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")

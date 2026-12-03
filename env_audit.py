@@ -110,7 +110,6 @@ def parse_dotenv(content: str) -> dict[str, str]:
 
 
 class UsageVisitor(ast.NodeVisitor):
-
     def __init__(self, filepath: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.filepath = filepath
@@ -129,11 +128,17 @@ class UsageVisitor(ast.NodeVisitor):
         """Visit Call nodes."""
         func_name = ""
         if isinstance(node.func, ast.Attribute):
-            if (isinstance(node.func.value, ast.Name) and node.func.value.id == "os" and
-                    node.func.attr in ("getenv", "environ")):
+            if (
+                isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "os"
+                and node.func.attr in ("getenv", "environ")
+            ):
                 func_name = node.func.attr
-            elif (node.func.attr == "get" and isinstance(node.func.value, ast.Attribute) and
-                  node.func.value.attr == "environ"):
+            elif (
+                node.func.attr == "get"
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "environ"
+            ):
                 func_name = "environ_get"
         elif isinstance(node.func, ast.Name) and node.func.id == "getenv":
             func_name = "getenv"
@@ -154,7 +159,8 @@ class UsageVisitor(ast.NodeVisitor):
                 is_read=is_read,
                 is_write=is_write,
                 is_dynamic=is_dynamic,
-            ))
+            )
+        )
 
     def _handle_call_access(self, node: ast.Call) -> None:
         if not node.args:
@@ -175,7 +181,8 @@ class UsageVisitor(ast.NodeVisitor):
                 is_write=False,
                 default=default,
                 is_dynamic=is_dynamic,
-            ))
+            )
+        )
 
     def _extract_key(self, node: ast.AST) -> tuple[str | None, bool]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -259,8 +266,7 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
     is_tracked = False
     try:
         res = subprocess.run(
-            ["git", "ls-files", "--error-unmatch",
-             str(env_path.relative_to(root))],
+            ["git", "ls-files", "--error-unmatch", str(env_path.relative_to(root))],
             cwd=root,
             capture_output=True,
             text=True,
@@ -288,7 +294,8 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
                         key=k.strip(),
                         file=str(env_path),
                         line=line_no,
-                    ))
+                    )
+                )
     return findings
 
 
@@ -316,7 +323,8 @@ def reconcile(
                         message=f"Key '{k}' is read by code but absent from .env.example",
                         severity=sev,
                         key=k,
-                    ))
+                    )
+                )
     for k in example_env:
         if k in ignore_keys:
             continue
@@ -328,7 +336,8 @@ def reconcile(
                     message=f"Key '{k}' is in .env.example but never read in code",
                     severity=sev,
                     key=k,
-                ))
+                )
+            )
     for u in code_usages:
         if u.is_read and not u.is_dynamic and u.key not in ignore_keys:
             if u.default is None and u.key not in active_env and u.key not in os.environ:
@@ -342,7 +351,8 @@ def reconcile(
                             key=u.key,
                             file=u.source_file,
                             line=u.line,
-                        ))
+                        )
+                    )
     for k in active_env:
         if k in ignore_keys:
             continue
@@ -354,7 +364,8 @@ def reconcile(
                     message=f"Key '{k}' is present in .env but not in .env.example (likely local-only)",
                     severity=sev,
                     key=k,
-                ))
+                )
+            )
     for k in ci_keys:
         if k in ignore_keys:
             continue
@@ -366,7 +377,8 @@ def reconcile(
                     message=f"Key '{k}' is present in CI config but absent from .env.example",
                     severity=sev,
                     key=k,
-                ))
+                )
+            )
     all_known = list(example_env.keys()) + list(active_env.keys()) + list(read_keys)
     seen: set[tuple[str, str]] = set()
     for k1 in all_known:
@@ -382,7 +394,8 @@ def reconcile(
                             message=f"Potential fuzzy spelling conflict between '{k1}' and '{k2}'",
                             severity=sev,
                             key=f"{k1}/{k2}",
-                        ))
+                        )
+                    )
     return findings
 
 
@@ -458,10 +471,7 @@ def main() -> None:
             active_env=active_env,
             ci_keys=ci_keys,
             ignore_keys=DEFAULT_IGNORE,
-            severity_map={
-                "E002": "warning",
-                "E007": "warning"
-            },
+            severity_map={"E002": "warning", "E007": "warning"},
         )
         findings.extend(secret_findings)
         print("=== env-audit check results ===")

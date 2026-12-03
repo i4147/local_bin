@@ -156,7 +156,6 @@ def _looks_like_code(values: Sequence[str]) -> bool:
 
 
 class Stripper(cst.CSTTransformer):
-
     def __init__(self, mode: Mode) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -314,7 +313,8 @@ class Stripper(cst.CSTTransformer):
                             targets=[cst.AssignTarget(target=small.target)],
                             value=small.value,
                             semicolon=small.semicolon,
-                        ))
+                        )
+                    )
                 continue
             out.append(small)
         if changed and out:
@@ -347,8 +347,9 @@ class Stripper(cst.CSTTransformer):
             out.append(current)
         return out, pending
 
-    def leave_IndentedBlock(self, original_node: cst.IndentedBlock,
-                            updated_node: cst.IndentedBlock) -> cst.IndentedBlock:
+    def leave_IndentedBlock(
+        self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
+    ) -> cst.IndentedBlock:
         """Return the transformed IndentedBlock node."""
         drop = id(original_node) in self._doc_suites
         if not drop and not self._mode.annotations:
@@ -414,7 +415,8 @@ def _build_diff(path: Path, before: str, after: str) -> str:
             after.splitlines(keepends=True),
             fromfile=f"a/{path.name}",
             tofile=f"b/{path.name}",
-        ))
+        )
+    )
 
 
 # ---- per-file processing ------------------------------------------------
@@ -444,7 +446,7 @@ def _process(job: Job) -> FileResult:
             reason="binary content",
         )
     bom = raw.startswith(codecs.BOM_UTF8)
-    payload = raw[len(codecs.BOM_UTF8):] if bom else raw
+    payload = raw[len(codecs.BOM_UTF8) :] if bom else raw
     decoded = _decode(payload)
     if decoded is None:
         return FileResult(
@@ -539,9 +541,9 @@ def run_jobs(jobs: Sequence[Job], workers: int) -> list[FileResult]:
 def _matches(path: Path, patterns: Sequence[str]) -> bool:
     posix = path.as_posix()
     return any(
-        fnmatch.fnmatchcase(posix, pattern) or any(fnmatch.fnmatchcase(part, pattern)
-                                                   for part in path.parts)
-        for pattern in patterns)
+        fnmatch.fnmatchcase(posix, pattern) or any(fnmatch.fnmatchcase(part, pattern) for part in path.parts)
+        for pattern in patterns
+    )
 
 
 def _has_python_shebang(path: Path) -> bool:
@@ -669,8 +671,10 @@ def render_text(results: Sequence[FileResult], summary: Summary, options: Option
     if not options.quiet:
         console.print(table)
     if options.stats:
-        console.print(f"Scanned {summary.scanned}: {summary.modified} modified, "
-                      f"{summary.unchanged} unchanged, {summary.skipped} skipped, {summary.failed} failed")
+        console.print(
+            f"Scanned {summary.scanned}: {summary.modified} modified, "
+            f"{summary.unchanged} unchanged, {summary.skipped} skipped, {summary.failed} failed"
+        )
     if options.diff:
         for result in results:
             if result.diff:
@@ -730,8 +734,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
         prog="rmc",
-        description=("Strip comments, docstrings, and annotations from Python files. "
-                     "With no paths, process Python files under the current directory recursively."),
+        description=(
+            "Strip comments, docstrings, and annotations from Python files. "
+            "With no paths, process Python files under the current directory recursively."
+        ),
     )
     parser.add_argument(
         "paths",
@@ -861,7 +867,8 @@ def main(argv: list[str] | None = None) -> int:
             want_diff=options.diff,
             backup=options.backup,
             backup_dir=options.backup_dir,
-        ) for path in discovered
+        )
+        for path in discovered
     ]
     try:
         results = run_jobs(jobs, MAX_WORKERS)

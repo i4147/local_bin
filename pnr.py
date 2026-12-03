@@ -70,7 +70,8 @@ def rename_by_template(
     renamed_count: int = 0
     try:
         files: list[Path] = sorted(
-            f for f in current_path.iterdir() if f.is_file() and not should_skip(f) and f.name != SCRIPT_NAME)
+            f for f in current_path.iterdir() if f.is_file() and not should_skip(f) and f.name != SCRIPT_NAME
+        )
     except PermissionError:
         logger.error(f"Permission denied: {current_path}")
         return renamed_count
@@ -108,11 +109,13 @@ def rename_by_template(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Rename files and directories using pathlib.",
-        epilog=("examples:\n"
-                '  python pnr.py -r "old_string"\n'
-                "  python pnr.py --remove=-master --dry-run\n"
-                "  python pnr.py -s old new --recursive\n"
-                "  python pnr.py -t photo_ --recursive"),
+        epilog=(
+            "examples:\n"
+            '  python pnr.py -r "old_string"\n'
+            "  python pnr.py --remove=-master --dry-run\n"
+            "  python pnr.py -s old new --recursive\n"
+            "  python pnr.py -t photo_ --recursive"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     mode = parser.add_mutually_exclusive_group(required=True)

@@ -50,7 +50,8 @@ def collect_python_files(root: Path) -> list[Path]:
             raise SystemExit(msg)
         return [root]
     files = [
-        p for p in root.rglob("*.py")
+        p
+        for p in root.rglob("*.py")
         if "__pycache__" not in p.parts and not any(part.startswith(".") for part in p.parts)
     ]
     if not files:
@@ -72,13 +73,15 @@ def parse_merged_file(path: Path) -> list[tuple[str, ast.Module]]:
     text = path.read_text(encoding="utf-8")
     matches = list(MERGED_FILE_HEADER_RE.finditer(text))
     if not matches:
-        msg = (f"No '# File: <path>' headers found in {path}; "
-               "expected a merged file such as:\n"
-               "  # File: __init__.py\n"
-               "  ...\n"
-               "  # File: sub/mod.py\n"
-               "  ...\n"
-               "Use directory mode instead if you have loose .py files.")
+        msg = (
+            f"No '# File: <path>' headers found in {path}; "
+            "expected a merged file such as:\n"
+            "  # File: __init__.py\n"
+            "  ...\n"
+            "  # File: sub/mod.py\n"
+            "  ...\n"
+            "Use directory mode instead if you have loose .py files."
+        )
         raise SystemExit(msg)
     modules: list[tuple[str, ast.Module]] = []
     for i, m in enumerate(matches):
@@ -126,8 +129,12 @@ def is_logging_import(node: ast.AST) -> bool:
 
 
 def _is_named_assign(node: ast.AST, name: str) -> bool:
-    return (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and
-            node.targets[0].id == name)
+    return (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == name
+    )
 
 
 def _make_assign(name: str, value: ast.expr) -> ast.Assign:
@@ -151,8 +158,11 @@ def merge_modules(modules: list[tuple[str, ast.Module]]) -> list[ast.stmt]:
     seen_imports: set[str] = set()
     for _name, tree in modules:
         for node in tree.body:
-            if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and
-                    isinstance(node.value.value, str)):
+            if (
+                isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
                 continue
             if is_future_import(node):
                 continue
@@ -197,7 +207,6 @@ SIX_MOVES_MAP: dict[str, str] = {
 
 
 class SixImportRewriter(ast.NodeTransformer):
-
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | None:
         self.generic_visit(node)
         m = node.module or ""
@@ -221,7 +230,6 @@ class SixImportRewriter(ast.NodeTransformer):
 
 
 class SixTransformer(ast.NodeTransformer):
-
     def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         self.generic_visit(node)
         if isinstance(node.value, ast.Name) and node.value.id == "six":
@@ -279,7 +287,6 @@ def _wrap_path(arg: ast.expr) -> ast.Call:
 
 
 class OsPathTransformer(ast.NodeTransformer):
-
     def __init__(self, bare_path: bool = False) -> None:
         super().__init__()
         self.bare_path = bare_path
@@ -347,8 +354,9 @@ class OsPathTransformer(ast.NodeTransformer):
         call = node.value
         if not (isinstance(call, ast.Call) and len(call.args) == 1):
             return node
-        if not (isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and
-                self._is_ospath(call.func.value)):
+        if not (
+            isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and self._is_ospath(call.func.value)
+        ):
             return node
         return ast.Attribute(
             value=_wrap_path(call.args[0]),
@@ -361,7 +369,6 @@ _EXECUTOR_NAMES: set[str] = {"ProcessPoolExecutor", "ThreadPoolExecutor"}
 
 
 class _ExecutorMethodRenamer(ast.NodeTransformer):
-
     def __init__(self, var: str) -> None:
         super().__init__()
         self.var = var
@@ -369,8 +376,12 @@ class _ExecutorMethodRenamer(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         f = node.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == self.var and
-                f.attr == "map"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == self.var
+            and f.attr == "map"
+        ):
             f.attr = "imap_unordered"
             f.value = ast.Name(id="_pool", ctx=ast.Load())
         return node
@@ -385,7 +396,6 @@ def _is_executor_ref(node: ast.expr) -> bool:
 
 
 class ExecutorTransformer(ast.NodeTransformer):
-
     def visit_With(self, node: ast.With) -> ast.AST | list[ast.stmt]:
         self.generic_visit(node)
         if len(node.items) != 1:
@@ -417,7 +427,8 @@ class ExecutorTransformer(ast.NodeTransformer):
                     ),
                     args=[],
                     keywords=[],
-                )),
+                )
+            ),
             ast.Expr(
                 ast.Call(
                     func=ast.Attribute(
@@ -427,19 +438,24 @@ class ExecutorTransformer(ast.NodeTransformer):
                     ),
                     args=[],
                     keywords=[],
-                )),
+                )
+            ),
         ]
         try_node = ast.Try(body=new_body, handlers=[], orelse=[], finalbody=cleanup)
         return [pool_assign, try_node]
 
 
 class LoggingTransformer(ast.NodeTransformer):
-
     def visit_Assign(self, node: ast.Assign) -> ast.AST | None:
         self.generic_visit(node)
         v = node.value
-        if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and isinstance(v.func.value, ast.Name) and
-                v.func.value.id == "logging" and v.func.attr == "getLogger"):
+        if (
+            isinstance(v, ast.Call)
+            and isinstance(v.func, ast.Attribute)
+            and isinstance(v.func.value, ast.Name)
+            and v.func.value.id == "logging"
+            and v.func.attr == "getLogger"
+        ):
             return None
         return node
 
@@ -455,8 +471,12 @@ class LoggingTransformer(ast.NodeTransformer):
         if not isinstance(call, ast.Call):
             return node
         f = call.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logging" and
-                f.attr == "basicConfig"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logging"
+            and f.attr == "basicConfig"
+        ):
             fmt = ast.Constant(value=LOGURU_LOGFORMAT)
             for kw in call.keywords:
                 if kw.arg == "format":
@@ -472,7 +492,8 @@ class LoggingTransformer(ast.NodeTransformer):
                         ),
                         args=[],
                         keywords=[],
-                    )),
+                    )
+                ),
                 ast.Expr(
                     ast.Call(
                         func=ast.Attribute(
@@ -480,16 +501,24 @@ class LoggingTransformer(ast.NodeTransformer):
                             attr="add",
                             ctx=ast.Load(),
                         ),
-                        args=[ast.Attribute(
-                            value=ast.Name(id="sys", ctx=ast.Load()),
-                            attr="stderr",
-                            ctx=ast.Load(),
-                        )],
+                        args=[
+                            ast.Attribute(
+                                value=ast.Name(id="sys", ctx=ast.Load()),
+                                attr="stderr",
+                                ctx=ast.Load(),
+                            )
+                        ],
                         keywords=[ast.keyword(arg="format", value=fmt)],
-                    )),
+                    )
+                ),
             ]
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logger" and
-                f.attr == "setLevel" and call.args):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logger"
+            and f.attr == "setLevel"
+            and call.args
+        ):
             return ast.Expr(
                 ast.Call(
                     func=ast.Attribute(
@@ -497,13 +526,16 @@ class LoggingTransformer(ast.NodeTransformer):
                         attr="add",
                         ctx=ast.Load(),
                     ),
-                    args=[ast.Attribute(
-                        value=ast.Name(id="sys", ctx=ast.Load()),
-                        attr="stderr",
-                        ctx=ast.Load(),
-                    )],
+                    args=[
+                        ast.Attribute(
+                            value=ast.Name(id="sys", ctx=ast.Load()),
+                            attr="stderr",
+                            ctx=ast.Load(),
+                        )
+                    ],
                     keywords=[ast.keyword(arg="level", value=call.args[0])],
-                ))
+                )
+            )
         return node
 
 
@@ -522,8 +554,11 @@ def strip_docstrings(tree: ast.AST) -> None:
             if not body:
                 continue
             first = body[0]
-            if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and
-                    isinstance(first.value.value, str)):
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
                 node.body = body[1:] or [ast.Pass()]
 
 
@@ -580,10 +615,12 @@ def refactor(
         msg = f"Generated code failed to parse: {exc}\nPartial output written to {check_path} for manual fixing."
         raise SystemExit(msg)
     atomic_write(output, src + "\n", encoding="utf-8")
-    print(f"Refactored {len(modules)} module(s) from {source_label} into {output} "
-          f"({len(src)} bytes).\n"
-          "Note: PEP 484 annotations were preserved but not inferred; "
-          "add missing ones by hand.")
+    print(
+        f"Refactored {len(modules)} module(s) from {source_label} into {output} "
+        f"({len(src)} bytes).\n"
+        "Note: PEP 484 annotations were preserved but not inferred; "
+        "add missing ones by hand."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

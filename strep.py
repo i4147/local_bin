@@ -112,7 +112,7 @@ def main() -> None:
         for i, (path_str, orig, new, ok, err) in enumerate(iterator, 1):
             name = Path(path_str).name
             if len(name) > pad_fname:
-                name_disp = name[:max(pad_fname - 1, 1)] + "…"
+                name_disp = name[: max(pad_fname - 1, 1)] + "…"
             else:
                 name_disp = name.ljust(pad_fname)
 
@@ -139,9 +139,11 @@ def main() -> None:
             console.print(line, soft_wrap=True)
 
     console.print()
-    console.print(f"[bold]Total space freed:[/bold] "
-                  f"[green]{total_saved}[/green] B "
-                  f"([bold green]{fmt_bytes(total_saved)}[/bold green])")
+    console.print(
+        f"[bold]Total space freed:[/bold] "
+        f"[green]{total_saved}[/green] B "
+        f"([bold green]{fmt_bytes(total_saved)}[/bold green])"
+    )
 
 
 if __name__ == "__main__":

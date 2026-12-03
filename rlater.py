@@ -88,7 +88,7 @@ def warn(message: str) -> None:
 
 
 def truncate(text: str, width: int) -> str:
-    return text if len(text) <= width else text[:max(width - 1, 0)] + "…"
+    return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
 
 
 def clean_ws(text: str) -> str:
@@ -345,23 +345,26 @@ VOID: Final = frozenset([
     "wbr",
 ])
 HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
-P_CLOSERS: Final = (frozenset([
-    "div",
-    "ul",
-    "ol",
-    "table",
-    "blockquote",
-    "pre",
-    "section",
-    "article",
-    "aside",
-    "header",
-    "footer",
-    "nav",
-    "figure",
-    "form",
-    "hr",
-]) | HEADINGS)
+P_CLOSERS: Final = (
+    frozenset([
+        "div",
+        "ul",
+        "ol",
+        "table",
+        "blockquote",
+        "pre",
+        "section",
+        "article",
+        "aside",
+        "header",
+        "footer",
+        "nav",
+        "figure",
+        "form",
+        "hr",
+    ])
+    | HEADINGS
+)
 AUTO_CLOSE: Final = frozenset(["p", "li", "dt", "dd", "tr", "td", "th", "option", "thead", "tbody"])
 MAX_DEPTH: Final = 120
 
@@ -380,7 +383,6 @@ class Node:
 
 
 class TreeBuilder(HTMLParser):
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(convert_charrefs=True)
@@ -1181,10 +1183,7 @@ class Library:
             for article_id in ids:
                 cur = self.conn.execute(
                     f"UPDATE articles SET {clause} WHERE id = :id",
-                    {
-                        "id": article_id,
-                        "now": now_iso()
-                    },
+                    {"id": article_id, "now": now_iso()},
                 )
                 changed += cur.rowcount
         return changed
@@ -1229,13 +1228,15 @@ class Library:
             text = clean_ws(r["content"])
             pos = text.lower().find(tokens[0])
             start = max(pos - 60, 0) if pos >= 0 else 0
-            hits.append(Hit(
-                r["id"],
-                r["title"],
-                r["site"],
-                bool(r["archived"]),
-                text[start:start + 160],
-            ))
+            hits.append(
+                Hit(
+                    r["id"],
+                    r["title"],
+                    r["site"],
+                    bool(r["archived"]),
+                    text[start : start + 160],
+                )
+            )
         return hits
 
 
@@ -1585,9 +1586,11 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         "longest": "a.word_count DESC",
         "shortest": "a.word_count ASC",
     }[args.sort]  # fmt: skip
-    sql = ("SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, "
-           "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags "
-           "FROM articles a" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}")
+    sql = (
+        "SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, "
+        "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags "
+        "FROM articles a" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}"
+    )
     if args.limit:
         sql += " LIMIT ?"
         params.append(args.limit)
@@ -1597,12 +1600,13 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         print("\n".join(str(r["id"]) for r in rows))
         return 0
     if args.json:
-        payload = [{
-            **{
-                k: r[k] for k in r if k != "tags"
-            },
-            "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else [],
-        } for r in rows]
+        payload = [
+            {
+                **{k: r[k] for k in r if k != "tags"},
+                "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else [],
+            }
+            for r in rows
+        ]
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
         print()
         return 0
@@ -1698,7 +1702,8 @@ def cmd_search(lib: Library, args: argparse.Namespace) -> int:
                     width=terminal_width(None),
                     initial_indent="      ",
                     subsequent_indent="      ",
-                ))
+                )
+            )
     return 0
 
 
@@ -1749,8 +1754,8 @@ def cmd_rm(lib: Library, args: argparse.Namespace) -> int:
         for r in rows:
             print(f"  #{r['id']}  {truncate(r['title'], 70)}")
         if input(f"delete {len(rows)} article(s)? [y/N] ").strip().lower() not in (
-                "y",
-                "yes",
+            "y",
+            "yes",
         ):
             print("aborted")
             return 1
@@ -1817,10 +1822,13 @@ def cmd_export(lib: Library, args: argparse.Namespace) -> int:
         else:
             sys.stdout.write(text)
         return 0
-    docs = [(
-        r,
-        f"{front_matter(r, lib.tags_of(r['id']))}\n# {r['title']}\n\n{r['content']}\n",
-    ) for r in rows]
+    docs = [
+        (
+            r,
+            f"{front_matter(r, lib.tags_of(r['id']))}\n# {r['title']}\n\n{r['content']}\n",
+        )
+        for r in rows
+    ]
     if args.out:
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1857,7 +1865,8 @@ def cmd_stats(lib: Library, args: argparse.Namespace) -> int:
         "SUM(read_at IS NULL AND archived = 0) AS unread, SUM(archived) AS archived, SUM(starred) AS starred, "
         "COALESCE(SUM(word_count), 0) AS words, "
         "COALESCE(SUM(CASE WHEN read_at IS NULL AND archived = 0 THEN word_count END), 0) AS unread_words "
-        "FROM articles").fetchone()
+        "FROM articles"
+    ).fetchone()
     db_path = Path(lib.conn.execute("PRAGMA database_list").fetchone()["file"] or "")
     size = db_path.stat().st_size if db_path.is_file() else 0
     print(f"articles   {row['total']}")

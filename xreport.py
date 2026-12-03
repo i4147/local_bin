@@ -116,8 +116,11 @@ def _zstd_frame_size(path: Path) -> int:
         try:
             with open(path, "rb") as f:
                 head: bytes = f.read(1024)
-            params: Any = (zstd.get_frame_parameters(head)
-                           if hasattr(zstd, "get_frame_parameters") else zstd.ZstdDecompressor().frame_parameters(head))
+            params: Any = (
+                zstd.get_frame_parameters(head)
+                if hasattr(zstd, "get_frame_parameters")
+                else zstd.ZstdDecompressor().frame_parameters(head)
+            )
             size: int = getattr(params, "content_size", 0) or getattr(params, "uncompressed_size", 0)
             if size and size > 0:
                 return int(size)
@@ -162,9 +165,9 @@ def analyze_archive(path: Path) -> dict[str, Any]:
                 if zstd is not None and ext in (".tar.zst", ".tzst"):
                     dec: Any = zstd.ZstdDecompressor()
                     with (
-                            open(path, "rb") as f,
-                            dec.stream_reader(f) as sr,
-                            tarfile.open(fileobj=sr, mode="r|*") as tf,
+                        open(path, "rb") as f,
+                        dec.stream_reader(f) as sr,
+                        tarfile.open(fileobj=sr, mode="r|*") as tf,
                     ):
                         for m in tf:
                             if m.isfile():
@@ -207,14 +210,14 @@ def analyze_archive(path: Path) -> dict[str, Any]:
         elif ext == ".zst":
             extracted, count, integrity = _zstd_frame_size(path), 1, True
         elif ext in (
-                ".bz2",
-                ".xz",
-                ".lz4",
-                ".br",
-                ".snappy",
-                ".bz3",
-                ".tar.bz3",
-                ".tar.snappy",
+            ".bz2",
+            ".xz",
+            ".lz4",
+            ".br",
+            ".snappy",
+            ".bz3",
+            ".tar.bz3",
+            ".tar.snappy",
         ):
             ratios: dict[str, float] = {
                 ".bz2": 2.9,
@@ -323,9 +326,11 @@ def cmd_scan(
         results.append(info)
         if verbose:
             status: str = "\x1b[32m[PASS]\x1b[0m" if info["integrity"] else "\x1b[31m[FAIL]\x1b[0m"
-            print(f"->Found:{info['filename']}|Type:{info['archive_type']}"
-                  f"|Comp:{fsz(info['compressed_size'])}"
-                  f"->Ext:{fsz(info['extracted_size'])}|{status}")
+            print(
+                f"->Found:{info['filename']}|Type:{info['archive_type']}"
+                f"|Comp:{fsz(info['compressed_size'])}"
+                f"->Ext:{fsz(info['extracted_size'])}|{status}"
+            )
     print("-" * 40)
     print(
         f"\x1b[1;37m{'FILENAME':<32} {'ARCHIVE TYPE':<26} {'COMPRESSED':<12} {'EXTRACTED':<12} {'INTEGRITY':<10}\x1b[0m"
@@ -341,9 +346,11 @@ def cmd_scan(
             st = "\x1b[31mFAILED\x1b[0m"
         else:
             st = "\x1b[90mSKIP\x1b[0m"
-        print(f"{info['filename'][:31]:<32} {info['archive_type'][:25]:<26} "
-              f"{fsz(info['compressed_size']):<12} "
-              f"{fsz(info['extracted_size']):<12} {st}")
+        print(
+            f"{info['filename'][:31]:<32} {info['archive_type'][:25]:<26} "
+            f"{fsz(info['compressed_size']):<12} "
+            f"{fsz(info['extracted_size']):<12} {st}"
+        )
     print("=" * 40)
     print(f"\x1b[1;36mSUMMARY:\x1b[0m Found {len(results)} archive files.")
     print(f"Total Compressed Size : {fsz(total_comp)}")
@@ -396,8 +403,9 @@ def _h_zstd(path: Path) -> tuple[int | None, str | None]:
         with open(path, "rb") as f:
             head: bytes = f.read(32)
             dec: Any = zstd.ZstdDecompressor()
-            params: Any = (zstd.get_frame_parameters(head)
-                           if hasattr(zstd, "get_frame_parameters") else dec.frame_parameters(head))
+            params: Any = (
+                zstd.get_frame_parameters(head) if hasattr(zstd, "get_frame_parameters") else dec.frame_parameters(head)
+            )
             size: int = getattr(params, "content_size", 0) or getattr(params, "uncompressed_size", 0)
             if size:
                 return int(size), None

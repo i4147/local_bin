@@ -1,9 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 """git-changelog - release notes written for the people who *use* the software.
+
 Turning commits into Markdown is a solved problem (``git-cliff``,
 ``git-changelog``, ``towncrier``...).  What those tools produce is a list
 written for the people who wrote the commits.  This tool attacks the
 editorial gap instead:
+
 1. **Breaking changes come with migration notes.**  ``feat!: drop Python 3.8``
    is a line; users need "Python 3.9+ required; replace ``foo()`` with
    ``foo(bar=...)``".  The note is looked for in the commit message (a
@@ -20,16 +22,20 @@ editorial gap instead:
 4. **Honesty.**  No empty sections, no padding.  If nothing user-facing
    changed the notes say exactly that; truncated sections say how much was
    left out.
+
 Usage
 -----
 ::
+
     git-changelog --from v1.4.0 --to v1.5.0 --audience users --format md
     git-changelog --to v1.5.0                      # previous tag is found by version
     git-changelog --unreleased --audience maintainers
     git-changelog --unreleased --check             # CI: breaking change without a note -> exit 1
     git-changelog --api-diff v1.4.0..v1.5.0        # removed/renamed public symbols
     git-changelog --to v1.5.0 --write CHANGELOG.md # insert below <!-- changelog:next -->
+
 Installed on ``PATH`` as ``git-changelog`` it also runs as ``git changelog``.
+
 How things are recognised
 -------------------------
 * Commits follow Conventional Commits *loosely*: ``Fix: x``, ``feature(api): x``
@@ -49,14 +55,15 @@ How things are recognised
   ``<!-- changelog:next -->`` marker and everything else stays byte-identical.
 * Pull-request bodies are optional.  Without ``gh``, without a network or
   with ``--offline`` the tool works from the repository alone.
+
 Exit codes: ``0`` success, ``1`` ``--check`` found breaking changes without
 migration notes, ``2`` error.
+
 Requires Python 3.11+, git 2.21+, ``typer``, ``rich`` and ``loguru``.
 """
 
 from __future__ import annotations
 
-import argparse
 import ast
 import dataclasses
 import difflib
@@ -75,9 +82,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Annotated, Any
 
-from dh import atomic_write
+import typer
 from loguru import logger
 from rich.console import Console
 from rich.markdown import Markdown
@@ -111,14 +118,18 @@ __all__: list[str] = [
     "resolve_range",
     "snapshot_api",
 ]
+
 __version__: str = "1.0.0"
+
 APP_NAME: str = "git-changelog"
+
 EXIT_OK: int = 0
 """Exit code: success."""
 EXIT_CHECK_FAILED: int = 1
 """Exit code: ``--check`` found a breaking change without a migration note."""
 EXIT_ERROR: int = 2
 """Exit code: something went wrong (bad revision, not a repository, ...)."""
+
 CHANGELOG_MARKER: str = "<!-- changelog:next -->"
 """Marker below which ``--write`` inserts new notes."""
 UNRELEASED_TITLE: str = "Unreleased"
@@ -135,6 +146,7 @@ SECTION_FLOOR: int = 3
 """Bullets every non-empty section gets before the budget is spent by rank."""
 API_SECTION_LIMIT: int = 25
 """Maximum number of API changes listed in notes for users."""
+
 INSTRUCTION_CUES: tuple[str, ...] = (
     "use",
     "instead",
@@ -168,11 +180,13 @@ INSTRUCTION_CUES: tuple[str, ...] = (
     "→",
 )
 """What makes a ``BREAKING CHANGE:`` footer an instruction rather than a description.
+
 ``BREAKING CHANGE: the --fast flag was removed`` names the damage;
 ``...; use --quick instead`` names the way out.  A footer without any of
 these cues does not count as a migration note (an explicit ``Migration:``
 paragraph always does).
 """
+
 # Quiet when imported as a library; the CLI re-enables logging.
 logger.disable(__name__)
 
@@ -212,6 +226,7 @@ class Category(StrEnum):
 
 CATEGORY_RANK: dict[Category, int] = {category: rank for rank, category in enumerate(Category)}
 """Lower is more important; follows the declaration order of :class:`Category`."""
+
 USER_SECTIONS: tuple[tuple[Category, str], ...] = (
     (Category.BREAKING, "Breaking changes"),
     (Category.SECURITY, "Security"),
@@ -221,6 +236,7 @@ USER_SECTIONS: tuple[tuple[Category, str], ...] = (
     (Category.OTHER, "Other changes"),
 )
 """Sections shown to every audience, in order."""
+
 INTERNAL_SECTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("docs", "Documentation", frozenset({"docs"})),
     ("refactor", "Refactoring and style", frozenset({"refactor", "style"})),
@@ -229,6 +245,7 @@ INTERNAL_SECTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("chore", "Chores", frozenset({"chore"})),
 )
 """Maintainer-only sections: key, title and the commit types they collect."""
+
 KNOWN_TYPES: frozenset[str] = frozenset({
     "feat",
     "fix",
@@ -245,6 +262,7 @@ KNOWN_TYPES: frozenset[str] = frozenset({
     "revert",
 })
 """Commit types the parser understands after alias resolution."""
+
 TYPE_ALIASES: dict[str, str] = {
     "feature": "feat",
     "features": "feat",
@@ -272,11 +290,15 @@ TYPE_ALIASES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 # Small text helpers
 # ---------------------------------------------------------------------------
+
+
 def _plural(count: int, noun: str) -> str:
     """Format *count* with *noun* in the right number.
+
     Args:
         count: The quantity.
         noun: Singular noun (its last word is inflected).
+
     Returns:
         E.g. ``"1 bug fix"``, ``"3 bug fixes"``, ``"2 dependency updates"``.
     """
@@ -291,8 +313,10 @@ def _plural(count: int, noun: str) -> str:
 
 def _join(parts: Sequence[str]) -> str:
     """Join *parts* the way a sentence lists things.
+
     Args:
         parts: Items to list.
+
     Returns:
         ``"a"``, ``"a and b"`` or ``"a, b and c"``.
     """
@@ -304,12 +328,15 @@ def _join(parts: Sequence[str]) -> str:
 # ---------------------------------------------------------------------------
 # Git plumbing (argv lists only, never a shell)
 # ---------------------------------------------------------------------------
+
+
 class GitError(RuntimeError):
     """Raised when git fails or the repository cannot be used."""
 
 
 def _git_env() -> dict[str, str]:
     """Return the environment for git subprocesses.
+
     Returns:
         The current environment with the locale forced to ``C`` so messages
         are stable.
@@ -322,12 +349,15 @@ def _git_env() -> dict[str, str]:
 
 def run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
     """Run ``git <args>`` inside *repo*.
+
     Args:
         repo: Directory inside the repository.
         args: Git subcommand and arguments, one argv entry each.
         check: Raise :class:`GitError` on a non-zero exit status.
+
     Returns:
         The completed process with text output (invalid UTF-8 is replaced).
+
     Raises:
         GitError: If git cannot be started, or fails while *check* is true.
     """
@@ -353,14 +383,18 @@ def run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subproces
 
 def repository_root(repo: Path) -> Path:
     """Find the directory from which git is run for the repository of *repo*.
+
     Pathspecs and ``git archive`` are relative to the working directory, so
     everything is run from the top of the work tree - a tool started in
     ``src/pkg`` must still see the whole project.
+
     Args:
         repo: A directory inside the repository.
+
     Returns:
         The top level of the work tree, or the repository directory itself
         for a bare repository.
+
     Raises:
         GitError: If *repo* is not a directory or not inside a repository.
     """
@@ -377,11 +411,14 @@ def repository_root(repo: Path) -> Path:
 
 def resolve_commit(repo: Path, ref: str) -> str:
     """Resolve *ref* to a commit id.
+
     Args:
         repo: Directory inside the repository.
         ref: Tag, branch or any other commit-ish.
+
     Returns:
         The full commit id.
+
     Raises:
         GitError: If *ref* does not name a commit.
     """
@@ -396,9 +433,12 @@ def resolve_commit(repo: Path, ref: str) -> str:
 
 def detect_web_url(repo: Path) -> str | None:
     """Derive the GitHub web address of the repository from its ``origin``.
+
     Credentials embedded in the remote URL are never part of the result.
+
     Args:
         repo: Directory inside the repository.
+
     Returns:
         E.g. ``https://github.com/owner/project``, or ``None`` when there is
         no ``origin`` or it is not hosted on a GitHub instance.
@@ -417,6 +457,7 @@ def detect_web_url(repo: Path) -> str | None:
 # ---------------------------------------------------------------------------
 # Versions, tags and revision ranges
 # ---------------------------------------------------------------------------
+
 _VERSION_RE = re.compile(
     r"^(?P<prefix>(?:@?[A-Za-z][\w./-]*?[-/@_])?v?)"
     r"(?P<release>\d+(?:\.\d+)*)"
@@ -442,6 +483,7 @@ _PHASES: dict[str, int] = {
 @dataclass(frozen=True)
 class Version:
     """A tag understood as a version number.
+
     Attributes:
         tag: The tag name as it is in the repository.
         prefix: What precedes the number (``v``, ``release-``, ``pkg@``).
@@ -472,12 +514,15 @@ class Version:
 
 def parse_version(tag: str, commit: str = "") -> Version | None:
     """Interpret a tag name as a version.
+
     Only names that *are* a version are accepted - ``v1.5.0``, ``1.5``,
     ``v2.0.0-rc.1``, ``release-2024.10``, ``pkg@3.1.0`` - so a tag such as
     ``before-refactor-2024`` is never mistaken for a release.
+
     Args:
         tag: The tag name.
         commit: The commit the tag points at, if known.
+
     Returns:
         The parsed version, or ``None`` when the tag is not a version.
     """
@@ -495,11 +540,14 @@ def parse_version(tag: str, commit: str = "") -> Version | None:
 
 def list_versions(repo: Path, merged_into: str | None = None) -> list[Version]:
     """List the version tags of *repo*, newest version first.
+
     Tags are ordered by version, never by date: a maintenance release made
     last week must not hide the major release from last month.
+
     Args:
         repo: Directory inside the repository.
         merged_into: Only tags reachable from this revision.
+
     Returns:
         Parsed version tags, highest version first.
     """
@@ -521,6 +569,7 @@ def list_versions(repo: Path, merged_into: str | None = None) -> list[Version]:
 @dataclass(frozen=True)
 class RevRange:
     """The revisions a set of release notes covers.
+
     Attributes:
         from_ref: Exclusive start, or ``None`` for "from the first commit".
         to_ref: Inclusive end.
@@ -551,9 +600,11 @@ class RevRange:
 
 def _is_tag(repo: Path, name: str) -> bool:
     """Tell whether *name* is the name of a tag.
+
     Args:
         repo: Directory inside the repository.
         name: Candidate tag name.
+
     Returns:
         True when ``refs/tags/<name>`` exists.
     """
@@ -563,9 +614,11 @@ def _is_tag(repo: Path, name: str) -> bool:
 
 def previous_version(repo: Path, to_ref: str) -> str | None:
     """Find the release that precedes *to_ref*.
+
     Args:
         repo: Directory inside the repository.
         to_ref: End of the range: a version tag, or any other revision.
+
     Returns:
         The highest version tag reachable from *to_ref* that is lower than
         it.  Pre-releases are skipped unless *to_ref* is a pre-release itself
@@ -578,7 +631,8 @@ def previous_version(repo: Path, to_ref: str) -> str | None:
     if target is not None:
         end = resolve_commit(repo, to_ref)
         candidates = [
-            version for version in candidates
+            version
+            for version in candidates
             if version.prefix == target.prefix and version.sort_key < target.sort_key and version.commit != end
         ]
     if target is None or target.is_final:
@@ -594,13 +648,16 @@ def resolve_range(
     unreleased: bool = False,
 ) -> RevRange:
     """Work out which commits the notes cover.
+
     Args:
         repo: Directory inside the repository.
         from_ref: Exclusive start; found from the tags when omitted.
         to_ref: Inclusive end; ``HEAD`` when omitted.
         unreleased: Cover everything after the latest release up to ``HEAD``.
+
     Returns:
         The resolved range with its title.
+
     Raises:
         GitError: If a revision does not exist or the options contradict.
     """
@@ -622,11 +679,15 @@ def resolve_range(
 # ---------------------------------------------------------------------------
 # Commits and the tolerant conventional-commit parser
 # ---------------------------------------------------------------------------
+
 _FIELD: str = "\x1f"
 _RECORD: str = "\x1e"
 _LOG_FORMAT: str = _FIELD.join(["%H", "%aI", "%aN", "%aE", "%s", "%b"]) + _RECORD
-_HEADER_RE = re.compile(r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\r\n]*)\))?(?P<bang>!)?\s*:\s*"
-                        r"(?P<desc>\S.*)$")
+
+_HEADER_RE = re.compile(
+    r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\r\n]*)\))?(?P<bang>!)?\s*:\s*"
+    r"(?P<desc>\S.*)$"
+)
 _PR_SUFFIX_RE = re.compile(r"\s*\(#(?P<number>\d+)\)\s*$")
 _REF_RE = re.compile(r"(?<![\w&/])#(\d+)\b")
 _GIT_REVERT_RE = re.compile(r'^Revert\s+"(?P<subject>.+)"')
@@ -635,12 +696,15 @@ _REVERTED_PR_RE = re.compile(r"^Reverts\s+(?:[\w.-]+/[\w.-]+)?#(\d+)\b", re.MULT
 _AUTOSQUASH_RE = re.compile(r"^(?:fixup|squash|amend)! ")
 _BREAKING_RE = re.compile(r"^(?i:breaking(?:[ -]changes?)?)\s*:\s*(?P<value>.*)$")
 _CO_AUTHOR_RE = re.compile(r"^(?i:co-authored-by):\s*(?P<name>[^<]+?)\s*(?:<[^>]*>)?\s*$")
-_TRAILER_RE = re.compile(r"^(?:(?i:breaking(?:[ -]changes?)?)\s*:"
-                         r"|[A-Za-z]+(?:-[A-Za-z]+)+:(?:\s|$)"
-                         r"|(?i:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see(?:\s+also)?|related(?:\s+to)?|cc)"
-                         r"(?::(?:\s|$)|(?:\s*(?:,|and|&)?\s*(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+|@[\w-]+))+"
-                         r"\s*\.?\s*$))")
+_TRAILER_RE = re.compile(
+    r"^(?:(?i:breaking(?:[ -]changes?)?)\s*:"
+    r"|[A-Za-z]+(?:-[A-Za-z]+)+:(?:\s|$)"
+    r"|(?i:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see(?:\s+also)?|related(?:\s+to)?|cc)"
+    r"(?::(?:\s|$)|(?:\s*(?:,|and|&)?\s*(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+|@[\w-]+))+"
+    r"\s*\.?\s*$))"
+)
 """A line that ends the prose of a message: ``Signed-off-by: ...``, ``Fixes #12``."""
+
 _RELEASE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^(?:chore|build|release)\((?:release|version)\)!?:", re.IGNORECASE),
     re.compile(r"^\w+\((?:release|version)\)!?:.*\d+\.\d+", re.IGNORECASE),
@@ -653,15 +717,8 @@ _RELEASE_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-+.]?[\w.]+)?$"),
 )
-_DEPENDENCY_SCOPES = frozenset({
-    "deps",
-    "dep",
-    "dependencies",
-    "dependency",
-    "deps-dev",
-    "dev-deps",
-    "requirements",
-})
+
+_DEPENDENCY_SCOPES = frozenset({"deps", "dep", "dependencies", "dependency", "deps-dev", "dev-deps", "requirements"})
 _BUMP_FROM_TO_RE = re.compile(
     r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+from\s+"
     r"v?(?P<old>\d[\w.+-]*)\s+to\s+v?(?P<new>\d[\w.+-]*)",
@@ -675,8 +732,10 @@ _BUMP_TO_RE = re.compile(
 _ADVISORY_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
 _SECURITY_WORD_RE = re.compile(r"\bsecurity\b|\bvulnerabilit(?:y|ies)\b", re.IGNORECASE)
 _INSTRUCTION_RE = re.compile(
-    "|".join(rf"\b{re.escape(cue)}\b".replace(r"\ ", r"\s+") if cue[0].isalpha() else re.escape(cue)
-             for cue in INSTRUCTION_CUES),
+    "|".join(
+        rf"\b{re.escape(cue)}\b".replace(r"\ ", r"\s+") if cue[0].isalpha() else re.escape(cue)
+        for cue in INSTRUCTION_CUES
+    ),
     re.IGNORECASE,
 )
 
@@ -684,6 +743,7 @@ _INSTRUCTION_RE = re.compile(
 @dataclass(frozen=True)
 class Commit:
     """A commit as read from ``git log``.
+
     Attributes:
         sha: Full commit id.
         date: Author date in ISO 8601.
@@ -709,6 +769,7 @@ class Commit:
 @dataclass(frozen=True)
 class DependencyBump:
     """What a dependency update changed.
+
     Attributes:
         name: Package name, when the subject names one.
         old: Previous version, when stated.
@@ -733,6 +794,7 @@ class DependencyBump:
 @dataclass
 class Change:
     """A commit, interpreted.
+
     Attributes:
         commit: The underlying commit.
         type: Canonical conventional type, or ``None`` for free-form subjects.
@@ -776,6 +838,7 @@ class Change:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable description of the change.
+
         Returns:
             A dict with the commit, its interpretation and its migration note.
         """
@@ -800,11 +863,14 @@ class Change:
 
 def _range_spec(repo: Path, rev_range: RevRange) -> str:
     """Turn a range into commit ids that git cannot misread.
+
     Args:
         repo: Directory inside the repository.
         rev_range: The revisions.
+
     Returns:
         ``<sha>..<sha>``, or a single commit id for a range without a start.
+
     Raises:
         GitError: If one end of the range does not name a commit.
     """
@@ -814,11 +880,14 @@ def _range_spec(repo: Path, rev_range: RevRange) -> str:
 
 def read_commits(repo: Path, rev_range: RevRange) -> list[Commit]:
     """Read the non-merge commits of *rev_range*, newest first.
+
     Args:
         repo: Directory inside the repository.
         rev_range: The revisions to read.
+
     Returns:
         The commits, with author names and e-mails resolved through ``.mailmap``.
+
     Raises:
         GitError: If one end of the range does not name a commit.
     """
@@ -836,9 +905,12 @@ def read_commits(repo: Path, rev_range: RevRange) -> list[Commit]:
 
 def is_release_commit(subject: str) -> bool:
     """Tell whether a subject is release bookkeeping.
+
     ``chore: release v1.5.0`` must not show up in the notes of v1.5.0.
+
     Args:
         subject: First line of a commit message.
+
     Returns:
         True for version bumps and release commits.
     """
@@ -847,8 +919,10 @@ def is_release_commit(subject: str) -> bool:
 
 def _major_of(version: str) -> str:
     """Return the leading number of a version string.
+
     Args:
         version: E.g. ``2.31.0``.
+
     Returns:
         E.g. ``2`` (the input itself when it has no leading number).
     """
@@ -858,10 +932,12 @@ def _major_of(version: str) -> str:
 
 def detect_dependency(type_: str | None, scope: str | None, text: str) -> DependencyBump | None:
     """Recognise dependency updates from Dependabot, Renovate and humans.
+
     Args:
         type_: Canonical commit type, if the subject was conventional.
         scope: Commit scope, if any.
         text: The description (or the whole subject for free-form commits).
+
     Returns:
         The update, or ``None`` when the commit is not a dependency update.
     """
@@ -883,11 +959,13 @@ def detect_dependency(type_: str | None, scope: str | None, text: str) -> Depend
 
 def _is_security(type_: str | None, scope: str | None, subject: str, body: str) -> bool:
     """Tell whether a commit is a security fix.
+
     Args:
         type_: Canonical commit type, if any.
         scope: Commit scope, if any.
         subject: First line of the message.
         body: The rest of the message.
+
     Returns:
         True for ``security:`` commits, ``fix(security):`` scopes, advisory
         ids (CVE/GHSA) and fixes whose subject talks about security.
@@ -903,8 +981,10 @@ def _is_security(type_: str | None, scope: str | None, subject: str, body: str) 
 
 def _breaking_notes(body: str) -> list[str]:
     """Collect the texts of ``BREAKING CHANGE:`` footers.
+
     Args:
         body: Commit message body or pull-request description.
+
     Returns:
         One text per footer, continuation lines joined; empty footers dropped.
     """
@@ -925,8 +1005,10 @@ def _breaking_notes(body: str) -> list[str]:
 
 def has_instruction(text: str) -> bool:
     """Tell whether *text* tells the reader what to do.
+
     Args:
         text: A breaking-change footer.
+
     Returns:
         True when the text contains one of :data:`INSTRUCTION_CUES`.
     """
@@ -935,9 +1017,11 @@ def has_instruction(text: str) -> bool:
 
 def _categorize(change: Change, *, security: bool) -> Category:
     """Pick the ranking bucket of *change*.
+
     Args:
         change: A parsed change (``breaking``, ``type`` and ``dependency`` set).
         security: Whether the commit is a security fix.
+
     Returns:
         The most important category that applies.
     """
@@ -947,11 +1031,7 @@ def _categorize(change: Change, *, security: bool) -> Category:
         return Category.SECURITY
     if change.dependency is not None:
         return Category.DEPENDENCY
-    by_type = {
-        "feat": Category.FEATURE,
-        "fix": Category.FIX,
-        "perf": Category.PERFORMANCE,
-    }
+    by_type = {"feat": Category.FEATURE, "fix": Category.FIX, "perf": Category.PERFORMANCE}
     if change.type in by_type:
         return by_type[change.type]
     return Category.OTHER if change.type in (None, "revert") else Category.INTERNAL
@@ -959,10 +1039,13 @@ def _categorize(change: Change, *, security: bool) -> Category:
 
 def parse_commit(commit: Commit) -> Change:
     """Interpret a commit message.
+
     The parser is tolerant: unknown or missing types do not lose the commit,
     it simply becomes an "other change" with its full subject.
+
     Args:
         commit: The commit to interpret.
+
     Returns:
         The interpreted change, including any migration note found in the
         message itself.
@@ -972,7 +1055,8 @@ def parse_commit(commit: Commit) -> Change:
     suffix = _PR_SUFFIX_RE.search(subject)
     if suffix:
         pr = int(suffix["number"])
-        subject = subject[:suffix.start()].rstrip()
+        subject = subject[: suffix.start()].rstrip()
+
     type_: str | None = None
     scope: str | None = None
     description = subject
@@ -985,6 +1069,7 @@ def parse_commit(commit: Commit) -> Change:
             scope = (header["scope"] or "").strip() or None
             description = header["desc"].strip()
             bang = bool(header["bang"])
+
     reverts: str | None = None
     reverts_pr: int | None = None
     if type_ == "revert" or _GIT_REVERT_RE.match(subject):
@@ -995,6 +1080,7 @@ def parse_commit(commit: Commit) -> Change:
         reverts_pr = int(by_pr.group(1)) if by_pr else None
     elif _AUTOSQUASH_RE.match(subject):
         type_ = "chore"  # leftovers of an interactive rebase
+
     notes = _breaking_notes(commit.body)
     refs: list[int] = [pr] if pr is not None else []
     for number in _REF_RE.findall(f"{subject}\n{commit.body}"):
@@ -1003,6 +1089,7 @@ def parse_commit(commit: Commit) -> Change:
     co_authors = [
         match["name"].strip() for line in commit.body.splitlines() if (match := _CO_AUTHOR_RE.match(line.strip()))
     ]
+
     change = Change(
         commit=commit,
         type=type_,
@@ -1025,13 +1112,16 @@ def parse_commit(commit: Commit) -> Change:
 
 def cancel_reverts(changes: Sequence[Change]) -> int:
     """Mark changes that were reverted inside the range.
+
     A feature that was added and reverted before the release never reached
     users, so neither commit belongs in the notes.  A revert of a revert
     brings the original change back.  The reverted commit is identified by
     ``This reverts commit <sha>`` (git), by ``Reverts #123`` (a squash-merged
     GitHub revert pull request) or, failing both, by the quoted subject.
+
     Args:
         changes: Changes of one range, newest first (as git prints them).
+
     Returns:
         The number of changes that were cancelled.
     """
@@ -1042,7 +1132,7 @@ def cancel_reverts(changes: Sequence[Change]) -> int:
             return None
         if change.reverts:
             return next((c for c in changes if c.commit.sha.startswith(change.reverts)), None)
-        older = changes[position[change.commit.sha] + 1:]
+        older = changes[position[change.commit.sha] + 1 :]
         if change.reverts_pr is not None:
             return next((c for c in older if c.pr == change.reverts_pr), None)
         quoted = _GIT_REVERT_RE.match(change.commit.subject)
@@ -1071,8 +1161,11 @@ def cancel_reverts(changes: Sequence[Change]) -> int:
 # ---------------------------------------------------------------------------
 # Migration notes
 # ---------------------------------------------------------------------------
-_MIGRATION_WORDS: str = (r"(?:migration|migrating|migrate|upgrade|upgrading|how\s+to\s+(?:upgrade|migrate))"
-                         r"(?:\s+(?:notes?|guide|instructions?|path|steps))?")
+
+_MIGRATION_WORDS: str = (
+    r"(?:migration|migrating|migrate|upgrade|upgrading|how\s+to\s+(?:upgrade|migrate))"
+    r"(?:\s+(?:notes?|guide|instructions?|path|steps))?"
+)
 _MIGRATION_HEADING_RE = re.compile(
     rf"^\s{{0,3}}(?:#{{1,6}}\s+{_MIGRATION_WORDS}\s*:?"
     rf"|(?:\*\*|__){_MIGRATION_WORDS}\s*:?(?:\*\*|__)\s*:?)\s*$",
@@ -1087,29 +1180,17 @@ _BOLD_HEADING_RE = re.compile(r"^\s*(?:\*\*|__)[^*_]+(?:\*\*|__)\s*:?\s*$")
 _MD_BLOCK_RE = re.compile(r"^\s*(?:[-*+>|#]\s|\d+[.)]\s|```|~~~|\||<|!\[)")
 _MD_RULE_RE = re.compile(r"^(?:[-*_=]\s*){3,}$")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_NO_NOTE = frozenset({
-    "",
-    "none",
-    "n/a",
-    "na",
-    "no",
-    "nothing",
-    "tbd",
-    "todo",
-    "no response",
-    "not applicable",
-})
-_PR_MISSING_RE = re.compile(
-    r"could not resolve to a pullrequest|no pull requests? (?:found|match)",
-    re.IGNORECASE,
-)
+_NO_NOTE = frozenset({"", "none", "n/a", "na", "no", "nothing", "tbd", "todo", "no response", "not applicable"})
+_PR_MISSING_RE = re.compile(r"could not resolve to a pullrequest|no pull requests? (?:found|match)", re.IGNORECASE)
 _SHA_TOKEN_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
 def _is_migration_marker(line: str) -> bool:
     """Tell whether *line* starts a migration note.
+
     Args:
         line: One line of a message.
+
     Returns:
         True for ``Migration: ...`` labels and ``## Migration`` headings.
     """
@@ -1118,8 +1199,10 @@ def _is_migration_marker(line: str) -> bool:
 
 def _fence_mask(lines: Sequence[str]) -> list[bool]:
     """Mark the lines that belong to fenced code blocks.
+
     Args:
         lines: The lines of a Markdown text.
+
     Returns:
         One flag per line; true for the fences and everything between them.
     """
@@ -1139,8 +1222,10 @@ def _fence_mask(lines: Sequence[str]) -> list[bool]:
 
 def _migration_blocks(lines: Sequence[str]) -> list[tuple[int, int, str]]:
     """Locate the migration notes in the lines of a message.
+
     Args:
         lines: The lines of a commit message or pull-request description.
+
     Returns:
         ``(first line, line after the last, note)`` for every ``Migration:``
         label or heading outside fenced code.  A label with text covers one
@@ -1160,8 +1245,12 @@ def _migration_blocks(lines: Sequence[str]) -> list[tuple[int, int, str]]:
         end = index + 1
         while end < len(lines):
             follower = lines[end]
-            if not code[end] and (_MD_HEADING_RE.match(follower) or _BOLD_HEADING_RE.match(follower) or
-                                  _TRAILER_RE.match(follower) or (inline and not follower.strip())):
+            if not code[end] and (
+                _MD_HEADING_RE.match(follower)
+                or _BOLD_HEADING_RE.match(follower)
+                or _TRAILER_RE.match(follower)
+                or (inline and not follower.strip())
+            ):
                 break
             collected.append(follower.rstrip())
             end += 1
@@ -1172,12 +1261,15 @@ def _migration_blocks(lines: Sequence[str]) -> list[tuple[int, int, str]]:
 
 def extract_migration_section(text: str) -> str | None:
     """Find an explicit migration note in a commit message or PR description.
+
     Recognised forms are a label (``Migration: pass timeout= instead``,
     ``**Upgrade notes:** ...``), which covers one paragraph, and a heading
     (``## Migration``, ``**How to upgrade**``), which covers everything up to
     the next heading or trailer.  Fenced code is never mistaken for either.
+
     Args:
         text: Commit message body or pull-request description.
+
     Returns:
         The note, or ``None`` when there is none (or it only says "none").
     """
@@ -1190,10 +1282,12 @@ def extract_migration_section(text: str) -> str | None:
 
 def _note_from_text(change: Change, text: str, source: str) -> bool:
     """Take the migration note of *change* from free text, if it has one.
+
     Args:
         change: A breaking change still lacking a migration note.
         text: Commit message body or pull-request description.
         source: Where *text* comes from, for attribution.
+
     Returns:
         True when a note was found and stored on *change*.
     """
@@ -1210,8 +1304,10 @@ def _note_from_text(change: Change, text: str, source: str) -> bool:
 
 def _guide_pathspecs(names: Sequence[str]) -> list[str]:
     """Build pathspecs matching migration guides in any directory and case.
+
     Args:
         names: File names such as ``MIGRATION.md``.
+
     Returns:
         One pathspec per name.
     """
@@ -1220,10 +1316,12 @@ def _guide_pathspecs(names: Sequence[str]) -> list[str]:
 
 def migration_guide_commits(repo: Path, rev_range: RevRange, names: Sequence[str]) -> set[str]:
     """Find the commits of a range that change a migration guide.
+
     Args:
         repo: Directory inside the repository.
         rev_range: The revisions to search.
         names: File names that count as migration guides.
+
     Returns:
         The commit ids; empty when there is no guide.
     """
@@ -1248,11 +1346,13 @@ def migration_guide_commits(repo: Path, rev_range: RevRange, names: Sequence[str
 
 def migration_file_entry(repo: Path, sha: str, names: Sequence[str]) -> str | None:
     """Return what a commit added to the project's migration guide.
+
     Args:
         repo: Directory inside the repository.
         sha: The commit to inspect.
         names: File names that count as migration guides, in any directory
             and any letter case.
+
     Returns:
         The added text without headings, or ``None`` when the commit added
         nothing to a guide.
@@ -1262,15 +1362,7 @@ def migration_file_entry(repo: Path, sha: str, names: Sequence[str]) -> str | No
     proc = run_git(
         repo,
         [
-            *(
-                "show",
-                "--no-color",
-                "--no-ext-diff",
-                "--format=",
-                "--unified=0",
-                sha,
-                "--",
-            ),
+            *("show", "--no-color", "--no-ext-diff", "--format=", "--unified=0", sha, "--"),
             *_guide_pathspecs(names),
         ],
         check=False,
@@ -1287,6 +1379,7 @@ def migration_file_entry(repo: Path, sha: str, names: Sequence[str]) -> str | No
 @dataclass(frozen=True)
 class PullRequest:
     """The parts of a pull request the notes can use.
+
     Attributes:
         number: Pull-request number.
         title: Its title.
@@ -1302,6 +1395,7 @@ class PullRequest:
 
 class PullRequestFetcher:
     """Reads pull-request descriptions through the GitHub CLI, if possible.
+
     Squash merges leave one commit whose subject is the PR title; the detail
     users need lives in the PR body.  Fetching is strictly optional: without
     ``gh``, without credentials or without a network every lookup returns
@@ -1319,6 +1413,7 @@ class PullRequestFetcher:
         workers: int = 4,
     ) -> None:
         """Prepare a fetcher.
+
         Args:
             repo: Directory inside the repository (``gh`` infers the project).
             enabled: False to never run ``gh`` (``--offline``).
@@ -1347,8 +1442,10 @@ class PullRequestFetcher:
 
     def _view(self, number: int) -> tuple[PullRequest | None, str]:
         """Run ``gh pr view`` once.
+
         Args:
             number: Pull-request number.
+
         Returns:
             ``(pull request, error)``.  Both are empty when *number* is not
             a pull request; *error* is set when ``gh`` cannot work here.
@@ -1363,10 +1460,7 @@ class PullRequestFetcher:
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
-                env={
-                    **os.environ, "GH_PROMPT_DISABLED": "1",
-                    "NO_COLOR": "1"
-                },
+                env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
                 timeout=self._timeout,
                 check=False,
             )
@@ -1393,6 +1487,7 @@ class PullRequestFetcher:
 
     def _store(self, number: int, pull: PullRequest | None, error: str) -> None:
         """Record the outcome of one lookup.
+
         Args:
             number: Pull-request number.
             pull: The pull request, if it was found.
@@ -1409,16 +1504,19 @@ class PullRequestFetcher:
 
     def fetch_many(self, numbers: Sequence[int]) -> dict[int, PullRequest]:
         """Fetch several pull requests.
+
         The first lookup runs alone; when it shows that ``gh`` works, the
         others run concurrently.
+
         Args:
             numbers: Pull-request numbers, most important first (the lookup
                 limit cuts from the end).
+
         Returns:
             The pull requests that could be fetched, by number.
         """
         wanted = [number for number in dict.fromkeys(numbers) if number not in self._cache]
-        wanted = wanted[:max(self._limit - self.lookups, 0)]
+        wanted = wanted[: max(self._limit - self.lookups, 0)]
         if wanted and not self.status:
             self._store(wanted[0], *self._view(wanted[0]))
         if len(wanted) > 1 and not self.status:
@@ -1429,8 +1527,10 @@ class PullRequestFetcher:
 
     def fetch(self, number: int) -> PullRequest | None:
         """Fetch one pull request.
+
         Args:
             number: Pull-request number.
+
         Returns:
             The pull request, or ``None`` when it cannot be fetched.
         """
@@ -1439,12 +1539,15 @@ class PullRequestFetcher:
 
 def summarize_description(body: str, *, limit: int = 280) -> str | None:
     """Condense a pull-request description to its first paragraph of prose.
+
     Headings, lists (check lists included), tables, quotes, code, HTML,
     trailers such as ``Fixes #12`` and the migration section - which is shown
     on its own - are passed over.
+
     Args:
         body: The description in Markdown.
         limit: Maximum length of the summary.
+
     Returns:
         One line of text, or ``None`` when the description has no prose.
     """
@@ -1467,14 +1570,16 @@ def summarize_description(body: str, *, limit: int = 280) -> str | None:
     if not paragraph:
         return None
     summary = " ".join(paragraph)
-    return summary if len(summary) <= limit else summary[:limit - 1].rstrip() + "…"
+    return summary if len(summary) <= limit else summary[: limit - 1].rstrip() + "…"
 
 
 def _documents(commit: Change, target: Change) -> bool:
     """Tell whether a commit says that it documents another change.
+
     Args:
         commit: A later commit that adds to the migration guide.
         target: The breaking change that needs a note.
+
     Returns:
         True when the message of *commit* mentions the pull request of
         *target* (``#123``) or its commit id.
@@ -1493,12 +1598,14 @@ def enrich_changes(
     migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES,
 ) -> None:
     """Complete changes with migration guides and pull-request descriptions.
+
     Offline sources are used first: what the breaking commit itself adds to
     the migration guide, or what a later commit adds while naming it
     (``docs: migration note for #123``) - the way to document a change that
     is already merged.  Pull requests are consulted for the most important
     changes first, because lookups are limited; a description that declares
     a ``BREAKING CHANGE:`` promotes its commit to a breaking change.
+
     Args:
         repo: Directory inside the repository.
         rev_range: The revisions the changes come from.
@@ -1534,7 +1641,8 @@ def enrich_changes(
         return
     background = (Category.DEPENDENCY, Category.INTERNAL)
     candidates = [
-        change for change in sorted(changes, key=lambda c: CATEGORY_RANK[c.category])
+        change
+        for change in sorted(changes, key=lambda c: CATEGORY_RANK[c.category])
         if change.pr is not None and not change.cancelled and change.category not in background
     ]
     pulls = fetcher.fetch_many([c.pr for c in candidates if c.pr is not None])
@@ -1559,17 +1667,8 @@ def enrich_changes(
 # ---------------------------------------------------------------------------
 # Public API diff (ast on `git archive` trees)
 # ---------------------------------------------------------------------------
-_NON_API_TOP_DIRS = frozenset({
-    "docs",
-    "doc",
-    "examples",
-    "example",
-    "scripts",
-    "benchmarks",
-    "tools",
-    "build",
-    "dist",
-})
+
+_NON_API_TOP_DIRS = frozenset({"docs", "doc", "examples", "example", "scripts", "benchmarks", "tools", "build", "dist"})
 _NON_API_DIRS = frozenset({"tests", "test"})
 _NON_API_MODULES = frozenset({"setup", "conftest", "noxfile", "fabfile"})
 _MOVABLE_KINDS = frozenset({"function", "class", "constant"})
@@ -1579,6 +1678,7 @@ _OPAQUE_KINDS = frozenset({"import", "name"})
 @dataclass(frozen=True)
 class Param:
     """One parameter of a callable.
+
     Attributes:
         name: Parameter name.
         kind: ``positional-only``, ``positional``, ``var-positional``,
@@ -1596,6 +1696,7 @@ class Param:
 @dataclass(frozen=True)
 class Symbol:
     """A name of the Python API.
+
     Attributes:
         qualname: The dotted path users write, e.g. ``pkg.Client.get``.
         kind: ``function``, ``class``, ``method``, ``attribute``, ``constant``,
@@ -1642,6 +1743,7 @@ class Symbol:
 @dataclass
 class ApiSnapshot:
     """The public API of one revision.
+
     Attributes:
         symbols: Public symbols by the path users write.
         modules: Dotted names of the public modules.
@@ -1656,6 +1758,7 @@ class ApiSnapshot:
 @dataclass(frozen=True)
 class ApiChange:
     """One difference between two API snapshots.
+
     Attributes:
         change: ``removed``, ``renamed``, ``changed`` or ``added``.
         kind: Kind of the symbol, or ``module``.
@@ -1681,6 +1784,7 @@ class ApiChange:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable description of the difference.
+
         Returns:
             A dict with all attributes.
         """
@@ -1700,6 +1804,7 @@ class ApiChange:
 @dataclass
 class _ClassScan:
     """What a class definition declares itself.
+
     Attributes:
         members: Public methods and attributes by name.
         bases: Base classes as written (dotted names).
@@ -1714,6 +1819,7 @@ class _ClassScan:
 @dataclass
 class _ModuleScan:
     """Everything one module binds at top level, before imports are followed.
+
     Attributes:
         name: Dotted name of the module.
         is_package: True for ``__init__.py`` files.
@@ -1736,8 +1842,10 @@ class _ModuleScan:
 
 def format_signature(params: Sequence[Param]) -> str:
     """Render parameters the way they are written in a ``def``.
+
     Args:
         params: The parameters, in order.
+
     Returns:
         E.g. ``(host, port=5432, *, timeout=None)``.
     """
@@ -1754,8 +1862,9 @@ def format_signature(params: Sequence[Param]) -> str:
             parts.append("*")
             star_written = True
         parts.append(text)
-        last_positional_only = param.kind == "positional-only" and (index + 1 == len(params) or
-                                                                    params[index + 1].kind != "positional-only")
+        last_positional_only = param.kind == "positional-only" and (
+            index + 1 == len(params) or params[index + 1].kind != "positional-only"
+        )
         if last_positional_only:
             parts.append("/")
     return f"({', '.join(parts)})"
@@ -1763,8 +1872,10 @@ def format_signature(params: Sequence[Param]) -> str:
 
 def _default_text(node: ast.expr | None) -> str | None:
     """Render a default value for display.
+
     Args:
         node: The default expression, or ``None`` when there is none.
+
     Returns:
         The source text, shortened to ``...`` when long; ``None`` without default.
     """
@@ -1776,9 +1887,11 @@ def _default_text(node: ast.expr | None) -> str | None:
 
 def _params(args: ast.arguments, *, drop_first: bool) -> tuple[Param, ...]:
     """Convert ``ast`` arguments to :class:`Param` objects.
+
     Args:
         args: Arguments of a function definition.
         drop_first: Leave out the first positional parameter (``self``/``cls``).
+
     Returns:
         The parameters in declaration order.
     """
@@ -1802,8 +1915,10 @@ def _params(args: ast.arguments, *, drop_first: bool) -> tuple[Param, ...]:
 
 def _without_docstring(body: Sequence[ast.stmt]) -> Sequence[ast.stmt]:
     """Drop a leading docstring from a body.
+
     Args:
         body: Statements of a function or class.
+
     Returns:
         The statements without the docstring expression.
     """
@@ -1814,8 +1929,10 @@ def _without_docstring(body: Sequence[ast.stmt]) -> Sequence[ast.stmt]:
 
 def _fingerprint(nodes: Iterable[ast.AST]) -> str:
     """Hash an implementation so that a renamed copy can be recognised.
+
     Args:
         nodes: The nodes that make up the implementation.
+
     Returns:
         A hex digest, or ``""`` for bodies too small to be distinctive.
     """
@@ -1827,8 +1944,10 @@ def _fingerprint(nodes: Iterable[ast.AST]) -> str:
 
 def _dotted_name(node: ast.expr) -> str:
     """Render a name expression as written.
+
     Args:
         node: A ``Name``, ``Attribute``, ``Subscript`` or ``Call`` expression.
+
     Returns:
         E.g. ``dataclasses.dataclass`` for ``@dataclasses.dataclass(frozen=True)``
         and ``Generic`` for ``Generic[T]``; ``""`` for anything else.
@@ -1845,10 +1964,12 @@ def _dotted_name(node: ast.expr) -> str:
     return ""
 
 
-def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,) -> set[str]:
+def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> set[str]:
     """Return the trailing names of the decorators of *node*.
+
     Args:
         node: A function or class definition.
+
     Returns:
         E.g. ``{"property"}``, ``{"staticmethod"}`` or ``{"dataclass"}``.
     """
@@ -1858,8 +1979,10 @@ def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 
 def _statements(body: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
     """Iterate module-level statements, looking inside ``if`` and ``try`` blocks.
+
     Args:
         body: Statements of a module.
+
     Yields:
         Every statement that defines names at module level.
     """
@@ -1875,8 +1998,10 @@ def _statements(body: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
 
 def _assigned_names(node: ast.stmt) -> list[str]:
     """Return the plain names an assignment statement binds.
+
     Args:
         node: Any statement.
+
     Returns:
         Target names of ``a = ...``, ``a, b = ...`` and ``a: T = ...``.
     """
@@ -1894,8 +2019,10 @@ def _assigned_names(node: ast.stmt) -> list[str]:
 
 def _declared_all(tree: ast.Module) -> set[str] | None:
     """Read a literal ``__all__`` from a module.
+
     Args:
         tree: The parsed module.
+
     Returns:
         The exported names, or ``None`` when ``__all__`` is absent or dynamic.
     """
@@ -1912,17 +2039,21 @@ def _declared_all(tree: ast.Module) -> set[str] | None:
         found = True
         for sequence in ast.walk(value):
             if isinstance(sequence, ast.List | ast.Tuple | ast.Set):
-                exported.update(element.value
-                                for element in sequence.elts
-                                if isinstance(element, ast.Constant) and isinstance(element.value, str))
+                exported.update(
+                    element.value
+                    for element in sequence.elts
+                    if isinstance(element, ast.Constant) and isinstance(element.value, str)
+                )
     return exported if found and exported else None
 
 
 def _keyword_flag(call: ast.expr | None, name: str) -> bool | None:
     """Read a literal boolean keyword argument of a call.
+
     Args:
         call: The expression to inspect (anything but a call yields ``None``).
         name: The keyword to look for.
+
     Returns:
         The literal value, or ``None`` when absent or not a literal boolean.
     """
@@ -1936,8 +2067,10 @@ def _keyword_flag(call: ast.expr | None, name: str) -> bool | None:
 
 def _dataclass_params(node: ast.ClassDef) -> tuple[Param, ...] | None:
     """Derive the constructor that ``@dataclass`` generates.
+
     Args:
         node: A class definition.
+
     Returns:
         The parameters of the generated ``__init__``, or ``None`` when the
         class is not a dataclass or its fields cannot all be seen (it has
@@ -1981,10 +2114,12 @@ def _dataclass_params(node: ast.ClassDef) -> tuple[Param, ...] | None:
 
 def _scan_class(node: ast.ClassDef, qualname: str, module: str) -> _ClassScan:
     """Collect what a class definition declares itself.
+
     Args:
         node: The class definition.
         qualname: Qualified name of the class.
         module: Dotted name of the defining module.
+
     Returns:
         Public methods (with signatures), attributes, base classes and the
         constructor signature.
@@ -1995,11 +2130,7 @@ def _scan_class(node: ast.ClassDef, qualname: str, module: str) -> _ClassScan:
             decorators = _decorator_names(item)
             if item.name == "__init__":
                 scan.init = _params(item.args, drop_first=True)
-            if item.name.startswith("_") or decorators & {
-                    "setter",
-                    "deleter",
-                    "getter",
-            }:
+            if item.name.startswith("_") or decorators & {"setter", "deleter", "getter"}:
                 continue
             path = f"{qualname}.{item.name}"
             if decorators & {"property", "cached_property"}:
@@ -2024,10 +2155,12 @@ def _scan_class(node: ast.ClassDef, qualname: str, module: str) -> _ClassScan:
 
 def _import_source(package: str, level: int, module: str | None) -> str | None:
     """Work out the absolute module a ``from ... import`` statement reads.
+
     Args:
         package: The package containing the importing module.
         level: Number of leading dots.
         module: The module written after the dots, if any.
+
     Returns:
         The absolute dotted name, or ``None`` when the dots lead above the
         top-level package.
@@ -2037,19 +2170,22 @@ def _import_source(package: str, level: int, module: str | None) -> str | None:
     parts = package.split(".") if package else []
     if level - 1 > len(parts):
         return None
-    base = parts[:len(parts) - (level - 1)]
+    base = parts[: len(parts) - (level - 1)]
     return ".".join([*base, *([module] if module else [])]) or None
 
 
 def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _ModuleScan:
     """Parse one module and record every name it binds at top level.
+
     Args:
         module: Dotted name of the module.
         source: Its source code; bytes are decoded the way Python does it
             (BOM, ``# -*- coding: ... -*-``).
         is_package: True for ``__init__.py`` files.
+
     Returns:
         The bindings; imports are recorded but not followed yet.
+
     Raises:
         SyntaxError: If *source* is not valid Python for this interpreter.
     """
@@ -2089,12 +2225,7 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
                     scan.stars.append((origin, publishes))
                     continue
                 local = alias.asname or alias.name
-                scan.names[local] = Symbol(
-                    f"{module}.{local}",
-                    "import",
-                    module,
-                    target=f"{origin}.{alias.name}",
-                )
+                scan.names[local] = Symbol(f"{module}.{local}", "import", module, target=f"{origin}.{alias.name}")
                 if publishes:
                     scan.reexports.add(local)
         elif isinstance(node, ast.Import):
@@ -2111,8 +2242,10 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
 
 def _public_names(scan: _ModuleScan) -> set[str]:
     """Decide which names of a module are public.
+
     Args:
         scan: The module.
+
     Returns:
         The names in a literal ``__all__`` when there is one; otherwise
         every name without a leading underscore that is defined in the
@@ -2121,13 +2254,15 @@ def _public_names(scan: _ModuleScan) -> set[str]:
     if scan.exported is not None:
         return set(scan.exported)
     return {
-        name for name, symbol in scan.names.items()
+        name
+        for name, symbol in scan.names.items()
         if not name.startswith("_") and (symbol.kind != "import" or name in scan.reexports)
     }
 
 
 def _expand_star_imports(scans: dict[str, _ModuleScan]) -> None:
     """Turn ``from X import *`` into the individual imports it performs.
+
     Args:
         scans: All modules of the project by name; modified in place.
     """
@@ -2155,9 +2290,11 @@ def _expand_star_imports(scans: dict[str, _ModuleScan]) -> None:
 
 def _resolve(scans: dict[str, _ModuleScan], symbol: Symbol) -> Symbol | None:
     """Follow imports to the definition a name stands for.
+
     Args:
         scans: All modules of the project by name.
         symbol: A binding of one of the modules.
+
     Returns:
         The definition; a symbol of kind ``module`` when the name is a
         module of the project; ``None`` when the trail leaves the project.
@@ -2181,10 +2318,12 @@ def _resolve(scans: dict[str, _ModuleScan], symbol: Symbol) -> Symbol | None:
 
 def _lookup(scans: dict[str, _ModuleScan], module: str, dotted: str) -> Symbol | None:
     """Resolve a name the way it is written inside a module.
+
     Args:
         scans: All modules of the project by name.
         module: The module in which the name is written.
         dotted: The name, e.g. ``Base`` or ``base.Base``.
+
     Returns:
         The definition, or ``None`` when it is not part of the project.
     """
@@ -2198,19 +2337,19 @@ def _lookup(scans: dict[str, _ModuleScan], module: str, dotted: str) -> Symbol |
 
 
 def _class_api(
-        scans: dict[str, _ModuleScan],
-        module: str,
-        name: str,
-        seen: frozenset[str] = frozenset(),
+    scans: dict[str, _ModuleScan], module: str, name: str, seen: frozenset[str] = frozenset()
 ) -> tuple[dict[str, Symbol], tuple[Param, ...] | None]:
     """Collect the members and constructor of a class, inherited ones included.
+
     Only base classes defined in the project can be followed; what a class
     inherits from elsewhere is not part of this project's API diff.
+
     Args:
         scans: All modules of the project by name.
         module: Module defining the class.
         name: Name of the class in that module.
         seen: Classes already visited (guards against cycles).
+
     Returns:
         ``(members by name, constructor parameters or None)``.
     """
@@ -2233,8 +2372,10 @@ def _class_api(
 
 def is_public_module(module: str) -> bool:
     """Tell whether a module is meant to be imported by users.
+
     Args:
         module: Dotted module name.
+
     Returns:
         False when any component starts with an underscore.
     """
@@ -2243,11 +2384,14 @@ def is_public_module(module: str) -> bool:
 
 def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
     """Build the public API from scanned modules.
+
     Re-exports are followed to their definitions, so ``pkg.connect`` carries
     the signature of ``pkg._client.connect``; classes get the members they
     inherit from project classes.
+
     Args:
         scans: All modules of the project by name (private ones included).
+
     Returns:
         The snapshot of public modules and symbols.
     """
@@ -2274,11 +2418,7 @@ def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
             if found.kind == "class":
                 members, params = _class_api(scans, found.module, found.name)
             snapshot.symbols[path] = dataclasses.replace(
-                found,
-                qualname=path,
-                module=scan.name,
-                params=params,
-                origin=found.qualname,
+                found, qualname=path, module=scan.name, params=params, origin=found.qualname
             )
             for member_name, member in members.items():
                 snapshot.symbols[f"{path}.{member_name}"] = dataclasses.replace(
@@ -2293,17 +2433,21 @@ def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
 
 def extract_api(module: str, source: str, *, is_package: bool = False) -> dict[str, Symbol]:
     """Extract the public API of one module, looked at in isolation.
+
     Public means: listed in a literal ``__all__`` when there is one,
     otherwise not starting with an underscore.  Imports count only as
     re-exports - project imports in a package's ``__init__`` or names listed
     in ``__all__`` - and stay opaque here because the other modules are not
     available (:func:`snapshot_api` follows them).
+
     Args:
         module: Dotted name of the module.
         source: Its source code.
         is_package: True for ``__init__.py`` files.
+
     Returns:
         Public symbols by qualified name (class members included).
+
     Raises:
         SyntaxError: If *source* is not valid Python for this interpreter.
     """
@@ -2313,8 +2457,10 @@ def extract_api(module: str, source: str, *, is_package: bool = False) -> dict[s
 
 def module_name(path: str) -> str | None:
     """Map a file path to the dotted name of the module it defines.
+
     Args:
         path: POSIX path of a ``.py`` file, relative to the import root.
+
     Returns:
         The module name, or ``None`` for tests, documentation, scripts and
         names that cannot be imported.  Private modules are named too: they
@@ -2337,25 +2483,22 @@ def module_name(path: str) -> str | None:
 
 def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
     """Stream the Python files of a revision out of ``git archive``.
+
     Nothing is extracted to disk and files marked ``export-ignore`` are left
     out, exactly as they would be from a release tarball.
+
     Args:
         repo: Directory inside the repository.
         ref: The revision to read.
+
     Yields:
         ``(path, content)`` for every ``.py`` file.
+
     Raises:
         GitError: If the revision is unknown or ``git archive`` fails.
     """
     repo = repository_root(repo)  # from a subdirectory, git archive packs only that directory
-    command = [
-        "git",
-        "archive",
-        "--format=tar",
-        resolve_commit(repo, ref),
-        "--",
-        "*.py",
-    ]
+    command = ["git", "archive", "--format=tar", resolve_commit(repo, ref), "--", "*.py"]
     logger.debug("$ {}", " ".join(command))
     with tempfile.TemporaryFile() as errors:
         try:
@@ -2384,9 +2527,11 @@ def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
 
 def _import_root(path: str, files: set[str]) -> str:
     """Find the directory from which the files below *path* are imported.
+
     Args:
         path: A repository path given with ``--api-path``.
         files: All Python files of the revision.
+
     Returns:
         *path* itself, or - when it is a package - the directory that
         contains the outermost package.
@@ -2399,14 +2544,17 @@ def _import_root(path: str, files: set[str]) -> str:
 
 def snapshot_api(repo: Path, ref: str, paths: Sequence[str] = ()) -> ApiSnapshot:
     """Collect the public Python API of a revision.
+
     Args:
         repo: Directory inside the repository.
         ref: The revision to inspect.
         paths: Only consider files below these repository paths; module
             names are then relative to them (``--api-path packages/core/src``
             makes ``packages/core/src/core/io.py`` the module ``core.io``).
+
     Returns:
         The snapshot; files that do not parse are listed in ``skipped``.
+
     Raises:
         GitError: If the revision cannot be archived.
     """
@@ -2417,13 +2565,10 @@ def snapshot_api(repo: Path, ref: str, paths: Sequence[str] = ()) -> ApiSnapshot
     scans: dict[str, _ModuleScan] = {}
     skipped: list[str] = []
     for path, content in sources.items():
-        root = next(
-            (r for prefix, r in roots if not prefix or path.startswith(f"{prefix}/")),
-            None,
-        )
+        root = next((r for prefix, r in roots if not prefix or path.startswith(f"{prefix}/")), None)
         if root is None:
             continue
-        module = module_name(path[len(root) + 1:] if root else path)
+        module = module_name(path[len(root) + 1 :] if root else path)
         if module is None:
             continue
         try:
@@ -2439,9 +2584,11 @@ def snapshot_api(repo: Path, ref: str, paths: Sequence[str] = ()) -> ApiSnapshot
 
 def _listed(names: Sequence[str], noun: str) -> str:
     """Name parameters in a note.
+
     Args:
         names: Parameter names.
         noun: What they are, e.g. ``new optional parameter``.
+
     Returns:
         E.g. ``new optional parameters `a`, `b```.
     """
@@ -2451,9 +2598,11 @@ def _listed(names: Sequence[str], noun: str) -> str:
 
 def compare_params(old: Sequence[Param], new: Sequence[Param]) -> tuple[list[str], list[str]]:
     """Explain how a parameter list changed.
+
     Args:
         old: Parameters before.
         new: Parameters after.
+
     Returns:
         ``(breaking, compatible)``: reasons existing calls can fail, and
         changes that existing calls survive.
@@ -2464,6 +2613,7 @@ def compare_params(old: Sequence[Param], new: Sequence[Param]) -> tuple[list[str
     new_by = {p.name: p for p in new if p.kind not in variadic}
     breaking: list[str] = []
     compatible: list[str] = []
+
     old_positional = [p.name for p in old if p.kind in positional]
     new_positional = [p.name for p in new if p.kind in positional]
     gone = [name for name in old_by if name not in new_by]
@@ -2474,6 +2624,7 @@ def compare_params(old: Sequence[Param], new: Sequence[Param]) -> tuple[list[str
         if position < len(new_positional) and new_positional[position] == fresh[0]:
             renamed[gone[0]] = fresh[0]
             breaking.append(f"parameter `{gone[0]}` renamed to `{fresh[0]}`")
+
     removed = [name for name in gone if name not in renamed]
     if removed:
         breaking.append(f"{_listed(removed, 'parameter')} removed")
@@ -2501,16 +2652,19 @@ def compare_params(old: Sequence[Param], new: Sequence[Param]) -> tuple[list[str
         had = next((p.name for p in old if p.kind == kind), None)
         if had and not any(p.kind == kind for p in new):
             breaking.append(f"no longer accepts `{stars}{had}`")
+
     still_positional = [renamed.get(name, name) for name in old_positional]
-    if set(still_positional) <= set(new_positional) and new_positional[:len(still_positional)] != still_positional:
+    if set(still_positional) <= set(new_positional) and new_positional[: len(still_positional)] != still_positional:
         breaking.append("positional parameters changed order")
     return breaking, compatible
 
 
 def _by_object(symbols: Iterable[Symbol]) -> dict[str, list[Symbol]]:
     """Group paths by the object they lead to.
+
     Args:
         symbols: Symbols of one snapshot.
+
     Returns:
         ``{definition: symbols}``, the shortest path first in every group.
     """
@@ -2522,14 +2676,17 @@ def _by_object(symbols: Iterable[Symbol]) -> dict[str, list[Symbol]]:
 
 def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict[str, str]:
     """Pair removed paths with the added paths that replace them.
+
     Objects are matched, not paths, so a function that is exported from two
     places is still one candidate.  Three passes, each accepting only
     unambiguous pairs: the same name in another module (moved), an identical
     implementation under a new name (renamed), and - for callables in the
     same place - identical parameters with a similar name.
+
     Args:
         removed: Symbols that exist only in the old snapshot.
         added: Symbols that exist only in the new snapshot.
+
     Returns:
         ``{old path: new path}``.
     """
@@ -2561,13 +2718,16 @@ def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict
         if origin in pairs or not head.params:
             continue
         place = (head.kind, head.module, head.parent, head.params)
-        scored = [(difflib.SequenceMatcher(None, head.name, other.name).ratio(), new_origin)
-                  for new_origin, other in new_heads.items()
-                  if new_origin not in taken and (other.kind, other.module, other.parent, other.params) == place]
+        scored = [
+            (difflib.SequenceMatcher(None, head.name, other.name).ratio(), new_origin)
+            for new_origin, other in new_heads.items()
+            if new_origin not in taken and (other.kind, other.module, other.parent, other.params) == place
+        ]
         best = max(scored, default=None)
         if best is not None and best[0] >= 0.6:
             pairs[origin] = best[1]
             taken.add(best[1])
+
     renames: dict[str, str] = {}
     for old_origin, new_origin in pairs.items():
         targets = new_groups[new_origin]
@@ -2579,9 +2739,11 @@ def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict
 
 def _names_preview(symbols: Sequence[Symbol], limit: int = 4) -> str:
     """List a few symbol names for a collapsed module entry.
+
     Args:
         symbols: The symbols to mention.
         limit: How many to name before summarising.
+
     Returns:
         E.g. ``3 public names: a, b, c`` or ``9 public names: a, b, c, d, ...``.
     """
@@ -2592,8 +2754,10 @@ def _names_preview(symbols: Sequence[Symbol], limit: int = 4) -> str:
 
 def _a(kind: str) -> str:
     """Put the right indefinite article in front of a symbol kind.
+
     Args:
         kind: E.g. ``attribute`` or ``method``.
+
     Returns:
         E.g. ``an attribute`` or ``a method``.
     """
@@ -2602,18 +2766,22 @@ def _a(kind: str) -> str:
 
 def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
     """Compare two API snapshots.
+
     Whole modules and classes are reported once, not member by member, and
     an object that is exported from several places is reported once, with
     the other paths as aliases.
+
     Args:
         old: The API before.
         new: The API after.
+
     Returns:
         Removals, renames, signature changes and additions - breaking
         changes first, each group ordered by name.
     """
     removed = {path: s for path, s in old.symbols.items() if path not in new.symbols}
     added = {path: s for path, s in new.symbols.items() if path not in old.symbols}
+
     # A removed path whose object is still exported under another old path.
     still: dict[str, str] = {}
     for group in _by_object(s for s in old.symbols.values() if s.parent is None).values():
@@ -2622,8 +2790,10 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
             still.update({s.qualname: alive[0] for s in group if s.qualname in removed})
     renames = _match_renames({p: s for p, s in removed.items() if p not in still}, added)
     renamed_to = set(renames.values())
+
     entries: list[tuple[tuple[str, ...], ApiChange]] = []
     collapsed: set[str] = set()
+
     for module in sorted(old.modules - new.modules):
         members = [s for s in removed.values() if s.module == module and s.parent is None]
         targets = [still.get(s.qualname) or renames.get(s.qualname) for s in members]
@@ -2642,19 +2812,13 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
             change = ApiChange("renamed", "module", module, destinations.pop(), detail=f"{count} moved")
         entries.append(((change.change, "module", module), change))
         collapsed.update(symbol.qualname for symbol in members)
+
     for path, symbol in sorted(removed.items()):
         if path in collapsed or (symbol.parent and symbol.parent in removed):
             continue
         if path in still:
             detail = f"still available as `{still[path]}`"
-            change = ApiChange(
-                "removed",
-                symbol.kind,
-                path,
-                still[path],
-                symbol.signature,
-                detail=detail,
-            )
+            change = ApiChange("removed", symbol.kind, path, still[path], symbol.signature, detail=detail)
         elif path in renames:
             successor = new.symbols[renames[path]]
             notes: list[str] = []
@@ -2675,6 +2839,7 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
         else:
             change = ApiChange("removed", symbol.kind, path, None, symbol.signature)
         entries.append((("removed", symbol.definition), change))
+
     for path in sorted(old.symbols.keys() & new.symbols.keys()):
         before, after = old.symbols[path], new.symbols[path]
         if before.kind in _OPAQUE_KINDS or after.kind in _OPAQUE_KINDS:
@@ -2704,19 +2869,14 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
         else:
             continue
         entries.append((("changed", before.definition), change))
+
     new_modules = new.modules - old.modules
     for module in sorted(new_modules):
         members = [
             s for s in added.values() if s.module == module and s.parent is None and s.qualname not in renamed_to
         ]
         if members:
-            change = ApiChange(
-                "added",
-                "module",
-                module,
-                detail=_names_preview(members),
-                breaking=False,
-            )
+            change = ApiChange("added", "module", module, detail=_names_preview(members), breaking=False)
             entries.append((("added", "module", module), change))
     for path, symbol in sorted(added.items()):
         if path in renamed_to or symbol.module in new_modules:
@@ -2725,6 +2885,7 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
             continue
         change = ApiChange("added", symbol.kind, path, new_signature=symbol.signature, breaking=False)
         entries.append((("added", symbol.definition), change))
+
     # One object, one entry: the shortest path leads, the others are aliases.
     merged: dict[tuple[str, ...], list[ApiChange]] = {}
     for key, change in entries:
@@ -2741,13 +2902,16 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
 
 def api_diff(repo: Path, old_ref: str, new_ref: str, paths: Sequence[str] = ()) -> tuple[list[ApiChange], list[str]]:
     """Diff the public Python API of two revisions.
+
     Args:
         repo: Directory inside the repository.
         old_ref: The earlier revision.
         new_ref: The later revision.
         paths: Only consider files below these repository paths.
+
     Returns:
         ``(changes, skipped files)``.
+
     Raises:
         GitError: If a revision cannot be read.
     """
@@ -2766,9 +2930,12 @@ def api_diff(repo: Path, old_ref: str, new_ref: str, paths: Sequence[str] = ()) 
 # ---------------------------------------------------------------------------
 # Ranking, noise budget and the release-notes model
 # ---------------------------------------------------------------------------
+
+
 @dataclass
 class Section:
     """A titled group of changes.
+
     Attributes:
         key: Category value or internal group key.
         title: Heading of the section.
@@ -2785,6 +2952,7 @@ class Section:
 @dataclass
 class DependencySummary:
     """All dependency updates of a release, collapsed.
+
     Attributes:
         changes: The individual updates.
     """
@@ -2809,6 +2977,7 @@ class DependencySummary:
 @dataclass
 class ReleaseNotes:
     """Everything the renderers need.
+
     Attributes:
         range: The revisions covered.
         audience: Who the notes are for.
@@ -2866,6 +3035,7 @@ class ReleaseNotes:
 
     def counts(self) -> Counter[Category]:
         """Count the active changes per category.
+
         Returns:
             A counter keyed by :class:`Category`.
         """
@@ -2873,6 +3043,7 @@ class ReleaseNotes:
 
     def contributors(self) -> list[str]:
         """List the people behind the release, most commits first.
+
         Returns:
             Author and co-author names after ``.mailmap``, without bots
             (``dependabot[bot]``).
@@ -2887,12 +3058,15 @@ class ReleaseNotes:
 
 def allocate_budget(sizes: Sequence[int], budget: int, floor: int = SECTION_FLOOR) -> list[int]:
     """Split a bullet budget across sections given in rank order.
+
     Every section first gets up to *floor* bullets, so that 40 features
     cannot silence the bug fixes; what is left is spent by rank.
+
     Args:
         sizes: Number of changes per section, most important section first.
         budget: Total number of bullets available.
         floor: Bullets reserved per section.
+
     Returns:
         How many changes of each section are shown.
     """
@@ -2910,11 +3084,14 @@ def allocate_budget(sizes: Sequence[int], budget: int, floor: int = SECTION_FLOO
 
 def build_sections(changes: Sequence[Change], audience: Audience, max_items: int) -> list[Section]:
     """Group changes into sections and apply the noise budget.
+
     Breaking changes and security fixes are never cut.
+
     Args:
         changes: The active changes of the release, newest first.
         audience: Maintainers additionally get the internal sections.
         max_items: Bullet budget; ``0`` means unlimited.
+
     Returns:
         The non-empty sections in display order.
     """
@@ -2942,17 +3119,18 @@ def build_sections(changes: Sequence[Change], audience: Audience, max_items: int
 
 
 def build_release_notes(
-        repo: Path,
-        rev_range: RevRange,
-        *,
-        audience: Audience = Audience.USERS,
-        max_items: int | None = None,
-        fetcher: PullRequestFetcher | None = None,
-        api: bool = True,
-        api_paths: Sequence[str] = (),
-        migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES,
+    repo: Path,
+    rev_range: RevRange,
+    *,
+    audience: Audience = Audience.USERS,
+    max_items: int | None = None,
+    fetcher: PullRequestFetcher | None = None,
+    api: bool = True,
+    api_paths: Sequence[str] = (),
+    migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES,
 ) -> ReleaseNotes:
     """Run the whole pipeline: read, parse, enrich, diff the API, rank.
+
     Args:
         repo: Directory inside the repository.
         rev_range: The revisions to cover.
@@ -2964,8 +3142,10 @@ def build_release_notes(
         api: Whether to diff the public Python API.
         api_paths: Only consider Python files below these paths for the API.
         migration_files: File names that count as migration guides.
+
     Returns:
         The release notes, ready for rendering.
+
     Raises:
         GitError: If the repository or the revisions cannot be read.
     """
@@ -2998,18 +3178,22 @@ def build_release_notes(
 
 def mailmap_hints(changes: Sequence[Change]) -> list[str]:
     """Suggest ``.mailmap`` lines for people who appear under several identities.
+
     Two identities are taken for the same person when they share a name
     (ignoring case and spacing) or an e-mail address (ignoring case); chains
     are followed, so "Jane <a>", "Jane <b>" and "J. Doe <b>" are one person.
     The identity with the most commits - the most recent one on a tie -
     becomes the canonical one.
+
     Args:
         changes: The changes of the range, newest first (authors already mapped).
+
     Returns:
         Lines to add to ``.mailmap``, sorted; empty when everybody has one identity.
     """
     commits: Counter[tuple[str, str]] = Counter(
-        (change.commit.author, change.commit.email.lower()) for change in changes)
+        (change.commit.author, change.commit.email.lower()) for change in changes
+    )
     identities = list(commits)
     leader = list(range(len(identities)))
 
@@ -3044,6 +3228,7 @@ def mailmap_hints(changes: Sequence[Change]) -> list[str]:
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
+
 _CATEGORY_NOUNS: tuple[tuple[Category, str], ...] = (
     (Category.BREAKING, "breaking change"),
     (Category.SECURITY, "security fix"),
@@ -3052,17 +3237,8 @@ _CATEGORY_NOUNS: tuple[tuple[Category, str], ...] = (
     (Category.PERFORMANCE, "performance improvement"),
     (Category.OTHER, "other change"),
 )
-_API_VERBS: dict[str, str] = {
-    "removed": "Removed",
-    "renamed": "Renamed",
-    "changed": "Changed",
-    "added": "Added",
-}
-_DETAILED_CATEGORIES: tuple[Any, ...] = (
-    Category.BREAKING,
-    Category.SECURITY,
-    Category.FEATURE,
-)
+_API_VERBS: dict[str, str] = {"removed": "Removed", "renamed": "Renamed", "changed": "Changed", "added": "Added"}
+_DETAILED_CATEGORIES: tuple[Any, ...] = (Category.BREAKING, Category.SECURITY, Category.FEATURE)
 """Categories whose bullets carry the summary of the pull-request description."""
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 _MD_SPECIAL_RE = re.compile(r"(?<!\\)(?:\*|(?<![^\W_])_|_(?![^\W_])|<(?=[A-Za-z/!?]))")
@@ -3071,9 +3247,11 @@ _PLAIN_WORD_RE = re.compile(r"[a-z]+(?![\w(.\-/])")
 
 def _reference(change: Change, web_url: str | None) -> str:
     """Render the pull request or issue a change refers to.
+
     Args:
         change: The change.
         web_url: GitHub address of the project, for links.
+
     Returns:
         E.g. `` (#123)`` - linked when the project address is known - or ``""``.
     """
@@ -3088,18 +3266,21 @@ def _reference(change: Change, web_url: str | None) -> str:
 
 def _escape_markdown(text: str) -> str:
     """Keep the text of a commit subject from being read as formatting.
+
     ``__init__`` must not turn bold, ``*args`` must not start an emphasis and
     ``<details>`` must not become HTML.  Code spans are left alone, and so
     are the underscores inside ``snake_case`` words, which are never emphasis.
+
     Args:
         text: Text written by a committer.
+
     Returns:
         The text with the troublesome characters backslash-escaped.
     """
     parts: list[str] = []
     position = 0
     for span in _CODE_SPAN_RE.finditer(text):
-        parts.append(_MD_SPECIAL_RE.sub(r"\\\g<0>", text[position:span.start()]))
+        parts.append(_MD_SPECIAL_RE.sub(r"\\\g<0>", text[position : span.start()]))
         parts.append(span.group())
         position = span.end()
     parts.append(_MD_SPECIAL_RE.sub(r"\\\g<0>", text[position:]))
@@ -3108,8 +3289,10 @@ def _escape_markdown(text: str) -> str:
 
 def _headline(change: Change) -> str:
     """Render the description of a change as a bullet text.
+
     Args:
         change: The change.
+
     Returns:
         The description with the scope in bold in front (unless the scope
         only repeats the section, like ``deps``).  An ordinary first word is
@@ -3127,9 +3310,11 @@ def _headline(change: Change) -> str:
 
 def _indent(text: str, prefix: str) -> list[str]:
     """Put a possibly multi-line note under a bullet.
+
     Args:
         text: The note.
         prefix: The nested bullet with its label (e.g. ``"  - **Migration:** "``).
+
     Returns:
         Markdown lines: prose is joined onto the bullet's line, while lists,
         code blocks and tables keep their shape on indented lines below it.
@@ -3137,18 +3322,16 @@ def _indent(text: str, prefix: str) -> list[str]:
     lines = text.splitlines() or [""]
     if not any(_MD_BLOCK_RE.match(line) for line in lines):
         return [prefix + " ".join(line.strip() for line in lines if line.strip())]
-    return [
-        prefix.rstrip(),
-        "",
-        *(f"    {line}" if line.strip() else "" for line in lines),
-    ]
+    return [prefix.rstrip(), "", *(f"    {line}" if line.strip() else "" for line in lines)]
 
 
 def _bullet(change: Change, notes: ReleaseNotes) -> list[str]:
     """Render one change as Markdown.
+
     Args:
         change: The change.
         notes: The release notes it belongs to (audience, links).
+
     Returns:
         The bullet and its nested lines.
     """
@@ -3178,10 +3361,12 @@ def _bullet(change: Change, notes: ReleaseNotes) -> list[str]:
 
 def _callable_name(name: str, kind: str, signature: str = "") -> str:
     """Render a symbol name as inline code.
+
     Args:
         name: Qualified name.
         kind: Kind of the symbol.
         signature: Parameter list to show, if any.
+
     Returns:
         E.g. ```pkg.connect(host, port=5432)```, ```pkg.connect()``` or ```pkg.LIMIT```.
     """
@@ -3192,8 +3377,10 @@ def _callable_name(name: str, kind: str, signature: str = "") -> str:
 
 def describe_api_change(change: ApiChange) -> str:
     """Render one API change as a Markdown sentence.
+
     Args:
         change: The API change.
+
     Returns:
         E.g. ``**Renamed** `pkg.fetch()` → `pkg.fetch_all()```.
     """
@@ -3219,8 +3406,10 @@ def describe_api_change(change: ApiChange) -> str:
 
 def _api_lines(notes: ReleaseNotes) -> list[str]:
     """Render the "How do I upgrade?" section.
+
     Args:
         notes: The release notes.
+
     Returns:
         Markdown lines, empty when the API diff has nothing for the audience.
     """
@@ -3245,8 +3434,10 @@ def _api_lines(notes: ReleaseNotes) -> list[str]:
 
 def _intro(notes: ReleaseNotes) -> str:
     """Write the sentence that opens the notes.
+
     Args:
         notes: The release notes.
+
     Returns:
         A summary of what changed - or the plain statement that nothing
         user-facing did.
@@ -3272,10 +3463,13 @@ def _intro(notes: ReleaseNotes) -> str:
 
 def render_markdown(notes: ReleaseNotes) -> str:
     """Render release notes as Markdown.
+
     Empty sections are never printed; what the noise budget leaves out is
     counted in the text.
+
     Args:
         notes: The release notes.
+
     Returns:
         The Markdown document, starting with a level-2 heading.
     """
@@ -3284,6 +3478,7 @@ def render_markdown(notes: ReleaseNotes) -> str:
     lines = [f"## {title}", "", _intro(notes), ""]
     nouns: dict[str, str] = {category.value: noun for category, noun in _CATEGORY_NOUNS}
     unlisted: list[str] = []
+
     api_written = False
     for section in notes.sections:
         noun = nouns.get(section.key, "change")
@@ -3301,12 +3496,14 @@ def render_markdown(notes: ReleaseNotes) -> str:
         lines.append("")
     if not api_written:
         lines.extend(_api_lines(notes))
+
     if notes.dependencies:
         lines.extend(["### Dependencies", "", f"- {notes.dependencies.headline}."])
         if maintainers:
             for change in notes.dependencies.changes:
                 lines.extend(f"  {line}" for line in _bullet(change, notes))
         lines.append("")
+
     internal = notes.internal
     if internal and not maintainers and notes.user_facing:
         kinds = sorted({change.type or "chore" for change in internal})
@@ -3320,8 +3517,10 @@ def render_markdown(notes: ReleaseNotes) -> str:
 
 def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
     """Render what only maintainers want to know.
+
     Args:
         notes: The release notes.
+
     Returns:
         Markdown lines about reverted work, contributors, ``.mailmap`` and
         anything the tool could not look at.
@@ -3330,8 +3529,11 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
     reverted = [change for change in notes.cancelled if change.reverted_by]
     if reverted:
         lines.extend(["### Reverted before release", ""])
-        lines.extend(f"- {_escape_markdown(change.commit.subject)} - {change.commit.short}, "
-                     f"reverted by {(change.reverted_by or '')[:7]}" for change in reverted)
+        lines.extend(
+            f"- {_escape_markdown(change.commit.subject)} - {change.commit.short}, "
+            f"reverted by {(change.reverted_by or '')[:7]}"
+            for change in reverted
+        )
         lines.append("")
     contributors = notes.contributors()
     if contributors:
@@ -3361,8 +3563,10 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
 
 def render_json(notes: ReleaseNotes) -> str:
     """Render release notes as JSON.
+
     Args:
         notes: The release notes.
+
     Returns:
         A JSON document with the same content as the Markdown rendering,
         plus the list of missing migration notes.
@@ -3376,21 +3580,26 @@ def render_json(notes: ReleaseNotes) -> str:
         "audience": notes.audience.value,
         "summary": _intro(notes),
         "user_facing": notes.user_facing,
-        "counts": {
-            category.value: counts[category] for category in Category
-        },
+        "counts": {category.value: counts[category] for category in Category},
         "reverted_before_release": sum(1 for change in notes.cancelled if change.reverted_by),
-        "sections": [{
-            "key": section.key,
-            "title": section.title,
-            "omitted": section.omitted,
-            "items": [change.to_dict() for change in section.items],
-        } for section in notes.sections],
-        "dependencies": ({
-            "total": len(notes.dependencies.changes),
-            "major": notes.dependencies.major,
-            "headline": notes.dependencies.headline,
-        } if notes.dependencies else None),
+        "sections": [
+            {
+                "key": section.key,
+                "title": section.title,
+                "omitted": section.omitted,
+                "items": [change.to_dict() for change in section.items],
+            }
+            for section in notes.sections
+        ],
+        "dependencies": (
+            {
+                "total": len(notes.dependencies.changes),
+                "major": notes.dependencies.major,
+                "headline": notes.dependencies.headline,
+            }
+            if notes.dependencies
+            else None
+        ),
         "api_changes": [change.to_dict() for change in notes.api_changes],
         "missing_migration_notes": [change.to_dict() for change in notes.missing_migrations],
         "contributors": notes.contributors(),
@@ -3400,10 +3609,12 @@ def render_json(notes: ReleaseNotes) -> str:
 
 def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> str:
     """Render a stand-alone API diff as Markdown.
+
     Args:
         changes: The API changes.
         old_ref: The earlier revision.
         new_ref: The later revision.
+
     Returns:
         A Markdown document; says so plainly when nothing changed.
     """
@@ -3416,10 +3627,12 @@ def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str
 
 def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table:
     """Build a rich table of API changes.
+
     Args:
         changes: The API changes.
         old_ref: The earlier revision.
         new_ref: The later revision.
+
     Returns:
         The table, one row per change.
     """
@@ -3430,12 +3643,7 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
     )
     for column in ("Change", "Kind", "Symbol", "Now", "Details"):
         table.add_column(column, overflow="fold")
-    styles = {
-        "removed": "red",
-        "renamed": "yellow",
-        "changed": "yellow",
-        "added": "green",
-    }
+    styles = {"removed": "red", "renamed": "yellow", "changed": "yellow", "added": "green"}
     for change in changes:
         now = change.new_name or ""
         if change.new_signature:
@@ -3444,10 +3652,7 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
         if change.aliases:
             details.append(f"also {', '.join(change.aliases)}")
         table.add_row(
-            Text(
-                change.change,
-                style=styles[change.change] if change.breaking else "green",
-            ),
+            Text(change.change, style=styles[change.change] if change.breaking else "green"),
             Text(change.kind),
             Text(change.name + change.old_signature),
             Text(now or "-"),
@@ -3458,8 +3663,10 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
 
 def check_table(missing: Sequence[Change]) -> Table:
     """Build the table ``--check`` prints for breaking changes without notes.
+
     Args:
         missing: The offending changes.
+
     Returns:
         The table, one row per change.
     """
@@ -3480,38 +3687,46 @@ def check_table(missing: Sequence[Change]) -> Table:
     return table
 
 
-CHECK_ADVICE: str = ("Say what users must do, in one of these places:\n"
-                     "  * a `BREAKING CHANGE:` footer that gives an instruction\n"
-                     '    (e.g. "BREAKING CHANGE: `--fast` is gone; use `--quick` instead"),\n'
-                     "  * a `Migration:` paragraph in the commit message or a `## Migration`\n"
-                     "    section in the pull-request description,\n"
-                     "  * an entry in MIGRATION.md in the same commit.\n"
-                     "Already merged? Edit the pull-request description, or add the MIGRATION.md\n"
-                     'entry in a new commit that names the change ("docs: migration note for #123").')
+CHECK_ADVICE: str = (
+    "Say what users must do, in one of these places:\n"
+    "  * a `BREAKING CHANGE:` footer that gives an instruction\n"
+    '    (e.g. "BREAKING CHANGE: `--fast` is gone; use `--quick` instead"),\n'
+    "  * a `Migration:` paragraph in the commit message or a `## Migration`\n"
+    "    section in the pull-request description,\n"
+    "  * an entry in MIGRATION.md in the same commit.\n"
+    "Already merged? Edit the pull-request description, or add the MIGRATION.md\n"
+    'entry in a new commit that names the change ("docs: migration note for #123").'
+)
 """What ``--check`` tells people to do about a missing migration note."""
 
 
 # ---------------------------------------------------------------------------
 # CHANGELOG.md: insert, never rewrite
 # ---------------------------------------------------------------------------
+
+
 def _write_text(path: Path, text: str) -> None:
     """Write *text* to *path* exactly as given (no newline translation).
+
     Args:
         path: File to write.
         text: The complete new content.
+
     Raises:
         GitError: If the file cannot be written.
     """
     try:
-        atomic_write(path, text.encode("utf-8"))
+        path.write_bytes(text.encode("utf-8"))
     except OSError as exc:
         raise GitError(f"cannot write {path}: {exc}") from exc
 
 
 def _marker_line(marker: str) -> re.Pattern[str]:
     """Build a pattern that finds *marker* standing alone on a line.
+
     Args:
         marker: The HTML comment to look for.
+
     Returns:
         A pattern that ignores the marker where it is merely quoted in prose.
     """
@@ -3520,9 +3735,11 @@ def _marker_line(marker: str) -> re.Pattern[str]:
 
 def _after_line_break(text: str, position: int) -> int:
     """Skip the line break at *position*, if there is one.
+
     Args:
         text: The text.
         position: Offset of the end of a line.
+
     Returns:
         The offset of the next line.
     """
@@ -3534,18 +3751,22 @@ def _after_line_break(text: str, position: int) -> int:
 
 def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: bool = False) -> str:
     """Insert notes into a changelog file without touching anything else.
+
     The notes are wrapped in ``<!-- changelog:begin ID -->`` /
     ``<!-- changelog:end ID -->`` and placed directly below the line that
     holds the :data:`CHANGELOG_MARKER`, so the newest release stays on top -
     below the entry for unreleased changes, if the file has one.  Text
     outside the inserted block is preserved byte for byte.
+
     Args:
         path: The changelog file; created with a marker when missing.
         block_id: Identifies the block (the version, or ``unreleased``).
         markdown: The notes to insert.
         replace: Overwrite an existing block with the same id.
+
     Returns:
         ``"created"``, ``"inserted"`` or ``"replaced"``.
+
     Raises:
         GitError: If the file has no marker line, or the block exists and
             *replace* is false; the file is left untouched in both cases.
@@ -3558,6 +3779,7 @@ def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: 
     if not path.exists():
         _write_text(path, f"# Changelog\n\n{CHANGELOG_MARKER}\n\n{block}")
         return "created"
+
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -3571,19 +3793,22 @@ def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: 
             raise GitError(f"{path} has '{begin}' without a matching end marker")
         if not replace:
             raise GitError(f"{path} already has an entry for {block_id}; pass --replace to regenerate it")
-        rest = text[_after_line_break(text, closing.end()):]
-        _write_text(path, text[:existing.start()] + block + rest)
+        rest = text[_after_line_break(text, closing.end()) :]
+        _write_text(path, text[: existing.start()] + block + rest)
         return "replaced"
+
     marker = _marker_line(CHANGELOG_MARKER).search(text)
     if marker is None:
-        raise GitError(f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases "
-                       f"should be inserted (nothing was written)")
+        raise GitError(
+            f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases "
+            f"should be inserted (nothing was written)"
+        )
     position = _after_line_break(text, marker.end())
     if block_id != UNRELEASED_ID:
         # A release goes below the entry for unreleased changes, which stays on top.
         pending = _marker_line(f"<!-- changelog:begin {UNRELEASED_ID} -->").search(text, position)
         closing = _marker_line(f"<!-- changelog:end {UNRELEASED_ID} -->").search(text, position)
-        if pending and closing and pending.start() < closing.start() and not text[position:pending.start()].strip():
+        if pending and closing and pending.start() < closing.start() and not text[position : pending.start()].strip():
             position = _after_line_break(text, closing.end())
     before, after = text[:position], text[position:]
     if not before.endswith(newline):
@@ -3594,12 +3819,15 @@ def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: 
 
 
 # ---------------------------------------------------------------------------
-# CLI (argparse)
+# CLI (typer)
 # ---------------------------------------------------------------------------
+
+app = typer.Typer(add_completion=False, help="Release notes for the people who use the software.")
 
 
 def _stderr_sink(message: str) -> None:
     """Write a log record to whatever ``sys.stderr`` currently is.
+
     Args:
         message: The formatted record, newline included.
     """
@@ -3608,6 +3836,7 @@ def _stderr_sink(message: str) -> None:
 
 def configure_logging(verbosity: int) -> None:
     """Send loguru output to stderr at a level chosen by ``-v`` flags.
+
     Args:
         verbosity: 0 shows warnings, 1 adds info, 2 or more adds debug.
     """
@@ -3622,19 +3851,36 @@ def configure_logging(verbosity: int) -> None:
     logger.enable(__name__)
 
 
-def _fail(message: str) -> SystemExit:
+def _version_callback(value: bool) -> None:
+    """Print the version and exit when ``--version`` is given.
+
+    Args:
+        value: True when the flag is present.
+
+    Raises:
+        typer.Exit: Always, when *value* is true.
+    """
+    if value:
+        typer.echo(f"{APP_NAME} {__version__}")
+        raise typer.Exit(EXIT_OK)
+
+
+def _fail(message: str) -> typer.Exit:
     """Print an error and build the exit to raise.
+
     Args:
         message: What went wrong.
+
     Returns:
         The exception to raise, carrying :data:`EXIT_ERROR`.
     """
     Console(stderr=True).print(Text(f"error: {message}", style="bold red"), soft_wrap=True)
-    return SystemExit(EXIT_ERROR)
+    return typer.Exit(EXIT_ERROR)
 
 
 def _emit(text: str, output_format: OutputFormat) -> None:
     """Print a rendered document.
+
     Args:
         text: Markdown or JSON text.
         output_format: ``term`` renders Markdown with rich; anything else is
@@ -3643,16 +3889,18 @@ def _emit(text: str, output_format: OutputFormat) -> None:
     if output_format is OutputFormat.TERM:
         Console().print(Markdown(text))
     else:
-        print(text.rstrip("\n"))
+        typer.echo(text.rstrip("\n"))
 
 
 def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: OutputFormat) -> None:
     """Handle ``--api-diff A..B``.
+
     Args:
         repo: Directory inside the repository.
         spec: The revision range.
         paths: Only consider Python files below these paths.
         output_format: How to print the result.
+
     Raises:
         GitError: If the range is malformed or a revision is unknown.
     """
@@ -3671,7 +3919,7 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
             "changes": [change.to_dict() for change in changes],
             "skipped": skipped,
         }
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
     elif output_format is OutputFormat.TERM and changes:
         Console().print(api_table(changes, old_ref, new_ref))
     else:
@@ -3680,9 +3928,11 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
 
 def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
     """Handle ``--check``.
+
     Args:
         notes: The release notes of the checked range.
         output_format: ``json`` prints a machine-readable verdict.
+
     Returns:
         :data:`EXIT_CHECK_FAILED` when a breaking change lacks a migration
         note, otherwise :data:`EXIT_OK`.
@@ -3698,13 +3948,15 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
             "missing_migration_notes": [change.to_dict() for change in missing],
             "undeclared_api_breaks": [change.to_dict() for change in undeclared],
         }
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_CHECK_FAILED if missing else EXIT_OK
     console = Console()
     if undeclared:
-        text = (f"warning: {_plural(len(undeclared), 'public API change')} can break callers, "
-                f"but no commit in {notes.range.spec} is marked as breaking "
-                f"(`{APP_NAME} --api-diff` shows them).")
+        text = (
+            f"warning: {_plural(len(undeclared), 'public API change')} can break callers, "
+            f"but no commit in {notes.range.spec} is marked as breaking "
+            f"(`{APP_NAME} --api-diff` shows them)."
+        )
         console.print(Text(text, style="yellow"), soft_wrap=True)
     if not missing:
         if breaking:
@@ -3722,168 +3974,103 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
     return EXIT_CHECK_FAILED
 
 
-def _non_negative_int(value: str) -> int:
-    num = int(value)
-    if num < 0:
-        msg = "must be >= 0"
-        raise argparse.ArgumentTypeError(msg)
-    return num
-
-
-def _env_truthy(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        prog=APP_NAME,
-        description=("Release notes for the people who use the software. "
-                     "Without --from/--to the notes cover everything since the latest version tag. "
-                     "Exit codes: 0 success, 1 --check failed, 2 error."),
-    )
-    parser.add_argument(
-        "-C",
-        "--repo",
-        type=Path,
-        default=Path(),
-        help="Repository to read. (default: current directory)",
-    )
-    parser.add_argument(
-        "--from",
-        dest="from_ref",
-        default=None,
-        help="Start of the range (exclusive). (default: previous version tag)",
-    )
-    parser.add_argument(
-        "--to",
-        dest="to_ref",
-        default=None,
-        help="End of the range (inclusive). (default: HEAD)",
-    )
-    parser.add_argument(
-        "--unreleased",
-        action="store_true",
-        help="Everything after the latest release tag.",
-    )
-    parser.add_argument(
-        "--audience",
-        type=str.lower,
-        choices=[a.value for a in Audience],
-        default=Audience.USERS.value,
-        help="Who the notes are for.",
-    )
-    parser.add_argument(
-        "--format",
-        dest="output_format",
-        type=str.lower,
-        choices=[o.value for o in OutputFormat],
-        default=OutputFormat.MD.value,
-        help="Output format.",
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit 1 when a breaking change lacks a migration note (for CI).",
-    )
-    parser.add_argument(
-        "--api-diff",
-        dest="api_diff_range",
-        default=None,
-        metavar="OLD..NEW",
-        help="Only diff the public Python API.",
-    )
-    parser.add_argument(
-        "--write",
-        type=Path,
-        default=None,
-        metavar="FILE",
-        help=f"Insert the notes into FILE below '{CHANGELOG_MARKER}' instead of printing them.",
-    )
-    parser.add_argument(
-        "--replace",
-        action="store_true",
-        help="With --write: regenerate an entry that already exists.",
-    )
-    parser.add_argument(
-        "--max-items",
-        type=_non_negative_int,
-        default=None,
-        help=(f"Noise budget: maximum number of bullets (0 = unlimited). "
-              f"(default: {DEFAULT_USER_BUDGET} for users, unlimited for maintainers)"),
-    )
-    parser.add_argument(
-        "--offline",
-        action="store_true",
-        default=_env_truthy("GIT_CHANGELOG_OFFLINE"),
-        help="Never call `gh` for pull-request descriptions.",
-    )
-    parser.add_argument(
-        "--pr-limit",
-        type=_non_negative_int,
-        default=DEFAULT_PR_LOOKUPS,
-        help="Read at most this many pull-request descriptions, most important changes first.",
-    )
-    parser.add_argument(
-        "--api",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include the public API diff in the notes.",
-    )
-    parser.add_argument(
-        "--api-path",
-        action="append",
-        default=None,
-        metavar="PATH",
-        help="Limit the API diff to PATH, relative to the repository root (repeatable).",
-    )
-    parser.add_argument(
-        "--migration-file",
-        action="append",
-        default=None,
-        metavar="NAME",
-        help=("File whose additions count as migration notes (repeatable). "
-              f"(default: {', '.join(DEFAULT_MIGRATION_FILES)})"),
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="Log to stderr (-v info, -vv debug).",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"{APP_NAME} {__version__}",
-        help="Show the version.",
-    )
-    return parser
-
-
+@app.command()
 def changelog(
-    repo: Path = Path(),
-    from_ref: str | None = None,
-    to_ref: str | None = None,
-    unreleased: bool = False,
-    audience: Audience = Audience.USERS,
-    output_format: OutputFormat = OutputFormat.MD,
-    check: bool = False,
-    api_diff_range: str | None = None,
-    write: Path | None = None,
-    replace: bool = False,
-    max_items: int | None = None,
-    offline: bool = False,
-    pr_limit: int = DEFAULT_PR_LOOKUPS,
-    api: bool = True,
-    api_path: list[str] | None = None,
-    migration_file: list[str] | None = None,
-    verbose: int = 0,
+    repo: Annotated[
+        Path,
+        typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory"),
+    ] = Path(),
+    from_ref: Annotated[
+        str | None,
+        typer.Option("--from", help="Start of the range (exclusive).", show_default="previous version tag"),
+    ] = None,
+    to_ref: Annotated[
+        str | None, typer.Option("--to", help="End of the range (inclusive).", show_default="HEAD")
+    ] = None,
+    unreleased: Annotated[bool, typer.Option("--unreleased", help="Everything after the latest release tag.")] = False,
+    audience: Annotated[
+        Audience, typer.Option("--audience", case_sensitive=False, help="Who the notes are for.")
+    ] = Audience.USERS,
+    output_format: Annotated[
+        OutputFormat, typer.Option("--format", case_sensitive=False, help="Output format.")
+    ] = OutputFormat.MD,
+    check: Annotated[
+        bool,
+        typer.Option("--check", help="Exit 1 when a breaking change lacks a migration note (for CI)."),
+    ] = False,
+    api_diff_range: Annotated[
+        str | None,
+        typer.Option("--api-diff", metavar="OLD..NEW", help="Only diff the public Python API."),
+    ] = None,
+    write: Annotated[
+        Path | None,
+        typer.Option(
+            "--write",
+            metavar="FILE",
+            help=f"Insert the notes into FILE below '{CHANGELOG_MARKER}' instead of printing them.",
+        ),
+    ] = None,
+    replace: Annotated[
+        bool,
+        typer.Option("--replace", help="With --write: regenerate an entry that already exists."),
+    ] = False,
+    max_items: Annotated[
+        int | None,
+        typer.Option(
+            "--max-items",
+            min=0,
+            help="Noise budget: maximum number of bullets (0 = unlimited).",
+            show_default=f"{DEFAULT_USER_BUDGET} for users, unlimited for maintainers",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            envvar="GIT_CHANGELOG_OFFLINE",
+            help="Never call `gh` for pull-request descriptions.",
+        ),
+    ] = False,
+    pr_limit: Annotated[
+        int,
+        typer.Option(
+            "--pr-limit",
+            min=0,
+            help="Read at most this many pull-request descriptions, most important changes first.",
+        ),
+    ] = DEFAULT_PR_LOOKUPS,
+    api: Annotated[bool, typer.Option("--api/--no-api", help="Include the public API diff in the notes.")] = True,
+    api_path: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--api-path",
+            metavar="PATH",
+            help="Limit the API diff to PATH, relative to the repository root (repeatable).",
+        ),
+    ] = None,
+    migration_file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--migration-file",
+            metavar="NAME",
+            help="File whose additions count as migration notes (repeatable).",
+            show_default=", ".join(DEFAULT_MIGRATION_FILES),
+        ),
+    ] = None,
+    verbose: Annotated[
+        int, typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug).")
+    ] = 0,
+    version: Annotated[
+        bool,
+        typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version."),
+    ] = False,
 ) -> None:
     """Write release notes for a range of commits.
+
     Without --from/--to the notes cover everything since the latest version
     tag.  Exit codes: 0 success, 1 --check failed, 2 error.
     """
+    del version  # handled by the eager callback
     configure_logging(verbose)
     try:
         repo = repository_root(repo)
@@ -3902,45 +4089,23 @@ def changelog(
             migration_files=migration_file or DEFAULT_MIGRATION_FILES,
         )
         if check:
-            raise SystemExit(_run_check(notes, output_format))
+            raise typer.Exit(_run_check(notes, output_format))
         if write is not None:
             block_id = rev_range.title if rev_range.is_release else UNRELEASED_ID
             action = insert_into_changelog(write, block_id, render_markdown(notes), replace=replace)
-            Console().print(
-                Text(f"{write}: {action} the entry for {rev_range.title}"),
-                soft_wrap=True,
-            )
+            Console().print(Text(f"{write}: {action} the entry for {rev_range.title}"), soft_wrap=True)
             return
     except GitError as exc:
         raise _fail(str(exc)) from exc
     if output_format is OutputFormat.JSON:
-        print(render_json(notes))
+        typer.echo(render_json(notes))
     else:
         _emit(render_markdown(notes), output_format)
 
 
-def main(argv: list[str] | None = None) -> None:
+def main() -> None:
     """Entry point of the ``git-changelog`` command."""
-    args = build_parser().parse_args(argv)
-    changelog(
-        repo=args.repo,
-        from_ref=args.from_ref,
-        to_ref=args.to_ref,
-        unreleased=args.unreleased,
-        audience=Audience(args.audience),
-        output_format=OutputFormat(args.output_format),
-        check=args.check,
-        api_diff_range=args.api_diff_range,
-        write=args.write,
-        replace=args.replace,
-        max_items=args.max_items,
-        offline=args.offline,
-        pr_limit=args.pr_limit,
-        api=args.api,
-        api_path=args.api_path,
-        migration_file=args.migration_file,
-        verbose=args.verbose,
-    )
+    app()
 
 
 if __name__ == "__main__":

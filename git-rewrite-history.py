@@ -166,7 +166,8 @@ def run(
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
         raise RewriteError(
-            f"Command failed ({exc.returncode}: {' '.join(command)}{(': ' + detail) if detail else ''}") from exc
+            f"Command failed ({exc.returncode}: {' '.join(command)}{(': ' + detail) if detail else ''}"
+        ) from exc
     return result
 
 
@@ -196,7 +197,8 @@ def require_mirror(repository: Path) -> Path:
     bare = git(repo, "rev-parse", "--is-bare-repository")
     if bare != "true":
         raise SafetyRefusal(
-            "Repository is not a bare mirror clone. Create one with: git clone --mirror <origin-url> rewritten.git")
+            "Repository is not a bare mirror clone. Create one with: git clone --mirror <origin-url> rewritten.git"
+        )
     git_dir = git(repo, "rev-parse", "--absolute-git-dir")
     if Path(git_dir) == repo / ".git":
         raise SafetyRefusal("Refusing to rewrite a working-clone .git directory.")
@@ -206,9 +208,11 @@ def require_mirror(repository: Path) -> Path:
 def require_filter_repo() -> str:
     """Check for git-filter-repo and return its installed version."""
     if shutil.which("git-filter-repo") is None:
-        raise RewriteError("git-filter-repo is not installed.\n"
-                           "Install it with: pipx install git-filter-repo\n"
-                           "or: python -m pip install git-filter-repo")
+        raise RewriteError(
+            "git-filter-repo is not installed.\n"
+            "Install it with: pipx install git-filter-repo\n"
+            "or: python -m pip install git-filter-repo"
+        )
     result = run(
         ["git", "filter-repo", "--version"],
         check=False,
@@ -498,11 +502,15 @@ def guard_destructive_metadata(
         blockers.append(f"{consequences.signed_commit_count} GPG/SSH-signed commits (signatures will become invalid)")
     if consequences.tag_count and i_know < 2:
         blockers.append(
-            f"{consequences.tag_count} tags point into rewritten history (published tags must be recreated)")
+            f"{consequences.tag_count} tags point into rewritten history (published tags must be recreated)"
+        )
     if blockers:
-        raise SafetyRefusal("Operation refused. The following destructively change:\n" +
-                            "\n".join(f"  - {item}" for item in blockers) + "\nRepeat --i-know twice to acknowledge: "
-                            "--i-know --i-know")
+        raise SafetyRefusal(
+            "Operation refused. The following destructively change:\n"
+            + "\n".join(f"  - {item}" for item in blockers)
+            + "\nRepeat --i-know twice to acknowledge: "
+            "--i-know --i-know"
+        )
 
 
 def create_backup(
@@ -532,8 +540,10 @@ def post_checks(
     run(["git", "-C", str(repo), "fsck", "--full"])
     actual = count_commits(repo)
     if actual > expected_commit_count:
-        raise RewriteError("Post-check failed: rewrite unexpectedly increased commit count "
-                           f"(expected <= {expected_commit_count}, got {actual})")
+        raise RewriteError(
+            "Post-check failed: rewrite unexpectedly increased commit count "
+            f"(expected <= {expected_commit_count}, got {actual})"
+        )
     remaining_tags = set(list_tags(repo))
     missing_tags = set(original_tag_names) - remaining_tags
     if missing_tags:
@@ -543,9 +553,11 @@ def post_checks(
 
 def print_analyze(consequences: Consequences) -> None:
     """Print a human-readable consequence analysis."""
-    print(f"PLAN  rewrite {consequences.commit_count:,} commits to drop "
-          f"{consequences.matching_path_count:,} path-changing commits "
-          f"and {consequences.large_blob_count:,} distinct large blobs")
+    print(
+        f"PLAN  rewrite {consequences.commit_count:,} commits to drop "
+        f"{consequences.matching_path_count:,} path-changing commits "
+        f"and {consequences.large_blob_count:,} distinct large blobs"
+    )
     print("CONSEQUENCES")
     print(f"  {consequences.open_pr_count:,} open PR refs detected (GitHub metadata needed for exact author and count)")
     print(f"  {consequences.tag_count:,} tags point into rewritten history (must be re-created)")
@@ -557,9 +569,11 @@ def print_analyze(consequences: Consequences) -> None:
 
 def print_plan(plan: RewritePlan) -> None:
     """Print a complete human-readable rewrite plan."""
-    print(f"PLAN  rewrite {plan.before_commit_count:,} commits "
-          f"to drop {plan.consequences.matching_path_count:,} path-changing "
-          f"commits and {plan.consequences.large_blob_count:,} large blobs")
+    print(
+        f"PLAN  rewrite {plan.before_commit_count:,} commits "
+        f"to drop {plan.consequences.matching_path_count:,} path-changing "
+        f"commits and {plan.consequences.large_blob_count:,} large blobs"
+    )
     print("CONSEQUENCES")
     print(f"  {plan.consequences.open_pr_count:,} open PR refs/refs will need rebasing")
     print(f"  {plan.consequences.tag_count:,} tags point into rewritten history (must be re-created)")

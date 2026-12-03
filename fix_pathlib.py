@@ -62,8 +62,12 @@ def _filter_line(line: cst.SimpleStatementLine) -> cst.SimpleStatementLine | Non
 
 
 def _is_docstring(stmt: cst.BaseStatement) -> bool:
-    return (isinstance(stmt, cst.SimpleStatementLine) and bool(stmt.body) and isinstance(stmt.body[0], cst.Expr) and
-            isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+    return (
+        isinstance(stmt, cst.SimpleStatementLine)
+        and bool(stmt.body)
+        and isinstance(stmt.body[0], cst.Expr)
+        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+    )
 
 
 def _has_top_level_path_import(body: Sequence[cst.BaseStatement]) -> bool:
@@ -71,7 +75,6 @@ def _has_top_level_path_import(body: Sequence[cst.BaseStatement]) -> bool:
 
 
 class PathImportFixer(cst.CSTTransformer):
-
     def __init__(self) -> None:
         super().__init__()
         self.depth = 0
@@ -146,7 +149,8 @@ class PathImportFixer(cst.CSTTransformer):
         last_import = None
         for i, stmt in enumerate(updated.body):
             if isinstance(stmt, cst.SimpleStatementLine) and any(
-                    isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body):
+                isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body
+            ):
                 last_import = i
 
         if last_import is not None:
@@ -157,10 +161,13 @@ class PathImportFixer(cst.CSTTransformer):
             index = 0
 
         path_import = cst.SimpleStatementLine(
-            body=[cst.ImportFrom(
-                module=cst.Name("pathlib"),
-                names=[cst.ImportAlias(name=cst.Name("Path"))],
-            )])
+            body=[
+                cst.ImportFrom(
+                    module=cst.Name("pathlib"),
+                    names=[cst.ImportAlias(name=cst.Name("Path"))],
+                )
+            ]
+        )
         body = list(updated.body)
         body.insert(index, path_import)
         self.added = True
@@ -175,8 +182,13 @@ def _validate(code: str, path: Path) -> str | None:
         return f"syntax check failed: {exc}"
 
     path_imports = [
-        n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "pathlib" and len(n.names) == 1 and
-        n.names[0].name == "Path" and n.names[0].asname is None
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ImportFrom)
+        and n.module == "pathlib"
+        and len(n.names) == 1
+        and n.names[0].name == "Path"
+        and n.names[0].asname is None
     ]
     top_level = [n for n in tree.body if n in path_imports]
 
@@ -214,7 +226,8 @@ def process(path: Path) -> Result:
             new_code.splitlines(keepends=True),
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
-        ))
+        )
+    )
     return Result(path, new_code=new_code, diff=diff)
 
 

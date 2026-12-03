@@ -42,7 +42,6 @@ __version__: str = "0.1.3"
 
 
 class lazy_property:
-
     def __init__(self, func: Callable[..., Any]) -> None:
         "Initialize the instance state from the supplied arguments."
         self.__doc__ = func.__doc__
@@ -176,9 +175,9 @@ def get_meta_titles(tree: Any) -> list[str]:
     head = tree.find("head")
     if head is not None:
         for xp in [
-                ".//title/text()",
-                './/meta[contains(@name, "title")]/@content',
-                './/meta[contains(@property, "title")]/@content',
+            ".//title/text()",
+            './/meta[contains(@name, "title")]/@content',
+            './/meta[contains(@property, "title")]/@content',
         ]:
             res.extend(head.xpath(xp))
     return res
@@ -416,9 +415,7 @@ def get_content(response_body: bytes, title: str, language: str, url: str) -> tu
         texts = [texts[x] for x in good_inds]
         first_ind = min(good_inds)
         body = "\n".join([
-            x.text
-            for x in texts
-            if not x.is_boilerplate and x.num_ > first_ind and different(x.text, title, date_text)
+            x.text for x in texts if not x.is_boilerplate and x.num_ > first_ind and different(x.text, title, date_text)
         ])
     return date, body
 
@@ -427,7 +424,6 @@ CACHE = diskcache.Cache(Path("~/.auto_extract").expanduser())
 
 
 class Article:
-
     def __init__(self, response_body: bytes, response_url: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.response_body = response_body
@@ -668,7 +664,6 @@ def should_be_blocked(url: str) -> bool:
 
 
 class Storage:
-
     def __init__(
         self,
         project_name: str,
@@ -780,7 +775,6 @@ class UpfrontRobotFileParser(urllib.robotparser.RobotFileParser):
 
 
 class Crawler:
-
     def __init__(
         self,
         seed_urls: Any,
@@ -842,7 +836,6 @@ class Crawler:
             print(e)
 
             class rp:
-
                 def can_fetch(self, user_agent: str, url: str) -> bool:
                     "Return whether fetch."
                     return True
@@ -952,7 +945,6 @@ class Crawler:
 
 
 class MediumCrawler(Crawler):
-
     def __init__(self, pages: Any, name: str, *args: Any, **kwargs: Any) -> None:
         "Initialize the instance state from the supplied arguments."
         pages = pages if isinstance(pages, list) else [pages]
@@ -974,7 +966,6 @@ class MediumCrawler(Crawler):
 
 
 class SteemitCrawler(Crawler):
-
     def __init__(self, pages: Any, name: str, *args: Any, **kwargs: Any) -> None:
         "Initialize the instance state from the supplied arguments."
         pages = pages if isinstance(pages, list) else [pages]

@@ -361,8 +361,10 @@ def validate(name: str) -> None:
     if len(name) > MAX_NAME_LENGTH:
         raise InvalidNameError(f"package name is {len(name)} characters; PyPI allows at most {MAX_NAME_LENGTH}")
     if _NAME_RE.fullmatch(name) is None:
-        raise InvalidNameError(f"invalid package name {name!r}: names must start and end with a letter "
-                               "or digit and may only contain letters, digits, '-', '_' and '.'")
+        raise InvalidNameError(
+            f"invalid package name {name!r}: names must start and end with a letter "
+            "or digit and may only contain letters, digits, '-', '_' and '.'"
+        )
 
 
 def warnings_for(normalized_name: str) -> list[str]:
@@ -459,11 +461,11 @@ def find_similar(
             if variant in names_set:
                 add(variant)
         if query.startswith(affix) and len(query) > len(affix):
-            stripped = query[len(affix):]
+            stripped = query[len(affix) :]
             if stripped in names_set:
                 add(stripped)
         if query.endswith(affix) and len(query) > len(affix):
-            stripped = query[:-len(affix)]
+            stripped = query[: -len(affix)]
             if stripped in names_set:
                 add(stripped)
 
@@ -484,9 +486,9 @@ def is_too_similar(
     for affix in config.affixes:
         if candidate + affix in names_set or affix + candidate in names_set:
             return True
-        if candidate.startswith(affix) and candidate[len(affix):] in names_set:
+        if candidate.startswith(affix) and candidate[len(affix) :] in names_set:
             return True
-        if candidate.endswith(affix) and candidate[:-len(affix)] in names_set:
+        if candidate.endswith(affix) and candidate[: -len(affix)] in names_set:
             return True
     pool = _length_filtered(candidate, names_list, config.distance, length_buckets)
     if pool:
@@ -532,12 +534,12 @@ def generate_variants(name: str, config: SimilarityConfig) -> list[tuple[str, st
         add(name + affix, f"suffix variant `{affix}`")
         add(affix + name, f"prefix variant `{affix}`")
         if name.startswith(affix) and len(name) > len(affix):
-            add(name[len(affix):], f"prefix variant `{affix}`")
+            add(name[len(affix) :], f"prefix variant `{affix}`")
         if name.endswith(affix) and len(name) > len(affix):
-            add(name[:-len(affix)], f"suffix variant `{affix}`")
+            add(name[: -len(affix)], f"suffix variant `{affix}`")
 
     for i in range(len(name)):
-        add(name[:i] + name[i + 1:], "edit distance 1")
+        add(name[:i] + name[i + 1 :], "edit distance 1")
 
     return sorted(variants.items())
 
@@ -640,14 +642,14 @@ class PyPIClient:
 
     async def _get_with_retry(self, normalized_name: str) -> ProjectInfo | None:
         async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(self._max_retries),
-                wait=wait_exponential(
-                    multiplier=self._backoff_multiplier,
-                    min=self._backoff_multiplier,
-                    max=8 * self._backoff_multiplier,
-                ),
-                retry=retry_if_exception(_is_retryable),
-                reraise=True,
+            stop=stop_after_attempt(self._max_retries),
+            wait=wait_exponential(
+                multiplier=self._backoff_multiplier,
+                min=self._backoff_multiplier,
+                max=8 * self._backoff_multiplier,
+            ),
+            retry=retry_if_exception(_is_retryable),
+            reraise=True,
         ):
             with attempt:
                 return await self._get_once(normalized_name)
@@ -1020,23 +1022,29 @@ async def recommend(
     """
     survivors: list[tuple[str, str]] = []
     for candidate, strategy in generate_candidates(name):
-        if (index is not None and index.available and is_too_similar(
+        if (
+            index is not None
+            and index.available
+            and is_too_similar(
                 candidate,
                 index.names_list,
                 index.names_set,
                 sim_config,
                 length_buckets=index.length_buckets,
-        )):
+            )
+        ):
             continue
         survivors.append((candidate, strategy))
 
-    survivors.sort(key=lambda cs: (
-        -score_candidate(name, cs[0], cs[1]),
-        Levenshtein.distance(name, cs[0]),
-        STRATEGY_RANK.get(cs[1], 5),
-        len(cs[0]),
-        cs[0],
-    ))
+    survivors.sort(
+        key=lambda cs: (
+            -score_candidate(name, cs[0], cs[1]),
+            Levenshtein.distance(name, cs[0]),
+            STRATEGY_RANK.get(cs[1], 5),
+            len(cs[0]),
+            cs[0],
+        )
+    )
 
     results: list[Recommendation] = []
     for candidate, strategy in survivors:
@@ -1054,7 +1062,8 @@ async def recommend(
                 strategy=strategy,
                 score=score_candidate(name, candidate, strategy),
                 verified_offline=client is None,
-            ))
+            )
+        )
     return results
 
 
@@ -1266,7 +1275,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 distance=args.distance,
                 timeout=args.timeout,
                 concurrency=args.concurrency,
-            ))
+            )
+        )
     except InvalidNameError as exc:
         _emit_error(name, str(exc), as_json)
         return EXIT_INVALID

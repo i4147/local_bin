@@ -95,8 +95,9 @@ _AUTH_HEADER_RE = re.compile(r"(?i)\b(authorization|proxy-authorization)\b(\s*[:
 _BEARER_RE = re.compile(r"(?i)\b(bearer|basic|token)(\s+)([A-Za-z0-9\-._~+/=]{4,})")
 _SECRET_KV_RE = re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key|client[_-]?secret)(\s*[=:]\s*)(\S+)")
 _LINK_RE = re.compile(r"""(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
-_WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} |
-                              {f"lpt{i}" for i in range(1, 10)})
+_WINDOWS_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+)
 
 
 class Wget2Error(Exception):
@@ -223,7 +224,6 @@ def exit_code_for(exc: BaseException) -> int:
 
 
 class InterruptFlag:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self._event = threading.Event()
@@ -284,7 +284,6 @@ _LEVEL_LABEL: dict[int, str] = {
 
 
 class Logger:
-
     def __init__(
         self,
         level: str = "info",
@@ -382,7 +381,7 @@ def parse_size(value: str | int | None) -> int | None:
         msg = f"invalid size: {value!r}"
         raise UsageError(msg)
     number, unit, _ = match.groups()
-    return int(float(number) * (1024**_UNITS[unit.lower()]))
+    return int(float(number) * (1024 ** _UNITS[unit.lower()]))
 
 
 def parse_rate(value: str | float | None) -> float | None:
@@ -396,7 +395,7 @@ def parse_rate(value: str | float | None) -> float | None:
         msg = f"invalid rate: {value!r}"
         raise UsageError(msg)
     number, unit, _ = match.groups()
-    rate = float(number) * (1024**_UNITS[(unit or "").lower()])
+    rate = float(number) * (1024 ** _UNITS[(unit or "").lower()])
     return rate or None
 
 
@@ -929,7 +928,6 @@ def open_part_state(
 
 
 class TokenBucket:
-
     def __init__(self, rate: float, burst: float | None = None) -> None:
         "Initialize the instance state from the supplied arguments."
         if rate <= 0:
@@ -969,7 +967,6 @@ class TokenBucket:
 
 
 class MultiLimiter:
-
     def __init__(self, limiters: Sequence[TokenBucket] = ()) -> None:
         "Initialize the instance state from the supplied arguments."
         self._limiters = [limiter for limiter in limiters if limiter is not None]
@@ -1001,7 +998,7 @@ class RetryPolicy:
         return max(0, self.max_retries) + 1
 
     def delay_for(self, attempt: int) -> float:
-        base = min(self.max_delay, max(0.0, self.delay) * (self.backoff**max(0, attempt - 1)))
+        base = min(self.max_delay, max(0.0, self.delay) * (self.backoff ** max(0, attempt - 1)))
         if self.jitter > 0 and base > 0:
             spread = base * self.jitter
             base = random.uniform(max(0.0, base - spread), base + spread)
@@ -1161,7 +1158,6 @@ class ProbeResult:
 
 
 class CookieJar:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self._cookies: dict[str, dict[str, str]] = {}
@@ -1294,7 +1290,6 @@ def _map_curl_error(exc: pycurl.error, url: str, *, max_filesize: int | None = N
 
 
 class HttpClient:
-
     def __init__(
         self,
         request: RequestOptions,
@@ -1507,7 +1502,6 @@ class HttpClient:
 
 
 class DiskSink:
-
     def __init__(
         self,
         fd: int,
@@ -1561,7 +1555,6 @@ class DiskSink:
 
 
 class MemorySink:
-
     def __init__(
         self,
         *,
@@ -1594,7 +1587,6 @@ class MemorySink:
 
 
 class ProgressReporter:
-
     def __init__(self, mode: str = "rich", *, quiet: bool = False, overall: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         self.mode = "none" if quiet else mode
@@ -1806,7 +1798,6 @@ class Resolution:
 
 
 class _SafeDict(dict[str, Any]):
-
     def __missing__(self, key: str) -> str:
         return ""
 
@@ -1928,7 +1919,6 @@ def write_manifest(
 
 
 class HostLimiter:
-
     def __init__(self, limit: int) -> None:
         "Initialize the instance state from the supplied arguments."
         self.limit = max(1, limit)
@@ -1956,7 +1946,6 @@ class HostLimiter:
 
 
 class PathLocks:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self._locks: dict[str, threading.Lock] = {}
@@ -2038,7 +2027,6 @@ class Result:
 
 
 class Downloader:
-
     def __init__(
         self,
         settings: Settings,
@@ -2180,8 +2168,10 @@ class Downloader:
             result.path = planned.path
             result.status = "spidered" if settings.spider else "dry-run"
             result.size = size
-            result.detail = (f"{'spider' if settings.spider else 'dry-run'} {human_size(size)} -> "
-                             f"{planned.path} ({'ranges' if probe.accept_ranges else 'single stream'})")
+            result.detail = (
+                f"{'spider' if settings.spider else 'dry-run'} {human_size(size)} -> "
+                f"{planned.path} ({'ranges' if probe.accept_ranges else 'single stream'})"
+            )
             self.log.info(
                 "probe complete",
                 url=redact_url(url),
@@ -2227,8 +2217,14 @@ class Downloader:
         ensure_directory(final_path.parent)
         specs = settings.specs_for(final_path.name)
         connections = settings.effective_connections(size)
-        use_ranges = bool(probe.accept_ranges and size and size >= MULTI_RANGE_MIN and connections > 1 and
-                          (settings.request.method or "GET").upper() == "GET" and settings.request.data is None)
+        use_ranges = bool(
+            probe.accept_ranges
+            and size
+            and size >= MULTI_RANGE_MIN
+            and connections > 1
+            and (settings.request.method or "GET").upper() == "GET"
+            and settings.request.data is None
+        )
         if use_ranges and size:
             count = min(
                 max(connections, connections * SEGMENTS_PER_CONNECTION),
@@ -2645,7 +2641,6 @@ class Downloader:
 
 
 class Crawler:
-
     def __init__(
         self,
         settings: Settings,
@@ -2727,7 +2722,6 @@ class Crawler:
 
 
 class Runner:
-
     def __init__(
         self,
         settings: Settings,
@@ -2844,24 +2838,24 @@ def _load_config(argv: Sequence[str]) -> dict[str, Any]:
     for key, value in os.environ.items():
         if not key.startswith("WGET2_"):
             continue
-        name = key[len("WGET2_"):].lower()
+        name = key[len("WGET2_") :].lower()
         if name in {
-                "checksum",
-                "header",
-                "accept",
-                "reject",
-                "include",
-                "exclude",
-                "mirror_list",
+            "checksum",
+            "header",
+            "accept",
+            "reject",
+            "include",
+            "exclude",
+            "mirror_list",
         }:
             data[name] = [item for item in value.split(",") if item]
         elif name in {
-                "jobs",
-                "retry",
-                "connections",
-                "max_active",
-                "max_per_host",
-                "level",
+            "jobs",
+            "retry",
+            "connections",
+            "max_active",
+            "max_per_host",
+            "level",
         }:
             with suppress(ValueError):
                 data[name] = int(value)
@@ -3184,14 +3178,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Read URLs from a file ('-' for stdin).",
     )
-    parser.add_argument("--input-format",
-                        dest="input_format",
-                        default=_d("input_format", "auto"),
-                        help="plain|json|csv|auto")
-    parser.add_argument("--base-url",
-                        dest="base_url",
-                        default=_d("base_url", None),
-                        help="Resolve relative URLs against this base.")
+    parser.add_argument(
+        "--input-format", dest="input_format", default=_d("input_format", "auto"), help="plain|json|csv|auto"
+    )
+    parser.add_argument(
+        "--base-url", dest="base_url", default=_d("base_url", None), help="Resolve relative URLs against this base."
+    )
     parser.add_argument(
         "-c",
         "--connections",
@@ -3244,15 +3236,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=_min_float(0.0),
         help="Random jitter fraction.",
     )
-    parser.add_argument("--retry-http",
-                        dest="retry_http",
-                        default=_d("retry_http", None),
-                        help="HTTP statuses to retry (comma list).")
-    parser.add_argument("--timeout",
-                        dest="timeout",
-                        default=_d("timeout", 30.0),
-                        type=_min_float(0.0),
-                        help="Stall timeout in seconds.")
+    parser.add_argument(
+        "--retry-http", dest="retry_http", default=_d("retry_http", None), help="HTTP statuses to retry (comma list)."
+    )
+    parser.add_argument(
+        "--timeout", dest="timeout", default=_d("timeout", 30.0), type=_min_float(0.0), help="Stall timeout in seconds."
+    )
     parser.add_argument(
         "--connect-timeout",
         dest="connect_timeout",
@@ -3325,20 +3314,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip TLS verification.",
     )
     parser.add_argument("--ca-cert", dest="ca_cert", default=_d("ca_cert", None), help="CA bundle.")
-    parser.add_argument("--client-cert",
-                        dest="client_cert",
-                        default=_d("client_cert", None),
-                        help="Client certificate (PEM).")
-    parser.add_argument("--client-key",
-                        dest="client_key",
-                        default=_d("client_key", None),
-                        help="Client private key (PEM).")
+    parser.add_argument(
+        "--client-cert", dest="client_cert", default=_d("client_cert", None), help="Client certificate (PEM)."
+    )
+    parser.add_argument(
+        "--client-key", dest="client_key", default=_d("client_key", None), help="Client private key (PEM)."
+    )
     parser.add_argument("--user", dest="user", default=_d("user", None), help="HTTP basic user.")
     parser.add_argument("--password", dest="password", default=_d("password", None), help="HTTP basic password.")
-    parser.add_argument("--bearer-token",
-                        dest="bearer_token",
-                        default=_d("bearer_token", None),
-                        help="Authorization: Bearer token.")
+    parser.add_argument(
+        "--bearer-token", dest="bearer_token", default=_d("bearer_token", None), help="Authorization: Bearer token."
+    )
     parser.add_argument("--netrc", dest="netrc", default=_d("netrc", None), help="Read credentials from a netrc file.")
     parser.add_argument(
         "-H",
@@ -3350,48 +3336,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--user-agent", dest="user_agent", default=_d("user_agent", None), help="UA.")
     parser.add_argument("--referer", dest="referer", default=_d("referer", None), help="Referer.")
-    parser.add_argument("--cookie",
-                        dest="cookie",
-                        action="append",
-                        default=_d("cookie", None),
-                        help="Cookie 'name=value' (repeatable).")
-    parser.add_argument("--cookie-jar",
-                        dest="cookie_jar",
-                        default=_d("cookie_jar", None),
-                        help="Load/save cookies from this file.")
+    parser.add_argument(
+        "--cookie", dest="cookie", action="append", default=_d("cookie", None), help="Cookie 'name=value' (repeatable)."
+    )
+    parser.add_argument(
+        "--cookie-jar", dest="cookie_jar", default=_d("cookie_jar", None), help="Load/save cookies from this file."
+    )
     parser.add_argument("--method", dest="method", default=_d("method", None), help="HTTP method.")
-    parser.add_argument("--data",
-                        "--data-binary",
-                        dest="data",
-                        default=_d("data", None),
-                        help="Request body ('@file' allowed).")
+    parser.add_argument(
+        "--data", "--data-binary", dest="data", default=_d("data", None), help="Request body ('@file' allowed)."
+    )
     parser.add_argument("--proxy", dest="proxy", default=_d("proxy", None), help="Proxy URL.")
-    parser.add_argument("--no-proxy",
-                        dest="no_proxy",
-                        action="store_true",
-                        default=_d("no_proxy", False),
-                        help="Ignore proxies.")
-    parser.add_argument("--http1",
-                        dest="http1",
-                        action="store_true",
-                        default=_d("http1", False),
-                        help="Disable HTTP/2.")
-    parser.add_argument("-O",
-                        "--output",
-                        dest="output",
-                        default=_d("output", None),
-                        help="Exact output path (single URL).")
+    parser.add_argument(
+        "--no-proxy", dest="no_proxy", action="store_true", default=_d("no_proxy", False), help="Ignore proxies."
+    )
+    parser.add_argument(
+        "--http1", dest="http1", action="store_true", default=_d("http1", False), help="Disable HTTP/2."
+    )
+    parser.add_argument(
+        "-O", "--output", dest="output", default=_d("output", None), help="Exact output path (single URL)."
+    )
     parser.add_argument(
         "--output-template",
         dest="output_template",
         default=_d("output_template", None),
         help="Per-file path template, e.g. {host}/{filename}.",
     )
-    parser.add_argument("-P",
-                        "--output-dir",
-                        dest="output_dir",
-                        default=_d("output_dir", "."),
-                        help="Destination directory.")
+    parser.add_argument(
+        "-P", "--output-dir", dest="output_dir", default=_d("output_dir", "."), help="Destination directory."
+    )
     parser.add_argument(
         "-nc",
         "--no-clobber",
@@ -3442,10 +3415,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=_d("max_filesize", None),
         help="Reject resources larger than this.",
     )
-    parser.add_argument("--rate-limit",
-                        dest="rate_limit",
-                        default=_d("rate_limit", None),
-                        help="Global rate limit, e.g. 5M.")
+    parser.add_argument(
+        "--rate-limit", dest="rate_limit", default=_d("rate_limit", None), help="Global rate limit, e.g. 5M."
+    )
     parser.add_argument(
         "--rate-limit-per-connection",
         dest="rate_limit_per_connection",
@@ -3489,30 +3461,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=_d("spider", False),
         help="Only check URLs, write nothing.",
     )
-    parser.add_argument("-A",
-                        "--accept",
-                        dest="accept",
-                        action="append",
-                        default=_d("accept", None),
-                        help="Filename globs to accept.")
-    parser.add_argument("-R",
-                        "--reject",
-                        dest="reject",
-                        action="append",
-                        default=_d("reject", None),
-                        help="Filename globs to reject.")
-    parser.add_argument("-I",
-                        "--include",
-                        dest="include",
-                        action="append",
-                        default=_d("include", None),
-                        help="URL globs to include.")
-    parser.add_argument("-X",
-                        "--exclude",
-                        dest="exclude",
-                        action="append",
-                        default=_d("exclude", None),
-                        help="URL globs to exclude.")
+    parser.add_argument(
+        "-A", "--accept", dest="accept", action="append", default=_d("accept", None), help="Filename globs to accept."
+    )
+    parser.add_argument(
+        "-R", "--reject", dest="reject", action="append", default=_d("reject", None), help="Filename globs to reject."
+    )
+    parser.add_argument(
+        "-I", "--include", dest="include", action="append", default=_d("include", None), help="URL globs to include."
+    )
+    parser.add_argument(
+        "-X", "--exclude", dest="exclude", action="append", default=_d("exclude", None), help="URL globs to exclude."
+    )
     parser.add_argument(
         "--dry-run",
         dest="dry_run",
@@ -3527,18 +3487,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=_d("json", False),
         help="Emit a JSON report on stdout.",
     )
-    parser.add_argument("-q",
-                        "--quiet",
-                        dest="quiet",
-                        action="store_true",
-                        default=_d("quiet", False),
-                        help="Only errors.")
-    parser.add_argument("-v",
-                        "--verbose",
-                        dest="verbose",
-                        action="store_true",
-                        default=_d("verbose", False),
-                        help="Debug logging.")
+    parser.add_argument(
+        "-q", "--quiet", dest="quiet", action="store_true", default=_d("quiet", False), help="Only errors."
+    )
+    parser.add_argument(
+        "-v", "--verbose", dest="verbose", action="store_true", default=_d("verbose", False), help="Debug logging."
+    )
     parser.add_argument("--progress", dest="progress", default=_d("progress", "rich"), help="rich|plain|none")
     parser.add_argument(
         "--no-progress",
@@ -3548,10 +3502,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable the progress display.",
     )
     parser.add_argument("--log-file", dest="log_file", default=_d("log_file", None), help="Log file.")
-    parser.add_argument("--log-level",
-                        dest="log_level",
-                        default=_d("log_level", "info"),
-                        help="debug|info|warning|error")
+    parser.add_argument(
+        "--log-level", dest="log_level", default=_d("log_level", "info"), help="debug|info|warning|error"
+    )
     parser.add_argument(
         "--json-logs",
         dest="json_logs",
@@ -3566,25 +3519,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=_d("allow_unsafe_schemes", False),
         help="Permit file://, ftp:// and ftps://.",
     )
-    parser.add_argument("--config",
-                        dest="config",
-                        default=None,
-                        help="TOML config file (defaults are auto-discovered).")
-    parser.add_argument("--no-config",
-                        dest="no_config",
-                        action="store_true",
-                        default=False,
-                        help="Ignore config files and WGET2_*.")
-    parser.add_argument("--check",
-                        dest="check",
-                        action="store_true",
-                        default=False,
-                        help="Verify the environment and exit.")
-    parser.add_argument("--version",
-                        dest="version",
-                        action="store_true",
-                        default=False,
-                        help="Print the version and exit.")
+    parser.add_argument(
+        "--config", dest="config", default=None, help="TOML config file (defaults are auto-discovered)."
+    )
+    parser.add_argument(
+        "--no-config", dest="no_config", action="store_true", default=False, help="Ignore config files and WGET2_*."
+    )
+    parser.add_argument(
+        "--check", dest="check", action="store_true", default=False, help="Verify the environment and exit."
+    )
+    parser.add_argument(
+        "--version", dest="version", action="store_true", default=False, help="Print the version and exit."
+    )
     return parser
 
 

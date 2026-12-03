@@ -29,7 +29,7 @@ Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
 Subs: TypeAlias = tuple[tuple["re.Pattern[str]", str], ...]
 
-PREFIX: Final[str] = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+PREFIX: Final[str] = os.environ.get("PREFIX", "#!/data/data/com.termux/files/usr")
 ZSH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/zsh"
 SH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/bash"
 ZSH_PROLOGUE_LINES: Final[tuple[str, ...]] = (
@@ -67,10 +67,14 @@ ZSH_TO_BASH: Final[dict[str, str]] = {
     "NOCASEGLOB": "nocaseglob",
     "KSHGLOB": "extglob",
 }
-SHOPT_RE: Final = re.compile(r"^(?P<indent>[ \t]*)shopt[ \t]+-(?P<flag>[su])[ \t]+"
-                             r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$")
-SETOPT_RE: Final = re.compile(r"^(?P<indent>[ \t]*)(?P<cmd>setopt|unsetopt)[ \t]+"
-                              r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$")
+SHOPT_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]*)shopt[ \t]+-(?P<flag>[su])[ \t]+"
+    r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$"
+)
+SETOPT_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]*)(?P<cmd>setopt|unsetopt)[ \t]+"
+    r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$"
+)
 SH_TO_ZSH_SUBS: Final[Subs] = (
     (re.compile(r"\bdeclare\s+-A\b"), "typeset -A"),
     (re.compile(r"\bdeclare\s+-a\b"), "typeset -a"),
@@ -84,7 +88,8 @@ ZSH_TO_SH_SUBS: Final[Subs] = (
     (re.compile(r"\bwhence\s+-p\b"), "type -P"),
 )
 BASH_ONLY_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
-    re.compile(p) for p in (
+    re.compile(p)
+    for p in (
         r"\bshopt\b",
         r"\bmapfile\b",
         r"\breadarray\b",
@@ -94,7 +99,8 @@ BASH_ONLY_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
         r"\btype\s+-P\b",
         r"\bread\s+[^\n]*\s-p\s",
         r"\$\{![^}]+\}",
-    ))
+    )
+)
 
 
 class Log:
@@ -280,7 +286,7 @@ def discover(opts: Options, base_dir: Path) -> tuple[list[Script], list[Path]]:
 # --------------------------------------------------------------------------- #
 def split_eol(line: str) -> tuple[str, str]:
     body = line.rstrip("\r\n")
-    return body, line[len(body):]
+    return body, line[len(body) :]
 
 
 def detect_newline(lines: Sequence[str]) -> str:
@@ -396,7 +402,7 @@ def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         if mode is not None:
-            with contextlib.suppress(OSError):  # e.g. shared storage without chmod
+            with contextlib.suppress(OSError):
                 tmp.chmod(stat.S_IMODE(mode))
         os.replace(tmp, dest)
     except BaseException:
@@ -423,8 +429,7 @@ def find_git_root(start: Path) -> Path | None:
 def git_move(root: Path, source: Path, dest: Path) -> bool:
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "mv", "--", str(source),
-             str(dest)],
+            ["git", "-C", str(root), "mv", "--", str(source), str(dest)],
             capture_output=True,
             check=False,
         )
@@ -475,7 +480,8 @@ def build_plans(scripts: Sequence[Script], kinds: frozenset[Kind], log: Log) -> 
                 original=original,
                 new=converted.encode("utf-8"),
                 mode=mode,
-            ))
+            )
+        )
     return plans
 
 
@@ -505,7 +511,7 @@ def plan_symlink_changes(
         if plan is None:
             continue
         old_suffix = plan.source.suffix
-        stem = raw[:-len(old_suffix)] if old_suffix and raw.endswith(old_suffix) else raw
+        stem = raw[: -len(old_suffix)] if old_suffix and raw.endswith(old_suffix) else raw
         changes.append((link, raw, stem + plan.dest.suffix))
     return changes
 
@@ -556,12 +562,8 @@ def drop_ambiguous(
     for name in sorted(ambiguous):
         log.warn(f"not rewriting references to '{name}': another file shares that name")
     return RefMaps(
-        {
-            k: v for k, v in maps.named.items() if k not in ambiguous
-        },
-        {
-            k: v for k, v in maps.bare.items() if k not in ambiguous
-        },
+        {k: v for k, v in maps.named.items() if k not in ambiguous},
+        {k: v for k, v in maps.bare.items() if k not in ambiguous},
     )
 
 
@@ -820,10 +822,11 @@ def check(opts: Options, scripts: Sequence[Script], links: Sequence[Path]) -> tu
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=("Convert .sh files to .zsh and vice versa in Termux. "
-                     "Extensionless scripts with Bash/sh or Zsh shebangs are supported."),
-        epilog=
-        "Examples:\n  shconv -d sh2zsh --dry-run ~/bin\n  shconv -d sh2zsh --apply --git-mv .\n  shconv -d sh2zsh --check .",
+        description=(
+            "Convert .sh files to .zsh and vice versa in Termux. "
+            "Extensionless scripts with Bash/sh or Zsh shebangs are supported."
+        ),
+        epilog="Examples:\n  shconv -d sh2zsh --dry-run ~/bin\n  shconv -d sh2zsh --apply --git-mv .\n  shconv -d sh2zsh --check .",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("paths", nargs="*", default=["."], help="Files or directories (default: .).")
@@ -837,18 +840,13 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", dest="mode", action="store_const", const="apply", help="Perform the migration.")
     mode.add_argument("--check", dest="mode", action="store_const", const="check", help="Verify the tree (default).")
-    mode.add_argument("-n",
-                      "--dry-run",
-                      dest="mode",
-                      action="store_const",
-                      const="dry-run",
-                      help="Show what --apply would do.")
+    mode.add_argument(
+        "-n", "--dry-run", dest="mode", action="store_const", const="dry-run", help="Show what --apply would do."
+    )
     parser.set_defaults(mode="check")
-    parser.add_argument("-x",
-                        "--exclude",
-                        action="append",
-                        metavar="GLOB",
-                        help="Skip matching names/paths (repeatable).")
+    parser.add_argument(
+        "-x", "--exclude", action="append", metavar="GLOB", help="Skip matching names/paths (repeatable)."
+    )
     parser.add_argument("--git-mv", action="store_true", help="Use `git mv` for tracked files to keep history.")
     parser.add_argument("--no-refs", action="store_true", help="Do not rewrite references to renamed scripts.")
     parser.add_argument("--refs-root", metavar="DIR", help="Rewrite references under DIR (for non-git trees).")
@@ -904,8 +902,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         verb = "Would migrate" if dry_run else "Migrated"
         verbs = "update" if dry_run else "updated"
         rewrite = "rewrite" if dry_run else "rewrote"
-        opts.log.info(f"{verb} {result.scripts} script(s), {verbs} {result.links} symlink(s), "
-                      f"and {rewrite} references in {result.references} file(s).")
+        opts.log.info(
+            f"{verb} {result.scripts} script(s), {verbs} {result.links} symlink(s), "
+            f"and {rewrite} references in {result.references} file(s)."
+        )
         for failure in result.failures:
             print(f"ERROR: {failure}", file=sys.stderr)
         return 1 if result.failures else 0

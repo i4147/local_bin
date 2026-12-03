@@ -268,8 +268,9 @@ class _Stripper(cst.CSTTransformer):
         text = comment.value
         return not ((line == 1 and text.startswith("#!")) or _EDITOR_RE.match(text))
 
-    def leave_EmptyLine(self, original_node: cst.EmptyLine,
-                        updated_node: cst.EmptyLine) -> cst.EmptyLine | cst.RemovalSentinel:
+    def leave_EmptyLine(
+        self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
+    ) -> cst.EmptyLine | cst.RemovalSentinel:
         comment = original_node.comment
         if comment is None:
             return cst.RemoveFromParent() if self._blank_lines else updated_node
@@ -277,8 +278,9 @@ class _Stripper(cst.CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node
 
-    def leave_TrailingWhitespace(self, original_node: cst.TrailingWhitespace,
-                                 updated_node: cst.TrailingWhitespace) -> cst.TrailingWhitespace:
+    def leave_TrailingWhitespace(
+        self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
+    ) -> cst.TrailingWhitespace:
         comment = original_node.comment
         if comment is not None and self._removable(comment, own_line=False):
             return updated_node.with_changes(comment=None, whitespace=cst.SimpleWhitespace(""))
@@ -286,8 +288,11 @@ class _Stripper(cst.CSTTransformer):
 
 
 def _is_docstring(node: cst.CSTNode) -> TypeGuard[cst.Expr]:
-    return (isinstance(node, cst.Expr) and isinstance(node.value, (cst.SimpleString, cst.ConcatenatedString)) and
-            isinstance(node.value.evaluated_value, str))
+    return (
+        isinstance(node, cst.Expr)
+        and isinstance(node.value, (cst.SimpleString, cst.ConcatenatedString))
+        and isinstance(node.value.evaluated_value, str)
+    )
 
 
 def _is_docstring_line(node: cst.CSTNode) -> bool:
@@ -295,7 +300,6 @@ def _is_docstring_line(node: cst.CSTNode) -> bool:
 
 
 class _DocstringStripper(cst.CSTTransformer):
-
     def __init__(self, *, strip_module: bool) -> None:
         super().__init__()
         self._strip_module = strip_module
@@ -320,8 +324,9 @@ class _DocstringStripper(cst.CSTTransformer):
         rest = suite.body[1:]
         if len(first.body) == 1 and rest and first.trailing_whitespace.comment is None:
             following = rest[0]
-            if isinstance(following,
-                          (cst.SimpleStatementLine, cst.BaseCompoundStatement)) and not _is_docstring_line(following):
+            if isinstance(following, (cst.SimpleStatementLine, cst.BaseCompoundStatement)) and not _is_docstring_line(
+                following
+            ):
                 moved = following.with_changes(leading_lines=(*first.leading_lines, *following.leading_lines))
                 return suite.with_changes(body=[moved, *rest[1:]])
         replacement = first.with_changes(body=[cst.Pass(semicolon=head.semicolon), *first.body[1:]])
@@ -386,10 +391,10 @@ def make_diff(before: str, after: str, name: str) -> str:
 
     output: list[str] = []
     for line in difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{name}",
-            tofile=f"b/{name}",
+        before.splitlines(keepends=True),
+        after.splitlines(keepends=True),
+        fromfile=f"a/{name}",
+        tofile=f"b/{name}",
     ):
         output.append(line)
         if not line.endswith("\n"):
@@ -478,9 +483,7 @@ def strip_file(path: Path, options: Options) -> StripResult:
 
 
 class WalkFiles(Protocol):
-
-    def __call__(self, root: str | Path, /) -> list[Path]:
-        ...
+    def __call__(self, root: str | Path, /) -> list[Path]: ...
 
 
 def is_skip_name(name: str) -> bool:
@@ -764,8 +767,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_size=max(0, args.max_size) * 1024,
     )
 
-    use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and
-                                           "NO_COLOR" not in os.environ)
+    use_color = args.color == "always" or (
+        args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    )
     progress = _make_progress(args.color) if args.rich else None
 
     logger.remove()
@@ -773,8 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if progress is not None:
         sink_progress = progress
         logger.add(
-            lambda message: _rich_print(sink_progress,
-                                        str(message).rstrip()),
+            lambda message: _rich_print(sink_progress, str(message).rstrip()),
             level=args.log_level,
             format=log_format,
             colorize=False,
@@ -784,8 +787,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr,
             level=args.log_level,
             format=log_format,
-            colorize=args.color == "always" or
-            (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
+            colorize=args.color == "always"
+            or (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
         )
     if args.log_file is not None:
         logger.add(
@@ -820,7 +823,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.all:
         logger.warning(
-            "--all also removes shebangs, encoding comments and editor markers (commented-out code is kept).")
+            "--all also removes shebangs, encoding comments and editor markers (commented-out code is kept)."
+        )
 
     def green(number: int) -> str:
         text = f"{number:,}"
@@ -877,8 +881,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             errors += 1
             logger.error("Execution backend failed: {}", exc)
 
-    label = ("Potential source bytes reduced"
-             if options.dryrun else "Total source bytes reduced" if options.backup else "Total space freed")
+    label = (
+        "Potential source bytes reduced"
+        if options.dryrun
+        else "Total source bytes reduced"
+        if options.backup
+        else "Total space freed"
+    )
     print(f"\n{label}: {green(total)} bytes")
     if options.dryrun:
         print(f"Dry run: {changed} file(s) would change; no source files or backups written.")

@@ -260,20 +260,13 @@ def explain_spec(spec: CronSpec) -> str:
     dow_desc = field_summary(
         "day_of_week",
         spec.day_of_week,
-        names={
-            0: "Sun",
-            1: "Mon",
-            2: "Tue",
-            3: "Wed",
-            4: "Thu",
-            5: "Fri",
-            6: "Sat"
-        },
+        names={0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"},
         use_wildcard=spec.dow_wildcard,
     )
     if not spec.dom_wildcard and not spec.dow_wildcard:
         dom_dow_note = (
-            "Because both day-of-month and day-of-week are restricted, this job runs when either field matches.")
+            "Because both day-of-month and day-of-week are restricted, this job runs when either field matches."
+        )
     elif spec.dom_wildcard and spec.dow_wildcard:
         dom_dow_note = "Day-of-month and day-of-week are both unrestricted."
     elif spec.dom_wildcard:
@@ -371,10 +364,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Detect duplicate/overlapping schedules in a crontab file",
     )
-    parser.add_argument("--dst-warnings",
-                        action="store_true",
-                        default=False,
-                        help="Call out times near DST transitions")
+    parser.add_argument(
+        "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions"
+    )
     parser.add_argument("--json", action="store_true", default=False, help="Emit JSON output")
     parser.add_argument("--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
     return parser
@@ -398,13 +390,12 @@ def main() -> int:
         if args.overlaps:
             overlaps = detect_overlaps(specs, tz, horizon_days=args.horizon_days)
             if args.json:
-                print(json.dumps(
-                    {
-                        "entries": [s.raw for s in specs],
-                        "overlaps": overlaps
-                    },
-                    indent=2,
-                ))
+                print(
+                    json.dumps(
+                        {"entries": [s.raw for s in specs], "overlaps": overlaps},
+                        indent=2,
+                    )
+                )
             else:
                 print(f"Loaded {len(specs)} cron entries from {args.file}")
                 if not overlaps:
@@ -430,17 +421,17 @@ def main() -> int:
                     print(f"      - {run.strftime('%Y-%m-%d %H:%M %Z')}")
             return 0
         if args.json:
-            payload = [{
-                "expression":
-                    s.raw,
-                "explanation":
-                    explain_spec(s),
-                "next_runs": [
-                    dt.strftime("%Y-%m-%d %H:%M %Z")
-                    for dt in iter_next_runs(s, tz, after=datetime.now(tz), count=args.next)
-                ],
-            }
-                       for s in specs]
+            payload = [
+                {
+                    "expression": s.raw,
+                    "explanation": explain_spec(s),
+                    "next_runs": [
+                        dt.strftime("%Y-%m-%d %H:%M %Z")
+                        for dt in iter_next_runs(s, tz, after=datetime.now(tz), count=args.next)
+                    ],
+                }
+                for s in specs
+            ]
             print(json.dumps(payload, indent=2))
         else:
             for idx, spec in enumerate(specs, 1):
@@ -461,17 +452,18 @@ def main() -> int:
     next_runs = iter_next_runs(spec, tz, after=now, count=args.next)
     if args.json:
         payload = {
-            "expression":
-                spec.raw,
-            "timezone":
-                args.tz,
-            "explanation":
-                explain_spec(spec),
+            "expression": spec.raw,
+            "timezone": args.tz,
+            "explanation": explain_spec(spec),
             "next_runs": [dt.strftime("%Y-%m-%d %H:%M %Z") for dt in next_runs],
-            "dst_warnings": [{
-                "time": dt.strftime("%Y-%m-%d %H:%M %Z"),
-                "warning": "Potential DST edge case",
-            } for dt in next_runs if is_dst_quirky(dt, tz)],
+            "dst_warnings": [
+                {
+                    "time": dt.strftime("%Y-%m-%d %H:%M %Z"),
+                    "warning": "Potential DST edge case",
+                }
+                for dt in next_runs
+                if is_dst_quirky(dt, tz)
+            ],
         }
         print(json.dumps(payload, indent=2))
     else:

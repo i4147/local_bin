@@ -337,7 +337,7 @@ def resolve_dotted(file_path: str | Path, level: int, module_name: str | None) -
     parts = pkg.split(".") if pkg else []
     cut = level - 1
     if cut:
-        parts = parts[:len(parts) - cut] if cut <= len(parts) else []
+        parts = parts[: len(parts) - cut] if cut <= len(parts) else []
     if module_name:
         parts = parts + module_name.split(".")
     return ".".join(parts)
@@ -671,7 +671,6 @@ def contains_node_types(node: cst.CSTNode, types: tuple[type, ...]) -> bool:
     """Cheap "does this subtree contain one of ``types``" check."""
 
     class _Finder(cst.CSTVisitor):
-
         def __init__(self) -> None:
             self.found = False
 
@@ -690,7 +689,6 @@ def assigned_names(node: cst.CSTNode) -> set[str]:
     """Names bound inside ``node`` (params, targets, imports, walrus, ...)."""
 
     class _Binder(cst.CSTVisitor):
-
         def __init__(self) -> None:
             self.bound: set[str] = set()
 
@@ -1082,7 +1080,9 @@ class SegmentEntry(Entry):
         if root is not None and not getattr(self, "keep", False):
             shutil.rmtree(root, ignore_errors=True)
 
-    def __del__(self,) -> None:  # pragma: no cover - best effort (also runs on __init__ errors)
+    def __del__(
+        self,
+    ) -> None:  # pragma: no cover - best effort (also runs on __init__ errors)
         self.cleanup()
 
     def __repr__(self) -> str:
@@ -1651,8 +1651,14 @@ class CSTFileParser(cst.CSTVisitor):
     def info(self) -> str:
         lines = [
             f"file      : {self.file_name}",
-            "imports   : " + (", ".join(f"{n}->{r.dotted_module or r.module_name}{' (traced)' if r.is_target else ''}"
-                                        for n, r in self.imports.items()) or "-"),
+            "imports   : "
+            + (
+                ", ".join(
+                    f"{n}->{r.dotted_module or r.module_name}{' (traced)' if r.is_target else ''}"
+                    for n, r in self.imports.items()
+                )
+                or "-"
+            ),
             "defs      : " + (", ".join(self.defs) or "-"),
             "classes   : " + (", ".join(f"{c}({','.join(r.bases or [])})" for c, r in self.classes.items()) or "-"),
             "methods   : " + (", ".join(f"{c}.{m}" for c, t in self.methods.items() for m in t) or "-"),
@@ -1733,7 +1739,8 @@ class _ReportScanner(cst.CSTVisitor):
             self.report.methods[node.name.value] = OrderedDict(
                 (s.name.value, s)
                 for s in node.body.body
-                if isinstance(node.body, cst.IndentedBlock) and isinstance(s, cst.FunctionDef))
+                if isinstance(node.body, cst.IndentedBlock) and isinstance(s, cst.FunctionDef)
+            )
             self._class_stack.append(node.name.value)
         return True
 
@@ -1832,7 +1839,8 @@ def scan_module(module: cst.Module) -> FileReport:
 
 def _is_import_only(stmt: cst.BaseStatement) -> bool:
     return isinstance(stmt, cst.SimpleStatementLine) and all(
-        isinstance(small, (cst.Import, cst.ImportFrom)) for small in stmt.body)
+        isinstance(small, (cst.Import, cst.ImportFrom)) for small in stmt.body
+    )
 
 
 # ======================================================================================
@@ -1986,9 +1994,11 @@ class Parser:
 
     def info(self) -> str:
         blocks = [f"---------- {file} ----------\n{fp.info()}" for file, fp in self.ast_parsers.items()]
-        header = (f"entries   : {self.entry_files}\n"
-                  f"traced    : {len(self.ast_parsers)} file(s)\n"
-                  f"endpoints : {self.endpoints!r}\n")
+        header = (
+            f"entries   : {self.entry_files}\n"
+            f"traced    : {len(self.ast_parsers)} file(s)\n"
+            f"endpoints : {self.endpoints!r}\n"
+        )
         return header + "\n".join(blocks)
 
     def print(self) -> None:
@@ -2034,8 +2044,9 @@ class Rewriter(cst.CSTTransformer):
             return False
         return super().on_visit(node)
 
-    def on_leave(self, original_node: cst.CSTNode,
-                 updated_node: cst.CSTNode) -> cst.CSTNode | cst.RemovalSentinel | cst.FlattenSentinel:
+    def on_leave(
+        self, original_node: cst.CSTNode, updated_node: cst.CSTNode
+    ) -> cst.CSTNode | cst.RemovalSentinel | cst.FlattenSentinel:
         name = type(original_node).__name__
         current: cst.CSTNode = updated_node
         handler = self.targets.get(name)
@@ -2141,7 +2152,7 @@ class _ClassInfo:
 def _first_param_name(func: cst.FunctionDef) -> str:
     params = func.params
     for group in (
-            params.params,
+        params.params,
         [params.star_arg] if isinstance(params.star_arg, cst.Param) else [],
     ):
         for param in group:
@@ -2360,7 +2371,8 @@ class ClassMerging:
                     if renamed:
                         moved = moved.with_changes(name=cst.Name(new_name))
                         self.notes.append(
-                            f"{info.name}.{name} inlined as {new_name} (overridden by {chain[owner[name]].name})")
+                            f"{info.name}.{name} inlined as {new_name} (overridden by {chain[owner[name]].name})"
+                        )
                     else:
                         self.notes.append(f"{info.name}.{name} inlined")
                     injected.append(_blank_before(moved))
@@ -2385,8 +2397,11 @@ class ClassMerging:
         new_bases: list[cst.Arg] = []
         replaced = False
         for arg in leaf.node.bases:
-            followed = (not replaced and arg.keyword is None and
-                        self._resolve_base(leaf_parser, chain_name(arg.value)) == (chain[1].file, chain[1].name))
+            followed = (
+                not replaced
+                and arg.keyword is None
+                and self._resolve_base(leaf_parser, chain_name(arg.value)) == (chain[1].file, chain[1].name)
+            )
             if followed:
                 new_bases.extend(top.node.bases)
                 replaced = True
@@ -2554,14 +2569,17 @@ def insert_imports(module: cst.Module, statements: Sequence[cst.BaseStatement]) 
     insert_at = 0
     for index, stmt in enumerate(body):
         if isinstance(stmt, cst.SimpleStatementLine) and any(
-                isinstance(small, (cst.Import, cst.ImportFrom)) for small in stmt.body):
+            isinstance(small, (cst.Import, cst.ImportFrom)) for small in stmt.body
+        ):
             insert_at = index + 1
         elif isinstance(stmt, (cst.ClassDef, cst.FunctionDef)):
             break
     new_lines: list[cst.SimpleStatementLine | cst.BaseCompoundStatement] = [
-        s for raw in statements
-        if isinstance((s := _strip_leading(raw) if insert_at else raw), (cst.SimpleStatementLine,
-                                                                         cst.BaseCompoundStatement))
+        s
+        for raw in statements
+        if isinstance(
+            (s := _strip_leading(raw) if insert_at else raw), (cst.SimpleStatementLine, cst.BaseCompoundStatement)
+        )
     ]
     body[insert_at:insert_at] = new_lines
     return module.with_changes(body=body)
@@ -2773,8 +2791,13 @@ class UnusedRemoval:
             node = report.classes[class_name]
             roots = set(methods) if self.keep_entry_whole else set()
             for name, func in methods.items():
-                if (name.startswith("__") and name.endswith("__") or func.decorators or name in self.attribute_names or
-                        name in self.externally_used):
+                if (
+                    name.startswith("__")
+                    and name.endswith("__")
+                    or func.decorators
+                    or name in self.attribute_names
+                    or name in self.externally_used
+                ):
                     roots.add(name)
             body = node.body.body if isinstance(node.body, cst.IndentedBlock) else []
             for stmt in body:
@@ -2830,7 +2853,8 @@ class UnusedRemoval:
                     local_modules=self.local_modules,
                     owner_file=self.owner_file,
                     notes=notes,
-                ))
+                )
+            )
             report = scan_module(module)
             used = self.used_names(report)
         roots = self.roots(report)
@@ -2890,7 +2914,8 @@ def is_simple_expression(node: cst.BaseExpression) -> bool:
     if isinstance(node, cst.Dict):
         return all(
             is_simple_expression(e.value) and (not isinstance(e, cst.DictElement) or is_simple_expression(e.key))
-            for e in node.elements)
+            for e in node.elements
+        )
     if isinstance(node, cst.Attribute):
         return is_simple_expression(node.value)
     if isinstance(node, cst.UnaryOperation):
@@ -2983,8 +3008,13 @@ class InLine:
             return None
         params = node.params
         # libcst uses MaybeSentinel.DEFAULT for "absent", not None, so test the types
-        if (isinstance(params.star_arg, (cst.Param, cst.StarredElement)) or isinstance(params.star_kwarg, cst.Param) or
-                params.kwonly_params or params.posonly_params or params.posonly_ind is not cst.MaybeSentinel.DEFAULT):
+        if (
+            isinstance(params.star_arg, (cst.Param, cst.StarredElement))
+            or isinstance(params.star_kwarg, cst.Param)
+            or params.kwonly_params
+            or params.posonly_params
+            or params.posonly_ind is not cst.MaybeSentinel.DEFAULT
+        ):
             return None  # `*args`, `**kw`, `a, /`, `*, kw` -> skip
         names = [p.name.value for p in params.params]
         if len(names) > self.max_args:
@@ -3050,7 +3080,6 @@ class InLine:
         inliner = self  # `_Planner.self` is the visitor itself
 
         class _Planner(cst.CSTVisitor):
-
             def visit_Call(self, node: cst.Call) -> bool | None:
                 name = node.func.value if isinstance(node.func, cst.Name) else None
                 candidate = resolvable.get(name) if name else None
@@ -3082,8 +3111,9 @@ class InLine:
                 plan.notes.append(f"inlined '{name}' at {count} call site(s)")
         return plan
 
-    def substitution(self, file: str, call: cst.Call, candidate: InlineCandidate,
-                     bound: set[str]) -> tuple[cst.BaseExpression | None, list[cst.BaseStatement]]:
+    def substitution(
+        self, file: str, call: cst.Call, candidate: InlineCandidate, bound: set[str]
+    ) -> tuple[cst.BaseExpression | None, list[cst.BaseStatement]]:
         """Build the replacement expression, or ``(None, [])`` when inlining is unsafe."""
         if any(arg.star for arg in call.args):
             return None, []
@@ -3108,8 +3138,10 @@ class InLine:
         uses = name_use_counts(candidate.expression)
         for name, arg in mapping.items():
             if uses.get(name, 0) > 1 and not is_simple_expression(arg):
-                self.notes.append(f"cannot inline '{candidate.name}': the argument for "
-                                  f"'{name}' may have side effects and is used twice")
+                self.notes.append(
+                    f"cannot inline '{candidate.name}': the argument for "
+                    f"'{name}' may have side effects and is used twice"
+                )
                 return None, []
 
         # everything the body mentions must be visible where the call happens; names that
@@ -3123,8 +3155,10 @@ class InLine:
             for name in sorted(missing):
                 statement = self._transplant(source, name, dotted) if source else None
                 if statement is None:
-                    self.notes.append(f"cannot inline '{candidate.name}' into {Path(file).name}: "
-                                      f"'{name}' is not something that module can import")
+                    self.notes.append(
+                        f"cannot inline '{candidate.name}' into {Path(file).name}: "
+                        f"'{name}' is not something that module can import"
+                    )
                     return None, []
                 extra.append(statement)
         elif missing:
@@ -3149,13 +3183,15 @@ class InLine:
         if record is not None:
             return import_statement_for(record, source.file_name)
         if name in source.defs or any(name in bound_names_of(stmt) for stmt in source.module.body):
-            return cst.SimpleStatementLine(body=[
-                cst.ImportFrom(
-                    module=_dotted_node(dotted),
-                    relative=[],
-                    names=[cst.ImportAlias(name=cst.Name(name))],
-                )
-            ])
+            return cst.SimpleStatementLine(
+                body=[
+                    cst.ImportFrom(
+                        module=_dotted_node(dotted),
+                        relative=[],
+                        names=[cst.ImportAlias(name=cst.Name(name))],
+                    )
+                ]
+            )
         return None
 
     # -- rewrite ----------------------------------------------------------------------
@@ -3164,7 +3200,6 @@ class InLine:
             return module
 
         class _Replacer(cst.CSTTransformer):
-
             def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.CSTNode:
                 return insert_imports(updated_node, plan.extra_imports)
 
@@ -3206,8 +3241,8 @@ class FlattenImports(cst.CSTTransformer):
         return chain_name(alias.name) or ""
 
     def leave_ImportFrom(
-            self, original_node: cst.ImportFrom,
-            updated_node: cst.ImportFrom) -> cst.BaseSmallStatement | cst.RemovalSentinel | cst.FlattenSentinel:
+        self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom
+    ) -> cst.BaseSmallStatement | cst.RemovalSentinel | cst.FlattenSentinel:
         gen = self.gen
         level = len(updated_node.relative or ())
         base = resolve_dotted(self.owner_file, level, chain_name(updated_node.module))
@@ -3228,7 +3263,8 @@ class FlattenImports(cst.CSTTransformer):
                         cst.ImportAlias(
                             name=_dotted_node(new_name),
                             asname=cst.AsName(name=cst.Name(local)) if alias.asname or "." in new_name else None,
-                        ))
+                        )
+                    )
                 return cst.Import(names=aliases)
 
         target = self._target_module(base)
@@ -3237,9 +3273,11 @@ class FlattenImports(cst.CSTTransformer):
             remapped = gen.reexport(base)
             if not remapped:
                 if level and gen.layout == "flat":
-                    self.notes.append(f"'{original_node.module and chain_name(original_node.module) or '.'}'"
-                                      f" is not traced, so the relative import stays as it is and will "
-                                      f"not resolve in a flat layout (trace it, or use layout='mirror')")
+                    self.notes.append(
+                        f"'{original_node.module and chain_name(original_node.module) or '.'}'"
+                        f" is not traced, so the relative import stays as it is and will "
+                        f"not resolve in a flat layout (trace it, or use layout='mirror')"
+                    )
                 return updated_node
             groups: OrderedDict[str, list[cst.ImportAlias]] = OrderedDict()
             if isinstance(updated_node.names, cst.ImportStar):
@@ -3271,16 +3309,18 @@ class FlattenImports(cst.CSTTransformer):
             if target and target != dotted:
                 if "." in dotted and alias.asname is None:
                     self.notes.append(
-                        f"'import {dotted}' kept: attribute access '{dotted.split('.')[0]}.*' cannot be flattened")
+                        f"'import {dotted}' kept: attribute access '{dotted.split('.')[0]}.*' cannot be flattened"
+                    )
                     aliases.append(alias)
                     continue
                 aliases.append(
                     cst.ImportAlias(
                         name=_dotted_node(target),
-                        asname=alias.asname or
-                        (cst.AsName(name=cst.Name(dotted.replace(".", "_"))) if "." in target else None),
+                        asname=alias.asname
+                        or (cst.AsName(name=cst.Name(dotted.replace(".", "_"))) if "." in target else None),
                         comma=cst.MaybeSentinel.DEFAULT,
-                    ))
+                    )
+                )
                 changed = True
             else:
                 aliases.append(alias)
@@ -3315,8 +3355,9 @@ class RelativizeImports(cst.CSTTransformer):
         while shared < len(own_pkg) and shared < len(target_pkg) and own_pkg[shared] == target_pkg[shared]:
             shared += 1
         ups = len(own_pkg) - shared
-        remainder = (target_pkg[shared:] +
-                     [dotted.rsplit(".", 1)[-1]] if dotted != ".".join(target_pkg) else target_pkg[shared:])
+        remainder = (
+            target_pkg[shared:] + [dotted.rsplit(".", 1)[-1]] if dotted != ".".join(target_pkg) else target_pkg[shared:]
+        )
         module = ".".join(remainder)
         return updated_node.with_changes(
             relative=[cst.Dot() for _ in range(ups + 1)],
@@ -3416,8 +3457,9 @@ class PruneUnusedImports(cst.CSTTransformer):
         dotted = resolve_dotted(self.owner_file, level, module_name)
         return dotted in self.local_modules or (module_name or "") in self.local_modules
 
-    def leave_ImportFrom(self, original_node: cst.ImportFrom,
-                         updated_node: cst.ImportFrom) -> cst.ImportFrom | cst.RemovalSentinel:
+    def leave_ImportFrom(
+        self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom
+    ) -> cst.ImportFrom | cst.RemovalSentinel:
         module_name = chain_name(updated_node.module)
         level = len(updated_node.relative or ())
         if isinstance(updated_node.names, cst.ImportStar):
@@ -3446,8 +3488,9 @@ class PruneUnusedImports(cst.CSTTransformer):
             dotted = chain_name(alias.name) or ""
             bound = _asname_str(alias.asname) if alias.asname else dotted.split(".")[0]
             root = dotted.split(".")[0]
-            droppable = dotted in self.local_modules or (self.prune_external and root in sys.stdlib_module_names and
-                                                         root not in SIDE_EFFECT_MODULES)
+            droppable = dotted in self.local_modules or (
+                self.prune_external and root in sys.stdlib_module_names and root not in SIDE_EFFECT_MODULES
+            )
             if self._protected(original_node, dotted) or not droppable or bound in self.used or self.is_init:
                 kept.append(alias)
             else:
@@ -3519,16 +3562,18 @@ class PruneUnusedDefs(cst.CSTTransformer):
     def _is_top_level(self, node: cst.CSTNode) -> bool:
         return isinstance(self.get_metadata(ParentNodeProvider, node), cst.Module)
 
-    def leave_FunctionDef(self, original_node: cst.FunctionDef,
-                          updated_node: cst.FunctionDef) -> cst.FunctionDef | cst.RemovalSentinel:
+    def leave_FunctionDef(
+        self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
+    ) -> cst.FunctionDef | cst.RemovalSentinel:
         if self._is_top_level(original_node) and original_node.name.value not in self.keep:
             self.removed.append(original_node.name.value)
             self.notes.append(f"removed unused def '{original_node.name.value}'")
             return cst.RemovalSentinel.REMOVE
         return updated_node
 
-    def leave_ClassDef(self, original_node: cst.ClassDef,
-                       updated_node: cst.ClassDef) -> cst.ClassDef | cst.RemovalSentinel:
+    def leave_ClassDef(
+        self, original_node: cst.ClassDef, updated_node: cst.ClassDef
+    ) -> cst.ClassDef | cst.RemovalSentinel:
         name = original_node.name.value
         if not self._is_top_level(original_node):
             return updated_node
@@ -3848,7 +3893,8 @@ class CodeGenerator:
             return
         if proc.returncode not in (0, 1):  # black/ruff use 1 for "reformatted"
             self.notes.append(
-                f"formatter failed on {Path(file_path).name}: {(proc.stderr or proc.stdout).strip()[:200]}")
+                f"formatter failed on {Path(file_path).name}: {(proc.stderr or proc.stdout).strip()[:200]}"
+            )
 
     # -- reporting -------------------------------------------------------------------
     def report(self) -> dict[str, Any]:
@@ -3879,8 +3925,9 @@ class CodeGenerator:
         dropped = summary.get("files_dropped", 0)
         lines = [
             f"{summary['mode']} -> {summary['target_dir']} (layout={summary['layout']})",
-            f"files: {summary['files_in']} traced, {summary['files_out']} written" +
-            (f", {dropped} dropped" if dropped else "") + f"   lines: {summary['lines_in']} -> {summary['lines_out']} "
+            f"files: {summary['files_in']} traced, {summary['files_out']} written"
+            + (f", {dropped} dropped" if dropped else "")
+            + f"   lines: {summary['lines_in']} -> {summary['lines_out']} "
             f"({-summary['saved']:+d} lines)",
         ]
         for file, stat in summary["per_file"].items():
@@ -3894,7 +3941,8 @@ class CodeGenerator:
             except ValueError:
                 written = stat["output"]
             lines.append(
-                f"  {Path(file).name:<22} {stat['in_lines']:>4} -> {stat['out_lines']:>4} lines   -> {written}{extra}")
+                f"  {Path(file).name:<22} {stat['in_lines']:>4} -> {stat['out_lines']:>4} lines   -> {written}{extra}"
+            )
         return "\n".join(lines)
 
 
@@ -4201,8 +4249,10 @@ class AutoSlim:
         return self
 
     def __repr__(self) -> str:
-        return (f"AutoSlim(entries={self.entries!r}, target_dir={self.target_dir!r}, "
-                f"mode={self._mode.__name__}, merge={self._merge_class})")
+        return (
+            f"AutoSlim(entries={self.entries!r}, target_dir={self.target_dir!r}, "
+            f"mode={self._mode.__name__}, merge={self._merge_class})"
+        )
 
 
 # ======================================================================================
@@ -4440,8 +4490,14 @@ def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[st
 
     # ---- 2. segment level: merge classes + drop dead code ---------------------------
     segment_dir = tmp / "out_segment"
-    segment = (AutoSlim(str(entry), segment_dir).mode(AutoSlim.SegmentLevel).merge_class(
-        AutoSlim.Eliminate).prune_methods(True).layout("flat").generate())
+    segment = (
+        AutoSlim(str(entry), segment_dir)
+        .mode(AutoSlim.SegmentLevel)
+        .merge_class(AutoSlim.Eliminate)
+        .prune_methods(True)
+        .layout("flat")
+        .generate()
+    )
     say("\n" + "=" * 78)
     say("2) SegmentCodeGenerator -- merge the inheritance chain, drop dead code")
     say("=" * 78)
@@ -4455,8 +4511,10 @@ def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[st
         say(f"\ngenerated {name}:")
         generated = segment_dir / name
         say(
-            _indent(generated.read_text()) if generated.is_file(
-            ) else "  | <not emitted -- everything was inlined into models.py>")
+            _indent(generated.read_text())
+            if generated.is_file()
+            else "  | <not emitted -- everything was inlined into models.py>"
+        )
     results["segment"] = segment.summary
     results["ok"] = True
 
@@ -4464,8 +4522,10 @@ def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[st
     assert segment.summary is not None
     total_in = segment.summary["lines_in"]
     total_out = segment.summary["lines_out"]
-    say(f"segment level slimming: {total_in} -> {total_out} lines "
-        f"({100 * (total_in - total_out) // max(total_in, 1)}% smaller), behaviour unchanged")
+    say(
+        f"segment level slimming: {total_in} -> {total_out} lines "
+        f"({100 * (total_in - total_out) // max(total_in, 1)}% smaller), behaviour unchanged"
+    )
     say(f"everything is in: {tmp}")
     say("=" * 78)
     return results
@@ -4672,29 +4732,27 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         payload = {
             "entries": parser.entry_files,
             "endpoints": repr(parser.endpoints),
-            "files": [{
-                "file": file,
-                "module": dotted_module_name(file),
-                "imports": {
-                    name: {
-                        "module": r.dotted_module or r.module_name,
-                        "level": r.level,
-                        "traced": r.is_target,
-                    } for name, r in fp.imports.items()
-                },
-                "defs": list(fp.defs),
-                "classes": {
-                    name: r.bases or [] for name, r in fp.classes.items()
-                },
-                "methods": {
-                    name: list(table) for name, table in fp.methods.items()
-                },
-                "calls": list(fp.calls),
-                "all": fp.all_names,
-            } for file, fp in parser.get_parsers().items()],
-            "relations": {
-                Path(f).name: [Path(t).name for t in targets] for f, targets in parser.relations.items()
-            },
+            "files": [
+                {
+                    "file": file,
+                    "module": dotted_module_name(file),
+                    "imports": {
+                        name: {
+                            "module": r.dotted_module or r.module_name,
+                            "level": r.level,
+                            "traced": r.is_target,
+                        }
+                        for name, r in fp.imports.items()
+                    },
+                    "defs": list(fp.defs),
+                    "classes": {name: r.bases or [] for name, r in fp.classes.items()},
+                    "methods": {name: list(table) for name, table in fp.methods.items()},
+                    "calls": list(fp.calls),
+                    "all": fp.all_names,
+                }
+                for file, fp in parser.get_parsers().items()
+            ],
+            "relations": {Path(f).name: [Path(t).name for t in targets] for f, targets in parser.relations.items()},
         }
         print(json.dumps(payload, indent=2, default=str))
     else:
@@ -4710,8 +4768,11 @@ def cmd_graph(args: argparse.Namespace) -> int:
         lines = ["digraph autoslim {", "  rankdir=LR; node [shape=box, style=rounded];"]
         for file, name in nodes.items():
             entry_point = file in parser.entry_files
-            lines.append(f'  "{name}" [label="{name}"' +
-                         (', style="rounded,filled", fillcolor="#ffe9a8"' if entry_point else "") + "];")
+            lines.append(
+                f'  "{name}" [label="{name}"'
+                + (', style="rounded,filled", fillcolor="#ffe9a8"' if entry_point else "")
+                + "];"
+            )
         for file, targets in parser.relations.items():
             for target in targets:
                 lines.append(f'  "{nodes[file]}" -> "{nodes.get(target, target)}";')
@@ -4773,18 +4834,29 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print(f"\n$ (cd {cwd} && {command})  -> exit {proc.returncode}")
             print(textwrap.indent((proc.stdout or proc.stderr).rstrip() or "<no output>", "  | "))
     (_cwd_a, _cmd_a, proc_a), (_cwd_b, _cmd_b, proc_b) = results
-    same = (proc_a.returncode == proc_b.returncode and proc_a.stdout == proc_b.stdout and
-            (args.ignore_stderr or proc_a.stderr == proc_b.stderr))
+    same = (
+        proc_a.returncode == proc_b.returncode
+        and proc_a.stdout == proc_b.stdout
+        and (args.ignore_stderr or proc_a.stderr == proc_b.stderr)
+    )
     print("\n" + ("VERIFIED: identical behaviour" if same else "MISMATCH"))
     if not same:
         if proc_a.returncode != proc_b.returncode:
             print(f"  exit codes differ: {proc_a.returncode} vs {proc_b.returncode}")
         if proc_a.stdout != proc_b.stdout:
-            print("  --- before ---\n" + textwrap.indent(proc_a.stdout.rstrip(), "  ") + "\n  --- after ---\n" +
-                  textwrap.indent(proc_b.stdout.rstrip(), "  "))
+            print(
+                "  --- before ---\n"
+                + textwrap.indent(proc_a.stdout.rstrip(), "  ")
+                + "\n  --- after ---\n"
+                + textwrap.indent(proc_b.stdout.rstrip(), "  ")
+            )
         if not args.ignore_stderr and proc_a.stderr != proc_b.stderr:
-            print("  --- stderr before ---\n" + textwrap.indent(proc_a.stderr.rstrip(), "  ") +
-                  "\n  --- stderr after ---\n" + textwrap.indent(proc_b.stderr.rstrip(), "  "))
+            print(
+                "  --- stderr before ---\n"
+                + textwrap.indent(proc_a.stderr.rstrip(), "  ")
+                + "\n  --- stderr after ---\n"
+                + textwrap.indent(proc_b.stderr.rstrip(), "  ")
+            )
     return 0 if same else 1
 
 
@@ -4852,8 +4924,10 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     record("ClassEntry lifts one class out of a file and traces its chain", _segment_check)
 
     def _removal_check() -> str:
-        module = parse_source("import os\n\nUSED = 1\nDEAD = 2\n\n\ndef keep():\n"
-                              "    return USED\n\n\ndef drop():\n    return os.getcwd()\n")
+        module = parse_source(
+            "import os\n\nUSED = 1\nDEAD = 2\n\n\ndef keep():\n"
+            "    return USED\n\n\ndef drop():\n    return os.getcwd()\n"
+        )
         # `keep` is imported by another module, so it is a root; everything else is not
         result = UnusedRemoval(externally_used=["keep"]).remove(module)
         code = result.module.code

@@ -225,7 +225,7 @@ class BrotliReader(io.RawIOBase):
                     msg = "truncated brotli stream"
                     raise EOFError(msg)
         size = min(len(buffer), len(self._pending) - self._pos)
-        buffer[:size] = self._pending[self._pos:self._pos + size]
+        buffer[:size] = self._pending[self._pos : self._pos + size]
         self._pos += size
         return size
 
@@ -395,11 +395,11 @@ def fmt_from_name(name: str) -> tuple[Fmt, str] | None:
         (".tar", Container.TAR, False),
     ):
         if low.endswith(suffix):
-            return Fmt(container, None, wheel), name[:-len(suffix)]
+            return Fmt(container, None, wheel), name[: -len(suffix)]
     dot = low.rfind(".")
     if dot < 0:
         return None
-    ext = low[dot + 1:]
+    ext = low[dot + 1 :]
     stem = name[:dot]
     if ext in TAR_SHORT:
         return Fmt(Container.TAR, TAR_SHORT[ext]), stem
@@ -559,8 +559,8 @@ def extract_tar(src: Path, codec: Codec | None, root: Path) -> None:
         msg = "this Python lacks safe tar extraction filters; update Python"
         raise ToolError(msg)
     with (
-            open_reader(src, codec) as stream,
-            tarfile.open(fileobj=stream, mode="r|") as archive,
+        open_reader(src, codec) as stream,
+        tarfile.open(fileobj=stream, mode="r|") as archive,
     ):
         archive.extractall(root, filter="data")
 
@@ -577,7 +577,7 @@ def extract_7z(src: Path, root: Path) -> None:
 def extract_raw(src: Path, codec: Codec | None, root: Path, stem: str) -> None:
     """Decompress a bare compressed stream into a single output file."""
     with (
-            open_reader(src, codec) as source,
+        open_reader(src, codec) as source,
         (root / (stem or "data")).open("wb") as sink,
     ):
         shutil.copyfileobj(source, sink, CHUNK)
@@ -636,8 +636,8 @@ def pack_tar(
 ) -> None:
     """Pack *items* into a tar stream, optionally compressed by *codec*."""
     with (
-            open_writer(part, codec, level) as stream,
-            tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive,
+        open_writer(part, codec, level) as stream,
+        tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive,
     ):
         for item in items:
             archive.add(
@@ -652,12 +652,12 @@ def pack_zip(root: Path, items: list[Path], part: Path, level: int) -> None:
     """Pack *items* into a ZIP archive, preserving symlinks."""
     method = zipfile.ZIP_DEFLATED if level > 0 else zipfile.ZIP_STORED
     with zipfile.ZipFile(
-            part,
-            "w",
-            compression=method,
-            compresslevel=level,
-            allowZip64=True,
-            strict_timestamps=False,
+        part,
+        "w",
+        compression=method,
+        compresslevel=level,
+        allowZip64=True,
+        strict_timestamps=False,
     ) as archive:
         for item in items:
             arcname = item.relative_to(root).as_posix()
@@ -703,8 +703,8 @@ def recode(
     """Stream-recompress *src* and return the SHA-256 of the decoded payload."""
     digest = hashlib.sha256()
     with (
-            open_reader(src, src_codec) as reader,
-            open_writer(part, dst_codec, level) as writer,
+        open_reader(src, src_codec) as reader,
+        open_writer(part, dst_codec, level) as writer,
     ):
         while chunk := reader.read(CHUNK):
             digest.update(chunk)
@@ -755,8 +755,8 @@ def verify_output(out: Path, dst: Fmt, digest: str | None) -> None:
                 raise ToolError(msg)
         case Container.TAR:
             with (
-                    open_reader(out, dst.codec) as reader,
-                    tarfile.open(fileobj=reader, mode="r|") as archive,
+                open_reader(out, dst.codec) as reader,
+                tarfile.open(fileobj=reader, mode="r|") as archive,
             ):
                 for member in archive:
                     if member.isreg():
@@ -944,7 +944,8 @@ def main(
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
-        description="Convert archives and compressed files between formats with auto-detected input.")
+        description="Convert archives and compressed files between formats with auto-detected input."
+    )
     parser.add_argument("inputs", nargs="*", type=Path, help="Input archive or compressed files.")
     parser.add_argument("-t", "--to", default=None, help="Target format, e.g. zip, tar.gz, zst.")
     parser.add_argument("--remove", action="store_true", help="Remove source after successful conversion.")

@@ -245,7 +245,7 @@ def _module_name_for(top: str, rel_parts: tuple[str, ...]) -> tuple[str, bool] |
     filename = parts.pop()
     if not filename.endswith(".py"):
         return None
-    stem = filename[:-len(".py")]
+    stem = filename[: -len(".py")]
     if stem == "__init__":
         if not all(part.isidentifier() for part in parts):
             return None
@@ -284,14 +284,17 @@ def _dynamic_import_target(func: ast.expr) -> str | None:
             return "__import__"
         if func.id == "import_module":
             return "import_module"
-    if (isinstance(func, ast.Attribute) and func.attr == "import_module" and isinstance(func.value, ast.Name) and
-            func.value.id == "importlib"):
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "import_module"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "importlib"
+    ):
         return "importlib.import_module"
     return None
 
 
 class _ImportScanner(ast.NodeVisitor):
-
     def __init__(self, module_name: str, is_package: bool, filename: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.filename = filename
@@ -314,19 +317,23 @@ class _ImportScanner(ast.NodeVisitor):
         if level == 0:
             return module
         if not self.package:
-            self.notes.append(PlanWarning(
-                "dynamic",
-                f"relative import outside a package in {self.filename}",
-            ))
+            self.notes.append(
+                PlanWarning(
+                    "dynamic",
+                    f"relative import outside a package in {self.filename}",
+                )
+            )
             return None
         parts = self.package.split(".")
         if level > 1 and level - 1 >= len(parts):
-            self.notes.append(PlanWarning(
-                "dynamic",
-                f"relative import beyond top-level package in {self.filename}",
-            ))
+            self.notes.append(
+                PlanWarning(
+                    "dynamic",
+                    f"relative import beyond top-level package in {self.filename}",
+                )
+            )
             return None
-        base = parts if level == 1 else parts[:-(level - 1)]
+        base = parts if level == 1 else parts[: -(level - 1)]
         if module:
             base = [*base, *module.split(".")]
         return ".".join(base)
@@ -363,7 +370,8 @@ class _ImportScanner(ast.NodeVisitor):
                         f"{self.filename}; static analysis cannot see it "
                         "(whole-package embedding covers dynamic imports "
                         "within bundled packages)",
-                    ))
+                    )
+                )
         self.generic_visit(node)
 
 
@@ -492,9 +500,15 @@ def _find_package_dir(directory: Path) -> Path:
     resolved = Path(directory).resolve()
     if (resolved / "__init__.py").is_file():
         return resolved
-    candidates = sorted(child for child in resolved.iterdir()
-                        if child.is_dir() and (child / "__init__.py").is_file() and not child.name.startswith(".") and
-                        child.name != "__pycache__" and not child.name.endswith((".egg-info", ".dist-info")))
+    candidates = sorted(
+        child
+        for child in resolved.iterdir()
+        if child.is_dir()
+        and (child / "__init__.py").is_file()
+        and not child.name.startswith(".")
+        and child.name != "__pycache__"
+        and not child.name.endswith((".egg-info", ".dist-info"))
+    )
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
@@ -532,8 +546,10 @@ def _synthesize_main(pkg_name: str, pkg_dir: Path, override: str | None) -> tupl
         module_file = pkg_dir / ("/".join(parts) + ".py")
         package_init = pkg_dir / "/".join(parts) / "__init__.py"
         if not module_file.is_file() and not package_init.is_file():
-            msg = (f"--main-module {override!r}: not found in package {pkg_name!r} "
-                   f"(tried {module_file} and {package_init})")
+            msg = (
+                f"--main-module {override!r}: not found in package {pkg_name!r} "
+                f"(tried {module_file} and {package_init})"
+            )
             raise ConsolidatorError(msg)
         target = f"{pkg_name}.{override}"
         source = f"import runpy as _runpy\n_runpy.run_module({target!r}, run_name='__main__', alter_sys=True)\n"
@@ -545,17 +561,21 @@ def _synthesize_main(pkg_name: str, pkg_dir: Path, override: str | None) -> tupl
             return source, [target]
     init = pkg_dir / "__init__.py"
     if _has_main_function(init):
-        source = ("import importlib as _importlib\n"
-                  f"_mod = _importlib.import_module({pkg_name!r})\n"
-                  "_main = getattr(_mod, 'main', None)\n"
-                  "if _main is None:\n"
-                  f"    raise SystemExit('package {pkg_name} has no callable main()')\n"
-                  "_main()\n")
+        source = (
+            "import importlib as _importlib\n"
+            f"_mod = _importlib.import_module({pkg_name!r})\n"
+            "_main = getattr(_mod, 'main', None)\n"
+            "if _main is None:\n"
+            f"    raise SystemExit('package {pkg_name} has no callable main()')\n"
+            "_main()\n"
+        )
         return source, [pkg_name]
     tried = ", ".join(f"{candidate}.py" for candidate in _ENTRY_CANDIDATES)
-    msg = (f"package {pkg_name!r} has no __main__.py and no obvious entry point "
-           f"(tried {tried}, and {pkg_name}.main()); add a __main__.py, define "
-           "a main() in __init__.py, or pass --main-module")
+    msg = (
+        f"package {pkg_name!r} has no __main__.py and no obvious entry point "
+        f"(tried {tried}, and {pkg_name}.main()); add a __main__.py, define "
+        "a main() in __init__.py, or pass --main-module"
+    )
     raise ConsolidatorError(msg)
 
 
@@ -658,10 +678,12 @@ def analyze(
         package_dirs[top_name] = tuple(dict.fromkeys(merged))
         if offenders:
             listing = ", ".join(str(p) for p in offenders[:5])
-            msg = (f"package {top_name!r} contains compiled extension(s): "
-                   f"{listing}. condolidator bundles pure-Python packages only; "
-                   "exclude the offending subtree with --exclude-module if it "
-                   "is unused.")
+            msg = (
+                f"package {top_name!r} contains compiled extension(s): "
+                f"{listing}. condolidator bundles pure-Python packages only; "
+                "exclude the offending subtree with --exclude-module if it "
+                "is unused."
+            )
             raise ConsolidatorError(msg)
 
     def embed_thirdparty(top_name: str, package: _ThirdPartyPackage) -> None:
@@ -772,9 +794,11 @@ def analyze(
                 if located.file is not None:
                     ensure_main_module(located.file.parent, entry_module)
                 elif f"{entry_module}.__main__" not in modules:
-                    msg = (f"namespace package {entry_module!r} has no "
-                           "__main__.py; cannot synthesize one for namespace "
-                           "packages — add a __main__.py to one of its portions")
+                    msg = (
+                        f"namespace package {entry_module!r} has no "
+                        "__main__.py; cannot synthesize one for namespace "
+                        "packages — add a __main__.py to one of its portions"
+                    )
                     raise ConsolidatorError(msg)
     else:
         assert entry_file is not None
@@ -1048,7 +1072,9 @@ if __name__ == "__main__":
 """
 
 
-def _zip_timestamp(deterministic: bool,) -> tuple[int, int, int, int, int, int]:
+def _zip_timestamp(
+    deterministic: bool,
+) -> tuple[int, int, int, int, int, int]:
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
     if epoch.isdigit():
         moment = time.gmtime(int(epoch))
@@ -1155,9 +1181,14 @@ def render(
     chunks = "\n".join(f'    "{payload[index : index + 76]}"' for index in range(0, len(payload), 76))
     if not chunks:
         chunks = '    ""'
-    body = (_BOOTSTRAP_TEMPLATE.replace("@@BUNDLE@@", chunks).replace("@@ENTRY_PATH@@", repr(
-        plan.entry_archive)).replace("@@ENTRY_MODULE@@", repr(plan.entry_module)).replace(
-            "@@DEBUG@@", "True" if runtime_debug else "False").replace("@@KEEP@@", "True" if keep_tmpdir else "False"))
+    body = (
+        _BOOTSTRAP_TEMPLATE
+        .replace("@@BUNDLE@@", chunks)
+        .replace("@@ENTRY_PATH@@", repr(plan.entry_archive))
+        .replace("@@ENTRY_MODULE@@", repr(plan.entry_module))
+        .replace("@@DEBUG@@", "True" if runtime_debug else "False")
+        .replace("@@KEEP@@", "True" if keep_tmpdir else "False")
+    )
     header = _render_header(plan, compression=compression, deterministic=deterministic)
     return f"#!{interpreter}\n{header}\n{body}"
 
@@ -1232,7 +1263,6 @@ def consolidate(
 
 
 class _PackageDataAction(argparse.Action):
-
     def __call__(
         self,
         parser: argparse.ArgumentParser,
@@ -1261,12 +1291,12 @@ def _default_output_name(entry: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(
-        description="Consolidate a pure-Python package or script into a single self-contained file.")
+        description="Consolidate a pure-Python package or script into a single self-contained file."
+    )
     parser.add_argument("entry", help="entry script, package directory, or module name (with -m)")
-    parser.add_argument("-o",
-                        "--output",
-                        default=None,
-                        help="output file ('-' for stdout); default: ./output/<name>_standalone.py")
+    parser.add_argument(
+        "-o", "--output", default=None, help="output file ('-' for stdout); default: ./output/<name>_standalone.py"
+    )
     parser.add_argument(
         "-m",
         "--module",
@@ -1308,8 +1338,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="SPEC",
-        help=
-        "embed data files: 'PKG:GLOB', 'GLOB' (relative to the entry directory and --add-python-path roots), or an existing directory/file path",
+        help="embed data files: 'PKG:GLOB', 'GLOB' (relative to the entry directory and --add-python-path roots), or an existing directory/file path",
     )
     parser.add_argument(
         "--exclude-data",
@@ -1322,8 +1351,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--main-module",
         default=None,
         metavar="MOD",
-        help=
-        "module inside the entry package to run as its __main__ (dotted, relative to the package; auto-detected if omitted)",
+        help="module inside the entry package to run as its __main__ (dotted, relative to the package; auto-detected if omitted)",
     )
     parser.add_argument(
         "--no-whole-package",
@@ -1338,14 +1366,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="INTERP",
         help="shebang interpreter (default: the python running consolidator)",
     )
-    parser.add_argument("--compression",
-                        choices=sorted(_COMPRESSIONS),
-                        default="deflate",
-                        help="payload compression (default: deflate)")
-    parser.add_argument("--keep-tmpdir",
-                        action="store_true",
-                        default=False,
-                        help="the generated bundle keeps its extraction directory")
+    parser.add_argument(
+        "--compression", choices=sorted(_COMPRESSIONS), default="deflate", help="payload compression (default: deflate)"
+    )
+    parser.add_argument(
+        "--keep-tmpdir", action="store_true", default=False, help="the generated bundle keeps its extraction directory"
+    )
     parser.add_argument(
         "--runtime-debug",
         action="store_true",
@@ -1360,10 +1386,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="embed the build date instead of a fixed timestamp",
     )
-    parser.add_argument("--dry-run",
-                        action="store_true",
-                        default=False,
-                        help="print the consolidation plan and exit without writing")
+    parser.add_argument(
+        "--dry-run", action="store_true", default=False, help="print the consolidation plan and exit without writing"
+    )
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="only report errors")
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="log more detail while building")
     parser.add_argument(

@@ -272,8 +272,10 @@ def main() -> int:
         total_comments, files_changed, errors = _run_interactive(files, base)
     else:
         total_comments, files_changed, errors = _run_batch(files, base)
-    print(f"\nSummary: {files_changed}/{len(files)} file(s) changed, "
-          f"{total_comments} comment(s) removed, {errors} error(s).")
+    print(
+        f"\nSummary: {files_changed}/{len(files)} file(s) changed, "
+        f"{total_comments} comment(s) removed, {errors} error(s)."
+    )
     return 1 if errors else 0
 
 

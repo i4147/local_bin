@@ -54,7 +54,6 @@ COLOURS: dict[str, str] = {
 
 
 class Bar:
-
     def __init__(self, percentage: float = 0.0, width: int = 2, header: bool = False) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.percentage = percentage
@@ -85,8 +84,9 @@ def get_terminal_width_termios() -> int | None:
         return None
     s = struct.pack("HHHH", 0, 0, 0, 0)
     try:
-        _lines, cols, _xpixels, _ypixels = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ,
-                                                                             s))
+        _lines, cols, _xpixels, _ypixels = struct.unpack(
+            "HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, s)
+        )
     except (OSError, AttributeError):
         return None
     return cols
@@ -141,8 +141,8 @@ def sanitize_output(s: str) -> str:
         elif 0xDC80 <= code <= 0xDCFF:
             r += f"\\x{code - 0xDC00:02x}"
         elif unicodedata.category(c)[0] == "C" or unicodedata.category(c) in (
-                "Zl",
-                "Zp",
+            "Zl",
+            "Zp",
         ):
             if code <= 0xFFFF:
                 r += f"\\u{code:04X}"
@@ -213,7 +213,7 @@ def manglestring(s: str, l: int, pos: str, fillchar: str = " ") -> str:
     else:
         raise ValueError("Error in manglestring")
     if len(ns) > l:
-        ns = ns[:int(l / 2)] + "~" + ns[-int(l / 2) + 1:]
+        ns = ns[: int(l / 2)] + "~" + ns[-int(l / 2) + 1 :]
     return ns
 
 
@@ -225,7 +225,9 @@ def makecolour(clist: str | list[str]) -> str:
     return "".join(COLOURS[i] for i in lclist if i in COLOURS)
 
 
-def get_all_mountpoints(mountfile: str | list[str],) -> dict[str, tuple[str, str, list[str]]]:
+def get_all_mountpoints(
+    mountfile: str | list[str],
+) -> dict[str, tuple[str, str, list[str]]]:
     """Return all mountpoints."""
     dummy_result = {"/": ("/", "", [])}
     f = None
@@ -408,7 +410,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if bw:
         normal_colour = header_colour = local_fs_colour = remote_fs_colour = special_fs_colour = filled_fs_colour = (
-            full_fs_colour) = "none"
+            full_fs_colour
+        ) = "none"
 
     mountfile = mounts_file or ["/etc/mtab", "/etc/mnttab", "/proc/mounts"]
     terminal_width = get_terminal_width()

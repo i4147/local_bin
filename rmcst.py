@@ -58,7 +58,9 @@ def _detect_encoding(source_bytes: bytes) -> str:
     return "utf-8"
 
 
-def process_file(task: tuple[Path, bool, bool],) -> tuple[Path, int, str | None]:
+def process_file(
+    task: tuple[Path, bool, bool],
+) -> tuple[Path, int, str | None]:
     """Process a single Python file and optionally write changes back to disk."""
     path, dry_run, check_only = task
     try:
@@ -148,7 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="strip_inline_comments",
         description=(
-            "Remove inline (trailing) comments from Python files using libcst. Standalone comments are preserved."),
+            "Remove inline (trailing) comments from Python files using libcst. Standalone comments are preserved."
+        ),
     )
     parser.add_argument(
         "paths",
@@ -236,10 +239,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     action_label = "would be removed" if (dry_run or check_only) else "removed"
-    summary = (f"\nProcessed {total_files} file(s): "
-               f"{changed_files} {'would change' if (dry_run or check_only) else 'changed'}, "
-               f"{total_removed} inline comment(s) {action_label}, "
-               f"{error_count} error(s).")
+    summary = (
+        f"\nProcessed {total_files} file(s): "
+        f"{changed_files} {'would change' if (dry_run or check_only) else 'changed'}, "
+        f"{total_removed} inline comment(s) {action_label}, "
+        f"{error_count} error(s)."
+    )
     print(summary, file=sys.stderr if error_count else sys.stdout)
     if error_count:
         return 2

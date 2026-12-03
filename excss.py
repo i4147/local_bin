@@ -214,7 +214,7 @@ def apply_edits(source: str, edits: Sequence[Edit]) -> str:
     for e in ordered:
         if e.start < cursor:
             continue
-        parts.append(source[cursor:e.start])
+        parts.append(source[cursor : e.start])
         parts.append(e.text)
         cursor = e.end
     parts.append(source[cursor:])
@@ -610,8 +610,14 @@ class Fetcher:
                 return False
             for _fam, _t, _p, _c, sock in infos:
                 ip = ipaddress.ip_address(sock[0])
-                if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or
-                        ip.is_unspecified):
+                if (
+                    ip.is_private
+                    or ip.is_loopback
+                    or ip.is_link_local
+                    or ip.is_reserved
+                    or ip.is_multicast
+                    or ip.is_unspecified
+                ):
                     return False
         return True
 
@@ -783,13 +789,14 @@ class HtmlExtractor(HTMLParser):
                 integrity=attrs.get("integrity"),
                 cross_origin=attrs.get("crossorigin"),
                 referer=attrs.get("referrerpolicy"),
-            ))
+            )
+        )
 
     def _scan_data_uris(self, tag_text: str, tag_start: int) -> None:
         for m in re.finditer(
-                r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""",
-                tag_text,
-                re.IGNORECASE,
+            r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""",
+            tag_text,
+            re.IGNORECASE,
         ):
             uri = m.group("v")
             parsed = parse_data_uri(uri)
@@ -809,11 +816,12 @@ class HtmlExtractor(HTMLParser):
                     start=tag_start + m.start("v"),
                     end=tag_start + m.end("v"),
                     quote=m.group("q"),
-                ))
+                )
+            )
         for m in re.finditer(
-                r"""srcset\s*=\s*(?P<q>["'])(?P<v>[^"']*data:[^"']*)(?P=q)""",
-                tag_text,
-                re.IGNORECASE,
+            r"""srcset\s*=\s*(?P<q>["'])(?P<v>[^"']*data:[^"']*)(?P=q)""",
+            tag_text,
+            re.IGNORECASE,
         ):
             srcset = m.group("v")
             base = tag_start + m.start("v")
@@ -839,7 +847,8 @@ class HtmlExtractor(HTMLParser):
                                 start=base + idx,
                                 end=base + idx + len(url),
                                 quote='"',
-                            ))
+                            )
+                        )
                         cursor = idx + len(url)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -919,7 +928,8 @@ class HtmlExtractor(HTMLParser):
                             start=start + rs,
                             end=start + re_,
                             quote=q,
-                        ))
+                        )
+                    )
         if self.opts.media:
             for attr in ("src", "poster"):
                 if attr in a:
@@ -958,7 +968,8 @@ class HtmlExtractor(HTMLParser):
                     start=start + idx,
                     end=start + idx + len(url),
                     quote='"',
-                ))
+                )
+            )
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Handle startendtag."""
@@ -991,12 +1002,12 @@ class HtmlExtractor(HTMLParser):
             self._template_depth -= 1
             if self._template_depth == 0 and self.opts.extract_template:
                 end = self._abs()
-                self.templates.append(self.source[self._template_start:end])
+                self.templates.append(self.source[self._template_start : end])
         elif tag == "noscript":
             self._noscript_depth -= 1
             if self._noscript_depth == 0 and self.opts.extract_noscript:
                 end = self._abs()
-                self.noscripts.append(self.source[self._noscript_start:end])
+                self.noscripts.append(self.source[self._noscript_start : end])
 
     def _finalize_inline(self, kind: str) -> None:
         content = "".join(self._buf)
@@ -1021,32 +1032,37 @@ class HtmlExtractor(HTMLParser):
                     end=self._content_start + len("".join(self._buf)) + len("</style>"),
                     index=self._style_idx,
                     name_hint=name_hint,
-                ))
+                )
+            )
             if self.opts.css_imports or self.opts.css_urls or self.opts.webfonts:
                 imports, urls = scan_css_refs(content)
                 if self.opts.css_imports:
                     for u in imports:
-                        self.refs.append(Ref(
-                            url=u,
-                            kind="css",
-                            tag="style",
-                            attr="url",
-                            start=-1,
-                            end=-1,
-                            quote='"',
-                        ))
+                        self.refs.append(
+                            Ref(
+                                url=u,
+                                kind="css",
+                                tag="style",
+                                attr="url",
+                                start=-1,
+                                end=-1,
+                                quote='"',
+                            )
+                        )
                 if self.opts.css_urls or self.opts.webfonts:
                     for u in urls:
                         k = "font" if self.opts.webfonts else "media"
-                        self.refs.append(Ref(
-                            url=u,
-                            kind=k,
-                            tag="style",
-                            attr="url",
-                            start=-1,
-                            end=-1,
-                            quote='"',
-                        ))
+                        self.refs.append(
+                            Ref(
+                                url=u,
+                                kind=k,
+                                tag="style",
+                                attr="url",
+                                start=-1,
+                                end=-1,
+                                quote='"',
+                            )
+                        )
         else:
             self._script_idx += 1
             self.inline_js.append(
@@ -1057,7 +1073,8 @@ class HtmlExtractor(HTMLParser):
                     end=self._content_start + len("".join(self._buf)) + len("</script>"),
                     index=self._script_idx,
                     name_hint=name_hint,
-                ))
+                )
+            )
             if self.opts.serviceworkers:
                 for m in _SW_REGISTER_RE.finditer(content):
                     self.refs.append(
@@ -1069,7 +1086,8 @@ class HtmlExtractor(HTMLParser):
                             start=-1,
                             end=-1,
                             quote='"',
-                        ))
+                        )
+                    )
             if self.opts.sourcemaps:
                 for m in _SOURCEMAP_RE.finditer(content):
                     self.refs.append(
@@ -1081,11 +1099,11 @@ class HtmlExtractor(HTMLParser):
                             start=-1,
                             end=-1,
                             quote='"',
-                        ))
+                        )
+                    )
 
 
 class PageProcessor:
-
     def __init__(self, opts: Options, store: AssetStore, fetcher: Fetcher | None, root: Path) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.opts = opts
@@ -1317,11 +1335,13 @@ def _fill_inline_paths(
     """Used for --concat-style: rewrite the first block, blanks the rest."""
     if opts.rewrite:
         href = rel_href(out_html, path)
-        edits.append(Edit(
-            concat_anchor.start,
-            concat_anchor.end,
-            f'<link rel="stylesheet" href="{href}">',
-        ))
+        edits.append(
+            Edit(
+                concat_anchor.start,
+                concat_anchor.end,
+                f'<link rel="stylesheet" href="{href}">',
+            )
+        )
 
 
 def discover_html_files(opts: Options) -> list[Path]:
@@ -1383,35 +1403,47 @@ def write_manifest(path: Path, store: AssetStore, pages: list[PageResult]) -> No
             "source": pr.html_rel,
             "output": str(pr.out_path) if pr.out_path else None,
             "charset": pr.charset,
-            "inline_css": [{
-                "path": str(b.start),
-                "size": len(b.text.encode()),
-                "sha256": _sha256(b.text.encode()),
-                "name": b.name_hint,
-            } for b in pr.inline_css],
-            "inline_js": [{
-                "path": str(b.start),
-                "size": len(b.text.encode()),
-                "sha256": _sha256(b.text.encode()),
-                "name": b.name_hint,
-            } for b in pr.inline_js],
-            "refs": [{
-                "url": r.url,
-                "kind": r.kind,
-                "tag": r.tag,
-                "attr": r.attr,
-                "path": str(r.saved_path) if r.saved_path else None,
-                "sha256": r.sha256,
-                "size": r.size,
-                "mime": r.mime,
-                "error": r.error,
-            } for r in pr.refs],
-            "data_uris": [{
-                "sha256": d.sha256,
-                "mime": d.mime,
-                "path": str(d.saved_path) if d.saved_path else None,
-                "size": len(d.payload),
-            } for d in pr.data_uris],
+            "inline_css": [
+                {
+                    "path": str(b.start),
+                    "size": len(b.text.encode()),
+                    "sha256": _sha256(b.text.encode()),
+                    "name": b.name_hint,
+                }
+                for b in pr.inline_css
+            ],
+            "inline_js": [
+                {
+                    "path": str(b.start),
+                    "size": len(b.text.encode()),
+                    "sha256": _sha256(b.text.encode()),
+                    "name": b.name_hint,
+                }
+                for b in pr.inline_js
+            ],
+            "refs": [
+                {
+                    "url": r.url,
+                    "kind": r.kind,
+                    "tag": r.tag,
+                    "attr": r.attr,
+                    "path": str(r.saved_path) if r.saved_path else None,
+                    "sha256": r.sha256,
+                    "size": r.size,
+                    "mime": r.mime,
+                    "error": r.error,
+                }
+                for r in pr.refs
+            ],
+            "data_uris": [
+                {
+                    "sha256": d.sha256,
+                    "mime": d.mime,
+                    "path": str(d.saved_path) if d.saved_path else None,
+                    "size": len(d.payload),
+                }
+                for d in pr.data_uris
+            ],
             "jsonld": len(pr.jsonld),
             "importmaps": len(pr.importmaps),
             "noscripts": len(pr.noscripts),
@@ -1693,17 +1725,17 @@ def _to_options(args: argparse.Namespace) -> Options:
     exts = tuple(x.strip() for x in args.exts.split(",") if x.strip())
     if args.all_refs:
         for flag in (
-                "favicon",
-                "preload",
-                "media",
-                "webfonts",
-                "manifest_webmanifest",
-                "serviceworkers",
-                "iframes",
-                "meta_images",
-                "css_imports",
-                "css_urls",
-                "sourcemaps",
+            "favicon",
+            "preload",
+            "media",
+            "webfonts",
+            "manifest_webmanifest",
+            "serviceworkers",
+            "iframes",
+            "meta_images",
+            "css_imports",
+            "css_urls",
+            "sourcemaps",
         ):
             setattr(args, flag, True)
     opts = Options(

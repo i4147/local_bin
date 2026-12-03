@@ -19,21 +19,15 @@ from loguru import logger
 
 
 class ColorProtocol(Protocol):
+    def red(self, text: str) -> str: ...
 
-    def red(self, text: str) -> str:
-        ...
+    def green(self, text: str) -> str: ...
 
-    def green(self, text: str) -> str:
-        ...
+    def yellow(self, text: str) -> str: ...
 
-    def yellow(self, text: str) -> str:
-        ...
+    def cyan(self, text: str) -> str: ...
 
-    def cyan(self, text: str) -> str:
-        ...
-
-    def bold(self, text: str) -> str:
-        ...
+    def bold(self, text: str) -> str: ...
 
 
 @dataclass(slots=True)
@@ -546,7 +540,6 @@ Examples:
             init()
 
             class Color:
-
                 def red(self, text: str) -> str:
                     return f"{Fore.RED}{text}{Style.RESET_ALL}"
 

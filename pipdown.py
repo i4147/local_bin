@@ -75,7 +75,8 @@ SOURCE_SUFFIXES: tuple[str, ...] = (
 CHUNK: int = 1024 * 1024
 WORKERS: int = 4
 ACCEPT_HEADER: str = (
-    "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01")
+    "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"
+)
 JSON_TYPES: frozenset[str] = frozenset({"application/vnd.pypi.simple.v1+json"})
 HTML_TYPES: frozenset[str] = frozenset({"text/html", "application/vnd.pypi.simple.v1+html"})
 
@@ -204,7 +205,6 @@ class TargetPython:
 
 
 class HTMLIndexParser(HTMLParser):
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(convert_charrefs=True)
@@ -273,7 +273,7 @@ def strip_source_ext(filename: str) -> str:
     lower = filename.lower()
     for suffix in sorted(SOURCE_SUFFIXES, key=len, reverse=True):
         if lower.endswith(suffix):
-            return filename[:-len(suffix)]
+            return filename[: -len(suffix)]
     return filename
 
 
@@ -355,7 +355,6 @@ def source_rank(link: Link) -> int:
 
 
 class Finder:
-
     def __init__(
         self,
         indexes: list[str] | tuple[str, ...] = (),
@@ -606,15 +605,15 @@ def download_all(
     errors: list[str] = []
 
     with Progress(
-            TextColumn("[bold blue]{task.fields[name]:<40}", justify="right"),
-            BarColumn(bar_width=None),
-            "[progress.percentage]{task.percentage:>3.1f}%",
-            "•",
-            DownloadColumn(),
-            "•",
-            TransferSpeedColumn(),
-            "•",
-            TimeRemainingColumn(),
+        TextColumn("[bold blue]{task.fields[name]:<40}", justify="right"),
+        BarColumn(bar_width=None),
+        "[progress.percentage]{task.percentage:>3.1f}%",
+        "•",
+        DownloadColumn(),
+        "•",
+        TransferSpeedColumn(),
+        "•",
+        TimeRemainingColumn(),
     ) as progress:
         multi = pycurl.CurlMulti()
         multi.setopt(pycurl.M_MAX_TOTAL_CONNECTIONS, workers)
@@ -645,12 +644,9 @@ def download_all(
                         _f.write(data)
                         return len(data)
 
-                    def progress_cb(dt: int,
-                                    dd: Any,
-                                    ut: Any,
-                                    ud: Any,
-                                    _task=task_id,
-                                    _p: dict[str, Any] = progress) -> int:
+                    def progress_cb(
+                        dt: int, dd: Any, ut: Any, ud: Any, _task=task_id, _p: dict[str, Any] = progress
+                    ) -> int:
                         if dt and dt > 0:
                             _p.update(_task, completed=dd, total=dt)
                         elif dd:
@@ -977,9 +973,9 @@ def main(argv: list[str] | None = None) -> int:
     dest_dir = args.dest.expanduser().resolve()
 
     with Finder(
-            indexes=args.index_url,
-            find_links=args.find_link,
-            target=target,
+        indexes=args.index_url,
+        find_links=args.find_link,
+        target=target,
     ) as finder:
         all_pkgs: list[Package] = []
         failures = 0

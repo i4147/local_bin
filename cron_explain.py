@@ -282,10 +282,9 @@ def matches_spec(dt: datetime, spec: CronSpec) -> bool:
     return True
 
 
-def compute_next_runs(spec: CronSpec,
-                      tz: ZoneInfo,
-                      start_after: datetime,
-                      n: int = 5) -> tuple[list[RunInstance], list[str]]:
+def compute_next_runs(
+    spec: CronSpec, tz: ZoneInfo, start_after: datetime, n: int = 5
+) -> tuple[list[RunInstance], list[str]]:
     "Compute next runs."
     runs: list[RunInstance] = []
     warnings: list[str] = []
@@ -327,7 +326,8 @@ def compute_next_runs(spec: CronSpec,
                     at=candidate,
                     kind="shifted",
                     note="DST gap (spring forward); Vixie cron runs once during catch-up",
-                ))
+                )
+            )
         current += timedelta(minutes=1)
     for run in runs:
         run.at.strftime("%Y-%m-%d")
@@ -455,7 +455,8 @@ def main(argv: list[str] | None = None) -> None:
                 explanation=explanation,
                 runs=runs,
                 warnings=warnings,
-            ))
+            )
+        )
     if args.overlaps:
         overlap_warns = analyze_overlaps(specs)
         if overlap_warns:
@@ -469,11 +470,7 @@ def main(argv: list[str] | None = None) -> None:
                 "user": a.user,
                 "schedule": a.schedule,
                 "explanation": a.explanation,
-                "runs": [{
-                    "at": r.at.isoformat(),
-                    "kind": r.kind,
-                    "note": r.note
-                } for r in a.runs],
+                "runs": [{"at": r.at.isoformat(), "kind": r.kind, "note": r.note} for r in a.runs],
                 "warnings": a.warnings,
             })
         print(json.dumps(output_data, indent=2))

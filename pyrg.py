@@ -330,7 +330,7 @@ class IgnoreMatcher:
                     out.append(re.escape(c))
                     i += 1
                 else:
-                    cls = pattern[i + 1:j]
+                    cls = pattern[i + 1 : j]
                     if cls.startswith("!"):
                         cls = "^" + cls[1:]
                     out.append("[" + cls + "]")
@@ -673,7 +673,8 @@ def _collect_files(
             ignore_matcher=matcher,
             iglob=list(iglob or []),
             glob_case_insensitive=glob_case_insensitive,
-        ))
+        )
+    )
     if require_git:
         tracked = _git_tracked_paths(Path.cwd())
         if tracked is None:
@@ -923,7 +924,7 @@ def _apply_replace_line(
     pos = 0
     out_len = 0
     for m in matches:
-        prefix = line[pos:m.start()]
+        prefix = line[pos : m.start()]
         parts.append(prefix)
         out_len += len(prefix)
         if literal:
@@ -1069,15 +1070,16 @@ def _process_lines(
                             path=rel_path,
                             line=lineno,
                             column=s + 1,
-                            byte_offset=(byte_tracker[lineno - 1] if byte_tracker else 0) +
-                            len(line[:s].encode(encoding, errors="replace")),
+                            byte_offset=(byte_tracker[lineno - 1] if byte_tracker else 0)
+                            + len(line[:s].encode(encoding, errors="replace")),
                             match=matched_text,
                             replacement=replacement_text,
                             line_text=line,
-                            context_before=lines[max(0, lineno - 1 - context_before):lineno - 1],
-                            context_after=lines[lineno:lineno + context_after],
+                            context_before=lines[max(0, lineno - 1 - context_before) : lineno - 1],
+                            context_after=lines[lineno : lineno + context_after],
                             is_context=False,
-                        ))
+                        )
+                    )
     if only_matching:
         current: list[OutputLine] = []
         for lineno, spans, line in hits:
@@ -1116,7 +1118,7 @@ def _process_lines(
                 pos = 0
                 out_len = 0
                 for m in compiled.finditer(line):
-                    prefix = line[pos:m.start()]
+                    prefix = line[pos : m.start()]
                     new_text_parts.append(prefix)
                     out_len += len(prefix)
                     try:
@@ -1251,7 +1253,8 @@ def _process_lines_streaming(
                             context_before=[],
                             context_after=[],
                             is_context=False,
-                        ))
+                        )
+                    )
             after_remaining = context_after
         elif after_remaining > 0:
             after_remaining -= 1
@@ -1342,14 +1345,15 @@ def _process_multiline(
                 path=rel_path,
                 line=ls + 1,
                 column=(m.start() - line_starts[ls]) + 1,
-                byte_offset=len(text[:m.start()].encode("utf-8", errors="replace")),
+                byte_offset=len(text[: m.start()].encode("utf-8", errors="replace")),
                 match=matched_text,
                 replacement=replacement_text,
                 line_text=lines[ls] if ls < len(lines) else "",
                 context_before=[],
                 context_after=[],
                 is_context=False,
-            ))
+            )
+        )
         if max_count and len(order) >= max_count:
             break
     if not order:
@@ -1421,10 +1425,10 @@ def _read_file_text(
         text = data.decode(effective_encoding, errors="replace")
     else:
         with path.open(
-                encoding=effective_encoding,
-                errors="replace",
-                newline="",
-                buffering=buffer_size,
+            encoding=effective_encoding,
+            errors="replace",
+            newline="",
+            buffering=buffer_size,
         ) as fh:
             text = fh.read()
     text = text.removeprefix("\ufeff")
@@ -1545,8 +1549,9 @@ def worker(job: Job) -> FileResult:
             except OSError as ex:
                 return FileResult(path=rel_path, error=str(ex))
         try:
-            text, had_bom, effective_encoding, line_ending = _read_file_text(path, job.encoding, job.use_mmap,
-                                                                             job.mmap_threshold, job.buffer_size)
+            text, had_bom, effective_encoding, line_ending = _read_file_text(
+                path, job.encoding, job.use_mmap, job.mmap_threshold, job.buffer_size
+            )
         except OSError as ex:
             return FileResult(path=rel_path, error=str(ex))
 
@@ -1850,7 +1855,8 @@ def _unified_diff(path: Path, old: str, new: str) -> str:
             new.splitlines(keepends=True),
             fromfile=str(path),
             tofile=str(path),
-        ))
+        )
+    )
 
 
 def _git_clean(cwd: Path) -> bool:
@@ -2011,8 +2017,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
         prog="pyrg",
-        description=
-        "pyrg — a ripgrep-like recursive regex search tool.\n\nSearch files for a regular expression (or fixed string) with support for case folding, inversion, multiline patterns, context lines, only-matching output, in-place replacement, glob/extension/type filtering, gitignore-style ignore files, JSON output, counting, quiet mode, and parallel processing.",
+        description="pyrg — a ripgrep-like recursive regex search tool.\n\nSearch files for a regular expression (or fixed string) with support for case folding, inversion, multiline patterns, context lines, only-matching output, in-place replacement, glob/extension/type filtering, gitignore-style ignore files, JSON output, counting, quiet mode, and parallel processing.",
     )
     parser.add_argument(
         "pattern",
@@ -2020,24 +2025,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Regex pattern (or use -r/--regexp). Required unless --files/--type-list/--generate/--version/--undo.",
     )
-    parser.add_argument("paths",
-                        nargs="*",
-                        default=None,
-                        help="Files or directories to search (default: current directory).")
-    parser.add_argument("-r",
-                        "--regexp",
-                        dest="regexp",
-                        default=None,
-                        help="Pattern (alternative to positional PATTERN).")
-    parser.add_argument("-e",
-                        dest="e_opt",
-                        default=None,
-                        help="Alias for -r/--regexp (extension mode under --legacy-flags).")
-    parser.add_argument("-f",
-                        "--pattern-file",
-                        dest="pattern_file",
-                        default=None,
-                        help="Read patterns from PATH (one per line).")
+    parser.add_argument(
+        "paths", nargs="*", default=None, help="Files or directories to search (default: current directory)."
+    )
+    parser.add_argument(
+        "-r", "--regexp", dest="regexp", default=None, help="Pattern (alternative to positional PATTERN)."
+    )
+    parser.add_argument(
+        "-e", dest="e_opt", default=None, help="Alias for -r/--regexp (extension mode under --legacy-flags)."
+    )
+    parser.add_argument(
+        "-f", "--pattern-file", dest="pattern_file", default=None, help="Read patterns from PATH (one per line)."
+    )
     parser.add_argument(
         "--ext",
         dest="extensions",
@@ -2068,22 +2067,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Register preset NAME:EXT[,EXT...] (repeatable).",
     )
-    parser.add_argument("--type-clear",
-                        dest="type_clear",
-                        action="append",
-                        default=None,
-                        help="Remove preset NAME (repeatable).")
-    parser.add_argument("--type-list",
-                        dest="type_list",
-                        action="store_true",
-                        default=False,
-                        help="Print known presets and exit.")
-    parser.add_argument("-i",
-                        "--ignore-case",
-                        dest="ignore_case",
-                        action="store_true",
-                        default=False,
-                        help="Case-insensitive matching.")
+    parser.add_argument(
+        "--type-clear", dest="type_clear", action="append", default=None, help="Remove preset NAME (repeatable)."
+    )
+    parser.add_argument(
+        "--type-list", dest="type_list", action="store_true", default=False, help="Print known presets and exit."
+    )
+    parser.add_argument(
+        "-i", "--ignore-case", dest="ignore_case", action="store_true", default=False, help="Case-insensitive matching."
+    )
     parser.add_argument(
         "-S",
         "--smart-case",
@@ -2108,23 +2100,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Treat PATTERN as a literal string.",
     )
-    parser.add_argument("-w",
-                        "--word-regexp",
-                        dest="word_regexp",
-                        action="store_true",
-                        default=False,
-                        help="Match whole words only.")
-    parser.add_argument("--line-regexp",
-                        dest="line_regexp_x",
-                        action="store_true",
-                        default=False,
-                        help="Match whole lines only.")
-    parser.add_argument("-v",
-                        "--invert-match",
-                        dest="invert_match",
-                        action="store_true",
-                        default=False,
-                        help="Show non-matching lines.")
+    parser.add_argument(
+        "-w", "--word-regexp", dest="word_regexp", action="store_true", default=False, help="Match whole words only."
+    )
+    parser.add_argument(
+        "--line-regexp", dest="line_regexp_x", action="store_true", default=False, help="Match whole lines only."
+    )
+    parser.add_argument(
+        "-v", "--invert-match", dest="invert_match", action="store_true", default=False, help="Show non-matching lines."
+    )
     parser.add_argument(
         "-U",
         "--multiline",
@@ -2133,16 +2117,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Allow pattern to span lines (DOTALL).",
     )
-    parser.add_argument("--no-unicode",
-                        dest="no_unicode",
-                        action="store_true",
-                        default=False,
-                        help="Disable Unicode (re.ASCII).")
-    parser.add_argument("--crlf",
-                        dest="crlf",
-                        action="store_true",
-                        default=False,
-                        help="Strip CR before matching; re-append on write.")
+    parser.add_argument(
+        "--no-unicode", dest="no_unicode", action="store_true", default=False, help="Disable Unicode (re.ASCII)."
+    )
+    parser.add_argument(
+        "--crlf", dest="crlf", action="store_true", default=False, help="Strip CR before matching; re-append on write."
+    )
     parser.add_argument(
         "-P",
         "--pcre2",
@@ -2168,10 +2148,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Do not expand backreferences in replacement.",
     )
-    parser.add_argument("--replace-from",
-                        dest="replace_from",
-                        default=None,
-                        help="Read replacement template from PATH (-: stdin).")
+    parser.add_argument(
+        "--replace-from", dest="replace_from", default=None, help="Read replacement template from PATH (-: stdin)."
+    )
     parser.add_argument(
         "-n",
         "--line-number",
@@ -2180,11 +2159,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Show line numbers (default on).",
     )
-    parser.add_argument("--no-line-number",
-                        dest="no_line_number",
-                        action="store_true",
-                        default=False,
-                        help="Hide line numbers.")
+    parser.add_argument(
+        "--no-line-number", dest="no_line_number", action="store_true", default=False, help="Hide line numbers."
+    )
     parser.add_argument(
         "-l",
         "--files-with-matches",
@@ -2201,12 +2178,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Print only paths without matches.",
     )
-    parser.add_argument("-c",
-                        "--count",
-                        dest="count",
-                        action="store_true",
-                        default=False,
-                        help="Print match count per file.")
+    parser.add_argument(
+        "-c", "--count", dest="count", action="store_true", default=False, help="Print match count per file."
+    )
     parser.add_argument(
         "-q",
         "--quiet",
@@ -2215,26 +2189,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Suppress output; exit status indicates match.",
     )
-    parser.add_argument("--check",
-                        dest="check",
-                        action="store_true",
-                        default=False,
-                        help="Exit 0 on match, 1 on none, 2 on error.")
-    parser.add_argument("--exit-code",
-                        dest="exit_code",
-                        action="store_true",
-                        default=False,
-                        help="Exit 1 when no matches found.")
-    parser.add_argument("--json",
-                        dest="json_out",
-                        action="store_true",
-                        default=False,
-                        help="Emit one JSON object per match.")
-    parser.add_argument("--json-seq",
-                        dest="json_seq",
-                        action="store_true",
-                        default=False,
-                        help="Emit one JSON array per match.")
+    parser.add_argument(
+        "--check", dest="check", action="store_true", default=False, help="Exit 0 on match, 1 on none, 2 on error."
+    )
+    parser.add_argument(
+        "--exit-code", dest="exit_code", action="store_true", default=False, help="Exit 1 when no matches found."
+    )
+    parser.add_argument(
+        "--json", dest="json_out", action="store_true", default=False, help="Emit one JSON object per match."
+    )
+    parser.add_argument(
+        "--json-seq", dest="json_seq", action="store_true", default=False, help="Emit one JSON array per match."
+    )
     parser.add_argument(
         "--heading",
         dest="heading_flag",
@@ -2242,11 +2208,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Force headings above each file's matches.",
     )
-    parser.add_argument("--no-heading",
-                        dest="no_heading",
-                        action="store_true",
-                        default=False,
-                        help="Suppress headings.")
+    parser.add_argument(
+        "--no-heading", dest="no_heading", action="store_true", default=False, help="Suppress headings."
+    )
     parser.add_argument(
         "-H",
         "--with-filename",
@@ -2255,16 +2219,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Force filename in output.",
     )
-    parser.add_argument("--no-filename",
-                        dest="no_filename",
-                        action="store_true",
-                        default=False,
-                        help="Suppress filename in output.")
-    parser.add_argument("--column",
-                        dest="column",
-                        action="store_true",
-                        default=False,
-                        help="Print 1-based column of first match.")
+    parser.add_argument(
+        "--no-filename", dest="no_filename", action="store_true", default=False, help="Suppress filename in output."
+    )
+    parser.add_argument(
+        "--column", dest="column", action="store_true", default=False, help="Print 1-based column of first match."
+    )
     parser.add_argument(
         "-b",
         "--byte-offset",
@@ -2273,12 +2233,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Print byte offset of match.",
     )
-    parser.add_argument("-0",
-                        "--null",
-                        dest="null_sep",
-                        action="store_true",
-                        default=False,
-                        help="NUL after paths in -l/-L/-c/--files.")
+    parser.add_argument(
+        "-0", "--null", dest="null_sep", action="store_true", default=False, help="NUL after paths in -l/-L/-c/--files."
+    )
     parser.add_argument(
         "--passthru",
         dest="passthru",
@@ -2294,11 +2251,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Shorthand for --color always --heading --line-number.",
     )
-    parser.add_argument("--max-columns",
-                        dest="max_columns",
-                        default=0,
-                        type=int,
-                        help="Truncate printed lines to N characters.")
+    parser.add_argument(
+        "--max-columns", dest="max_columns", default=0, type=int, help="Truncate printed lines to N characters."
+    )
     parser.add_argument(
         "--max-columns-preview",
         dest="max_columns_preview",
@@ -2325,22 +2280,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=":",
         help="Separator between path/line/text for matches.",
     )
-    parser.add_argument("--field-context-separator",
-                        dest="field_context_separator",
-                        default="-",
-                        help="Separator for context lines.")
-    parser.add_argument("-A",
-                        "--after-context",
-                        dest="after_context",
-                        default=0,
-                        type=int,
-                        help="Show N lines after each match.")
-    parser.add_argument("-B",
-                        "--before-context",
-                        dest="before_context",
-                        default=0,
-                        type=int,
-                        help="Show N lines before each match.")
+    parser.add_argument(
+        "--field-context-separator", dest="field_context_separator", default="-", help="Separator for context lines."
+    )
+    parser.add_argument(
+        "-A", "--after-context", dest="after_context", default=0, type=int, help="Show N lines after each match."
+    )
+    parser.add_argument(
+        "-B", "--before-context", dest="before_context", default=0, type=int, help="Show N lines before each match."
+    )
     parser.add_argument("-C", "--context", dest="context", default=None, type=int, help="Shorthand for -A N -B N.")
     parser.add_argument("--hidden", dest="hidden", action="store_true", default=False, help="Search hidden files/dirs.")
     parser.add_argument(
@@ -2351,17 +2299,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="Reduce filtering: -u no-ignore, -uu +hidden, -uuu +text.",
     )
-    parser.add_argument("-a",
-                        "--text",
-                        dest="text_flag",
-                        action="store_true",
-                        default=False,
-                        help="Treat binary files as text.")
-    parser.add_argument("--binary",
-                        dest="binary_flag",
-                        action="store_true",
-                        default=False,
-                        help="Search binary files, escape NULs.")
+    parser.add_argument(
+        "-a", "--text", dest="text_flag", action="store_true", default=False, help="Treat binary files as text."
+    )
+    parser.add_argument(
+        "--binary", dest="binary_flag", action="store_true", default=False, help="Search binary files, escape NULs."
+    )
     parser.add_argument(
         "--require-git",
         dest="require_git",
@@ -2384,11 +2327,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Only search paths matching GLOB (repeatable).",
     )
-    parser.add_argument("--iglob",
-                        dest="iglob",
-                        action="append",
-                        default=None,
-                        help="Case-insensitive include glob (repeatable).")
+    parser.add_argument(
+        "--iglob", dest="iglob", action="append", default=None, help="Case-insensitive include glob (repeatable)."
+    )
     parser.add_argument(
         "--glob-case-insensitive",
         dest="glob_case_insensitive",
@@ -2396,44 +2337,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Make -g/--iglob/--exclude-dir case-insensitive.",
     )
-    parser.add_argument("--exclude",
-                        dest="exclude",
-                        action="append",
-                        default=None,
-                        help="Exclude paths matching GLOB (repeatable).")
-    parser.add_argument("--exclude-dir",
-                        dest="exclude_dirs",
-                        action="append",
-                        default=None,
-                        help="Exclude directory NAME (repeatable).")
+    parser.add_argument(
+        "--exclude", dest="exclude", action="append", default=None, help="Exclude paths matching GLOB (repeatable)."
+    )
+    parser.add_argument(
+        "--exclude-dir", dest="exclude_dirs", action="append", default=None, help="Exclude directory NAME (repeatable)."
+    )
     parser.add_argument("--max-depth", dest="max_depth", default=None, type=int, help="Maximum directory depth.")
-    parser.add_argument("--max-filesize",
-                        dest="max_filesize",
-                        default=10000000,
-                        type=int,
-                        help="Skip files larger than BYTES.")
-    parser.add_argument("-m",
-                        "-M",
-                        "--max-count",
-                        dest="max_count",
-                        default=0,
-                        type=int,
-                        help="Stop after N matching lines per file.")
-    parser.add_argument("--no-ignore",
-                        dest="no_ignore",
-                        action="store_true",
-                        default=False,
-                        help="Do not honour .gitignore / .ignore.")
-    parser.add_argument("--ignore-file",
-                        dest="ignore_file",
-                        action="append",
-                        default=None,
-                        help="Additional ignore file (repeatable).")
-    parser.add_argument("--follow",
-                        dest="follow",
-                        action="store_true",
-                        default=False,
-                        help="Follow symlinks (with cycle detection).")
+    parser.add_argument(
+        "--max-filesize", dest="max_filesize", default=10000000, type=int, help="Skip files larger than BYTES."
+    )
+    parser.add_argument(
+        "-m", "-M", "--max-count", dest="max_count", default=0, type=int, help="Stop after N matching lines per file."
+    )
+    parser.add_argument(
+        "--no-ignore", dest="no_ignore", action="store_true", default=False, help="Do not honour .gitignore / .ignore."
+    )
+    parser.add_argument(
+        "--ignore-file", dest="ignore_file", action="append", default=None, help="Additional ignore file (repeatable)."
+    )
+    parser.add_argument(
+        "--follow", dest="follow", action="store_true", default=False, help="Follow symlinks (with cycle detection)."
+    )
     parser.add_argument("--files-from", dest="files_from", default=None, help="Read file list from PATH (-: stdin).")
     parser.add_argument("--encoding", dest="encoding", default="utf-8", help="Text encoding to use.")
     parser.add_argument(
@@ -2448,11 +2373,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pre", dest="pre_cmd", default=None, help="Pipe each file through CMD and search its stdout.")
     parser.add_argument("--pre-glob", dest="pre_glob", default=None, help="Only preprocess files matching GLOB.")
     parser.add_argument("-j", "--threads", dest="threads", default=MAX_WORKERS, type=int, help="Worker count.")
-    parser.add_argument("--no-parallel",
-                        dest="no_parallel",
-                        action="store_true",
-                        default=False,
-                        help="Force single-threaded execution.")
+    parser.add_argument(
+        "--no-parallel", dest="no_parallel", action="store_true", default=False, help="Force single-threaded execution."
+    )
     parser.add_argument(
         "--mmap",
         dest="mmap_flag",
@@ -2460,11 +2383,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Use mmap for large files (default on).",
     )
-    parser.add_argument("--mmap-threshold",
-                        dest="mmap_threshold",
-                        default=1048576,
-                        type=int,
-                        help="mmap files >= BYTES.")
+    parser.add_argument(
+        "--mmap-threshold", dest="mmap_threshold", default=1048576, type=int, help="mmap files >= BYTES."
+    )
     parser.add_argument("--buffer-size", dest="buffer_size", default=65536, type=int, help="Buffered reader size.")
     parser.add_argument(
         "--process-lines",
@@ -2502,19 +2423,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Preview changes without writing (implies --diff).",
     )
-    parser.add_argument("--diff",
-                        dest="diff",
-                        action="store_true",
-                        default=False,
-                        help="Print unified diff (implies --dry-run).")
+    parser.add_argument(
+        "--diff", dest="diff", action="store_true", default=False, help="Print unified diff (implies --dry-run)."
+    )
     parser.add_argument("--backup", dest="backup", default=None, help="Save backup with SUFFIX (default .bak).")
     parser.add_argument("--backup-dir", dest="backup_dir", default=None, help="Mirror backups into DIR.")
     parser.add_argument("--undo-journal", dest="undo_journal", default=None, help="JSON undo journal path.")
-    parser.add_argument("--undo",
-                        dest="undo",
-                        action="store_true",
-                        default=False,
-                        help="Replay --undo-journal in reverse.")
+    parser.add_argument(
+        "--undo", dest="undo", action="store_true", default=False, help="Replay --undo-journal in reverse."
+    )
     parser.add_argument(
         "--prompt",
         dest="prompt",
@@ -2545,23 +2462,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--upper", dest="upper", action="store_true", default=False, help="Uppercase the replacement.")
     parser.add_argument("--lower", dest="lower", action="store_true", default=False, help="Lowercase the replacement.")
-    parser.add_argument("--capitalize",
-                        dest="capitalize",
-                        action="store_true",
-                        default=False,
-                        help="Capitalize the replacement.")
+    parser.add_argument(
+        "--capitalize", dest="capitalize", action="store_true", default=False, help="Capitalize the replacement."
+    )
     parser.add_argument("--color", dest="color", default="auto", help="Colour output: auto|always|never.")
-    parser.add_argument("--no-color",
-                        dest="no_color",
-                        action="store_true",
-                        default=False,
-                        help="Alias for --color never.")
+    parser.add_argument(
+        "--no-color", dest="no_color", action="store_true", default=False, help="Alias for --color never."
+    )
     parser.add_argument("--out-file", dest="out_file", default=None, help="Write results to FILE.")
-    parser.add_argument("--stats",
-                        dest="stats",
-                        action="count",
-                        default=0,
-                        help="Print summary to stderr (repeat for more detail).")
+    parser.add_argument(
+        "--stats", dest="stats", action="count", default=0, help="Print summary to stderr (repeat for more detail)."
+    )
     parser.add_argument(
         "--no-messages",
         dest="no_messages",
@@ -2577,31 +2488,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Restore old short-flag meanings (-e/-x/-L).",
     )
     parser.add_argument("--config", dest="config_path", default=None, help="Load defaults from TOML/JSON config.")
-    parser.add_argument("--no-config",
-                        dest="no_config",
-                        action="store_true",
-                        default=False,
-                        help="Disable config auto-discovery.")
-    parser.add_argument("--debug",
-                        dest="debug_flag",
-                        action="store_true",
-                        default=False,
-                        help="Enable DEBUG logging (stderr).")
-    parser.add_argument("--trace",
-                        dest="trace_flag",
-                        action="store_true",
-                        default=False,
-                        help="Enable TRACE logging (stderr).")
+    parser.add_argument(
+        "--no-config", dest="no_config", action="store_true", default=False, help="Disable config auto-discovery."
+    )
+    parser.add_argument(
+        "--debug", dest="debug_flag", action="store_true", default=False, help="Enable DEBUG logging (stderr)."
+    )
+    parser.add_argument(
+        "--trace", dest="trace_flag", action="store_true", default=False, help="Enable TRACE logging (stderr)."
+    )
     parser.add_argument("--log-file", dest="log_file", default=None, help="Override log file path ('' to disable).")
-    parser.add_argument("--version",
-                        dest="version_flag",
-                        action="store_true",
-                        default=False,
-                        help="Print version and exit.")
-    parser.add_argument("--generate",
-                        dest="generate",
-                        default=None,
-                        help="Emit shell completions for bash|zsh|fish|powershell.")
+    parser.add_argument(
+        "--version", dest="version_flag", action="store_true", default=False, help="Print version and exit."
+    )
+    parser.add_argument(
+        "--generate", dest="generate", default=None, help="Emit shell completions for bash|zsh|fish|powershell."
+    )
     return parser
 
 
@@ -2810,8 +2712,17 @@ def _pyrg_command(
         if replace is None and replace_from is None:
             print("error: -W/--in-place requires --replace or --replace-from", file=sys.stderr)
             raise SystemExit(2)
-        if (files_with_matches or files_without_match or count or quiet or json_out or json_seq or passthru or
-                list_files or files_from is not None):
+        if (
+            files_with_matches
+            or files_without_match
+            or count
+            or quiet
+            or json_out
+            or json_seq
+            or passthru
+            or list_files
+            or files_from is not None
+        ):
             print(
                 "error: --in-place is mutually exclusive with -l/-L/-c/-q/--json/--passthru/--files/--files-from",
                 file=sys.stderr,

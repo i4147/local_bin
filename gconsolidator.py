@@ -186,7 +186,9 @@ def _is_string_literal_expr(node: cst.BaseExpression) -> bool:
     return False
 
 
-def _filter_empty_lines(lines: Sequence[cst.EmptyLine],) -> tuple[cst.EmptyLine, ...]:
+def _filter_empty_lines(
+    lines: Sequence[cst.EmptyLine],
+) -> tuple[cst.EmptyLine, ...]:
     """Keep blank lines and directive comments; drop ordinary comment lines."""
     kept: list[cst.EmptyLine] = []
     for line in lines:
@@ -287,8 +289,9 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
         if isinstance(updated_node.body, cst.SimpleStatementSuite):
             # SimpleStatementSuite.body is Sequence[BaseSmallStatement]
             sb = list(updated_node.body.body)
-            if (sb and isinstance(sb[0], cst.Expr) and _is_string_literal_expr(sb[0].value)) and not (isinstance(
-                    sb[0].value, cst.SimpleString) and sb[0].value.prefix.lower().startswith("b")):
+            if (sb and isinstance(sb[0], cst.Expr) and _is_string_literal_expr(sb[0].value)) and not (
+                isinstance(sb[0].value, cst.SimpleString) and sb[0].value.prefix.lower().startswith("b")
+            ):
                 sb = sb[1:]
                 if not sb:
                     sb = [cst.Pass()]
@@ -306,8 +309,9 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
             return updated_node.with_changes(body=updated_node.body.with_changes(body=new_body, footer=new_footer))
         if isinstance(updated_node.body, cst.SimpleStatementSuite):
             sb = list(updated_node.body.body)
-            if (sb and isinstance(sb[0], cst.Expr) and _is_string_literal_expr(sb[0].value)) and not (isinstance(
-                    sb[0].value, cst.SimpleString) and sb[0].value.prefix.lower().startswith("b")):
+            if (sb and isinstance(sb[0], cst.Expr) and _is_string_literal_expr(sb[0].value)) and not (
+                isinstance(sb[0].value, cst.SimpleString) and sb[0].value.prefix.lower().startswith("b")
+            ):
                 sb = sb[1:]
                 if not sb:
                     sb = [cst.Pass()]
@@ -419,7 +423,8 @@ def _resolve_relative_module(current_module: str, is_package: bool, level: int, 
 
 
 def _extract_target_names(
-    target: cst.BaseExpression | cst.BaseAssignTargetExpression | cst.StarredElement,) -> list[str]:
+    target: cst.BaseExpression | cst.BaseAssignTargetExpression | cst.StarredElement,
+) -> list[str]:
     """Extract assigned variable names from an assignment target."""
     if isinstance(target, cst.Name):
         return [target.value]
@@ -485,10 +490,13 @@ class _NameRefCollector(cst.CSTVisitor):
             dec.visit(self)
         if node.returns is not None:
             node.returns.visit(self)
-        for p in (list(node.params.posonly_params) + list(node.params.params) +
-                  ([node.params.star_arg] if isinstance(node.params.star_arg, cst.Param) else []) +
-                  list(node.params.kwonly_params) +
-                  ([node.params.star_kwarg] if node.params.star_kwarg is not None else [])):
+        for p in (
+            list(node.params.posonly_params)
+            + list(node.params.params)
+            + ([node.params.star_arg] if isinstance(node.params.star_arg, cst.Param) else [])
+            + list(node.params.kwonly_params)
+            + ([node.params.star_kwarg] if node.params.star_kwarg is not None else [])
+        ):
             if p.annotation is not None:
                 p.annotation.visit(self)
             if p.default is not None:
@@ -498,10 +506,13 @@ class _NameRefCollector(cst.CSTVisitor):
         return False
 
     def visit_Lambda(self, node: cst.Lambda) -> bool:
-        for p in (list(node.params.posonly_params) + list(node.params.params) +
-                  ([node.params.star_arg] if isinstance(node.params.star_arg, cst.Param) else []) +
-                  list(node.params.kwonly_params) +
-                  ([node.params.star_kwarg] if node.params.star_kwarg is not None else [])):
+        for p in (
+            list(node.params.posonly_params)
+            + list(node.params.params)
+            + ([node.params.star_arg] if isinstance(node.params.star_arg, cst.Param) else [])
+            + list(node.params.kwonly_params)
+            + ([node.params.star_kwarg] if node.params.star_kwarg is not None else [])
+        ):
             if p.default is not None:
                 p.default.visit(self)
         if not self.skip_function_bodies:
@@ -523,8 +534,11 @@ def _is_main_guard(node: cst.If) -> bool:
         if isinstance(comp.operator, cst.Equal):
             left = test.left
             right = comp.comparator
-            if (isinstance(left, cst.Name) and left.value == "__name__" and
-                (isinstance(right, cst.SimpleString) and right.evaluated_value == "__main__")):
+            if (
+                isinstance(left, cst.Name)
+                and left.value == "__name__"
+                and (isinstance(right, cst.SimpleString) and right.evaluated_value == "__main__")
+            ):
                 return True
             if isinstance(right, cst.Name) and right.value == "__name__":
                 if isinstance(left, cst.SimpleString) and left.evaluated_value == "__main__":
@@ -720,16 +734,23 @@ def resolve_package_root(input_path: Path) -> tuple[Path, str]:
     for base in (resolved, resolved / "src"):
         if base.is_dir() and not base.is_symlink():
             for child in sorted(base.iterdir()):
-                if (child.is_dir() and not child.is_symlink() and child.name not in IGNORED_DIR_NAMES and
-                        not child.name.endswith(IGNORED_DIR_SUFFIXES) and not child.name.startswith(".") and
-                        child.name not in ("tests", "test", "docs", "scripts") and (child / "__init__.py").is_file()):
+                if (
+                    child.is_dir()
+                    and not child.is_symlink()
+                    and child.name not in IGNORED_DIR_NAMES
+                    and not child.name.endswith(IGNORED_DIR_SUFFIXES)
+                    and not child.name.startswith(".")
+                    and child.name not in ("tests", "test", "docs", "scripts")
+                    and (child / "__init__.py").is_file()
+                ):
                     candidates.append(child)
 
     if len(candidates) == 1:
         return candidates[0], candidates[0].name
 
     raise ValueError(
-        f"Could not find a Python package (__init__.py) in '{input_path}'. Pass the package directory directly.")
+        f"Could not find a Python package (__init__.py) in '{input_path}'. Pass the package directory directly."
+    )
 
 
 def discover_files(
@@ -848,8 +869,11 @@ def _process_import_statement(
         else:
             for alias in imp_stmt.names:
                 orig = _dotted_name_to_str(alias.name)
-                local = (alias.asname.name.value
-                         if alias.asname is not None and isinstance(alias.asname.name, cst.Name) else orig)
+                local = (
+                    alias.asname.name.value
+                    if alias.asname is not None and isinstance(alias.asname.name, cst.Name)
+                    else orig
+                )
                 mod_info.import_bindings[local] = ImportTarget(module=abs_mod, symbol=orig)
         return None
 
@@ -892,12 +916,14 @@ def analyze_module(
         if isinstance(stmt, cst.ClassDef):
             cname = stmt.name.value
             info.defined_symbols[cname] = "class"
-            info.class_stmts.append(StatementRecord(
-                module=mod_name,
-                kind="class",
-                node=stmt,
-                defined_names=[cname],
-            ))
+            info.class_stmts.append(
+                StatementRecord(
+                    module=mod_name,
+                    kind="class",
+                    node=stmt,
+                    defined_names=[cname],
+                )
+            )
         elif isinstance(stmt, cst.FunctionDef):
             fname = stmt.name.value
             info.defined_symbols[fname] = "func"
@@ -907,7 +933,8 @@ def analyze_module(
                     kind="function",
                     node=stmt,
                     defined_names=[fname],
-                ))
+                )
+            )
         elif isinstance(stmt, cst.If):
             if _is_main_guard(stmt):
                 info.has_main_guard = True
@@ -954,7 +981,8 @@ def analyze_module(
                                 leading_lines=leading,
                                 body=[ext],
                                 trailing_whitespace=trailing,
-                            ))
+                            )
+                        )
                     else:
                         for lline in leading:
                             if lline.comment is not None and is_directive_comment(lline.comment.value):
@@ -982,7 +1010,8 @@ def analyze_module(
                                 trailing_whitespace=trailing,
                             ),
                             defined_names=targets,
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.AnnAssign):
                     targets = _extract_target_names(small.target)
                     if targets == ["__all__"] and small.value is not None:
@@ -1002,7 +1031,8 @@ def analyze_module(
                                 trailing_whitespace=trailing,
                             ),
                             defined_names=targets,
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.AugAssign):
                     targets = _extract_target_names(small.target)
                     for tname in targets:
@@ -1017,7 +1047,8 @@ def analyze_module(
                                 trailing_whitespace=trailing,
                             ),
                             defined_names=targets,
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.Expr):
                     if isinstance(small.value, cst.SimpleString):
                         continue
@@ -1030,7 +1061,8 @@ def analyze_module(
                                 body=[small],
                                 trailing_whitespace=trailing,
                             ),
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.Pass):
                     continue
                 else:
@@ -1043,7 +1075,8 @@ def analyze_module(
                                 body=[small],
                                 trailing_whitespace=trailing,
                             ),
-                        ))
+                        )
+                    )
         else:
             info.state_stmts.append(StatementRecord(module=mod_name, kind="state", node=stmt))
 
@@ -1115,18 +1148,21 @@ def build_symbol_table(
     final_imports: dict[tuple[str, str], ImportTarget] = {}
     for (mname, local_name), tgt in resolved_imports.items():
         if tgt.symbol is None or tgt.symbol in (
-                "__path__",
-                "__name__",
-                "__package__",
-                "__all__",
-                "__file__",
+            "__path__",
+            "__name__",
+            "__package__",
+            "__all__",
+            "__file__",
         ):
             final_imports[(mname, local_name)] = tgt
         else:
             # Check if tgt.module + "." + tgt.symbol is actually a submodule!
             cand_sub = f"{tgt.module}.{tgt.symbol}"
-            if (cand_sub in modules and tgt.symbol not in modules.get(
-                    tgt.module, ModuleInfo("", Path(), False, cst.Module([]))).defined_symbols):
+            if (
+                cand_sub in modules
+                and tgt.symbol
+                not in modules.get(tgt.module, ModuleInfo("", Path(), False, cst.Module([]))).defined_symbols
+            ):
                 final_imports[(mname, local_name)] = ImportTarget(module=cand_sub, symbol=None)
             else:
                 final_imports[(mname, local_name)] = follow_target(tgt.module, tgt.symbol)
@@ -1177,7 +1213,7 @@ def build_symbol_table(
             if owner == pkg_name:
                 prefix = pkg_name
             else:
-                rel_mod = owner[len(pkg_name) + 1:] if owner.startswith(f"{pkg_name}.") else owner
+                rel_mod = owner[len(pkg_name) + 1 :] if owner.startswith(f"{pkg_name}.") else owner
                 prefix = rel_mod.replace(".", "_")
 
             candidate = f"{prefix}_{sym}"
@@ -1240,8 +1276,10 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
         # If any assignment is in GlobalScope (or ImportAssignment in GlobalScope), and NOT shadowed
         # by FunctionScope / ClassScope / ComprehensionScope:
         has_local_shadow = any(
-            isinstance(a.scope, (FunctionScope, ClassScope,
-                                 ComprehensionScope)) and not isinstance(a, BuiltinAssignment) for a in assign_list)
+            isinstance(a.scope, (FunctionScope, ClassScope, ComprehensionScope))
+            and not isinstance(a, BuiltinAssignment)
+            for a in assign_list
+        )
         if has_local_shadow:
             return False
         return any(isinstance(a.scope, GlobalScope) or isinstance(a, ImportAssignment) for a in assign_list)
@@ -1304,8 +1342,11 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                 for alias in small.names:
                     dotted = _dotted_name_to_str(alias.name)
                     if _is_internal_module(dotted, self.pkg_name):
-                        bind_name = (alias.asname.name.value if alias.asname is not None and
-                                     isinstance(alias.asname.name, cst.Name) else dotted.split(".")[0])
+                        bind_name = (
+                            alias.asname.name.value
+                            if alias.asname is not None and isinstance(alias.asname.name, cst.Name)
+                            else dotted.split(".")[0]
+                        )
                         target_mod = dotted if alias.asname is not None else dotted.split(".")[0]
                         repls.append(
                             cst.Assign(
@@ -1314,7 +1355,8 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                                     value=cst.Attribute(cst.Name("sys"), cst.Name("modules")),
                                     slice=[cst.SubscriptElement(cst.Index(cst.SimpleString(repr(target_mod))))],
                                 ),
-                            ))
+                            )
+                        )
                     else:
                         kept.append(alias.with_changes(comma=cst.MaybeSentinel.DEFAULT))
                 if kept:
@@ -1333,15 +1375,19 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                 if is_int and not isinstance(small.names, cst.ImportStar):
                     for alias in small.names:
                         orig = _dotted_name_to_str(alias.name)
-                        local = (alias.asname.name.value
-                                 if alias.asname is not None and isinstance(alias.asname.name, cst.Name) else orig)
+                        local = (
+                            alias.asname.name.value
+                            if alias.asname is not None and isinstance(alias.asname.name, cst.Name)
+                            else orig
+                        )
                         canon = self.canonical_map.get((abs_mod, orig))
                         if canon is not None:
                             new_smalls.append(
                                 cst.Assign(
                                     targets=[cst.AssignTarget(cst.Name(local))],
                                     value=cst.Name(canon),
-                                ))
+                                )
+                            )
                         else:
                             cand_sub = f"{abs_mod}.{orig}"
                             target_mod = cand_sub if cand_sub in self.modules else abs_mod
@@ -1351,10 +1397,12 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                             )
                             if cand_sub not in self.modules:
                                 val_expr = cst.Attribute(val_expr, cst.Name(orig))
-                            new_smalls.append(cst.Assign(
-                                targets=[cst.AssignTarget(cst.Name(local))],
-                                value=val_expr,
-                            ))
+                            new_smalls.append(
+                                cst.Assign(
+                                    targets=[cst.AssignTarget(cst.Name(local))],
+                                    value=val_expr,
+                                )
+                            )
                 elif not is_int:
                     new_smalls.append(small)
             else:
@@ -1425,9 +1473,9 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
 
         # Handle non-root submodule dunders (`__name__`, `__path__`, `__package__`)
         if self.module_name != self.pkg_name and name in (
-                "__name__",
-                "__path__",
-                "__package__",
+            "__name__",
+            "__path__",
+            "__package__",
         ):
             scopes = self.get_metadata(ScopeProvider, original_node, None)
             if scopes is not None:
@@ -1437,8 +1485,9 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                         return cst.SimpleString(repr(self.module_name))
                     if name == "__path__":
                         if self.mod_info.is_package:
-                            return cst.List(
-                                [cst.Element(cst.SimpleString(repr(f"__consolidated__:{self.module_name}")))])
+                            return cst.List([
+                                cst.Element(cst.SimpleString(repr(f"__consolidated__:{self.module_name}")))
+                            ])
                         return cst.List([])
                     if name == "__package__":
                         pkg = self.module_name if self.mod_info.is_package else self.module_name.rpartition(".")[0]
@@ -1459,8 +1508,11 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                 return cst.SimpleString(repr(tgt.module))
             if tgt.symbol == "__package__":
                 target_mod_info = self.modules.get(tgt.module)
-                pkg = (tgt.module if
-                       (target_mod_info is not None and target_mod_info.is_package) else tgt.module.rpartition(".")[0])
+                pkg = (
+                    tgt.module
+                    if (target_mod_info is not None and target_mod_info.is_package)
+                    else tgt.module.rpartition(".")[0]
+                )
                 return cst.SimpleString(repr(pkg))
             if tgt.symbol is None:
                 # Standalone submodule reference (not immediately `.attr` because leave_Attribute
@@ -1530,7 +1582,9 @@ def _toposort_records(
     return ordered
 
 
-def _sort_state_records_respecting_intra_module_order(records: list[StatementRecord],) -> list[StatementRecord]:
+def _sort_state_records_respecting_intra_module_order(
+    records: list[StatementRecord],
+) -> list[StatementRecord]:
     """Topologically sort state records across modules while keeping same-module order."""
     defined_by: dict[str, list[int]] = {}
     for idx, rec in enumerate(records):
@@ -1642,8 +1696,11 @@ def _format_imports_section(
                 if isinstance(small, cst.Import):
                     for alias in small.names:
                         mod_str = _dotted_name_to_str(alias.name)
-                        as_str = (alias.asname.name.value
-                                  if alias.asname is not None and isinstance(alias.asname.name, cst.Name) else None)
+                        as_str = (
+                            alias.asname.name.value
+                            if alias.asname is not None and isinstance(alias.asname.name, cst.Name)
+                            else None
+                        )
                         plain_imports.add((mod_str, as_str))
                     continue
                 if isinstance(small, cst.ImportFrom):
@@ -1654,8 +1711,11 @@ def _format_imports_section(
                         bucket = from_imports.setdefault(mod_str, set())
                         for alias in small.names:
                             item = _dotted_name_to_str(alias.name)
-                            as_str = (alias.asname.name.value
-                                      if alias.asname is not None and isinstance(alias.asname.name, cst.Name) else None)
+                            as_str = (
+                                alias.asname.name.value
+                                if alias.asname is not None and isinstance(alias.asname.name, cst.Name)
+                                else None
+                            )
                             bucket.add((item, as_str))
                     continue
             code_str = _render_cst_stmt(stmt)
@@ -1683,7 +1743,7 @@ def _format_imports_section(
         group_lines: list[str] = []
         for mod_str, as_str in sorted(
             (x for x in plain_imports if is_stdlib(x[0]) == is_std),
-                key=lambda x: (x[0], x[1] or ""),
+            key=lambda x: (x[0], x[1] or ""),
         ):
             group_lines.append(f"import {mod_str} as {as_str}" if as_str else f"import {mod_str}")
 
@@ -1792,7 +1852,8 @@ def _format_submodule_registry(
         lines.append(f"__all__ = {root_mod.explicit_all!r}")
     elif root_mod is not None:
         inferred_all = sorted({
-            s for s in list(root_mod.defined_symbols.keys()) + [k for (m, k) in resolved_imports if m == pkg_name]
+            s
+            for s in list(root_mod.defined_symbols.keys()) + [k for (m, k) in resolved_imports if m == pkg_name]
             if not s.startswith("_")
         })
         lines.append(f"__all__ = {inferred_all!r}")
@@ -2100,8 +2161,9 @@ def _parse_module_worker(
     minfo = analyze_module(mod_name, file_path, is_package, pkg_name, strip=strip)
     header_dirs: list[str] = []
     for hline in minfo.cst_module.header:
-        if hline.comment is not None and (hline.comment.value.startswith("#!") or
-                                          "coding" in hline.comment.value.lower()):
+        if hline.comment is not None and (
+            hline.comment.value.startswith("#!") or "coding" in hline.comment.value.lower()
+        ):
             header_dirs.append(hline.comment.value)
 
     return _ParsedModuleResult(
@@ -2137,14 +2199,14 @@ def _transform_module_worker(
     """Worker entry point for parallel ScopeAwareRenameTransformer execution."""
     cst_mod = cst.parse_module(source_code)
     proxy_modules: dict[str, ModuleInfo] = {
-        m_name:
-            ModuleInfo(
-                module_name=stub.module_name,
-                file_path=Path(),
-                is_package=stub.is_package,
-                cst_module=cst.Module([]),
-                defined_symbols=stub.defined_symbols,
-            ) for m_name, stub in stubs.items()
+        m_name: ModuleInfo(
+            module_name=stub.module_name,
+            file_path=Path(),
+            is_package=stub.is_package,
+            cst_module=cst.Module([]),
+            defined_symbols=stub.defined_symbols,
+        )
+        for m_name, stub in stubs.items()
     }
     wrapper = MetadataWrapper(cst_mod)
     transformer = ScopeAwareRenameTransformer(
@@ -2195,7 +2257,8 @@ def _transform_module_worker(
                     def_time_refs=def_refs,
                     runtime_refs=_collect_refs(stmt, skip_function_bodies=False),
                     rendered_code=_render_cst_stmt(stmt),
-                ))
+                )
+            )
         elif isinstance(stmt, cst.FunctionDef):
             fname = stmt.name.value
             func_canonical_names.add(fname)
@@ -2203,10 +2266,13 @@ def _transform_module_worker(
             def_refs = set()
             for dec in stmt.decorators:
                 def_refs.update(_collect_refs(dec))
-            for p in (list(stmt.params.posonly_params) + list(stmt.params.params) +
-                      ([stmt.params.star_arg] if isinstance(stmt.params.star_arg, cst.Param) else []) +
-                      list(stmt.params.kwonly_params) +
-                      ([stmt.params.star_kwarg] if stmt.params.star_kwarg is not None else [])):
+            for p in (
+                list(stmt.params.posonly_params)
+                + list(stmt.params.params)
+                + ([stmt.params.star_arg] if isinstance(stmt.params.star_arg, cst.Param) else [])
+                + list(stmt.params.kwonly_params)
+                + ([stmt.params.star_kwarg] if stmt.params.star_kwarg is not None else [])
+            ):
                 if p.default is not None:
                     def_refs.update(_collect_refs(p.default))
             function_records.append(
@@ -2218,7 +2284,8 @@ def _transform_module_worker(
                     def_time_refs=def_refs,
                     runtime_refs=_collect_refs(stmt.body, skip_function_bodies=False),
                     rendered_code=_render_cst_stmt(stmt),
-                ))
+                )
+            )
         elif isinstance(stmt, cst.If):
             if _is_main_guard(stmt):
                 if mod_name in (pkg_name, f"{pkg_name}.__main__"):
@@ -2251,7 +2318,8 @@ def _transform_module_worker(
                     node=None,
                     runtime_refs=_collect_refs(stmt),
                     rendered_code=_render_cst_stmt(stmt),
-                ))
+                )
+            )
         elif isinstance(stmt, cst.Try):
             if _contains_only_imports(stmt):
                 continue
@@ -2262,7 +2330,8 @@ def _transform_module_worker(
                     node=None,
                     runtime_refs=_collect_refs(stmt),
                     rendered_code=_render_cst_stmt(stmt),
-                ))
+                )
+            )
         elif isinstance(stmt, cst.SimpleStatementLine):
             last_idx = len(stmt.body) - 1
             for idx, small in enumerate(stmt.body):
@@ -2289,7 +2358,8 @@ def _transform_module_worker(
                             defined_names=targets,
                             runtime_refs=_collect_refs(small.value),
                             rendered_code=_render_cst_stmt(s_node),
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.AnnAssign):
                     targets = _extract_target_names(small.target)
                     if targets == ["__all__"]:
@@ -2308,7 +2378,8 @@ def _transform_module_worker(
                             defined_names=targets,
                             runtime_refs=refs,
                             rendered_code=_render_cst_stmt(s_node),
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.AugAssign):
                     targets = _extract_target_names(small.target)
                     s_node = cst.SimpleStatementLine(
@@ -2324,7 +2395,8 @@ def _transform_module_worker(
                             defined_names=targets,
                             runtime_refs=_collect_refs(small.value) | set(targets),
                             rendered_code=_render_cst_stmt(s_node),
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.Expr):
                     if _is_string_literal_expr(small.value):
                         continue
@@ -2340,7 +2412,8 @@ def _transform_module_worker(
                             node=None,
                             runtime_refs=_collect_refs(small),
                             rendered_code=_render_cst_stmt(s_node),
-                        ))
+                        )
+                    )
                 elif isinstance(small, cst.Pass):
                     continue
                 else:
@@ -2356,7 +2429,8 @@ def _transform_module_worker(
                             node=None,
                             runtime_refs=_collect_refs(small),
                             rendered_code=_render_cst_stmt(s_node),
-                        ))
+                        )
+                    )
         else:
             state_records.append(
                 StatementRecord(
@@ -2365,7 +2439,8 @@ def _transform_module_worker(
                     node=None,
                     runtime_refs=_collect_refs(stmt),
                     rendered_code=_render_cst_stmt(stmt),
-                ))
+                )
+            )
 
     return _TransformedModuleResult(
         module_name=mod_name,
@@ -2524,12 +2599,12 @@ def consolidate_package(
             f"Running scope-aware LibCST transformer ({FIXED_WORKERS} workers, ScopeProvider LEGB resolution)",
         )
         stubs: dict[str, _ModuleStub] = {
-            m_name:
-                _ModuleStub(
-                    module_name=minfo.module_name,
-                    is_package=minfo.is_package,
-                    defined_symbols=minfo.defined_symbols,
-                ) for m_name, minfo in modules.items()
+            m_name: _ModuleStub(
+                module_name=minfo.module_name,
+                is_package=minfo.is_package,
+                defined_symbols=minfo.defined_symbols,
+            )
+            for m_name, minfo in modules.items()
         }
         transformed_by_mod: dict[str, _TransformedModuleResult] = {}
         transform_futures = {
@@ -2542,8 +2617,8 @@ def consolidate_package(
                 stubs,
                 canonical_map,
                 resolved_imports,
-            ):
-                mod_name for mod_name, _, _ in py_files
+            ): mod_name
+            for mod_name, _, _ in py_files
         }
         for fut in as_completed(transform_futures):
             tres = fut.result()
@@ -2590,8 +2665,11 @@ def consolidate_package(
     immediate_state: list[StatementRecord] = []
     deferred_state: list[StatementRecord] = []
     for rec in all_state_records:
-        is_def = bool((rec.runtime_refs & class_or_func_names) or (rec.runtime_refs & deferred_vars) or
-                      any(d in deferred_vars for d in rec.defined_names))
+        is_def = bool(
+            (rec.runtime_refs & class_or_func_names)
+            or (rec.runtime_refs & deferred_vars)
+            or any(d in deferred_vars for d in rec.defined_names)
+        )
         if is_def:
             deferred_state.append(rec)
         else:
@@ -2612,8 +2690,11 @@ def consolidate_package(
     class_deferred_state: list[StatementRecord] = []
     func_deferred_state: list[StatementRecord] = []
     for rec in deferred_state:
-        is_func_dep = bool((rec.runtime_refs & func_canonical_names) or (rec.runtime_refs & func_dependent_vars) or
-                           any(d in func_dependent_vars for d in rec.defined_names))
+        is_func_dep = bool(
+            (rec.runtime_refs & func_canonical_names)
+            or (rec.runtime_refs & func_dependent_vars)
+            or any(d in func_dependent_vars for d in rec.defined_names)
+        )
         if is_func_dep:
             func_deferred_state.append(rec)
         else:
@@ -2685,10 +2766,11 @@ def consolidate_package(
     )
     header_prefix = ("\n".join(header_directives) + "\n") if header_directives else ""
     dir_block = ("\n" + "\n".join(extra_directives)) if extra_directives else ""
-    sections.append(header_prefix + "# ============================================================================\n"
-                    "# 1. Imports\n"
-                    "# ============================================================================\n" + imports_code +
-                    dir_block)
+    sections.append(
+        header_prefix + "# ============================================================================\n"
+        "# 1. Imports\n"
+        "# ============================================================================\n" + imports_code + dir_block
+    )
 
     # 2. Constants & module state
     state_lines: list[str] = [
@@ -2715,10 +2797,12 @@ def consolidate_package(
     sections.append("\n".join(state_lines))
 
     # 3. Package data files
-    sections.append("# ============================================================================\n"
-                    "# 3. Package data files\n"
-                    "# ============================================================================\n" +
-                    _format_data_section(data_files))
+    sections.append(
+        "# ============================================================================\n"
+        "# 3. Package data files\n"
+        "# ============================================================================\n"
+        + _format_data_section(data_files)
+    )
 
     # 4. Classes (and class-instantiated module constants required at class-body time)
     class_lines: list[str] = [
@@ -2772,17 +2856,21 @@ def consolidate_package(
         function_accepts_arg=func_accepts_arg_map,
     )
     if cli_code:
-        sections.append("# ============================================================================\n"
-                        "# 6. CLI entry points\n"
-                        "# ============================================================================\n" + cli_code)
+        sections.append(
+            "# ============================================================================\n"
+            "# 6. CLI entry points\n"
+            "# ============================================================================\n" + cli_code
+        )
 
     # 7. __main__ guard
     if has_cli:
-        sections.append("# ============================================================================\n"
-                        "# 7. __main__ guard\n"
-                        "# ============================================================================\n"
-                        'if __name__ == "__main__":\n'
-                        "    raise SystemExit(main())")
+        sections.append(
+            "# ============================================================================\n"
+            "# 7. __main__ guard\n"
+            "# ============================================================================\n"
+            'if __name__ == "__main__":\n'
+            "    raise SystemExit(main())"
+        )
 
     emit(
         "generate",
@@ -2810,12 +2898,12 @@ def consolidate_package(
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=final_output.parent,
-                prefix=f".{final_output.stem}.",
-                suffix=".tmp",
-                delete=False,
+            mode="w",
+            encoding="utf-8",
+            dir=final_output.parent,
+            prefix=f".{final_output.stem}.",
+            suffix=".tmp",
+            delete=False,
         ) as tmp_file:
             tmp_path = Path(tmp_file.name)
             tmp_file.write(final_source)
@@ -2909,8 +2997,10 @@ print(f"VERIFIED_OK module={pkg_name} exports={len(mod.__all__)} submodules={sum
             check=False,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"Isolated runtime verification failed for {output_path}:\n"
-                               f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+            raise RuntimeError(
+                f"Isolated runtime verification failed for {output_path}:\n"
+                f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+            )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -3019,13 +3109,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "stage": "complete",
                 "level": "ok",
                 "message": f"Consolidation finished: {out_path}",
-                "meta": {
-                    **stats, "output_path": str(out_path)
-                },
+                "meta": {**stats, "output_path": str(out_path)},
             })
         elif not args.verbose:
-            print(f"Wrote {out_path} ({stats['modules']} modules, {stats['data_files']} data files, "
-                  f"{stats['collisions_resolved']} collisions resolved)")
+            print(
+                f"Wrote {out_path} ({stats['modules']} modules, {stats['data_files']} data files, "
+                f"{stats['collisions_resolved']} collisions resolved)"
+            )
         return 0
     except Exception as exc:
         if cb is not None:

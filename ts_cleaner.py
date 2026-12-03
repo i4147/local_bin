@@ -324,11 +324,13 @@ def _html_raw_text_blocks(root: Node, source: bytes) -> list[_EmbeddedBlock]:
                 following = node.children[index + 1] if index + 1 < len(node.children) else None
                 if following is None or following.type != "raw_text":
                     continue
-                blocks.append(_EmbeddedBlock(
-                    _embedded_language(child, kind),
-                    following.start_byte,
-                    following.end_byte,
-                ))
+                blocks.append(
+                    _EmbeddedBlock(
+                        _embedded_language(child, kind),
+                        following.start_byte,
+                        following.end_byte,
+                    )
+                )
             stack.extend(reversed(node.children))
             continue
         stack.extend(reversed(node.children))
@@ -351,22 +353,23 @@ def _legacy_html_comment_ranges(embedded: bytes, root: Node) -> list[tuple[int, 
             line_end = embedded.find(b"\n", node.end_byte)
             if line_end == -1:
                 line_end = len(embedded)
-            if not embedded[line_start:node.start_byte].strip() and not embedded[node.end_byte:line_end].strip():
+            if not embedded[line_start : node.start_byte].strip() and not embedded[node.end_byte : line_end].strip():
                 ranges.append((line_start, node.end_byte))
             continue
         stack.extend(reversed(node.children))
     return ranges
 
 
-def _html_embedded_comments(root: Node,
-                            source: bytes) -> tuple[list[tuple[int, int]], list[tuple[int, str, bytes, bool]]]:
+def _html_embedded_comments(
+    root: Node, source: bytes
+) -> tuple[list[tuple[int, int]], list[tuple[int, str, bytes, bool]]]:
     """Collect JavaScript/CSS comments in HTML raw-text blocks for safe cleanup."""
     ranges: list[tuple[int, int]] = []
     blocks_to_validate: list[tuple[int, str, bytes, bool]] = []
     for block_index, block in enumerate(_html_raw_text_blocks(root, source)):
         if block.language is None or block.end <= block.start:
             continue
-        embedded = source[block.start:block.end]
+        embedded = source[block.start : block.end]
         parser = get_parser(block.language)
         embedded_tree = parser.parse(embedded)
         embedded_ranges = collect_comment_ranges(embedded_tree.root_node, embedded)
@@ -401,8 +404,8 @@ def remove_comment_ranges(source: bytes, ranges: list[tuple[int, int]]) -> bytes
         comment = source[start:end]
         line_breaks = bytes(byte for byte in comment if byte in (0x0A, 0x0D))
         if not line_breaks and start > 0 and end < len(source):
-            before = source[start - 1:start]
-            after = source[end:end + 1]
+            before = source[start - 1 : start]
+            after = source[end : end + 1]
             if before not in b" \t\r\n" and after not in b" \t\r\n":
                 output.extend(b" ")
         output.extend(line_breaks)
@@ -427,7 +430,7 @@ def _protected_spans(root: Node, source: bytes, language_key: str) -> list[tuple
     while stack:
         node = stack.pop()
         if node.type in _PROTECTED_NODE_TYPES:
-            if b"\n" in source[node.start_byte:node.end_byte]:
+            if b"\n" in source[node.start_byte : node.end_byte]:
                 spans.append((node.start_byte, node.end_byte))
             continue
         if language_key == "html" and node.type == "element" and _element_name(node) in _HTML_PREFORMATTED_TAGS:
@@ -450,10 +453,12 @@ def _protected_regions(root: Node, source: bytes, language_key: str) -> list[tup
     for block in _html_raw_text_blocks(root, source):
         if block.language is None or block.end <= block.start:
             continue
-        embedded = source[block.start:block.end]
+        embedded = source[block.start : block.end]
         embedded_root = get_parser(block.language).parse(embedded).root_node
-        spans.extend((block.start + left, block.start + right)
-                     for left, right in _protected_spans(embedded_root, embedded, block.language))
+        spans.extend(
+            (block.start + left, block.start + right)
+            for left, right in _protected_spans(embedded_root, embedded, block.language)
+        )
     return spans
 
 
@@ -557,7 +562,7 @@ def process_file(path: Path, *, check_only: bool = False) -> ProcessResult:
                         "invalid",
                         "HTML embedded block changed during cleanup",
                     )
-                if was_valid and not is_valid(get_parser(embedded_language), cleaned[block.start:block.end]):
+                if was_valid and not is_valid(get_parser(embedded_language), cleaned[block.start : block.end]):
                     return ProcessResult(
                         path,
                         len(source),
@@ -595,8 +600,12 @@ def find_files(inputs: list[Path]) -> list[Path]:
         elif item.is_dir():
             for candidate in item.rglob("*"):
                 hidden_parent = any(part.startswith(".") for part in candidate.relative_to(item).parts[:-1])
-                if (candidate.is_file() and not candidate.is_symlink() and not hidden_parent and
-                        _is_candidate(candidate)):
+                if (
+                    candidate.is_file()
+                    and not candidate.is_symlink()
+                    and not hidden_parent
+                    and _is_candidate(candidate)
+                ):
                     found.setdefault(candidate.resolve(), candidate)
     return sorted(found.values(), key=lambda candidate: str(candidate).lower())
 
@@ -639,9 +648,9 @@ def main(argv: list[str] | None = None) -> int:
     results: list[ProcessResult] = []
     total_freed = 0
     with Live(
-            build_table(results, len(files), console.width),
-            console=console,
-            refresh_per_second=12,
+        build_table(results, len(files), console.width),
+        console=console,
+        refresh_per_second=12,
     ) as live:
         for path in files:
             result = process_file(path, check_only=check)

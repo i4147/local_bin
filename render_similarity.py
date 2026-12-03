@@ -186,66 +186,90 @@ def md() -> str:
     add("")
     add("## Executive summary")
     add("")
-    add(f"- **{DATA['n_files']} Python files** analyzed ({len([p for p in DATA['sizes'] if '/' not in p])} root scripts + "
+    add(
+        f"- **{DATA['n_files']} Python files** analyzed ({len([p for p in DATA['sizes'] if '/' not in p])} root scripts + "
         f"{len([p for p in DATA['sizes'] if p.startswith('tools/')])} `tools/` helpers); "
-        f"{DATA['n_functions_hashed']} substantial functions fingerprinted.")
+        f"{DATA['n_functions_hashed']} substantial functions fingerprinted."
+    )
     add("- **Real, heavy code duplication exists**, concentrated in three places:")
-    add("  1. `rmcfull.py` ↔ `strip_python.py` — Jaccard **0.551**, containment **0.830** (4 646 shared 8-token shingles). "
+    add(
+        "  1. `rmcfull.py` ↔ `strip_python.py` — Jaccard **0.551**, containment **0.830** (4 646 shared 8-token shingles). "
         "Same module docstring, same CLI, 12+ identical functions. `striper_termux.py`, `tmc.py`, `rmc.py` share the same core (J 0.14–0.27)."
-       )
-    add("  2. `tools/migrate_logging_mp.py` ↔ `tools/migrate_os_path_mp.py` — Jaccard **0.924**, containment **0.970**: "
-        "near-identical batch drivers differing only in the migration they run.")
-    add("  3. `annot.py` ↔ `tools/infer_annotations_mp.py` — containment **0.376** (6 314 shared shingles): "
-        "the annotation-inference engine was copied from `annot.py` into the tools driver.")
-    add(f"- **{len(DATA['exact_cross'])} exact cross-file function-clone clusters** and "
+    )
+    add(
+        "  2. `tools/migrate_logging_mp.py` ↔ `tools/migrate_os_path_mp.py` — Jaccard **0.924**, containment **0.970**: "
+        "near-identical batch drivers differing only in the migration they run."
+    )
+    add(
+        "  3. `annot.py` ↔ `tools/infer_annotations_mp.py` — containment **0.376** (6 314 shared shingles): "
+        "the annotation-inference engine was copied from `annot.py` into the tools driver."
+    )
+    add(
+        f"- **{len(DATA['exact_cross'])} exact cross-file function-clone clusters** and "
         f"{len(DATA['norm_cross'])} normalized (renamed-locals) clusters were measured; the largest spans 6 files (`colorize_diff`)."
-       )
-    add("- **Functional overlap without code duplication**: 10+ pairs implement the same tool idea independently "
+    )
+    add(
+        "- **Functional overlap without code duplication**: 10+ pairs implement the same tool idea independently "
         "(consolidate/consolidator, dupf/dupfx, cron_explain/cronwhy, xztool/xztools, check_pypi_name/pkgname, "
         "mhtml/mhtml_to_html, reformat_python/reformatter, html-minify/html_minifier_terser, gmc/dmc, "
-        "git-rewrite-history/git_rewrite_history). These are consolidation candidates, not copy-paste.")
-    add("- A shared **CLI scaffolding template** (`_STATE` dict + `_Args(SimpleNamespace)` + Typer app wiring) appears in "
+        "git-rewrite-history/git_rewrite_history). These are consolidation candidates, not copy-paste."
+    )
+    add(
+        "- A shared **CLI scaffolding template** (`_STATE` dict + `_Args(SimpleNamespace)` + Typer app wiring) appears in "
         "**34 root scripts**; it inflates containment for otherwise unrelated tools and is *not* counted as functional overlap."
-       )
-    add("- Name trap: `pylocate.py` (PyPI substring search) and `pylocate_1.py` (file-name database builder) are **unrelated** despite the names."
-       )
+    )
+    add(
+        "- Name trap: `pylocate.py` (PyPI substring search) and `pylocate_1.py` (file-name database builder) are **unrelated** despite the names."
+    )
     add("")
     add("## Scope and exclusions")
     add("")
-    add("- Included: all 98 root `*.py` + 24 `tools/*.py`. `tools/` is listed in `.gitignore` but contains first-party "
+    add(
+        "- Included: all 98 root `*.py` + 24 `tools/*.py`. `tools/` is listed in `.gitignore` but contains first-party "
         "helper source (not vendored/generated code), so it was included and its findings are labelled; this is the one "
-        "documented deviation from strict ignore-file respect.")
-    add("- Excluded: `.git/`, `arena/` (helpers created by this run), caches/venvs/build dirs (none exist), "
+        "documented deviation from strict ignore-file respect."
+    )
+    add(
+        "- Excluded: `.git/`, `arena/` (helpers created by this run), caches/venvs/build dirs (none exist), "
         "`documented/` (does not exist at Phase 2 time). Extensionless symlinks (`ax -> ax.py`, …) are not counted twice."
-       )
-    add("- Vendored inline sections inside `git_rewrite_history.py` / `mhtml_to_html.py` are part of those files and were "
-        "left in; neither file produced an above-threshold pair, so vendoring does not distort the findings.")
+    )
+    add(
+        "- Vendored inline sections inside `git_rewrite_history.py` / `mhtml_to_html.py` are part of those files and were "
+        "left in; neither file produced an above-threshold pair, so vendoring does not distort the findings."
+    )
     add("")
     add("## Method (measured scores, not estimates)")
     add("")
-    add("**Metric 1 — file-level token shingles (code duplication).** Each file is tokenized with `tokenize`; comments, "
+    add(
+        "**Metric 1 — file-level token shingles (code duplication).** Each file is tokenized with `tokenize`; comments, "
         "string/number *contents*, indentation and blank lines are normalized away; identifiers, keywords and operators "
         "are kept verbatim. The stream is cut into overlapping 8-token windows, each BLAKE2b-hashed into a set `S(file)`."
-       )
+    )
     add("")
     add("```")
     add("Jaccard     J(A,B) = |S(A) ∩ S(B)| / |S(A) ∪ S(B)|      # overall duplication, 0..1")
     add("Containment C(A,B) = |S(A) ∩ S(B)| / min(|S(A)|,|S(B)|)  # 'A embedded in B', 0..1")
     add("```")
     add("")
-    add("Reported pairs: shared shingles ≥ 40 and (J ≥ 0.10 or C ≥ 0.25). J is size-sensitive (a small file inside a big "
+    add(
+        "Reported pairs: shared shingles ≥ 40 and (J ≥ 0.10 or C ≥ 0.25). J is size-sensitive (a small file inside a big "
         "one scores low J but high C); both are given so neither effect hides the other. Reproduce with "
-        "`python3 arena/similarity_analysis.py`.")
+        "`python3 arena/similarity_analysis.py`."
+    )
     add("")
-    add("**Metric 2 — function-level structural clones (functional-overlap evidence).** Functions with ≥ 4 body "
+    add(
+        "**Metric 2 — function-level structural clones (functional-overlap evidence).** Functions with ≥ 4 body "
         "statements and ≥ 40 AST nodes are hashed two ways after removing docstrings and positions: *exact* `ast.dump` "
         "(Type-1) and *normalized* with local identifiers (parameters, assigned names, function names, except/global "
         "names) replaced by `_` while called names, attributes, constants and control flow are kept (Type-2). Equal "
         "hashes across files form clone clusters with exact line ranges. This metric is identifier-renaming-proof but "
-        "conservative: restructured logic will not match.")
+        "conservative: restructured logic will not match."
+    )
     add("")
-    add("Confidence levels: **High** = measured clone/duplication verified by reading the code; **Medium** = measured "
-        "score or identical stated purpose + interface, not line-verified; **Low** = name/purpose adjacency only.")
+    add(
+        "Confidence levels: **High** = measured clone/duplication verified by reading the code; **Medium** = measured "
+        "score or identical stated purpose + interface, not line-verified; **Low** = name/purpose adjacency only."
+    )
     add("")
     add("## Detailed findings — code duplication")
     add("")
@@ -265,92 +289,124 @@ def md() -> str:
         p = pair(a, b)
         add(f"| `{a}` ↔ `{b}` | {p['jaccard']:.3f} | {p['containment']:.3f} | {p['shared']} |")
     add("")
-    add("`rmcfull.py` and `strip_python.py` even carry the **same module docstring** "
+    add(
+        "`rmcfull.py` and `strip_python.py` even carry the **same module docstring** "
         '("Strip Python comments/docstrings recursively, updating files atomically."). Verified identical functions '
-        "(line ranges from the clone index):")
+        "(line ranges from the clone index):"
+    )
     add("")
-    add("- `make_diff` — rmcfull.py:258-267 ↔ strip_python.py:274-286 ↔ striper_termux.py:272-284 ↔ tmc.py:347-359 (verified by reading)"
-       )
+    add(
+        "- `make_diff` — rmcfull.py:258-267 ↔ strip_python.py:274-286 ↔ striper_termux.py:272-284 ↔ tmc.py:347-359 (verified by reading)"
+    )
     add("- `create_backup` — rmcfull.py:270-283 ↔ strip_python.py:289-302 ↔ striper_termux.py:287-300 ↔ tmc.py:362-374")
     add("- `_collect_comments` — rmcfull.py:95-118 ↔ strip_python.py:104-127 ↔ striper_termux.py:93-116")
     add("- `should_skip` — rmcfull.py:554-571 ↔ strip_python.py:657-674")
     add("- `_is_docstring` / `_strip_suite` / `leave_Module` — rmcfull.py:384-453 ↔ strip_python.py:424-493")
     add("- `colorize_diff` — rmcfull.py:746-765 ↔ strip_python.py:980-997 ↔ striper_termux.py:359-376")
-    add("- `_collect_docstrings` / `strip` / `_apply` / `remove_blank_lines` — strip_python.py:129-327 ↔ striper_termux.py:118-325"
-       )
+    add(
+        "- `_collect_docstrings` / `strip` / `_apply` / `remove_blank_lines` — strip_python.py:129-327 ↔ striper_termux.py:118-325"
+    )
     add("- `on_leave` / `_is_docstring` / `_rewrite` — rmc.py:172-347 ↔ tmc.py:124-259")
     add("")
-    add("Explanation: these are generations of the same tool (libcst-based strippers), forked and re-wrapped rather than "
+    add(
+        "Explanation: these are generations of the same tool (libcst-based strippers), forked and re-wrapped rather than "
         "shared via import. `trmc.py`, `safe_rmc.py`, `py_strip.py`, `clean-py.py` state the same purpose but fall below "
-        "the token thresholds (independent or heavily reworked implementations — functional overlap only).")
+        "the token thresholds (independent or heavily reworked implementations — functional overlap only)."
+    )
     add("")
     add("### F2. tools/ migration drivers — High confidence")
     add("")
     p = pair("tools/migrate_logging_mp.py", "tools/migrate_os_path_mp.py")
-    add(f"- `tools/migrate_logging_mp.py` ↔ `tools/migrate_os_path_mp.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f} "
-        f"({p['shared']} shared shingles). Same batch driver, different migration payload.")
+    add(
+        f"- `tools/migrate_logging_mp.py` ↔ `tools/migrate_os_path_mp.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f} "
+        f"({p['shared']} shared shingles). Same batch driver, different migration payload."
+    )
     p = pair("tools/migrate_logging.py", "tools/migrate_os_path.py")
     add(f"- Non-mp twins: J={p['jaccard']:.3f}, C={p['containment']:.3f}.")
-    add("- `colorize_diff` is byte-identical in 6 drivers: tools/document_sources_mp.py:141-155, "
+    add(
+        "- `colorize_diff` is byte-identical in 6 drivers: tools/document_sources_mp.py:141-155, "
         "tools/documentation_inventory_mp.py:40-54, tools/migrate_logging_mp.py:36-50, tools/migrate_os_path_mp.py:36-50, "
-        "tools/run_document_batches_mp.py:46-60, tools/run_typer_batches_mp.py:112-126.")
-    add("- `*_mp.py` vs non-mp versions are parallel implementations of the same driver "
+        "tools/run_document_batches_mp.py:46-60, tools/run_typer_batches_mp.py:112-126."
+    )
+    add(
+        "- `*_mp.py` vs non-mp versions are parallel implementations of the same driver "
         "(document_sources J=0.437; documentation_inventory J=0.301; verify_documented J=0.251; run_document_batches J=0.185; "
-        "verify_py311 J=0.112; audit_migrations J=0.101).")
+        "verify_py311 J=0.112; audit_migrations J=0.101)."
+    )
     add("")
     add("### F3. annot.py ↔ tools/infer_annotations_mp.py — High confidence")
     add("")
     p = pair("annot.py", "tools/infer_annotations_mp.py")
-    add(f"J={p['jaccard']:.3f}, C={p['containment']:.3f}, {p['shared']} shared shingles. Exact clones: `atom_re` "
+    add(
+        f"J={p['jaccard']:.3f}, C={p['containment']:.3f}, {p['shared']} shared shingles. Exact clones: `atom_re` "
         "(annot.py:1137-1143 ↔ tools:835-841), `_union_none` (1547-1557 ↔ 1098-1108), `encoding_problem` "
         "(3945-3957 ↔ 3062-3074), `merge_edits` (3982-3990 ↔ 2973-2981), `diff_stats` (4063-4067 ↔ 3115-3119). "
-        "The inference engine inside `annot.py` was copied into the driver.")
+        "The inference engine inside `annot.py` was copied into the driver."
+    )
     add("")
     add("### F4. Tree-sitter / Termux cleaners — Medium confidence")
     add("")
     p = pair("ts_cleaner.py", "tscleaner.py")
-    add(f"- `ts_cleaner.py` ↔ `tscleaner.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f}; `_regressed` is a renamed-locals "
-        "clone (ts_cleaner.py:202-217 ↔ tscleaner.py:943-950). Both strip comments via tree-sitter.")
+    add(
+        f"- `ts_cleaner.py` ↔ `tscleaner.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f}; `_regressed` is a renamed-locals "
+        "clone (ts_cleaner.py:202-217 ↔ tscleaner.py:943-950). Both strip comments via tree-sitter."
+    )
     p = pair("tcleaner.py", "termux_cleaner.py")
-    add(f"- `tcleaner.py` ↔ `termux_cleaner.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f} — shared helpers, "
-        "same cleaning purpose.")
+    add(
+        f"- `tcleaner.py` ↔ `termux_cleaner.py`: J={p['jaccard']:.3f}, C={p['containment']:.3f} — shared helpers, "
+        "same cleaning purpose."
+    )
     add("")
     add("### F5. Git helpers — High confidence (clones), Medium (purpose overlap)")
     add("")
-    add("- `git-changelog.py` ↔ `git-trim.py`: exact clones `_git_env` (311-320 ↔ 165-175) and `configure_logging` "
-        "(3536-3549 ↔ 1840-1855).")
-    add("- `git-trim.py` ↔ `git-prune-merged.py`: both bulk-delete merged branches (stated purpose); no measured token "
-        "duplication — functional overlap only.")
-    add("- `git-rewrite-history.py` ↔ `git_rewrite_history.py`: same stated tool (safe bulk history rewrite planner); "
-        "independent implementations, no measured duplication — functional overlap only.")
+    add(
+        "- `git-changelog.py` ↔ `git-trim.py`: exact clones `_git_env` (311-320 ↔ 165-175) and `configure_logging` "
+        "(3536-3549 ↔ 1840-1855)."
+    )
+    add(
+        "- `git-trim.py` ↔ `git-prune-merged.py`: both bulk-delete merged branches (stated purpose); no measured token "
+        "duplication — functional overlap only."
+    )
+    add(
+        "- `git-rewrite-history.py` ↔ `git_rewrite_history.py`: same stated tool (safe bulk history rewrite planner); "
+        "independent implementations, no measured duplication — functional overlap only."
+    )
     add("")
     add("### F6. Within-file clones — High confidence")
     add("")
-    add("- `pyocr.py`: `TesseractError.__init__` (87-92) ≡ `CuneiformError.__init__` (96-101); "
+    add(
+        "- `pyocr.py`: `TesseractError.__init__` (87-92) ≡ `CuneiformError.__init__` (96-101); "
         "`write_file` (582-590) ≡ `write_file` (638-646) in two backend classes. Small, deliberate parallel classes; "
-        "low-value dedup target.")
+        "low-value dedup target."
+    )
     add("")
     add("### F7. Shared CLI scaffolding — boilerplate, NOT functional overlap")
     add("")
-    add("34 root scripts share a `_STATE: dict[str, object]` + `class _Args(SimpleNamespace)` + Typer wiring template. "
+    add(
+        "34 root scripts share a `_STATE: dict[str, object]` + `class _Args(SimpleNamespace)` + Typer wiring template. "
         "Measured example: 170-token identical block `html-minify.py:23-51` ↔ `json_merger.py:31-59`; also "
         "`html-minify.py:190-205` ↔ `json_merger.py:319-334` (54 tokens). This explains high-containment/low-Jaccard "
         "pairs like html-minify↔sortplan (C=0.250), html-minify↔sonic (C=0.255), git-prune-merged↔html-minify (C=0.254). "
-        "Per the analysis rules, shared boilerplate alone is not evidence of functional overlap.")
+        "Per the analysis rules, shared boilerplate alone is not evidence of functional overlap."
+    )
     add("")
     add("## Detailed findings — functional overlap without measured duplication")
     add("")
-    add("All pairs below state the same purpose in their docstrings/CLI help and expose equivalent interfaces, but share "
+    add(
+        "All pairs below state the same purpose in their docstrings/CLI help and expose equivalent interfaces, but share "
         "no above-threshold token overlap or function clones. Confidence: Medium (purpose + interface inspected, "
-        "implementations independent). Consolidation would be a design decision, not a dedup.")
+        "implementations independent). Consolidation would be a design decision, not a dedup."
+    )
     add("")
     add("| Pair / group | Shared purpose | Evidence |")
     add("|---|---|---|")
-    add("| `consolidate.py` / `consolidator.py` | Flatten a Python package into one module | identical docstring intent |"
-       )
+    add(
+        "| `consolidate.py` / `consolidator.py` | Flatten a Python package into one module | identical docstring intent |"
+    )
     add("| `dupf.py` / `dupfx.py` | Find (and remove) duplicate files by content | CLI help text |")
-    add("| `pydup.py` / `dedupe-py.py` | Find duplicate Python definitions (AST-level) | docstrings; adjacent to dupf/dupfx |"
-       )
+    add(
+        "| `pydup.py` / `dedupe-py.py` | Find duplicate Python definitions (AST-level) | docstrings; adjacent to dupf/dupfx |"
+    )
     add("| `cron_explain.py` / `cronwhy.py` | Explain cron expressions, next runs | docstrings |")
     add("| `xztool.py` / `xztools.py` | Unified compression/decompression CLI | docstrings |")
     add("| `check_pypi_name.py` / `pkgname.py` | PyPI name availability + similarity | docstrings |")
@@ -358,13 +414,16 @@ def md() -> str:
     add("| `reformat_python.py` / `reformatter.py` | Restore indentation to flattened Python | docstrings |")
     add("| `html-minify.py` / `html_minifier_terser.py` | HTML minification | docstrings |")
     add("| `gmc.py` / `dmc.py` | Midnight Commander clone for terminals | CLI description strings |")
-    add("| `shorten_names.py` / `shortener.py` | Shorten Python identifier names | shortener imports `codeutils.shorten_names` and maps it over files |"
-       )
-    add("| `similarity_check.py` / `fuzzycmp.py` | Text/file similarity scoring | adjacent scope (repo grouping vs pairwise fuzzy compare); Low confidence |"
-       )
+    add(
+        "| `shorten_names.py` / `shortener.py` | Shorten Python identifier names | shortener imports `codeutils.shorten_names` and maps it over files |"
+    )
+    add(
+        "| `similarity_check.py` / `fuzzycmp.py` | Text/file similarity scoring | adjacent scope (repo grouping vs pairwise fuzzy compare); Low confidence |"
+    )
     add("")
-    add("**Not overlap:** `pylocate.py` (PyPI search) vs `pylocate_1.py` (local file-name index) — similar names, different tools."
-       )
+    add(
+        "**Not overlap:** `pylocate.py` (PyPI search) vs `pylocate_1.py` (local file-name index) — similar names, different tools."
+    )
     add("")
     add("## All above-threshold file pairs (measured)")
     add("")
@@ -381,8 +440,9 @@ def md() -> str:
         ms = "; ".join(f"`{m['file']}:{m['lines'][0]}-{m['lines'][1]}` `{m['name']}`" for m in r["members"])
         add(f"- [{r['n_funcs']} funcs / {r['n_files']} files] {ms}")
     add("")
-    add(f"{len(DATA['norm_cross'])} normalized cross-file clusters (Type-2, renamed locals; superset of the above plus):"
-       )
+    add(
+        f"{len(DATA['norm_cross'])} normalized cross-file clusters (Type-2, renamed locals; superset of the above plus):"
+    )
     add("")
     exact_keys = {tuple((m["file"], m["name"]) for m in r["members"]) for r in DATA["exact_cross"]}
     for r in DATA["norm_cross"]:
@@ -392,16 +452,23 @@ def md() -> str:
         ms = "; ".join(f"`{m['file']}:{m['lines'][0]}-{m['lines'][1]}` `{m['name']}`" for m in r["members"])
         add(f"- [{r['n_funcs']} funcs / {r['n_files']} files] {ms}")
     add("")
-    add("Same-file exact clusters: " +
-        "; ".join(f"`{r['members'][0]['file']}` " + " ≡ ".join(f"`{m['name']}` ({m['lines'][0]}-{m['lines'][1]})"
-                                                               for m in r["members"])
-                  for r in DATA["exact_same_file"]) + ".")
+    add(
+        "Same-file exact clusters: "
+        + "; ".join(
+            f"`{r['members'][0]['file']}` "
+            + " ≡ ".join(f"`{m['name']}` ({m['lines'][0]}-{m['lines'][1]})" for m in r["members"])
+            for r in DATA["exact_same_file"]
+        )
+        + "."
+    )
     add("")
     add("## Recommendations (for human decision, not applied)")
     add("")
     add("1. Pick one canonical stripper (rmcfull/strip_python are the same tool) and retire or symlink the forks.")
-    add("2. Extract `colorize_diff`, `make_diff`, `create_backup`, `_git_env`, `configure_logging` into a shared helper "
-        "module if the collection's single-file philosophy allows it.")
+    add(
+        "2. Extract `colorize_diff`, `make_diff`, `create_backup`, `_git_env`, `configure_logging` into a shared helper "
+        "module if the collection's single-file philosophy allows it."
+    )
     add("3. Merge the two migrate_*_mp drivers into one parameterized driver.")
     add("4. Treat the functional-overlap pairs as a product decision (which tool to keep), not a refactor.")
     add("")
@@ -419,7 +486,7 @@ def svg() -> str:
     fam_heights = []
     for _, members, _, _ in FAMILIES:
         fam_heights.append(46 + len(members) * 18 + 26)
-    rows = [FAMILIES[i:i + 3] for i in range(0, len(FAMILIES), 3)]
+    rows = [FAMILIES[i : i + 3] for i in range(0, len(FAMILIES), 3)]
     row_heights = [max(fam_heights[i * 3 + j] for j in range(len(row))) for i, row in enumerate(rows)]
     H = fam_y + sum(row_heights) + 40
     S: list[str] = []

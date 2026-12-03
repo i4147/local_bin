@@ -101,8 +101,13 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
     if found is None:
         return
     table, name_col, month_col, all_col, is_fts = found
-    if (table == DEFAULT_TABLE and name_col == "name" and month_col == "monthly" and all_col == "all_time" and
-            not is_fts):
+    if (
+        table == DEFAULT_TABLE
+        and name_col == "name"
+        and month_col == "monthly"
+        and all_col == "all_time"
+        and not is_fts
+    ):
         return
     print(
         "Migrating old schema to compact format (run -u for full rebuild)...",
@@ -131,8 +136,10 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
     con.execute(f"DROP TABLE IF EXISTS {q_table}")
     for suffix in ("_data", "_idx", "_docsize", "_config"):
         con.execute(f'DROP TABLE IF EXISTS "{table}{suffix}"')
-    con.execute("CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
-                "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
+    con.execute(
+        "CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
+        "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID"
+    )
     con.executemany("INSERT INTO packages (name, monthly, all_time) VALUES (?, ?, ?)", records)
     con.commit()
     con.execute("VACUUM")
@@ -227,8 +234,10 @@ def build_database(con: sqlite3.Connection, records: list[tuple[str, int, int]])
     con.execute(f"DROP TABLE IF EXISTS {DEFAULT_TABLE}")
     for suffix in ("_data", "_idx", "_docsize", "_config"):
         con.execute(f'DROP TABLE IF EXISTS "{DEFAULT_TABLE}{suffix}"')
-    con.execute("CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
-                "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
+    con.execute(
+        "CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
+        "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID"
+    )
     records.sort(key=lambda r: r[0])
     con.executemany("INSERT INTO packages (name, monthly, all_time) VALUES (?, ?, ?)", records)
     con.commit()
@@ -435,8 +444,7 @@ def main() -> int:
     ap.add_argument(
         "--online",
         action="store_true",
-        help=
-        "search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)",
+        help="search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)",
     )
     ap.add_argument(
         "--db",
@@ -589,8 +597,13 @@ def main() -> int:
             if found is None:
                 sys.exit("No package table found in database. Run with -u to initialize it.")
             table, name_col, month_col, all_col, is_fts = found
-            needs_migrate = not (table == DEFAULT_TABLE and name_col == "name" and month_col == "monthly" and
-                                 all_col == "all_time" and not is_fts)
+            needs_migrate = not (
+                table == DEFAULT_TABLE
+                and name_col == "name"
+                and month_col == "monthly"
+                and all_col == "all_time"
+                and not is_fts
+            )
             if needs_migrate:
                 con.close()
                 con = connect_db(db_path, readonly=False)

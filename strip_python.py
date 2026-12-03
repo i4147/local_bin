@@ -96,8 +96,11 @@ class ASTStripper:
     def _keep_comment(self, text: str, row: int) -> bool:
         if self.strip_all:
             return False
-        return bool((row == 0 and text.startswith("#!")) or
-                    (row < 2 and self._COOKIE_RE.search(text.encode("utf-8"))) or self._DIRECTIVE_RE.match(text))
+        return bool(
+            (row == 0 and text.startswith("#!"))
+            or (row < 2 and self._COOKIE_RE.search(text.encode("utf-8")))
+            or self._DIRECTIVE_RE.match(text)
+        )
 
     def _collect_comments(self, src: bytes) -> list[_Edit]:
         source = src.decode("utf-8")
@@ -115,11 +118,11 @@ class ASTStripper:
             line = lines[row - 1]
             line_start = offsets[row - 1]
             start = line_start + len(line[:column].encode("utf-8"))
-            end = line_start + len(line[:token.end[1]].encode("utf-8"))
+            end = line_start + len(line[: token.end[1]].encode("utf-8"))
             if not src[line_start:start].strip(b" \t"):
                 edits.append((line_start, self._line_end(src, end), b""))
             else:
-                while start > line_start and src[start - 1:start] in (b" ", b"\t"):
+                while start > line_start and src[start - 1 : start] in (b" ", b"\t"):
                     start -= 1
                 edits.append((start, end, b""))
         return edits
@@ -138,8 +141,11 @@ class ASTStripper:
             if not node.body:
                 continue
             first = node.body[0]
-            if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and
-                    isinstance(first.value.value, str)):
+            if not (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
                 continue
             start = offsets[first.lineno - 1] + first.col_offset
             assert first.end_lineno is not None and first.end_col_offset is not None
@@ -147,20 +153,23 @@ class ASTStripper:
             line_start = self._line_start(src, start)
             line_end = self._line_end(src, end)
             alone_on_lines = not src[line_start:start].strip() and not src[end:line_end].strip()
-            next_is_string = (len(node.body) > 1 and isinstance(node.body[1], ast.Expr) and
-                              isinstance(node.body[1].value, ast.Constant) and
-                              isinstance(node.body[1].value.value, str))
+            next_is_string = (
+                len(node.body) > 1
+                and isinstance(node.body[1], ast.Expr)
+                and isinstance(node.body[1].value, ast.Constant)
+                and isinstance(node.body[1].value.value, str)
+            )
             if alone_on_lines and not next_is_string and (isinstance(node, ast.Module) or len(node.body) > 1):
                 edits.append((line_start, line_end, b""))
             elif isinstance(node, ast.Module) and not next_is_string:
                 # A pass here would break a following __future__ import. Remove
                 # a separating semicolon as well, without reformatting the rest.
                 tail = end
-                while tail < len(src) and src[tail:tail + 1] in (b" ", b"\t"):
+                while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
                     tail += 1
-                if src[tail:tail + 1] == b";":
+                if src[tail : tail + 1] == b";":
                     tail += 1
-                    while tail < len(src) and src[tail:tail + 1] in (b" ", b"\t"):
+                    while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
                         tail += 1
                     end = tail
                 edits.append((start, end, b""))
@@ -270,10 +279,10 @@ def make_diff(before: str, after: str, name: str) -> str:
 
     output: list[str] = []
     for line in difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{name}",
-            tofile=f"b/{name}",
+        before.splitlines(keepends=True),
+        after.splitlines(keepends=True),
+        fromfile=f"a/{name}",
+        tofile=f"b/{name}",
     ):
         output.append(line)
         if not line.endswith("\n"):
@@ -347,23 +356,25 @@ class TSStripper(ASTStripper):
             if node.type != "comment":
                 stack.extend(reversed(node.children))
                 continue
-            text = src[node.start_byte:node.end_byte]
+            text = src[node.start_byte : node.end_byte]
             row = node.start_point.row
             if self._keep_comment(text.decode("utf-8"), row):
                 continue
             start = self._line_start(src, node.start_byte)
-            if not src[start:node.start_byte].strip(b" \t"):
+            if not src[start : node.start_byte].strip(b" \t"):
                 edits.append((start, self._line_end(src, node.end_byte), b""))
             else:
                 start = node.start_byte
-                while start and src[start - 1:start] in (b" ", b"\t"):
+                while start and src[start - 1 : start] in (b" ", b"\t"):
                     start -= 1
                 # Leave newline characters untouched, including CRLF.
                 edits.append((start, node.end_byte, b""))
         return edits
 
 
-def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type[CSTTransformer]]:
+def _cst_transformer_types(
+    strip_all: bool,
+) -> tuple[type[CSTTransformer], type[CSTTransformer]]:
     import libcst as cst
 
     thread = threading.current_thread()
@@ -378,7 +389,6 @@ def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type
         return cache[strip_all]
 
     class _CommentRemover(cst.CSTTransformer):
-
         def __init__(self) -> None:
             self._header_comments: set[int] = set()
 
@@ -386,17 +396,21 @@ def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type
             if not strip_all:
                 for row, line in enumerate(node.header[:2]):
                     comment = line.comment
-                    if comment is not None and ((row == 0 and comment.value.startswith("#!")) or
-                                                ASTStripper._COOKIE_RE.search(comment.value.encode("utf-8"))):
+                    if comment is not None and (
+                        (row == 0 and comment.value.startswith("#!"))
+                        or ASTStripper._COOKIE_RE.search(comment.value.encode("utf-8"))
+                    ):
                         self._header_comments.add(id(comment))
             return True
 
         def _keep(self, comment: cst.Comment) -> bool:
             return not strip_all and bool(
-                id(comment) in self._header_comments or ASTStripper._DIRECTIVE_RE.match(comment.value))
+                id(comment) in self._header_comments or ASTStripper._DIRECTIVE_RE.match(comment.value)
+            )
 
-        def leave_EmptyLine(self, original_node: cst.EmptyLine,
-                            updated_node: cst.EmptyLine) -> cst.EmptyLine | cst.RemovalSentinel:
+        def leave_EmptyLine(
+            self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
+        ) -> cst.EmptyLine | cst.RemovalSentinel:
             if original_node.comment is not None and not self._keep(original_node.comment):
                 return cst.RemoveFromParent()
             return updated_node
@@ -411,7 +425,6 @@ def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type
             return updated_node
 
     class _DocstringRemover(cst.CSTTransformer):
-
         @staticmethod
         def _is_docstring(expr: cst.CSTNode) -> bool:
             # SimpleString also includes bytes literals, which are NOT docstrings.
@@ -440,9 +453,14 @@ def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type
                 return suite
             if not self._is_docstring(first.body[0]):
                 return suite
-            if (len(first.body) == 1 and len(suite.body) > 1 and first.trailing_whitespace.comment is None and
-                    not (isinstance(suite.body[1], cst.SimpleStatementLine) and
-                         self._is_docstring(suite.body[1].body[0]))):
+            if (
+                len(first.body) == 1
+                and len(suite.body) > 1
+                and first.trailing_whitespace.comment is None
+                and not (
+                    isinstance(suite.body[1], cst.SimpleStatementLine) and self._is_docstring(suite.body[1].body[0])
+                )
+            ):
                 rest = list(suite.body[1:])
                 next_stmt = rest[0]
                 assert isinstance(next_stmt, (cst.SimpleStatementLine, cst.BaseCompoundStatement))
@@ -460,13 +478,18 @@ def _cst_transformer_types(strip_all: bool,) -> tuple[type[CSTTransformer], type
             if not self._is_docstring(first.body[0]):
                 return updated_node
             if len(first.body) > 1:
-                remaining = ([cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]]
-                             if self._is_docstring(first.body[1]) else list(first.body[1:]))
+                remaining = (
+                    [cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]]
+                    if self._is_docstring(first.body[1])
+                    else list(first.body[1:])
+                )
                 replacement = first.with_changes(body=remaining)
                 return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
-            next_is_string = (len(updated_node.body) > 1 and
-                              isinstance(updated_node.body[1], cst.SimpleStatementLine) and
-                              self._is_docstring(updated_node.body[1].body[0]))
+            next_is_string = (
+                len(updated_node.body) > 1
+                and isinstance(updated_node.body[1], cst.SimpleStatementLine)
+                and self._is_docstring(updated_node.body[1].body[0])
+            )
             if next_is_string:
                 replacement = first.with_changes(body=[cst.Pass()])
                 return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
@@ -532,7 +555,6 @@ class Task:
 
 
 class _WorkerState:
-
     def __init__(self) -> None:
         self.strippers: dict[tuple[str, bool, bool, bool, bool], ASTStripper] = {}
 
@@ -642,8 +664,7 @@ SKIP_DIRS: frozenset[str] = frozenset({
 class WalkFiles(Protocol):
     """Describe the WalkFiles interface."""
 
-    def __call__(self, root: str | Path, /) -> list[Path]:
-        ...
+    def __call__(self, root: str | Path, /) -> list[Path]: ...
 
 
 def should_skip(path: Path, root_dir: Path) -> bool:
@@ -739,15 +760,16 @@ def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
     except ValueError:
         return True
     return any(
-        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns
+    )
 
 
 def pathlib_walk_files(
-        root_dir: Path,
-        *,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    root_dir: Path,
+    *,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     """Lazy pathlib traversal; excluded directories are never opened."""
     if has_symlink_component(root_dir) or is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
@@ -787,12 +809,12 @@ def pathlib_walk_files(
 
 
 def iter_python_files(
-        root_dir: Path,
-        *,
-        use_fastwalk: bool = False,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    root_dir: Path,
+    *,
+    use_fastwalk: bool = False,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     """Yield Python files; only the fastwalk path requires ancestor rechecking."""
     root_dir = root_dir.expanduser().absolute()
@@ -800,8 +822,12 @@ def iter_python_files(
         return
     mode = root_dir.stat().st_mode  # Raises for missing inputs instead of hiding errors.
     if stat.S_ISREG(mode):
-        if (not should_skip(root_dir, root_dir.parent) and root_dir.parent.name not in exclude_dirs and
-                not is_excluded(root_dir, root_dir.parent, excludes) and is_python_file(root_dir, issues)):
+        if (
+            not should_skip(root_dir, root_dir.parent)
+            and root_dir.parent.name not in exclude_dirs
+            and not is_excluded(root_dir, root_dir.parent, excludes)
+            and is_python_file(root_dir, issues)
+        ):
             yield root_dir
         return
     if not stat.S_ISDIR(mode):
@@ -820,12 +846,18 @@ def iter_python_files(
                     continue
                 parent_ok = safe_parents.get(path.parent)
                 if parent_ok is None:
-                    parent_ok = (not any(part in SKIP_DIRS or part in exclude_dirs or part.endswith(".egg-info")
-                                         for part in relative.parts[:-1]) and not any(
-                                             is_excluded(parent, root_dir, excludes)
-                                             for parent in path.parents
-                                             if parent != root_dir and root_dir in parent.parents) and
-                                 not has_symlink_component(path.parent))
+                    parent_ok = (
+                        not any(
+                            part in SKIP_DIRS or part in exclude_dirs or part.endswith(".egg-info")
+                            for part in relative.parts[:-1]
+                        )
+                        and not any(
+                            is_excluded(parent, root_dir, excludes)
+                            for parent in path.parents
+                            if parent != root_dir and root_dir in parent.parents
+                        )
+                        and not has_symlink_component(path.parent)
+                    )
                     safe_parents[path.parent] = parent_ok
                 if parent_ok and stat.S_ISREG(path.lstat().st_mode) and is_python_file(path, issues):
                     yield path
@@ -839,23 +871,23 @@ def iter_python_files(
 
 
 def iter_input_files(
-        inputs: Iterable[Path],
-        *,
-        use_fastwalk: bool = False,
-        exclude_dirs: frozenset[str] = frozenset(),
-        excludes: tuple[str, ...] = (),
-        issues: list[DiscoveryIssue] | None = None,
+    inputs: Iterable[Path],
+    *,
+    use_fastwalk: bool = False,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
     """Deduplicate overlapping inputs; keep processing after traversal errors."""
     seen: set[Path] = set()
     for input_path in inputs:
         try:
             for path in iter_python_files(
-                    input_path,
-                    use_fastwalk=use_fastwalk,
-                    exclude_dirs=exclude_dirs,
-                    excludes=excludes,
-                    issues=issues,
+                input_path,
+                use_fastwalk=use_fastwalk,
+                exclude_dirs=exclude_dirs,
+                excludes=excludes,
+                issues=issues,
             ):
                 if path not in seen:
                     seen.add(path)
@@ -929,12 +961,14 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
                 for backend in {task.options.backend for task in tasks}:
                     problem = executor.submit(check_interpreter_backend, backend).result()
                     if problem:
-                        raise RuntimeError(f"{backend} cannot run in InterpreterPoolExecutor: {problem}. "
-                                           "Use -b ast or --pool-method cf.process instead.")
-                payloads = (json.dumps({
-                    "path": str(task.path),
-                    "options": asdict(task.options)
-                }).encode("utf-8") for task in tasks)
+                        raise RuntimeError(
+                            f"{backend} cannot run in InterpreterPoolExecutor: {problem}. "
+                            "Use -b ast or --pool-method cf.process instead."
+                        )
+                payloads = (
+                    json.dumps({"path": str(task.path), "options": asdict(task.options)}).encode("utf-8")
+                    for task in tasks
+                )
                 for payload in executor.map(process_file_wire, payloads):
                     yield result_from_wire(payload)
             else:
@@ -944,8 +978,9 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
             from joblib import Parallel, delayed
         except ImportError as exc:
             raise RuntimeError("Install joblib: python -m pip install joblib") from exc
-        yield from Parallel(n_jobs=workers, backend="loky",
-                            return_as="generator")(delayed(process_file)(task) for task in tasks)
+        yield from Parallel(n_jobs=workers, backend="loky", return_as="generator")(
+            delayed(process_file)(task) for task in tasks
+        )
 
 
 def write_json_report(path: Path, report: dict[str, object]) -> None:
@@ -969,8 +1004,17 @@ def colorize_diff(diff: str, color: bool) -> str:
         return diff
     output: list[str] = []
     for line in diff.splitlines(keepends=True):
-        code = ("1" if line.startswith(("---", "+++")) else "32"
-                if line.startswith("+") else "31" if line.startswith("-") else "36" if line.startswith("@@") else "")
+        code = (
+            "1"
+            if line.startswith(("---", "+++"))
+            else "32"
+            if line.startswith("+")
+            else "31"
+            if line.startswith("-")
+            else "36"
+            if line.startswith("@@")
+            else ""
+        )
         output.append(f"\033[{code}m{line}\033[0m" if code else line)
     return "".join(output)
 
@@ -1148,8 +1192,8 @@ def main() -> int:
             sys.stderr,
             level=args.log_level,
             format=log_format,
-            colorize=args.color == "always" or
-            (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
+            colorize=args.color == "always"
+            or (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
         )
     try:
         logger.add(
@@ -1193,7 +1237,8 @@ def main() -> int:
                 exclude_dirs=frozenset(args.exclude_dir),
                 excludes=tuple(args.exclude),
                 issues=discovery_issues,
-            ))
+            )
+        )
         outputs = {
             Path(output).absolute()
             for output in (args.error_log, args.log_file, args.report_json)
@@ -1256,8 +1301,9 @@ def main() -> int:
                     })
                 if result.error:
                     errors += 1
-                    logger.bind(traceback=result.traceback,
-                                file_path=str(result.path)).error("{}: {}", result.path.name, result.error)
+                    logger.bind(traceback=result.traceback, file_path=str(result.path)).error(
+                        "{}: {}", result.path.name, result.error
+                    )
                 else:
                     total += result.saved
                     changed += result.modified
@@ -1311,18 +1357,20 @@ def main() -> int:
                     "errors": errors,
                     "source_bytes_reduced": total,
                     "elapsed_seconds": perf_counter() - started,
-                    "discovery_errors": [{
-                        "path": str(issue.path),
-                        "error": issue.error
-                    } for issue in discovery_issues],
+                    "discovery_errors": [{"path": str(issue.path), "error": issue.error} for issue in discovery_issues],
                     "files": report_rows,
                 },
             )
         except Exception as exc:
             errors += 1
             logger.exception("Cannot write JSON report {}: {}", args.report_json, exc)
-    label = ("Potential source bytes reduced"
-             if args.dryrun else "Total source bytes reduced" if args.backup else "Total space freed")
+    label = (
+        "Potential source bytes reduced"
+        if args.dryrun
+        else "Total source bytes reduced"
+        if args.backup
+        else "Total space freed"
+    )
     print(f"\n{label}: {green(total)} bytes")
     if args.dryrun:
         print(f"Dry run: {changed} file(s) would change; no source files or backups written.")

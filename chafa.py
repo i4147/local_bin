@@ -119,7 +119,7 @@ _TWO_PI: float = 6.283185
 
 def rgb_to_din99d(rgb: np.ndarray) -> np.ndarray:
     c = rgb.astype(np.float64) * (1.0 / 255.0)
-    lin = np.where(c <= 0.04045, c * (1.0 / 12.92), ((c + 0.055) * (1.0 / 1.055))**2.4)
+    lin = np.where(c <= 0.04045, c * (1.0 / 12.92), ((c + 0.055) * (1.0 / 1.055)) ** 2.4)
     r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
     x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
     y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
@@ -198,7 +198,6 @@ TERM_256_RGB = np.array(_build_term_256(), dtype=np.uint8)
 
 
 class Palette:
-
     def __init__(
         self,
         kind: str,
@@ -569,7 +568,8 @@ SYM_DATA_B64: str = (
     "lHOkkVKW6wZ6ckqy1kAvSQdHeu+0Z8OBpkG5MboXnkFLEZEx0LyoiEaBllkvY63kqIiWn4KAakrH96T1kIRRWBuy0tDR/iNUGjo6TkkyBujBiq"
     "a/gNj/e6HDljEMivOaPEjjpIE/SM9BMXtJHqTXoLbwB+k9aCj8AXrOMZvql61f40+kc8xSAn8iFWN2eKH54Zxj9jSO/Yd0jll3nvC+8PyJdK1J"
     "Y7npCxdSElP0RaEvL0AvteZ3y31QB1+azO+eBiHUyNkwfgmp3eZKrwKpk/Uy7bHVS7V+q7fnYZBOO4+sDGtz3PpLSz5lvaxV10ZpvffWI0rT1i"
-    "pa7yMpqzdvdJT8H7oWzfA=")
+    "pa7yMpqzdvdJT8H7oWzfA="
+)
 _SYMBOLS: dict[int, Symbol] | None = None
 
 
@@ -879,7 +879,8 @@ BLUE_NOISE_B64: str = (
     "Mvpw77T+XCgctt3C6lcHHArTwYtyAGEo/LuZNhQWdiiuktVtJ8ejxlMIr+73Mzm4z2tz5CIDdpSLRSx8qj5nJr/zxU2FN9Ik81veoXdpztfGh2"
     "kf4VPtvjg+6r6fgSz00uuvpbF6Xs35iIEPaxSf1ALEVtL7C+AXohjb1wtNSTowjelsEQdEUY3f0LUQHOPXcxW8hPj6ukY7YK/kHAhf4H25EBs0"
     "sDF1cuvBHdnQ2w5XBXENuxn2/oZEGE7U33ahlM0PPkPZ1WA/hMB8SBfqKquzlNQZgB/fqkDwTfg4tpFQCGnsfgmE4qBKYoodAd87tAOfU/XTEL"
-    "VC7OfP6U0=")
+    "VC7OfP6U0="
+)
 _TEXTURE_DIM: int = 16
 
 
@@ -1049,7 +1050,7 @@ def _round_up_mult(v: int, m: int) -> int:
 
 def boost_saturation(rgb: np.ndarray) -> None:
     f = rgb.astype(np.float32)
-    p = np.sqrt(f[..., 0]**2 * 0.299 + f[..., 1]**2 * 0.587 + f[..., 2]**2 * 0.144)
+    p = np.sqrt(f[..., 0] ** 2 * 0.299 + f[..., 1] ** 2 * 0.587 + f[..., 2] ** 2 * 0.144)
     out = p[..., None] + (f - p[..., None]) * 2.0
     rgb[...] = np.clip(out, 0, 255).astype(np.uint8)
 
@@ -1116,7 +1117,7 @@ def prepare_work_pixels(img: Image.Image, cfg: Config, palette: Palette | None) 
         a = np.asarray(scaled)
         if a.shape[2] == 3:
             a = np.concatenate([a, np.full(a.shape[:2] + (1,), 255, dtype=np.uint8)], axis=2)
-        work[py:py + ph, px:px + pw] = a
+        work[py : py + ph, px : px + pw] = a
     alpha = work[..., 3:4].astype(np.float32)
     rgbf = work[..., :3].astype(np.float32)
     bgf = np.array(cfg.bg_color, dtype=np.float32)
@@ -1208,7 +1209,6 @@ def _find_solid_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
 
 
 class CellGrid:
-
     def __init__(self, chars: np.ndarray, fg: np.ndarray, bg: np.ndarray) -> None:
         self.chars = chars
         self.fg = fg
@@ -1263,10 +1263,10 @@ def render_symbol_cells(
         bw = np.array([s.bg_weight for s in symbols], dtype=np.int64)
         CHUNK = 64
         for c0 in range(0, S, CHUNK):
-            M = masks[c0:c0 + CHUNK]
+            M = masks[c0 : c0 + CHUNK]
             s_n = M.shape[0]
-            ww = w[c0:c0 + CHUNK]
-            bww = bw[c0:c0 + CHUNK]
+            ww = w[c0 : c0 + CHUNK]
+            bww = bw[c0 : c0 + CHUNK]
             Son = np.tensordot(P, M, axes=([1], [1]))
             Qon = np.tensordot(P2, M, axes=([1], [1]))
             Aon = A @ M.T
@@ -1462,7 +1462,7 @@ def _apply_fill(
     c0_4 = np.concatenate([col0, a0[:, None]], axis=1)
     c1_4 = np.concatenate([col1, a1[:, None]], axis=1)
     mix = (c0_4[:, None, :] * (64 - steps)[None, :, None] + c1_4[:, None, :] * steps[None, :, None]) // 64
-    err = ((mean_rgb[:, None, :] - mix[..., :3])**2).sum(axis=2)
+    err = ((mean_rgb[:, None, :] - mix[..., :3]) ** 2).sum(axis=2)
     best_i = err.argmin(axis=1)
     if mode == Mode.FGBG:
         best_i = 64 - best_i
@@ -1584,8 +1584,12 @@ def _emit_attrs(
     fg_only: bool,
 ) -> None:
     if not fg_only:
-        if ((ctx.cur_inverted and not inverted) or (ctx.cur_bold and not bold) or
-            (ctx.cur_fg != TRANSPARENT and fg == TRANSPARENT) or (ctx.cur_bg != TRANSPARENT and bg == TRANSPARENT)):
+        if (
+            (ctx.cur_inverted and not inverted)
+            or (ctx.cur_bold and not bold)
+            or (ctx.cur_fg != TRANSPARENT and fg == TRANSPARENT)
+            or (ctx.cur_bg != TRANSPARENT and bg == TRANSPARENT)
+        ):
             ctx.flush()
             ctx.reset_attrs()
         if not ctx.cur_inverted and inverted:
@@ -1667,9 +1671,12 @@ def _emit_attrs(
     trans = _pen_transparent(mode, fg)
     trans_bg = _pen_transparent(mode, bg)
     if not fg_only:
-        if ((ctx.cur_inverted and not inverted) or (ctx.cur_bold and not bold) or
-            (not _pen_transparent(mode, ctx.cur_fg) and trans) or
-            (not _pen_transparent(mode, ctx.cur_bg) and trans_bg)):
+        if (
+            (ctx.cur_inverted and not inverted)
+            or (ctx.cur_bold and not bold)
+            or (not _pen_transparent(mode, ctx.cur_fg) and trans)
+            or (not _pen_transparent(mode, ctx.cur_bg) and trans_bg)
+        ):
             ctx.flush()
             ctx.reset_attrs()
         if not ctx.cur_inverted and inverted:
@@ -1731,10 +1738,10 @@ def print_symbol_rows(grid: CellGrid, cfg: Config, symbols: list[Symbol], fill_s
                 else:
                     ctx.queue(c)
             elif mode in (
-                    Mode.INDEXED_256,
-                    Mode.INDEXED_240,
-                    Mode.INDEXED_16,
-                    Mode.INDEXED_8,
+                Mode.INDEXED_256,
+                Mode.INDEXED_240,
+                Mode.INDEXED_16,
+                Mode.INDEXED_8,
             ):
                 f, b = int(f), int(b)
                 if f == TRANSPARENT and b != TRANSPARENT:
@@ -1797,7 +1804,7 @@ def _scaled_placement(img: Image.Image, cfg: Config, W: int, H: int):
         a = np.asarray(scaled)
         if a.shape[2] == 3:
             a = np.concatenate([a, np.full(a.shape[:2] + (1,), 255, dtype=np.uint8)], axis=2)
-        canvas[py:py + ph, px:px + pw] = a
+        canvas[py : py + ph, px : px + pw] = a
     if cfg.alpha_threshold < 1:
         alpha = canvas[..., 3:4].astype(np.float32)
         rgbf = canvas[..., :3].astype(np.float32)
@@ -1856,7 +1863,7 @@ def render_sixel(img: Image.Image, cfg: Config) -> str:
     n_pal = len(flat_pal) // 3
     pal = np.zeros((256, 3), dtype=np.uint8)
     for i in range(min(256, n_pal)):
-        pal[i] = flat_pal[i * 3:i * 3 + 3]
+        pal[i] = flat_pal[i * 3 : i * 3 + 3]
     H6 = _round_up_mult(H, 6)
     pad = H6 - H
     if pad:
@@ -1871,8 +1878,8 @@ def render_sixel(img: Image.Image, cfg: Config) -> str:
     n_bands = H6 // 6
     for band in range(n_bands):
         y0 = band * 6
-        bidx = indices[y0:y0 + 6]
-        btrans = transparent[y0:y0 + 6]
+        bidx = indices[y0 : y0 + 6]
+        btrans = transparent[y0 : y0 + 6]
         force_full = band == 0 or band == n_bands - 1
         first_flush = True
         runs: list[str] = []
@@ -1903,7 +1910,7 @@ def render_kitty(img: Image.Image, cfg: Config) -> str:
     parts = [f"{ESC}_Ga=T,f=32,s={W},v={H},c={cfg.width},r={cfg.height},m=1,q=2{ESC}\\"]
     CH = 510
     for i in range(0, len(payload), CH):
-        chunk = base64.b64encode(payload[i:i + CH]).decode("ascii")
+        chunk = base64.b64encode(payload[i : i + CH]).decode("ascii")
         parts.append(f"{ESC}_Gm=1;{chunk}{ESC}\\")
     parts.append(f"{ESC}_Gm=0{ESC}\\")
     return "".join(parts)
@@ -1983,11 +1990,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Show images in your terminal (single-file chafa clone).")
     parser.add_argument("files", nargs="*", metavar="FILE", help="image file, or - for stdin")
     parser.add_argument("-s", "--size", default=None, metavar="WxH", help="output size in cells")
-    parser.add_argument("-c",
-                        "--colors",
-                        default=None,
-                        metavar="MODE",
-                        help="none|2|8|16/8|16|240|256|full (default: auto)")
+    parser.add_argument(
+        "-c", "--colors", default=None, metavar="MODE", help="none|2|8|16/8|16|240|256|full (default: auto)"
+    )
     parser.add_argument(
         "-f",
         "--format",
@@ -1997,10 +2002,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--symbols", default=None, metavar="SPEC", help="output symbols (see below)")
     parser.add_argument("--fill", default=None, metavar="SPEC", help="fill symbols for gradients")
-    parser.add_argument("--color-space",
-                        choices=["rgb", "din99d"],
-                        default=None,
-                        help="color distance metric (default: din99d)")
+    parser.add_argument(
+        "--color-space", choices=["rgb", "din99d"], default=None, help="color distance metric (default: din99d)"
+    )
     parser.add_argument(
         "-w",
         "--work",
@@ -2009,15 +2013,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="1..9",
         help="work factor; 1-2 uses nearest-neighbor scaling (default: 5)",
     )
-    parser.add_argument("--dither",
-                        choices=["none", "ordered", "diffusion", "noise"],
-                        default=None,
-                        help="dither mode (default: none)")
-    parser.add_argument("--dither-intensity",
-                        type=float,
-                        default=None,
-                        metavar="0..1",
-                        help="dither intensity (default: 1.0)")
+    parser.add_argument(
+        "--dither", choices=["none", "ordered", "diffusion", "noise"], default=None, help="dither mode (default: none)"
+    )
+    parser.add_argument(
+        "--dither-intensity", type=float, default=None, metavar="0..1", help="dither intensity (default: 1.0)"
+    )
     parser.add_argument("--dither-grain", default=None, metavar="WxH", help="dither grain size, 1/2/4/8 (default: 4x4)")
     parser.add_argument(
         "--no-preprocess",
@@ -2039,10 +2040,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fg-only", action="store_true", default=False, help="never emit background colors")
     parser.add_argument("--invert", action="store_true", default=False, help="swap foreground and background colors")
     parser.add_argument("--stretch", action="store_true", default=False, help="stretch image to fill output dimensions")
-    parser.add_argument("--align",
-                        choices=["start", "center", "end"],
-                        default=None,
-                        help="horizontal alignment (default: start)")
+    parser.add_argument(
+        "--align", choices=["start", "center", "end"], default=None, help="horizontal alignment (default: start)"
+    )
     parser.add_argument(
         "--animate",
         dest="animate",
@@ -2066,9 +2066,9 @@ def _detect_format() -> str:
     if os.environ.get("KITTY_WINDOW_ID") or term == "kitty":
         return "kitty"
     if os.environ.get("ITERM_SESSION_ID") or os.environ.get("TERM_PROGRAM", "") in (
-            "iTerm.app",
-            "WezTerm",
-            "vscode",
+        "iTerm.app",
+        "WezTerm",
+        "vscode",
     ):
         return "iterm"
     return "symbols"
@@ -2225,8 +2225,9 @@ def run(argv: list[str] | None = None) -> int:
                 cfg.alpha_threshold,
             )
         if cfg.dither_mode == "diffusion":
-            cfg.dither_intensity = DITHER_BASE_INTENSITY[cfg.mode] * (args.dither_intensity
-                                                                      if args.dither_intensity is not None else 1.0)
+            cfg.dither_intensity = DITHER_BASE_INTENSITY[cfg.mode] * (
+                args.dither_intensity if args.dither_intensity is not None else 1.0
+            )
     selectors = apply_selectors([], "block+border")
     if args.symbols is not None:
         try:

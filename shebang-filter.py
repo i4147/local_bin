@@ -24,7 +24,7 @@ logger.add(
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
 
-PREFIX = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+PREFIX = os.environ.get("PREFIX", "#!/data/data/com.termux/files/usr")
 BIN_DIR = Path(PREFIX) / "bin"
 CHUNK: int = 65536
 
@@ -78,7 +78,7 @@ def main() -> None:
         return
 
     first = head[:nl]
-    tail = head[nl + 1:]
+    tail = head[nl + 1 :]
 
     body = first[2:].decode("utf-8", "surrogateescape")
     parts = body.split(None, 1)

@@ -337,10 +337,15 @@ def list_installed(sd: str, cache: Optional[Dict[str, Any]] = None) -> List[Dict
         except OSError:
             continue
         mine = sorted(top_index.get(norm(name), []))
-        editable = (is_symlink or norm(name) in editable_markers or any(dists[k].get("editable") for k in mine) or
-                    any(norm(dists[k]["name"]) in editable_markers for k in mine))
+        editable = (
+            is_symlink
+            or norm(name) in editable_markers
+            or any(dists[k].get("editable") for k in mine)
+            or any(norm(dists[k]["name"]) in editable_markers for k in mine)
+        )
         multi_top = any(
-            len({norm(t) for t in dists[k]["tops"]}) > 1 or len(dist_top_entries.get(k, set())) > 1 for k in mine)
+            len({norm(t) for t in dists[k]["tops"]}) > 1 or len(dist_top_entries.get(k, set())) > 1 for k in mine
+        )
         fp = [mt, [[k, dists[k]["mtime"]] for k in mine], editable, multi_top]
         total += 1
         c = old_pkgs.get(entry)
@@ -441,8 +446,9 @@ def list_packed(pl: str) -> List[Dict[str, Any]]:
     return packed
 
 
-def print_list_report(sd: str, pl: str, allp: List[Dict[str, Any]], packed: List[Dict[str, Any]],
-                      reverse: bool) -> None:
+def print_list_report(
+    sd: str, pl: str, allp: List[Dict[str, Any]], packed: List[Dict[str, Any]], reverse: bool
+) -> None:
     print()
     if reverse:
         print(f"Packed archives in {pl} (target site dir: {sd}):")
@@ -452,7 +458,8 @@ def print_list_report(sd: str, pl: str, allp: List[Dict[str, Any]], packed: List
         for i, p in enumerate(packed, 1):
             fmt = "pyc-only" if p.get("pyc_only") else ("source (.py)" if p.get("has_py") else "other")
             print(
-                f"  {i:2d}. {p['name']:<28} {p['version'] or '?':<12} entries: {p['count']:<4} [{fmt}] -> {p['entry']}")
+                f"  {i:2d}. {p['name']:<28} {p['version'] or '?':<12} entries: {p['count']:<4} [{fmt}] -> {p['entry']}"
+            )
         return
 
     eligible = [p for p in allp if skip_reason(p) is None]
@@ -494,8 +501,11 @@ def select_packages(pkgs: List[Dict[str, Any]], title: str, hidden_note: str = "
     print()
     print(title)
     for i, p in enumerate(pkgs, 1):
-        extra = (f"py files: {p['npy']}" if "npy" in p else
-                 (f"entries: {p['count']}" + (" [pyc-only]" if p.get("pyc_only") else "")))
+        extra = (
+            f"py files: {p['npy']}"
+            if "npy" in p
+            else (f"entries: {p['count']}" + (" [pyc-only]" if p.get("pyc_only") else ""))
+        )
         print(f"  {i:2d}. {p['name']:<30} {p['version'] or '?':<14} {extra}")
     if not pkgs:
         print("  (none found)")
@@ -627,12 +637,14 @@ def build_zip_sources(sd: str, pkg: Dict[str, Any], out_zip: str) -> Tuple[bool,
 
 def test_zip_import(zip_path: str, name: str) -> Optional[str]:
     zip_path = os.path.abspath(zip_path)
-    code = ("import sys, importlib\n"
-            f"sys.path.insert(0, {zip_path!r})\n"
-            f"m = importlib.import_module({name!r})\n"
-            f"assert {zip_path!r} in (getattr(m, '__file__', None) or ''), \\\n"
-            f"    'resolved to ' + repr(getattr(m, '__file__', None))\n"
-            "print('IMPORT_OK', getattr(m, '__file__', None))\n")
+    code = (
+        "import sys, importlib\n"
+        f"sys.path.insert(0, {zip_path!r})\n"
+        f"m = importlib.import_module({name!r})\n"
+        f"assert {zip_path!r} in (getattr(m, '__file__', None) or ''), \\\n"
+        f"    'resolved to ' + repr(getattr(m, '__file__', None))\n"
+        "print('IMPORT_OK', getattr(m, '__file__', None))\n"
+    )
     env = os.environ.copy()
     env["PYTHONNOUSERSITE"] = "1"
     env.pop("PYTHONPATH", None)
@@ -706,9 +718,11 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
     with open(wheel_path, "w", encoding="utf-8") as fh:
         fh.write("Wheel-Version: 1.0\nGenerator: pypkg-revert\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
 
-    top_mods = sorted({(f.split("/", 1)[0][:-3] if f.split("/", 1)[0].endswith((".py", ".pyc")) else f.split("/", 1)[0])
-                       for f in installed_files
-                       if not f.split("/", 1)[0].startswith("__")}) or [dist_name]
+    top_mods = sorted({
+        (f.split("/", 1)[0][:-3] if f.split("/", 1)[0].endswith((".py", ".pyc")) else f.split("/", 1)[0])
+        for f in installed_files
+        if not f.split("/", 1)[0].startswith("__")
+    }) or [dist_name]
     top_path = os.path.join(dist_dir, "top_level.txt")
     with open(top_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(top_mods) + "\n")
@@ -719,12 +733,16 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
 
     rec_path = os.path.join(dist_dir, "RECORD")
     all_rel = sorted(
-        set(installed_files + [
-            f"{dist_dir_name}/METADATA",
-            f"{dist_dir_name}/WHEEL",
-            f"{dist_dir_name}/top_level.txt",
-            f"{dist_dir_name}/INSTALLER",
-        ]))
+        set(
+            installed_files
+            + [
+                f"{dist_dir_name}/METADATA",
+                f"{dist_dir_name}/WHEEL",
+                f"{dist_dir_name}/top_level.txt",
+                f"{dist_dir_name}/INSTALLER",
+            ]
+        )
+    )
     with open(rec_path, "w", encoding="utf-8") as fh:
         for rel in all_rel:
             full = os.path.join(sd, rel)
@@ -1077,8 +1095,9 @@ def _main() -> int:
                 p["failed"] = False
         eligible = [p for p in allp if skip_reason(p) is None]
         skipped_count = len(allp) - len(eligible)
-        note = (f"({skipped_count} ineligible/skipped packages hidden; run with --list to see all)"
-                if skipped_count else "")
+        note = (
+            f"({skipped_count} ineligible/skipped packages hidden; run with --list to see all)" if skipped_count else ""
+        )
         chosen = select_packages(eligible, f"Eligible pure-Python packages in {sd}:", hidden_note=note)
         if not chosen:
             if site_cache is not None:

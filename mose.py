@@ -611,66 +611,47 @@ def _mk(**kw: Any) -> LangConf:
 
 
 LANGS: dict[str, LangConf | None] = {
-    "c":
-        _mk(keywords=C_KEYWORDS),
-    "cpp":
-        _mk(keywords=C_KEYWORDS),
-    "objc":
-        _mk(keywords=C_KEYWORDS),
-    "java":
-        _mk(keywords=C_KEYWORDS),
-    "go":
-        _mk(keywords=C_KEYWORDS, backtick_string=True),
-    "rust":
-        _mk(keywords=C_KEYWORDS, nested_block=True),
-    "csharp":
-        _mk(keywords=C_KEYWORDS),
-    "swift":
-        _mk(keywords=C_KEYWORDS),
-    "kotlin":
-        _mk(keywords=C_KEYWORDS),
-    "scala":
-        _mk(keywords=C_KEYWORDS),
-    "dart":
-        _mk(keywords=C_KEYWORDS),
-    "javascript":
-        _mk(
-            keywords=C_KEYWORDS,
-            backtick_string=True,
-            js_regex=True,
-            line_comments=("//",),
-            ident_extra="$",
-        ),
-    "typescript":
-        _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, ident_extra="$"),
-    "php":
-        _mk(keywords=C_KEYWORDS, line_comments=("//", "#"), ident_extra="$"),
-    "sql":
-        _mk(keywords=SQL_KEYWORDS, line_comments=("--",)),
-    "ruby":
-        _mk(
-            keywords=RUBY_KEYWORDS,
-            line_comments=("#",),
-            block_comment=False,
-            ident_suffix="?!",
-            heredoc=True,
-            ruby_symbols=True,
-            ruby_beginend=True,
-        ),
-    "shell":
-        _mk(
-            keywords=SHELL_KEYWORDS,
-            line_comments=("#",),
-            block_comment=False,
-            ident_extra="$",
-            heredoc=True,
-            heredoc_lower=True,
-            backtick_string=True,
-        ),
-    "python":
-        None,
-    "generic":
-        None,
+    "c": _mk(keywords=C_KEYWORDS),
+    "cpp": _mk(keywords=C_KEYWORDS),
+    "objc": _mk(keywords=C_KEYWORDS),
+    "java": _mk(keywords=C_KEYWORDS),
+    "go": _mk(keywords=C_KEYWORDS, backtick_string=True),
+    "rust": _mk(keywords=C_KEYWORDS, nested_block=True),
+    "csharp": _mk(keywords=C_KEYWORDS),
+    "swift": _mk(keywords=C_KEYWORDS),
+    "kotlin": _mk(keywords=C_KEYWORDS),
+    "scala": _mk(keywords=C_KEYWORDS),
+    "dart": _mk(keywords=C_KEYWORDS),
+    "javascript": _mk(
+        keywords=C_KEYWORDS,
+        backtick_string=True,
+        js_regex=True,
+        line_comments=("//",),
+        ident_extra="$",
+    ),
+    "typescript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, ident_extra="$"),
+    "php": _mk(keywords=C_KEYWORDS, line_comments=("//", "#"), ident_extra="$"),
+    "sql": _mk(keywords=SQL_KEYWORDS, line_comments=("--",)),
+    "ruby": _mk(
+        keywords=RUBY_KEYWORDS,
+        line_comments=("#",),
+        block_comment=False,
+        ident_suffix="?!",
+        heredoc=True,
+        ruby_symbols=True,
+        ruby_beginend=True,
+    ),
+    "shell": _mk(
+        keywords=SHELL_KEYWORDS,
+        line_comments=("#",),
+        block_comment=False,
+        ident_extra="$",
+        heredoc=True,
+        heredoc_lower=True,
+        backtick_string=True,
+    ),
+    "python": None,
+    "generic": None,
 }
 _OPS = sorted(
     [
@@ -1036,7 +1017,7 @@ def _scan_py_string(src: str, i: int):
     """
     n = len(src)
     q = src[i]
-    triple = src[i:i + 3] == q * 3
+    triple = src[i : i + 3] == q * 3
     j = i + (3 if triple else 1)
     nl = 0
     while j < n:
@@ -1351,7 +1332,8 @@ def _add_text_file(corpus: Any, rel: str, text: str, lang: str, opts: Any, table
             lines=text.splitlines(),
             ids=[table.get(t) for t, _ in toks],
             tok_lines=[ln for _, ln in toks],
-        ))
+        )
+    )
     return True
 
 
@@ -1379,9 +1361,10 @@ def scan_dir(corpus: Any, root: str | Path, subdir: str | None, opts: Any, table
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         cur = Path(dirpath)
         dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in SKIP_DIRS and not d.startswith(".") and not _is_excluded(str((cur /
-                                                                                      d).relative_to(base)), opts))
+            d
+            for d in dirnames
+            if d not in SKIP_DIRS and not d.startswith(".") and not _is_excluded(str((cur / d).relative_to(base)), opts)
+        )
         for fn in sorted(filenames):
             if fn.lower() in SKIP_FILE_NAMES:
                 continue
@@ -1478,8 +1461,10 @@ def parse_remote(url: str) -> RemoteSpec:
         return RemoteSpec("bitbucket", project, ref, subdir, "", label)
     if re.search(r"\.(zip|tar|tgz)(?:[?#].*)?$", path) or re.search(r"\.tar\.(?:gz|bz2|xz)$", path):
         return RemoteSpec("archive", url, "", "", "", Path(path).name or host)
-    raise MoseError(f"unsupported repository host {host!r}; supported: github.com, gitlab.com, "
-                    "bitbucket.org, or a direct .zip/.tar archive URL")
+    raise MoseError(
+        f"unsupported repository host {host!r}; supported: github.com, gitlab.com, "
+        "bitbucket.org, or a direct .zip/.tar archive URL"
+    )
 
 
 def _archive_url(spec: Any):
@@ -1720,7 +1705,8 @@ def load_corpus(spec: str, opts: Any, table: TokenTable, tmpdirs: Any):
         scan_dir(corpus, spec, None, opts, table)
         if not corpus.files:
             raise MoseError(
-                f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)')
+                f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)'
+            )
         return corpus
     spec_path = Path(spec)
     if spec_path.is_file():
@@ -1846,7 +1832,8 @@ def compare_corpora(corpA: Any, corpB: Any, identical: Any, base_hashes: set[Any
                 sim_a=(100.0 * ma / faf.ntok) if faf.ntok else 0.0,
                 sim_b=(100.0 * mb / fbf.ntok) if fbf.ntok else 0.0,
                 total_grams=len(hits),
-            ))
+            )
+        )
     out = []
     for pm in matches:
         if max(pm.matched_a, pm.matched_b) < opts.min_matched_tokens:
@@ -1854,12 +1841,14 @@ def compare_corpora(corpA: Any, corpB: Any, identical: Any, base_hashes: set[Any
         if max(pm.sim_a, pm.sim_b) < opts.threshold:
             continue
         out.append(pm)
-    out.sort(key=lambda m: (
-        -max(m.matched_a, m.matched_b),
-        -max(m.sim_a, m.sim_b),
-        m.file_a.path,
-        m.file_b.path,
-    ))
+    out.sort(
+        key=lambda m: (
+            -max(m.matched_a, m.matched_b),
+            -max(m.sim_a, m.sim_b),
+            m.file_a.path,
+            m.file_b.path,
+        )
+    )
     return out
 
 
@@ -1904,8 +1893,8 @@ def print_report(
         corpus_line("B:", corpB)
     if base_corpus is not None:
         print(
-            "base %s | %d file(s) | %d token(s) (excluded from matches)" %
-            (base_corpus.label, len(base_corpus.files), base_corpus.total_tokens()),
+            "base %s | %d file(s) | %d token(s) (excluded from matches)"
+            % (base_corpus.label, len(base_corpus.files), base_corpus.total_tokens()),
             file=out,
         )
     if corpA.skipped or (corpB is not corpA and corpB.skipped):
@@ -1925,10 +1914,11 @@ def print_report(
     print(file=out)
     print("  #     A%     B%   tokA  tokB  files", file=out)
     print("-" * 72, file=out)
-    shown = matches[:opts.top]
+    shown = matches[: opts.top]
     for rank, pm in enumerate(shown, 1):
         print(
-            "%3d %s %s %5d %5d  %s -> %s" % (
+            "%3d %s %s %5d %5d  %s -> %s"
+            % (
                 rank,
                 _fmt_pct(pm.sim_a),
                 _fmt_pct(pm.sim_b),
@@ -1981,15 +1971,8 @@ def _corpus_to_dict(c: Any) -> dict[str, list[dict[str, Any]]]:
     return {
         "label": c.label,
         "kind": c.kind,
-        "files": [{
-            "path": f.path,
-            "language": f.lang,
-            "tokens": f.ntok
-        } for f in c.files],
-        "skipped": [{
-            "path": p,
-            "reason": r
-        } for p, r in c.skipped],
+        "files": [{"path": f.path, "language": f.lang, "tokens": f.ntok} for f in c.files],
+        "skipped": [{"path": p, "reason": r} for p, r in c.skipped],
     }
 
 
@@ -2017,10 +2000,7 @@ def write_json(
         },
         "corpus_a": _corpus_to_dict(corpA),
         "corpus_b": _corpus_to_dict(corpB),
-        "summary": {
-            "pairs_compared": pairs_compared,
-            "pairs_matched": len(matches)
-        },
+        "summary": {"pairs_compared": pairs_compared, "pairs_matched": len(matches)},
         "matches": [match_to_dict(m) for m in matches],
     }
     with open(path, "w", encoding="utf-8") as fh:
@@ -2106,8 +2086,10 @@ def _render_pane(
             text = "\u00a0"
         hit = hit_lo <= ln <= hit_hi
         style = (' style="background:hsl(%d,80%%,88%%)"' % hue) if hit else ""
-        parts.append('<div class="ln %s"%s><span class="no">%d</span>'
-                     '<span class="src">%s</span></div>' % ("hit" if hit else "ctx", style, ln, _hesc(text)))
+        parts.append(
+            '<div class="ln %s"%s><span class="no">%d</span>'
+            '<span class="src">%s</span></div>' % ("hit" if hit else "ctx", style, ln, _hesc(text))
+        )
         shown += 1
         budget[0] -= 1
     parts.append("</pre></div>")
@@ -2124,72 +2106,85 @@ def write_html(
     pairs_compared: Any,
 ) -> None:
     """Write html."""
-    shown = matches[:opts.top]
+    shown = matches[: opts.top]
     budget = [_HTML_LINE_BUDGET]
     parts = []
-    parts.append('<!doctype html>\n<html lang="en">\n<head>\n'
-                 '<meta charset="utf-8">\n'
-                 "<title>mose similarity report</title>\n"
-                 f"<style>{_HTML_CSS}</style>\n</head>\n<body>\n")
-    parts.append("<header><h1>mose &mdash; code similarity report</h1>"
-                 '<div class="meta">generated %s &middot; winnowing '
-                 "k=%d w=%d &middot; %s &middot; %d pair(s) compared, "
-                 "%d matched</div></header>\n<main>\n" % (
-                     time.strftime("%Y-%m-%d %H:%M:%S"),
-                     opts.k,
-                     opts.w,
-                     "identifiers kept" if opts.exact_idents else "identifiers normalized",
-                     pairs_compared,
-                     len(matches),
-                 ))
+    parts.append(
+        '<!doctype html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        "<title>mose similarity report</title>\n"
+        f"<style>{_HTML_CSS}</style>\n</head>\n<body>\n"
+    )
+    parts.append(
+        "<header><h1>mose &mdash; code similarity report</h1>"
+        '<div class="meta">generated %s &middot; winnowing '
+        "k=%d w=%d &middot; %s &middot; %d pair(s) compared, "
+        "%d matched</div></header>\n<main>\n"
+        % (
+            time.strftime("%Y-%m-%d %H:%M:%S"),
+            opts.k,
+            opts.w,
+            "identifiers kept" if opts.exact_idents else "identifiers normalized",
+            pairs_compared,
+            len(matches),
+        )
+    )
     parts.append(
         "<table><tr><th>#</th><th>similarity A</th><th>similarity B</th><th>tokA</th><th>tokB</th><th>files</th></tr>\n"
     )
     for i, pm in enumerate(shown, 1):
         hue = (i * 47) % 360
-        parts.append('<tr><td class="num">%d</td>'
-                     '<td><div class="bar"><span style="width:%.1f%%;'
-                     'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
-                     '<td><div class="bar"><span style="width:%.1f%%;'
-                     'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
-                     '<td class="num">%d</td><td class="num">%d</td>'
-                     '<td><a href="#pair%d" title="%s">%s</a><br>'
-                     '<a href="#pair%d" title="%s">%s</a></td></tr>\n' % (
-                         i,
-                         pm.sim_a,
-                         hue,
-                         pm.sim_a,
-                         pm.sim_b,
-                         hue,
-                         pm.sim_b,
-                         pm.matched_a,
-                         pm.matched_b,
-                         i,
-                         _hesc(pm.file_b.path),
-                         _hesc(pm.file_a.path),
-                         i,
-                         _hesc(pm.file_a.path),
-                         _hesc(pm.file_b.path),
-                     ))
+        parts.append(
+            '<tr><td class="num">%d</td>'
+            '<td><div class="bar"><span style="width:%.1f%%;'
+            'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
+            '<td><div class="bar"><span style="width:%.1f%%;'
+            'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
+            '<td class="num">%d</td><td class="num">%d</td>'
+            '<td><a href="#pair%d" title="%s">%s</a><br>'
+            '<a href="#pair%d" title="%s">%s</a></td></tr>\n'
+            % (
+                i,
+                pm.sim_a,
+                hue,
+                pm.sim_a,
+                pm.sim_b,
+                hue,
+                pm.sim_b,
+                pm.matched_a,
+                pm.matched_b,
+                i,
+                _hesc(pm.file_b.path),
+                _hesc(pm.file_a.path),
+                i,
+                _hesc(pm.file_a.path),
+                _hesc(pm.file_b.path),
+            )
+        )
     parts.append("</table>\n")
     for i, pm in enumerate(shown, 1):
         hue = (i * 47) % 360
-        parts.append('<div class="pair" id="pair%d"><h2>%d. %s &harr; %s'
-                     " &nbsp; <small>%.1f%% / %.1f%%</small></h2>" %
-                     (i, i, _hesc(pm.file_a.path), _hesc(pm.file_b.path), pm.sim_a, pm.sim_b))
-        parts.append('<div class="stats">%d matched token(s) in A '
-                     "(%d/%d), %d in B (%d/%d) &middot; %d region(s) &middot; "
-                     "languages: %s / %s</div>" % (
-                         pm.matched_a,
-                         pm.matched_a,
-                         pm.file_a.ntok,
-                         pm.matched_b,
-                         pm.matched_b,
-                         pm.file_b.ntok,
-                         len(pm.runs),
-                         pm.file_a.lang,
-                         pm.file_b.lang,
-                     ))
+        parts.append(
+            '<div class="pair" id="pair%d"><h2>%d. %s &harr; %s'
+            " &nbsp; <small>%.1f%% / %.1f%%</small></h2>"
+            % (i, i, _hesc(pm.file_a.path), _hesc(pm.file_b.path), pm.sim_a, pm.sim_b)
+        )
+        parts.append(
+            '<div class="stats">%d matched token(s) in A '
+            "(%d/%d), %d in B (%d/%d) &middot; %d region(s) &middot; "
+            "languages: %s / %s</div>"
+            % (
+                pm.matched_a,
+                pm.matched_a,
+                pm.file_a.ntok,
+                pm.matched_b,
+                pm.matched_b,
+                pm.file_b.ntok,
+                len(pm.runs),
+                pm.file_a.lang,
+                pm.file_b.lang,
+            )
+        )
         for (a0, a1, b0, b1), (la0, la1, lb0, lb1) in zip(pm.runs, _run_lines(pm)):
             if budget[0] <= 0:
                 parts.append('<div class="trunc">report truncated here to keep the file small</div>')
@@ -2204,14 +2199,16 @@ def write_html(
             parts.append("</div>")
         parts.append("</div>\n")
     if len(matches) > len(shown):
-        parts.append('<p class="trunc">%d more matched pair(s) not shown (raise --top).</p>\n' %
-                     (len(matches) - len(shown)))
+        parts.append(
+            '<p class="trunc">%d more matched pair(s) not shown (raise --top).</p>\n' % (len(matches) - len(shown))
+        )
     parts.append("</main>\n</body>\n</html>\n")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("".join(parts))
 
 
-_EPILOG: str = ("""examples:
+_EPILOG: str = (
+    """examples:
   %(prog)s studentA/ studentB/                       # two local folders
   %(prog)s studentA/ studentB/ --html report.html --json out.json
   %(prog)s --self submissions/                       # plagiarism inside one set
@@ -2223,10 +2220,13 @@ paths may be local files/folders or git URLs:
   https://gitlab.com/GROUP/REPO[/-/tree/BRANCH[/DIR]]
   https://bitbucket.org/OWNER/REPO[/src/BRANCH[/DIR]]
   or any direct .zip / .tar / .tar.gz / .tar.bz2 / .tar.xz archive URL
-languages: """ + ", ".join(sorted(LANGS)) + """
+languages: """
+    + ", ".join(sorted(LANGS))
+    + """
 similarity: simA = (tokens of file A found in B) / (tokens of A); a pair is
 listed when max(simA, simB) >= --threshold and matched tokens >= --min-matched.
-""")
+"""
+)
 
 
 def build_argparser():

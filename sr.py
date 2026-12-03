@@ -66,13 +66,16 @@ IGNORE_DIRS = frozenset({
     ".svn",
 })
 
-IGNORE_FILE_PATTERNS = tuple(re.compile(p) for p in (
-    r"~$",
-    r"#.+#$",
-    r"[._].*\.swp$",
-    r"core\.\d+$",
-    r"\.pyc$",
-))
+IGNORE_FILE_PATTERNS = tuple(
+    re.compile(p)
+    for p in (
+        r"~$",
+        r"#.+#$",
+        r"[._].*\.swp$",
+        r"core\.\d+$",
+        r"\.pyc$",
+    )
+)
 
 BACKUP_RE = re.compile(r"\.\d{3}~$")
 DEFAULT_OUTPUT_LIMIT: int = 320
@@ -199,7 +202,7 @@ def highlight_matches(line: str, pattern: re.Pattern) -> Text:
     last = 0
     for m in pattern.finditer(line):
         if m.start() > last:
-            text.append(line[last:m.start()])
+            text.append(line[last : m.start()])
         text.append(m.group(0), style="bold black on yellow")
         last = m.end()
     if last < len(line):

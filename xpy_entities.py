@@ -318,7 +318,8 @@ class EntityCollector(cst.CSTVisitor):
                 docstring=node.get_docstring() or "",
                 parent=parent,
                 decorators=self._decorators(node),
-            ))
+            )
+        )
         if self.scope == "all":
             self._class_stack.append(name)
             return True
@@ -347,7 +348,8 @@ class EntityCollector(cst.CSTVisitor):
                 docstring=node.get_docstring() or "",
                 parent=parent,
                 decorators=self._decorators(node),
-            ))
+            )
+        )
         return self.scope == "all" and not in_class
 
     # -- constants --------------------------------------------------------- #
@@ -363,7 +365,8 @@ class EntityCollector(cst.CSTVisitor):
                 line_start=start,
                 line_end=end,
                 value=value,
-            ))
+            )
+        )
 
     def visit_Assign(self, node: cst.Assign) -> bool:
         if self._class_stack or len(node.targets) != 1:
@@ -468,9 +471,9 @@ def read_tar_members(path: Path) -> Iterator[tuple[str, str]]:
                 log.warning("[warn] zstd missing, skipping %s", path)
                 return
             with (
-                    path.open("rb") as fh,
-                    zstd.ZstdDecompressor().stream_reader(fh) as reader,
-                    tarfile.open(fileobj=reader, mode="r|") as tf,
+                path.open("rb") as fh,
+                zstd.ZstdDecompressor().stream_reader(fh) as reader,
+                tarfile.open(fileobj=reader, mode="r|") as tf,
             ):
                 yield from _iter_tar(tf, path.name)
         else:
@@ -585,18 +588,21 @@ def write_db(entities: list[Entity], db_path: Path, reset: bool = False) -> None
             "INSERT INTO entities "
             "(name, full_name, type, source, path, parent, line_start, line_end, docstring, value) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(
-                e.name,
-                e.full_name,
-                e.type,
-                e.source,
-                e.path,
-                e.parent,
-                e.line_start,
-                e.line_end,
-                e.docstring,
-                e.value,
-            ) for e in entities],
+            [
+                (
+                    e.name,
+                    e.full_name,
+                    e.type,
+                    e.source,
+                    e.path,
+                    e.parent,
+                    e.line_start,
+                    e.line_end,
+                    e.docstring,
+                    e.value,
+                )
+                for e in entities
+            ],
         )
 
 
@@ -725,7 +731,6 @@ NODE_KIND_MAP: dict[str, set[str]] = {
 
 
 class _DocstringCollector(cst.CSTVisitor):
-
     def __init__(self, module: cst.Module) -> None:
         super().__init__()
         self.module = module
@@ -960,10 +965,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="by-type",
         help="Output directory layout (default: by-type)",
     )
-    ep.add_argument("--format",
-                    choices=["py", "txt", "json", "db", "py+json"],
-                    default="py",
-                    help="Output format (default: py)")
+    ep.add_argument(
+        "--format", choices=["py", "txt", "json", "db", "py+json"], default="py", help="Output format (default: py)"
+    )
     ep.add_argument(
         "--kinds",
         type=parse_kinds,
@@ -989,12 +993,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="REGEX",
         help="Keep only entities whose name matches REGEX (re.search)",
     )
-    ep.add_argument("--exclude-private",
-                    action="store_true",
-                    help="Skip names starting with '_' (dunder names are kept)")
-    ep.add_argument("--no-imports",
-                    action="store_true",
-                    help="Don't infer/prepend stdlib imports to extracted entity files")
+    ep.add_argument(
+        "--exclude-private", action="store_true", help="Skip names starting with '_' (dunder names are kept)"
+    )
+    ep.add_argument(
+        "--no-imports", action="store_true", help="Don't infer/prepend stdlib imports to extracted entity files"
+    )
     ep.add_argument("-j", "--jobs", type=int, default=1, help="Parallel parse workers (0 = all CPUs; default: 1)")
     ep.add_argument("--dry-run", action="store_true", help="List what would be extracted; write nothing")
     ep.add_argument("--strict", action="store_true", help="Exit with status 2 if any file failed to parse")

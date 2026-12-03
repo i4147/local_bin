@@ -135,10 +135,12 @@ class ConversionError(MhtmlError):
 
 
 # Content-Security-Policy injected into converted pages (from mhtml-to-html).
-DEFAULT_CSP: str = ("default-src 'none'; connect-src 'self' data:; "
-                    "font-src 'self' data:; img-src 'self' data:; "
-                    "style-src 'self' 'unsafe-inline' data:; frame-src 'self' data:; "
-                    "media-src 'self' data:; object-src 'self' data:; ")
+DEFAULT_CSP: str = (
+    "default-src 'none'; connect-src 'self' data:; "
+    "font-src 'self' data:; img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline' data:; frame-src 'self' data:; "
+    "media-src 'self' data:; object-src 'self' data:; "
+)
 JS_ENABLED_CSP: str = "script-src 'self' 'unsafe-inline' data:;"
 JS_DISABLED_CSP: str = "script-src 'none';"
 
@@ -310,7 +312,7 @@ def decode_quoted_printable(data: bytes) -> bytes:
     while i < n:
         b = data[i]
         if b == 0x3D and i + 2 < n and data[i + 1] in hexdigits and data[i + 2] in hexdigits:
-            out.append(int(data[i + 1:i + 3].decode("ascii"), 16))
+            out.append(int(data[i + 1 : i + 3].decode("ascii"), 16))
             i += 3
         else:
             out.append(b)
@@ -372,9 +374,9 @@ def _decode_encoded_word(header: str, start: int) -> tuple[str, bytes, int] | No
         end_value = header.index("?=", end_encoding + 1)
     except ValueError:
         return None
-    charset = header[start + 2:end_charset].lower()
-    encoding = header[end_charset + 1:end_encoding].lower()
-    value = header[end_encoding + 1:end_value]
+    charset = header[start + 2 : end_charset].lower()
+    encoding = header[end_charset + 1 : end_encoding].lower()
+    value = header[end_encoding + 1 : end_value]
     end = end_value + 2
     if encoding == "q":
         return charset, _decode_encoded_word_qp(value), end
@@ -453,7 +455,7 @@ def _pct_encode(text: str, unsafe_extra: set[str]) -> str:
         ch = text[i]
         o = ord(ch)
         if ch == "%" and i + 2 < n and text[i + 1] in _HEX and text[i + 2] in _HEX:
-            out.append(text[i:i + 3])
+            out.append(text[i : i + 3])
             i += 3
             continue
         if o <= 0x20 or o >= 0x7F or ch in unsafe_extra:
@@ -514,7 +516,7 @@ def _normalize_absolute(url: str) -> str:
     netloc = parts.netloc
     if scheme in _SPECIAL_SCHEMES and not netloc:
         # e.g. "http:example.com" — special schemes coerce to authority form
-        rest = url[url.index(":") + 1:]
+        rest = url[url.index(":") + 1 :]
         while rest.startswith("/"):
             rest = rest[1:]
         split = urllib.parse.urlsplit(f"{scheme}://{rest}")
@@ -527,15 +529,15 @@ def _normalize_absolute(url: str) -> str:
         authority = netloc
         at = authority.rfind("@")
         if at != -1:
-            userinfo = authority[:at + 1]
-            authority = authority[at + 1:]
+            userinfo = authority[: at + 1]
+            authority = authority[at + 1 :]
         if authority.startswith("["):  # IPv6 literal
             close = authority.find("]")
             if close == -1:
                 msg = "unterminated IPv6 address"
                 raise UrlError(msg)
-            host = authority[:close + 1]
-            tail = authority[close + 1:]
+            host = authority[: close + 1]
+            tail = authority[close + 1 :]
         else:
             colon = authority.find(":")
             if colon != -1:
@@ -621,7 +623,7 @@ def js_new_url(url: str, base: str | None = None) -> str:
     # relative path — merge with the base path's directory
     base_path = base_parts.path or "/"
     if not base_path.endswith("/"):
-        base_path = base_path[:base_path.rfind("/") + 1]
+        base_path = base_path[: base_path.rfind("/") + 1]
     merged_path = _remove_dot_segments(_pct_encode(base_path + path_part, _PATH_UNSAFE))
     result = base_prefix + merged_path
     return _with_query_fragment(result, None, None, url)
@@ -634,11 +636,11 @@ def _with_query_fragment(candidate: str, query: str | None, fragment: str | None
     f_i = _find_unescaped(original, "#")
     if q_i is not None and (f_i is None or q_i < f_i):
         end = f_i if (f_i is not None and f_i > q_i) else len(original)
-        out += "?" + _pct_encode(original[q_i + 1:end], _QUERY_UNSAFE)
+        out += "?" + _pct_encode(original[q_i + 1 : end], _QUERY_UNSAFE)
         if f_i is not None and f_i > q_i:
-            out += "#" + _pct_encode(original[f_i + 1:], _FRAGMENT_UNSAFE)
+            out += "#" + _pct_encode(original[f_i + 1 :], _FRAGMENT_UNSAFE)
     elif f_i is not None:
-        out += "#" + _pct_encode(original[f_i + 1:], _FRAGMENT_UNSAFE)
+        out += "#" + _pct_encode(original[f_i + 1 :], _FRAGMENT_UNSAFE)
     return out
 
 
@@ -713,8 +715,12 @@ def is_plain_text(content_type: str | None) -> bool:
 
 def is_media(content_type: str | None) -> bool:
     "Return whether media."
-    return (_test_content_type(content_type, "image/") or _test_content_type(content_type, "audio/") or
-            _test_content_type(content_type, "video/") or _test_content_type(content_type, "font/"))
+    return (
+        _test_content_type(content_type, "image/")
+        or _test_content_type(content_type, "audio/")
+        or _test_content_type(content_type, "video/")
+        or _test_content_type(content_type, "font/")
+    )
 
 
 def is_multipart(content_type: str | None) -> bool:
@@ -1101,13 +1107,13 @@ class ConverterConfig:
             msg = "cache_size cannot be negative"
             raise ValueError(msg)
         if self.log_level.upper() not in {
-                "TRACE",
-                "DEBUG",
-                "INFO",
-                "SUCCESS",
-                "WARNING",
-                "ERROR",
-                "CRITICAL",
+            "TRACE",
+            "DEBUG",
+            "INFO",
+            "SUCCESS",
+            "WARNING",
+            "ERROR",
+            "CRITICAL",
         }:
             msg = f"Unsupported log level: {self.log_level}"
             raise ValueError(msg)
@@ -1226,19 +1232,19 @@ def classify_resource_type(content_type: str) -> ResourceType:
     if media_type == "text/css":
         return ResourceType.CSS
     if media_type in {
-            "application/javascript",
-            "application/x-javascript",
-            "text/javascript",
-            "text/ecmascript",
-            "application/ecmascript",
+        "application/javascript",
+        "application/x-javascript",
+        "text/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
     }:
         return ResourceType.SCRIPT
     if media_type.startswith("image/"):
         return ResourceType.IMAGE
     if media_type.startswith("font/") or media_type in {
-            "application/font-woff",
-            "application/font-woff2",
-            "application/vnd.ms-fontobject",
+        "application/font-woff",
+        "application/font-woff2",
+        "application/vnd.ms-fontobject",
     }:
         return ResourceType.FONT
     return ResourceType.OTHER
@@ -1290,8 +1296,12 @@ def resolve_resource_url(
         return value
     normalized = urllib.parse.urldefrag(urllib.parse.urljoin(base_url, value))[0]
     resource = resource_map.get(normalized) or resource_map.get(value)
-    if (resource is not None and not resource.decode_failed and config.resource_handling in {"inline", "mixed"} and
-            resource.size <= config.max_resource_size):
+    if (
+        resource is not None
+        and not resource.decode_failed
+        and config.resource_handling in {"inline", "mixed"}
+        and resource.size <= config.max_resource_size
+    ):
         return resource_to_data_uri(resource)
     return normalized
 
@@ -1333,11 +1343,11 @@ class MHTMLParser:
     def _detect_encoding(self, content: bytes, content_type: str = "") -> tuple[str, bytes]:
         """Detect a BOM or MIME charset and return the charset and BOM-free bytes."""
         if content.startswith(self.BOM_UTF8):
-            return "utf-8", content[len(self.BOM_UTF8):]
+            return "utf-8", content[len(self.BOM_UTF8) :]
         if content.startswith(self.BOM_UTF16BE):
-            return "utf-16-be", content[len(self.BOM_UTF16BE):]
+            return "utf-16-be", content[len(self.BOM_UTF16BE) :]
         if content.startswith(self.BOM_UTF16LE):
-            return "utf-16-le", content[len(self.BOM_UTF16LE):]
+            return "utf-16-le", content[len(self.BOM_UTF16LE) :]
 
         charset_match = self.CHARSET_RE.search(content_type)
         charset = charset_match.group(1) if charset_match else self.config.encoding
@@ -1420,9 +1430,9 @@ class MHTMLParser:
         parts = list(message.walk())
         for part in parts:
             if part.get_content_type().lower() in {
-                    "text/html",
-                    "text/htm",
-                    "application/xhtml+xml",
+                "text/html",
+                "text/htm",
+                "application/xhtml+xml",
             }:
                 return part
         return next((part for part in parts if not part.is_multipart()), message)
@@ -1457,9 +1467,7 @@ class MHTMLParser:
             content=content,
             resource_type=self._get_resource_type(part.get_content_type()),
             encoding=transfer_encoding,
-            headers={
-                str(key): str(value) for key, value in part.items()
-            },
+            headers={str(key): str(value) for key, value in part.items()},
             original_url=url,
             decode_failed=decode_failed,
         )
@@ -1505,22 +1513,20 @@ class MHTMLParser:
         }
         if self.config.metadata_extraction:
             metadata.update({
-                "subject":
-                    self._decode_header_value(message.get("Subject", "")),
-                "from":
-                    self._decode_header_value(message.get("From", "")),
-                "to":
-                    self._decode_header_value(message.get("To", "")),
-                "date":
-                    self._decode_header_value(message.get("Date", "")),
-                "content_location":
-                    main_resource.url,
-                "resources": [{
-                    "url": resource.url,
-                    "content_type": resource.content_type,
-                    "resource_type": resource.resource_type.value,
-                    "size": resource.size,
-                } for resource in self._unique_resources(resources.values())],
+                "subject": self._decode_header_value(message.get("Subject", "")),
+                "from": self._decode_header_value(message.get("From", "")),
+                "to": self._decode_header_value(message.get("To", "")),
+                "date": self._decode_header_value(message.get("Date", "")),
+                "content_location": main_resource.url,
+                "resources": [
+                    {
+                        "url": resource.url,
+                        "content_type": resource.content_type,
+                        "resource_type": resource.resource_type.value,
+                        "size": resource.size,
+                    }
+                    for resource in self._unique_resources(resources.values())
+                ],
             })
         return metadata
 
@@ -1568,14 +1574,16 @@ class MHTMLParser:
         media_type = content_type.split(";", maxsplit=1)[0].lower()
         if "html" in media_type or media_type.endswith("xhtml+xml"):
             urls.update(
-                match.group("url").strip() for match in self.HTML_URL_RE.finditer(text) if match.group("url").strip())
+                match.group("url").strip() for match in self.HTML_URL_RE.finditer(text) if match.group("url").strip()
+            )
             for match in re.finditer(
-                    r"\bsrcset\s*=\s*([\"'])(.*?)\1",
-                    text,
-                    re.IGNORECASE | re.DOTALL,
+                r"\bsrcset\s*=\s*([\"'])(.*?)\1",
+                text,
+                re.IGNORECASE | re.DOTALL,
             ):
                 urls.update(
-                    item.group(1).strip() for item in self.SRCSET_RE.finditer(match.group(2)) if item.group(1).strip())
+                    item.group(1).strip() for item in self.SRCSET_RE.finditer(match.group(2)) if item.group(1).strip()
+                )
         if "css" in media_type or "html" in media_type:
             for match in self.CSS_URL_RE.finditer(text):
                 url = (match.group("quoted") or match.group("plain") or "").strip().strip("\"'")
@@ -1726,7 +1734,7 @@ def _find_boundary_delimiter(line: bytes, boundary_bytes: bytes | None) -> int:
     index_boundary = _index_of_subarray(line, boundary_bytes)
     if index_boundary >= 2 and line[index_boundary - 2] == 0x2D and line[index_boundary - 1] == 0x2D:
         index = index_boundary + len(boundary_bytes)
-        if line[index:index + 2] == b"--":
+        if line[index : index + 2] == b"--":
             index += 2
         n = len(line)
         while index < n and line[index] in (0x20, 0x09):
@@ -1740,7 +1748,7 @@ def _parse_header_line(line_string: str, obj: dict, header_key: str | None) -> s
     index_column = line_string.find(":")
     if index_column > -1:
         header_key = line_string[:index_column].strip().lower()
-        obj[header_key] = line_string[index_column + 1:].strip()
+        obj[header_key] = line_string[index_column + 1 :].strip()
     elif header_key is not None and header_key in obj:
         obj[header_key] += line_string.strip()
     return header_key
@@ -1825,22 +1833,20 @@ class RobustMHTMLParser:
         }
         if self.config.metadata_extraction:
             metadata.update({
-                "subject":
-                    decode_mime_header(document.headers.get("subject", "")),
-                "from":
-                    decode_mime_header(document.headers.get("from", "")),
-                "to":
-                    decode_mime_header(document.headers.get("to", "")),
-                "date":
-                    decode_mime_header(document.headers.get("date", "")),
-                "content_location":
-                    main_resource.url,
-                "resources": [{
-                    "url": mres.id,
-                    "content_type": mres.content_type,
-                    "resource_type": classify_resource_type(mres.content_type or "").value,
-                    "size": len(mres.data) if isinstance(mres.data, (str, bytes)) else 0,
-                } for mres in unique_parts.values()],
+                "subject": decode_mime_header(document.headers.get("subject", "")),
+                "from": decode_mime_header(document.headers.get("from", "")),
+                "to": decode_mime_header(document.headers.get("to", "")),
+                "date": decode_mime_header(document.headers.get("date", "")),
+                "content_location": main_resource.url,
+                "resources": [
+                    {
+                        "url": mres.id,
+                        "content_type": mres.content_type,
+                        "resource_type": classify_resource_type(mres.content_type or "").value,
+                        "size": len(mres.data) if isinstance(mres.data, (str, bytes)) else 0,
+                    }
+                    for mres in unique_parts.values()
+                ],
             })
         return main_resource, resource_map, metadata
 
@@ -1948,8 +1954,9 @@ class RobustMHTMLParser:
 
         def _is_header_line(line: bytes, count_headers: int) -> bool:
             value = decode_string(line)
-            return bool(HEADER_NAME_REGEXP.match(value)) or (count_headers > 0 and
-                                                             bool(HEADER_CONTINUATION_REGEXP.match(value)))
+            return bool(HEADER_NAME_REGEXP.match(value)) or (
+                count_headers > 0 and bool(HEADER_CONTINUATION_REGEXP.match(value))
+            )
 
         def init_resource(resource_data: dict[str, str]) -> None:
             "Initialize resource."
@@ -2019,7 +2026,7 @@ class RobustMHTMLParser:
                     break
                 chunk = data_chunks[-1]
                 if len(chunk) > remaining:
-                    data_chunks[-1] = chunk[:len(chunk) - remaining]
+                    data_chunks[-1] = chunk[: len(chunk) - remaining]
                     remaining = 0
                 else:
                     data_chunks.pop()
@@ -2048,7 +2055,7 @@ class RobustMHTMLParser:
                 if index_boundary != -1:
                     index_end_data = index_mhtml - len(next_line) + index_boundary - 2
                     if index_boundary > 2:
-                        next_line = next_line[:index_boundary - 2]
+                        next_line = next_line[: index_boundary - 2]
                     else:
                         next_line = b""
                     boundary_found = True
@@ -2108,8 +2115,11 @@ class RobustMHTMLParser:
                     resource.transfer_encoding = None
             bom_charset = get_bom_charset(raw)
             charset = bom_charset or declared_charset
-            textual = bool(resource.content_type) and (is_text(resource.content_type) or is_document(
-                resource.content_type) or is_stylesheet(resource.content_type))
+            textual = bool(resource.content_type) and (
+                is_text(resource.content_type)
+                or is_document(resource.content_type)
+                or is_stylesheet(resource.content_type)
+            )
             if textual:
                 resource.data = decode_string(raw, charset)
                 resource.content_type = replace_charset(resource.content_type, UTF8_CHARSET)
@@ -2544,8 +2554,9 @@ class ResourceManager:
         if parts.username is not None or parts.password is not None:
             return False
         host = parts.hostname.rstrip(".").lower()
-        if not self.config.allow_private_hosts and (host in {"localhost", "localhost.localdomain"} or host.endswith(
-            (".localhost", ".local", ".internal"))):
+        if not self.config.allow_private_hosts and (
+            host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal"))
+        ):
             return False
         if self._domain_matches(host, self.config.blocked_domains):
             return False
@@ -2611,11 +2622,16 @@ class ResourceManager:
         """Apply the first matching user handler to a resource."""
         media_type = resource.content_type.split(";", maxsplit=1)[0].lower()
         handler = next(
-            (candidate for key, candidate in self.config.custom_handlers.items() if key.lower() in {
-                media_type,
-                resource.resource_type.value,
-                f"{media_type.split('/')[0]}/*",
-            }),
+            (
+                candidate
+                for key, candidate in self.config.custom_handlers.items()
+                if key.lower()
+                in {
+                    media_type,
+                    resource.resource_type.value,
+                    f"{media_type.split('/')[0]}/*",
+                }
+            ),
             None,
         )
         if handler is None:
@@ -2969,7 +2985,8 @@ class HTMLNode:
             return "".join(child.to_string() for child in self.children)
 
         attributes = "".join(
-            f' {name}="{html_stdlib.escape(value, quote=True)}"' for name, value in self.attributes.items())
+            f' {name}="{html_stdlib.escape(value, quote=True)}"' for name, value in self.attributes.items()
+        )
         children = "".join(child.to_string() for child in self.children)
         if self.tag.lower() in _VOID_TAGS:
             return f"<{self.tag}{attributes} />"
@@ -3054,14 +3071,21 @@ class _MHTMLCleaner(Cleaner):
         compact = re.sub(r"[\s\x00-\x20]+", "", urllib.parse.unquote(link).strip()).lower()
         media_type = self._data_uri_media_type(compact)
         if compact.startswith("data:"):
-            allowed_media_type = ((self.allow_inline_scripts and media_type in {
-                "application/javascript",
-                "application/x-javascript",
-                "text/javascript",
-            }) or (self.allow_inline_styles and media_type == "text/css") or
-                                  (media_type.startswith("image/") and media_type != "image/svg+xml") or
-                                  media_type in {"font/woff", "font/woff2", "application/font-woff"} or
-                                  (self.allow_frame_documents and media_type in {"text/html", "application/xhtml+xml"}))
+            allowed_media_type = (
+                (
+                    self.allow_inline_scripts
+                    and media_type
+                    in {
+                        "application/javascript",
+                        "application/x-javascript",
+                        "text/javascript",
+                    }
+                )
+                or (self.allow_inline_styles and media_type == "text/css")
+                or (media_type.startswith("image/") and media_type != "image/svg+xml")
+                or media_type in {"font/woff", "font/woff2", "application/font-woff"}
+                or (self.allow_frame_documents and media_type in {"text/html", "application/xhtml+xml"})
+            )
             return link if allowed_media_type else ""
         scheme = urllib.parse.urlsplit(compact).scheme
         return "" if scheme in {"javascript", "vbscript", "file", "filesystem", "blob"} else link
@@ -3271,7 +3295,7 @@ class HTMLProcessor:
         closing = css.rfind("}")
         if opening < 0 or closing < opening:
             return css
-        return css[opening + 1:closing].strip()
+        return css[opening + 1 : closing].strip()
 
     def _document_doctype(self, tree: Any) -> str:
         """Return the source document's doctype, if any."""
@@ -3366,9 +3390,11 @@ class HTMLProcessor:
             re.IGNORECASE | re.DOTALL,
         )
         return pattern.sub(
-            lambda match: (f"{match.group('prefix')}{match.group('quote')}"
-                           f"{self._rewrite_url(match.group('url'), base_url, resource_map)}"
-                           f"{match.group('quote')}"),
+            lambda match: (
+                f"{match.group('prefix')}{match.group('quote')}"
+                f"{self._rewrite_url(match.group('url'), base_url, resource_map)}"
+                f"{match.group('quote')}"
+            ),
             content,
         )
 
@@ -3514,8 +3540,8 @@ class MHTMLConverter:
             parse_error = error
 
         if main_resource is None or main_resource.resource_type not in {
-                ResourceType.HTML,
-                ResourceType.CSS,
+            ResourceType.HTML,
+            ResourceType.CSS,
         }:
             # The stdlib MIME parser found nothing presentable; the
             # state-machine parser survives mislabeled or broken archives.
@@ -3728,9 +3754,15 @@ class MHTMLConverter:
         resource_map: dict[str, Resource],
     ) -> list[str]:
         """Report referenced assets neither the archive nor fetches provided."""
-        unfound = sorted(url for url in (self.resource_manager.normalize_url(asset, base_url)
-                                         for asset in assets
-                                         if not asset.lower().startswith(("data:", "cid:"))) if url not in resource_map)
+        unfound = sorted(
+            url
+            for url in (
+                self.resource_manager.normalize_url(asset, base_url)
+                for asset in assets
+                if not asset.lower().startswith(("data:", "cid:"))
+            )
+            if url not in resource_map
+        )
         if unfound:
             self.logger.warning(
                 "References not found in the archive (left as-is): {}",
@@ -3757,8 +3789,12 @@ class MHTMLConverter:
         for asset in assets:
             normalized = self.resource_manager.normalize_url(asset, base_url)
             resource = resource_map.get(normalized)
-            if (resource is None or resource.resource_type != ResourceType.HTML or id(resource) in seen or
-                    resource.decode_failed):
+            if (
+                resource is None
+                or resource.resource_type != ResourceType.HTML
+                or id(resource) in seen
+                or resource.decode_failed
+            ):
                 continue
             seen.add(id(resource))
             frame_base = resource.url or base_url
@@ -3798,7 +3834,7 @@ class MHTMLConverter:
 
     def _chunks(self, content: bytes) -> Iterator[bytes]:
         for offset in range(0, len(content), self.config.chunk_size):
-            yield content[offset:offset + self.config.chunk_size]
+            yield content[offset : offset + self.config.chunk_size]
 
     def _run_before_parse_plugins(self, data: bytes) -> bytes:
         """Run each plugin's input hook in the order it was registered."""
@@ -3881,7 +3917,8 @@ class MHTMLConverter:
     ) -> None:
         """Resolve nested CSS URLs/imports iteratively up to the configured depth."""
         css_resources = [
-            resource for resource in self._unique_resources(resource_map.values())
+            resource
+            for resource in self._unique_resources(resource_map.values())
             if resource.resource_type == ResourceType.CSS
         ]
         if main_resource.resource_type == ResourceType.CSS:
@@ -4026,7 +4063,7 @@ class MHTMLConverter:
         start = text.lower().find("<html")
         end = text.lower().rfind("</html>")
         if 0 <= start <= end:
-            recovered = text[start:end + len("</html>")]
+            recovered = text[start : end + len("</html>")]
             safe_html = self.html_processor.rewrite_html(
                 recovered,
                 "http://localhost/",
@@ -4141,7 +4178,8 @@ def convert(
                 media=item.get("media"),
                 type=item.get("type"),
                 sizes=item.get("sizes"),
-            ) for item in metadata.get("favicons", [])
+            )
+            for item in metadata.get("favicons", [])
         ],
     )
 
@@ -4226,15 +4264,13 @@ def _resolve_log_level(arguments: argparse.Namespace) -> str:
 def _build_argument_parser() -> argparse.ArgumentParser:
     """Create the standalone script's command-line argument parser."""
     parser = argparse.ArgumentParser(
-        description=
-        "Convert MHTML/MHT archives into single self-contained HTML files (consolidation of mhtml.py and mhtml_to_html.py)."
+        description="Convert MHTML/MHT archives into single self-contained HTML files (consolidation of mhtml.py and mhtml_to_html.py)."
     )
     parser.add_argument(
         "inputs",
         nargs="*",
         metavar="INPUT",
-        help=
-        "input .mht/.mhtml files, directories (searched recursively) or glob patterns; defaults to a recursive search of the current directory",
+        help="input .mht/.mhtml files, directories (searched recursively) or glob patterns; defaults to a recursive search of the current directory",
     )
     parser.add_argument(
         "-o",
@@ -4310,18 +4346,15 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         metavar="BYTES",
         help="Maximum size of externally fetched resources (bytes)",
     )
-    parser.add_argument("--no-clobber",
-                        action="store_true",
-                        default=False,
-                        help="Never overwrite an existing output file")
-    parser.add_argument("--fail-fast",
-                        action="store_true",
-                        default=False,
-                        help="Abort the batch on the first conversion failure")
-    parser.add_argument("--progress",
-                        action="store_true",
-                        default=False,
-                        help="Print conversion progress to standard error")
+    parser.add_argument(
+        "--no-clobber", action="store_true", default=False, help="Never overwrite an existing output file"
+    )
+    parser.add_argument(
+        "--fail-fast", action="store_true", default=False, help="Abort the batch on the first conversion failure"
+    )
+    parser.add_argument(
+        "--progress", action="store_true", default=False, help="Print conversion progress to standard error"
+    )
     parser.add_argument(
         "--log-level",
         choices=["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"],
@@ -4330,10 +4363,9 @@ def _build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="Verbose (DEBUG) logging")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="Suppress per-file logs")
-    parser.add_argument("--version",
-                        action="version",
-                        version=f"mhtml_converter {__version__}",
-                        help="Show the version number and exit")
+    parser.add_argument(
+        "--version", action="version", version=f"mhtml_converter {__version__}", help="Show the version number and exit"
+    )
     return parser
 
 

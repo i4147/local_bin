@@ -125,7 +125,6 @@ def _strip_body_docstring(body: Sequence[_BodyItemT]) -> tuple[Sequence[_BodyIte
 
 
 class _DocstringStripper(cst.CSTTransformer):
-
     def __init__(
         self,
         strip_module: bool = True,
@@ -214,7 +213,8 @@ def strip_source(
                 strip_class=not keep_class_doc,
                 strip_function=not keep_function_doc,
                 replace_with_pass=replace_with_pass,
-            ))
+            )
+        )
     return module.code
 
 

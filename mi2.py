@@ -137,8 +137,8 @@ class ImportSafetyAnalyzer:
     def analyze(
         self,
     ) -> Tuple[
-            Dict[Union[cst.Import, cst.ImportFrom], Set[str]],
-            Dict[Union[cst.FunctionDef, cst.ClassDef], List[ImportedBinding]],
+        Dict[Union[cst.Import, cst.ImportFrom], Set[str]],
+        Dict[Union[cst.FunctionDef, cst.ClassDef], List[ImportedBinding]],
     ]:
         """
         Returns:
@@ -161,10 +161,10 @@ class ImportSafetyAnalyzer:
 
         for bound_name, binding in top_level_bindings.items():
             if not self._is_binding_safe_to_move(
-                    bound_name=bound_name,
-                    binding=binding,
-                    has_future_annotations=has_future_annotations,
-                    exported_names=exported_names,
+                bound_name=bound_name,
+                binding=binding,
+                has_future_annotations=has_future_annotations,
+                exported_names=exported_names,
             ):
                 continue
 
@@ -364,8 +364,9 @@ class ImportSafetyAnalyzer:
 
         return True
 
-    def _find_target_scopes(self, bound_name: str,
-                            binding: ImportedBinding) -> List[Union[cst.FunctionDef, cst.ClassDef]]:
+    def _find_target_scopes(
+        self, bound_name: str, binding: ImportedBinding
+    ) -> List[Union[cst.FunctionDef, cst.ClassDef]]:
         """
         Determine the outermost FunctionDef or ClassDef nodes (top-level or nested)
         into which the import should be placed.
@@ -500,8 +501,8 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
         self.moved_bindings_count = sum(len(names) for names in removals.values())
 
     def leave_SimpleStatementLine(
-            self, original_node: cst.SimpleStatementLine,
-            updated_node: cst.SimpleStatementLine) -> Union[cst.SimpleStatementLine, cst.RemovalSentinel]:
+        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
+    ) -> Union[cst.SimpleStatementLine, cst.RemovalSentinel]:
         new_body: List[cst.BaseSmallStatement] = []
         modified = False
 
@@ -545,8 +546,9 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
         return updated_node.with_changes(body=new_body)
 
     @staticmethod
-    def _prune_import_statement(stmt: cst.BaseSmallStatement,
-                                names_to_remove: Set[str]) -> Optional[Union[cst.Import, cst.ImportFrom]]:
+    def _prune_import_statement(
+        stmt: cst.BaseSmallStatement, names_to_remove: Set[str]
+    ) -> Optional[Union[cst.Import, cst.ImportFrom]]:
         if not isinstance(stmt, (cst.Import, cst.ImportFrom)):
             return None
         if isinstance(stmt.names, cst.ImportStar):
@@ -652,13 +654,18 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
                 first = grouped[0]
                 aliases: List[cst.ImportAlias] = []
                 for idx, item in enumerate(grouped):
-                    comma = (cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")) if idx < len(grouped) -
-                             1 else cst.MaybeSentinel.DEFAULT)
-                    aliases.append(cst.ImportAlias(
-                        name=item.original_name,
-                        asname=item.asname,
-                        comma=comma,
-                    ))
+                    comma = (
+                        cst.Comma(whitespace_after=cst.SimpleWhitespace(" "))
+                        if idx < len(grouped) - 1
+                        else cst.MaybeSentinel.DEFAULT
+                    )
+                    aliases.append(
+                        cst.ImportAlias(
+                            name=item.original_name,
+                            asname=item.asname,
+                            comma=comma,
+                        )
+                    )
                 imp_from = cst.ImportFrom(
                     module=first.module_node,
                     relative=list(first.relative_dots),
@@ -730,8 +737,12 @@ def atomic_write_verified(
     if st_now.st_nlink > 1:
         raise RuntimeError(f"Refusing to modify hard-linked file ({st_now.st_nlink} links): {path}")
 
-    if (st_now.st_ino != expected_snapshot.inode or st_now.st_dev != expected_snapshot.dev or
-            st_now.st_mtime_ns != expected_snapshot.mtime_ns or st_now.st_size != expected_snapshot.size):
+    if (
+        st_now.st_ino != expected_snapshot.inode
+        or st_now.st_dev != expected_snapshot.dev
+        or st_now.st_mtime_ns != expected_snapshot.mtime_ns
+        or st_now.st_size != expected_snapshot.size
+    ):
         raise RuntimeError(f"Concurrent modification detected before writing: {path}")
 
     current_hash = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -910,8 +921,10 @@ def resolve_worker_count(jobs_arg: str) -> int:
     capping sensibly on mobile/Termux or resource-constrained environments.
     """
     is_termux = bool(
-        os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", "") or
-        Path("/data/data/com.termux").exists())
+        os.environ.get("TERMUX_VERSION")
+        or "com.termux" in os.environ.get("PREFIX", "")
+        or Path("#!/data/data/com.termux").exists()
+    )
 
     # Check cgroup / affinity limits if available
     try:
@@ -986,8 +999,10 @@ def configure_logging(use_color: bool, verbose: bool) -> None:
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="import-localizer",
-        description=("Move module-level Python imports into the functions and classes "
-                     "that exclusively use them, powered by LibCST."),
+        description=(
+            "Move module-level Python imports into the functions and classes "
+            "that exclusively use them, powered by LibCST."
+        ),
     )
     parser.add_argument(
         "paths",
@@ -1108,8 +1123,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 logger.info(f"Localized {res.moved_count} import(s) in {res.path}")
 
     if error_count > 0:
-        logger.error(f"Completed with {error_count} error(s); {changed_files} file(s) "
-                     f"{'would change' if read_only_mode else 'updated'}.")
+        logger.error(
+            f"Completed with {error_count} error(s); {changed_files} file(s) "
+            f"{'would change' if read_only_mode else 'updated'}."
+        )
         return EXIT_ERROR
 
     if changed_files > 0:

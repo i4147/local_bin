@@ -620,10 +620,7 @@ def _movie_basic(args: argparse.Namespace) -> int:
         "Save state."
         atomic_write(
             state_file,
-            json.dumps({
-                "visited": list(visited),
-                "found_movies": found
-            }, indent=2),
+            json.dumps({"visited": list(visited), "found_movies": found}, indent=2),
             encoding="utf-8",
         )
 
@@ -832,10 +829,7 @@ def _movie_parallel(args: argparse.Namespace) -> int:
         "Save state."
         atomic_write(
             state_file,
-            json.dumps({
-                "queue": list(q),
-                "visited": list(v)
-            }),
+            json.dumps({"queue": list(q), "visited": list(v)}),
             encoding="utf-8",
         )
 

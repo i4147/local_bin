@@ -444,7 +444,8 @@ def _make_diff(path: Path, old: str, new: str, context: int) -> str:
             fromfile=str(path),
             tofile=str(path),
             n=n_lines,
-        ))
+        )
+    )
 
 
 # ---------------------------------------------------------------- filters ----
@@ -488,10 +489,12 @@ def _file_allowed(
         rel = str(path)
     spath = str(path)
     if opts.globs and not any(
-            fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(spath, g) for g in opts.globs):
+        fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(spath, g) for g in opts.globs
+    ):
         return False
     if opts.excludes and any(
-            fnmatch.fnmatch(name, e) or fnmatch.fnmatch(rel, e) or fnmatch.fnmatch(spath, e) for e in opts.excludes):
+        fnmatch.fnmatch(name, e) or fnmatch.fnmatch(rel, e) or fnmatch.fnmatch(spath, e) for e in opts.excludes
+    ):
         return False
     if opts.types:
         suffix = path.suffix
@@ -561,8 +564,9 @@ def _walk_dir(root: Path, opts: Options, ignore_patterns: list[str], start_depth
     --follow-symlinks, symlinked directories (they fall through to the file
     branch and are rejected there by the symlink policy).
     """
-    skip_dirs: frozenset[str] = (frozenset(opts.skip_dirs) if opts.no_default_skip_dirs else frozenset(SKIP_DIRS) |
-                                 frozenset(opts.skip_dirs))
+    skip_dirs: frozenset[str] = (
+        frozenset(opts.skip_dirs) if opts.no_default_skip_dirs else frozenset(SKIP_DIRS) | frozenset(opts.skip_dirs)
+    )
     stack: list[tuple[Path, int]] = [(root, start_depth)]
     seen_dirs: set[str] = set()
     while stack:
@@ -884,7 +888,7 @@ def _process_one(
             auto_all = prompt_state.get("all", False)
             for m in matches:
                 if auto_all:
-                    chunks.append(text[last:m.start()])
+                    chunks.append(text[last : m.start()])
                     chunks.append(rep(m))
                     last = m.end()
                     continue
@@ -901,7 +905,7 @@ def _process_one(
                     prompt_state["all"] = True
                     auto_all = True
                 if ans in ("y", "a"):
-                    chunks.append(text[last:m.start()])
+                    chunks.append(text[last : m.start()])
                     chunks.append(rep(m))
                     last = m.end()
             if quit_now:
@@ -956,8 +960,11 @@ def _process_one(
         res.reason = f"encode: {exc}"
         return res
 
-    if (not opts.no_py_check and path.suffix in PY_SUFFIXES and
-            not _edit_syntactically_neutral(opts.search, [r.replacement for r in rules if r.replacement])):
+    if (
+        not opts.no_py_check
+        and path.suffix in PY_SUFFIXES
+        and not _edit_syntactically_neutral(opts.search, [r.replacement for r in rules if r.replacement])
+    ):
         # The full check runs on the NEW text; the original is parsed only
         # when the new one failed, so the common path costs one parse at
         # most, and zero when the edit is syntactically neutral.
@@ -1139,7 +1146,8 @@ def _load_rules_file(path: Path) -> list[Rule]:
                 capitalize=bool(rd.get("capitalize", False)),
                 max_count=int(mc) if mc is not None else None,
                 literal=bool(rd.get("literal_replace", False)),
-            ))
+            )
+        )
     return out
 
 
@@ -1548,8 +1556,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         # reads each file once; misses are recorded directly (never decoded,
         # never sent to a worker), hits go to the pool WITH their raw bytes so
         # workers do not re-read from disk.
-        use_prefilter = (not opts.no_fast_scan and not opts.regex and not opts.word and not opts.remove and
-                         not opts.ignore_case and not opts.smart_case and opts.search.isascii() and opts.search != "")
+        use_prefilter = (
+            not opts.no_fast_scan
+            and not opts.regex
+            and not opts.word
+            and not opts.remove
+            and not opts.ignore_case
+            and not opts.smart_case
+            and opts.search.isascii()
+            and opts.search != ""
+        )
 
         wargs: list[WorkerArgs] = []
         for p in _iter_files(opts):
@@ -1613,27 +1629,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         _safe_print(
             json.dumps(
                 {
-                    "files_scanned":
-                        files_scanned,
-                    "files_skipped":
-                        files_skipped,
-                    "files_changed":
-                        len(changed),
-                    "files_matched":
-                        len(matched),
-                    "elapsed_seconds":
-                        round(elapsed, 3),
-                    "results": [{
-                        "path": r.path,
-                        "matches": r.matches,
-                        "changed": r.changed,
-                        "skipped": r.skipped,
-                        "reason": r.reason,
-                        "diff": r.diff,
-                    } for r in results],
+                    "files_scanned": files_scanned,
+                    "files_skipped": files_skipped,
+                    "files_changed": len(changed),
+                    "files_matched": len(matched),
+                    "elapsed_seconds": round(elapsed, 3),
+                    "results": [
+                        {
+                            "path": r.path,
+                            "matches": r.matches,
+                            "changed": r.changed,
+                            "skipped": r.skipped,
+                            "reason": r.reason,
+                            "diff": r.diff,
+                        }
+                        for r in results
+                    ],
                 },
                 indent=2,
-            ))
+            )
+        )
 
     if opts.stats and not opts.json_out:
         _safe_print(
@@ -1642,7 +1657,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"matched={len(matched)} changed={len(changed)} elapsed={elapsed:.2f}s",
                 "cyan",
                 opts.color,
-            ))
+            )
+        )
 
     if opts.check:
         return EXIT_OK if matched else EXIT_NO_MATCH

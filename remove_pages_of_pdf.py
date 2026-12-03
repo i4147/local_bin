@@ -80,7 +80,7 @@ def _try_pikepdf() -> Backend | None:
         with pikepdf.open(str(src)) as pdf:
             total = len(pdf.pages)
             _validate(total, start, end)
-            del pdf.pages[start:end + 1]
+            del pdf.pages[start : end + 1]
             pdf.save(str(dst))
 
     return "pikepdf", remove

@@ -174,7 +174,8 @@ def legacy_names(stmt: Import, paths: set[str], following: Mapping[Small, Small]
     peer: Small | None = following.get(stmt)
     while isinstance(peer, cst.ImportFrom) and not peer.relative and peer.module is not None:
         if isinstance(peer.names, cst.ImportStar) or not all(
-                re.fullmatch(rf"_{re.escape(a.evaluated_name)}(?:_\d+)?", a.evaluated_alias or "") for a in peer.names):
+            re.fullmatch(rf"_{re.escape(a.evaluated_name)}(?:_\d+)?", a.evaluated_alias or "") for a in peer.names
+        ):
             break
         origin: str | None = get_full_name_for_node(peer.module)
         if origin is None or origin not in paths:
@@ -219,7 +220,6 @@ def syntax_sensitive(node: cst.Attribute, parents: Parents) -> bool:
 
 
 class Planner:
-
     def __init__(
         self,
         wrapper: md.MetadataWrapper,
@@ -233,8 +233,9 @@ class Planner:
         self.contexts: Mapping[cst.CSTNode, md.ExpressionContext] = wrapper.resolve(md.ExpressionContextProvider)
         self.keep_imports: bool = keep_imports
         self.conservative: bool = conservative
-        self.positions: Mapping[cst.CSTNode,
-                                md.CodeRange] = (wrapper.resolve(md.PositionProvider) if conservative else {})
+        self.positions: Mapping[cst.CSTNode, md.CodeRange] = (
+            wrapper.resolve(md.PositionProvider) if conservative else {}
+        )
         self.following: Mapping[Small, Small] = successors(self.parents)
         self.occupied: set[str] = {n.value for n in self.parents if isinstance(n, cst.Name)}
         self.pinned: set[str] = set()
@@ -267,7 +268,8 @@ class Planner:
             for node, ctx in self.contexts.items()
             if isinstance(node, cst.Attribute) and ctx != md.ExpressionContext.LOAD
             if (scope := self.scopes.get(node)) is not None
-            for q in scope.get_qualified_names_for(node) if q.source is md.QualifiedNameSource.IMPORT
+            for q in scope.get_qualified_names_for(node)
+            if q.source is md.QualifiedNameSource.IMPORT
         }
 
     def plan_alias(
@@ -286,8 +288,11 @@ class Planner:
         full = scope.assignments[spelling]
         if not roots or len(full) != 1:
             return None
-        if len(roots) > 1 and any(not isinstance(a, md.ImportAssignment) or a.get_qualified_names_for(root) !=
-                                  {md.QualifiedName(root, md.QualifiedNameSource.IMPORT)} for a in roots):
+        if len(roots) > 1 and any(
+            not isinstance(a, md.ImportAssignment)
+            or a.get_qualified_names_for(root) != {md.QualifiedName(root, md.QualifiedNameSource.IMPORT)}
+            for a in roots
+        ):
             return None
         binding = next(iter(full))
         if not isinstance(binding, md.ImportAssignment) or binding.node is not stmt:
@@ -295,8 +300,12 @@ class Planner:
         if any(path == name or path.startswith(name + ".") for name in self.blocked):
             return None
 
-        keep = (self.keep_imports or root in self.pinned or isinstance(scope, md.ClassScope) or
-                alias.evaluated_alias == alias.evaluated_name)
+        keep = (
+            self.keep_imports
+            or root in self.pinned
+            or isinstance(scope, md.ClassScope)
+            or alias.evaluated_alias == alias.evaluated_name
+        )
         prefix = spelling
         while "." in prefix:
             prefix = prefix.rsplit(".", 1)[0]
@@ -305,12 +314,17 @@ class Planner:
         reads: defaultdict[str, list[cst.Attribute]] = defaultdict(list)
         for ref in binding.references:
             attr: cst.CSTNode | None = self.parents.get(ref.node)
-            if (not isinstance(attr, cst.Attribute) or attr.value is not ref.node or set(ref.referents) != {binding} or
-                (root != spelling and ref.scope[root] != roots) or
-                (self.conservative and self.positions[attr].start.line <= self.positions[stmt].start.line) or
-                    self.contexts.get(attr) != md.ExpressionContext.LOAD or
-                    f"{path}.{attr.attr.value}" in self.blocked or syntax_sensitive(attr, self.parents) or
-                    "#" in self.module.code_for_node(attr)):
+            if (
+                not isinstance(attr, cst.Attribute)
+                or attr.value is not ref.node
+                or set(ref.referents) != {binding}
+                or (root != spelling and ref.scope[root] != roots)
+                or (self.conservative and self.positions[attr].start.line <= self.positions[stmt].start.line)
+                or self.contexts.get(attr) != md.ExpressionContext.LOAD
+                or f"{path}.{attr.attr.value}" in self.blocked
+                or syntax_sensitive(attr, self.parents)
+                or "#" in self.module.code_for_node(attr)
+            ):
                 keep = True
             else:
                 reads[attr.attr.value].append(attr)
@@ -318,8 +332,11 @@ class Planner:
         names: list[cst.ImportAlias] = []
         for field, uses in sorted(reads.items()):
             existing: str | None = legacy.get(field)
-            if (existing and len(scope.assignments[existing]) == 1 and all(
-                (here := self.scopes.get(n)) is not None and here[existing] == scope[existing] for n in uses)):
+            if (
+                existing
+                and len(scope.assignments[existing]) == 1
+                and all((here := self.scopes.get(n)) is not None and here[existing] == scope[existing] for n in uses)
+            ):
                 local = existing
             else:
                 local = fresh(field, self.occupied)
@@ -337,8 +354,8 @@ class Planner:
         candidates: dict[Import, list[tuple[cst.ImportAlias, str]]] = {
             stmt: imported_paths(stmt, include_from_imports)
             for stmt in self.parents
-            if isinstance(stmt, (cst.Import,
-                                 cst.ImportFrom)) and (not self.conservative or standalone(stmt, self.parents))
+            if isinstance(stmt, (cst.Import, cst.ImportFrom))
+            and (not self.conservative or standalone(stmt, self.parents))
         }
         counts: Counter[str] = Counter(path for pairs in candidates.values() for path in {p for _, p in pairs})
         for stmt, pairs in candidates.items():
@@ -362,7 +379,6 @@ class Planner:
 
 
 class Rewrite(cst.CSTTransformer):
-
     def __init__(self, plan: Planner) -> None:
         self.plan: Planner = plan
         self.leading: dict[cst.CSTNode, list[cst.EmptyLine]] = {}
@@ -386,7 +402,9 @@ class Rewrite(cst.CSTTransformer):
             cst.SimpleStatementLine(
                 [s.with_changes(semicolon=DEFAULT)],
                 trailing_whitespace=cst.TrailingWhitespace(newline=tail.newline),
-            ) for before, after in zip(old.body, new.body) for s in self.plan.statements.get(before, [after])
+            )
+            for before, after in zip(old.body, new.body)
+            for s in self.plan.statements.get(before, [after])
         ]
         if lines:
             lines[-1] = lines[-1].with_changes(trailing_whitespace=tail)
@@ -414,8 +432,9 @@ class Rewrite(cst.CSTTransformer):
         lines[0] = lines[0].with_changes(leading_lines=carry)
         return cst.FlattenSentinel(lines)
 
-    def leave_SimpleStatementSuite(self, original_node: cst.SimpleStatementSuite,
-                                   updated_node: cst.SimpleStatementSuite) -> cst.BaseSuite:
+    def leave_SimpleStatementSuite(
+        self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite
+    ) -> cst.BaseSuite:
         lines = self.lines(original_node, updated_node)
         if lines is None:
             return updated_node
@@ -426,13 +445,13 @@ class Rewrite(cst.CSTTransformer):
 
 
 def refactor_imports(
-        source: str,
-        *,
-        include_from_imports: bool = False,
-        keep_imports: bool = False,
-        conservative: bool = False,
-        skip: Collection[str] = (),
-        max_passes: int = 100,
+    source: str,
+    *,
+    include_from_imports: bool = False,
+    keep_imports: bool = False,
+    conservative: bool = False,
+    skip: Collection[str] = (),
+    max_passes: int = 100,
 ) -> str:
     if max_passes < 1:
         raise ValueError("max_passes must be >= 1")
@@ -580,8 +599,12 @@ class Excluder:
         rel = rel.rstrip("/")
         parts = tuple(part for part in rel.split("/") if part)
         for pattern in self.patterns:
-            if (fnmatchcase(rel, pattern) or fnmatchcase("/" + rel, pattern) or fnmatchcase(rel, pattern + "/*") or
-                    any(fnmatchcase(part, pattern) for part in parts)):
+            if (
+                fnmatchcase(rel, pattern)
+                or fnmatchcase("/" + rel, pattern)
+                or fnmatchcase(rel, pattern + "/*")
+                or any(fnmatchcase(part, pattern) for part in parts)
+            ):
                 return True
         return False
 

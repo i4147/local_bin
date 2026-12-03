@@ -193,7 +193,7 @@ def _build_chunk_filter(paths: list[str], bloom_bytes: int) -> bytes:
             if len(raw) < 3:
                 continue
             for i in range(len(raw) - 2):
-                b1, b2 = _trigram_bits(raw[i:i + 3], bloom_bits)
+                b1, b2 = _trigram_bits(raw[i : i + 3], bloom_bits)
                 _set_bit(bits, b1)
                 _set_bit(bits, b2)
     return zlib.compress(bytes(bits), level=ZLIB_LEVEL)
@@ -236,7 +236,7 @@ def _decode_chunk(blob: bytes) -> list[str]:
     for _ in range(path_count):
         prefix_len, suffix_len = _ENTRY_STRUCT.unpack_from(decompressed, offset)
         offset += _ENTRY_STRUCT.size
-        suffix = decompressed[offset:offset + suffix_len]
+        suffix = decompressed[offset : offset + suffix_len]
         offset += suffix_len
         cur_bytes = prev_bytes[:prefix_len] + suffix
         paths.append(os.fsdecode(cur_bytes))
@@ -274,7 +274,7 @@ def _pattern_trigram_sets(cfg: MatcherConfig, bloom_bits: int) -> list[list[tupl
         raw = os.fsencode(effective)
         if len(raw) < 3:
             return None
-        pairs = [_trigram_bits(raw[i:i + 3], bloom_bits) for i in range(len(raw) - 2)]
+        pairs = [_trigram_bits(raw[i : i + 3], bloom_bits) for i in range(len(raw) - 2)]
         per_pattern.append(pairs)
     return per_pattern
 
@@ -332,7 +332,7 @@ def cmd_updatedb(args: argparse.Namespace) -> None:
         chunk_id = 0
         for idx in range(0, total_paths, tuning.chunk_size):
             chunk_id += 1
-            slice_paths = sorted_paths[idx:idx + tuning.chunk_size]
+            slice_paths = sorted_paths[idx : idx + tuning.chunk_size]
             chunk_rows.append((_encode_chunk(slice_paths),))
             filter_rows.append((chunk_id, _build_chunk_filter(slice_paths, tuning.bloom_bytes)))
 

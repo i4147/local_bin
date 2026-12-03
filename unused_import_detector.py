@@ -19,21 +19,15 @@ from loguru import logger
 
 
 class ColorProtocol(Protocol):
+    def red(self, text: str) -> str: ...
 
-    def red(self, text: str) -> str:
-        ...
+    def green(self, text: str) -> str: ...
 
-    def green(self, text: str) -> str:
-        ...
+    def yellow(self, text: str) -> str: ...
 
-    def yellow(self, text: str) -> str:
-        ...
+    def cyan(self, text: str) -> str: ...
 
-    def cyan(self, text: str) -> str:
-        ...
-
-    def bold(self, text: str) -> str:
-        ...
+    def bold(self, text: str) -> str: ...
 
 
 @dataclass(slots=True)
@@ -215,8 +209,12 @@ class ImportAnalyzer(cst.CSTVisitor):
                 bound = imported_full.split(".")[0]
 
             # PEP 484 explicit re-export (`import x as x` at module top-level)
-            explicit_reexport = (self.scope_depth == 0 and alias.asname is not None and
-                                 isinstance(alias.asname.name, cst.Name) and alias.asname.name.value == imported_full)
+            explicit_reexport = (
+                self.scope_depth == 0
+                and alias.asname is not None
+                and isinstance(alias.asname.name, cst.Name)
+                and alias.asname.name.value == imported_full
+            )
             info = ImportAliasInfo(
                 bound_name=bound,
                 imported_name=imported_full,
@@ -281,8 +279,12 @@ class ImportAnalyzer(cst.CSTVisitor):
             self._record_target_bindings(target)
 
     def visit_AnnAssign(self, node: cst.AnnAssign) -> None:
-        if (isinstance(node.target, cst.Name) and node.target.value == "__all__" and self.scope_depth == 0 and
-                node.value):
+        if (
+            isinstance(node.target, cst.Name)
+            and node.target.value == "__all__"
+            and self.scope_depth == 0
+            and node.value
+        ):
             self._extract_dunder_all(node.value)
         self._record_target_bindings(node.target)
 
@@ -348,8 +350,11 @@ class ImportRemover(cst.CSTTransformer):
         kept: list[cst.ImportAlias] = []
         for alias in updated_node.names:
             imported_full = cst.helpers.get_full_name_for_node(alias.name) or alias.name.value
-            bound = (alias.asname.name.value
-                     if alias.asname and isinstance(alias.asname.name, cst.Name) else imported_full.split(".")[0])
+            bound = (
+                alias.asname.name.value
+                if alias.asname and isinstance(alias.asname.name, cst.Name)
+                else imported_full.split(".")[0]
+            )
             if bound in to_drop:
                 self.removed_count += 1
             else:
@@ -454,12 +459,16 @@ def analyze_file(file_path: Path) -> FileResult:
                         UnusedImportEntry(
                             statement_node=stmt_node,
                             bound_name=info.bound_name,
-                            display_name=(info.bound_name if info.bound_name == info.imported_name else
-                                          f"{info.imported_name} (as {info.bound_name})"),
+                            display_name=(
+                                info.bound_name
+                                if info.bound_name == info.imported_name
+                                else f"{info.imported_name} (as {info.bound_name})"
+                            ),
                             is_full_statement=all_unused,
                             line=info.line,
                             col=info.col,
-                        ))
+                        )
+                    )
 
         return result
     except Exception as e:
@@ -684,7 +693,6 @@ Examples:
             init()
 
             class Color:
-
                 def red(self, text: str) -> str:
                     return f"{Fore.RED}{text}{Style.RESET_ALL}"
 

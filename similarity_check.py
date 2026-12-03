@@ -568,7 +568,7 @@ def normalise_stem(name: str, lexicon: set[str]) -> tuple[str, tuple[str, ...], 
             continue
         for j in range(i + 2, min(len(letters), i + 18) + 1):
             cand = letters[i:j]
-            gain = (len(cand)**1.15 + 2.5) if cand in lexicon else -1.1 * len(cand)
+            gain = (len(cand) ** 1.15 + 2.5) if cand in lexicon else -1.1 * len(cand)
             val = best[i][0] + gain
             if val > best[j][0]:
                 best[j] = (val, best[i][1] + [cand])
@@ -621,14 +621,14 @@ def _python_lex_tokens(text: str) -> list[str]:
         for t in tokenize.generate_tokens(io.StringIO(text).readline):
             tt, s = t.type, t.string
             if tt in (
-                    tokenize.COMMENT,
-                    tokenize.NL,
-                    tokenize.NEWLINE,
-                    tokenize.INDENT,
-                    tokenize.DEDENT,
-                    tokenize.ENCODING,
-                    tokenize.ENDMARKER,
-                    tokenize.ERRORTOKEN,
+                tokenize.COMMENT,
+                tokenize.NL,
+                tokenize.NEWLINE,
+                tokenize.INDENT,
+                tokenize.DEDENT,
+                tokenize.ENCODING,
+                tokenize.ENDMARKER,
+                tokenize.ERRORTOKEN,
             ):
                 continue
             if tt == tokenize.NAME:
@@ -653,7 +653,7 @@ def _shingles(seq: Sequence[str], n: int, prefix: str, sampled: bool = False) ->
         return {_hash_shingle(prefix + "|".join(seq))} if seq else set()
     out: set[int] = set()
     for i in range(len(seq) - n + 1):
-        h = _hash_shingle(prefix + "|".join(seq[i:i + n]))
+        h = _hash_shingle(prefix + "|".join(seq[i : i + n]))
         if not sampled or h % SHINGLE_SAMPLE == 0:
             out.add(h)
     return out
@@ -1126,9 +1126,11 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
             })
         members.sort(key=lambda m: (m["file"] != infos[medoid]["name"], m["file"]))
         pairs = sorted(
-            ((score_of(g[a], g[b]), infos[g[a]]["name"], infos[g[b]]["name"])
-             for a in range(len(g))
-             for b in range(a + 1, len(g))),
+            (
+                (score_of(g[a], g[b]), infos[g[a]]["name"], infos[g[b]]["name"])
+                for a in range(len(g))
+                for b in range(a + 1, len(g))
+            ),
             reverse=True,
         )[:6]
         avg = sum(intra) / len(intra) if intra else 0.0
@@ -1180,30 +1182,35 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
             "shared_imports": shared_imports[:15],
             "shared_cli_options": shared_opts[:15],
             "shared_definitions": shared_defs[:15],
-            "recommendation":
-                ("near-duplicate: consolidate into one file" if (intra and max(intra) >= 0.88) else
-                 ("strong overlap: pick one canonical file, retire the rest" if
-                  (intra and sum(intra) / len(intra) >= 0.7) else "review: files appear to do the same job")),
+            "recommendation": (
+                "near-duplicate: consolidate into one file"
+                if (intra and max(intra) >= 0.88)
+                else (
+                    "strong overlap: pick one canonical file, retire the rest"
+                    if (intra and sum(intra) / len(intra) >= 0.7)
+                    else "review: files appear to do the same job"
+                )
+            ),
             "members": members,
-            "top_pairs": [{
-                "a": a,
-                "b": b,
-                "score": round(s, 4)
-            } for s, a, b in pairs],
+            "top_pairs": [{"a": a, "b": b, "score": round(s, 4)} for s, a, b in pairs],
         })
 
     top_pairs = sorted(
-        ({
-            "a": infos[i]["name"],
-            "b": infos[j]["name"],
-            "score": round(s, 4),
-            "cos_all": round(components[(i, j)]["cos_all"], 4),
-            "containment": round(components[(i, j)]["containment"], 4),
-            "cos_api": round(components[(i, j)]["cos_api"], 4),
-            "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
-            "name_sim": round(components[(i, j)]["name_sim"], 4),
-            "same_group": (i in members_of and j in members_of and members_of[i] == members_of[j]),
-        } for (i, j), s in scores.items() if s >= 0.45),
+        (
+            {
+                "a": infos[i]["name"],
+                "b": infos[j]["name"],
+                "score": round(s, 4),
+                "cos_all": round(components[(i, j)]["cos_all"], 4),
+                "containment": round(components[(i, j)]["containment"], 4),
+                "cos_api": round(components[(i, j)]["cos_api"], 4),
+                "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
+                "name_sim": round(components[(i, j)]["name_sim"], 4),
+                "same_group": (i in members_of and j in members_of and members_of[i] == members_of[j]),
+            }
+            for (i, j), s in scores.items()
+            if s >= 0.45
+        ),
         key=lambda x: -x["score"],
     )[:80]
 
@@ -1218,37 +1225,36 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
         for tok in set(inf["stem_core"]):
             if len(tok) >= 3 and tok not in GENERIC_STEM_TOKENS:
                 domains[tok].append(inf["name"])
-    functional_families = [{
-        "keyword": tok,
-        "scripts": len(v),
-        "in_groups": sum(1 for x in v if x in grouped_names),
-        "examples": sorted(v)[:8],
-    } for tok, v in domains.items() if len(v) >= 5]
+    functional_families = [
+        {
+            "keyword": tok,
+            "scripts": len(v),
+            "in_groups": sum(1 for x in v if x in grouped_names),
+            "examples": sorted(v)[:8],
+        }
+        for tok, v in domains.items()
+        if len(v) >= 5
+    ]
     functional_families.sort(key=lambda d: (-d["scripts"], d["keyword"]))
 
     python_files = [i for i in infos if i["is_python"]]
     non_python_files = [i for i in infos if not i["is_python"]]
 
     report: dict[str, Any] = {
-        "schema_version":
-            "1.1",
-        "generated_at":
-            dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "repository":
-            "i4147/bin_oct",
-        "root":
-            str(root),
+        "schema_version": "1.1",
+        "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "repository": "i4147/bin_oct",
+        "root": str(root),
         "method": {
-            "goal":
-                "group files that do nearly the same job",
-            "signals":
-                dict(FEATURE_WEIGHTS.items()),
-            "score_formula": ("0.52*(0.55*cos_all + 0.30*containment + 0.15*cos_api) + "
-                              "0.48*(0.50*cos_purpose + 0.25*cos_api + 0.25*name_sim); "
-                              "plus a filename-variant boost (name_sim >= 0.72) and a "
-                              "near-literal-copy boost (containment >= 0.85)"),
-            "idf":
-                "log((N+1)/(df+1)) + 0.15; features with df > 300 or df > 45% of N are dropped",
+            "goal": "group files that do nearly the same job",
+            "signals": dict(FEATURE_WEIGHTS.items()),
+            "score_formula": (
+                "0.52*(0.55*cos_all + 0.30*containment + 0.15*cos_api) + "
+                "0.48*(0.50*cos_purpose + 0.25*cos_api + 0.25*name_sim); "
+                "plus a filename-variant boost (name_sim >= 0.72) and a "
+                "near-literal-copy boost (containment >= 0.85)"
+            ),
+            "idf": "log((N+1)/(df+1)) + 0.15; features with df > 300 or df > 45% of N are dropped",
             "candidate_generation": [
                 "cos_all >= 0.05",
                 "cos_api >= 0.12",
@@ -1256,19 +1262,16 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
                 "normalised filename variants (corpus-segmented words + prefixes)",
                 "approx. token containment >= 0.30",
             ],
-            "clustering":
-                "frontier expansion from the densest file (a group may grow through "
-                "any member) with a cohesion test and one conservative refinement pass",
-            "group_threshold":
-                threshold,
-            "workers":
-                workers,
+            "clustering": "frontier expansion from the densest file (a group may grow through "
+            "any member) with a cohesion test and one conservative refinement pass",
+            "group_threshold": threshold,
+            "workers": workers,
             "score_components": {
                 "cos_all": "IDF cosine over lexical/structural/semantic features",
                 "containment": "5-gram token overlap / smaller file",
                 "cos_api": "cosine over imports, called APIs and CLI flags",
                 "cos_purpose": "cosine over imports, calls, CLI flags, defined names, "
-                               "doc/comment words and filename words (no code shingles)",
+                "doc/comment words and filename words (no code shingles)",
                 "name_sim": "similarity of normalised, corpus-segmented filename stems",
             },
             "caveats": [
@@ -1293,43 +1296,44 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
             "parse_failures": sum(1 for i in python_files if not i["ast_ok"]),
             "total_lines": sum(i["lines"] for i in infos),
         },
-        "exact_duplicate_sets":
-            exact,
-        "functional_families":
-            functional_families,
+        "exact_duplicate_sets": exact,
+        "functional_families": functional_families,
         "unparseable_files": [i["name"] for i in python_files if not i["ast_ok"]],
-        "groups":
-            groups_out,
-        "top_pairs":
-            top_pairs,
-        "singletons":
-            sorted(infos[i]["name"] for i in singles),
-        "files": [{
-            "name": i["name"],
-            "is_python": i["is_python"],
-            "extension": i["extension"],
-            "lines": i["lines"],
-            "bytes": i["bytes"],
-            "sha256": i["sha256"],
-            "encoding": i["encoding"],
-            "ast_ok": i["ast_ok"],
-            "parse_error": i["parse_error"],
-            "stem": i["stem"],
-            "stem_words": i["stem_core"],
-            "docstring": i["docstring"],
-            "imports": i["imports"][:25],
-            "options": i["options"][:25],
-        } for i in infos],
-        "pair_scores_for_heatmap": [{
-            "a": infos[i]["name"],
-            "b": infos[j]["name"],
-            "score": round(s, 4),
-            "cos_all": round(components[(i, j)]["cos_all"], 4),
-            "containment": round(components[(i, j)]["containment"], 4),
-            "cos_api": round(components[(i, j)]["cos_api"], 4),
-            "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
-            "name_sim": round(components[(i, j)]["name_sim"], 4),
-        } for (i, j), s in scores.items()],
+        "groups": groups_out,
+        "top_pairs": top_pairs,
+        "singletons": sorted(infos[i]["name"] for i in singles),
+        "files": [
+            {
+                "name": i["name"],
+                "is_python": i["is_python"],
+                "extension": i["extension"],
+                "lines": i["lines"],
+                "bytes": i["bytes"],
+                "sha256": i["sha256"],
+                "encoding": i["encoding"],
+                "ast_ok": i["ast_ok"],
+                "parse_error": i["parse_error"],
+                "stem": i["stem"],
+                "stem_words": i["stem_core"],
+                "docstring": i["docstring"],
+                "imports": i["imports"][:25],
+                "options": i["options"][:25],
+            }
+            for i in infos
+        ],
+        "pair_scores_for_heatmap": [
+            {
+                "a": infos[i]["name"],
+                "b": infos[j]["name"],
+                "score": round(s, 4),
+                "cos_all": round(components[(i, j)]["cos_all"], 4),
+                "containment": round(components[(i, j)]["containment"], 4),
+                "cos_api": round(components[(i, j)]["cos_api"], 4),
+                "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
+                "name_sim": round(components[(i, j)]["name_sim"], 4),
+            }
+            for (i, j), s in scores.items()
+        ],
     }
     return report
 
@@ -1340,24 +1344,30 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
     L = [
         "# File similarity report",
         "",
-        (f"Generated {rep['generated_at']} · **{s['files_analyzed']} files** "
-         f"({s['python_files']} Python, {s['non_python_files']} other) · "
-         f"**{s['groups']} groups** · {s['files_in_groups']} files belong to a group "
-         f"({s['singletons']} singletons)."),
+        (
+            f"Generated {rep['generated_at']} · **{s['files_analyzed']} files** "
+            f"({s['python_files']} Python, {s['non_python_files']} other) · "
+            f"**{s['groups']} groups** · {s['files_in_groups']} files belong to a group "
+            f"({s['singletons']} singletons)."
+        ),
         "",
-        ("Files that do nearly the same job are placed in the same group. "
-         "The machine-readable version is `similarity_report.json`; the visual "
-         "version is `similarity_report.svg`."),
+        (
+            "Files that do nearly the same job are placed in the same group. "
+            "The machine-readable version is `similarity_report.json`; the visual "
+            "version is `similarity_report.svg`."
+        ),
         "",
         "## Method (short)",
         "",
-        ("Each file is turned into a weighted feature vector built from normalised "
-         "token 5-grams, an AST node-type skeleton (Python only), imports, called APIs, "
-         "CLI flags, function names and documentation/filename vocabulary. Features are "
-         "IDF weighted so that boilerplate does not create false matches. Pairs are scored "
-         f"with `{rep['method']['score_formula']}`, and pairs at or above "
-         f"`{rep['method']['group_threshold']}` are grouped by density-based leader "
-         "clustering around a medoid file."),
+        (
+            "Each file is turned into a weighted feature vector built from normalised "
+            "token 5-grams, an AST node-type skeleton (Python only), imports, called APIs, "
+            "CLI flags, function names and documentation/filename vocabulary. Features are "
+            "IDF weighted so that boilerplate does not create false matches. Pairs are scored "
+            f"with `{rep['method']['score_formula']}`, and pairs at or above "
+            f"`{rep['method']['group_threshold']}` are grouped by density-based leader "
+            "clustering around a medoid file."
+        ),
         "",
         "## Overview",
         "",
@@ -1375,8 +1385,10 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
         L += [
             f"### {g['id']} — {g['label']}",
             "",
-            (f"- **{g['size']} files**, avg similarity **{g['avg_similarity']:.3f}** "
-             f"(range {g['min_similarity']:.3f}–{g['max_similarity']:.3f})"),
+            (
+                f"- **{g['size']} files**, avg similarity **{g['avg_similarity']:.3f}** "
+                f"(range {g['min_similarity']:.3f}–{g['max_similarity']:.3f})"
+            ),
             f"- **Suggested keeper:** `{g['medoid']}`",
             f"- **Basis:** {g['basis']} (confidence: {g['confidence']}, cohesion {g['cohesion']:.2f})",
             f"- **Recommendation:** {g['recommendation']}",
@@ -1389,8 +1401,10 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
             L.append(f"- **Shared definitions:** {', '.join('`' + x + '`' for x in g['shared_definitions'][:12])}")
         L += ["", "<details><summary>members</summary>", ""]
         for m in g["members"]:
-            L.append(f"- `{m['file']}` — {m['lines']} lines" + (
-                f", nearest `{m['nearest_in_group']}` ({m['nearest_score']:.2f})" if m["nearest_in_group"] else ""))
+            L.append(
+                f"- `{m['file']}` — {m['lines']} lines"
+                + (f", nearest `{m['nearest_in_group']}` ({m['nearest_score']:.2f})" if m["nearest_in_group"] else "")
+            )
         L += ["", "</details>", ""]
 
     L += [
@@ -1406,15 +1420,20 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
         "",
         "## Functional domains",
         "",
-        ("Broad filename-derived job keywords, including files that remained "
-         "singletons (useful for deciding where to start consolidating)."),
+        (
+            "Broad filename-derived job keywords, including files that remained "
+            "singletons (useful for deciding where to start consolidating)."
+        ),
         "",
         "| Keyword | Files | In a group | Examples |",
         "|---|---:|---:|---|",
     ]
     for d in rep["functional_families"][:40]:
-        L.append(f"| `{d['keyword']}` | {d['scripts']} | {d['in_groups']} | " +
-                 ", ".join(f"`{x}`" for x in d["examples"][:4]) + " |")
+        L.append(
+            f"| `{d['keyword']}` | {d['scripts']} | {d['in_groups']} | "
+            + ", ".join(f"`{x}`" for x in d["examples"][:4])
+            + " |"
+        )
     L += ["", "## Caveats", ""] + [f"- {c}" for c in rep["method"]["caveats"]]
     atomic_write(out, "\n".join(L) + "\n", encoding="utf-8")
 
@@ -1453,7 +1472,8 @@ def text(
 ) -> str:
     extra = " ".join(f'{k.replace("_", "-")}="{E(v)}"' for k, v in kw.items())
     return (
-        f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{E(s)}</text>')
+        f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{E(s)}</text>'
+    )
 
 
 def score_color(s: float) -> str:
@@ -1475,8 +1495,9 @@ def score_color(s: float) -> str:
     return "#f87171"
 
 
-def squarify(items: list[tuple[float, Any]], x: float, y: float, w: float,
-             h: float) -> list[tuple[Any, float, float, float, float]]:
+def squarify(
+    items: list[tuple[float, Any]], x: float, y: float, w: float, h: float
+) -> list[tuple[Any, float, float, float, float]]:
     out: list[tuple[Any, float, float, float, float]] = []
     items = sorted(items, key=lambda it: -it[0])
     total = sum(v for v, _ in items)
@@ -1516,11 +1537,15 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     s = rep["summary"]
     W, H = 1920, 1980
     svg: list[str] = [
-        (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
-         'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace">'),
-        ('<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
-         '<stop offset="0%" stop-color="#080e1d"/><stop offset="100%" stop-color="#101a30"/>'
-         "</linearGradient></defs>"),
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
+            'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace">'
+        ),
+        (
+            '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#080e1d"/><stop offset="100%" stop-color="#101a30"/>'
+            "</linearGradient></defs>"
+        ),
         rect(0, 0, W, H, "url(#bg)"),
     ]
     svg += [
@@ -1619,7 +1644,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
 
     shown = groups[:18]
     other = groups[18:]
-    sizes = [(max(1.0, g["size"]**0.85), i) for i, g in enumerate(shown)]
+    sizes = [(max(1.0, g["size"] ** 0.85), i) for i, g in enumerate(shown)]
     cells = squarify(sizes, 68, 320, 1060, 558)
     svg.append(
         text(
@@ -1629,44 +1654,51 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             f"and {s['singletons']} singletons — full list in similarity_report.json",
             12,
             "#64748b",
-        ))
+        )
+    )
     for key, x, y, w, h in cells:
         col = "#334155" if key < 0 else PALETTE[key % len(PALETTE)]
         dark = "#152238" if key < 0 else "#132038"
-        svg.append(rect(
-            x + 2,
-            y + 2,
-            w - 4,
-            h - 4,
-            dark,
-            rx=7,
-            stroke=col,
-            stroke_opacity="0.55",
-        ))
+        svg.append(
+            rect(
+                x + 2,
+                y + 2,
+                w - 4,
+                h - 4,
+                dark,
+                rx=7,
+                stroke=col,
+                stroke_opacity="0.55",
+            )
+        )
         svg.append(rect(x + 2, y + 2, 5, h - 4, col, rx=2))
         if key == -1:
             svg.append(text(x + 16, y + 26, f"{s['singletons']} singletons", 15, "#94a3b8"))
             svg.append(text(x + 16, y + 46, "no close counterpart found", 11, "#64748b"))
         elif key == -2:
             svg.append(text(x + 16, y + 26, f"{len(other)} smaller groups", 15, "#94a3b8"))
-            svg.append(text(
-                x + 16,
-                y + 46,
-                f"{sum(g['size'] for g in other)} files · see JSON",
-                11,
-                "#64748b",
-            ))
+            svg.append(
+                text(
+                    x + 16,
+                    y + 46,
+                    f"{sum(g['size'] for g in other)} files · see JSON",
+                    11,
+                    "#64748b",
+                )
+            )
         else:
             g = shown[key]
             header = f"{g['id']} · {g['size']}" if w < 150 else f"{g['id']} · {g['size']} files"
-            svg.append(text(
-                x + 14,
-                y + 25,
-                header,
-                13 if w < 150 else 14,
-                col,
-                font_weight="700",
-            ))
+            svg.append(
+                text(
+                    x + 14,
+                    y + 25,
+                    header,
+                    13 if w < 150 else 14,
+                    col,
+                    font_weight="700",
+                )
+            )
             if w < 118 or h < 62:
                 continue
             maxrows = max(0, int((h - 36) // 15))
@@ -1675,22 +1707,24 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             for k, m in enumerate(g["members"][:maxrows]):
                 nm = m["file"]
                 if len(nm) > maxcols:
-                    nm = nm[:maxcols - 1] + "…"
+                    nm = nm[: maxcols - 1] + "…"
                 svg.append(text(x + 14, y + 45 + k * 15, nm, fontsize, "#cbd5e1"))
             if len(g["members"]) > maxrows:
-                svg.append(text(
-                    x + 14,
-                    y + 45 + maxrows * 15,
-                    f"+{len(g['members']) - maxrows} more",
-                    10,
-                    "#64748b",
-                ))
+                svg.append(
+                    text(
+                        x + 14,
+                        y + 45 + maxrows * 15,
+                        f"+{len(g['members']) - maxrows} more",
+                        10,
+                        "#64748b",
+                    )
+                )
 
     net_groups = groups[:14]
     node_names: list[str] = []
     node_group: list[int] = []
     for gi, g in enumerate(net_groups):
-        for m in g["members"][:min(9, len(g["members"]))]:
+        for m in g["members"][: min(9, len(g["members"]))]:
             node_names.append(m["file"])
             node_group.append(gi)
     N = len(node_names)
@@ -1728,9 +1762,11 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             mx = mx * 0.82 + cx * 0.18
             my = my * 0.82 + cy * 0.18
-            svg.append(f'<path d="M{x1:.1f},{y1:.1f} Q{mx:.1f},{my:.1f} {x2:.1f},{y2:.1f}" '
-                       f'fill="none" stroke="{score_color(v)}" stroke-width="{0.6 + 2.6 * v:.2f}" '
-                       f'stroke-opacity="{0.18 + 0.5 * v:.2f}"/>')
+            svg.append(
+                f'<path d="M{x1:.1f},{y1:.1f} Q{mx:.1f},{my:.1f} {x2:.1f},{y2:.1f}" '
+                f'fill="none" stroke="{score_color(v)}" stroke-width="{0.6 + 2.6 * v:.2f}" '
+                f'stroke-opacity="{0.18 + 0.5 * v:.2f}"/>'
+            )
             edges += 1
     for i, nm in enumerate(node_names):
         x, y = pos[nm]
@@ -1751,15 +1787,17 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     m = len(order)
     hx, hy = 300, 1058
     cell = min(9.0, 824 / max(1, m), 590 / max(1, m))
-    svg.append(rect(
-        hx - 6,
-        hy - 6,
-        m * cell + 12,
-        m * cell + 12,
-        "#0a1322",
-        rx=4,
-        stroke="#1e293b",
-    ))
+    svg.append(
+        rect(
+            hx - 6,
+            hy - 6,
+            m * cell + 12,
+            m * cell + 12,
+            "#0a1322",
+            rx=4,
+            stroke="#1e293b",
+        )
+    )
     for i in range(m):
         for j in range(m):
             if i == j:
@@ -1772,10 +1810,14 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
         if b > m:
             break
         p = b * cell
-        svg.append(f'<line x1="{hx - 2}" y1="{hy + p}" x2="{hx + m * cell + 2}" y2="{hy + p}" '
-                   'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>')
-        svg.append(f'<line x1="{hx + p}" y1="{hy - 2}" x2="{hx + p}" y2="{hy + m * cell + 2}" '
-                   'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>')
+        svg.append(
+            f'<line x1="{hx - 2}" y1="{hy + p}" x2="{hx + m * cell + 2}" y2="{hy + p}" '
+            'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>'
+        )
+        svg.append(
+            f'<line x1="{hx + p}" y1="{hy - 2}" x2="{hx + p}" y2="{hy + m * cell + 2}" '
+            'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>'
+        )
     for gi in range(len(bounds) - 1):
         a, b = bounds[gi], min(m, bounds[gi + 1])
         if a >= m:
@@ -1795,7 +1837,8 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
                     fontsize,
                     "#94a3b8",
                     anchor="end",
-                ))
+                )
+            )
     svg.append(
         text(
             hx + m * cell,
@@ -1804,7 +1847,8 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             11,
             "#64748b",
             anchor="end",
-        ))
+        )
+    )
     lx, ly = 70, 1040
     svg.append(text(lx, ly, "SIMILARITY", 12, "#94a3b8"))
     for k in range(11):
@@ -1831,15 +1875,17 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
         label = g["label"][:46]
         svg.append(rect(px, y - 11, 11, 11, PALETTE[k % len(PALETTE)], rx=2))
         svg.append(text(px + 20, y, f"{g['id']}  {label}"[:60], 11, "#cbd5e1"))
-        svg.append(text(
-            px + 640,
-            y,
-            str(g["size"]),
-            12,
-            PALETTE[k % len(PALETTE)],
-            anchor="end",
-            font_weight="700",
-        ))
+        svg.append(
+            text(
+                px + 640,
+                y,
+                str(g["size"]),
+                12,
+                PALETTE[k % len(PALETTE)],
+                anchor="end",
+                font_weight="700",
+            )
+        )
 
     fams = rep["functional_families"][:24]
     if fams:
@@ -1854,13 +1900,15 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             svg.append(rect(bx + 108, by, total_w, 13, "#2b3b55", rx=3))
             if grouped_w > 0:
                 svg.append(rect(bx + 108, by, grouped_w, 13, PALETTE[col % len(PALETTE)], rx=3))
-            svg.append(text(
-                bx + 416,
-                by + 11,
-                f"{d['scripts']:>2} files · {d['in_groups']} grouped",
-                10,
-                "#94a3b8",
-            ))
+            svg.append(
+                text(
+                    bx + 416,
+                    by + 11,
+                    f"{d['scripts']:>2} files · {d['in_groups']} grouped",
+                    10,
+                    "#94a3b8",
+                )
+            )
 
     svg.append(rect(48, H - 52, W - 96, 1, "#1e293b"))
     svg.append(
@@ -1872,7 +1920,8 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             "   |   see similarity_report.json for full data",
             12,
             "#64748b",
-        ))
+        )
+    )
     svg.append("</svg>")
     atomic_write(out, "\n".join(svg) + "\n", encoding="utf-8")
 

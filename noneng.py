@@ -290,7 +290,8 @@ def scan_files(
                         language=result.language,
                         confidence=result.confidence,
                         text=line,
-                    ))
+                    )
+                )
                 # Force a refresh on each match so findings appear as soon as found.
                 live.update(_live_view(file_index, len(files), findings), refresh=True)
             live.update(_live_view(file_index, len(files), findings))
@@ -342,7 +343,8 @@ def _positive_int(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
-        description="Detect non-English lines under the given paths and save a JSON report.")
+        description="Detect non-English lines under the given paths and save a JSON report."
+    )
     parser.add_argument(
         "paths",
         nargs="*",

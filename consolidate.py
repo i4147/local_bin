@@ -101,7 +101,6 @@ class ModuleInfo:
 
 
 class LoadNames(ast.NodeVisitor):
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self.names: set[str] = set()
@@ -122,11 +121,11 @@ class LoadNames(ast.NodeVisitor):
         self.scan_defaults(node.args)
         args = node.args
         for arg in [
-                *args.posonlyargs,
-                *args.args,
-                *args.kwonlyargs,
-                args.vararg,
-                args.kwarg,
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            args.vararg,
+            args.kwarg,
         ]:
             if arg is not None and arg.annotation is not None:
                 self.visit(arg.annotation)
@@ -143,7 +142,6 @@ class LoadNames(ast.NodeVisitor):
 
 
 class LocalImportResolver(ast.NodeTransformer):
-
     def __init__(self, info: ModuleInfo, index: dict[ModuleKey, ModuleInfo], root_name: str) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -172,7 +170,7 @@ class LocalImportResolver(ast.NodeTransformer):
                     ast.unparse(node),
                 )
                 return None
-            base: ModuleKey = package[:len(package) - cut] + tail
+            base: ModuleKey = package[: len(package) - cut] + tail
         else:
             base = tail
         target = self.locate(base, relative)
@@ -222,7 +220,6 @@ class LocalImportResolver(ast.NodeTransformer):
 
 
 class NameRewriter(ast.NodeTransformer):
-
     def __init__(
         self,
         info: ModuleInfo,
@@ -257,7 +254,6 @@ class NameRewriter(ast.NodeTransformer):
 
 
 class SixImportRewriter(ast.NodeTransformer):
-
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | None:
         """Visit ImportFrom nodes."""
         self.generic_visit(node)
@@ -283,7 +279,6 @@ class SixImportRewriter(ast.NodeTransformer):
 
 
 class SixTransformer(ast.NodeTransformer):
-
     def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         """Visit Attribute nodes."""
         self.generic_visit(node)
@@ -318,7 +313,6 @@ class SixTransformer(ast.NodeTransformer):
 
 
 class OsPathTransformer(ast.NodeTransformer):
-
     def __init__(self, bare_path: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -389,8 +383,9 @@ class OsPathTransformer(ast.NodeTransformer):
         call = node.value
         if not (isinstance(call, ast.Call) and len(call.args) == 1):
             return node
-        if not (isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and
-                self._is_ospath(call.func.value)):
+        if not (
+            isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and self._is_ospath(call.func.value)
+        ):
             return node
         return ast.Attribute(
             value=_wrap_path(call.args[0]),
@@ -400,7 +395,6 @@ class OsPathTransformer(ast.NodeTransformer):
 
 
 class _ExecutorMethodRenamer(ast.NodeTransformer):
-
     def __init__(self, var: str) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -409,15 +403,18 @@ class _ExecutorMethodRenamer(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         f = node.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == self.var and
-                f.attr == "map"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == self.var
+            and f.attr == "map"
+        ):
             f.attr = "imap_unordered"
             f.value = ast.Name(id="_pool", ctx=ast.Load())
         return node
 
 
 class ExecutorTransformer(ast.NodeTransformer):
-
     def visit_With(self, node: ast.With) -> ast.AST | list[ast.stmt]:
         """Visit With nodes."""
         self.generic_visit(node)
@@ -450,7 +447,8 @@ class ExecutorTransformer(ast.NodeTransformer):
                     ),
                     args=[],
                     keywords=[],
-                )),
+                )
+            ),
             ast.Expr(
                 ast.Call(
                     func=ast.Attribute(
@@ -460,20 +458,25 @@ class ExecutorTransformer(ast.NodeTransformer):
                     ),
                     args=[],
                     keywords=[],
-                )),
+                )
+            ),
         ]
         try_node = ast.Try(body=new_body, handlers=[], orelse=[], finalbody=cleanup)
         return [pool_assign, try_node]
 
 
 class LoggingTransformer(ast.NodeTransformer):
-
     def visit_Assign(self, node: ast.Assign) -> ast.AST | None:
         """Visit Assign nodes."""
         self.generic_visit(node)
         v = node.value
-        if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and isinstance(v.func.value, ast.Name) and
-                v.func.value.id == "logging" and v.func.attr == "getLogger"):
+        if (
+            isinstance(v, ast.Call)
+            and isinstance(v.func, ast.Attribute)
+            and isinstance(v.func.value, ast.Name)
+            and v.func.value.id == "logging"
+            and v.func.attr == "getLogger"
+        ):
             return None
         return node
 
@@ -491,8 +494,12 @@ class LoggingTransformer(ast.NodeTransformer):
         if not isinstance(call, ast.Call):
             return node
         f = call.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logging" and
-                f.attr == "basicConfig"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logging"
+            and f.attr == "basicConfig"
+        ):
             fmt: ast.expr = ast.Constant(value=LOGURU_LOGFORMAT)
             for kw in call.keywords:
                 if kw.arg == "format":
@@ -508,7 +515,8 @@ class LoggingTransformer(ast.NodeTransformer):
                         ),
                         args=[],
                         keywords=[],
-                    )),
+                    )
+                ),
                 ast.Expr(
                     ast.Call(
                         func=ast.Attribute(
@@ -516,16 +524,24 @@ class LoggingTransformer(ast.NodeTransformer):
                             attr="add",
                             ctx=ast.Load(),
                         ),
-                        args=[ast.Attribute(
-                            value=ast.Name(id="sys", ctx=ast.Load()),
-                            attr="stderr",
-                            ctx=ast.Load(),
-                        )],
+                        args=[
+                            ast.Attribute(
+                                value=ast.Name(id="sys", ctx=ast.Load()),
+                                attr="stderr",
+                                ctx=ast.Load(),
+                            )
+                        ],
                         keywords=[ast.keyword(arg="format", value=fmt)],
-                    )),
+                    )
+                ),
             ]
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logger" and
-                f.attr == "setLevel" and call.args):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logger"
+            and f.attr == "setLevel"
+            and call.args
+        ):
             return ast.Expr(
                 ast.Call(
                     func=ast.Attribute(
@@ -533,13 +549,16 @@ class LoggingTransformer(ast.NodeTransformer):
                         attr="add",
                         ctx=ast.Load(),
                     ),
-                    args=[ast.Attribute(
-                        value=ast.Name(id="sys", ctx=ast.Load()),
-                        attr="stderr",
-                        ctx=ast.Load(),
-                    )],
+                    args=[
+                        ast.Attribute(
+                            value=ast.Name(id="sys", ctx=ast.Load()),
+                            attr="stderr",
+                            ctx=ast.Load(),
+                        )
+                    ],
                     keywords=[ast.keyword(arg="level", value=call.args[0])],
-                ))
+                )
+            )
         return node
 
 
@@ -588,7 +607,8 @@ def collect_python_files(root: Path) -> list[Path]:
             fail(f"{root} is not a .py file")
         return [root]
     files = [
-        p for p in root.rglob("*.py")
+        p
+        for p in root.rglob("*.py")
         if "__pycache__" not in p.parts and not any(part.startswith(".") for part in p.relative_to(root).parts)
     ]
     if not files:
@@ -616,7 +636,7 @@ def load_merged(path: Path) -> list[ModuleInfo]:
     for i, m in enumerate(matches):
         header = m.group(1)
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        body = text[m.end():end]
+        body = text[m.end() : end]
         if body.startswith("\r\n"):
             body = body[2:]
         elif body.startswith("\n"):
@@ -656,8 +676,12 @@ def is_string_expr(node: ast.AST) -> bool:
 
 
 def _is_named_assign(node: ast.AST, name: str) -> bool:
-    return (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and
-            node.targets[0].id == name)
+    return (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == name
+    )
 
 
 def _make_assign(name: str, value: ast.expr) -> ast.Assign:
@@ -846,8 +870,13 @@ def merge_modules(modules: list[ModuleInfo]) -> list[ast.stmt]:
     merged: list[ast.stmt] = []
     for info in modules:
         for node in info.tree.body:
-            if (is_string_expr(node) or is_future_import(node) or is_six_import(node) or is_logging_import(node) or
-                    _is_named_assign(node, "__all__")):
+            if (
+                is_string_expr(node)
+                or is_future_import(node)
+                or is_six_import(node)
+                or is_logging_import(node)
+                or _is_named_assign(node, "__all__")
+            ):
                 continue
             merged.append(node)
     return merged
@@ -860,8 +889,11 @@ def dependencies(node: ast.stmt) -> set[str]:
 
 
 def constant_name(node: ast.stmt) -> str | None:
-    if (isinstance(node, ast.Assign) and node.targets and
-            all(isinstance(t, ast.Name) and t.id.isupper() for t in node.targets)):
+    if (
+        isinstance(node, ast.Assign)
+        and node.targets
+        and all(isinstance(t, ast.Name) and t.id.isupper() for t in node.targets)
+    ):
         first = node.targets[0]
         if isinstance(first, ast.Name):
             return first.id
@@ -872,10 +904,17 @@ def constant_name(node: ast.stmt) -> str | None:
 
 def is_main_guard(node: ast.stmt) -> bool:
     "Return whether main guard."
-    return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and
-            node.test.left.id == "__name__" and len(node.test.ops) == 1 and isinstance(node.test.ops[0], ast.Eq) and
-            len(node.test.comparators) == 1 and isinstance(node.test.comparators[0], ast.Constant) and
-            node.test.comparators[0].value == "__main__")
+    return (
+        isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == "__name__"
+        and len(node.test.ops) == 1
+        and isinstance(node.test.ops[0], ast.Eq)
+        and len(node.test.comparators) == 1
+        and isinstance(node.test.comparators[0], ast.Constant)
+        and node.test.comparators[0].value == "__main__"
+    )
 
 
 def is_import_block(node: ast.stmt) -> bool:
@@ -883,9 +922,12 @@ def is_import_block(node: ast.stmt) -> bool:
     if isinstance(node, ast.Try):
         return bool(node.body) and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body)
     if isinstance(node, ast.If):
-        return (bool(node.body) and not node.orelse and
-                all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body) and
-                "TYPE_CHECKING" in ast.dump(node.test))
+        return (
+            bool(node.body)
+            and not node.orelse
+            and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body)
+            and "TYPE_CHECKING" in ast.dump(node.test)
+        )
     return False
 
 
@@ -1085,7 +1127,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-l",
         "--log-file",
         type=Path,
-        default=Path("/data/data/com.termux/files/home/tmp/apps/consolidate.log"),
+        default=Path("#!/data/data/com.termux/files/home/tmp/apps/consolidate.log"),
         help="loguru log file (default: next to the output file with .log suffix)",
     )
     return parser

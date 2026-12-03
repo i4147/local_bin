@@ -323,9 +323,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     skipped = stats["binary"] + stats["short"] + stats["empty"]
-    safe_print(f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  "
-               f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  "
-               f"errors: {stats['error']}")
+    safe_print(
+        f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  "
+        f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  "
+        f"errors: {stats['error']}"
+    )
     if not files:
         safe_print("error: no text files found", err=True)
         return 1

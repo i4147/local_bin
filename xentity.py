@@ -70,7 +70,6 @@ def _cst_classify(node: cst.CSTNode) -> str | None:
 
 
 class _ImportTryVisitor(cst.CSTVisitor):
-
     def __init__(self) -> None:
         self.stack: list[cst.CSTNode] = []
         self.imports: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]] = []
@@ -109,7 +108,7 @@ def _extract_libcst(src: str, want: set[str]) -> list[tuple[str, str]]:
             pos = positions[node]
             start_line = pos.start.line
             end_line = pos.end.line if pos.end.column > 0 else pos.end.line - 1
-            text = "\n".join(lines[start_line - 1:end_line])
+            text = "\n".join(lines[start_line - 1 : end_line])
             out.append(("import", textwrap.dedent(text)))
 
     return out
@@ -207,7 +206,7 @@ def _truncate(s: str, w: int) -> str:
         return s
     if w <= 1:
         return s[:w]
-    return s[:w - 1] + "…"
+    return s[: w - 1] + "…"
 
 
 def _display(

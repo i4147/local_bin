@@ -72,6 +72,7 @@ class C:
 @dataclass
 class Unused:
     """One unused imported name."""
+
     node_key: str  # unique key of the import node in libcst metadata
     name: str  # the unused alias name as written (may be 'as' name)
     lineno: int
@@ -235,6 +236,7 @@ def verify_result(original: str, new_source: str) -> bool:
         ast.parse(original)
     except SyntaxError:
         return False
+
     # structural sanity: import statement count should not increase
     def count_imports(tree):
         return sum(1 for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)))
@@ -381,11 +383,9 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true", help="output report as JSON (disables colors)")
     parser.add_argument("--verbose", "-V", action="store_true", help="list each unused import with line number")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 4, help="parallel workers")
-    parser.add_argument("--exclude",
-                        action="append",
-                        default=[],
-                        metavar="GLOB",
-                        help="extra exclusion glob (repeatable)")
+    parser.add_argument(
+        "--exclude", action="append", default=[], metavar="GLOB", help="extra exclusion glob (repeatable)"
+    )
     parser.add_argument("--include-hidden", action="store_true", help="scan hidden directories too")
     parser.add_argument("--version", "-v", action="version", version=f"%(prog)s {VERSION}")
     args = parser.parse_args(argv)
@@ -407,6 +407,7 @@ def main(argv=None) -> int:
             files.extend(iter_py_files(root, args.include_hidden))
     # apply extra exclude globs
     import fnmatch
+
     if args.exclude:
 
         def excluded(p: Path) -> bool:
@@ -427,8 +428,7 @@ def main(argv=None) -> int:
             reports.append(r)
             if args.verbose and r.unused:
                 for u in sorted(r.unused, key=lambda x: x.lineno):
-                    print(f"{C.paint(str(r.path), C.BOLD)}:{u.lineno}: unused import "
-                          f"{C.paint(u.name, C.YELLOW)}")
+                    print(f"{C.paint(str(r.path), C.BOLD)}:{u.lineno}: unused import {C.paint(u.name, C.YELLOW)}")
             if r.error:
                 print(C.paint(f"error  {r.path}: {r.error}", C.RED))
     reports.sort(key=lambda r: r.path)
@@ -457,27 +457,24 @@ def main(argv=None) -> int:
         print(
             json.dumps(
                 {
-                    "files_scanned":
-                        len(reports),
-                    "files_with_unused":
-                        files_with,
-                    "unused_imports":
-                        total_unused,
-                    "files_changed":
-                        changed,
-                    "errors":
-                        errors,
-                    "details": [{
-                        "path": str(r.path),
-                        "unused": [{
-                            "name": u.name,
-                            "line": u.lineno
-                        } for u in r.unused],
-                        "changed": r.changed,
-                        "error": r.error
-                    } for r in reports],
+                    "files_scanned": len(reports),
+                    "files_with_unused": files_with,
+                    "unused_imports": total_unused,
+                    "files_changed": changed,
+                    "errors": errors,
+                    "details": [
+                        {
+                            "path": str(r.path),
+                            "unused": [{"name": u.name, "line": u.lineno} for u in r.unused],
+                            "changed": r.changed,
+                            "error": r.error,
+                        }
+                        for r in reports
+                    ],
                 },
-                indent=2))
+                indent=2,
+            )
+        )
     elif args.stats:
         print(C.paint("\n── summary ──", C.BOLD))
         print(f"files scanned      : {len(reports)}")
@@ -489,8 +486,10 @@ def main(argv=None) -> int:
         print(f"errors             : {errors}")
     else:
         action = "removed" if args.remove else "found"
-        print(f"\n{total_unused} unused import(s) {action} in {files_with} file(s) "
-              f"({len(reports)} scanned, {errors} error(s)).")
+        print(
+            f"\n{total_unused} unused import(s) {action} in {files_with} file(s) "
+            f"({len(reports)} scanned, {errors} error(s))."
+        )
 
     if args.check:
         return 1 if total_unused else 0

@@ -434,8 +434,10 @@ def apply_hunks(
         hint = hunk.anchor + offset
         match = find_match(source, hunk, hint, pos, ignore_whitespace, max_offset)
         if match is None:
-            raise PatchError(f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} "
-                             f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file")
+            raise PatchError(
+                f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} "
+                f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file"
+            )
         result.extend(source[pos:match])
         pos = match
         for patch_line in hunk.lines:
@@ -507,10 +509,15 @@ def run(args: argparse.Namespace) -> int:
     if not source_dir.is_dir():
         print(f"error: source directory does not exist: {source_dir}", file=sys.stderr)
         return 2
-    explicit = [(path if path.is_absolute() else (path if path.is_file() else patch_dir / path)).resolve()
-                for path in (Path(name) for name in getattr(args, "explicit_patches", []))]
-    patches = (sorted({p for p in explicit if p.is_file()}, key=lambda p: p.name) if explicit else discover_patches(
-        patch_dir, args.patches))
+    explicit = [
+        (path if path.is_absolute() else (path if path.is_file() else patch_dir / path)).resolve()
+        for path in (Path(name) for name in getattr(args, "explicit_patches", []))
+    ]
+    patches = (
+        sorted({p for p in explicit if p.is_file()}, key=lambda p: p.name)
+        if explicit
+        else discover_patches(patch_dir, args.patches)
+    )
     if not patches:
         if explicit:
             print(
@@ -626,14 +633,18 @@ def run(args: argparse.Namespace) -> int:
             if per_patch and wrote_here:
                 stats.per_patch_copies += 1
     if not args.quiet:
-        print(f"Patches: {stats.patches} | applied: {stats.applied} file(s) "
-              f"({stats.written} written to {output_dir}) | "
-              f"skipped missing: {stats.missing} | skipped other: {stats.skipped} | "
-              f"failed: {stats.failed}")
+        print(
+            f"Patches: {stats.patches} | applied: {stats.applied} file(s) "
+            f"({stats.written} written to {output_dir}) | "
+            f"skipped missing: {stats.missing} | skipped other: {stats.skipped} | "
+            f"failed: {stats.failed}"
+        )
         if stats.per_patch_copies:
-            print(f"Note: {stats.per_patch_copies} result(s) also saved per patch under "
-                  f"{output_dir}/<patch-name>/ (several patches touch the same path); "
-                  f"the flat copy holds the last successfully applied patch.")
+            print(
+                f"Note: {stats.per_patch_copies} result(s) also saved per patch under "
+                f"{output_dir}/<patch-name>/ (several patches touch the same path); "
+                f"the flat copy holds the last successfully applied patch."
+            )
     if stats.failed and args.strict:
         return 1
     return 0

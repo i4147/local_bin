@@ -81,7 +81,7 @@ DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset({
 })
 PYTHON_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi"})
 NOTEBOOK_SUFFIX: str = ".ipynb"
-CACHE_FILENAME: str = ".pydup-cache.json"
+CACHE_FILENAME: str = ".cache.json"
 SIMILAR_FILENAME: str = "simz.json"
 SIMILARITY_THRESHOLD: int = 70
 MINHASH_SIG_BITS: int = 128
@@ -307,7 +307,6 @@ class ScanConfig:
 
 
 class SourceNormalizer(ast.NodeTransformer):
-
     def __init__(self, strip_annotations: bool, strip_type_nodes: bool) -> None:
         "Initialize the instance state from the supplied arguments."
         self.strip_annotations = strip_annotations
@@ -315,8 +314,12 @@ class SourceNormalizer(ast.NodeTransformer):
 
     @staticmethod
     def _without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and
-                isinstance(body[0].value.value, str)):
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
             return body[1:]
         return body
 
@@ -427,7 +430,6 @@ class SourceNormalizer(ast.NodeTransformer):
 
 
 class _SimpleGitignore:
-
     def __init__(self, patterns: Sequence[str]) -> None:
         "Initialize the instance state from the supplied arguments."
         self._rules: list[tuple[bool, bool, re.Pattern[str]]] = []
@@ -486,7 +488,6 @@ class _SimpleGitignore:
 
 
 class _PathMatcher:
-
     def __init__(self, patterns: Sequence[str], gitignore_style: bool) -> None:
         "Initialize the instance state from the supplied arguments."
         cleaned = [p for p in patterns if p.strip() and not p.strip().startswith("#")]
@@ -688,9 +689,11 @@ def _filter_imports(tree: ast.Module) -> ast.Module:
             used.add(node.id)
     exported: set[str] = set()
     for node in tree.body:
-        if (isinstance(node, ast.Assign) and
-                any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets) and
-                isinstance(node.value, (ast.List, ast.Tuple))):
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+            and isinstance(node.value, (ast.List, ast.Tuple))
+        ):
             for element in node.value.elts:
                 if isinstance(element, ast.Constant) and isinstance(element.value, str):
                     exported.add(element.value)
@@ -745,7 +748,7 @@ def _ngram_hashes(tokens: Sequence[str]) -> list[int]:
         return []
     collected: set[int] = set()
     for index in range(len(tokens) - NGRAM_SIZE + 1):
-        key = "\x1f".join(tokens[index:index + NGRAM_SIZE]).encode("utf-8", "replace")
+        key = "\x1f".join(tokens[index : index + NGRAM_SIZE]).encode("utf-8", "replace")
         collected.add(int(_digest(key), 16))
     return sorted(collected)
 
@@ -770,8 +773,12 @@ def _definition_refs(tree: ast.Module, mode: str, path_text: str) -> list[Defini
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         body_stmts = list(node.body)
-        if (body_stmts and isinstance(body_stmts[0], ast.Expr) and isinstance(body_stmts[0].value, ast.Constant) and
-                isinstance(body_stmts[0].value.value, str)):
+        if (
+            body_stmts
+            and isinstance(body_stmts[0], ast.Expr)
+            and isinstance(body_stmts[0].value, ast.Constant)
+            and isinstance(body_stmts[0].value.value, str)
+        ):
             body_stmts = body_stmts[1:]
         if not body_stmts:
             continue
@@ -790,7 +797,8 @@ def _definition_refs(tree: ast.Module, mode: str, path_text: str) -> list[Defini
                 lineno=node.lineno,
                 name=node.name,
                 kind=kind,
-            ))
+            )
+        )
     return refs
 
 
@@ -819,17 +827,18 @@ def _shingle_values(tokens: Sequence[str]) -> set[int]:
     shingle_strings: list[str] = []
     if len(tokens) >= MINHASH_ROWS:
         for index in range(len(tokens) - MINHASH_ROWS + 1):
-            shingle_strings.append("\x1f".join(tokens[index:index + MINHASH_ROWS]))
+            shingle_strings.append("\x1f".join(tokens[index : index + MINHASH_ROWS]))
     elif len(tokens) >= 2:
         for index in range(len(tokens) - 1):
-            shingle_strings.append("\x1f".join(tokens[index:index + 2]))
+            shingle_strings.append("\x1f".join(tokens[index : index + 2]))
     else:
         shingle_strings.extend(tokens)
     values = {
         int.from_bytes(
             hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).digest(),
             "big",
-        ) for text in shingle_strings
+        )
+        for text in shingle_strings
     }
     return values
 
@@ -838,8 +847,7 @@ def _minhash_signature(shingles: set[int]) -> list[int] | None:
     if not shingles:
         return None
     return [
-        min((coeff_a * value + coeff_b) & MASK64
-            for value in shingles)
+        min((coeff_a * value + coeff_b) & MASK64 for value in shingles)
         for coeff_a, coeff_b in zip(_MINHASH_A, _MINHASH_B)
     ]
 
@@ -1061,8 +1069,10 @@ def _run_joblib(
         raise RuntimeError(msg) from error
     absolute_paths = [Path(path_text).absolute() for path_text in paths]
     results = list(
-        Parallel(n_jobs=workers,
-                 prefer="processes")(delayed(process_file)(abs_path, cfg) for abs_path in absolute_paths))
+        Parallel(n_jobs=workers, prefer="processes")(
+            delayed(process_file)(abs_path, cfg) for abs_path in absolute_paths
+        )
+    )
     for original_path, result in zip(paths, results):
         result.path = original_path
     _notify(on_complete, len(results))
@@ -1079,7 +1089,7 @@ def _run_jobs(
     if workers <= 1 and method == "cf.ProcessPoolExecutor":
         return _run_serial(paths, cfg, on_complete)
     if method.startswith("mp.pool."):
-        return _run_mp_pool(paths, cfg, workers, method[len("mp.pool."):], on_complete)
+        return _run_mp_pool(paths, cfg, workers, method[len("mp.pool.") :], on_complete)
     if method == "joblib":
         return _run_joblib(paths, cfg, workers, on_complete)
     return _run_executor(_executor_class(method), paths, cfg, workers, on_complete)
@@ -1101,11 +1111,16 @@ def process_files(
     for entry in entries:
         key = str(Path(str(entry.path)).absolute())
         cached = cache.get(key) if use_cache else None
-        if (cached is not None and cached.mtime_ns == entry.mtime_ns and cached.size == entry.size and cached.digest and
-            (not cfg.need_ssdeep or cached.fuzzy is not None) and
-            (not cfg.need_tlsh or cached.tlsh_hash is not None) and
-            (not cfg.need_minhash or cached.minhash_sig is not None) and
-            (not cfg.need_simhash or cached.simhash_hash is not None)):
+        if (
+            cached is not None
+            and cached.mtime_ns == entry.mtime_ns
+            and cached.size == entry.size
+            and cached.digest
+            and (not cfg.need_ssdeep or cached.fuzzy is not None)
+            and (not cfg.need_tlsh or cached.tlsh_hash is not None)
+            and (not cfg.need_minhash or cached.minhash_sig is not None)
+            and (not cfg.need_simhash or cached.simhash_hash is not None)
+        ):
             results.append(
                 WorkerResult(
                     path=str(entry.path),
@@ -1117,7 +1132,8 @@ def process_files(
                     minhash_sig=cached.minhash_sig,
                     simhash_hash=cached.simhash_hash,
                     from_cache=True,
-                ))
+                )
+            )
             cache_hits += 1
         else:
             pending.append(entry)
@@ -1162,22 +1178,24 @@ def process_files(
     from rich.console import Console as RichConsole
 
     with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TextColumn("{task.completed}/{task.total}"),
-            TimeElapsedColumn(),
-            TimeRemainingColumn(),
-            console=RichConsole(stderr=True),
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+        console=RichConsole(stderr=True),
     ) as progress:
         task_id = progress.add_task("Processing Python files", total=total)
-        results.extend(_run_jobs(
-            path_texts,
-            cfg,
-            worker_count,
-            method,
-            lambda: progress.update(task_id, advance=1),
-        ))
+        results.extend(
+            _run_jobs(
+                path_texts,
+                cfg,
+                worker_count,
+                method,
+                lambda: progress.update(task_id, advance=1),
+            )
+        )
     return results, cache_hits
 
 
@@ -1226,8 +1244,11 @@ def _verify_candidates(
         except OSError as error:
             failures.append((path_text, f"changed during run: {type(error).__name__}: {error}"))
             continue
-        if (stat_result.st_size != entry.size or stat_result.st_mtime_ns != entry.mtime_ns or
-                stat_result.st_ino != entry.ino):
+        if (
+            stat_result.st_size != entry.size
+            or stat_result.st_mtime_ns != entry.mtime_ns
+            or stat_result.st_ino != entry.ino
+        ):
             failures.append((path_text, "changed during run: file modified after scan"))
             continue
         fresh = process_file(path_text, cfg)
@@ -1251,7 +1272,8 @@ def _build_groups(
     cfg: WorkerConfig,
 ) -> tuple[list[DuplicateGroup], list[Failure]]:
     usable = [
-        result for result in results
+        result
+        for result in results
         if result.error is None and result.skipped is None and _fingerprint_key(result, mode) is not None
     ]
     results_by_path = {result.path: result for result in usable}
@@ -1311,9 +1333,11 @@ def _build_groups(
             if len(members) < 2:
                 continue
             sorted_paths = sorted(members)
-            group_digest = _digest("|".join(
-                sorted(
-                    f"{verified[path].ast_hash}:{verified[path].token_hash}" for path in sorted_paths)).encode("utf-8"))
+            group_digest = _digest(
+                "|".join(
+                    sorted(f"{verified[path].ast_hash}:{verified[path].token_hash}" for path in sorted_paths)
+                ).encode("utf-8")
+            )
             groups.append(_make_group(group_digest, sorted_paths, entries))
     else:
         fresh_buckets: dict[str, list[str]] = defaultdict(list)
@@ -1377,10 +1401,12 @@ def _build_near_pairs(
                 continue
             similarity = len(left_set & right_set) / union
             if similarity >= threshold:
-                pairs.append(NearPair(
-                    paths=(left_path, right_path),
-                    similarity=round(similarity, 4),
-                ))
+                pairs.append(
+                    NearPair(
+                        paths=(left_path, right_path),
+                        similarity=round(similarity, 4),
+                    )
+                )
     pairs.sort(key=lambda pair: (-pair.similarity, pair.paths))
     return pairs
 
@@ -1428,11 +1454,13 @@ def _ssdeep_pairs(
                     continue
                 if score > threshold:
                     pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-                    pairs.append(SimilarPair(
-                        paths=pair,
-                        score=score,
-                        method="ssdeep",
-                    ))
+                    pairs.append(
+                        SimilarPair(
+                            paths=pair,
+                            score=score,
+                            method="ssdeep",
+                        )
+                    )
     return pairs
 
 
@@ -1471,11 +1499,13 @@ def _tlsh_pairs(
         score = 100 - diff
         if score > threshold:
             pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-            pairs.append(SimilarPair(
-                paths=pair,
-                score=score,
-                method="tlsh",
-            ))
+            pairs.append(
+                SimilarPair(
+                    paths=pair,
+                    score=score,
+                    method="tlsh",
+                )
+            )
     return pairs
 
 
@@ -1492,11 +1522,13 @@ def _simhash_pairs(
         score = round(100 * (64 - distance) / 64)
         if score > threshold:
             pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-            pairs.append(SimilarPair(
-                paths=pair,
-                score=score,
-                method="simhash",
-            ))
+            pairs.append(
+                SimilarPair(
+                    paths=pair,
+                    score=score,
+                    method="simhash",
+                )
+            )
     return pairs
 
 
@@ -1509,7 +1541,7 @@ def _minhash_pairs(
     for path, signature in signatures.items():
         for band_index in range(MINHASH_BANDS):
             start = band_index * MINHASH_ROWS
-            key = tuple(signature[start:start + MINHASH_ROWS])
+            key = tuple(signature[start : start + MINHASH_ROWS])
             band_buckets[(band_index, *key)].append(path)
     candidates: set[tuple[str, str]] = set()
     for members in band_buckets.values():
@@ -1561,11 +1593,7 @@ def _write_simz(
         "threshold": SIMILARITY_THRESHOLD,
         "generated": datetime.now(UTC).isoformat(),
         "methods": list(methods),
-        "pairs": [{
-            "method": pair.method,
-            "paths": list(pair.paths),
-            "score": pair.score
-        } for pair in pairs],
+        "pairs": [{"method": pair.method, "paths": list(pair.paths), "score": pair.score} for pair in pairs],
     }
     atomic_write(path, json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -1642,7 +1670,8 @@ def _save_cache(
                 "tlsh_hash": value.tlsh_hash,
                 "minhash_sig": value.minhash_sig,
                 "simhash_hash": value.simhash_hash,
-            } for key, value in cache.items()
+            }
+            for key, value in cache.items()
         },
     }
     try:
@@ -1718,7 +1747,8 @@ def _similarity_value(value: str) -> float:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints.")
+        description="Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints."
+    )
     parser.add_argument(
         "paths",
         nargs="*",
@@ -1764,8 +1794,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--minhash",
         action="store_true",
         default=False,
-        help=
-        "also compare 128-bit MinHash signatures (LSH-banded token shingles) and include pairs scoring above 70 in simz.json",
+        help="also compare 128-bit MinHash signatures (LSH-banded token shingles) and include pairs scoring above 70 in simz.json",
     )
     parser.add_argument(
         "--simhash",
@@ -1778,8 +1807,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_mp_method_value,
         default="cf.ProcessPoolExecutor",
         metavar="NAME",
-        help=
-        "parallel engine: cf.{Process,Thread,Interpreter}PoolExecutor (default), mp.pool.{map,imap,imap_unordered,apply,apply_async,map_async,starmap,starmap_async}, joblib",
+        help="parallel engine: cf.{Process,Thread,Interpreter}PoolExecutor (default), mp.pool.{map,imap,imap_unordered,apply,apply_async,map_async,starmap,starmap_async}, joblib",
     )
     parser.add_argument(
         "--to-trash",
@@ -1802,17 +1830,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--pattern", default=None, metavar="GLOB", help="keeper glob for --keep pattern")
     parser.add_argument("--prefer", default=None, metavar="PREFIX", help="keeper path prefix for --keep prefer")
-    parser.add_argument("--exclude",
-                        action="append",
-                        default=[],
-                        metavar="GLOB",
-                        help="exclude paths matching GLOB (repeatable)")
+    parser.add_argument(
+        "--exclude", action="append", default=[], metavar="GLOB", help="exclude paths matching GLOB (repeatable)"
+    )
     parser.add_argument(
         "--mode",
         choices=["strict", "default", "loose", "structural"],
         default="loose",
-        help=
-        "normalization level: strict (raw bytes), default (docstrings stripped), loose (also annotations/types), structural (AST + token stream)",
+        help="normalization level: strict (raw bytes), default (docstrings stripped), loose (also annotations/types), structural (AST + token stream)",
     )
     parser.add_argument(
         "--similarity",
@@ -1833,24 +1858,19 @@ def _build_parser() -> argparse.ArgumentParser:
         default=False,
         help="treat files differing only by import order or unused imports as duplicates",
     )
-    parser.add_argument("--changed-since",
-                        default=None,
-                        metavar="REF",
-                        help="only scan files changed since the given git ref")
-    parser.add_argument("--notebooks",
-                        action="store_true",
-                        default=False,
-                        help="include .ipynb notebooks (code cells are extracted)")
-    parser.add_argument("--min-lines",
-                        type=_nonneg_int,
-                        default=0,
-                        metavar="N",
-                        help="skip files with fewer than N non-blank lines")
+    parser.add_argument(
+        "--changed-since", default=None, metavar="REF", help="only scan files changed since the given git ref"
+    )
+    parser.add_argument(
+        "--notebooks", action="store_true", default=False, help="include .ipynb notebooks (code cells are extracted)"
+    )
+    parser.add_argument(
+        "--min-lines", type=_nonneg_int, default=0, metavar="N", help="skip files with fewer than N non-blank lines"
+    )
     parser.add_argument("--min-bytes", type=_nonneg_int, default=0, metavar="N", help="skip files smaller than N bytes")
-    parser.add_argument("--skip-empty",
-                        action="store_true",
-                        default=False,
-                        help="skip files that normalize to an empty module")
+    parser.add_argument(
+        "--skip-empty", action="store_true", default=False, help="skip files that normalize to an empty module"
+    )
     parser.add_argument(
         "--fail-on-dupes",
         "--exit-code",
@@ -1858,10 +1878,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=False,
         help="exit with code 1 when duplicate groups are found",
     )
-    parser.add_argument("--fail-on-error",
-                        action="store_true",
-                        default=False,
-                        help="exit with code 1 when files fail to parse")
+    parser.add_argument(
+        "--fail-on-error", action="store_true", default=False, help="exit with code 1 when files fail to parse"
+    )
     parser.add_argument(
         "--format",
         dest="output_format",
@@ -1870,41 +1889,31 @@ def _build_parser() -> argparse.ArgumentParser:
         help="report format (default: text)",
     )
     parser.add_argument("--rich", action="store_true", default=False, help="show rich progress while processing")
-    parser.add_argument("--no-cache",
-                        action="store_true",
-                        default=False,
-                        help="disable the .pydup-cache.json fingerprint cache")
-    parser.add_argument("--baseline",
-                        type=Path,
-                        default=None,
-                        metavar="FILE",
-                        help="only report duplicate groups not present in FILE")
-    parser.add_argument("--print-keep",
-                        action="store_true",
-                        default=False,
-                        help="print only keeper paths, one per line")
-    parser.add_argument("--manifest",
-                        type=Path,
-                        default=None,
-                        metavar="FILE",
-                        help="write a machine-readable deletion manifest to FILE")
-    parser.add_argument("--diff",
-                        nargs=2,
-                        type=Path,
-                        default=None,
-                        help="print a unified diff of two normalized files and exit")
+    parser.add_argument(
+        "--no-cache", action="store_true", default=False, help="disable the .pydup-cache.json fingerprint cache"
+    )
+    parser.add_argument(
+        "--baseline", type=Path, default=None, metavar="FILE", help="only report duplicate groups not present in FILE"
+    )
+    parser.add_argument(
+        "--print-keep", action="store_true", default=False, help="print only keeper paths, one per line"
+    )
+    parser.add_argument(
+        "--manifest", type=Path, default=None, metavar="FILE", help="write a machine-readable deletion manifest to FILE"
+    )
+    parser.add_argument(
+        "--diff", nargs=2, type=Path, default=None, help="print a unified diff of two normalized files and exit"
+    )
     parser.add_argument("--stats", action="store_true", default=False, help="print a run summary at the end")
-    parser.add_argument("--watch",
-                        action="store_true",
-                        default=False,
-                        help="watch for changes and rescan continuously (report-only)")
+    parser.add_argument(
+        "--watch", action="store_true", default=False, help="watch for changes and rescan continuously (report-only)"
+    )
     parser.add_argument("-v", "--verbose", action="count", default=0, help="increase log verbosity (repeatable)")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="only log errors")
     parser.add_argument("--log-format", choices=["text", "json"], default="text", help="log line format on stderr")
-    parser.add_argument("--version",
-                        action="version",
-                        version=f"pydup {__version__}",
-                        help="show program's version number and exit")
+    parser.add_argument(
+        "--version", action="version", version=f"pydup {__version__}", help="show program's version number and exit"
+    )
     return parser
 
 
@@ -2201,8 +2210,10 @@ def _collect_entries(
 def _print_groups_plain(groups: Sequence[DuplicateGroup]) -> None:
     for index, group in enumerate(groups, start=1):
         wasted = _group_wasted(group)
-        print(f"Duplicate group {index} (normalized hash: {group.digest[:16]}, "
-              f"{len(group.paths)} files, {_human_bytes(wasted)} wasted):")
+        print(
+            f"Duplicate group {index} (normalized hash: {group.digest[:16]}, "
+            f"{len(group.paths)} files, {_human_bytes(wasted)} wasted):"
+        )
         for path in group.paths:
             marker = "keeper" if path == group.keeper else "dup   "
             size = group.sizes.get(str(path), 0)
@@ -2283,8 +2294,10 @@ def _report_text(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     fuzzy_enabled = args.save_similar or args.tlsh or args.minhash or args.simhash
     if fuzzy_enabled:
         enabled_methods = ", ".join(getattr(args, "fuzzy_methods", []) or ["ssdeep"])
-        print(f"\nMost similar (score > {SIMILARITY_THRESHOLD}, via {enabled_methods}): "
-              f"{len(outcome.similar_pairs)} pair(s) -> {SIMILAR_FILENAME}")
+        print(
+            f"\nMost similar (score > {SIMILARITY_THRESHOLD}, via {enabled_methods}): "
+            f"{len(outcome.similar_pairs)} pair(s) -> {SIMILAR_FILENAME}"
+        )
         for pair in outcome.similar_pairs:
             print(f"  {pair.score:>3}  {pair.method:<8} {pair.paths[0]} ~ {pair.paths[1]}")
     total_files = sum(len(group.paths) for group in groups)
@@ -2354,8 +2367,10 @@ def _print_verbose_dry_run(groups: Sequence[DuplicateGroup], args: argparse.Name
             removed_here += 1
         total_removed += removed_here
         total_reclaimed += wasted
-    print(f"  totals: {len(groups)} group(s), {total_removed} file(s) would be "
-          f"removed, {_human_bytes(total_reclaimed)} reclaimed")
+    print(
+        f"  totals: {len(groups)} group(s), {total_removed} file(s) would be "
+        f"removed, {_human_bytes(total_reclaimed)} reclaimed"
+    )
     if args.remove:
         print("  re-run without --dry-run to perform deletion")
     else:
@@ -2366,27 +2381,28 @@ def _report_json(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     payload: dict[str, Any] = {
         "version": 1,
         "groups": [_group_payload(group) for group in outcome.groups],
-        "failures": [{
-            "path": path,
-            "error": error
-        } for path, error in outcome.failures],
+        "failures": [{"path": path, "error": error} for path, error in outcome.failures],
     }
     if args.similarity is not None:
-        payload["near_duplicates"] = [{
-            "paths": list(pair.paths),
-            "similarity": pair.similarity
-        } for pair in outcome.near_pairs]
+        payload["near_duplicates"] = [
+            {"paths": list(pair.paths), "similarity": pair.similarity} for pair in outcome.near_pairs
+        ]
     if args.functions:
-        payload["definitions"] = [{
-            "digest":
-                group.digest,
-            "members": [{
-                "path": member.path,
-                "lineno": member.lineno,
-                "name": member.name,
-                "kind": member.kind,
-            } for member in group.members],
-        } for group in outcome.definition_groups]
+        payload["definitions"] = [
+            {
+                "digest": group.digest,
+                "members": [
+                    {
+                        "path": member.path,
+                        "lineno": member.lineno,
+                        "name": member.name,
+                        "kind": member.kind,
+                    }
+                    for member in group.members
+                ],
+            }
+            for group in outcome.definition_groups
+        ]
     if args.stats:
         payload["stats"] = _stats_payload(outcome.stats)
     json.dump(payload, sys.stdout, indent=2)
@@ -2417,16 +2433,17 @@ def _report_ndjson(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     if args.functions:
         for group in outcome.definition_groups:
             emit({
-                "type":
-                    "definition_group",
-                "digest":
-                    group.digest,
-                "members": [{
-                    "path": member.path,
-                    "lineno": member.lineno,
-                    "name": member.name,
-                    "kind": member.kind,
-                } for member in group.members],
+                "type": "definition_group",
+                "digest": group.digest,
+                "members": [
+                    {
+                        "path": member.path,
+                        "lineno": member.lineno,
+                        "name": member.name,
+                        "kind": member.kind,
+                    }
+                    for member in group.members
+                ],
             })
     if args.stats:
         emit({"type": "stats", **_stats_payload(outcome.stats)})
@@ -2496,8 +2513,11 @@ def _guard_unchanged(path: Path, entry: FileEntry | None) -> str | None:
         stat_result = os.stat(path)
     except OSError as error:
         return f"{type(error).__name__}: {error}"
-    if (stat_result.st_size != entry.size or stat_result.st_mtime_ns != entry.mtime_ns or
-            stat_result.st_ino != entry.ino):
+    if (
+        stat_result.st_size != entry.size
+        or stat_result.st_mtime_ns != entry.mtime_ns
+        or stat_result.st_ino != entry.ino
+    ):
         return "file changed since scan"
     return None
 
@@ -2931,7 +2951,6 @@ def _watch(args: argparse.Namespace) -> int:
             pending.start()
 
     class _Handler(FileSystemEventHandler):
-
         def on_any_event(self, event: FileSystemEvent) -> None:
             if event.is_directory:
                 return

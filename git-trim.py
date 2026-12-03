@@ -70,7 +70,6 @@ names are always passed to git as argv entries - never through a shell.
 
 from __future__ import annotations
 
-import argparse
 import fnmatch
 import json
 import os
@@ -78,15 +77,15 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from dh import atomic_write
+import typer
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
@@ -151,6 +150,7 @@ _GIT_CONFIG: tuple[str, ...] = ("-c", "diff.relative=false")
 
 # Quiet when imported as a library; the CLI callback re-enables logging.
 logger.disable(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Git plumbing (thin subprocess wrapper - argv lists only, never a shell)
@@ -304,10 +304,7 @@ def _patch_id_pipeline(
     """
     logger.debug("$ git {} | git patch-id --stable", " ".join(producer_args))
     env = _git_env()
-    with (
-            tempfile.TemporaryFile() as stdin_file,
-            tempfile.TemporaryFile() as producer_err,
-    ):
+    with tempfile.TemporaryFile() as stdin_file, tempfile.TemporaryFile() as producer_err:
         if stdin_lines is not None:
             stdin_file.write("".join(f"{line}\n" for line in stdin_lines).encode("utf-8"))
             stdin_file.seek(0)
@@ -361,7 +358,13 @@ def _patch_id_pipeline(
 # Refs
 # ---------------------------------------------------------------------------
 
-_FOR_EACH_REF_FORMAT: str = "%(refname)%00%(objectname)%00%(committerdate:iso-strict)%00%(upstream)%00%(upstream:track)"
+_FOR_EACH_REF_FORMAT = "%00".join([
+    "%(refname)",
+    "%(objectname)",
+    "%(committerdate:iso-strict)",
+    "%(upstream)",
+    "%(upstream:track)",
+])
 _AHEAD_RE = re.compile(r"ahead (\d+)")
 _BEHIND_RE = re.compile(r"behind (\d+)")
 
@@ -433,7 +436,8 @@ def list_branches(repo: Path) -> list[Branch]:
                 upstream_gone="gone" in track,
                 ahead=int(ahead.group(1)) if ahead else 0,
                 behind=int(behind.group(1)) if behind else 0,
-            ))
+            )
+        )
     return sorted(branches, key=lambda branch: branch.name)
 
 
@@ -542,15 +546,7 @@ def superproject_pins(repo: Path) -> tuple[str, list[str]] | None:
     top = run_git(repo, ["rev-parse", "--show-toplevel"], check=False).stdout.strip()
     if not top:
         return None
-    top_parts = Path(top).resolve().parts
-    sup_parts = Path(superproject).resolve().parts
-    common = 0
-    for a, b in zip(top_parts, sup_parts):
-        if a != b:
-            break
-        common += 1
-    rel_parts = ("..",) * (len(sup_parts) - common) + top_parts[common:]
-    relative = Path(*rel_parts).as_posix() if rel_parts else "."
+    relative = Path(os.path.relpath(top, superproject)).as_posix()
     pins: list[str] = []
     for spec in (f"HEAD:{relative}", f":{relative}"):
         found = run_git(Path(superproject), ["rev-parse", "--verify", "--quiet", spec], check=False)
@@ -629,11 +625,7 @@ def resolve_mainline(repo: Path, requested: str | None, branches: Sequence[Branc
     if requested:
         if requested in by_name:
             return Mainline(requested, by_name[requested].sha, requested)
-        proc = run_git(
-            repo,
-            ["rev-parse", "--verify", "--quiet", f"{requested}^{{commit}}"],
-            check=False,
-        )
+        proc = run_git(repo, ["rev-parse", "--verify", "--quiet", f"{requested}^{{commit}}"], check=False)
         sha = proc.stdout.strip()
         if proc.returncode == 0 and sha:
             return Mainline(requested, sha, None)
@@ -823,15 +815,7 @@ def _commit_patch_ids(repo: Path, commits: Sequence[str]) -> dict[str, str]:
         return {}
     pairs = _patch_id_pipeline(
         repo,
-        [
-            "log",
-            "--no-walk",
-            "--no-merges",
-            "-p",
-            "--format=commit %H",
-            *_DIFF_OPTS,
-            "--stdin",
-        ],
+        ["log", "--no-walk", "--no-merges", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"],
         stdin_lines=commits,
     )
     return {commit: patch_id for patch_id, commit in pairs}
@@ -870,15 +854,7 @@ def _merges_with_own_changes(repo: Path, merges: Sequence[str]) -> set[str]:
         return set()
     out = run_git(
         repo,
-        [
-            "log",
-            "--no-walk",
-            "--cc",
-            "-p",
-            "--format=commit %H",
-            *_DIFF_OPTS,
-            "--stdin",
-        ],
+        ["log", "--no-walk", "--cc", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"],
         stdin="".join(f"{merge}\n" for merge in merges),
     ).stdout
     dirty: set[str] = set()
@@ -1080,13 +1056,10 @@ def classify_branches(
         _lines(
             run_git(
                 repo,
-                [
-                    "for-each-ref",
-                    f"--merged={mainline.sha}",
-                    "--format=%(refname)",
-                    "refs/heads/",
-                ],
-            ).stdout))
+                ["for-each-ref", f"--merged={mainline.sha}", "--format=%(refname)", "refs/heads/"],
+            ).stdout
+        )
+    )
     pending: list[Branch] = []
     for branch in branches:
         if branch.ref in merged_refs:
@@ -1122,16 +1095,7 @@ def classify_branches(
     index = _MainlineIndex(repo, mainline.sha, boundaries)
 
     for branch in comparable:
-        verdict = _judge(
-            repo,
-            branch,
-            sides[branch.name],
-            graph,
-            branch_ids,
-            dirty_merges,
-            index,
-            mainline,
-        )
+        verdict = _judge(repo, branch, sides[branch.name], graph, branch_ids, dirty_merges, index, mainline)
         logger.debug("{}: {} ({})", branch.name, verdict.classification.value, verdict.detail)
         verdicts[branch.name] = verdict
     return verdicts
@@ -1232,14 +1196,14 @@ def matches_keep(name: str, keep: Iterable[str]) -> bool:
 
 
 def assess_safety(
-        report: BranchReport,
-        *,
-        current: str | None,
-        in_use: dict[str, str],
-        keep: Iterable[str],
-        stale_days: int,
-        dependents: Sequence[str] = (),
-        pinned: str | None = None,
+    report: BranchReport,
+    *,
+    current: str | None,
+    in_use: dict[str, str],
+    keep: Iterable[str],
+    stale_days: int,
+    dependents: Sequence[str] = (),
+    pinned: str | None = None,
 ) -> None:
     """Fill in ``safe``, ``reasons`` and ``warnings`` of *report* in place.
 
@@ -1277,8 +1241,10 @@ def assess_safety(
         if report.age_days < stale_days:
             reasons.append(f"unmerged and active (last commit {report.age_days}d ago, --stale {stale_days})")
         if not reasons:
-            warnings.append(f"not merged: once deleted, the work exists only on {branch.upstream_short} "
-                            f"(prune-remote checks that it is still there)")
+            warnings.append(
+                f"not merged: once deleted, the work exists only on {branch.upstream_short} "
+                f"(prune-remote checks that it is still there)"
+            )
 
     if dependents:
         warnings.append(f"deleting it leaves {', '.join(dependents)} without an upstream")
@@ -1378,7 +1344,8 @@ def scan_branches(
             dependents.setdefault(branch.upstream.removeprefix("refs/heads/"), []).append(branch.name)
 
     examined = [
-        branch for branch in branches
+        branch
+        for branch in branches
         if branch.name != main.branch and (not pattern or fnmatch.fnmatchcase(branch.name, pattern))
     ]
     verdicts = classify_branches(repo, examined, main, shallow=shallow)
@@ -1461,7 +1428,7 @@ def _write_trim_log(path: Path, entries: Sequence[dict[str, Any]], unreadable: S
         path.unlink(missing_ok=True)
         return
     lines = [*unreadable, *(json.dumps(entry, sort_keys=True) for entry in entries)]
-    atomic_write(path, "".join(f"{line}\n" for line in lines), encoding="utf-8")
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
 
 
 @dataclass
@@ -1611,11 +1578,7 @@ def undo_deletions(repo: Path, *, all_runs: bool = False) -> UndoOutcome:
         logger.info("restored {} at {}", name, sha[:8])
         upstream = entry.get("upstream")
         if isinstance(upstream, str) and upstream:
-            tracked = run_git(
-                repo,
-                ["branch", f"--set-upstream-to={upstream}", "--", name],
-                check=False,
-            )
+            tracked = run_git(repo, ["branch", f"--set-upstream-to={upstream}", "--", name], check=False)
             if tracked.returncode != 0:
                 logger.info("{}: upstream {} could not be restored", name, upstream)
     _write_trim_log(log_path, remaining, unreadable)
@@ -1774,10 +1737,7 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
             f"(`{APP_NAME} delete` previews, `{APP_NAME} delete --yes` deletes).",
         )
     else:
-        _say(
-            console,
-            f"Nothing to trim ({_plural(len(result.reports), 'branch')} examined).",
-        )
+        _say(console, f"Nothing to trim ({_plural(len(result.reports), 'branch')} examined).")
 
 
 def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: Console) -> None:
@@ -1810,67 +1770,58 @@ def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: C
 
 
 # ---------------------------------------------------------------------------
-# CLI (argparse)
+# CLI (typer)
 # ---------------------------------------------------------------------------
 
+app = typer.Typer(
+    name=APP_NAME,
+    help="Bulk-safe branch cleanup: finds squash/rebase merges, refuses unsafe deletions.",
+    no_args_is_help=True,
+    add_completion=False,
+)
 
-def _non_negative_int(value: str) -> int:
-    num = int(value)
-    if num < 0:
-        msg = "must be >= 0"
-        raise argparse.ArgumentTypeError(msg)
-    return num
-
-
-def _add_repo_option(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "-C",
+RepoOption = Annotated[
+    Path,
+    typer.Option(
         "--repo",
-        type=Path,
-        default=Path(),
-        help="Repository to work on (any directory inside it). (default: current directory)",
-    )
-
-
-def _add_scan_options(parser: argparse.ArgumentParser) -> None:
-    _add_repo_option(parser)
-    parser.add_argument(
+        "-C",
+        help="Repository to work on (any directory inside it).",
+        show_default="current directory",
+    ),
+]
+MainOption = Annotated[
+    str | None,
+    typer.Option(
         "--main",
-        dest="mainline",
-        default=None,
-        help="Mainline branch or ref to compare against. (default: origin/HEAD's branch, else main, else master)",
-    )
-    parser.add_argument(
+        help="Mainline branch or ref to compare against.",
+        show_default="origin/HEAD's branch, else main, else master",
+    ),
+]
+StaleOption = Annotated[
+    int,
+    typer.Option(
         "--stale",
-        type=_non_negative_int,
-        default=DEFAULT_STALE_DAYS,
+        min=0,
         help="Unmerged branches with a commit in the last N days are never deleted.",
-    )
-    parser.add_argument(
+    ),
+]
+KeepOption = Annotated[
+    str,
+    typer.Option(
         "--keep",
-        default=DEFAULT_KEEP_OPTION,
         help="Comma-separated branch names or globs that are never deleted (case-insensitive).",
-    )
-    parser.add_argument(
-        "--pattern",
-        default=None,
-        help="Only consider branches matching this glob, e.g. 'feat/*'.",
-    )
-
-
-def _add_act_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "-y",
-        "--yes",
-        action="store_true",
-        help="Really do it. Without this flag nothing is changed.",
-    )
-    parser.add_argument(
-        "-n",
-        "--dry-run",
-        action="store_true",
-        help="Only show what would happen (the default; wins over --yes).",
-    )
+    ),
+]
+PatternOption = Annotated[
+    str | None,
+    typer.Option("--pattern", help="Only consider branches matching this glob, e.g. 'feat/*'."),
+]
+JsonOption = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON instead of text.")]
+YesOption = Annotated[bool, typer.Option("--yes", "-y", help="Really do it. Without this flag nothing is changed.")]
+DryRunOption = Annotated[
+    bool,
+    typer.Option("--dry-run", "-n", help="Only show what would happen (the default; wins over --yes)."),
+]
 
 
 def _stderr_sink(message: str) -> None:
@@ -1903,59 +1854,93 @@ def configure_logging(verbosity: int) -> None:
     logger.enable(__name__)
 
 
+def _version_callback(value: bool) -> None:
+    """Print the version and exit when ``--version`` is given.
+
+    Args:
+        value: True when the flag is present.
+
+    Raises:
+        typer.Exit: Always, when *value* is true.
+    """
+    if value:
+        typer.echo(f"{APP_NAME} {__version__}")
+        raise typer.Exit(EXIT_OK)
+
+
 @contextmanager
-def _cli_errors() -> Generator[None]:
+def _cli_errors() -> Iterator[None]:
     """Turn :class:`GitError` into an error message and exit code 1.
 
     Yields:
         Nothing; wrap the body of a command with it.
 
     Raises:
-        SystemExit: With :data:`EXIT_ERROR` when a :class:`GitError` occurs.
+        typer.Exit: With :data:`EXIT_ERROR` when a :class:`GitError` occurs.
     """
     try:
         yield
     except GitError as exc:
         _say(Console(stderr=True), f"error: {exc}", "bold red")
-        raise SystemExit(EXIT_ERROR) from exc
+        raise typer.Exit(EXIT_ERROR) from exc
 
 
+@app.callback()
+def _root(
+    verbose: Annotated[
+        int,
+        typer.Option("--verbose", "-v", count=True, help="More logging on stderr (-v info, -vv debug)."),
+    ] = 0,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_version_callback,
+            is_eager=True,
+            help="Show the version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Bulk-safe branch cleanup for git repositories.
+
+    Exit codes: 0 nothing to do / success, 10 candidates found, 1 error.
+    """
+    del version  # handled by the eager callback
+    configure_logging(verbose)
+
+
+@app.command("scan")
 def cmd_scan(
-    repo: Path = Path(),
-    mainline: str | None = None,
-    stale: int = DEFAULT_STALE_DAYS,
-    keep: str = DEFAULT_KEEP_OPTION,
-    pattern: str | None = None,
-    json_output: bool = False,
+    repo: RepoOption = Path(),
+    mainline: MainOption = None,
+    stale: StaleOption = DEFAULT_STALE_DAYS,
+    keep: KeepOption = DEFAULT_KEEP_OPTION,
+    pattern: PatternOption = None,
+    json_output: JsonOption = False,
 ) -> None:
     """Show every branch with its merge status and whether it is safe to delete.
 
     Exits with 10 when at least one branch can be deleted, 0 otherwise.
     """
     with _cli_errors():
-        result = scan_branches(
-            repo,
-            mainline=mainline,
-            stale_days=stale,
-            keep=parse_keep(keep),
-            pattern=pattern,
-        )
+        result = scan_branches(repo, mainline=mainline, stale_days=stale, keep=parse_keep(keep), pattern=pattern)
     if json_output:
-        print(json.dumps(result.to_dict(), indent=2))
+        typer.echo(json.dumps(result.to_dict(), indent=2))
     else:
         render_scan_table(result, Console())
-    raise SystemExit(EXIT_CANDIDATES if result.candidates else EXIT_OK)
+    raise typer.Exit(EXIT_CANDIDATES if result.candidates else EXIT_OK)
 
 
+@app.command("delete")
 def cmd_delete(
-    repo: Path = Path(),
-    mainline: str | None = None,
-    stale: int = DEFAULT_STALE_DAYS,
-    keep: str = DEFAULT_KEEP_OPTION,
-    pattern: str | None = None,
-    yes: bool = False,
-    dry_run: bool = False,
-    json_output: bool = False,
+    repo: RepoOption = Path(),
+    mainline: MainOption = None,
+    stale: StaleOption = DEFAULT_STALE_DAYS,
+    keep: KeepOption = DEFAULT_KEEP_OPTION,
+    pattern: PatternOption = None,
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
+    json_output: JsonOption = False,
 ) -> None:
     """Delete the branches that are safe to delete (dry run unless --yes).
 
@@ -1965,13 +1950,7 @@ def cmd_delete(
     console = Console()
     act = yes and not dry_run
     with _cli_errors():
-        result = scan_branches(
-            repo,
-            mainline=mainline,
-            stale_days=stale,
-            keep=parse_keep(keep),
-            pattern=pattern,
-        )
+        result = scan_branches(repo, mainline=mainline, stale_days=stale, keep=parse_keep(keep), pattern=pattern)
         candidates = result.candidates
         kept = len(result.reports) - len(candidates)
         outcome = delete_branches(repo, candidates) if act else DeleteOutcome()
@@ -1983,24 +1962,17 @@ def cmd_delete(
             "kept": kept,
             "would_delete": [] if act else [report.to_dict() for report in candidates],
             "deleted": [report.to_dict() for report in outcome.deleted],
-            "failed": [{
-                "branch": report.branch.name,
-                "error": error
-            } for report, error in outcome.failed],
+            "failed": [{"branch": report.branch.name, "error": error} for report, error in outcome.failed],
             "undo_log": str(outcome.log_path) if outcome.log_path else None,
         }
-        print(json.dumps(payload, indent=2))
+        typer.echo(json.dumps(payload, indent=2))
     elif not candidates:
         _say(console, "Nothing safe to delete.")
     elif not act:
         render_delete_plan(candidates, kept, console)
     else:
         for report in outcome.deleted:
-            _say(
-                console,
-                f"deleted {report.branch.name} (was {report.branch.sha[:8]})",
-                "green",
-            )
+            _say(console, f"deleted {report.branch.name} (was {report.branch.sha[:8]})", "green")
         for report, error in outcome.failed:
             _say(console, f"FAILED  {report.branch.name}: {error}", "bold red")
         _say(
@@ -2009,15 +1981,18 @@ def cmd_delete(
         )
 
     if not candidates:
-        raise SystemExit(EXIT_OK)
+        raise typer.Exit(EXIT_OK)
     if not act:
-        raise SystemExit(EXIT_CANDIDATES)
-    raise SystemExit(EXIT_ERROR if outcome.failed else EXIT_OK)
+        raise typer.Exit(EXIT_CANDIDATES)
+    raise typer.Exit(EXIT_ERROR if outcome.failed else EXIT_OK)
 
 
+@app.command("undo")
 def cmd_undo(
-        repo: Path = Path(),
-        all_runs: bool = False,
+    repo: RepoOption = Path(),
+    all_runs: Annotated[
+        bool, typer.Option("--all", help="Restore every logged branch, not just the last delete.")
+    ] = False,
 ) -> None:
     """Recreate deleted branches from .git/trim-log.jsonl (last delete by default)."""
     console = Console()
@@ -2025,21 +2000,22 @@ def cmd_undo(
         outcome = undo_deletions(repo, all_runs=all_runs)
     if outcome.empty:
         _say(console, "Nothing to undo.")
-        raise SystemExit(EXIT_OK)
+        raise typer.Exit(EXIT_OK)
     for name, sha in outcome.restored:
         _say(console, f"restored {name} at {sha[:8]}", "green")
     for name in outcome.skipped:
         _say(console, f"skipped  {name}: already exists at the logged commit", "dim")
     for name, reason in outcome.failed:
         _say(console, f"FAILED   {name}: {reason}", "bold red")
-    raise SystemExit(EXIT_ERROR if outcome.failed else EXIT_OK)
+    raise typer.Exit(EXIT_ERROR if outcome.failed else EXIT_OK)
 
 
+@app.command("prune-remote")
 def cmd_prune_remote(
-        repo: Path = Path(),
-        remote: str = "origin",
-        yes: bool = False,
-        dry_run: bool = False,
+    repo: RepoOption = Path(),
+    remote: Annotated[str, typer.Option("--remote", help="Remote to refresh.")] = "origin",
+    yes: YesOption = False,
+    dry_run: DryRunOption = False,
 ) -> None:
     """Refresh remote-tracking branches with `git fetch --prune` (dry run unless --yes).
 
@@ -2064,113 +2040,9 @@ def cmd_prune_remote(
         _say(console, f"{intro}: {', '.join(outcome.orphaned)}")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        prog=APP_NAME,
-        description=("Bulk-safe branch cleanup: finds squash/rebase merges, refuses unsafe deletions. "
-                     "Exit codes: 0 nothing to do / success, 10 candidates found, 1 error."),
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="More logging on stderr (-v info, -vv debug).",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"{APP_NAME} {__version__}",
-        help="Show the version and exit.",
-    )
-    sub = parser.add_subparsers(dest="command")
-
-    p_scan = sub.add_parser(
-        "scan",
-        help="Show every branch with its merge status and whether it is safe to delete.",
-    )
-    _add_scan_options(p_scan)
-    p_scan.add_argument(
-        "--json",
-        dest="json_output",
-        action="store_true",
-        help="Print machine-readable JSON instead of text.",
-    )
-
-    p_del = sub.add_parser(
-        "delete",
-        help="Delete the branches that are safe to delete (dry run unless --yes).",
-    )
-    _add_scan_options(p_del)
-    _add_act_options(p_del)
-    p_del.add_argument(
-        "--json",
-        dest="json_output",
-        action="store_true",
-        help="Print machine-readable JSON instead of text.",
-    )
-
-    p_undo = sub.add_parser(
-        "undo",
-        help="Recreate deleted branches from .git/trim-log.jsonl (last delete by default).",
-    )
-    _add_repo_option(p_undo)
-    p_undo.add_argument(
-        "--all",
-        dest="all_runs",
-        action="store_true",
-        help="Restore every logged branch, not just the last delete.",
-    )
-
-    p_prune = sub.add_parser(
-        "prune-remote",
-        help="Refresh remote-tracking branches with `git fetch --prune` (dry run unless --yes).",
-    )
-    _add_repo_option(p_prune)
-    p_prune.add_argument("--remote", default="origin", help="Remote to refresh.")
-    _add_act_options(p_prune)
-
-    return parser
-
-
-def main(argv: list[str] | None = None) -> None:
+def main() -> None:
     """Entry point of the ``git-trim`` command."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    configure_logging(args.verbose)
-    if args.command == "scan":
-        cmd_scan(
-            repo=args.repo,
-            mainline=args.mainline,
-            stale=args.stale,
-            keep=args.keep,
-            pattern=args.pattern,
-            json_output=args.json_output,
-        )
-    elif args.command == "delete":
-        cmd_delete(
-            repo=args.repo,
-            mainline=args.mainline,
-            stale=args.stale,
-            keep=args.keep,
-            pattern=args.pattern,
-            yes=args.yes,
-            dry_run=args.dry_run,
-            json_output=args.json_output,
-        )
-    elif args.command == "undo":
-        cmd_undo(repo=args.repo, all_runs=args.all_runs)
-    elif args.command == "prune-remote":
-        cmd_prune_remote(
-            repo=args.repo,
-            remote=args.remote,
-            yes=args.yes,
-            dry_run=args.dry_run,
-        )
-    else:
-        parser.print_help()
-        raise SystemExit(0)
+    app()
 
 
 if __name__ == "__main__":

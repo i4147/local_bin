@@ -522,7 +522,7 @@ class Indenter:
                         if marked:
                             return True
                         # Close the suites that were opened inside it.
-                        del stack[position + 1:]
+                        del stack[position + 1 :]
                         stack[position] = keyword
                         if head in ("else", "finally"):
                             # The chain is closed: no further clause can
@@ -532,7 +532,7 @@ class Indenter:
                         break
                     # The construct cannot be continued: close it.
                     if position < len(stack) - 1:
-                        del stack[position + 1:]
+                        del stack[position + 1 :]
                     stack.pop()
                     owner = None
                     if marked:
@@ -705,9 +705,13 @@ class Indenter:
                     #
                     # A definition whose suite was left by a ``return`` or
                     # a ``raise`` *is* closed though.
-                    if ((top.keyword not in DEFINITION_KEYWORDS or top.terminated) and
-                            not (top.from_clause and not top.chain_closed) and top.keyword != "try" and
-                            top.opened_at not in sticky and (top.filled or top.terminated)):
+                    if (
+                        (top.keyword not in DEFINITION_KEYWORDS or top.terminated)
+                        and not (top.from_clause and not top.chain_closed)
+                        and top.keyword != "try"
+                        and top.opened_at not in sticky
+                        and (top.filled or top.terminated)
+                    ):
                         # The suite looks finished, so the header starts a
                         # new suite next to it -- unless the caller decided
                         # that it nests after all.
@@ -715,8 +719,11 @@ class Indenter:
                         # An ``if``/``elif`` construct whose chain is
                         # continued by another clause keeps its suite
                         # open: the header belongs *inside* that suite.
-                        if (top.chain in ("if", "elif") and not top.chain_closed and
-                                self._chain_is_continued(top.opened_at)):
+                        if (
+                            top.chain in ("if", "elif")
+                            and not top.chain_closed
+                            and self._chain_is_continued(top.opened_at)
+                        ):
                             # The header is nested inside the construct
                             # whose chain continues; that is not a decision
                             # the caller may overrule.
@@ -871,7 +878,7 @@ class Indenter:
 
         # Close every suite that was opened inside the finished construct.
         target = frames[target_idx]
-        del frames[target_idx + 1:]
+        del frames[target_idx + 1 :]
         clause_level = target.header_level  # the clause shares the header level
         self.levels[i] = clause_level
         clause_level = target.header_level  # the clause shares the header level
@@ -924,7 +931,7 @@ class Indenter:
                 continue
             if not _accepts_clause(frame.chain, head):
                 continue
-            if all(above.header_level > frame.header_level for above in frames[idx + 1:]):
+            if all(above.header_level > frame.header_level for above in frames[idx + 1 :]):
                 return idx
         return None
 
@@ -1418,7 +1425,7 @@ def _region(lines: Sequence[LogicalLine], levels: Sequence[int], start: int, end
     """Render the logical lines *start*..*end* as a standalone program."""
     out: list[str] = []
     base = levels[start]
-    for ll, level in zip(lines[start:end + 1], levels[start:end + 1]):
+    for ll, level in zip(lines[start : end + 1], levels[start : end + 1]):
         if not ll.is_code:
             for text in ll.texts:
                 out.append("" if text.strip() == "" else INDENT_UNIT * (level - base) + text.strip())

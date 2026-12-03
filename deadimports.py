@@ -365,11 +365,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="output report as JSON (disables colors)")
     parser.add_argument("--verbose", "-V", action="store_true", help="list each unused import with line number")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 4, help="parallel workers")
-    parser.add_argument("--exclude",
-                        action="append",
-                        default=[],
-                        metavar="GLOB",
-                        help="extra exclusion glob (repeatable)")
+    parser.add_argument(
+        "--exclude", action="append", default=[], metavar="GLOB", help="extra exclusion glob (repeatable)"
+    )
     parser.add_argument("--include-hidden", action="store_true", help="scan hidden directories too")
     parser.add_argument("--version", "-v", action="version", version=f"%(prog)s {VERSION}")
     args = parser.parse_args(argv)
@@ -441,28 +439,24 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
-                    "files_scanned":
-                        len(reports),
-                    "files_with_unused":
-                        files_with,
-                    "unused_imports":
-                        total_unused,
-                    "files_changed":
-                        changed,
-                    "errors":
-                        errors,
-                    "details": [{
-                        "path": str(r.path),
-                        "unused": [{
-                            "name": u.name,
-                            "line": u.lineno
-                        } for u in r.unused],
-                        "changed": r.changed,
-                        "error": r.error,
-                    } for r in reports],
+                    "files_scanned": len(reports),
+                    "files_with_unused": files_with,
+                    "unused_imports": total_unused,
+                    "files_changed": changed,
+                    "errors": errors,
+                    "details": [
+                        {
+                            "path": str(r.path),
+                            "unused": [{"name": u.name, "line": u.lineno} for u in r.unused],
+                            "changed": r.changed,
+                            "error": r.error,
+                        }
+                        for r in reports
+                    ],
                 },
                 indent=2,
-            ))
+            )
+        )
     elif args.stats:
         print(C.paint("\n── summary ──", C.BOLD))
         print(f"files scanned      : {len(reports)}")
@@ -474,8 +468,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"errors             : {errors}")
     else:
         action = "removed" if args.remove else "found"
-        print(f"\n{total_unused} unused import(s) {action} in {files_with} file(s) "
-              f"({len(reports)} scanned, {errors} error(s)).")
+        print(
+            f"\n{total_unused} unused import(s) {action} in {files_with} file(s) "
+            f"({len(reports)} scanned, {errors} error(s))."
+        )
 
     if args.check:
         return 1 if total_unused else 0

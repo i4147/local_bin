@@ -1,6 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-from __future__ import annotations
-
 import argparse
 import difflib
 import io
@@ -12,10 +10,12 @@ import tokenize
 from collections import defaultdict
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast, Iterable, Iterator, Literal, TypeGuard
 
 import libcst as cst
+import libcst.helpers
 from libcst.metadata import MetadataWrapper, ScopeProvider
 from libcst.metadata.scope_provider import (
     Access,
@@ -77,7 +77,7 @@ class InvalidPythonError(ValueError):
 def is_termux() -> bool:
     if "TERMUX_VERSION" in os.environ or "PREFIX" in os.environ and "com.termux" in os.environ["PREFIX"]:
         return True
-    return Path("/data/data/com.termux").exists()
+    return Path("#!/data/data/com.termux").exists()
 
 
 def resolve_worker_count(jobs_arg: str) -> int:
@@ -90,7 +90,8 @@ def resolve_worker_count(jobs_arg: str) -> int:
         parsed = int(jobs_arg)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
-            f"Invalid --jobs value: {jobs_arg!r} (expected 'auto' or positive integer)") from exc
+            f"Invalid --jobs value: {jobs_arg!r} (expected 'auto' or positive integer)"
+        ) from exc
     if parsed < 1:
         raise argparse.ArgumentTypeError(f"--jobs must be at least 1, got {parsed}")
     return parsed
@@ -110,8 +111,12 @@ def is_import(node: cst.CSTNode) -> TypeGuard[SmallImport]:
 
 
 def is_future_import(node: cst.CSTNode) -> bool:
-    return (isinstance(node, cst.ImportFrom) and isinstance(node.module, cst.Name) and
-            node.module.value == "__future__" and not node.relative)
+    return (
+        isinstance(node, cst.ImportFrom)
+        and isinstance(node.module, cst.Name)
+        and node.module.value == "__future__"
+        and not node.relative
+    )
 
 
 def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None:
@@ -122,8 +127,9 @@ def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None
         if isinstance(current, FunctionScope) and isinstance(node, cst.FunctionDef):
             return node, current
         if isinstance(current, ClassScope) and isinstance(node, cst.ClassDef):
-            if current is access_scope or (isinstance(access_scope, AnnotationScope) and
-                                           access_scope.parent is current):
+            if current is access_scope or (
+                isinstance(access_scope, AnnotationScope) and access_scope.parent is current
+            ):
                 return node, current
         parent = getattr(current, "parent", None)
         if parent is current:
@@ -149,7 +155,6 @@ def references_import(ref: Access, name: str, assignments: Iterable[ImportAssign
 
 
 class CommentFinder(cst.CSTVisitor):
-
     def __init__(self) -> None:
         super().__init__()
         self.found: bool = False
@@ -193,6 +198,44 @@ def subset_import(
     )
 
 
+@lru_cache(maxsize=None)
+def _modules_in(directory: Path) -> frozenset[str]:
+    names: set[str] = set()
+    try:
+        for entry in directory.iterdir():
+            if entry.suffix in DISCOVER_SUFFIXES and entry.is_file():
+                names.add(entry.stem)
+            elif entry.name not in SKIP_DIRS and entry.is_dir() and any(entry.glob("*.py")):
+                names.add(entry.name)
+    except OSError as exc:
+        logger.warning("Cannot list {} for local module detection: {}", directory, exc)
+    return frozenset(names)
+
+
+def local_modules(path: Path) -> frozenset[str]:
+    """First-party names visible from the file, its package parents, the cwd and ./src."""
+    directory = path.resolve().parent
+    roots = {directory, Path.cwd(), Path.cwd() / "src"}
+    while (directory / "__init__.py").is_file() and directory.parent != directory:
+        directory = directory.parent
+        roots.add(directory)
+    return frozenset().union(*(_modules_in(root) for root in roots if root.is_dir()))
+
+
+def is_third_party(module: str, local: frozenset[str]) -> bool:
+    """module is an absolute dotted name; an empty string means a relative import."""
+    root = module.split(".")[0]
+    return bool(root) and root not in sys.stdlib_module_names and root not in local
+
+
+def imported_module(small: SmallImport, alias: cst.ImportAlias) -> str:
+    if isinstance(small, cst.Import):
+        return cst.helpers.get_full_name_for_node(alias.name) or ""
+    if small.relative or small.module is None:
+        return ""
+    return cst.helpers.get_full_name_for_node(small.module) or ""
+
+
 def is_docstring(stmt: cst.BaseStatement) -> bool:
     if not isinstance(stmt, cst.SimpleStatementLine) or not stmt.body:
         return False
@@ -203,10 +246,13 @@ def is_docstring(stmt: cst.BaseStatement) -> bool:
 def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -> cst.IndentedBlock:
     if isinstance(body, cst.SimpleStatementSuite):
         indented = cst.IndentedBlock(
-            body=[cst.SimpleStatementLine(
-                body=list(body.body),
-                trailing_whitespace=body.trailing_whitespace,
-            )])
+            body=[
+                cst.SimpleStatementLine(
+                    body=list(body.body),
+                    trailing_whitespace=body.trailing_whitespace,
+                )
+            ]
+        )
     elif isinstance(body, cst.IndentedBlock):
         indented = body
     else:
@@ -227,7 +273,6 @@ def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -
 
 
 class GlobalDeclarations(cst.CSTVisitor):
-
     def __init__(self, scopes: dict[cst.CSTNode, Scope]) -> None:
         super().__init__()
         self.scopes = scopes
@@ -243,6 +288,9 @@ class GlobalDeclarations(cst.CSTVisitor):
 def analyze(
     module: cst.Module,
     wrapper: MetadataWrapper,
+    *,
+    third_party_only: bool = False,
+    local: frozenset[str] = frozenset(),
 ) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
     scopes = cast(dict[cst.CSTNode, Scope], wrapper.resolve(ScopeProvider))
     global_scope = scopes.get(module)
@@ -262,13 +310,16 @@ def analyze(
     inserts: dict[int, list[cst.BaseStatement]] = defaultdict(list)
 
     future_annotations = any(
-        isinstance(stmt, cst.SimpleStatementLine) and any(
-            isinstance(small, cst.ImportFrom) and is_future_import(small) and
-            not isinstance(small.names, cst.ImportStar) and any(
-                isinstance(alias.name, cst.Name) and alias.name.value == "annotations"
-                for alias in small.names)
-            for small in stmt.body)
-        for stmt in module.body)
+        isinstance(stmt, cst.SimpleStatementLine)
+        and any(
+            isinstance(small, cst.ImportFrom)
+            and is_future_import(small)
+            and not isinstance(small.names, cst.ImportStar)
+            and any(isinstance(alias.name, cst.Name) and alias.name.value == "annotations" for alias in small.names)
+            for small in stmt.body
+        )
+        for stmt in module.body
+    )
 
     for i, statement in enumerate(module.body):
         if not isinstance(statement, cst.SimpleStatementLine):
@@ -283,6 +334,9 @@ def analyze(
             kept: list[cst.ImportAlias] = []
 
             for alias in small.names:
+                if third_party_only and not is_third_party(imported_module(small, alias), local):
+                    kept.append(alias)
+                    continue
                 name = binding_name(alias)
                 bound_node: cst.CSTNode = alias.asname.name if alias.asname is not None else alias.name
                 assignments = assignments_by_alias.get((id(small), id(bound_node)), [])
@@ -300,8 +354,9 @@ def analyze(
                 destinations: dict[int, tuple[OwnerNode, OwnerScope]] = {}
                 unsafe = not references
                 for ref in references:
-                    if ref.is_annotation and (future_annotations or
-                                              isinstance(ref.node, (cst.SimpleString, cst.ConcatenatedString))):
+                    if ref.is_annotation and (
+                        future_annotations or isinstance(ref.node, (cst.SimpleString, cst.ConcatenatedString))
+                    ):
                         unsafe = True
                         break
                     result = owner_for_access(ref.scope)
@@ -333,18 +388,24 @@ def analyze(
             all_to_one = not kept and len(groups) == 1
             if all_to_one and len(statement.body) == 1:
                 owner_id = next(iter(groups))
-                leading = (statement.leading_lines if any(
-                    line.comment is not None for line in statement.leading_lines) else ())
+                leading = (
+                    statement.leading_lines if any(line.comment is not None for line in statement.leading_lines) else ()
+                )
                 moved_line: cst.SimpleStatementLine = statement.with_changes(
                     body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)],
                     leading_lines=leading,
                 )
-                if (isinstance(small.semicolon, cst.Semicolon) and
-                        isinstance(small.semicolon.whitespace_after, cst.SimpleWhitespace) and
-                        statement.trailing_whitespace.comment is not None):
+                if (
+                    isinstance(small.semicolon, cst.Semicolon)
+                    and isinstance(small.semicolon.whitespace_after, cst.SimpleWhitespace)
+                    and statement.trailing_whitespace.comment is not None
+                ):
                     spacing = small.semicolon.whitespace_after.value + statement.trailing_whitespace.whitespace.value
-                    moved_line = moved_line.with_changes(trailing_whitespace=statement.trailing_whitespace.with_changes(
-                        whitespace=cst.SimpleWhitespace(value=spacing)))
+                    moved_line = moved_line.with_changes(
+                        trailing_whitespace=statement.trailing_whitespace.with_changes(
+                            whitespace=cst.SimpleWhitespace(value=spacing)
+                        )
+                    )
                 inserts[owner_id].append(moved_line)
             else:
                 for owner_id, aliases in groups.items():
@@ -361,7 +422,6 @@ def analyze(
 
 
 class ImportMover(cst.CSTTransformer):
-
     def __init__(
         self,
         plan: dict[tuple[int, int], SmallImport | None],
@@ -436,10 +496,17 @@ def validate_python_code(source: str, *, filename: str = "<string>", encoding: s
         raise InvalidPythonError(f"Invalid Python generated for {filename}: {exc}") from exc
 
 
-def move_imports(source: str, *, filename: str = "<string>", encoding: str = "utf-8") -> str:
+def move_imports(
+    source: str,
+    *,
+    filename: str = "<string>",
+    encoding: str = "utf-8",
+    third_party_only: bool = False,
+    local: frozenset[str] = frozenset(),
+) -> str:
     bom = "\ufeff" if source.startswith("\ufeff") else ""
-    wrapper = MetadataWrapper(cst.parse_module(source[len(bom):]))
-    plan, inserts = analyze(wrapper.module, wrapper)
+    wrapper = MetadataWrapper(cst.parse_module(source[len(bom) :]))
+    plan, inserts = analyze(wrapper.module, wrapper, third_party_only=third_party_only, local=local)
     transformed = wrapper.module.visit(ImportMover(plan, inserts))
     assert isinstance(transformed, cst.Module)
     result = bom + transformed.code
@@ -448,13 +515,16 @@ def move_imports(source: str, *, filename: str = "<string>", encoding: str = "ut
 
 
 def _make_diff(path: Path, before: str, after: str) -> str:
-    return "".join(line + "\n" for line in difflib.unified_diff(
-        before.splitlines(),
-        after.splitlines(),
-        fromfile=str(path),
-        tofile=str(path),
-        lineterm="",
-    ))
+    return "".join(
+        line + "\n"
+        for line in difflib.unified_diff(
+            before.splitlines(),
+            after.splitlines(),
+            fromfile=str(path),
+            tofile=str(path),
+            lineterm="",
+        )
+    )
 
 
 def _color_enabled(mode: ColorMode, stream: Any) -> bool:
@@ -472,7 +542,7 @@ def color_diff(diff: str, *, enabled: bool) -> str:
     output: list[str] = []
     for line in diff.splitlines(keepends=True):
         content = line.rstrip("\r\n")
-        newline = line[len(content):]
+        newline = line[len(content) :]
         if content.startswith(("--- ", "+++ ")):
             code = "1;36"
         elif content.startswith("@@"):
@@ -507,11 +577,11 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-                mode="wb",
-                prefix=f".{target.name}.",
-                suffix=".tmp",
-                dir=target.parent,
-                delete=False,
+            mode="wb",
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            dir=target.parent,
+            delete=False,
         ) as stream:
             temporary = Path(stream.name)
             stream.write(data)
@@ -526,7 +596,13 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _process_one(path: Path, *, dry_run: bool, include_diff: bool) -> FileResult:
+def _process_one(
+    path: Path,
+    *,
+    dry_run: bool,
+    include_diff: bool,
+    third_party_only: bool = False,
+) -> FileResult:
     try:
         original = path.stat()
         raw = path.read_bytes()
@@ -535,7 +611,13 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool) -> FileResult
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
         source = raw.decode(encoding)
         del raw
-        updated = move_imports(source, filename=str(path), encoding=encoding)
+        updated = move_imports(
+            source,
+            filename=str(path),
+            encoding=encoding,
+            third_party_only=third_party_only,
+            local=local_modules(path) if third_party_only else frozenset(),
+        )
         if updated == source:
             return FileResult(path=path, changed=False)
         if original.st_nlink > 1:
@@ -548,8 +630,8 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool) -> FileResult
         return FileResult(path=path, changed=False, error=f"{type(exc).__name__}: {exc}")
 
 
-def process_file(path: Path) -> FileResult:
-    result = _process_one(path, dry_run=False, include_diff=False)
+def process_file(path: Path, *, third_party_only: bool = False) -> FileResult:
+    result = _process_one(path, dry_run=False, include_diff=False, third_party_only=third_party_only)
     if result.error is not None:
         logger.error("Failed {}: {}", path, result.error)
         raise RuntimeError(f"Failed {path}: {result.error}")
@@ -561,9 +643,9 @@ def process_file(path: Path) -> FileResult:
 
 
 def discover_files(
-        paths: list[Path],
-        state: DiscoveryState,
-        extra_excludes: frozenset[str] = frozenset(),
+    paths: list[Path],
+    state: DiscoveryState,
+    extra_excludes: frozenset[str] = frozenset(),
 ) -> Iterator[Path]:
     excluded = SKIP_DIRS | extra_excludes
 
@@ -591,10 +673,10 @@ def discover_files(
                 yield from unique(raw_path)
             elif raw_path.is_dir():
                 for root, directories, names in os.walk(
-                        raw_path,
-                        topdown=True,
-                        followlinks=False,
-                        onerror=on_walk_error,
+                    raw_path,
+                    topdown=True,
+                    followlinks=False,
+                    onerror=on_walk_error,
                 ):
                     directories[:] = sorted(name for name in directories if name not in excluded)
                     root_path = Path(root)
@@ -624,7 +706,6 @@ def _configure_logging(mode: ColorMode) -> None:
 
 
 class LoggingArgumentParser(argparse.ArgumentParser):
-
     def error(self, message: str) -> None:
         logger.error("Argument error: {}", message)
         self.print_usage(sys.stderr)
@@ -633,17 +714,22 @@ class LoggingArgumentParser(argparse.ArgumentParser):
 
 def build_parser() -> LoggingArgumentParser:
     parser = LoggingArgumentParser(
-        description=("Move module imports into every function/class that uses them. "
-                     "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."),
+        description=(
+            "Move module imports into every function/class that uses them. "
+            "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=("Examples:\n"
-                "  python move_imports.py                          # recurse through .\n"
-                "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n"
-                "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n"
-                "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n"
-                "  python move_imports.py --diff --color always .  # colored patch only\n"
-                "\n--check, --diff, and --dry-run never write files.\n"
-                "LibCST parses each source file in memory; paths/results stream, file text does not."),
+        epilog=(
+            "Examples:\n"
+            "  python move_imports.py                          # recurse through .\n"
+            "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n"
+            "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n"
+            "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n"
+            "  python move_imports.py --diff --color always .  # colored patch only\n"
+            "  python move_imports.py -3 --diff .              # third-party imports only\n"
+            "\n--check, --diff, and --dry-run never write files.\n"
+            "LibCST parses each source file in memory; paths/results stream, file text does not."
+        ),
     )
     parser.add_argument(
         "paths",
@@ -667,6 +753,12 @@ def build_parser() -> LoggingArgumentParser:
         "--dry-run",
         action="store_true",
         help="report files that would change without changing them",
+    )
+    parser.add_argument(
+        "--third-party-only",
+        "-3",
+        action="store_true",
+        help="move only third-party imports; stdlib, relative and local imports stay at top level",
     )
     parser.add_argument(
         "--jobs",
@@ -701,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
     diff_requested = cast(bool, args.diff)
     dry_run = cast(bool, args.dry_run) or diff_requested or check_requested
     extra_excludes = frozenset(cast(list[str], args.exclude))
+    third_party_only = cast(bool, args.third_party_only)
     workers = resolve_worker_count(cast(str, args.jobs))
 
     _configure_logging(mode)
@@ -726,9 +819,25 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = [executor.submit(_process_one, first, dry_run=dry_run, include_diff=diff_requested)]
+            futures = [
+                executor.submit(
+                    _process_one,
+                    first,
+                    dry_run=dry_run,
+                    include_diff=diff_requested,
+                    third_party_only=third_party_only,
+                )
+            ]
             for path in files_iter:
-                futures.append(executor.submit(_process_one, path, dry_run=dry_run, include_diff=diff_requested))
+                futures.append(
+                    executor.submit(
+                        _process_one,
+                        path,
+                        dry_run=dry_run,
+                        include_diff=diff_requested,
+                        third_party_only=third_party_only,
+                    )
+                )
 
             for fut in as_completed(futures):
                 result = fut.result()

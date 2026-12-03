@@ -81,7 +81,6 @@ VIDEO_FORMATS: list[str] = [
 
 
 class ProgressBar:
-
     def __init__(self, prefix_info: str, title: str = "", total: int = 0, count_time: int = 0) -> None:
         "Initialize the instance state from the supplied arguments."
         self.title: str = title
@@ -152,7 +151,7 @@ def extract_name(name: str, en: bool = False) -> str:
                 result = [start, end]
             start = end
             end += 1
-        new_name = name[result[0]:result[1]]
+        new_name = name[result[0] : result[1]]
     new_name = new_name.strip() + suffix
     return new_name
 
@@ -319,7 +318,6 @@ def run_command(cmd: str) -> tuple[str, str, int]:
 
 
 class P7ZIP:
-
     def __init__(self, file: BytesIO) -> None:
         "Initialize the instance state from the supplied arguments."
         self.data: bytes = file.read()
@@ -368,7 +366,6 @@ class P7ZIP:
 
 
 class Video:
-
     @classmethod
     def sub_exists(cls, video_name: str, store_path: str, identifier: str) -> bool:
         """Return whether sub exists."""
@@ -684,9 +681,9 @@ class ZimuzuDownloader(Downloader):
             tab_text: str = tab.text
             if "字幕(0)" not in tab_text:
                 for one_box in bs_obj.find_all("div", {"class": "search-item"}):
-                    sub_name: str = (ZimuzuDownloader.choice_prefix + one_box.find("strong", {
-                        "class": "list_title"
-                    }).text)
+                    sub_name: str = (
+                        ZimuzuDownloader.choice_prefix + one_box.find("strong", {"class": "list_title"}).text
+                    )
                     if video.info["type"] == "movie" and "美剧字幕" in sub_name:
                         continue
                     a = one_box.find("a")
@@ -795,7 +792,6 @@ class DownloaderManager:
 
 
 class GetSubtitles:
-
     def __init__(
         self,
         name: str,
@@ -968,7 +964,7 @@ class GetSubtitles:
         session: requests.Session | None,
     ) -> tuple[str, list[list[str]]]:
         "Process result."
-        choice_prefix: str = chosen_sub[:chosen_sub.find("]") + 1]
+        choice_prefix: str = chosen_sub[: chosen_sub.find("]") + 1]
         downloader: Downloader | None = DownloaderManager.get_downloader_by_choice_prefix(choice_prefix)
         assert downloader is not None
         datatype: str | None
@@ -1079,7 +1075,8 @@ class GetSubtitles:
                 if self.debug:
                     print("%3s TRACE_BACK: %s" % ("", one["trace_back"]))
         print(
-            f"\ntotal: {len(videos)}  success: {len(videos) - len(self.failed_list)}  fail: {len(self.failed_list)}\n")
+            f"\ntotal: {len(videos)}  success: {len(videos) - len(self.failed_list)}  fail: {len(self.failed_list)}\n"
+        )
         return {
             "total": len(videos),
             "success": len(videos) - len(self.failed_list),
@@ -1092,11 +1089,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="download subtitles easily")
     parser.add_argument("name", help="the video's name or full path or a dir with videos")
     parser.add_argument("-p", "--directory", default="", help="set specified subtitle download path")
-    parser.add_argument("-q",
-                        "--query",
-                        action="store_true",
-                        default=False,
-                        help="show search results and choose one to download")
+    parser.add_argument(
+        "-q", "--query", action="store_true", default=False, help="show search results and choose one to download"
+    )
     parser.add_argument(
         "-s",
         "--single",
@@ -1106,10 +1101,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-o", "--over", action="store_true", default=False, help="replace the subtitle already exists")
     parser.add_argument("-m", "--more", action="store_true", default=False, help="save original download file.")
-    parser.add_argument("-n",
-                        "--number",
-                        default=None,
-                        help="set max number of subtitles to be choosen when in query mode")
+    parser.add_argument(
+        "-n", "--number", default=None, help="set max number of subtitles to be choosen when in query mode"
+    )
     parser.add_argument(
         "-b",
         "--both",
@@ -1124,10 +1118,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="choose downloader from " + ", ".join(DownloaderManager.downloader_names),
     )
     parser.add_argument("--debug", action="store_true", default=False, help="show more info of the error")
-    parser.add_argument("--plex",
-                        action="store_true",
-                        default=False,
-                        help="add .zh to the subtitle's name for plex to recognize")
+    parser.add_argument(
+        "--plex", action="store_true", default=False, help="add .zh to the subtitle's name for plex to recognize"
+    )
     return parser
 
 

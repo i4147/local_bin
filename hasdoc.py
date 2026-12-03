@@ -97,7 +97,7 @@ class Finding:
         lines = self.text.strip().splitlines()
         first = lines[0] if lines else ""
         if len(first) > max_len:
-            return first[:max_len - 1] + "…"
+            return first[: max_len - 1] + "…"
         if len(lines) > 1:
             return f"{first} (+{len(lines) - 1} lines)"
         return first
@@ -158,7 +158,8 @@ def _collect_comments(raw: bytes, report: FileReport, config: ScanConfig) -> Non
                         col=tok.start[1],
                         kind=_classify_comment(tok.string, tok.start[0], compiled_patterns),
                         text=tok.string,
-                    ))
+                    )
+                )
     except (tokenize.TokenError, SyntaxError, UnicodeDecodeError) as exc:
         report.errors.append(f"Tokenize error: {exc}")
 
@@ -220,7 +221,8 @@ class _StringAuditor(cst.CSTVisitor):
                 kind=FindingKind.DOCSTRING,
                 text=text,
                 scope=scope,
-            ))
+            )
+        )
 
     def visit_Module(self, node: cst.Module) -> None:
         self._handle_docstring(_first_expr(node.body), "module <module>", is_module=True)
@@ -244,7 +246,8 @@ class _StringAuditor(cst.CSTVisitor):
                 col=pos.start.column,
                 kind=FindingKind.BARE_STRING,
                 text=text,
-            ))
+            )
+        )
         return True
 
 
@@ -492,14 +495,17 @@ def render_rich_reports(
                 f"[bold green]✔ Clean[/bold green] — Checked [bold]{total_files}[/bold] file(s); "
                 "no leftover comments, docstrings, or bare strings found.",
                 border_style="green",
-            ))
+            )
+        )
         return
 
-    summary = (f"[bold red]✘ Found {total_actionable} item(s)[/bold red] across "
-               f"[bold]{files_with_issues}/{total_files}[/bold] file(s)\n"
-               f"  • Comments:     [yellow]{total_comments}[/yellow]\n"
-               f"  • Docstrings:   [magenta]{total_docstrings}[/magenta]\n"
-               f"  • Bare strings: [red]{total_bare}[/red]")
+    summary = (
+        f"[bold red]✘ Found {total_actionable} item(s)[/bold red] across "
+        f"[bold]{files_with_issues}/{total_files}[/bold] file(s)\n"
+        f"  • Comments:     [yellow]{total_comments}[/yellow]\n"
+        f"  • Docstrings:   [magenta]{total_docstrings}[/magenta]\n"
+        f"  • Bare strings: [red]{total_bare}[/red]"
+    )
     if total_errors:
         summary += f"\n  • Parse errors: [bold red]{total_errors}[/bold red]"
     console.print(Panel.fit(summary, title="Audit Summary", border_style="red"))
@@ -508,25 +514,27 @@ def render_rich_reports(
 def emit_json(reports: Sequence[FileReport], show_special: bool) -> None:
     """Emit json."""
     payload = {
-        "files_checked":
-            len(reports),
-        "files_with_issues":
-            sum(1 for r in reports if r.actionable_findings or r.errors),
-        "total_issues":
-            sum(len(r.actionable_findings) for r in reports),
-        "results": [{
-            "path":
-                str(r.path),
-            "errors":
-                r.errors,
-            "findings": [{
-                "line": f.lineno,
-                "col": f.col,
-                "kind": f.kind.value,
-                "scope": f.scope,
-                "text": f.text,
-            } for f in (r.findings if show_special else r.actionable_findings)],
-        } for r in reports if r.errors or (r.findings if show_special else r.actionable_findings)],
+        "files_checked": len(reports),
+        "files_with_issues": sum(1 for r in reports if r.actionable_findings or r.errors),
+        "total_issues": sum(len(r.actionable_findings) for r in reports),
+        "results": [
+            {
+                "path": str(r.path),
+                "errors": r.errors,
+                "findings": [
+                    {
+                        "line": f.lineno,
+                        "col": f.col,
+                        "kind": f.kind.value,
+                        "scope": f.scope,
+                        "text": f.text,
+                    }
+                    for f in (r.findings if show_special else r.actionable_findings)
+                ],
+            }
+            for r in reports
+            if r.errors or (r.findings if show_special else r.actionable_findings)
+        ],
     }
     print(json.dumps(payload, indent=2))
 

@@ -176,7 +176,7 @@ def _resolve_target(module_name: str, is_package: bool, level: int, module_str: 
     if drop > len(base):
         return None
     if drop:
-        base = base[:len(base) - drop]
+        base = base[: len(base) - drop]
     if module_str:
         merged = [*base, *module_str.split(".")]
         return ".".join(merged) if merged else None
@@ -499,8 +499,9 @@ class _Analyzer(cst.CSTVisitor):
             if isinstance(alias, cst.ImportStar):
                 self.f.has_star_import = True
                 continue
-            source_name = (alias.name.value if isinstance(alias.name, cst.Name) else
-                           (get_full_name_for_node(alias.name) or ""))
+            source_name = (
+                alias.name.value if isinstance(alias.name, cst.Name) else (get_full_name_for_node(alias.name) or "")
+            )
             asname = alias.asname.name.value if alias.asname and isinstance(alias.asname.name, cst.Name) else None
             binding = asname or source_name
             self.f.identifiers.update(n for n in (source_name, asname) if n)
@@ -708,9 +709,18 @@ class _Plan:
         facts = self.facts.get(module_name)
         if facts is None:
             return name  # target module was skipped (e.g. parse failure)
-        if (_protected(name) or name in RESERVED or name in facts.import_qnames or name in facts.empty_names or
-                name in facts.keep_names or name in facts.ambiguous_qnames or facts.reflects or facts.has_star_import or
-                name in self.frozen_module or (module_name, name) in self.force_keep):
+        if (
+            _protected(name)
+            or name in RESERVED
+            or name in facts.import_qnames
+            or name in facts.empty_names
+            or name in facts.keep_names
+            or name in facts.ambiguous_qnames
+            or facts.reflects
+            or facts.has_star_import
+            or name in self.frozen_module
+            or (module_name, name) in self.force_keep
+        ):
             return name
         record = _follow_binding(facts, name)
         if record is not None and record.target is not None:
@@ -770,8 +780,14 @@ class _Plan:
         local_gen = _short_names(local_taken)
         for qname in sorted(facts.local_qnames, key=lambda q: (-facts.qname_counts[q], q)):
             name = qname.rsplit(".", 1)[-1]
-            if (qname in facts.ambiguous_qnames or name in facts.empty_names or name in facts.keep_names or
-                    name in self.frozen_kwargs or _protected(name) or name in RESERVED):
+            if (
+                qname in facts.ambiguous_qnames
+                or name in facts.empty_names
+                or name in facts.keep_names
+                or name in self.frozen_kwargs
+                or _protected(name)
+                or name in RESERVED
+            ):
                 continue
             new_name = next(local_gen)
             local_taken.add(new_name)

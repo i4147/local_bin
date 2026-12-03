@@ -144,7 +144,8 @@ def resolve_colour(mode: str) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Display text files through the system pager, with filtering, colour, and rendering options.",)
+        description="Display text files through the system pager, with filtering, colour, and rendering options.",
+    )
     parser.add_argument(
         "paths",
         nargs="*",
@@ -370,16 +371,18 @@ def select_entries(text: str, opts: Options) -> list[Entry]:
         keep: set[int] = set()
         for index, (_, line) in enumerate(entries):
             if pattern.search(line):
-                keep.update(range(
-                    max(0, index - opts.context),
-                    min(len(entries), index + opts.context + 1),
-                ))
+                keep.update(
+                    range(
+                        max(0, index - opts.context),
+                        min(len(entries), index + opts.context + 1),
+                    )
+                )
         entries = [entries[index] for index in sorted(keep)]
 
     if opts.head is not None:
-        entries = entries[:opts.head]
+        entries = entries[: opts.head]
     if opts.tail is not None:
-        entries = entries[-opts.tail:]
+        entries = entries[-opts.tail :]
     return entries
 
 

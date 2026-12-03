@@ -72,12 +72,14 @@ def flatten_object(
         flattened: dict[str, Any] = {}
         for key, child in value.items():
             path = f"{prefix}{separator}{key}" if prefix else str(key)
-            flattened.update(flatten_object(
-                child,
-                separator=separator,
-                array_mode=array_mode,
-                prefix=path,
-            ))
+            flattened.update(
+                flatten_object(
+                    child,
+                    separator=separator,
+                    array_mode=array_mode,
+                    prefix=path,
+                )
+            )
         if not value and prefix:
             flattened[prefix] = value
         return flattened
@@ -97,11 +99,13 @@ def make_rows(
     rows: list[dict[str, Any]] = []
     for item in source_items:
         for expanded in expand_arrays(item, array_mode):
-            rows.append(flatten_object(
-                expanded,
-                separator=separator,
-                array_mode=array_mode,
-            ))
+            rows.append(
+                flatten_object(
+                    expanded,
+                    separator=separator,
+                    array_mode=array_mode,
+                )
+            )
     return rows
 
 
@@ -120,8 +124,14 @@ def stringify(value: Any, *, array_mode: str, null_text: str) -> str:
 
 def escape_markdown_cell(value: str) -> str:
     """Escape characters that would break a Markdown table cell."""
-    return (value.replace("\\", "\\\\").replace("|", "\\|").replace("\r\n",
-                                                                    "<br>").replace("\n", "<br>").replace("\r", "<br>"))
+    return (
+        value
+        .replace("\\", "\\\\")
+        .replace("|", "\\|")
+        .replace("\r\n", "<br>")
+        .replace("\n", "<br>")
+        .replace("\r", "<br>")
+    )
 
 
 def get_columns(
@@ -195,17 +205,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Convert JSON from a file or stdin into a Markdown table or list.")
     parser.add_argument("input", nargs="?", default="-", help="JSON input file; defaults to stdin")
     parser.add_argument("-o", "--output", default=None, help="write Markdown to this file instead of stdout")
-    parser.add_argument("-f",
-                        "--format",
-                        choices=["table", "list"],
-                        default="table",
-                        help="output format (default: table)")
+    parser.add_argument(
+        "-f", "--format", choices=["table", "list"], default="table", help="output format (default: table)"
+    )
     parser.add_argument(
         "--array-mode",
         choices=["json", "join", "expand"],
         default="json",
-        help=
-        "how to display or handle arrays: compact JSON, join scalar values, or expand array items into rows (default: json)",
+        help="how to display or handle arrays: compact JSON, join scalar values, or expand array items into rows (default: json)",
     )
     parser.add_argument("--separator", default=".", help="separator used in flattened column paths (default: .)")
     parser.add_argument(
@@ -229,10 +236,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="sort columns alphabetically by their displayed header",
     )
-    parser.add_argument("--no-header",
-                        action="store_true",
-                        default=False,
-                        help="omit the header and separator rows (table format only)")
+    parser.add_argument(
+        "--no-header", action="store_true", default=False, help="omit the header and separator rows (table format only)"
+    )
     parser.add_argument("--null-text", default="—", help="text to use for JSON null values (default: —)")
     return parser
 

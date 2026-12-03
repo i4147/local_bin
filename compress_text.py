@@ -151,7 +151,6 @@ def _init_worker(q: MPQueue[Message]) -> None:
 
 
 class Reporter:
-
     def __init__(self, name: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.name = name
@@ -392,13 +391,13 @@ def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
     ctx = mp.get_context("spawn")
     q: MPQueue[Message] = ctx.Queue()
     tasks: dict[str, TaskID] = {
-        j.name:
-            progress.add_task(
-                j.name,
-                total=None if j.name == "py7zr" else j.size,
-                start=False,
-                status="[dim]queued[/]",
-            ) for j in jobs
+        j.name: progress.add_task(
+            j.name,
+            total=None if j.name == "py7zr" else j.size,
+            start=False,
+            status="[dim]queued[/]",
+        )
+        for j in jobs
     }
     started: set[str] = set()
     finished: set[str] = set()
@@ -561,9 +560,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--force", action="store_true", default=False)
     parser.add_argument("--keep-tar", action="store_true", default=False)
-    parser.add_argument("--tmp-dir",
-                        type=Path,
-                        default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None)
+    parser.add_argument(
+        "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None
+    )
     parser.add_argument("--json", dest="json_path", type=Path, default=None)
     return parser
 
@@ -610,7 +609,8 @@ def run(args: argparse.Namespace, console: Console) -> int:
         console.print(f"Input   : {input_path}")
         console.print(f"Size    : {orig:,} bytes")
         console.print(
-            f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}")
+            f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}"
+        )
         digest: str | None = None
         if args.verify:
             with console.status("Hashing source for verification..."):

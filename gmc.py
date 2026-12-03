@@ -230,7 +230,7 @@ def shorten_home(path_str: str) -> str:
     if path_str == home:
         return "~"
     if path_str.startswith(home + os.sep):
-        return "~" + path_str[len(home):]
+        return "~" + path_str[len(home) :]
     return path_str
 
 
@@ -405,22 +405,10 @@ class AppConfig:
         except Exception:
             pass
         return [
-            {
-                "label": "Home",
-                "path": str(Path.home())
-            },
-            {
-                "label": "Root",
-                "path": "/"
-            },
-            {
-                "label": "Temp",
-                "path": "/tmp"
-            },
-            {
-                "label": "Etc",
-                "path": "/etc"
-            },
+            {"label": "Home", "path": str(Path.home())},
+            {"label": "Root", "path": "/"},
+            {"label": "Temp", "path": "/tmp"},
+            {"label": "Etc", "path": "/etc"},
         ]
 
     def save_hotlist(self, items: list[dict[str, str]]) -> None:
@@ -551,7 +539,8 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
                 mtime=parent_mtime,
                 mode=parent_mode,
                 is_dir_like=True,
-            ))
+            )
+        )
     err_msg: str | None = None
     scanned: list[FileEntry] = []
     try:
@@ -560,8 +549,9 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
                 fe = classify_local_entry(item)
                 if not panel.show_hidden and fe.is_hidden:
                     continue
-                if (panel.filter_glob and panel.filter_glob != "*" and
-                        not fe.is_dir_like) and not fnmatch.fnmatch(fe.name, panel.filter_glob):
+                if (panel.filter_glob and panel.filter_glob != "*" and not fe.is_dir_like) and not fnmatch.fnmatch(
+                    fe.name, panel.filter_glob
+                ):
                     continue
                 scanned.append(fe)
     except OSError as exc:
@@ -574,12 +564,14 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
     """Scan vfs directory."""
     vfs = panel.vfs
     assert vfs is not None
-    entries: list[FileEntry] = [FileEntry(
-        name="..",
-        path=vfs.archive_path,
-        kind=FileKind.PARENT,
-        is_dir_like=True,
-    )]
+    entries: list[FileEntry] = [
+        FileEntry(
+            name="..",
+            path=vfs.archive_path,
+            kind=FileKind.PARENT,
+            is_dir_like=True,
+        )
+    ]
     prefix = vfs.inner_path.strip("/")
     if prefix:
         prefix += "/"
@@ -593,7 +585,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                     norm = info.filename.lstrip("/")
                     if not norm or not norm.startswith(prefix):
                         continue
-                    rel = norm[len(prefix):].rstrip("/")
+                    rel = norm[len(prefix) :].rstrip("/")
                     if not rel:
                         continue
                     if "/" in rel:
@@ -640,7 +632,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                     norm = member.name.lstrip("./")
                     if not norm or not norm.startswith(prefix):
                         continue
-                    rel = norm[len(prefix):].rstrip("/")
+                    rel = norm[len(prefix) :].rstrip("/")
                     if not rel:
                         continue
                     if "/" in rel:
@@ -667,8 +659,11 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                             vfs_member=member.name,
                         )
                     else:
-                        kind = (FileKind.SYMLINK if member.issym() else (FileKind.EXEC if
-                                                                         (member.mode & 0o111) else FileKind.REGULAR))
+                        kind = (
+                            FileKind.SYMLINK
+                            if member.issym()
+                            else (FileKind.EXEC if (member.mode & 0o111) else FileKind.REGULAR)
+                        )
                         seen_files[rel] = FileEntry(
                             name=safe_str(rel),
                             path=vfs.archive_path,
@@ -718,7 +713,7 @@ def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> No
                 prefix = entry.vfs_member.rstrip("/") + "/"
                 for info in zf.infolist():
                     if info.filename.startswith(prefix) and not info.is_dir():
-                        rel = info.filename[len(prefix):]
+                        rel = info.filename[len(prefix) :]
                         out = (dest_dir / entry.name / rel).resolve()
                         if not str(out).startswith(str(dest_dir.resolve())):
                             continue
@@ -738,7 +733,7 @@ def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> No
                 for m in tf:
                     norm = m.name.lstrip("./")
                     if norm.startswith(prefix) and m.isfile():
-                        rel = norm[len(prefix):]
+                        rel = norm[len(prefix) :]
                         out = (dest_dir / entry.name / rel).resolve()
                         if not str(out).startswith(str(dest_dir.resolve())):
                             continue
@@ -787,7 +782,6 @@ class Palette:
 
 
 class ThemeManager:
-
     def __init__(self, theme: ColorTheme) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.theme = theme
@@ -874,20 +868,20 @@ class ThemeManager:
     def attr(self, role: int, extra: int = 0) -> int:
         if not self.has_colors:
             if role in (
-                    Palette.PANEL_CURSOR,
-                    Palette.PANEL_CURSOR_SEL,
-                    Palette.PANEL_HEADER_ACTIVE,
-                    Palette.MENU_BAR,
-                    Palette.FN_LABEL,
-                    Palette.DIALOG_BUTTON_ACT,
-                    Palette.VIEWER_STATUS,
-                    Palette.MARK_BLOCK,
+                Palette.PANEL_CURSOR,
+                Palette.PANEL_CURSOR_SEL,
+                Palette.PANEL_HEADER_ACTIVE,
+                Palette.MENU_BAR,
+                Palette.FN_LABEL,
+                Palette.DIALOG_BUTTON_ACT,
+                Palette.VIEWER_STATUS,
+                Palette.MARK_BLOCK,
             ):
                 return curses.A_REVERSE | extra
             if role in (
-                    Palette.PANEL_DIR,
-                    Palette.PANEL_SELECTED,
-                    Palette.DIALOG_TITLE,
+                Palette.PANEL_DIR,
+                Palette.PANEL_SELECTED,
+                Palette.DIALOG_TITLE,
             ):
                 return curses.A_BOLD | extra
             return extra
@@ -895,7 +889,6 @@ class ThemeManager:
 
 
 class BoxChars:
-
     def __init__(self, ascii_only: bool) -> None:
         """Initialize the instance state from the supplied arguments."""
         if ascii_only:
@@ -911,7 +904,6 @@ class BoxChars:
 
 
 class Canvas:
-
     def __init__(self, stdscr: curses.window, theme: ThemeManager, ascii_only: bool) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.win = stdscr
@@ -1037,7 +1029,6 @@ def restore_termios(old: list[Any] | None) -> None:
 
 
 class TextInput:
-
     def __init__(self, initial: str = "", history: list[str] | None = None) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.text = initial
@@ -1072,11 +1063,11 @@ class TextInput:
                 self.cursor = len(self.text)
                 return True
             case 21:
-                self.text = self.text[self.cursor:]
+                self.text = self.text[self.cursor :]
                 self.cursor = 0
                 return True
             case 11:
-                self.text = self.text[:self.cursor]
+                self.text = self.text[: self.cursor]
                 return True
             case 23:
                 if self.cursor > 0:
@@ -1085,23 +1076,23 @@ class TextInput:
                         i -= 1
                     while i > 0 and not self.text[i - 1].isspace():
                         i -= 1
-                    self.text = self.text[:i] + self.text[self.cursor:]
+                    self.text = self.text[:i] + self.text[self.cursor :]
                     self.cursor = i
                 return True
             case curses.KEY_BACKSPACE | 127 | 8:
                 if self.cursor > 0:
-                    self.text = self.text[:self.cursor - 1] + self.text[self.cursor:]
+                    self.text = self.text[: self.cursor - 1] + self.text[self.cursor :]
                     self.cursor -= 1
                 return True
             case curses.KEY_DC:
                 if self.cursor < len(self.text):
-                    self.text = self.text[:self.cursor] + self.text[self.cursor + 1:]
+                    self.text = self.text[: self.cursor] + self.text[self.cursor + 1 :]
                 return True
             case _:
                 if 32 <= key <= 0x10FFFF and key != 127:
                     ch = chr(key)
                     if ch.isprintable():
-                        self.text = self.text[:self.cursor] + ch + self.text[self.cursor:]
+                        self.text = self.text[: self.cursor] + ch + self.text[self.cursor :]
                         self.cursor += 1
                         return True
         return False
@@ -1140,12 +1131,12 @@ class TextInput:
         if width <= 0:
             return
         self.scroll = min(self.scroll, self.cursor)
-        while display_width(self.text[self.scroll:self.cursor]) >= width:
+        while display_width(self.text[self.scroll : self.cursor]) >= width:
             self.scroll += 1
-        visible = self.text[self.scroll:]
+        visible = self.text[self.scroll :]
         canvas.draw(y, x, pad_right(visible, width), attr)
         if place_cursor:
-            cx = x + display_width(self.text[self.scroll:self.cursor])
+            cx = x + display_width(self.text[self.scroll : self.cursor])
             cx = min(max(x, cx), x + width - 1)
             try:
                 canvas.win.move(y, cx)
@@ -1202,7 +1193,7 @@ def modal_message(
         pass
     while True:
         canvas.draw_box(y, x, h, w, bg, title=title, title_attr=title_attr, fill=True)
-        for i, line in enumerate(lines[:h - 5]):
+        for i, line in enumerate(lines[: h - 5]):
             canvas.draw(y + 2 + i, x + 2, truncate_right(line, w - 4), bg)
         bx = x + max(2, (w - btn_line_len) // 2)
         by = y + h - 2
@@ -1317,7 +1308,6 @@ def modal_input(
 
 
 class FileViewer:
-
     def __init__(
         self,
         canvas: Canvas,
@@ -1385,7 +1375,7 @@ class FileViewer:
         rows: list[str] = []
         total = len(self.raw)
         for offset in range(0, max(1, total), 16):
-            chunk = self.raw[offset:offset + 16]
+            chunk = self.raw[offset : offset + 16]
             hex_left = " ".join(f"{b:02X}" for b in chunk[:8])
             hex_right = " ".join(f"{b:02X}" for b in chunk[8:])
             hex_col = f"{hex_left:<23}  {hex_right:<23}"
@@ -1452,7 +1442,7 @@ class FileViewer:
                     idx = self.top_line + r
                     if idx >= total_rows:
                         break
-                    line = rows[idx][self.horiz_offset:]
+                    line = rows[idx][self.horiz_offset :]
                     self.canvas.draw(1 + r, 0, line, bg)
             else:
                 wrapped = self._wrapped_rows(w)
@@ -1461,15 +1451,17 @@ class FileViewer:
                 cur_src_line = wrapped[self.top_line][0] + 1 if wrapped else 1
                 pct = 100 if total_rows <= body_h else int((self.top_line + body_h) * 100 / total_rows)
                 mode_tag = "Wrap" if self.wrap_mode else "Unwrap"
-                status = (f" {truncate_middle(self.title, max(10, w - 48))} | "
-                          f"Ln {cur_src_line}/{len(self.lines)} | {len(self.raw)} B | {mode_tag} | {min(100, pct)}%")
+                status = (
+                    f" {truncate_middle(self.title, max(10, w - 48))} | "
+                    f"Ln {cur_src_line}/{len(self.lines)} | {len(self.raw)} B | {mode_tag} | {min(100, pct)}%"
+                )
                 self.canvas.draw(0, 0, pad_right(status, w), hdr)
                 for r in range(body_h):
                     idx = self.top_line + r
                     if idx >= total_rows:
                         break
                     _src_idx, txt = wrapped[idx]
-                    visible = txt if self.wrap_mode else txt[self.horiz_offset:]
+                    visible = txt if self.wrap_mode else txt[self.horiz_offset :]
                     attr = hl if (self.search_query and self.search_query.lower() in visible.lower()) else bg
                     self.canvas.draw(1 + r, 0, visible, attr)
             draw_fn_bar(self.canvas, fn_labels)
@@ -1591,7 +1583,6 @@ _PY_KEYWORDS = frozenset({
 
 
 class TextEditor:
-
     def __init__(self, canvas: Canvas, file_path: Path) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.canvas = canvas
@@ -1657,7 +1648,7 @@ class TextEditor:
         theme = self.canvas.theme
         base = theme.attr(Palette.MARK_BLOCK if is_marked else Palette.PANEL_BG)
         if is_marked or not theme.has_colors:
-            visible = line[self.scroll_x:]
+            visible = line[self.scroll_x :]
             self.canvas.draw(y, x, pad_right(visible, width), base)
             return
         kw_attr = theme.attr(Palette.SYNTAX_KEYWORD, curses.A_BOLD)
@@ -1666,7 +1657,8 @@ class TextEditor:
         num_attr = theme.attr(Palette.SYNTAX_NUMBER)
         self.canvas.draw(y, x, " " * width, base)
         token_re = re.compile(
-            r'(#.*$|//.*$)|("(?:\\.|[^"])*"|\'(?:\\.|[^\'])*\')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b')
+            r'(#.*$|//.*$)|("(?:\\.|[^"])*"|\'(?:\\.|[^\'])*\')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b'
+        )
         col_pos = 0
         last_end = 0
 
@@ -1684,7 +1676,7 @@ class TextEditor:
 
         for m in token_re.finditer(line):
             if m.start() > last_end:
-                emit_segment(line[last_end:m.start()], base)
+                emit_segment(line[last_end : m.start()], base)
             tok = m.group(0)
             if m.group(1):
                 attr = cmt_attr
@@ -1736,9 +1728,11 @@ class TextEditor:
             ins_flag = "OVR" if self.overwrite else "INS"
             cur_ord = ord(self.lines[self.cy][self.cx]) if self.cx < len(self.lines[self.cy]) else 10
             note = f" | {self.status_note}" if self.status_note else ""
-            status = (f" {truncate_middle(str(self.file_path.name), max(10, w - 58))} "
-                      f"{mod_flag} Ln {self.cy + 1}/{len(self.lines)} Col {self.cx + 1} "
-                      f"0x{cur_ord:02X} {ins_flag}{note}")
+            status = (
+                f" {truncate_middle(str(self.file_path.name), max(10, w - 58))} "
+                f"{mod_flag} Ln {self.cy + 1}/{len(self.lines)} Col {self.cx + 1} "
+                f"0x{cur_ord:02X} {ins_flag}{note}"
+            )
             self.canvas.draw(0, 0, pad_right(status, w), hdr)
             marked = self._marked_range()
             gutter_attr = theme.attr(Palette.PANEL_COLUMN_HDR)
@@ -1822,15 +1816,15 @@ class TextEditor:
             elif key == curses.KEY_F5 and marked is not None:
                 lo, hi = marked
                 self._snapshot()
-                block = list(self.lines[lo:hi + 1])
-                self.lines[self.cy:self.cy] = block
+                block = list(self.lines[lo : hi + 1])
+                self.lines[self.cy : self.cy] = block
                 self.mark_start = self.mark_end = None
                 self.status_note = f"Copied {len(block)} line(s)"
             elif key == curses.KEY_F6 and marked is not None:
                 lo, hi = marked
                 self._snapshot()
-                block = list(self.lines[lo:hi + 1])
-                del self.lines[lo:hi + 1]
+                block = list(self.lines[lo : hi + 1])
+                del self.lines[lo : hi + 1]
                 insert_at = self.cy - len(block) if self.cy > hi else self.cy
                 insert_at = max(0, min(insert_at, len(self.lines)))
                 self.lines[insert_at:insert_at] = block
@@ -1856,7 +1850,7 @@ class TextEditor:
                 self._snapshot()
                 if marked is not None:
                     lo, hi = marked
-                    del self.lines[lo:hi + 1]
+                    del self.lines[lo : hi + 1]
                     if not self.lines:
                         self.lines = [""]
                     self.cy = min(lo, len(self.lines) - 1)
@@ -1906,20 +1900,20 @@ class TextEditor:
                             indent += ch
                         else:
                             break
-                    self.lines[self.cy] = cur[:self.cx]
-                    self.lines.insert(self.cy + 1, indent + cur[self.cx:])
+                    self.lines[self.cy] = cur[: self.cx]
+                    self.lines.insert(self.cy + 1, indent + cur[self.cx :])
                     self.cy += 1
                     self.cx = len(indent)
                 elif key == 9:
                     self._snapshot()
                     cur = self.lines[self.cy]
-                    self.lines[self.cy] = cur[:self.cx] + "    " + cur[self.cx:]
+                    self.lines[self.cy] = cur[: self.cx] + "    " + cur[self.cx :]
                     self.cx += 4
                 elif key in (curses.KEY_BACKSPACE, 127, 8):
                     self._snapshot()
                     if self.cx > 0:
                         cur = self.lines[self.cy]
-                        self.lines[self.cy] = cur[:self.cx - 1] + cur[self.cx:]
+                        self.lines[self.cy] = cur[: self.cx - 1] + cur[self.cx :]
                         self.cx -= 1
                     elif self.cy > 0:
                         prev_len = len(self.lines[self.cy - 1])
@@ -1931,7 +1925,7 @@ class TextEditor:
                     self._snapshot()
                     cur = self.lines[self.cy]
                     if self.cx < len(cur):
-                        self.lines[self.cy] = cur[:self.cx] + cur[self.cx + 1:]
+                        self.lines[self.cy] = cur[: self.cx] + cur[self.cx + 1 :]
                     elif self.cy < len(self.lines) - 1:
                         self.lines[self.cy] += self.lines[self.cy + 1]
                         del self.lines[self.cy + 1]
@@ -1941,14 +1935,13 @@ class TextEditor:
                         self._snapshot()
                         cur = self.lines[self.cy]
                         if self.overwrite and self.cx < len(cur):
-                            self.lines[self.cy] = cur[:self.cx] + ch + cur[self.cx + 1:]
+                            self.lines[self.cy] = cur[: self.cx] + ch + cur[self.cx + 1 :]
                         else:
-                            self.lines[self.cy] = cur[:self.cx] + ch + cur[self.cx:]
+                            self.lines[self.cy] = cur[: self.cx] + ch + cur[self.cx :]
                         self.cx += 1
 
 
 class MidnightCommander:
-
     def __init__(
         self,
         stdscr: curses.window,
@@ -2157,8 +2150,17 @@ class MidnightCommander:
         elif panel.listing_format == ListingFormat.LONG:
             fixed = 10 + 1 + 3 + 1 + 8 + 1 + 7 + 1 + 12 + 1
             name_w = max(8, inner_w - fixed)
-            hdr_line = (pad_right("Name", name_w) + " " + pad_left("Size", 7) + " " + pad_right("Perm", 10) + " " +
-                        pad_right("Owner", 8) + " " + pad_right("MTime", 12))
+            hdr_line = (
+                pad_right("Name", name_w)
+                + " "
+                + pad_left("Size", 7)
+                + " "
+                + pad_right("Perm", 10)
+                + " "
+                + pad_right("Owner", 8)
+                + " "
+                + pad_right("MTime", 12)
+            )
             self.canvas.draw(top + 1, x + 1, pad_right(hdr_line, inner_w), col_hdr_attr)
             for row in range(list_rows):
                 idx = panel.scroll + row
@@ -2168,13 +2170,25 @@ class MidnightCommander:
                 is_cur = is_active and idx == panel.cursor
                 is_sel = e.name in panel.selected
                 attr = self._entry_attr(e, is_cur, is_sel)
-                sz = ("UP--DIR" if e.kind == FileKind.PARENT else
-                      ("SUB-DIR" if e.kind == FileKind.DIR else format_size_compact(e.size, 7)))
+                sz = (
+                    "UP--DIR"
+                    if e.kind == FileKind.PARENT
+                    else ("SUB-DIR" if e.kind == FileKind.DIR else format_size_compact(e.size, 7))
+                )
                 perm = stat.filemode(e.mode) if e.mode else "----------"
                 own = lookup_user(e.uid)[:8]
                 mt = format_mtime(e.mtime)
-                line = (pad_right(f"{e.prefix_sigil}{e.name}", name_w) + " " + pad_left(sz, 7) + " " +
-                        pad_right(perm, 10) + " " + pad_right(own, 8) + " " + pad_right(mt, 12))
+                line = (
+                    pad_right(f"{e.prefix_sigil}{e.name}", name_w)
+                    + " "
+                    + pad_left(sz, 7)
+                    + " "
+                    + pad_right(perm, 10)
+                    + " "
+                    + pad_right(own, 8)
+                    + " "
+                    + pad_right(mt, 12)
+                )
                 self.canvas.draw(list_top + row, x + 1, pad_right(line, inner_w), attr)
         else:
             size_w = 7
@@ -2200,8 +2214,13 @@ class MidnightCommander:
                     else:
                         sz = format_size_compact(e.size, size_w)
                     mt = format_mtime(e.mtime)
-                    line = (pad_right(f"{e.prefix_sigil}{e.name}", name_w) + b.v + pad_left(sz, size_w) + b.v +
-                            pad_right(mt, time_w))
+                    line = (
+                        pad_right(f"{e.prefix_sigil}{e.name}", name_w)
+                        + b.v
+                        + pad_left(sz, size_w)
+                        + b.v
+                        + pad_right(mt, time_w)
+                    )
                     self.canvas.draw(list_top + row, x + 1, line, attr)
                 else:
                     empty_line = (" " * name_w) + b.v + (" " * size_w) + b.v + (" " * time_w)
@@ -2275,7 +2294,7 @@ class MidnightCommander:
             lines.append((f" Free inodes: {vfs.f_favail} / {vfs.f_files}", bg))
         except OSError:
             pass
-        for idx, (text, attr) in enumerate(lines[:max(0, h - 2)]):
+        for idx, (text, attr) in enumerate(lines[: max(0, h - 2)]):
             self.canvas.draw(top + 1 + idx, x + 1, pad_right(text, inner_w), attr)
 
     def _draw_quick_view_panel(self, panel: PanelState, top: int, x: int, h: int, w: int) -> None:
@@ -2293,7 +2312,7 @@ class MidnightCommander:
             try:
                 items = list(os.scandir(cur.path))
                 self.canvas.draw(top + 2, x + 1, pad_right(f" Items: {len(items)}", inner_w), bg)
-                for i, it in enumerate(items[:max(0, max_rows - 3)]):
+                for i, it in enumerate(items[: max(0, max_rows - 3)]):
                     prefix = "/" if it.is_dir(follow_symlinks=False) else " "
                     self.canvas.draw(
                         top + 4 + i,
@@ -2322,7 +2341,7 @@ class MidnightCommander:
             )
             for row in range(max(0, max_rows - 2)):
                 off = row * 8
-                chunk = raw[off:off + 8]
+                chunk = raw[off : off + 8]
                 if not chunk:
                     break
                 hx = " ".join(f"{b:02X}" for b in chunk)
@@ -2696,8 +2715,11 @@ TOOLS & SHELL
         default_dest = str(self.inactive.cwd)
         if len(targets) == 1 and is_move:
             default_dest = str(self.inactive.cwd / targets[0].name)
-        prompt = (f"{action_name} '{targets[0].name}' to:"
-                  if len(targets) == 1 else f"{action_name} {len(targets)} item(s) to:")
+        prompt = (
+            f"{action_name} '{targets[0].name}' to:"
+            if len(targets) == 1
+            else f"{action_name} {len(targets)} item(s) to:"
+        )
         checks = [("Preserve attributes", True), ("Follow symlinks", False)]
         dest_str, check_vals = modal_input(self.canvas, action_name, prompt, initial=default_dest, checkboxes=checks)
         if not dest_str:
@@ -2820,8 +2842,9 @@ TOOLS & SHELL
         if not targets:
             return
         if self.config.confirm_delete:
-            msg = ([f"Delete '{targets[0].name}'?"]
-                   if len(targets) == 1 else [f"Delete {len(targets)} selected item(s)?"])
+            msg = (
+                [f"Delete '{targets[0].name}'?"] if len(targets) == 1 else [f"Delete {len(targets)} selected item(s)?"]
+            )
             ans = modal_message(self.canvas, "Delete", msg, buttons=["Yes", "No"])
             if ans != 0:
                 return
@@ -3405,12 +3428,15 @@ TOOLS & SHELL
         self.active_side = "right" if self.active_side == "left" else "left"
 
     def request_quit(self) -> None:
-        if self.config.confirm_exit and (modal_message(
+        if self.config.confirm_exit and (
+            modal_message(
                 self.canvas,
                 "Quit",
-            ["Exit Midnight Commander?"],
+                ["Exit Midnight Commander?"],
                 buttons=["Yes", "No"],
-        ) != 0):
+            )
+            != 0
+        ):
             return
         self.running = False
 
@@ -3433,8 +3459,9 @@ TOOLS & SHELL
             case "i":
                 self.inactive.mode = PanelMode.LISTING if self.inactive.mode == PanelMode.INFO else PanelMode.INFO
             case "q":
-                self.inactive.mode = (PanelMode.LISTING
-                                      if self.inactive.mode == PanelMode.QUICK_VIEW else PanelMode.QUICK_VIEW)
+                self.inactive.mode = (
+                    PanelMode.LISTING if self.inactive.mode == PanelMode.QUICK_VIEW else PanelMode.QUICK_VIEW
+                )
             case _:
                 pass
 
@@ -3493,9 +3520,11 @@ TOOLS & SHELL
                 idx = panel.scroll + row
             if 0 <= idx < len(panel.entries):
                 now = time.monotonic()
-                is_double = (bstate & curses.BUTTON1_DOUBLE_CLICKED) or (self._last_click_side == side and
-                                                                         self._last_click_row == idx and
-                                                                         (now - self._last_click_time) < 0.45)
+                is_double = (bstate & curses.BUTTON1_DOUBLE_CLICKED) or (
+                    self._last_click_side == side
+                    and self._last_click_row == idx
+                    and (now - self._last_click_time) < 0.45
+                )
                 panel.cursor = idx
                 self._last_click_time = now
                 self._last_click_row = idx
@@ -3572,8 +3601,9 @@ TOOLS & SHELL
                     cur = self.active.current_entry()
                     if cur and cur.kind != FileKind.PARENT:
                         ins = cur.name + " "
-                        self.cmdline.text = (self.cmdline.text[:self.cmdline.cursor] + ins +
-                                             self.cmdline.text[self.cmdline.cursor:])
+                        self.cmdline.text = (
+                            self.cmdline.text[: self.cmdline.cursor] + ins + self.cmdline.text[self.cmdline.cursor :]
+                        )
                         self.cmdline.cursor += len(ins)
                 case _:
                     pass
@@ -3750,9 +3780,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.version:
         zstd_status = "enabled (stdlib compression.zstd)" if _stdlib_zstd else "unavailable (<3.14)"
-        print(f"{APP_NAME} v{APP_VERSION}\n"
-              f"Python {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})\n"
-              f"Zstandard VFS: {zstd_status}")
+        print(
+            f"{APP_NAME} v{APP_VERSION}\n"
+            f"Python {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})\n"
+            f"Zstandard VFS: {zstd_status}"
+        )
         return 0
     try:
         locale.setlocale(locale.LC_ALL, "")

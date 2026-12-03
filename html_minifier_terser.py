@@ -156,7 +156,8 @@ def _patterns(values: list[Any] | None):
     out = []
     for v in values or []:
         out.append(
-            re.compile(v[1:-1]) if v.startswith("/") and v.endswith("/") and len(v) > 1 else re.compile(re.escape(v)))
+            re.compile(v[1:-1]) if v.startswith("/") and v.endswith("/") and len(v) > 1 else re.compile(re.escape(v))
+        )
     return out
 
 
@@ -216,7 +217,6 @@ def _parse_attrs(text: str):
 
 
 class _Minifier:
-
     def __init__(self, o: Options) -> None:
         self.o = o
         self.ignore_comments = _patterns(o.ignoreCustomComments)
@@ -238,7 +238,7 @@ class _Minifier:
         for m in TOKEN_RE.finditer(html):
             if m.start() < pos:
                 continue
-            out.append(self._text(html[pos:m.start()], bool(stack)))
+            out.append(self._text(html[pos : m.start()], bool(stack)))
             pos = m.end()
             if m.group("comment") is not None:
                 out.append(self._comment(m.group(0), m.group("comment")))
@@ -257,7 +257,7 @@ class _Minifier:
                 if name in {"pre", "script", "style", "textarea"} and m.group("self") != "/":
                     close = re.compile(rf"</{re.escape(name)}\s*>", re.IGNORECASE).search(html, pos)
                     if close:
-                        out.append(html[pos:close.start()])
+                        out.append(html[pos : close.start()])
                         out.append(close.group(0))
                         pos = close.end()
                     else:
@@ -295,17 +295,27 @@ class _Minifier:
             if self.o.removeEmptyAttributes and value is not None and not value.strip():
                 continue
             if value is not None:
-                if (name == "script" and a == "type" and self.o.removeScriptTypeAttributes and value.lower() in {
+                if (
+                    name == "script"
+                    and a == "type"
+                    and self.o.removeScriptTypeAttributes
+                    and value.lower()
+                    in {
                         "text/javascript",
                         "text/ecmascript",
                         "text/jscript",
                         "application/javascript",
                         "application/x-javascript",
                         "application/ecmascript",
-                }):
+                    }
+                ):
                     continue
-                if (name in {"style", "link"} and a == "type" and self.o.removeStyleLinkTypeAttributes and
-                        value.lower() == "text/css"):
+                if (
+                    name in {"style", "link"}
+                    and a == "type"
+                    and self.o.removeStyleLinkTypeAttributes
+                    and value.lower() == "text/css"
+                ):
                     continue
             if self.o.removeRedundantAttributes and value is not None:
                 if REDUNDANT_ATTRS.get((name, a)) == value.lower():
@@ -449,13 +459,13 @@ def _options(args: Any) -> Options:
         if v is None:
             continue
         if dest in {
-                "customAttrAssign",
-                "customAttrCollapse",
-                "customAttrSurround",
-                "customEventAttributes",
-                "ignoreCustomComments",
-                "ignoreCustomFragments",
-                "processScripts",
+            "customAttrAssign",
+            "customAttrCollapse",
+            "customAttrSurround",
+            "customEventAttributes",
+            "ignoreCustomComments",
+            "ignoreCustomFragments",
+            "processScripts",
         }:
             data[dest] = v
         elif dest in {"minifyCSS", "minifyJS", "minifyURLs"}:

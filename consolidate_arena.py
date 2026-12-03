@@ -98,8 +98,9 @@ def discover(root: Path, exclude_tests: bool, warn: Any) -> tuple[dict[str, Mod]
         parts = p.relative_to(root).parts
         if any(d in SKIP_DIRS or d.endswith((".egg-info", ".dist-info")) or d.startswith(".") for d in parts[:-1]):
             continue
-        if exclude_tests and (any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or
-                              p.name == "conftest.py"):
+        if exclude_tests and (
+            any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or p.name == "conftest.py"
+        ):
             continue
         if p.suffix in (".pyc", ".pyo", ".pyi") or p.name.startswith(".") or p.name == "py.typed":
             continue
@@ -130,7 +131,7 @@ def load_merged(path: Path) -> Path:
     items = []
     for i, m in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
-        body = text[m.end():end]
+        body = text[m.end() : end]
         body = body[2:] if body.startswith("\r\n") else body[1:] if body.startswith("\n") else body
         items.append((m.group(1).replace("\\", "/").lstrip("./"), body))
     tops = {r.split("/")[0] for r, _ in items if "/" in r}
@@ -398,8 +399,9 @@ class Rewriter(ast.NodeTransformer):
             return ast.copy_location(ast.Constant(self.mk), node)
         if n == "__file__":
             if C.data:
-                return ast.copy_location(ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []),
-                                         node)
+                return ast.copy_location(
+                    ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []), node
+                )
             C.warn_once(f"{self.mk}: uses __file__, which now points at the consolidated file (try --bundle)")
             return node
         res = C.resolve(self.mk, n)
@@ -515,7 +517,6 @@ class Info:
 
 
 class Flattener:
-
     def __init__(self, root: Path, mods: Any, data: Any, opts: Any, warn: Any) -> None:
         self.root_dir, self.mods, self.data = root, mods, data
         self.pkg = self.root = root.name
@@ -548,7 +549,7 @@ class Flattener:
             cut = node.level - 1
             if cut >= len(base):
                 return None, True
-            base = base[:len(base) - cut]
+            base = base[: len(base) - cut]
             if node.module:
                 base += node.module.split(".")
             return ".".join(base), True
@@ -713,7 +714,7 @@ class Flattener:
                     self.used.add(name)
                     self.final[(mk, name)] = name
                     continue
-                lead = name[:len(name) - len(name.lstrip("_"))]
+                lead = name[: len(name) - len(name.lstrip("_"))]
                 cand = self.unique(f"{lead}{self.short(mk)}_{name.lstrip('_')}")
                 self.final[(mk, name)] = cand
         for mk in sorted(self.mods):
@@ -774,7 +775,7 @@ class Flattener:
                 for a in imp.names:
                     if self.is_internal(a.name):
                         parts = a.name.split(".")
-                        out += [k for k in (".".join(parts[:i + 1]) for i in range(len(parts))) if k in self.mods]
+                        out += [k for k in (".".join(parts[: i + 1]) for i in range(len(parts))) if k in self.mods]
         return out
 
     def is_exec_stmt(self, st: Any) -> bool:
@@ -979,8 +980,10 @@ def resource_path(name):
             for ck in self.mods:
                 if ck.rpartition(".")[0] == k:
                     children.setdefault(ck.rpartition(".")[2], self.ns_var[ck])
-            lines.append(f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, "
-                         f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})")
+            lines.append(
+                f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, "
+                f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})"
+            )
         return "\n".join(lines)
 
     def tail_code(self) -> str:
@@ -1033,7 +1036,8 @@ def resource_path(name):
             f"if __name__ == {self.pkg!r}:\n"
             "    __path__ = []\n"
             f"    for _k, _v in ((k, globals()[v]) for k, v in {self._ns_pairs()!r}.items() if k != {self.pkg!r}):\n"
-            "        sys.modules.setdefault(_k, _v)")
+            "        sys.modules.setdefault(_k, _v)"
+        )
         return "\n\n\n".join(out)
 
     def _ns_pairs(self):
@@ -1165,7 +1169,6 @@ OSP_METH: dict[str, str] = {
 
 
 class SixImports(ast.NodeTransformer):
-
     def visit_ImportFrom(self, node: ast.ImportFrom):
         m = node.module or ""
         if node.level:
@@ -1186,7 +1189,6 @@ class SixImports(ast.NodeTransformer):
 
 
 class SixUse(ast.NodeTransformer):
-
     def visit_Attribute(self, node: ast.Attribute):
         self.generic_visit(node)
         if isinstance(node.value, ast.Name) and node.value.id == "six":
@@ -1209,11 +1211,11 @@ class SixUse(ast.NodeTransformer):
 
 
 class OsPath(ast.NodeTransformer):
-
     @staticmethod
     def _isp(n: int) -> bool:
-        return (isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and
-                n.value.id == "os")
+        return (
+            isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "os"
+        )
 
     @staticmethod
     def _p(a: Any):
@@ -1236,11 +1238,13 @@ class OsPath(ast.NodeTransformer):
             if m in OSP_METH:
                 return ast.Call(ast.Attribute(self._p(a[0]), OSP_METH[m], ast.Load()), [], [])
             if m == "makedirs":
-                return ast.Call(ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [],
-                                [ast.keyword("parents", ast.Constant(True))])
+                return ast.Call(
+                    ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [], [ast.keyword("parents", ast.Constant(True))]
+                )
             if m == "getsize":
-                return ast.Attribute(ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size",
-                                     ast.Load())
+                return ast.Attribute(
+                    ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size", ast.Load()
+                )
         return node
 
 
@@ -1402,12 +1406,9 @@ def verify(root: Path, out: Path) -> bool:
 
         def run(path: Path, *args: Any):
             env = dict(os.environ, PYTHONPATH=str(path))
-            p = subprocess.run([sys.executable, "-c", PROBE, pkg, *args],
-                               cwd=td,
-                               env=env,
-                               capture_output=True,
-                               text=True,
-                               timeout=120)
+            p = subprocess.run(
+                [sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120
+            )
             if p.returncode:
                 raise Error(f"import of {pkg} failed from {path}:\n{p.stderr.strip()[-1500:]}")
             return json.loads(p.stdout.strip().splitlines()[-1])
@@ -1460,10 +1461,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             ap.error("give a PACKAGE directory or -f MERGED_FILE")
         if not (root / "__init__.py").is_file():
-            cands = ([
-                c for c in root.iterdir()
-                if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")
-            ] if root.is_dir() else [])
+            cands = (
+                [
+                    c
+                    for c in root.iterdir()
+                    if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")
+                ]
+                if root.is_dir()
+                else []
+            )
             if len(cands) == 1:
                 root = cands[0]
             else:

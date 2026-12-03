@@ -110,8 +110,9 @@ def _collect_type_checking_lines(tree: ast.Module) -> set[int]:
         if not isinstance(node, ast.If):
             continue
         test = node.test
-        is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (isinstance(test, ast.Attribute) and
-                                                                                test.attr == "TYPE_CHECKING")
+        is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+            isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+        )
         if is_tc:
             for sub in ast.walk(node):
                 lineno = getattr(sub, "lineno", None)
@@ -179,8 +180,12 @@ def _analyse_imports(
     all_exports = _collect_all_exports(tree)
     used = _collect_used_names(tree)
     docstring = ""
-    if (tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) and
-            isinstance(tree.body[0].value.value, str)):
+    if (
+        tree.body
+        and isinstance(tree.body[0], ast.Expr)
+        and isinstance(tree.body[0].value, ast.Constant)
+        and isinstance(tree.body[0].value.value, str)
+    ):
         docstring = tree.body[0].value.value
     src_lines = source.splitlines()
     for node in ast.walk(tree):
@@ -210,7 +215,8 @@ def _analyse_imports(
                 col_offset=node.col_offset,
                 original_stmt=stmt_src,
                 unused_names=unused_names,
-            ))
+            )
+        )
     return report
 
 
@@ -409,13 +415,14 @@ def _worker_file(p: str) -> _ImportReport:
 def _worker_archive(item: tuple[str, str]) -> _ImportReport:
     key, src = item
     if src.startswith("__ERROR__:"):
-        return _ImportReport(path=key, error=src[len("__ERROR__:"):])
+        return _ImportReport(path=key, error=src[len("__ERROR__:") :])
     is_init = key.endswith(("/__init__.py", "\\__init__.py"))
     return _analyse_imports(src, key, is_init=is_init, ignore_init=_WORKER_IGNORE_INIT)
 
 
-def _collect_import_targets(paths: Iterable[Path],
-                            excludes: list[re.Pattern[str]]) -> tuple[list[str], list[tuple[str, str]]]:
+def _collect_import_targets(
+    paths: Iterable[Path], excludes: list[re.Pattern[str]]
+) -> tuple[list[str], list[tuple[str, str]]]:
 
     def _is_excluded(p: Path) -> bool:
         s = str(p)
@@ -489,9 +496,9 @@ def _cmd_imports(args: argparse.Namespace) -> int:
         return 0
     reports: list[_ImportReport] = []
     with Pool(
-            processes=MAX_WORKERS,
-            initializer=_init_worker_imports,
-            initargs=(args.ignore_init,),
+        processes=MAX_WORKERS,
+        initializer=_init_worker_imports,
+        initargs=(args.ignore_init,),
     ) as pool:
         for i, rep in enumerate(pool.imap_unordered(_worker_file, py_files), 1):
             reports.append(rep)
@@ -589,7 +596,6 @@ def _is_const_name(name: str) -> bool:
 
 
 class _DefCollector(ast.NodeVisitor):
-
     def __init__(self, file: Path) -> None:
         "Initialize the instance state from the supplied arguments."
         self.file = file
@@ -603,7 +609,8 @@ class _DefCollector(ast.NodeVisitor):
                 file=self.file,
                 lineno=node.lineno,
                 end_lineno=getattr(node, "end_lineno", node.lineno),
-            ))
+            )
+        )
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._add(node.name, "func", node)
@@ -627,7 +634,6 @@ class _DefCollector(ast.NodeVisitor):
 
 
 class _UsedNameCollector(ast.NodeVisitor):
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self.used: set[str] = set()
@@ -705,7 +711,6 @@ def _remove_defs_from_source(source: str, names: set[str], only_top_level: bool)
         return ast.unparse(tree)
 
     class _Remover(ast.NodeTransformer):
-
         def _maybe_drop(self, body: list[ast.stmt]) -> list[ast.stmt]:
             out: list[ast.stmt] = []
             for n in body:
@@ -732,11 +737,12 @@ def _extract_one(item: DefItem, base: Path) -> str:
     target = base / _EXTRACT_DIRS[item.kind]
     target.mkdir(parents=True, exist_ok=True)
     src_lines = item.file.read_text(encoding="utf-8", errors="replace").splitlines()
-    snippet = "\n".join(src_lines[item.lineno - 1:item.end_lineno])
+    snippet = "\n".join(src_lines[item.lineno - 1 : item.end_lineno])
     stem = item.file.stem.replace(".", "_")
     out = target / f"{stem}__{item.name}.py"
     header = (
-        f"# Extracted: {item.kind} '{item.name}'\n# Source: {item.file}\n# Lines: {item.lineno}-{item.end_lineno}\n\n")
+        f"# Extracted: {item.kind} '{item.name}'\n# Source: {item.file}\n# Lines: {item.lineno}-{item.end_lineno}\n\n"
+    )
     atomic_write(out, header + snippet + "\n", encoding="utf-8")
     return str(out)
 
@@ -808,12 +814,14 @@ _UNUSED_VAR_RE = re.compile(
     r"^(?P<path>.*?):(?P<lineno>\d+):\s*unused variable '(?P<var>[^']+)'",
     re.IGNORECASE,
 )
-_VULTURE_RE = re.compile(r"^(.+?):(\d+):\s+"
-                         r"(unused\s+(function|variable|class|attribute|method|import)\s+'([^']+)'"
-                         r"|unreachable code after '(\w+)'"
-                         r"|redundant if-condition"
-                         r"|unreachable 'else' block"
-                         r"|unused import '([^']+)'\s+\(\d+% confidence\))$")
+_VULTURE_RE = re.compile(
+    r"^(.+?):(\d+):\s+"
+    r"(unused\s+(function|variable|class|attribute|method|import)\s+'([^']+)'"
+    r"|unreachable code after '(\w+)'"
+    r"|redundant if-condition"
+    r"|unreachable 'else' block"
+    r"|unused import '([^']+)'\s+\(\d+% confidence\))$"
+)
 
 
 def _parse_vulture_lines(lines: list[str], mode: str) -> dict[str, list[tuple[int, str, str]]]:
@@ -857,7 +865,7 @@ def _parse_vulture_lines(lines: list[str], mode: str) -> dict[str, list[tuple[in
 
 def _comment_out(line: str, *, marker: bool = False) -> str:
     stripped = line.lstrip()
-    indent = line[:len(line) - len(stripped)]
+    indent = line[: len(line) - len(stripped)]
     if not stripped:
         return indent + "#\n"
     if stripped.startswith("#"):
@@ -993,8 +1001,12 @@ def _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, s
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             last_import = max(last_import, (n.end_lineno or n.lineno) - 1)
     docstring_end = 0
-    if (tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) and
-            isinstance(tree.body[0].value.value, str)):
+    if (
+        tree.body
+        and isinstance(tree.body[0], ast.Expr)
+        and isinstance(tree.body[0].value, ast.Constant)
+        and isinstance(tree.body[0].value.value, str)
+    ):
         docstring_end = tree.body[0].end_lineno or tree.body[0].lineno
     new_lines: list[str] = []
     inserted = False
@@ -1053,7 +1065,7 @@ def _find_block(lines: list[str], block: list[str]) -> tuple[int, int] | None:
     stripped = [line.rstrip("\n").rstrip() for line in lines]
     n, m = len(stripped), len(block)
     for i in range(n - m + 1):
-        if stripped[i:i + m] == block:
+        if stripped[i : i + m] == block:
             return i, i + m
     return None
 

@@ -130,7 +130,8 @@ def _libcst_collect(
                     _libcst_function_signature(module, node),
                     _libcst_decorators(module, node),
                     node.get_docstring() or "",
-                ))
+                )
+            )
             _libcst_collect(
                 _libcst_suite_statements(node.body),
                 f"{name}.",
@@ -296,7 +297,9 @@ def expand_files(file_roots: Sequence[tuple[Path, Path]], out_dir: Path) -> list
     return files
 
 
-def classify_targets(targets: Sequence[str],) -> tuple[list[tuple[Path, Path]], list[str]]:
+def classify_targets(
+    targets: Sequence[str],
+) -> tuple[list[tuple[Path, Path]], list[str]]:
     """Classify targets."""
     file_roots: list[tuple[Path, Path]] = []
     module_names: list[str] = []
@@ -363,10 +366,11 @@ def process_module_task(task: ModuleTask) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(
-        description="Generate readable markdown documentation from Python sources using libcst.")
-    parser.add_argument("targets",
-                        nargs="*",
-                        help="files, directories or dotted module names (default: current directory)")
+        description="Generate readable markdown documentation from Python sources using libcst."
+    )
+    parser.add_argument(
+        "targets", nargs="*", help="files, directories or dotted module names (default: current directory)"
+    )
     parser.add_argument("-o", "--out", default=None, help="output directory (default: ./<cwd-name>_doc)")
     parser.add_argument("-j", "--workers", type=int, default=8, help="worker processes (default: 8)")
     return parser
@@ -394,8 +398,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         with get_context("spawn").Pool(workers) as pool:
             documented = sum(pool.imap_unordered(process_file_task, file_tasks, chunksize=1)) if file_tasks else 0
-            documented += (sum(pool.imap_unordered(process_module_task, module_tasks, chunksize=1))
-                           if module_tasks else 0)
+            documented += (
+                sum(pool.imap_unordered(process_module_task, module_tasks, chunksize=1)) if module_tasks else 0
+            )
     print(f"documented {documented}/{total} target(s) into {out_dir}")
     return 0
 

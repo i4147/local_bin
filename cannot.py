@@ -64,7 +64,6 @@ _ARITH_OPS: tuple[Any, ...] = (cst.Add, cst.Subtract, cst.Multiply, cst.FloorDiv
 
 
 class Inferer:
-
     def __init__(self, generics: bool = True) -> None:
         self.generics = generics
 
@@ -158,7 +157,6 @@ class Inferer:
 
 
 class _BodyScan(cst.CSTVisitor):
-
     def __init__(self) -> None:
         super().__init__()
         self.returns: list[Optional[cst.BaseExpression]] = []
@@ -211,7 +209,8 @@ def _is_stub_body(func: cst.FunctionDef) -> bool:
     else:
         stmts.extend(body.body)
     stmts = [
-        s for s in stmts
+        s
+        for s in stmts
         if not (isinstance(s, cst.Expr) and isinstance(s.value, (cst.SimpleString, cst.ConcatenatedString)))
     ]
     return len(stmts) == 1 and isinstance(stmts[0], cst.Expr) and isinstance(stmts[0].value, cst.Ellipsis)
@@ -279,7 +278,6 @@ def _target_names(node: cst.CSTNode) -> list[str]:
 
 
 class _BindingCounter(cst.CSTVisitor):
-
     def __init__(self) -> None:
         super().__init__()
         self.counts: dict[str, int] = {}
@@ -333,7 +331,6 @@ class _BindingCounter(cst.CSTVisitor):
 
 
 class _ScopeDecls(cst.CSTVisitor):
-
     def __init__(self) -> None:
         super().__init__()
         self.names: set[str] = set()
@@ -401,7 +398,6 @@ _EQ = cst.AssignEqual(
 
 
 class Annotator(cst.CSTTransformer):
-
     def __init__(
         self,
         context: CodemodContext,
@@ -446,11 +442,13 @@ class Annotator(cst.CSTTransformer):
 
     def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
         p = updated_node.params
-        updated_node = updated_node.with_changes(params=p.with_changes(
-            posonly_params=self._annotate_params(p.posonly_params),
-            params=self._annotate_params(p.params),
-            kwonly_params=self._annotate_params(p.kwonly_params),
-        ))
+        updated_node = updated_node.with_changes(
+            params=p.with_changes(
+                posonly_params=self._annotate_params(p.posonly_params),
+                params=self._annotate_params(p.params),
+                kwonly_params=self._annotate_params(p.kwonly_params),
+            )
+        )
         if self.add_returns and updated_node.returns is None:
             ret = infer_return_type(updated_node, self.inferer)
             if ret is not None:
@@ -476,8 +474,9 @@ class Annotator(cst.CSTTransformer):
         body = self._annotate_suite(updated.body, counts, recurse=True)
         return updated.with_changes(body=body)
 
-    def _to_annassign(self, small: cst.BaseSmallStatement, counts: dict[str, int],
-                      skip_dunder: bool) -> cst.BaseSmallStatement:
+    def _to_annassign(
+        self, small: cst.BaseSmallStatement, counts: dict[str, int], skip_dunder: bool
+    ) -> cst.BaseSmallStatement:
         if not isinstance(small, cst.Assign) or len(small.targets) != 1:
             return small
         target = small.targets[0]
@@ -504,11 +503,9 @@ class Annotator(cst.CSTTransformer):
             semicolon=small.semicolon,
         )
 
-    def _annotate_suite(self,
-                        suite: cst.BaseSuite,
-                        counts: dict[str, int],
-                        recurse: bool,
-                        skip_dunder: bool = False) -> cst.BaseSuite:
+    def _annotate_suite(
+        self, suite: cst.BaseSuite, counts: dict[str, int], recurse: bool, skip_dunder: bool = False
+    ) -> cst.BaseSuite:
         if isinstance(suite, cst.IndentedBlock):
             return suite.with_changes(body=self._annotate_stmts(suite.body, counts, skip_dunder, recurse))
         return suite
@@ -571,17 +568,21 @@ class Annotator(cst.CSTTransformer):
         return updated_node.with_changes(body=self._annotate_stmts(updated_node.body, self._module_counts))
 
     def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
-        if (self.variables and self.class_vars and _class_is_plain(updated_node) and
-                isinstance(updated_node.body, cst.IndentedBlock)):
+        if (
+            self.variables
+            and self.class_vars
+            and _class_is_plain(updated_node)
+            and isinstance(updated_node.body, cst.IndentedBlock)
+        ):
             counts = _count_bindings(original_node.body)
             block = updated_node.body
-            updated_node = updated_node.with_changes(body=block.with_changes(
-                body=self._annotate_stmts(block.body, counts, skip_dunder=True)))
+            updated_node = updated_node.with_changes(
+                body=block.with_changes(body=self._annotate_stmts(block.body, counts, skip_dunder=True))
+            )
         return updated_node
 
 
 class _StripAnnotations(ast.NodeTransformer):
-
     def visit_arg(self, node: ast.arg) -> ast.AST:
         node.annotation = None
         return node
@@ -697,7 +698,8 @@ def process_file(path: Path, opts: Options) -> Result:
                 new_module.code.splitlines(keepends=True),
                 fromfile=f"a/{path}",
                 tofile=f"b/{path}",
-            ))
+            )
+        )
     if opts.apply:
         try:
             if opts.backup:
@@ -760,7 +762,9 @@ def print_diff(diff: str, color: bool) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Add simple type hints to Python files in place (LibCST).",)
+    ap = argparse.ArgumentParser(
+        description="Add simple type hints to Python files in place (LibCST).",
+    )
     ap.add_argument("paths", nargs="*", type=Path, help="files and/or directories (default: recurse '.')")
     ap.add_argument(
         "-j",
@@ -777,14 +781,13 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("-n", "--dry-run", action="store_true", help="report what would change, write nothing")
     mode.add_argument("--apply", action="store_true", help="modify files in place (default)")
     ap.add_argument("-d", "--diff", action="store_true", help="show a (colored) unified diff")
-    ap.add_argument("--color",
-                    choices=("auto", "always", "never"),
-                    default="auto",
-                    help="colorize diff output (default: auto)")
+    ap.add_argument(
+        "--color", choices=("auto", "always", "never"), default="auto", help="colorize diff output (default: auto)"
+    )
     ap.add_argument("--no-returns", action="store_true", help="skip return-type annotations")
-    ap.add_argument("--no-vars",
-                    action="store_true",
-                    help="skip annotating variables entirely (module, class and local)")
+    ap.add_argument(
+        "--no-vars", action="store_true", help="skip annotating variables entirely (module, class and local)"
+    )
     ap.add_argument(
         "--class-vars",
         action="store_true",
@@ -856,10 +859,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if pool is not None:
             pool.close()
             pool.join()
-    print(f"\nSummary: files={len(files)} changed={n_changed} unchanged={n_unchanged} "
-          f"errors={n_errors} | {verb} {tot_params} param + {tot_returns} return "
-          f"+ {tot_vars} variable hints"
-          f"{' (dry run, nothing written)' if not opts.apply else ''}")
+    print(
+        f"\nSummary: files={len(files)} changed={n_changed} unchanged={n_unchanged} "
+        f"errors={n_errors} | {verb} {tot_params} param + {tot_returns} return "
+        f"+ {tot_vars} variable hints"
+        f"{' (dry run, nothing written)' if not opts.apply else ''}"
+    )
     return 1 if n_errors else 0
 
 

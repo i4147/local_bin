@@ -46,7 +46,6 @@ except ImportError:
 
 
 class RewriteRelativeImports(cst.CSTTransformer):
-
     def __init__(self, package: str, filename: str) -> None:
         self.package = package
         self.filename = filename
@@ -59,15 +58,13 @@ class RewriteRelativeImports(cst.CSTTransformer):
         if level > len(parts):
             msg = f"{self.filename}: relative import beyond top-level package"
             raise ValueError(msg)
-        prefix = parts[:len(parts) - level + 1]
+        prefix = parts[: len(parts) - level + 1]
         if updated_node.module is not None:
             prefix.append(cst.Module([]).code_for_node(updated_node.module))
         return updated_node.with_changes(module=cst.parse_expression(".".join(prefix)), relative=())
 
 
-def process_module(task: Any) -> tuple[
-        dict[str, str],
-]:
+def process_module(task: Any) -> tuple[dict[str, str],]:
     path_string, relative_path, name, is_package = task
     path = Path(path_string)
     package = name if is_package else name.rpartition(".")[0]
@@ -298,8 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=
-        "Limitations: no native extensions/shared libraries; distribution metadata, entry-point registration, namespace root packages, external files and dynamic relative imports are not bundled. Import timing is preserved rather than hoisted. LibCST preserves source comments and formatting when rewriting imports. Uses four worker processes. Resource files are extracted to a temporary directory. Verification is a smoke test only.",
+        epilog="Limitations: no native extensions/shared libraries; distribution metadata, entry-point registration, namespace root packages, external files and dynamic relative imports are not bundled. Import timing is preserved rather than hoisted. LibCST preserves source comments and formatting when rewriting imports. Uses four worker processes. Resource files are extracted to a temporary directory. Verification is a smoke test only.",
     )
     parser.add_argument(
         "package",

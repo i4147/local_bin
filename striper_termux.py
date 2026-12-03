@@ -87,8 +87,11 @@ class ASTStripper:
     def _keep_comment(self, text: str, row: int) -> bool:
         if self.strip_all:
             return False
-        return bool((row == 0 and text.startswith("#!")) or
-                    (row < 2 and self._COOKIE_RE.search(text.encode("utf-8"))) or self._DIRECTIVE_RE.match(text))
+        return bool(
+            (row == 0 and text.startswith("#!"))
+            or (row < 2 and self._COOKIE_RE.search(text.encode("utf-8")))
+            or self._DIRECTIVE_RE.match(text)
+        )
 
     def _collect_comments(self, src: bytes) -> list[_Edit]:
         source = src.decode("utf-8")
@@ -106,11 +109,11 @@ class ASTStripper:
             line = lines[row - 1]
             line_start = offsets[row - 1]
             start = line_start + len(line[:column].encode("utf-8"))
-            end = line_start + len(line[:token.end[1]].encode("utf-8"))
+            end = line_start + len(line[: token.end[1]].encode("utf-8"))
             if not src[line_start:start].strip(b" \t"):
                 edits.append((line_start, self._line_end(src, end), b""))
             else:
-                while start > line_start and src[start - 1:start] in (b" ", b"\t"):
+                while start > line_start and src[start - 1 : start] in (b" ", b"\t"):
                     start -= 1
                 edits.append((start, end, b""))
         return edits
@@ -129,8 +132,11 @@ class ASTStripper:
             if not node.body:
                 continue
             first = node.body[0]
-            if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and
-                    isinstance(first.value.value, str)):
+            if not (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
                 continue
             start = offsets[first.lineno - 1] + first.col_offset
             assert first.end_lineno is not None and first.end_col_offset is not None
@@ -138,20 +144,23 @@ class ASTStripper:
             line_start = self._line_start(src, start)
             line_end = self._line_end(src, end)
             alone_on_lines = not src[line_start:start].strip() and not src[end:line_end].strip()
-            next_is_string = (len(node.body) > 1 and isinstance(node.body[1], ast.Expr) and
-                              isinstance(node.body[1].value, ast.Constant) and
-                              isinstance(node.body[1].value.value, str))
+            next_is_string = (
+                len(node.body) > 1
+                and isinstance(node.body[1], ast.Expr)
+                and isinstance(node.body[1].value, ast.Constant)
+                and isinstance(node.body[1].value.value, str)
+            )
             if alone_on_lines and not next_is_string and (isinstance(node, ast.Module) or len(node.body) > 1):
                 edits.append((line_start, line_end, b""))
             elif isinstance(node, ast.Module) and not next_is_string:
                 # A pass here would break a following __future__ import. Remove
                 # a separating semicolon as well, without reformatting the rest.
                 tail = end
-                while tail < len(src) and src[tail:tail + 1] in (b" ", b"\t"):
+                while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
                     tail += 1
-                if src[tail:tail + 1] == b";":
+                if src[tail : tail + 1] == b";":
                     tail += 1
-                    while tail < len(src) and src[tail:tail + 1] in (b" ", b"\t"):
+                    while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
                         tail += 1
                     end = tail
                 edits.append((start, end, b""))
@@ -270,10 +279,10 @@ def make_diff(before: str, after: str, name: str) -> str:
 
     output: list[str] = []
     for line in difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{name}",
-            tofile=f"b/{name}",
+        before.splitlines(keepends=True),
+        after.splitlines(keepends=True),
+        fromfile=f"a/{name}",
+        tofile=f"b/{name}",
     ):
         output.append(line)
         if not line.endswith("\n"):
@@ -359,8 +368,17 @@ def colorize_diff(diff: str, color: bool) -> str:
         return diff
     output: list[str] = []
     for line in diff.splitlines(keepends=True):
-        code = ("1" if line.startswith(("---", "+++")) else "32"
-                if line.startswith("+") else "31" if line.startswith("-") else "36" if line.startswith("@@") else "")
+        code = (
+            "1"
+            if line.startswith(("---", "+++"))
+            else "32"
+            if line.startswith("+")
+            else "31"
+            if line.startswith("-")
+            else "36"
+            if line.startswith("@@")
+            else ""
+        )
         output.append(f"\033[{code}m{line}\033[0m" if code else line)
     return "".join(output)
 
@@ -432,7 +450,8 @@ def excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
     """Return whether excluded."""
     relative = path.relative_to(root).as_posix()
     return any(
-        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns
+    )
 
 
 def normalize_inputs(inputs: list[Path]) -> list[Path]:
@@ -640,26 +659,29 @@ def main() -> int:
         if args.report_json is not None:
             report = StreamingReport(args.report_json)
         outputs = {
-            Path(path).absolute() for path in (
+            Path(path).absolute()
+            for path in (
                 args.error_log,
                 args.log_file,
                 args.report_json,
                 report.temporary if report else None,
-            ) if path is not None
+            )
+            if path is not None
         }
         skip_dirs = SKIP_DIRS | frozenset(args.exclude_dir)
         stripper = ASTStripper(args.c, args.d, args.remove_blank_lines, args.all)
-        color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and
-                                           "NO_COLOR" not in os.environ)
+        color = args.color == "always" or (
+            args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        )
         if args.all:
             LOGGER.warning("--all removes shebangs, encoding comments, tool directives and module docstrings")
         for path in walk_python_files(
-                roots,
-                limits=limits,
-                skip_dirs=skip_dirs,
-                patterns=tuple(args.exclude),
-                outputs=outputs,
-                stats=stats,
+            roots,
+            limits=limits,
+            skip_dirs=skip_dirs,
+            patterns=tuple(args.exclude),
+            outputs=outputs,
+            stats=stats,
         ):
             result = stripper.strip_file(
                 path,
@@ -714,8 +736,13 @@ def main() -> int:
                 LOGGER.exception("Cannot finalize JSON report")
             finally:
                 report.close()
-    label = ("Potential source bytes reduced"
-             if args.dryrun else "Total source bytes reduced" if args.backup else "Total space freed")
+    label = (
+        "Potential source bytes reduced"
+        if args.dryrun
+        else "Total source bytes reduced"
+        if args.backup
+        else "Total space freed"
+    )
     print(f"\n{label}: {stats.bytes_reduced:,} bytes")
     print(f"Files: {stats.files}; changed: {stats.changed}; skipped: {stats.skipped}; errors: {stats.errors}")
     if args.dryrun:

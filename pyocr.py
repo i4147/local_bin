@@ -76,7 +76,6 @@ def digits_only(string: Any) -> int:
 
 
 class Box:
-
     def __init__(self, content: str, position: Any, confidence: int = 0) -> None:
         "Initialize the instance state from the supplied arguments."
         self.content = content
@@ -89,7 +88,8 @@ class Box:
         span_tag.setAttribute("class", "ocrx_word")
         span_tag.setAttribute(
             "title",
-            "bbox %d %d %d %d; x_wconf %d" % (
+            "bbox %d %d %d %d; x_wconf %d"
+            % (
                 self.position[0][0],
                 self.position[0][1],
                 self.position[1][0],
@@ -156,7 +156,6 @@ class Box:
 
 
 class LineBox:
-
     def __init__(self, word_boxes: Any, position: Any) -> None:
         "Initialize the instance state from the supplied arguments."
         self.word_boxes = word_boxes
@@ -176,7 +175,8 @@ class LineBox:
         span_tag.setAttribute("class", "ocr_line")
         span_tag.setAttribute(
             "title",
-            "bbox %d %d %d %d" % (
+            "bbox %d %d %d %d"
+            % (
                 self.position[0][0],
                 self.position[0][1],
                 self.position[1][0],
@@ -259,7 +259,6 @@ class LineBox:
 
 
 class BaseBuilder:
-
     def __init__(
         self,
         file_extensions: Any,
@@ -304,7 +303,6 @@ class BaseBuilder:
 
 
 class TextBuilder(BaseBuilder):
-
     def __init__(
         self,
         tesseract_layout: int = 3,
@@ -359,7 +357,6 @@ class TextBuilder(BaseBuilder):
 
 
 class DigitBuilder(TextBuilder):
-
     def __init__(self, tesseract_layout: int = 3) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(tesseract_layout)
@@ -523,8 +520,8 @@ class _LineHTMLParser(HTMLParser):
         for word in words:
             if word == "":
                 continue
-            positions = self.__char_positions[0:4 * len(word)]
-            self.__char_positions = self.__char_positions[4 * len(word):]
+            positions = self.__char_positions[0 : 4 * len(word)]
+            self.__char_positions = self.__char_positions[4 * len(word) :]
             left_pos = min([int(positions[x]) for x in range(0, 4 * len(word), 4)])
             top_pos = min([int(positions[x]) for x in range(1, 4 * len(word), 4)])
             right_pos = max([int(positions[x]) for x in range(2, 4 * len(word), 4)])
@@ -538,7 +535,6 @@ class _LineHTMLParser(HTMLParser):
 
 
 class WordBoxBuilder(BaseBuilder):
-
     def __init__(self, tesseract_layout: int = 1) -> None:
         "Initialize the instance state from the supplied arguments."
         tess_flags = [psm_parameter(), str(tesseract_layout)]
@@ -588,7 +584,6 @@ class WordBoxBuilder(BaseBuilder):
 
 
 class LineBoxBuilder(BaseBuilder):
-
     def __init__(self, tesseract_layout: int = 1) -> None:
         "Initialize the instance state from the supplied arguments."
         tess_flags = [psm_parameter(), str(tesseract_layout)]
@@ -646,7 +641,6 @@ class LineBoxBuilder(BaseBuilder):
 
 
 class DigitLineBoxBuilder(LineBoxBuilder):
-
     def __init__(self, tesseract_layout: int = 1) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(tesseract_layout)
@@ -658,7 +652,6 @@ class DigitLineBoxBuilder(LineBoxBuilder):
 
 
 class CharBoxBuilder(BaseBuilder):
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(["box"], [], ["batch.nochop", "makebox"], [])
@@ -735,7 +728,8 @@ def psm_parameter() -> str:
         return "--psm" if version[0] > 3 else "-psm"
     except Exception as exc:
         logger.opt(exception=exc).warning(
-            "psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'",)
+            "psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'",
+        )
         return "--psm"
 
 
@@ -844,7 +838,6 @@ def tess_cleanup(filename: str) -> None:
 
 
 class ReOpenableTempfile:
-
     def __init__(self, suffix: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.name = None
@@ -1564,11 +1557,11 @@ def libtess_image_to_pdf(
     textonly: bool = False,
 ) -> None:
     LibtesseractPdfBuilder().set_lang(lang).set_output_file(output_file).set_text_only(textonly).add_image(
-        image).build()
+        image
+    ).build()
 
 
 class LibtesseractPdfBuilder:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self.images = []
@@ -1726,7 +1719,7 @@ def cun_get_available_languages():
     for line in output.split("\n"):
         if not line.startswith(LANGUAGES_LINE_PREFIX):
             continue
-        line = line[len(LANGUAGES_LINE_PREFIX):]
+        line = line[len(LANGUAGES_LINE_PREFIX) :]
         for language in LANGUAGES_SPLIT_RE.split(line):
             if language == "":
                 continue

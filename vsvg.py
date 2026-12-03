@@ -464,7 +464,7 @@ def _cubic(p0: Any, p1: Any, p2: Any, p3: Any, tol: Any, out: list[tuple[float, 
     ay = y0 + (y3 - y0) / 3.0
     bx = x0 + 2.0 * (x3 - x0) / 3.0
     by = y0 + 2.0 * (y3 - y0) / 3.0
-    if (x1 - ax)**2 + (y1 - ay)**2 <= t2 and (x2 - bx)**2 + (y2 - by)**2 <= t2:
+    if (x1 - ax) ** 2 + (y1 - ay) ** 2 <= t2 and (x2 - bx) ** 2 + (y2 - by) ** 2 <= t2:
         out.append(p3)
         return
     x01 = (x0 + x1) * 0.5
@@ -776,9 +776,7 @@ def _ellipse_pts(cx: Any, cy: Any, rx: Any, ry: Any, tol: Any):
     return pts
 
 
-def _rounded_rect_pts(x: Any, y: Any, w: float, h: float, rx: float, ry: float, tol: Any) -> list[tuple[
-        Any,
-]]:
+def _rounded_rect_pts(x: Any, y: Any, w: float, h: float, rx: float, ry: float, tol: Any) -> list[tuple[Any,]]:
     rx = min(rx, w / 2.0)
     ry = min(ry, h / 2.0)
     if rx <= 0 or ry <= 0:
@@ -875,8 +873,9 @@ def _disc(cx: Any, cy: Any, r: int, n: int = 12) -> list:
     return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
 
 
-def _dashes(pts: Sequence[Any], closed: Any, pattern: Sequence[float],
-            offset: float) -> list[tuple[Sequence[Any], Any]]:
+def _dashes(
+    pts: Sequence[Any], closed: Any, pattern: Sequence[float], offset: float
+) -> list[tuple[Sequence[Any], Any]]:
     """Split a polyline into dash runs -> [(points, False)]."""
     segs = []
     n = len(pts)
@@ -1156,7 +1155,6 @@ def _style(el: ET.Element, inherited: Any):
 
 
 class Warnings:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self.counts = Counter()
@@ -1606,7 +1604,7 @@ def _mask_polys(mask: bytearray, W: int, H: Any, polys: Any) -> None:
         if xi1 < xi0:
             return
         base = y * W
-        mask[base + xi0:base + xi1 + 1] = b"\x01" * (xi1 - xi0 + 1)
+        mask[base + xi0 : base + xi1 + 1] = b"\x01" * (xi1 - xi0 + 1)
 
     _sweep(W, H, _edges_of(polys, closed_ring=True), miny, maxy, span)
 
@@ -1724,9 +1722,13 @@ def encode_png(w: int, h: int, rgba: bytes | bytearray | memoryview) -> bytes:
     step = w * 4
     for y in range(h):
         raw.append(0)  # filter: none
-        raw += rgba[y * step:(y + 1) * step]
-    return (_PNG_SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+        raw += rgba[y * step : (y + 1) * step]
+    return (
+        _PNG_SIG
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+        + chunk(b"IEND", b"")
+    )
 
 
 def _paeth(a: Any, b: int, c: int) -> int:
@@ -1752,9 +1754,9 @@ def decode_png(data: bytes | bytearray) -> tuple[int, int, bytes]:
     idat = bytearray()
     ln = len(data)
     while i + 8 <= ln:
-        clen = struct.unpack(">I", data[i:i + 4])[0]
-        tag = data[i + 4:i + 8]
-        chunk = data[i + 8:i + 8 + clen]
+        clen = struct.unpack(">I", data[i : i + 4])[0]
+        tag = data[i + 4 : i + 8]
+        chunk = data[i + 8 : i + 8 + clen]
         i += 12 + clen
         if tag == b"IHDR":
             ihdr = struct.unpack(">IIBBBBB", chunk)
@@ -1787,7 +1789,7 @@ def decode_png(data: bytes | bytearray) -> tuple[int, int, bytes]:
     for y in range(h):
         ro = y * (stride + 1)
         ft = raw[ro]
-        line = bytearray(raw[ro + 1:ro + 1 + stride])
+        line = bytearray(raw[ro + 1 : ro + 1 + stride])
         if ft == 1:
             for x in range(nch, stride):
                 line[x] = (line[x] + line[x - nch]) & 255
@@ -1808,7 +1810,7 @@ def decode_png(data: bytes | bytearray) -> tuple[int, int, bytes]:
             msg = f"bad PNG filter {ft}"
             raise ValueError(msg)
         if ct == 6:
-            out[y * w * 4:(y + 1) * w * 4] = line
+            out[y * w * 4 : (y + 1) * w * 4] = line
         else:
             base = y * w * 4
             for x in range(w):
@@ -1844,7 +1846,6 @@ def decode_png(data: bytes | bytearray) -> tuple[int, int, bytes]:
 
 
 class TermInfo:
-
     def __init__(self) -> None:
         "Initialize the instance state from the supplied arguments."
         self.cols, self.rows, self.xpix, self.ypix = _term_size()
@@ -1857,16 +1858,17 @@ class TermInfo:
         self._probe()
         env_term = os.environ.get("TERM", "")
         if os.environ.get("KITTY_WINDOW_ID") or env_term in (
-                "xterm-kitty",
-                "xterm-ghostty",
-                "wezterm",
+            "xterm-kitty",
+            "xterm-ghostty",
+            "wezterm",
         ):
             self.kitty = True
         if env_term in ("mlterm", "foot", "foot-extra", "yaft-256color"):
             self.sixel = True
         ct = (os.environ.get("COLORTERM") or "").lower()
-        self.truecolor = ("truecolor" in ct or "24bit" in ct or
-                          env_term in ("xterm-kitty", "xterm-ghostty", "wezterm", "foot"))
+        self.truecolor = (
+            "truecolor" in ct or "24bit" in ct or env_term in ("xterm-kitty", "xterm-ghostty", "wezterm", "foot")
+        )
         if self.xpix and self.cols:
             self.cell_w = max(1, self.xpix // self.cols)
             self.cell_h = max(1, self.ypix // self.rows) if self.ypix else 18
@@ -2062,7 +2064,7 @@ def render_sixel(w: int, h: int, rgb: Any) -> bytes:
             if v is None:
                 v = min(
                     pal,
-                    key=lambda p: (p[0] - c[0])**2 + (p[1] - c[1])**2 + (p[2] - c[2])**2,
+                    key=lambda p: (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2,
                 )
                 qcache[q] = v
             return v
@@ -2071,7 +2073,7 @@ def render_sixel(w: int, h: int, rgb: Any) -> bytes:
         for i in range(w * h):
             c = (mv[i * 3], mv[i * 3 + 1], mv[i * 3 + 2])
             if c not in palset:
-                mv[i * 3:i * 3 + 3] = bytes(nearest(c))
+                mv[i * 3 : i * 3 + 3] = bytes(nearest(c))
     palidx = {c: i for i, c in enumerate(pal)}
     out = bytearray()
     out += b"\x1bPq"
@@ -2124,7 +2126,7 @@ def render_kitty(w: Any, h: Any, rgba: Any, cols: int, rows: int) -> bytes:
     out = []
     first = True
     for i in range(0, len(b64), 4096):
-        chunk = b64[i:i + 4096]
+        chunk = b64[i : i + 4096]
         m = 1 if i + 4096 < len(b64) else 0
         if first:
             out.append(f"\x1b_Gf=100,a=T,q=2,c={c},r={r},m={m};".encode() + chunk + b"\x1b\\")
@@ -2149,7 +2151,7 @@ def paste_center(img: Any, pw: Any, ph: Any) -> tuple:
         cropped = bytearray(ww * hh * 4)
         for y in range(hh):
             s = (y * w * 4, y * w * 4 + ww * 4)
-            cropped[y * ww * 4:(y + 1) * ww * 4] = rgba[s[0]:s[1]]
+            cropped[y * ww * 4 : (y + 1) * ww * 4] = rgba[s[0] : s[1]]
         w, h, rgba = ww, hh, bytes(cropped)
     canvas = bytearray(pw * ph * 4)
     x0 = (pw - w) // 2
@@ -2157,7 +2159,7 @@ def paste_center(img: Any, pw: Any, ph: Any) -> tuple:
     for y in range(h):
         d = ((y0 + y) * pw + x0) * 4
         s = y * w * 4
-        canvas[d:d + w * 4] = rgba[s:s + w * 4]
+        canvas[d : d + w * 4] = rgba[s : s + w * 4]
     return pw, ph, bytes(canvas)
 
 
@@ -2477,7 +2479,7 @@ def main(argv: list[str] | None = None) -> int | None:
                     rgb = composite_rgb(w, h, rgba, bg_rgb)
                     ba = bytearray(w * h * 4)
                     for i in range(w * h):
-                        ba[i * 4:i * 4 + 3] = rgb[i * 3:i * 3 + 3]
+                        ba[i * 4 : i * 4 + 3] = rgb[i * 3 : i * 3 + 3]
                         ba[i * 4 + 3] = 255
                     png_bytes = encode_png(w, h, bytes(ba))
         #                with open(png_path, "wb") as fh:

@@ -64,7 +64,8 @@ def _constant_name_variants(name: str) -> set[str]:
 
 
 IGNORED_CONSTANT_NAMES: Final[frozenset[str]] = frozenset(
-    variant for name in IGNORED_CONSTANT_BASE_NAMES for variant in _constant_name_variants(name))
+    variant for name in IGNORED_CONSTANT_BASE_NAMES for variant in _constant_name_variants(name)
+)
 
 
 def get_source(node: ast.AST, content: str) -> str | None:
@@ -174,7 +175,6 @@ def build_refactor_map(repeated: list[dict[str, Any]]) -> FileMap:
 
 
 class ASTStripper(ast.NodeTransformer):
-
     def __init__(self, target_names: list[str]) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
@@ -236,8 +236,9 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     insert_idx: int = 0
     if lines and lines[0].startswith("#!"):
         insert_idx = 1
-    if len(lines) > insert_idx and (lines[insert_idx].strip().startswith('"""') or
-                                    lines[insert_idx].strip().startswith("'''")):
+    if len(lines) > insert_idx and (
+        lines[insert_idx].strip().startswith('"""') or lines[insert_idx].strip().startswith("'''")
+    ):
         insert_idx += 1
     lines.insert(insert_idx, import_statement)
     try:

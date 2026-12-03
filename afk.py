@@ -229,7 +229,8 @@ def make_diff(display: str, old: str, new: str) -> str:
             new.splitlines(keepends=True),
             fromfile=f"a/{display}",
             tofile=f"b/{display}",
-        ))
+        )
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -537,7 +538,7 @@ def _codepoint_column(line: str, byte_offset: int) -> int:
 
 def _has_noqa(line_texts: list[str], node: ast.Import | ast.ImportFrom) -> bool:
     end = node.end_lineno or node.lineno
-    return any("noqa" in line.lower() for line in line_texts[node.lineno - 1:end])
+    return any("noqa" in line.lower() for line in line_texts[node.lineno - 1 : end])
 
 
 def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysis:
@@ -566,7 +567,8 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
             continue
         if _inside_try(node, parents):
             analysis.findings.append(
-                Finding(node.lineno, display, "", False, "inside try/except (possible optional import)"))
+                Finding(node.lineno, display, "", False, "inside try/except (possible optional import)")
+            )
             continue
         if is_init and isinstance(node, ast.ImportFrom) and node.level > 0:
             analysis.findings.append(Finding(node.lineno, display, "", False, "relative re-export in __init__.py"))
@@ -674,8 +676,9 @@ class _ImportRemover(cst.CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node.with_changes(names=_fix_trailing_comma(kept, parenthesized=False))
 
-    def leave_ImportFrom(self, original_node: cst.ImportFrom,
-                         updated_node: cst.ImportFrom) -> cst.ImportFrom | cst.RemovalSentinel:
+    def leave_ImportFrom(
+        self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom
+    ) -> cst.ImportFrom | cst.RemovalSentinel:
         plan = self._match(original_node)
         if plan is None or isinstance(updated_node.names, cst.ImportStar):
             return updated_node
@@ -699,8 +702,8 @@ class _ImportRemover(cst.CSTTransformer):
         return updated_node.with_changes(names=_fix_trailing_comma(kept, parenthesized=parenthesized))
 
     def leave_SimpleStatementLine(
-            self, original_node: cst.SimpleStatementLine,
-            updated_node: cst.SimpleStatementLine) -> cst.SimpleStatementLine | cst.RemovalSentinel:
+        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
+    ) -> cst.SimpleStatementLine | cst.RemovalSentinel:
         body = updated_node.body
         if not body:
             if self._sole_drop:
@@ -818,7 +821,8 @@ def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
             for dirpath, dirnames, filenames in target.walk(on_error=_walk_error):
                 rel_dir = dirpath.relative_to(target)
                 dirnames[:] = [
-                    name for name in sorted(dirnames)
+                    name
+                    for name in sorted(dirnames)
                     if not _is_excluded((rel_dir / name).as_posix(), name, cfg.excludes)
                 ]
                 for filename in sorted(filenames):
@@ -1249,7 +1253,8 @@ def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, c
                 original_b64=base64.b64encode(original).decode("ascii"),
                 original_sha=hashlib.sha256(original).hexdigest(),
                 new_sha=hashlib.sha256(new_bytes).hexdigest(),
-            ))
+            )
+        )
         try:
             stats = path.stat()
             if cache is not None:
@@ -1295,7 +1300,8 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
                     sha=entry.sha,
                     mtime_ns=entry.mtime_ns,
                     size=entry.size,
-                ))
+                )
+            )
     for result in results:
         _report_result(cfg, result, totals, style)
     if pending:
@@ -1368,8 +1374,10 @@ def _run_undo(cfg: Config) -> int:
         journal.save()
     else:
         journal.drop_last()
-    print(f"undo: {restored} restored, {unchanged} already at original state, "
-          f"{changed} skipped (changed), {failed} failed")
+    print(
+        f"undo: {restored} restored, {unchanged} already at original state, "
+        f"{changed} skipped (changed), {failed} failed"
+    )
     if failed:
         return 2
     if restored + unchanged == 0:
@@ -1385,9 +1393,11 @@ def _run_undo(cfg: Config) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="unused-imports",
-        description=("Find unused imports in Python files and (optionally) remove them: "
-                     "fast ast analysis, lossless libcst rewrites, parallel workers, "
-                     "result caching, colored diffs, undo journal."),
+        description=(
+            "Find unused imports in Python files and (optionally) remove them: "
+            "fast ast analysis, lossless libcst rewrites, parallel workers, "
+            "result caching, colored diffs, undo journal."
+        ),
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -31,11 +31,14 @@ class DuplicateGroup:
 
 
 class SourceNormalizer(ast.NodeTransformer):
-
     @staticmethod
     def _without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and
-                isinstance(body[0].value.value, str)):
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
             return body[1:]
         return body
 
@@ -190,13 +193,13 @@ def process_files(
     results = []
     # Lower refresh rate + transient bar keeps Termux rendering fast and clean.
     with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(bar_width=None),
-            MofNCompleteColumn(),
-            TimeRemainingColumn(),
-            refresh_per_second=4,
-            transient=True,
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=None),
+        MofNCompleteColumn(),
+        TimeRemainingColumn(),
+        refresh_per_second=4,
+        transient=True,
     ) as progress:
         task_id = progress.add_task("Scanning", total=total)
         batch = 0
@@ -213,7 +216,9 @@ def process_files(
     return results
 
 
-def identify_duplicates(results: list[ProcessResult],) -> tuple[list[DuplicateGroup], list[ProcessingFailure]]:
+def identify_duplicates(
+    results: list[ProcessResult],
+) -> tuple[list[DuplicateGroup], list[ProcessingFailure]]:
     candidates: dict[str, list[Path]] = defaultdict(list)
     failures: list[ProcessingFailure] = []
     for path_text, digest, error in results:

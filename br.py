@@ -168,9 +168,9 @@ class ParallelBrotliCompressor:
             chunk_count: int = 0
             with Pool(processes=self.workers) as pool:
                 for chunk_index, compressed, orig_len in pool.imap(
-                        _compress_worker,
-                        tasks,
-                        chunksize=1,
+                    _compress_worker,
+                    tasks,
+                    chunksize=1,
                 ):
                     f_out.write(struct.pack("<I", len(compressed)))
                     f_out.write(struct.pack("<I", orig_len))
@@ -384,8 +384,9 @@ def compress_file_streaming(
                 operation="compress",
                 was_tarred=was_tarred,
             )
-        compressed_size, source_digest = compress_with_parallel(input_path, output_path, quality, chunk_size, workers,
-                                                                verify)
+        compressed_size, source_digest = compress_with_parallel(
+            input_path, output_path, quality, chunk_size, workers, verify
+        )
         if verify:
             check_size, check_digest = decompress_with_parallel(output_path, None, True)
             if check_size != original_size or check_digest != source_digest:
@@ -509,8 +510,10 @@ def report_tar_result(result: CompressionResult, index: int, total: int) -> None
     if result.success:
         ratio: float = (1 - result.processed_size / result.original_size) * 100 if result.original_size else 0.0
         print(f"  ✅ [{index}/{total}] {result.file_path.name} → {result.file_path.name}.br")
-        print(f"     {format_size(result.original_size)} → {format_size(result.processed_size)} "
-              f"({ratio:.1f}% compression)")
+        print(
+            f"     {format_size(result.original_size)} → {format_size(result.processed_size)} "
+            f"({ratio:.1f}% compression)"
+        )
     else:
         print(f"  ❌ [{index}/{total}] {result.file_path.name}: {result.error}")
 
@@ -666,7 +669,8 @@ def collect_compress_targets(
                         exclude_patterns,
                         extensions_filter,
                         skip_subdirs=True,
-                    ))
+                    )
+                )
             else:
                 files.extend(
                     find_files_to_compress(
@@ -675,7 +679,8 @@ def collect_compress_targets(
                         exclude_patterns,
                         extensions_filter,
                         skip_subdirs=False,
-                    ))
+                    )
+                )
     return sorted(set(files)), sorted(set(subdirs))
 
 
@@ -750,8 +755,9 @@ def process_files(
     results: list[CompressionResult] = []
     jobs: list[tuple[Path, Path]] = []
     for file_path in files:
-        output_path: Path = (compressed_output_path(file_path)
-                             if operation == "compress" else decompressed_output_path(file_path))
+        output_path: Path = (
+            compressed_output_path(file_path) if operation == "compress" else decompressed_output_path(file_path)
+        )
         if output_path.exists():
             results.append(
                 CompressionResult(
@@ -761,7 +767,8 @@ def process_files(
                     success=False,
                     error=f"Output already exists: {output_path.name}",
                     operation=operation,
-                ))
+                )
+            )
             continue
         jobs.append((file_path, output_path))
     if not jobs:
@@ -779,11 +786,11 @@ def process_files(
     )
     if RICH_AVAILABLE:
         with Progress(
-                SpinnerColumn(),
-                TextColumn("[bold cyan]{task.description}"),
-                BarColumn(),
-                TextColumn("{task.completed}/{task.total}"),
-                TimeElapsedColumn(),
+            SpinnerColumn(),
+            TextColumn("[bold cyan]{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
         ) as progress:
             task = progress.add_task(label, total=len(jobs))
             for result in stream:
@@ -793,8 +800,11 @@ def process_files(
         for i, result in enumerate(stream, 1):
             results.append(result)
             status: str = "✅" if result.success else "❌"
-            detail: str = (f"{format_size(result.original_size)} → {format_size(result.processed_size)}"
-                           if result.success else str(result.error))
+            detail: str = (
+                f"{format_size(result.original_size)} → {format_size(result.processed_size)}"
+                if result.success
+                else str(result.error)
+            )
             print(f"  {status} [{i}/{len(jobs)}] {relative_display(result.file_path, base_dir)}: {detail}")
     return results
 
@@ -834,15 +844,21 @@ def print_results_rich(results: list[CompressionResult], base_dir: Path, operati
     verified_count: int = sum(1 for r in successful if r.verified)
     if operation == "compress":
         space_saved: int = total_original - total_processed
-        avg_ratio: float = (sum((1 - r.processed_size / r.original_size) * 100 for r in successful) /
-                            len(successful) if successful else 0.0)
+        avg_ratio: float = (
+            sum((1 - r.processed_size / r.original_size) * 100 for r in successful) / len(successful)
+            if successful
+            else 0.0
+        )
         operation_emoji: str = "📦"
         operation_name: str = "Compression"
         size_label: str = "Compressed"
     else:
         space_saved = total_processed - total_original
-        avg_ratio = (sum((r.processed_size / r.original_size - 1) * 100 for r in successful) /
-                     len(successful) if successful else 0.0)
+        avg_ratio = (
+            sum((r.processed_size / r.original_size - 1) * 100 for r in successful) / len(successful)
+            if successful
+            else 0.0
+        )
         operation_emoji = "📂"
         operation_name = "Decompression"
         size_label = "Decompressed"
@@ -950,14 +966,20 @@ def print_results_basic(results: list[CompressionResult], base_dir: Path, operat
     verified_count: int = sum(1 for r in successful if r.verified)
     if operation == "compress":
         space_saved: int = total_original - total_processed
-        avg_ratio: float = (sum((1 - r.processed_size / r.original_size) * 100 for r in successful) /
-                            len(successful) if successful else 0.0)
+        avg_ratio: float = (
+            sum((1 - r.processed_size / r.original_size) * 100 for r in successful) / len(successful)
+            if successful
+            else 0.0
+        )
         operation_name: str = "Compression"
         size_label: str = "Compressed"
     else:
         space_saved = total_processed - total_original
-        avg_ratio = (sum((r.processed_size / r.original_size - 1) * 100 for r in successful) /
-                     len(successful) if successful else 0.0)
+        avg_ratio = (
+            sum((r.processed_size / r.original_size - 1) * 100 for r in successful) / len(successful)
+            if successful
+            else 0.0
+        )
         operation_name = "Decompression"
         size_label = "Decompressed"
     print("\n" + "=" * 80)
@@ -974,8 +996,10 @@ def print_results_basic(results: list[CompressionResult], base_dir: Path, operat
         name: str = result.file_path.name
         file_name: str = name[:37] + "..." if len(name) > 40 else name
         type_indicator: str = "[tar]" if result.was_tarred else ""
-        print(f"{file_name:<40} {format_size(result.original_size):>12} "
-              f"{format_size(result.processed_size):>12} {ratio:>7.1f}% {result.duration:>7.2f}s {type_indicator}")
+        print(
+            f"{file_name:<40} {format_size(result.original_size):>12} "
+            f"{format_size(result.processed_size):>12} {ratio:>7.1f}% {result.duration:>7.2f}s {type_indicator}"
+        )
     if len(successful) > 20:
         print(f"... and {len(successful) - 20} more files")
     if failed:
@@ -996,7 +1020,9 @@ def print_results_basic(results: list[CompressionResult], base_dir: Path, operat
         print(f"🔐 Round-trip verified: {verified_count}")
     print(f"🗑️  Originals deleted: {deleted_count}")
     print(f"\n💾 Total original size: {format_size(total_original)}")
-    print(f"{'📦' if operation == 'compress' else '📂'} Total {size_label.lower()} size: {format_size(total_processed)}")
+    print(
+        f"{'📦' if operation == 'compress' else '📂'} Total {size_label.lower()} size: {format_size(total_processed)}"
+    )
     if operation == "compress":
         pct: float = (space_saved / total_original * 100) if total_original > 0 else 0.0
         print(f"📈 Average compression: {avg_ratio:.1f}%")
@@ -1029,7 +1055,8 @@ def print_dry_run(
     print("=" * 80)
     if subdirs:
         print(
-            f"\n📦 Subdirectories to tar first: {len(subdirs)} ({format_size(sum(directory_size(d) for d in subdirs))})")
+            f"\n📦 Subdirectories to tar first: {len(subdirs)} ({format_size(sum(directory_size(d) for d in subdirs))})"
+        )
         for subdir in subdirs[:20]:
             print(f"  • {subdir.name}/  {format_size(directory_size(subdir))}")
         if len(subdirs) > 20:
@@ -1070,10 +1097,12 @@ def print_header(
     paths_str: str = ", ".join(str(p) for p in input_paths)
     header: str = f"{emoji} Brotli {action} — {paths_str}"
     if RICH_AVAILABLE:
-        Console().print(Panel(
-            f"[bold cyan]{header}[/bold cyan]\n[dim]{details}[/dim]",
-            border_style="cyan",
-        ))
+        Console().print(
+            Panel(
+                f"[bold cyan]{header}[/bold cyan]\n[dim]{details}[/dim]",
+                border_style="cyan",
+            )
+        )
     else:
         print("\n" + "=" * 80)
         print(header)
@@ -1095,13 +1124,11 @@ def swallowed_directory(args: argparse.Namespace) -> str | None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=
-        "📦 Recursively compress/decompress files using Brotli with parallel processing (deletes originals by default)")
-    parser.add_argument("-c",
-                        "--compress",
-                        action=argparse.BooleanOptionalAction,
-                        default=True,
-                        help="Compress files (default)")
+        description="📦 Recursively compress/decompress files using Brotli with parallel processing (deletes originals by default)"
+    )
+    parser.add_argument(
+        "-c", "--compress", action=argparse.BooleanOptionalAction, default=True, help="Compress files (default)"
+    )
     parser.add_argument("-d", "--decompress", action="store_true", default=False, help="Decompress .br files")
     parser.add_argument(
         "-t",
@@ -1267,7 +1294,8 @@ def main() -> int:
                         keep_original,
                         chunk_size,
                         args.verify,
-                    ))
+                    )
+                )
             if files:
                 print(f"\n🗜️  Compressing {len(files)} files with Brotli (quality: {args.quality})...")
                 results.extend(
@@ -1280,7 +1308,8 @@ def main() -> int:
                         keep_original,
                         chunk_size,
                         args.verify,
-                    ))
+                    )
+                )
         else:
             files = collect_decompress_targets(input_paths, exclude_patterns)
             if args.dry_run:
@@ -1312,8 +1341,10 @@ def main() -> int:
             )
             extracted, extract_failed, tar_processed = extract_decompressed_tars(results, keep_original)
             if tar_processed > 0:
-                print(f"\n📦 Extracted {extracted} tar archive(s)" +
-                      (f", {extract_failed} failed" if extract_failed else ""))
+                print(
+                    f"\n📦 Extracted {extracted} tar archive(s)"
+                    + (f", {extract_failed} failed" if extract_failed else "")
+                )
     except KeyboardInterrupt:
         print("\n⚠️  Interrupted by user")
         return 130

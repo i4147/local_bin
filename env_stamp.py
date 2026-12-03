@@ -284,7 +284,7 @@ def _version_change_scope(a: str, b: str) -> str:
     n = max(len(ta), len(tb))
     ta, tb = ta + (0,) * (n - len(ta)), tb + (0,) * (n - len(tb))
     scopes = ("major", "minor", "patch")
-    for i, scope in enumerate(scopes[:min(n, len(scopes))]):
+    for i, scope in enumerate(scopes[: min(n, len(scopes))]):
         if ta[i] != tb[i]:
             return scope
     return "same"
@@ -572,7 +572,8 @@ class Stamp:
                     installer=str(p.get("installer", "")),
                     wheel_tag=str(p.get("wheel_tag", "")),
                     origin=str(p.get("origin", "")),
-                ) for p in data.get("packages", [])  # type: ignore[union-attr]
+                )
+                for p in data.get("packages", [])  # type: ignore[union-attr]
             ]
             stamp = cls(
                 schema=schema,
@@ -582,12 +583,8 @@ class Stamp:
                 os=os_info,
                 packages=packages,
                 env_keys=[str(k) for k in data.get("env_keys", [])],  # type: ignore[union-attr]
-                env_redacted={
-                    str(k): str(v) for k, v in data.get("env_redacted", {}).items()
-                },  # type: ignore[union-attr]
-                tools={
-                    str(k): str(v) for k, v in data.get("tools", {}).items()
-                },  # type: ignore[union-attr]
+                env_redacted={str(k): str(v) for k, v in data.get("env_redacted", {}).items()},  # type: ignore[union-attr]
+                tools={str(k): str(v) for k, v in data.get("tools", {}).items()},  # type: ignore[union-attr]
                 hash=str(data.get("hash", "")),
             )
         except (KeyError, TypeError) as exc:
@@ -613,10 +610,12 @@ def stamp_digest(stamp: Mapping[str, Any]) -> str:
 
 
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-_PY_PROBE: str = ("import json,platform,sys;"
-                  "print(json.dumps({'version':platform.python_version(),"
-                  "'implementation':platform.python_implementation().lower(),"
-                  "'abiflags':getattr(sys,'abiflags','')}))")
+_PY_PROBE: str = (
+    "import json,platform,sys;"
+    "print(json.dumps({'version':platform.python_version(),"
+    "'implementation':platform.python_implementation().lower(),"
+    "'abiflags':getattr(sys,'abiflags','')}))"
+)
 
 
 def _abiflags() -> str:
@@ -896,7 +895,8 @@ def _package_infos(dists: Iterable[Distribution], *, no_paths: bool) -> list[Pac
                 installer=(dist.read_text("INSTALLER") or "").strip(),
                 wheel_tag=_wheel_tag(dist),
                 origin="" if no_paths else _origin(dist),
-            ))
+            )
+        )
     return sorted(infos, key=lambda p: p.name)
 
 
@@ -1034,7 +1034,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 "python",
                 f"python {pa.version} -> {pb.version} ({scope})",
                 severity,
-            ))
+            )
+        )
     if pa.implementation != pb.implementation:
         changes.append(
             Change(
@@ -1044,7 +1045,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 "implementation",
                 f"implementation {pa.implementation} -> {pb.implementation}",
                 25,
-            ))
+            )
+        )
     if pa.abiflags != pb.abiflags:
         changes.append(
             Change(
@@ -1054,7 +1056,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 "abiflags",
                 f"abiflags {pa.abiflags!r} -> {pb.abiflags!r}",
                 5,
-            ))
+            )
+        )
     if pa.platform_tag != pb.platform_tag:
         changes.append(
             Change(
@@ -1064,16 +1067,19 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 "platform_tag",
                 f"platform tag {pa.platform_tag} -> {pb.platform_tag}",
                 8,
-            ))
+            )
+        )
     if a.os.libc != b.os.libc and "unknown" not in (a.os.libc, b.os.libc):
-        changes.append(Change(
-            "os",
-            1,
-            "changed",
-            "libc",
-            f"libc {a.os.libc} -> {b.os.libc}",
-            15,
-        ))
+        changes.append(
+            Change(
+                "os",
+                1,
+                "changed",
+                "libc",
+                f"libc {a.os.libc} -> {b.os.libc}",
+                15,
+            )
+        )
     ma = {p.name: p for p in a.packages}
     mb = {p.name: p for p in b.packages}
     for name in sorted(ma.keys() - mb.keys()):
@@ -1087,7 +1093,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 name,
                 f"{name} {pkg.version} present only in baseline{' (binary/C-extension)' if binary else ''}",
                 10 if binary else 0,
-            ))
+            )
+        )
     for name in sorted(mb.keys() - ma.keys()):
         pkg = mb[name]
         binary = name in BINARY_PACKAGES
@@ -1099,7 +1106,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 name,
                 f"{name} {pkg.version} present only in suspect{' (binary/C-extension)' if binary else ''}",
                 10 if binary else 0,
-            ))
+            )
+        )
     for name in sorted(ma.keys() & mb.keys()):
         x, y = ma[name], mb[name]
         if x.version != y.version:
@@ -1113,7 +1121,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                     name,
                     f"{name} {x.version} -> {y.version} ({scope})",
                     severity,
-                ))
+                )
+            )
         elif x.wheel_tag != y.wheel_tag and (x.wheel_tag or y.wheel_tag):
             changes.append(
                 Change(
@@ -1124,25 +1133,30 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                     f"{name} {y.version}: same version, different wheel "
                     f"({x.wheel_tag or 'n/a'} vs {y.wheel_tag or 'n/a'})",
                     5,
-                ))
+                )
+            )
     if a.os.distro != b.os.distro and "unknown" not in (a.os.distro, b.os.distro):
-        changes.append(Change(
-            "os",
-            3,
-            "changed",
-            "distro",
-            f"distro {a.os.distro} -> {b.os.distro}",
-            2,
-        ))
+        changes.append(
+            Change(
+                "os",
+                3,
+                "changed",
+                "distro",
+                f"distro {a.os.distro} -> {b.os.distro}",
+                2,
+            )
+        )
     if a.os.kernel != b.os.kernel:
-        changes.append(Change(
-            "os",
-            3,
-            "changed",
-            "kernel",
-            f"kernel {a.os.kernel} -> {b.os.kernel}",
-            1,
-        ))
+        changes.append(
+            Change(
+                "os",
+                3,
+                "changed",
+                "kernel",
+                f"kernel {a.os.kernel} -> {b.os.kernel}",
+                1,
+            )
+        )
     if a.os.locale != b.os.locale:
         changes.append(
             Change(
@@ -1152,7 +1166,8 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 "locale",
                 f"locale {a.os.locale or 'n/a'} -> {b.os.locale or 'n/a'}",
                 3,
-            ))
+            )
+        )
     if a.os.fs_case_sensitive != b.os.fs_case_sensitive:
         changes.append(
             Change(
@@ -1164,58 +1179,69 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 f"{'sensitive' if a.os.fs_case_sensitive else 'insensitive'} -> "
                 f"{'sensitive' if b.os.fs_case_sensitive else 'insensitive'}",
                 4,
-            ))
+            )
+        )
     if a.os.umask != b.os.umask:
-        changes.append(Change(
-            "os",
-            4,
-            "changed",
-            "umask",
-            f"umask {a.os.umask} -> {b.os.umask}",
-            3,
-        ))
+        changes.append(
+            Change(
+                "os",
+                4,
+                "changed",
+                "umask",
+                f"umask {a.os.umask} -> {b.os.umask}",
+                3,
+            )
+        )
     for key in sorted(a.env_redacted.keys() & b.env_redacted.keys()):
         if a.env_redacted[key] != b.env_redacted[key]:
-            changes.append(Change(
-                "env",
-                4,
-                "value",
-                key,
-                f"{key}: {a.env_redacted[key]} -> {b.env_redacted[key]}",
-                2,
-            ))
+            changes.append(
+                Change(
+                    "env",
+                    4,
+                    "value",
+                    key,
+                    f"{key}: {a.env_redacted[key]} -> {b.env_redacted[key]}",
+                    2,
+                )
+            )
     for tool in sorted(a.tools.keys() | b.tools.keys()):
         va, vb = a.tools.get(tool), b.tools.get(tool)
         if va != vb:
             kind = "changed" if (va and vb) else ("removed" if va else "added")
-            changes.append(Change(
-                "tools",
-                4,
-                kind,
-                tool,
-                f"tool {tool}: {va or 'absent'} -> {vb or 'absent'}",
-                1,
-            ))
+            changes.append(
+                Change(
+                    "tools",
+                    4,
+                    kind,
+                    tool,
+                    f"tool {tool}: {va or 'absent'} -> {vb or 'absent'}",
+                    1,
+                )
+            )
     env_added = sorted(set(b.env_keys) - set(a.env_keys))
     env_removed = sorted(set(a.env_keys) - set(b.env_keys))
     if env_added:
-        changes.append(Change(
-            "env",
-            5,
-            "names",
-            "env:+",
-            _name_list(env_added, "present only in suspect"),
-            0,
-        ))
+        changes.append(
+            Change(
+                "env",
+                5,
+                "names",
+                "env:+",
+                _name_list(env_added, "present only in suspect"),
+                0,
+            )
+        )
     if env_removed:
-        changes.append(Change(
-            "env",
-            5,
-            "names",
-            "env:-",
-            _name_list(env_removed, "present only in baseline"),
-            0,
-        ))
+        changes.append(
+            Change(
+                "env",
+                5,
+                "names",
+                "env:-",
+                _name_list(env_removed, "present only in baseline"),
+                0,
+            )
+        )
     changes.sort(key=lambda c: (c.rank, -c.severity, c.name, c.detail))
     return changes
 
@@ -1334,8 +1360,10 @@ def _pins_from_stamp(stamp: Stamp, notes: list[str]) -> frozenset[Pin]:
     pins: set[Pin] = set()
     for pkg in stamp.packages:
         if pkg.origin:
-            notes.append(f"{pkg.name}: installed from {pkg.origin}; bisect pins it as "
-                         f"{pkg.name}=={pkg.version} instead (origin not reproducible)")
+            notes.append(
+                f"{pkg.name}: installed from {pkg.origin}; bisect pins it as "
+                f"{pkg.name}=={pkg.version} instead (origin not reproducible)"
+            )
         pins.add(Pin(pkg.name, pkg.version))
     return frozenset(pins)
 
@@ -1425,17 +1453,21 @@ def _refusal_reasons(baseline: Stamp, suspect: Stamp) -> list[str]:
     reasons: list[str] = []
     if baseline.python.implementation != suspect.python.implementation:
         reasons.append(
-            f"interpreter implementation differs ({baseline.python.implementation} vs {suspect.python.implementation})")
+            f"interpreter implementation differs ({baseline.python.implementation} vs {suspect.python.implementation})"
+        )
     if _version_tuple(baseline.python.version)[:2] != _version_tuple(suspect.python.version)[:2]:
-        reasons.append(f"interpreter major.minor differs "
-                       f"({baseline.python.version} vs {suspect.python.version}); "
-                       "only patch-level differences can be bisected")
+        reasons.append(
+            f"interpreter major.minor differs "
+            f"({baseline.python.version} vs {suspect.python.version}); "
+            "only patch-level differences can be bisected"
+        )
     if baseline.os.libc != suspect.os.libc and "unknown" not in (
-            baseline.os.libc,
-            suspect.os.libc,
+        baseline.os.libc,
+        suspect.os.libc,
     ):
         reasons.append(
-            f"C library differs ({baseline.os.libc} vs {suspect.os.libc}) -- system-level, outside env-stamp's control")
+            f"C library differs ({baseline.os.libc} vs {suspect.os.libc}) -- system-level, outside env-stamp's control"
+        )
     if baseline.os.name != suspect.os.name:
         reasons.append(f"operating system differs ({baseline.os.name} vs {suspect.os.name})")
     return reasons
@@ -1520,8 +1552,10 @@ class BisectReport:
         if self.outcome == "refused":
             lines.append("  env-stamp refuses to bisect across system-level differences:")
             lines.extend(f"  - {note}" for note in self.notes)
-            lines.append("  hint: compare the stamps with `env-stamp diff` instead; "
-                         "rebuilding OS images / system libraries is out of scope.")
+            lines.append(
+                "  hint: compare the stamps with `env-stamp diff` instead; "
+                "rebuilding OS images / system libraries is out of scope."
+            )
         else:
             for c in self.culprits:
                 lines.append(f"  culprit [{c.rank}] {c.axis}: {c.detail}")
@@ -1672,15 +1706,20 @@ class Bisector:
         base_profile = EnvProfile("baseline")
         try:
             if not self._run_test(Candidate(base_pins, self.python_bin, base_profile)):
-                self._notes.append("the test FAILS on the reconstructed baseline environment; "
-                                   "there is nothing to bisect (check the test and the baseline stamp)")
+                self._notes.append(
+                    "the test FAILS on the reconstructed baseline environment; "
+                    "there is nothing to bisect (check the test and the baseline stamp)"
+                )
                 return report("baseline-fails")
         except _BudgetExhausted:
             return report("budget-exhausted")
         pkg_items = _package_items(base_pins, susp_pins)
         env_items, blind = _env_items(self.baseline, self.suspect)
-        self._notes.extend(f"env var '{key}' exists only on the suspect side but its value was "
-                           "never captured (redacted) -- it is a bisect blind spot" for key in blind)
+        self._notes.extend(
+            f"env var '{key}' exists only on the suspect side but its value was "
+            "never captured (redacted) -- it is a bisect blind spot"
+            for key in blind
+        )
 
         def channel(axis: str) -> str:
             return f"axis-{axis}" if self.parallel else "main"
@@ -1693,9 +1732,11 @@ class Bisector:
         if self.suspect.python.version != self.baseline.python.version:
             located = _locate_interpreter(self.suspect.python.version)
             if located is None:
-                self._notes.append(f"interpreter {self.baseline.python.version} -> "
-                                   f"{self.suspect.python.version}, but no matching interpreter "
-                                   "found on PATH; interpreter axis not testable")
+                self._notes.append(
+                    f"interpreter {self.baseline.python.version} -> "
+                    f"{self.suspect.python.version}, but no matching interpreter "
+                    "found on PATH; interpreter axis not testable"
+                )
             else:
                 probes["interpreter"] = Candidate(base_pins, located, base_profile, channel("interpreter"))
         culprits: list[Change] = []
@@ -1720,21 +1761,26 @@ class Bisector:
                                 f"({self.baseline.python.version} -> {self.suspect.python.version}) "
                                 "flips the test to FAIL",
                                 10,
-                            ))
+                            )
+                        )
                         continue
                     items = pkg_items if ax == "packages" else env_items
                     minimal = self._ddmin(items, base_pins, base_profile)
                     if not minimal:
-                        self._notes.append(f"{ax} axis flips the test only in the live environment; "
-                                           "the exact change could not be reconstructed (uncaptured "
-                                           "values are blind spots)")
-                        culprits.append(Change(
-                            ax,
-                            5,
-                            "names",
-                            ax,
-                            f"{ax} axis difference flips the test",
-                        ))
+                        self._notes.append(
+                            f"{ax} axis flips the test only in the live environment; "
+                            "the exact change could not be reconstructed (uncaptured "
+                            "values are blind spots)"
+                        )
+                        culprits.append(
+                            Change(
+                                ax,
+                                5,
+                                "names",
+                                ax,
+                                f"{ax} axis difference flips the test",
+                            )
+                        )
                     else:
                         culprits.extend(_changes_from_items(minimal))
                 if len(failing_axes) > 1:
@@ -1746,21 +1792,27 @@ class Bisector:
                 if minimal:
                     culprits = _changes_from_items(minimal)
                     self._notes.append(
-                        "no single axis reproduces the failure; the minimal set below combines axes (interaction)")
+                        "no single axis reproduces the failure; the minimal set below combines axes (interaction)"
+                    )
                     return report("interaction", culprits)
                 self._notes.append(
-                    "the failure depends on env values that were never captured; it cannot be minimised, only observed")
+                    "the failure depends on env values that were never captured; it cannot be minimised, only observed"
+                )
                 return report("interaction")
-            self._notes.append("the test passes in every reconstructed candidate; the failure "
-                               "likely depends on untracked state (cwd, files on disk, system "
-                               "libraries, randomness) or is flaky")
+            self._notes.append(
+                "the test passes in every reconstructed candidate; the failure "
+                "likely depends on untracked state (cwd, files on disk, system "
+                "libraries, randomness) or is flaky"
+            )
             return report("not-found")
         except _BudgetExhausted as exc:
             partial = exc.partial or []
             if partial:
                 culprits = _changes_from_items(partial)
-                self._notes.append("run budget exhausted mid-minimisation; the culprit set shown "
-                                   "is the best-known failing set and may not be minimal")
+                self._notes.append(
+                    "run budget exhausted mid-minimisation; the culprit set shown "
+                    "is the best-known failing set and may not be minimal"
+                )
                 return report("budget-exhausted", culprits)
             self._notes.append(str(exc))
             return report("budget-exhausted")
@@ -1806,9 +1858,11 @@ class Bisector:
             self._cache[key] = passed
         if not passed:
             self._last_fail_output = output[-2000:]
-        self._log(f"[run {self._runs}/{self.max_runs}] channel={cand.channel} "
-                  f"pins={len(cand.packages)} env={cand.env.mode} -> "
-                  f"{'PASS' if passed else 'FAIL'} ({elapsed:.1f}s)")
+        self._log(
+            f"[run {self._runs}/{self.max_runs}] channel={cand.channel} "
+            f"pins={len(cand.packages)} env={cand.env.mode} -> "
+            f"{'PASS' if passed else 'FAIL'} ({elapsed:.1f}s)"
+        )
         return passed
 
     def _cache_key(self, cand: Candidate) -> str:
@@ -2095,26 +2149,21 @@ def _cmd_bisect(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``env-stamp`` argument parser (documented in --help)."""
     parser = argparse.ArgumentParser(description="Reproducible environment fingerprints: capture, diff, bisect.")
-    parser.add_argument("--version",
-                        action="version",
-                        version=f"%(prog)s {__version__}",
-                        help="show program's version number and exit")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}", help="show program's version number and exit"
+    )
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("capture", help="fingerprint the current (or --venv) environment")
-    sub_0.add_argument("--out",
-                       "-o",
-                       type=Path,
-                       default=None,
-                       help="write the stamp JSON to this file (default: stdout)")
-    sub_0.add_argument("--venv",
-                       type=Path,
-                       default=None,
-                       help="fingerprint the packages of this venv without activating it")
+    sub_0.add_argument(
+        "--out", "-o", type=Path, default=None, help="write the stamp JSON to this file (default: stdout)"
+    )
+    sub_0.add_argument(
+        "--venv", type=Path, default=None, help="fingerprint the packages of this venv without activating it"
+    )
     sub_0.add_argument(
         "--allow-values",
         default=",".join(sorted(SAFE_VALUE_KEYS)),
-        help=
-        "comma-separated env names whose values may be recorded (default: TZ,LANG,PYTHONHASHSEED); replaces the default",
+        help="comma-separated env names whose values may be recorded (default: TZ,LANG,PYTHONHASHSEED); replaces the default",
     )
     sub_0.add_argument(
         "--no-redact",
@@ -2122,22 +2171,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="record ALL env values (prints a warning; do not share the file)",
     )
-    sub_0.add_argument("--no-paths",
-                       action="store_true",
-                       default=False,
-                       help="strip editable/file:// package origins (leak safety)")
-    sub_0.add_argument("--no-tools",
-                       action="store_true",
-                       default=False,
-                       help="skip probing external tool versions (pip/uv/gcc/...)")
+    sub_0.add_argument(
+        "--no-paths", action="store_true", default=False, help="strip editable/file:// package origins (leak safety)"
+    )
+    sub_0.add_argument(
+        "--no-tools", action="store_true", default=False, help="skip probing external tool versions (pip/uv/gcc/...)"
+    )
     sub_0.add_argument("--quiet", "-q", action="store_true", default=False, help="suppress summary output")
     sub_0.set_defaults(handler=_cmd_capture)
     sub_1 = subparsers.add_parser("diff", help="rank the differences between two stamps")
     sub_1.add_argument("baseline", help="path to the baseline (good) stamp JSON")
-    sub_1.add_argument("suspect",
-                       nargs="?",
-                       default=None,
-                       help="path to the suspect (broken) stamp JSON, or '-' for stdin")
+    sub_1.add_argument(
+        "suspect", nargs="?", default=None, help="path to the suspect (broken) stamp JSON, or '-' for stdin"
+    )
     sub_1.add_argument("--stdin", action="store_true", default=False, help="read the suspect stamp from stdin")
     sub_1.add_argument(
         "--format",
@@ -2156,13 +2202,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub_2 = subparsers.add_parser("bisect", help="find the smallest change set that flips a test to FAIL")
     sub_2.add_argument("--baseline", required=True, help="stamp of the environment where the test passes")
     sub_2.add_argument("--test", required=True, help="shell command; exit code 0 = PASS, anything else = FAIL")
-    sub_2.add_argument("--venv",
-                       type=Path,
-                       default=None,
-                       help="suspect venv to compare against (default: current environment)")
-    sub_2.add_argument("--python",
-                       default=None,
-                       help="interpreter used to build candidate venvs (default: running python)")
+    sub_2.add_argument(
+        "--venv", type=Path, default=None, help="suspect venv to compare against (default: current environment)"
+    )
+    sub_2.add_argument(
+        "--python", default=None, help="interpreter used to build candidate venvs (default: running python)"
+    )
     sub_2.add_argument(
         "--find-links",
         action="append",
@@ -2170,18 +2215,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="local wheel directory; repeatable; implies --no-index (offline mode)",
     )
-    sub_2.add_argument("--max-runs",
-                       type=int,
-                       default=DEFAULT_MAX_RUNS,
-                       help=f"cap on test executions (default: {DEFAULT_MAX_RUNS})")
-    sub_2.add_argument("--timeout",
-                       type=float,
-                       default=DEFAULT_TEST_TIMEOUT,
-                       help="per-test timeout in seconds (default: 900)")
-    sub_2.add_argument("--workdir",
-                       type=Path,
-                       default=None,
-                       help="where throwaway venvs live (default: a fresh temp dir)")
+    sub_2.add_argument(
+        "--max-runs", type=int, default=DEFAULT_MAX_RUNS, help=f"cap on test executions (default: {DEFAULT_MAX_RUNS})"
+    )
+    sub_2.add_argument(
+        "--timeout", type=float, default=DEFAULT_TEST_TIMEOUT, help="per-test timeout in seconds (default: 900)"
+    )
+    sub_2.add_argument(
+        "--workdir", type=Path, default=None, help="where throwaway venvs live (default: a fresh temp dir)"
+    )
     sub_2.add_argument(
         "--parallel",
         action="store_true",

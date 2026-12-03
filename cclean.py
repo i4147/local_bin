@@ -71,9 +71,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
 )
 
 TAR_EXTS: tuple[str, ...] = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
-ZIP_EXTS: tuple[
-    str,
-] = (".zip",)
+ZIP_EXTS: tuple[str,] = (".zip",)
 SINGLE_EXTS: tuple[str, str, str] = (".gz", ".bz2", ".xz")
 ARCHIVE_EXTS = ZIP_EXTS + TAR_EXTS + SINGLE_EXTS
 
@@ -272,7 +270,7 @@ def _iter_annotation_strings(tree: ast.AST):
 def _plan_import_edit(node: ast.AST, keep: List[ast.alias], lines: Sequence[str]) -> Optional[Edit]:
     """Build an edit that rewrites or deletes an import statement."""
     # Do not touch statements that share a line with other code.
-    tail_last = lines[node.end_lineno - 1][node.end_col_offset:]
+    tail_last = lines[node.end_lineno - 1][node.end_col_offset :]
     if tail_last.strip() and not tail_last.strip().startswith("#"):
         return None
 
@@ -283,7 +281,7 @@ def _plan_import_edit(node: ast.AST, keep: List[ast.alias], lines: Sequence[str]
         return None  # partial removal from a multi-line import: report only
 
     line = lines[node.lineno - 1]
-    tail = line[node.end_col_offset:]
+    tail = line[node.end_col_offset :]
     if tail.strip() and not tail.strip().startswith("#"):
         return None
 
@@ -293,7 +291,7 @@ def _plan_import_edit(node: ast.AST, keep: List[ast.alias], lines: Sequence[str]
         prefix = "from " + "." * node.level + (node.module or "") + " import "
 
     body = ", ".join(_fmt_alias(a) for a in keep)
-    new_line = line[:node.col_offset] + prefix + body + tail
+    new_line = line[: node.col_offset] + prefix + body + tail
     if new_line == line:
         return None
     return Edit(node.lineno, node.lineno, [new_line], "F401")
@@ -415,10 +413,10 @@ def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], L
             for idx in redundant_idx:
                 alias = node.names[idx]
                 issues.append(
-                    Issue("W2901",
-                          node.lineno,
-                          f"redundant import alias '{alias.name} as {alias.asname}'",
-                          fixable=True))
+                    Issue(
+                        "W2901", node.lineno, f"redundant import alias '{alias.name} as {alias.asname}'", fixable=True
+                    )
+                )
 
         drop = set(unused_idx)
         keep = [a for i, a in enumerate(node.names) if i not in drop]
@@ -449,15 +447,17 @@ def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], L
                     if isinstance(op, (ast.Eq, ast.NotEq)) and isinstance(comp, ast.Constant) and comp.value is None:
                         symbol = "==" if isinstance(op, ast.Eq) else "!="
                         issues.append(
-                            Issue("E711", node.lineno, f"comparison to None with '{symbol}' (use 'is' / 'is not')"))
+                            Issue("E711", node.lineno, f"comparison to None with '{symbol}' (use 'is' / 'is not')")
+                        )
 
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if cfg.enabled("B006"):
                 defaults = list(node.args.defaults)
                 defaults += [d for d in node.args.kw_defaults if d is not None]
                 for default in defaults:
-                    mutable = isinstance(default,
-                                         (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
+                    mutable = isinstance(
+                        default, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
+                    )
                     if not mutable and isinstance(default, ast.Call):
                         func = default.func
                         name = getattr(func, "id", None) or getattr(func, "attr", None)
@@ -481,10 +481,10 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
     for edit in sorted(edits, key=lambda e: (e.start, e.end)):
         if edit.start < cursor:
             continue  # overlapping edit; skip defensively
-        out.extend(lines[cursor - 1:edit.start - 1])
+        out.extend(lines[cursor - 1 : edit.start - 1])
         out.extend(edit.new_lines)
         cursor = edit.end + 1
-    out.extend(lines[cursor - 1:])
+    out.extend(lines[cursor - 1 :])
     return "\n".join(out)
 
 
@@ -496,7 +496,8 @@ def make_diff(old: str, new: str, display: str) -> str:
             fromfile=f"a/{display}",
             tofile=f"b/{display}",
             n=3,
-        ))
+        )
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -609,11 +610,13 @@ def process_archive(path: str, display: str, cfg: Config) -> List[FileReport]:
                         continue
                     if not _safe_member_name(info.filename):
                         reports.append(
-                            FileReport(f"{display}!{info.filename}", status="skipped", note="unsafe member path"))
+                            FileReport(f"{display}!{info.filename}", status="skipped", note="unsafe member path")
+                        )
                         continue
                     if info.file_size > cfg.max_file_size:
                         reports.append(
-                            FileReport(f"{display}!{info.filename}", status="skipped", note="member too large"))
+                            FileReport(f"{display}!{info.filename}", status="skipped", note="member too large")
+                        )
                         continue
                     with zf.open(info) as fh:
                         raw = _read_limited(fh, cfg.max_file_size)
@@ -626,11 +629,13 @@ def process_archive(path: str, display: str, cfg: Config) -> List[FileReport]:
                         continue
                     if not _safe_member_name(member.name):
                         reports.append(
-                            FileReport(f"{display}!{member.name}", status="skipped", note="unsafe member path"))
+                            FileReport(f"{display}!{member.name}", status="skipped", note="unsafe member path")
+                        )
                         continue
                     if member.size > cfg.max_file_size:
-                        reports.append(FileReport(f"{display}!{member.name}", status="skipped",
-                                                  note="member too large"))
+                        reports.append(
+                            FileReport(f"{display}!{member.name}", status="skipped", note="member too large")
+                        )
                         continue
                     fh = tf.extractfile(member)
                     if fh is None:
@@ -823,17 +828,13 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=EPILOG,
     )
     parser.add_argument("paths", nargs="*", default=["."], help="files or directories to process (default: '.')")
-    parser.add_argument("-m",
-                        "--mode",
-                        choices=("report", "fix", "check"),
-                        default="report",
-                        help="operating mode (default: report)")
+    parser.add_argument(
+        "-m", "--mode", choices=("report", "fix", "check"), default="report", help="operating mode (default: report)"
+    )
     parser.add_argument("-j", "--jobs", type=int, default=0, metavar="N", help="worker threads (0 = auto)")
-    parser.add_argument("--max-line-length",
-                        type=int,
-                        default=120,
-                        metavar="N",
-                        help="maximum allowed line length (default: 120)")
+    parser.add_argument(
+        "--max-line-length", type=int, default=120, metavar="N", help="maximum allowed line length (default: 120)"
+    )
     parser.add_argument(
         "--max-file-size",
         type=int,
@@ -841,26 +842,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="BYTES",
         help="skip files larger than this (default: 2 MiB)",
     )
-    parser.add_argument("--exclude",
-                        action="append",
-                        default=[],
-                        metavar="PATTERN",
-                        help="extra exclude glob (repeatable)")
+    parser.add_argument(
+        "--exclude", action="append", default=[], metavar="PATTERN", help="extra exclude glob (repeatable)"
+    )
     parser.add_argument("--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venvs, etc.")
-    parser.add_argument("--archives",
-                        action="store_true",
-                        help="also inspect zip/tar/gz/bz2/xz archives found in trees")
+    parser.add_argument(
+        "--archives", action="store_true", help="also inspect zip/tar/gz/bz2/xz archives found in trees"
+    )
     parser.add_argument("--diff", action="store_true", help="fix mode: print a unified diff instead of writing files")
-    parser.add_argument("--select",
-                        action="append",
-                        default=[],
-                        metavar="CODE",
-                        help="only run these check codes (repeatable)")
-    parser.add_argument("--ignore",
-                        action="append",
-                        default=[],
-                        metavar="CODE",
-                        help="skip these check codes (repeatable)")
+    parser.add_argument(
+        "--select", action="append", default=[], metavar="CODE", help="only run these check codes (repeatable)"
+    )
+    parser.add_argument(
+        "--ignore", action="append", default=[], metavar="CODE", help="skip these check codes (repeatable)"
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="extra detail, including skipped files")
     parser.add_argument("-q", "--quiet", action="store_true", help="only print the summary (and errors)")
     parser.add_argument("--no-color", action="store_true", help="disable ANSI colour output")
@@ -891,8 +886,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         excludes=excludes,
         archives=args.archives,
         show_diff=args.diff,
-        color=(sys.stdout.isatty() and not args.no_color and os.environ.get("NO_COLOR") is None and
-               os.environ.get("TERM") != "dumb"),
+        color=(
+            sys.stdout.isatty()
+            and not args.no_color
+            and os.environ.get("NO_COLOR") is None
+            and os.environ.get("TERM") != "dumb"
+        ),
         verbose=args.verbose,
         quiet=args.quiet,
         select=frozenset(args.select),

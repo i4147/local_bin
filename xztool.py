@@ -526,10 +526,7 @@ def _lzma_alone_chunk(args: tuple[bytes, int, bool]) -> bytes:
     return lzma.compress(
         data,
         format=lzma.FORMAT_ALONE,
-        filters=[{
-            "id": lzma.FILTER_LZMA1,
-            "preset": level
-        }],
+        filters=[{"id": lzma.FILTER_LZMA1, "preset": level}],
     )
 
 
@@ -550,7 +547,7 @@ def compress_bytes_lzma(
     """
     if len(data) < LZMA_CHUNK_THRESHOLD:
         return _lzma_alone_chunk((data, preset, extreme))
-    chunks = [data[i:i + chunk_size] for i in range(0, len(data), chunk_size)]
+    chunks = [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]
     jobs: list[tuple[bytes, int, bool]] = [(c, preset, extreme) for c in chunks]
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
@@ -573,9 +570,9 @@ def _lzma_dechunk(data: bytes, count: int) -> bytes:
     offset = 4
     parts: list[bytes] = []
     for _ in range(count):
-        length = int.from_bytes(data[offset:offset + 8], "big")
+        length = int.from_bytes(data[offset : offset + 8], "big")
         offset += 8
-        parts.append(lzma.decompress(data[offset:offset + length]))
+        parts.append(lzma.decompress(data[offset : offset + length]))
         offset += length
     if offset != len(data):
         msg = "trailing bytes after last chunk"
@@ -640,8 +637,8 @@ def make_tar(src_dir: Path, tar_path: Path) -> int:
 def make_tar_xz(src_dir: Path, target: Path, *, preset: int) -> int:
     """Stream *src_dir* into a ``.tar.xz`` archive (``csubdirxz.py`` style)."""
     with (
-            lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz,
-            tarfile.open(fileobj=xz, mode="w") as tar,
+        lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz,
+        tarfile.open(fileobj=xz, mode="w") as tar,
     ):
         tar.add(src_dir, arcname=src_dir.name, recursive=True)
     return target.stat().st_size
@@ -805,15 +802,15 @@ def decompress_file(path: Path, opts: Options) -> FileResult:
     name = path.name
     lower = name.lower()
     if lower.endswith(".tar.xz"):
-        kind, stem = "tar.xz", name[:-len(".tar.xz")]
+        kind, stem = "tar.xz", name[: -len(".tar.xz")]
     elif lower.endswith(".tar.7z"):
-        kind, stem = "tar.7z", name[:-len(".tar.7z")]
+        kind, stem = "tar.7z", name[: -len(".tar.7z")]
     elif path.suffix.lower() == ".xz":
-        kind, stem = "xz", name[:-len(".xz")]
+        kind, stem = "xz", name[: -len(".xz")]
     elif path.suffix.lower() == ".lzma":
-        kind, stem = "lzma", name[:-len(".lzma")]
+        kind, stem = "lzma", name[: -len(".lzma")]
     elif path.suffix.lower() == ".7z":
-        kind, stem = "7z", name[:-len(".7z")]
+        kind, stem = "7z", name[: -len(".7z")]
     else:
         return FileResult(source=path, target=None, status="error", message="unsupported archive type")
     if not stem:
@@ -995,7 +992,8 @@ def run_file_compression(root: Path, opts: Options) -> list[FileResult]:
                 target=None,
                 status="dryrun",
                 message=f"would compress to {t.name}{BACKEND_SUFFIX[opts.backend]}",
-            ) for t in targets
+            )
+            for t in targets
         ]
     results = _run_jobs(_compress_job, [(t, opts) for t in targets], workers)
     for i, res in enumerate(results, 1):
@@ -1043,7 +1041,8 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
                     status="dryrun",
                     message=f"would tar+compress {subdir.name}/",
                     tarred=True,
-                ))
+                )
+            )
             continue
         try:
             make_tar(subdir, tar_path)
@@ -1056,7 +1055,8 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
                     status="error",
                     message=f"tar failed: {type(exc).__name__}: {exc}",
                     tarred=True,
-                ))
+                )
+            )
             continue
         # The intermediate tar is always consumed, regardless of --keep-original
         # (which refers to the source directory here).
@@ -1072,7 +1072,8 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
                 tarred=True,
                 deleted=deleted_dir,
                 message=f"{subdir.name}/ -> {target.name}: {res.message}",
-            ))
+            )
+        )
     results.extend(run_file_compression(root, replace(opts, top_level_only=True)))
     return results
 
@@ -1099,9 +1100,11 @@ def archive_subdirectories(root: Path, opts: Options) -> list[SubdirResult]:
     for res in results:  # type: ignore[union-attr]
         assert isinstance(res, SubdirResult)
         if res.success:
-            print(f"✅ {res.message:<38} start={res.start}  end={res.end}  "
-                  f"took={res.elapsed:.1f}s  {human_size(res.original_size)} -> "
-                  f"{human_size(res.compressed_size)} ({res.ratio * 100:.1f}% of original)")
+            print(
+                f"✅ {res.message:<38} start={res.start}  end={res.end}  "
+                f"took={res.elapsed:.1f}s  {human_size(res.original_size)} -> "
+                f"{human_size(res.compressed_size)} ({res.ratio * 100:.1f}% of original)"
+            )
         else:
             print(f"❌ {res.message:<38} start={res.start}  end={res.end}  took={res.elapsed:.1f}s")
     ok = sum(1 for r in results if r.success)  # type: ignore[union-attr]
@@ -1301,19 +1304,17 @@ def _rich_report(
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``xztool`` argument parser (subcommand based)."""
     parser = argparse.ArgumentParser(
-        description="Recursive LZMA/XZ/7Z compression toolkit merged from 13 sibling scripts.")
-    parser.add_argument("--version",
-                        action="version",
-                        version=f"%(prog)s {__version__}",
-                        help="show program's version number and exit")
+        description="Recursive LZMA/XZ/7Z compression toolkit merged from 13 sibling scripts."
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}", help="show program's version number and exit"
+    )
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("compress", help="compress files recursively")
     sub_0.add_argument("root", nargs="?", default=".", help="root directory (default: cwd)")
-    sub_0.add_argument("-f",
-                       "--backend",
-                       choices=sorted(BACKEND_SUFFIX),
-                       default="xz",
-                       help="compression backend (default: xz)")
+    sub_0.add_argument(
+        "-f", "--backend", choices=sorted(BACKEND_SUFFIX), default="xz", help="compression backend (default: xz)"
+    )
     sub_0.add_argument("-p", "--preset", type=int, choices=range(10), default=9, help="LZMA preset 0-9 (default: 9)")
     sub_0.add_argument(
         "-t",
@@ -1324,34 +1325,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub_0.add_argument("--threads", type=int, default=4, help="threads per file for the lzma_mt backend (default: 4)")
     sub_0.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
-    sub_0.add_argument("-k",
-                       "--keep-original",
-                       action="store_true",
-                       default=False,
-                       help="keep original files after compression")
-    sub_0.add_argument("--overwrite",
-                       action="store_true",
-                       default=False,
-                       help="overwrite existing outputs instead of skipping them")
-    sub_0.add_argument("--extreme",
-                       action="store_true",
-                       default=False,
-                       help="enable LZMA PRESET_EXTREME (slower, slightly smaller)")
+    sub_0.add_argument(
+        "-k", "--keep-original", action="store_true", default=False, help="keep original files after compression"
+    )
+    sub_0.add_argument(
+        "--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them"
+    )
+    sub_0.add_argument(
+        "--extreme", action="store_true", default=False, help="enable LZMA PRESET_EXTREME (slower, slightly smaller)"
+    )
     sub_0.add_argument(
         "--only-if-smaller",
         action="store_true",
         default=False,
         help="discard the archive when it does not shrink the file",
     )
-    sub_0.add_argument("--min-size",
-                       type=int,
-                       default=MIN_SIZE_DEFAULT,
-                       help="only compress files of at least this many bytes")
-    sub_0.add_argument("-e",
-                       "--ext",
-                       action="append",
-                       default=[],
-                       help="compress only files with these extensions (e.g. txt log)")
+    sub_0.add_argument(
+        "--min-size", type=int, default=MIN_SIZE_DEFAULT, help="only compress files of at least this many bytes"
+    )
+    sub_0.add_argument(
+        "-e", "--ext", action="append", default=[], help="compress only files with these extensions (e.g. txt log)"
+    )
     sub_0.add_argument("--exclude", action="append", default=[], help="exclude paths containing these substrings")
     sub_0.add_argument(
         "--include-media",
@@ -1365,44 +1359,37 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="also compress foreign archives (own outputs stay skipped)",
     )
-    sub_0.add_argument("--out",
-                       type=Path,
-                       default=None,
-                       help="write archives into this directory (relative paths preserved)")
-    sub_0.add_argument("--report",
-                       choices=["plain", "rich", "auto"],
-                       default="auto",
-                       help="summary renderer (default: auto)")
+    sub_0.add_argument(
+        "--out", type=Path, default=None, help="write archives into this directory (relative paths preserved)"
+    )
+    sub_0.add_argument(
+        "--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)"
+    )
     sub_0.add_argument("--dry-run", action="store_true", default=False, help="show what would happen")
     sub_0.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_0.set_defaults(handler=_cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="decompress archives recursively")
     sub_1.add_argument("root", nargs="?", default=".", help="root directory (default: cwd)")
-    sub_1.add_argument("-k",
-                       "--keep-original",
-                       action="store_true",
-                       default=False,
-                       help="keep the archive files after decompression")
+    sub_1.add_argument(
+        "-k", "--keep-original", action="store_true", default=False, help="keep the archive files after decompression"
+    )
     sub_1.add_argument(
         "--no-extract-tar",
         action="store_true",
         default=False,
         help="turn .tar.xz into .tar files instead of extracting them",
     )
-    sub_1.add_argument("--overwrite",
-                       action="store_true",
-                       default=False,
-                       help="overwrite existing outputs instead of skipping them")
+    sub_1.add_argument(
+        "--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them"
+    )
     sub_1.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
     sub_1.add_argument("--exclude", action="append", default=[], help="exclude paths containing these substrings")
-    sub_1.add_argument("--out",
-                       type=Path,
-                       default=None,
-                       help="write results into this directory (relative paths preserved)")
-    sub_1.add_argument("--report",
-                       choices=["plain", "rich", "auto"],
-                       default="auto",
-                       help="summary renderer (default: auto)")
+    sub_1.add_argument(
+        "--out", type=Path, default=None, help="write results into this directory (relative paths preserved)"
+    )
+    sub_1.add_argument(
+        "--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)"
+    )
     sub_1.add_argument("--dry-run", action="store_true", default=False, help="show what would happen")
     sub_1.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_1.set_defaults(handler=_cmd_decompress)
@@ -1410,11 +1397,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub_2.add_argument("root", nargs="?", default=".", help="directory containing subdirs")
     sub_2.add_argument("-p", "--preset", type=int, choices=range(10), default=9, help="xz preset (default: 9)")
     sub_2.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
-    sub_2.add_argument("-k",
-                       "--keep-original",
-                       action="store_true",
-                       default=False,
-                       help="keep source directories after archiving")
+    sub_2.add_argument(
+        "-k", "--keep-original", action="store_true", default=False, help="keep source directories after archiving"
+    )
     sub_2.add_argument("--no-verify", action="store_true", default=False, help="skip the read-back verification pass")
     sub_2.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_2.set_defaults(handler=_cmd_archive)

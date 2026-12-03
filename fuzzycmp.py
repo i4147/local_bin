@@ -94,15 +94,14 @@ def ngrams(text: str, n: int) -> list[str]:
         raise ValueError(msg)
     if len(text) < n:
         return [text] if text else []
-    return [text[i:i + n] for i in range(len(text) - n + 1)]
+    return [text[i : i + n] for i in range(len(text) - n + 1)]
 
 
 class SimilarityMetric(ABC):
     name: str = "metric"
 
     @abstractmethod
-    def similarity(self, a: str, b: str) -> float:
-        ...
+    def similarity(self, a: str, b: str) -> float: ...
 
     def distance(self, a: str, b: str) -> float:
         return 1.0 - self.similarity(a, b)
@@ -117,10 +116,8 @@ class SimilarityMetric(ABC):
 
 
 class EditDistanceMetric(SimilarityMetric):
-
     @abstractmethod
-    def edit_distance(self, a: str, b: str) -> int:
-        ...
+    def edit_distance(self, a: str, b: str) -> int: ...
 
     def similarity(self, a: str, b: str) -> float:
         if a == b:
@@ -431,7 +428,7 @@ def nysiis(name: str) -> str:
         ("SCH", "SSS"),
     ):
         if name.startswith(pre):
-            name = rep + name[len(pre):]
+            name = rep + name[len(pre) :]
             break
     for suf, rep in (
         ("EE", "Y"),
@@ -443,7 +440,7 @@ def nysiis(name: str) -> str:
         ("ND", "D"),
     ):
         if name.endswith(suf):
-            name = name[:-len(suf)] + rep
+            name = name[: -len(suf)] + rep
             break
     if name.startswith("EV"):
         name = "AF" + name[2:]
@@ -453,13 +450,13 @@ def nysiis(name: str) -> str:
     i = 1
     while i < len(name):
         ch = name[i]
-        if name[i:i + 2] == "EV":
+        if name[i : i + 2] == "EV":
             ch = "AF"
             i += 2
-        elif name[i:i + 2] == "SCH":
+        elif name[i : i + 2] == "SCH":
             ch = "SSS"
             i += 2
-        elif name[i:i + 2] == "KN":
+        elif name[i : i + 2] == "KN":
             ch = "NN"
             i += 2
         else:
@@ -667,7 +664,7 @@ class MinHash(SimilarityMetric):
         n = self.shingle_size
         if len(tokens) < n:
             return {"".join(tokens)} if tokens else set()
-        return {"".join(tokens[i:i + n]) for i in range(len(tokens) - n + 1)}
+        return {"".join(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
 
     def signature(self, text: str) -> list[int]:
         shingles = self._shingles(text)
@@ -794,7 +791,7 @@ class PartialRatio(SimilarityMetric):
             a, b = b, a
         best = 0.0
         for i in range(len(b) - len(a) + 1):
-            s = self.base.similarity(a, b[i:i + len(a)])
+            s = self.base.similarity(a, b[i : i + len(a)])
             if s > best:
                 best = s
                 if best == 1.0:
@@ -825,7 +822,6 @@ DEFAULT_METRICS: dict[str, Callable[..., SimilarityMetric]] = {
 
 
 class FuzzyComparator:
-
     def __init__(
         self,
         metric: str | SimilarityMetric = "jaro_winkler",
@@ -1037,7 +1033,6 @@ def align_lines(
 
 
 class _NormalizedWrapper(SimilarityMetric):
-
     def __init__(self, base: SimilarityMetric) -> None:
         "Initialize the instance state from the supplied arguments."
         self.base = base
@@ -1048,7 +1043,6 @@ class _NormalizedWrapper(SimilarityMetric):
 
 
 class FileComparator:
-
     def __init__(
         self,
         metric: str | SimilarityMetric = "jaro_winkler",
@@ -1134,10 +1128,9 @@ class FileComparator:
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Fuzzy text comparison CLI")
-    parser.add_argument("--version",
-                        action="version",
-                        version="fuzzycmp 1.0.0",
-                        help="show program's version number and exit")
+    parser.add_argument(
+        "--version", action="version", version="fuzzycmp 1.0.0", help="show program's version number and exit"
+    )
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("similarity", help="Compare two strings with one metric")
     sub_0.add_argument("--metric", choices=sorted(DEFAULT_METRICS), required=True)
@@ -1219,38 +1212,29 @@ def _cmd_files(args: argparse.Namespace) -> int:
         import json
 
         payload = {
-            "path_a":
-                result.path_a,
-            "path_b":
-                result.path_b,
-            "metric":
-                result.metric,
-            "similarity":
-                result.similarity,
-            "line_similarity":
-                result.line_similarity,
-            "lines_a":
-                result.lines_a,
-            "lines_b":
-                result.lines_b,
-            "equal":
-                result.equal,
-            "replaced":
-                result.replaced,
-            "deleted":
-                result.deleted,
-            "inserted":
-                result.inserted,
-            "identical":
-                result.identical,
-            "ops": [{
-                "tag": op.tag,
-                "line_a": op.line_a,
-                "line_b": op.line_b,
-                "index_a": op.index_a,
-                "index_b": op.index_b,
-                "score": op.score,
-            } for op in result.ops],
+            "path_a": result.path_a,
+            "path_b": result.path_b,
+            "metric": result.metric,
+            "similarity": result.similarity,
+            "line_similarity": result.line_similarity,
+            "lines_a": result.lines_a,
+            "lines_b": result.lines_b,
+            "equal": result.equal,
+            "replaced": result.replaced,
+            "deleted": result.deleted,
+            "inserted": result.inserted,
+            "identical": result.identical,
+            "ops": [
+                {
+                    "tag": op.tag,
+                    "line_a": op.line_a,
+                    "line_b": op.line_b,
+                    "index_a": op.index_a,
+                    "index_b": op.index_b,
+                    "score": op.score,
+                }
+                for op in result.ops
+            ],
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:

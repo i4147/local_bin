@@ -51,7 +51,7 @@ def safe_addstr(scr: Any, y: int, x: int, s: str, attr: int = 0) -> None:
         h, w = scr.getmaxyx()
         if y < 0 or y >= h or x < 0 or x >= w:
             return
-        scr.addstr(y, x, str(s)[:w - x], attr)
+        scr.addstr(y, x, str(s)[: w - x], attr)
     except curses.error:
         pass
 
@@ -88,7 +88,7 @@ def draw_box(scr: Any, y: Any, x: int, h: int, w: int, title: str) -> None:
     for i in range(1, h - 1):
         safe_addstr(scr, y + i, x, "│" + " " * (w - 2) + "│", attr)
     safe_addstr(scr, y + h - 1, x, "└" + "─" * (w - 2) + "┘", attr)
-    safe_addstr(scr, y, x + 2, f" {title} "[:w - 4], attr | curses.A_REVERSE)
+    safe_addstr(scr, y, x + 2, f" {title} "[: w - 4], attr | curses.A_REVERSE)
 
 
 class FileEntry:
@@ -148,7 +148,6 @@ class FileEntry:
 
 
 class Panel:
-
     def __init__(self, start: Path) -> None:
         """Initialize the instance state from the supplied arguments."""
         try:
@@ -286,7 +285,7 @@ class InputDialog(Dialog):
         y, x, hh, ww = center_box(self.app, 6, 70)
         self.app.stdscr.erase()
         draw_box(self.app.stdscr, y, x, hh, ww, self.title)
-        safe_addstr(self.app.stdscr, y + 1, x + 2, self.prompt[:ww - 4])
+        safe_addstr(self.app.stdscr, y + 1, x + 2, self.prompt[: ww - 4])
         fy, fx, fw = y + 2, x + 2, ww - 4
         if self.pos < fw - 1:
             start, off = 0, self.pos
@@ -294,7 +293,7 @@ class InputDialog(Dialog):
             start, off = self.pos - fw + 2, fw - 2
         disp = self.text[start:]
         safe_addstr(self.app.stdscr, fy, fx, disp[:fw].ljust(fw), curses.A_UNDERLINE)
-        safe_addstr(self.app.stdscr, y + hh - 2, x + 2, "Enter=OK  Esc=Cancel"[:ww - 4])
+        safe_addstr(self.app.stdscr, y + hh - 2, x + 2, "Enter=OK  Esc=Cancel"[: ww - 4])
         try:
             self.app.stdscr.move(fy, fx + min(off, fw - 1))
         except curses.error:
@@ -311,11 +310,11 @@ class InputDialog(Dialog):
             return
         if key in (curses.KEY_BACKSPACE, 127, 8):
             if self.pos > 0:
-                self.text = self.text[:self.pos - 1] + self.text[self.pos:]
+                self.text = self.text[: self.pos - 1] + self.text[self.pos :]
                 self.pos -= 1
         elif key == curses.KEY_DC:
             if self.pos < len(self.text):
-                self.text = self.text[:self.pos] + self.text[self.pos + 1:]
+                self.text = self.text[: self.pos] + self.text[self.pos + 1 :]
         elif key == curses.KEY_LEFT:
             self.pos = max(0, self.pos - 1)
         elif key == curses.KEY_RIGHT:
@@ -329,12 +328,11 @@ class InputDialog(Dialog):
                 ch = chr(key)
             except (ValueError, OverflowError):
                 return
-            self.text = self.text[:self.pos] + ch + self.text[self.pos:]
+            self.text = self.text[: self.pos] + ch + self.text[self.pos :]
             self.pos += 1
 
 
 class ConfirmDialog(Dialog):
-
     def __init__(self, app: Any, title: str, message: str) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__(app, title)
@@ -348,8 +346,8 @@ class ConfirmDialog(Dialog):
         y, x, hh, ww = center_box(self.app, box_h, box_w)
         self.app.stdscr.erase()
         draw_box(self.app.stdscr, y, x, hh, ww, self.title)
-        for i, ln in enumerate(lines[:hh - 4]):
-            safe_addstr(self.app.stdscr, y + 2 + i, x + 2, ln[:ww - 4])
+        for i, ln in enumerate(lines[: hh - 4]):
+            safe_addstr(self.app.stdscr, y + 2 + i, x + 2, ln[: ww - 4])
         yes = curses.A_REVERSE if self.choice == 0 else 0
         no = curses.A_REVERSE if self.choice == 1 else 0
         safe_addstr(self.app.stdscr, y + hh - 2, x + 2, "[ Yes ]", yes)
@@ -371,7 +369,6 @@ class ConfirmDialog(Dialog):
 
 
 class MessageDialog(Dialog):
-
     def __init__(self, app: Any, title: str, message: str) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__(app, title)
@@ -384,8 +381,8 @@ class MessageDialog(Dialog):
         y, x, hh, ww = center_box(self.app, box_h, box_w)
         self.app.stdscr.erase()
         draw_box(self.app.stdscr, y, x, hh, ww, self.title)
-        for i, ln in enumerate(lines[:hh - 4]):
-            safe_addstr(self.app.stdscr, y + 2 + i, x + 2, ln[:ww - 4])
+        for i, ln in enumerate(lines[: hh - 4]):
+            safe_addstr(self.app.stdscr, y + 2 + i, x + 2, ln[: ww - 4])
         safe_addstr(self.app.stdscr, y + hh - 2, x + 2, "[ OK ]", curses.A_REVERSE)
         self.app.stdscr.refresh()
 
@@ -396,14 +393,13 @@ class MessageDialog(Dialog):
 
 
 class ViewerDialog(Dialog):
-
     def __init__(self, app: Any, path: Path) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__(app, f"View: {path.name}")
         self.path = path
         self.scroll = 0
         try:
-            raw = path.read_bytes()[:512 * 1024]
+            raw = path.read_bytes()[: 512 * 1024]
             self.content = raw.decode("utf-8", errors="replace").split("\n")
         except Exception as ex:
             self.content = [f"Cannot read file: {ex}"]
@@ -418,13 +414,13 @@ class ViewerDialog(Dialog):
             if idx >= len(self.content):
                 break
             ln = self.content[idx].replace("\t", "    ").replace("\r", "")
-            safe_addstr(self.app.stdscr, y + 1 + i, x + 2, ln[:ww - 4])
+            safe_addstr(self.app.stdscr, y + 1 + i, x + 2, ln[: ww - 4])
         n = len(self.content)
         safe_addstr(
             self.app.stdscr,
             y + hh - 2,
             x + 2,
-            f"Line {min(self.scroll + 1, n)}/{n}  q=exit"[:ww - 4],
+            f"Line {min(self.scroll + 1, n)}/{n}  q=exit"[: ww - 4],
             curses.A_REVERSE,
         )
         self.app.stdscr.refresh()
@@ -472,7 +468,6 @@ Midnight Commander (Python) - Quick Help
 
 
 class FileManager:
-
     def __init__(self, stdscr: Any, start: Path) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.stdscr = stdscr
@@ -525,7 +520,7 @@ class FileManager:
         for i in range(1, h - 1):
             safe_addstr(self.stdscr, y + i, x, "│" + " " * (w - 2) + "│")
         safe_addstr(self.stdscr, y + h - 1, x, "└" + "─" * (w - 2) + "┘")
-        title = f" {panel.path} "[:w - 4]
+        title = f" {panel.path} "[: w - 4]
         safe_addstr(
             self.stdscr,
             y,
@@ -545,7 +540,7 @@ class FileManager:
             e = panel.entries[idx]
             prefix = "*" if e.path in panel.selected else " "
             body = self._format_entry(e, w - 3)
-            line = (prefix + body)[:w - 2].ljust(w - 2)
+            line = (prefix + body)[: w - 2].ljust(w - 2)
             if idx == panel.cursor and active:
                 attr = curses.A_REVERSE
             elif idx == panel.cursor:
@@ -561,7 +556,7 @@ class FileManager:
             self.stdscr,
             y + h - 2,
             x + 1,
-            (" " + status)[:w - 1].ljust(w - 2),
+            (" " + status)[: w - 1].ljust(w - 2),
             curses.A_DIM if active else curses.A_NORMAL,
         )
 
@@ -571,7 +566,7 @@ class FileManager:
         name_w = max(5, avail - size_w - mtime_w - 2)
         name = e.display_name
         if len(name) > name_w:
-            name = name[:name_w - 1] + "~"
+            name = name[: name_w - 1] + "~"
         return f"{name:<{name_w}} {e.size_str:>6} {safe_mtime(e.mtime):>16}"
 
     def handle_key(self, key: int) -> bool:
@@ -705,8 +700,10 @@ class FileManager:
             self.message = "Source and destination are identical"
             return
         existing = [s for s in sources if (dest_path / s.name).exists()]
-        if (existing and
-                not ConfirmDialog(self, "Overwrite", f"{len(existing)} item(s) already exist.\nOverwrite?").run()):
+        if (
+            existing
+            and not ConfirmDialog(self, "Overwrite", f"{len(existing)} item(s) already exist.\nOverwrite?").run()
+        ):
             return
         ok = 0
         for src in sources:
@@ -762,8 +759,10 @@ class FileManager:
             self.message = f"Not a directory: {dest_path}"
             return
         existing = [s for s in sources if (dest_path / s.name).exists()]
-        if (existing and
-                not ConfirmDialog(self, "Overwrite", f"{len(existing)} item(s) already exist.\nOverwrite?").run()):
+        if (
+            existing
+            and not ConfirmDialog(self, "Overwrite", f"{len(existing)} item(s) already exist.\nOverwrite?").run()
+        ):
             return
         ok = 0
         for src in sources:
@@ -805,9 +804,9 @@ class FileManager:
         if len(sources) > 10:
             listing += f"\n  ... and {len(sources) - 10} more"
         if not ConfirmDialog(
-                self,
-                "Delete",
-                f"Delete {len(sources)} item(s)?\n\n{listing}\n\nThis cannot be undone.",
+            self,
+            "Delete",
+            f"Delete {len(sources)} item(s)?\n\n{listing}\n\nThis cannot be undone.",
         ).run():
             return
         for src in sources:

@@ -119,8 +119,9 @@ def _is_preserved_comment(comment_value: str) -> bool:
 class CommentAndDocstringStripper(cst.CSTTransformer):
     """Strip non-directive comments and docstrings using LibCST."""
 
-    def leave_EmptyLine(self, original_node: cst.EmptyLine,
-                        updated_node: cst.EmptyLine) -> cst.EmptyLine | cst.RemovalSentinel:
+    def leave_EmptyLine(
+        self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
+    ) -> cst.EmptyLine | cst.RemovalSentinel:
         if updated_node.comment is not None and not _is_preserved_comment(updated_node.comment.value):
             if updated_node.whitespace.value.strip() == "":
                 return cst.RemoveFromParent()
@@ -150,8 +151,9 @@ class CommentAndDocstringStripper(cst.CSTTransformer):
             body = body[1:]
         return updated_node.with_changes(body=body)
 
-    def leave_IndentedBlock(self, original_node: cst.IndentedBlock,
-                            updated_node: cst.IndentedBlock) -> cst.IndentedBlock:
+    def leave_IndentedBlock(
+        self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
+    ) -> cst.IndentedBlock:
         body = list(updated_node.body)
         if body and self._is_docstring_stmt(body[0]):
             body = body[1:]
@@ -275,7 +277,8 @@ def _parse_cli_entrypoints(project_root: Path, pkg_name: str) -> list[CliEntryPo
                                 script_name=str(script_name),
                                 target_module=mod_part,
                                 target_attr=attr_part,
-                            ))
+                            )
+                        )
 
     setup_py = project_root / "setup.py"
     if not entrypoints and setup_py.is_file():
@@ -289,7 +292,8 @@ def _parse_cli_entrypoints(project_root: Path, pkg_name: str) -> list[CliEntryPo
                         script_name=script_name,
                         target_module=mod_part,
                         target_attr=attr_part.split(".", 1)[0],
-                    ))
+                    )
+                )
 
     return entrypoints
 
@@ -356,8 +360,11 @@ def _extract_import_specs(
     in_type_checking: bool = False,
 ) -> list[ImportSpec]:
     specs: list[ImportSpec] = []
-    smalls: Sequence[cst.BaseSmallStatement] = (stmt.body if isinstance(stmt, cst.SimpleStatementLine) else
-                                                ([stmt] if isinstance(stmt, cst.BaseSmallStatement) else ()))
+    smalls: Sequence[cst.BaseSmallStatement] = (
+        stmt.body
+        if isinstance(stmt, cst.SimpleStatementLine)
+        else ([stmt] if isinstance(stmt, cst.BaseSmallStatement) else ())
+    )
     if smalls:
         for small in smalls:
             if isinstance(small, cst.Import):
@@ -375,7 +382,8 @@ def _extract_import_specs(
                         is_future=False,
                         is_type_checking=in_type_checking,
                         raw_code=raw,
-                    ))
+                    )
+                )
             elif isinstance(small, cst.ImportFrom):
                 level = len(small.relative)
                 mod_str = cst.Module([]).code_for_node(small.module).strip() if small.module else None
@@ -398,7 +406,8 @@ def _extract_import_specs(
                         is_future=is_future,
                         is_type_checking=in_type_checking,
                         raw_code=raw,
-                    ))
+                    )
+                )
     return specs
 
 
@@ -446,9 +455,9 @@ class ScopeAwareNameRewriter(cst.CSTTransformer):
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         scope: set[str] = set()
         for param in (
-                *node.params.params,
-                *node.params.posonly_params,
-                *node.params.kwonly_params,
+            *node.params.params,
+            *node.params.posonly_params,
+            *node.params.kwonly_params,
         ):
             scope.add(param.name.value)
         if isinstance(node.params.star_arg, cst.Param):
@@ -729,15 +738,17 @@ def _format_merged_imports(bundle: PackageBundle) -> str:
 
 def _format_data_section(data_files: list[DataFileSpec]) -> str:
     if not data_files:
-        return ("_DATA_FILES: dict[str, tuple[bool, str]] = {}\n\n"
-                "def read_data_bytes(rel_path: str) -> bytes:\n"
-                '    key = rel_path.lstrip("/").replace("\\\\", "/")\n'
-                "    if key not in _DATA_FILES:\n"
-                '        raise FileNotFoundError(f"Package data file not found: {rel_path}")\n'
-                "    is_b64, content = _DATA_FILES[key]\n"
-                "    return base64.b64decode(content.encode('ascii')) if is_b64 else content.encode('utf-8')\n\n"
-                "def read_data_text(rel_path: str, encoding: str = 'utf-8') -> str:\n"
-                "    return read_data_bytes(rel_path).decode(encoding)")
+        return (
+            "_DATA_FILES: dict[str, tuple[bool, str]] = {}\n\n"
+            "def read_data_bytes(rel_path: str) -> bytes:\n"
+            '    key = rel_path.lstrip("/").replace("\\\\", "/")\n'
+            "    if key not in _DATA_FILES:\n"
+            '        raise FileNotFoundError(f"Package data file not found: {rel_path}")\n'
+            "    is_b64, content = _DATA_FILES[key]\n"
+            "    return base64.b64decode(content.encode('ascii')) if is_b64 else content.encode('utf-8')\n\n"
+            "def read_data_text(rel_path: str, encoding: str = 'utf-8') -> str:\n"
+            "    return read_data_bytes(rel_path).decode(encoding)"
+        )
 
     entries: list[str] = []
     for spec in data_files:
@@ -747,18 +758,20 @@ def _format_data_section(data_files: list[DataFileSpec]) -> str:
         entries.append(f"    {key_repr}: ({flag}, {payload_repr}),")
 
     dict_block = "_DATA_FILES: dict[str, tuple[bool, str]] = {\n" + "\n".join(entries) + "\n}"
-    helpers = ("def read_data_bytes(rel_path: str) -> bytes:\n"
-               '    """Read an embedded binary or text package data file as bytes."""\n'
-               '    key = rel_path.lstrip("/").replace("\\\\", "/")\n'
-               "    if key not in _DATA_FILES:\n"
-               '        raise FileNotFoundError(f"Package data file not found: {rel_path}")\n'
-               "    is_b64, content = _DATA_FILES[key]\n"
-               "    if is_b64:\n"
-               '        return base64.b64decode(content.encode("ascii"))\n'
-               '    return content.encode("utf-8")\n\n\n'
-               'def read_data_text(rel_path: str, encoding: str = "utf-8") -> str:\n'
-               '    """Read an embedded package data file as decoded text."""\n'
-               "    return read_data_bytes(rel_path).decode(encoding)")
+    helpers = (
+        "def read_data_bytes(rel_path: str) -> bytes:\n"
+        '    """Read an embedded binary or text package data file as bytes."""\n'
+        '    key = rel_path.lstrip("/").replace("\\\\", "/")\n'
+        "    if key not in _DATA_FILES:\n"
+        '        raise FileNotFoundError(f"Package data file not found: {rel_path}")\n'
+        "    is_b64, content = _DATA_FILES[key]\n"
+        "    if is_b64:\n"
+        '        return base64.b64decode(content.encode("ascii"))\n'
+        '    return content.encode("utf-8")\n\n\n'
+        'def read_data_text(rel_path: str, encoding: str = "utf-8") -> str:\n'
+        '    """Read an embedded package data file as decoded text."""\n'
+        "    return read_data_bytes(rel_path).decode(encoding)"
+    )
     return f"{dict_block}\n\n{helpers}"
 
 
@@ -772,14 +785,17 @@ def _format_cli_section(bundle: PackageBundle) -> str:
                         script_name=bundle.pkg_name,
                         target_module=fn.module_name,
                         target_attr=fn.final_name,
-                    ))
+                    )
+                )
                 break
 
     if not candidates:
-        return ("def main(argv: list[str] | None = None) -> int:\n"
-                '    """Default CLI entry point for consolidated package."""\n'
-                "    _ = argv\n"
-                f'    raise SystemExit("{bundle.pkg_name}: no CLI entry point defined")\n')
+        return (
+            "def main(argv: list[str] | None = None) -> int:\n"
+            '    """Default CLI entry point for consolidated package."""\n'
+            "    _ = argv\n"
+            f'    raise SystemExit("{bundle.pkg_name}: no CLI entry point defined")\n'
+        )
 
     lines: list[str] = [
         "def main(argv: list[str] | None = None) -> int:",
@@ -817,7 +833,8 @@ def _format_package_shim(bundle: PackageBundle) -> str:
     all_repr = ", ".join(json.dumps(s) for s in dedup_public)
 
     submodules = sorted({
-        mod_name for mod_name, _, _ in bundle.modules
+        mod_name
+        for mod_name, _, _ in bundle.modules
         if mod_name != bundle.pkg_name and not mod_name.endswith(".__init__")
     })
     submod_lines = [
@@ -851,8 +868,11 @@ def build_consolidated_source(bundle: PackageBundle) -> str:
     shim_block = _format_package_shim(bundle)
 
     has_cli = bool(bundle.cli_entrypoints) or any(fn.orig_name in {"main", "cli", "app"} for fn in bundle.functions)
-    main_block = ('if __name__ == "__main__":\n    raise SystemExit(main())'
-                  if has_cli else "# No CLI entry point detected in original package")
+    main_block = (
+        'if __name__ == "__main__":\n    raise SystemExit(main())'
+        if has_cli
+        else "# No CLI entry point detected in original package"
+    )
 
     parts = [
         f'"""Consolidated single-file build of package `{bundle.pkg_name}`."""',

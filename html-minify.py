@@ -115,12 +115,9 @@ def find_html_files(directory: Path) -> list[Path]:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Minify HTML files in the current directory in place.")
     parser.add_argument("--binary", default="min-html", help="min-html executable name or path (default: min-html)")
-    parser.add_argument("-j",
-                        "--workers",
-                        type=int,
-                        default=max(1,
-                                    os.cpu_count() or 1),
-                        help="number of files to process concurrently")
+    parser.add_argument(
+        "-j", "--workers", type=int, default=max(1, os.cpu_count() or 1), help="number of files to process concurrently"
+    )
     return parser
 
 

@@ -266,10 +266,13 @@ def validate_name(name: str) -> list[str]:
         raise ValidationError("Package name must not be empty.")
     if len(name) > MAX_PROJECT_NAME_LENGTH:
         raise ValidationError(
-            f"Package name exceeds maximum length of {MAX_PROJECT_NAME_LENGTH} characters (got {len(name)}).")
+            f"Package name exceeds maximum length of {MAX_PROJECT_NAME_LENGTH} characters (got {len(name)})."
+        )
     if not PEP508_NAME_RE.match(name):
-        raise ValidationError(f"Invalid package name '{name}': must start and end with an ASCII letter or "
-                              "digit and contain only ASCII letters, digits, '.', '_', or '-'.")
+        raise ValidationError(
+            f"Invalid package name '{name}': must start and end with an ASCII letter or "
+            "digit and contain only ASCII letters, digits, '.', '_', or '-'."
+        )
 
     warnings: list[str] = []
     normalized = normalize_name(name)
@@ -673,9 +676,9 @@ def generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]:
 
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
     for i in range(len(norm_q)):
-        add(norm_q[:i] + norm_q[i + 1:])
+        add(norm_q[:i] + norm_q[i + 1 :])
         for ch in alphabet:
-            add(norm_q[:i] + ch + norm_q[i + 1:])
+            add(norm_q[:i] + ch + norm_q[i + 1 :])
     for i in range(len(norm_q) + 1):
         for ch in alphabet:
             add(norm_q[:i] + ch + norm_q[i:])
@@ -838,7 +841,8 @@ async def recommend_alternatives(
                     strategy=cand.strategy,
                     score=_score_recommendation(norm_q, cand),
                     verified_offline=True,
-                ))
+                )
+            )
             continue
         if pypi_exists_fn is None:
             continue
@@ -851,15 +855,18 @@ async def recommend_alternatives(
                 strategy=cand.strategy,
                 score=_score_recommendation(norm_q, cand),
                 verified_offline=False,
-            ))
+            )
+        )
 
-    accepted.sort(key=lambda r: (
-        -r.score,
-        int(Levenshtein.distance(norm_q, r.normalized)),
-        STRATEGY_PRIORITY.get(r.strategy, 5),
-        len(r.normalized),
-        r.normalized,
-    ))
+    accepted.sort(
+        key=lambda r: (
+            -r.score,
+            int(Levenshtein.distance(norm_q, r.normalized)),
+            STRATEGY_PRIORITY.get(r.strategy, 5),
+            len(r.normalized),
+            r.normalized,
+        )
+    )
     return accepted[:limit]
 
 
@@ -869,7 +876,6 @@ async def recommend_alternatives(
 
 
 class _RetryableStatusError(Exception):
-
     def __init__(self, status_code: int) -> None:
         self.status_code = status_code
         super().__init__(f"Retryable HTTP status {status_code}")
@@ -889,7 +895,6 @@ class PyPIProjectInfo:
 
 
 class PyPIClient:
-
     def __init__(
         self,
         *,
@@ -925,10 +930,10 @@ class PyPIClient:
     async def _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
         url = f"{self.base_url}/{norm_name}/json"
         async for attempt in AsyncRetrying(
-                stop=stop_after_attempt(self.max_attempts),
-                wait=wait_exponential(multiplier=0.1, min=0.1, max=2.0),
-                retry=retry_if_exception(_is_retryable),
-                reraise=True,
+            stop=stop_after_attempt(self.max_attempts),
+            wait=wait_exponential(multiplier=0.1, min=0.1, max=2.0),
+            retry=retry_if_exception(_is_retryable),
+            reraise=True,
         ):
             with attempt:
                 response = await client.get(url)
@@ -966,16 +971,17 @@ class PyPIClient:
                     result = await self._fetch_once(client, norm)
                 else:
                     async with httpx.AsyncClient(
-                            timeout=self.timeout,
-                            headers=headers,
-                            transport=self._transport,
+                        timeout=self.timeout,
+                        headers=headers,
+                        transport=self._transport,
                     ) as owned_client:
                         result = await self._fetch_once(owned_client, norm)
             except PyPIClientError:
                 raise
             except _RetryableStatusError as exc:
                 raise PyPIClientError(
-                    f"PyPI rate limit or server error ({exc.status_code}) after retries for '{norm}'.") from exc
+                    f"PyPI rate limit or server error ({exc.status_code}) after retries for '{norm}'."
+                ) from exc
             except httpx.TimeoutException as exc:
                 raise PyPIClientError(f"Timed out querying PyPI for '{norm}'.") from exc
             except httpx.HTTPError as exc:
@@ -1222,7 +1228,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 distance=args.distance,
                 timeout=args.timeout,
                 concurrency=args.concurrency,
-            ))
+            )
+        )
         if args.json:
             print(result.to_json())
         else:
@@ -1230,25 +1237,23 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return result.status.exit_code
     except ValidationError as exc:
         if args.json:
-            print(json.dumps(
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "error": str(exc)
-                },
-                sort_keys=True,
-            ))
+            print(
+                json.dumps(
+                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
+                    sort_keys=True,
+                )
+            )
         else:
             print(f"Invalid input: {exc}", file=sys.stderr)
         return 3
     except (PyPIClientError, IndexLoadError) as exc:
         if args.json:
-            print(json.dumps(
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "error": str(exc)
-                },
-                sort_keys=True,
-            ))
+            print(
+                json.dumps(
+                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
+                    sort_keys=True,
+                )
+            )
         else:
             print(f"Error: {exc}", file=sys.stderr)
         return 4
@@ -1256,13 +1261,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
         if args.verbose:
             raise
         if args.json:
-            print(json.dumps(
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "error": str(exc)
-                },
-                sort_keys=True,
-            ))
+            print(
+                json.dumps(
+                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
+                    sort_keys=True,
+                )
+            )
         else:
             print(
                 f"Internal error: {exc} (report issues at {GITHUB_ISSUES_URL})",
@@ -1291,7 +1295,8 @@ def _cmd_index(args: argparse.Namespace) -> int:
                     },
                     sort_keys=True,
                     indent=2,
-                ))
+                )
+            )
         else:
             print(f"Source path:  {st.source_path}")
             print(f"File size:    {st.file_size_bytes} bytes")

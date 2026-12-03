@@ -118,11 +118,11 @@ def purge_system() -> None:
 
     # Custom track bar progress
     with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(bar_width=30),
-            TaskProgressColumn(),
-            console=console,
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=30),
+        TaskProgressColumn(),
+        console=console,
     ) as progress:
         # Task 1: Clean targeted dirs
         dir_task = progress.add_task("[yellow]Purging targeted directories...", total=None)
@@ -211,7 +211,8 @@ def purge_system() -> None:
             border_style="green",
             title="[bold green]✨ Run Successful[/bold green]",
             expand=False,
-        ))
+        )
+    )
 
 
 if __name__ == "__main__":

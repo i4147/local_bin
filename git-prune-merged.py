@@ -128,7 +128,6 @@ class Console:
 
 
 class Git:
-
     def __init__(self, cwd: Path) -> None:
         "Initialize the instance state from the supplied arguments."
         self.cwd = cwd
@@ -210,17 +209,19 @@ def list_branches(git: Git, scope: Scope, remote: str) -> list[Branch]:
         if scope == "remote" and name == "HEAD":
             continue
         display = name if scope == "local" else f"{remote}/{name}"
-        branches.append(Branch(
-            scope,
-            name,
-            display,
-            refname,
-            sha,
-            int(stamp or 0),
-            author,
-            subject,
-            track == "[gone]",
-        ))
+        branches.append(
+            Branch(
+                scope,
+                name,
+                display,
+                refname,
+                sha,
+                int(stamp or 0),
+                author,
+                subject,
+                track == "[gone]",
+            )
+        )
     return branches
 
 
@@ -315,7 +316,7 @@ def status(branch: Branch) -> str:
 
 
 def clip(text: str, size: int) -> str:
-    return text if len(text) <= size else text[:max(1, size - 1)] + "~"
+    return text if len(text) <= size else text[: max(1, size - 1)] + "~"
 
 
 def render(branches: Sequence[Branch], now: float, color: bool, width: int) -> list[str]:
@@ -449,9 +450,7 @@ def run(opts: Options) -> int:
         local_locked[current] = "current branch"
     locked: dict[Scope, dict[str, str]] = {
         "local": local_locked,
-        "remote": {
-            short: "base branch"
-        },
+        "remote": {short: "base branch"},
     }
     result = scan(git, opts, con, base, locked)
     candidates = result.candidates
@@ -459,9 +458,7 @@ def run(opts: Options) -> int:
         payload = {
             "base": base,
             "candidates": [asdict(item) for item in candidates],
-            "skipped": [{
-                **asdict(item), "reason": reason
-            } for item, reason in result.skipped],
+            "skipped": [{**asdict(item), "reason": reason} for item, reason in result.skipped],
             "unmerged": result.unmerged,
             "filtered": result.filtered,
         }
@@ -475,8 +472,10 @@ def run(opts: Options) -> int:
             con.say(line)
         con.say()
     squash_count = sum(1 for item in candidates if item.kind == "squash")
-    con.say(f"{len(candidates)} deletable ({len(candidates) - squash_count} merged, {squash_count} squash-merged); "
-            f"kept {len(result.skipped)} protected, {result.unmerged} unmerged, {result.filtered} filtered out")
+    con.say(
+        f"{len(candidates)} deletable ({len(candidates) - squash_count} merged, {squash_count} squash-merged); "
+        f"kept {len(result.skipped)} protected, {result.unmerged} unmerged, {result.filtered} filtered out"
+    )
     if opts.show_skipped:
         for item, reason in result.skipped:
             con.say(f"  keep  {item.display}  ({reason})")
@@ -498,18 +497,16 @@ def run(opts: Options) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(
-        description="List and bulk-delete branches that are already merged into the base branch.")
+        description="List and bulk-delete branches that are already merged into the base branch."
+    )
     parser.add_argument("patterns", nargs="*", metavar="PATTERN", help="only consider branches matching these globs")
     parser.add_argument("-C", "--repo", type=Path, default=Path(), help="repository path (default: current directory)")
-    parser.add_argument("-b",
-                        "--base",
-                        default=None,
-                        help="base ref to compare against (default: remote HEAD, main or master)")
-    parser.add_argument("-s",
-                        "--scope",
-                        choices=["local", "remote", "both"],
-                        default="local",
-                        help="which branches to consider")
+    parser.add_argument(
+        "-b", "--base", default=None, help="base ref to compare against (default: remote HEAD, main or master)"
+    )
+    parser.add_argument(
+        "-s", "--scope", choices=["local", "remote", "both"], default="local", help="which branches to consider"
+    )
     parser.add_argument("--remote", default="origin", help="remote name (default: origin)")
     parser.add_argument(
         "-x",
@@ -519,10 +516,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="GLOB",
         help="skip branches matching this glob (repeatable)",
     )
-    parser.add_argument("-e",
-                        "--regex",
-                        default=None,
-                        help="only consider branch names matching this regular expression")
+    parser.add_argument(
+        "-e", "--regex", default=None, help="only consider branch names matching this regular expression"
+    )
     parser.add_argument(
         "--older-than",
         type=int,
@@ -531,32 +527,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="only branches whose last commit is older than DAYS",
     )
     parser.add_argument("--author", default=None, help="only branches whose last commit author contains this text")
-    parser.add_argument("-p",
-                        "--protect",
-                        action="append",
-                        default=[],
-                        metavar="GLOB",
-                        help="extra protected branch globs (repeatable)")
+    parser.add_argument(
+        "-p", "--protect", action="append", default=[], metavar="GLOB", help="extra protected branch globs (repeatable)"
+    )
     parser.add_argument(
         "--no-default-protect",
         action="store_true",
         default=False,
         help=f"do not protect {', '.join(DEFAULT_PROTECTED)}",
     )
-    parser.add_argument("--squash",
-                        action="store_true",
-                        default=False,
-                        help="also detect squash/rebase-merged branches (git 2.38+)")
-    parser.add_argument("-F",
-                        "--fetch",
-                        action="store_true",
-                        default=False,
-                        help="run 'git fetch --prune' on the remote first")
-    parser.add_argument("-d",
-                        "--delete",
-                        action="store_true",
-                        default=False,
-                        help="delete the listed branches after confirmation")
+    parser.add_argument(
+        "--squash", action="store_true", default=False, help="also detect squash/rebase-merged branches (git 2.38+)"
+    )
+    parser.add_argument(
+        "-F", "--fetch", action="store_true", default=False, help="run 'git fetch --prune' on the remote first"
+    )
+    parser.add_argument(
+        "-d", "--delete", action="store_true", default=False, help="delete the listed branches after confirmation"
+    )
     parser.add_argument("-y", "--yes", action="store_true", default=False, help="skip the confirmation prompt")
     parser.add_argument(
         "-n",
@@ -571,15 +559,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="list protected and checked-out branches that were kept",
     )
-    parser.add_argument("--json",
-                        dest="as_json",
-                        action="store_true",
-                        default=False,
-                        help="print machine-readable output (no deletion)")
-    parser.add_argument("--undo-file",
-                        type=Path,
-                        default=None,
-                        help="write a shell script that restores the deleted branches")
+    parser.add_argument(
+        "--json", dest="as_json", action="store_true", default=False, help="print machine-readable output (no deletion)"
+    )
+    parser.add_argument(
+        "--undo-file", type=Path, default=None, help="write a shell script that restores the deleted branches"
+    )
     parser.add_argument("--no-color", action="store_true", default=False, help="disable colored output")
     return parser
 
