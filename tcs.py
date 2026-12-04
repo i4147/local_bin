@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import ast
 import builtins
 import keyword
@@ -8,7 +9,7 @@ import sys
 from collections import Counter
 from itertools import count, product
 from pathlib import Path
-from typing import Any
+from typing import Iterator, Any
 
 TEXT1: str = "Return full type-annotated code in one markdown block, no docstrings & no comments"
 USAGE: str = """\
@@ -40,12 +41,12 @@ BLOCK_NODES: tuple[Any, ...] = (
 )
 
 
-def die(msg, code: int = 1) -> None:
+def die(msg: str, code: int = 1) -> None:
     print(msg, file=sys.stderr)
     sys.exit(code)
 
 
-def send_to_clipboard(text) -> bool:
+def send_to_clipboard(text: str) -> bool:
     try:
         proc = subprocess.run(
             ["termux-clipboard-set"],
@@ -67,7 +68,7 @@ def send_to_clipboard(text) -> bool:
 
 
 class Stripper(ast.NodeTransformer):
-    def _drop_docstring(self, node) -> None:
+    def _drop_docstring(self, node: cst.CSTNode) -> None:
         if node.body:
             first = node.body[0]
             if (
@@ -77,41 +78,41 @@ class Stripper(ast.NodeTransformer):
             ):
                 node.body = node.body[1:]
 
-    def _scope(self, node):
+    def _scope(self, node: cst.CSTNode):
         self._drop_docstring(node)
         return self.generic_visit(node)
 
     visit_Module = _scope
     visit_ClassDef = _scope
 
-    def visit_FunctionDef(self, node):
+    def visit_FunctionDef(self, node: cst.FunctionDef):
         node.returns = None
         return self._scope(node)
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def visit_arg(self, node):
+    def visit_arg(self, node: cst.CSTNode) -> cst.CSTNode:
         node.annotation = None
         return node
 
-    def visit_AnnAssign(self, node):
+    def visit_AnnAssign(self, node: cst.AnnAssign):
         if node.value is None:
             return None
         return ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
 
-    def visit_ImportFrom(self, node):
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> cst.ImportFrom | None:
         if node.module == "__future__":
             return None
         return node
 
 
-def _fill_empty_blocks(tree) -> None:
+def _fill_empty_blocks(tree: ast.AST) -> None:
     for node in ast.walk(tree):
         if isinstance(node, BLOCK_NODES) and not node.body:
             node.body = [ast.Pass()]
 
 
-def _all_identifiers(tree):
+def _all_identifiers(tree: ast.AST):
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
@@ -135,7 +136,7 @@ def _all_identifiers(tree):
     return names
 
 
-def _unsafe_names(tree):
+def _unsafe_names(tree: ast.AST):
     unsafe = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
@@ -162,7 +163,7 @@ def _unsafe_names(tree):
     return unsafe
 
 
-def _name_stats(tree) -> tuple[Any, ...]:
+def _name_stats(tree: ast.AST) -> tuple[Any, ...]:
     defined = set()
     freq = Counter()
     for node in ast.walk(tree):
@@ -182,7 +183,7 @@ def _name_stats(tree) -> tuple[Any, ...]:
     return defined, freq
 
 
-def _short_names(taken):
+def _short_names(taken: Any) -> Iterator[str]:
     for size in count(1):
         for chars in product(string.ascii_letters, repeat=size):
             name = "".join(chars)
@@ -191,43 +192,43 @@ def _short_names(taken):
 
 
 class Renamer(ast.NodeTransformer):
-    def __init__(self, mapping) -> None:
+    def __init__(self, mapping: dict[str, Any]) -> None:
         self.m = mapping
 
-    def _r(self, name):
+    def _r(self, name: str):
         return self.m.get(name, name)
 
-    def visit_Name(self, node):
+    def visit_Name(self, node: cst.Name) -> cst.Name:
         node.id = self._r(node.id)
         return node
 
-    def visit_arg(self, node):
+    def visit_arg(self, node: cst.CSTNode):
         node.arg = self._r(node.arg)
         return self.generic_visit(node)
 
-    def visit_FunctionDef(self, node):
+    def visit_FunctionDef(self, node: cst.FunctionDef):
         node.name = self._r(node.name)
         return self.generic_visit(node)
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def visit_ClassDef(self, node):
+    def visit_ClassDef(self, node: cst.ClassDef):
         node.name = self._r(node.name)
         return self.generic_visit(node)
 
-    def visit_ExceptHandler(self, node):
+    def visit_ExceptHandler(self, node: cst.ExceptHandler):
         if node.name:
             node.name = self._r(node.name)
         return self.generic_visit(node)
 
-    def visit_Global(self, node):
+    def visit_Global(self, node: cst.Global) -> cst.Global:
         node.names = [self._r(n) for n in node.names]
         return node
 
     visit_Nonlocal = visit_Global
 
 
-def rename_identifiers(tree):
+def rename_identifiers(tree: ast.AST):
     defined, freq = _name_stats(tree)
     unsafe = _unsafe_names(tree)
     targets = [n for n in defined if n not in unsafe and n not in RESERVED and not n.startswith("__")]
@@ -238,7 +239,7 @@ def rename_identifiers(tree):
     return Renamer(mapping).visit(tree)
 
 
-def _shrink_indent(code):
+def _shrink_indent(code: str) -> str:
     out = []
     for line in code.splitlines():
         stripped = line.lstrip(" ")
@@ -247,7 +248,7 @@ def _shrink_indent(code):
     return "\n".join(out) + "\n" if out else ""
 
 
-def compress_source(source):
+def compress_source(source: str):
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -263,7 +264,7 @@ def compress_source(source):
     return code
 
 
-def is_python_file(path, source) -> bool:
+def is_python_file(path: Path, source: str) -> bool:
     if path.suffix.lower() == ".py":
         return True
     if path.suffix == "":
@@ -275,26 +276,26 @@ def is_python_file(path, source) -> bool:
     return False
 
 
-def strip_x(source):
+def strip_x(source: str):
     try:
         import libcst as cst
         from libcst import RemovalSentinel
     except ImportError:
         return None
 
-    def is_string_expr(expr) -> bool:
+    def is_string_expr(expr: ast.expr) -> bool:
         return isinstance(expr.value, (cst.SimpleString, cst.ConcatenatedString))
 
-    def is_docstring_stmt(stmt):
+    def is_docstring_stmt(stmt: ast.stmt) -> bool:
         if not isinstance(stmt, cst.SimpleStatementLine) or len(stmt.body) != 1:
             return False
         s = stmt.body[0]
         return isinstance(s, cst.Expr) and is_string_expr(s)
 
-    def is_docstring_small(s):
+    def is_docstring_small(s: Any) -> bool:
         return isinstance(s, cst.Expr) and is_string_expr(s)
 
-    def is_future_import_line(stmt):
+    def is_future_import_line(stmt: ast.stmt) -> bool:
         if not isinstance(stmt, cst.SimpleStatementLine) or len(stmt.body) != 1:
             return False
         s = stmt.body[0]
@@ -303,7 +304,7 @@ def strip_x(source):
         m = s.module
         return isinstance(m, cst.Name) and m.value == "__future__"
 
-    def strip_suite(suite):
+    def strip_suite(suite: Any):
         if isinstance(suite, cst.IndentedBlock):
             body = list(suite.body)
             if body and is_docstring_stmt(body[0]):
@@ -321,7 +322,7 @@ def strip_x(source):
         return suite
 
     class XStripper(cst.CSTTransformer):
-        def leave_TrailingWhitespace(self, orig, updated):
+        def leave_TrailingWhitespace(self, orig: Any, updated: Any) -> cst.CSTNode:
             if updated.comment is not None:
                 return updated.with_changes(
                     comment=None,
@@ -329,10 +330,10 @@ def strip_x(source):
                 )
             return updated
 
-        def leave_EmptyLine(self, orig, updated):
+        def leave_EmptyLine(self, orig: Any, updated: Any) -> cst.CSTNode:
             return RemovalSentinel.REMOVE
 
-        def leave_Module(self, orig, updated):
+        def leave_Module(self, orig: Any, updated: Any) -> cst.CSTNode:
             body = list(updated.body)
             if body and is_docstring_stmt(body[0]):
                 body = body[1:]
@@ -343,10 +344,10 @@ def strip_x(source):
                 footer=[],
             )
 
-        def leave_ClassDef(self, orig, updated):
+        def leave_ClassDef(self, orig: Any, updated: Any) -> cst.CSTNode:
             return updated.with_changes(body=strip_suite(updated.body))
 
-        def leave_FunctionDef(self, orig, updated):
+        def leave_FunctionDef(self, orig: Any, updated: Any) -> cst.CSTNode:
             return updated.with_changes(body=strip_suite(updated.body))
 
         leave_AsyncFunctionDef = leave_FunctionDef
@@ -359,12 +360,12 @@ def strip_x(source):
 
 
 def build_payload(
-    path,
-    source,
-    ranged,
-    mangle,
-    strip,
-):
+    path: Path,
+    source: str,
+    ranged: Any,
+    mangle: Any,
+    strip: Any,
+) -> str:
     if strip:
         if not is_python_file(path, source):
             print("Note: -x only applies to Python files; copied as-is.", file=sys.stderr)
@@ -390,7 +391,7 @@ def build_payload(
     return source
 
 
-def main(argv) -> None:
+def main(argv: list[str]) -> None:
     raw = argv[1:]
     mangle = False
     strip = False

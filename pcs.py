@@ -36,7 +36,7 @@ else:
         cst = None
         HAS_LIBCST = False
 
-TEXT1: str = "Add any recommended features & flags, final code must pass ty (typechecker) and mypy without error, Return full refactored & type-annotated code in one markdown block"
+TEXT1: str = "Add any recommended features & flags, while preserving orig behaviour, final code must pass ty (typechecker) and mypy without error, Return full refactored & type-annotated code in one markdown block"
 USAGE: str = """\
 Usage: {prog} <path> [start [end]] [-m|--mangle | -x]
        {prog} <path> -s <line> [<line> ...] [-m|--mangle | -x]

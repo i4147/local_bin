@@ -1638,9 +1638,9 @@ _FONT_CANDIDATES: tuple[str, ...] = (
     "/system/fonts/NotoSans-Regular.ttf",
     "/system/fonts/NotoSansSC-Regular.otf",
     "/system/fonts/NotoSansCJK-Regular.ttc",
-    "#!/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "#!/data/data/com.termux/files/usr/share/fonts/TTF/Tinos-Regular.ttf",
-    "#!/data/data/com.termux/files/usr/share/fonts/TTF/Roboto-Regular.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/TTF/Tinos-Regular.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/TTF/Roboto-Regular.ttf",
     # Debian/Ubuntu
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",

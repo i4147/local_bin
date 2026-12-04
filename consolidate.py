@@ -1127,7 +1127,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-l",
         "--log-file",
         type=Path,
-        default=Path("#!/data/data/com.termux/files/home/tmp/apps/consolidate.log"),
+        default=Path("/data/data/com.termux/files/home/tmp/apps/consolidate.log"),
         help="loguru log file (default: next to the output file with .log suffix)",
     )
     return parser

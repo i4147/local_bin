@@ -11,6 +11,7 @@ Supported:
 Usage:
   python3 archive_tree.py ARCHIVE [-s] [-L DEPTH]
 """
+from __future__ import annotations
 
 import argparse
 import bz2
@@ -22,9 +23,10 @@ import os
 import sys
 import tarfile
 import zipfile
+from typing import Any
 
 # Compression wrappers recognised by extension (used when there is no magic).
-CODEC_EXT = {
+CODEC_EXT: dict[str, str] = {
     ".gz": "gzip",
     ".bz2": "bz2",
     ".xz": "xz",
@@ -36,7 +38,7 @@ CODEC_EXT = {
 }
 
 # Magic bytes for codecs that have a reliable signature.
-MAGIC = [
+MAGIC: list[tuple[bytes, str]] = [
     (b"\x1f\x8b", "gzip"),
     (b"BZh", "bz2"),
     (b"\xfd7zXZ\x00", "xz"),
@@ -45,8 +47,8 @@ MAGIC = [
     (b"\xff\x06\x00\x00sNaPpY", "snappy"),  # snappy framing format
 ]
 
-SEVENZIP_MAGIC = b"7z\xbc\xaf\x27\x1c"
-ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06")
+SEVENZIP_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"
+ZIP_MAGICS: tuple[bytes, bytes] = (b"PK\x03\x04", b"PK\x05\x06")
 
 
 class ArchiveError(Exception):
@@ -56,26 +58,26 @@ class ArchiveError(Exception):
 # ---------------------------------------------------------------- decompression
 
 
-def _need(module_name, pip_name):
+def _need(module_name: str, pip_name: str):
     try:
         return importlib.import_module(module_name)
     except ImportError:
         raise ArchiveError(f"missing module '{module_name}', install with: pip install {pip_name}")
 
 
-def _dec_gzip(data):
+def _dec_gzip(data: Any):
     return gzip.decompress(data)
 
 
-def _dec_bz2(data):
+def _dec_bz2(data: Any):
     return bz2.decompress(data)
 
 
-def _dec_xz(data):
+def _dec_xz(data: Any):
     return lzma.decompress(data)
 
 
-def _dec_zstd(data):
+def _dec_zstd(data: Any):
     try:
         # Python 3.14+ ships zstd in the standard library.
         from compression import zstd as stdzstd
@@ -88,17 +90,17 @@ def _dec_zstd(data):
             return reader.read()
 
 
-def _dec_lz4(data):
+def _dec_lz4(data: Any):
     lz4frame = _need("lz4.frame", "lz4")
     return lz4frame.decompress(data)
 
 
-def _dec_brotli(data):
+def _dec_brotli(data: Any):
     brotli = _need("brotli", "brotli")
     return brotli.decompress(data)
 
 
-def _dec_snappy(data):
+def _dec_snappy(data: Any) -> bytes:
     cramjam = _need("cramjam", "cramjam")
     # Framed format first (.sz files are normally framed); raw as fallback.
     try:
@@ -107,7 +109,7 @@ def _dec_snappy(data):
         return bytes(cramjam.snappy.decompress_raw(data))
 
 
-DECODERS = {
+DECODERS: dict[str, Any] = {
     "gzip": _dec_gzip,
     "bz2": _dec_bz2,
     "xz": _dec_xz,
@@ -118,7 +120,7 @@ DECODERS = {
 }
 
 
-def decompress(codec, data):
+def decompress(codec: str, data: Any):
     try:
         return DECODERS[codec](data)
     except ArchiveError:
@@ -131,7 +133,7 @@ def decompress(codec, data):
 # Every reader returns a list of (path, is_dir, size_or_None).
 
 
-def tar_entries(path=None, data=None):
+def tar_entries(path: str | None = None, data: Any = None):
     try:
         if path is not None:
             tf = tarfile.open(path, "r:*")
@@ -143,12 +145,12 @@ def tar_entries(path=None, data=None):
         raise ArchiveError(f"not a valid tar stream: {e}")
 
 
-def zip_entries(path):
+def zip_entries(path: str) -> list[tuple[bool,]]:
     with zipfile.ZipFile(path) as z:
         return [(i.filename, i.is_dir(), i.file_size) for i in z.infolist()]
 
 
-def sevenzip_entries(path):
+def sevenzip_entries(path: str):
     py7zr = _need("py7zr", "py7zr")
     with py7zr.SevenZipFile(path, "r") as z:
         out = []
@@ -161,19 +163,19 @@ def sevenzip_entries(path):
 # ---------------------------------------------------------------- detection
 
 
-def detect_codec(head, name):
+def detect_codec(head: str, name: str):
     for magic, codec in MAGIC:
         if head.startswith(magic):
             return codec
     return CODEC_EXT.get(os.path.splitext(name)[1])
 
 
-def strip_codec_ext(name):
+def strip_codec_ext(name: str) -> str:
     root, ext = os.path.splitext(name)
     return root if ext in CODEC_EXT else name
 
 
-def load_entries(path):
+def load_entries(path: str):
     name = os.path.basename(path)
     lname = name.lower()
 
@@ -205,7 +207,7 @@ def load_entries(path):
 # ---------------------------------------------------------------- tree building
 
 
-def build_tree(entries):
+def build_tree(entries: list[Any]):
     root = {}
     for path, is_dir, size in entries:
         parts = [p for p in path.replace("\\", "/").split("/") if p not in ("", ".")]
@@ -228,7 +230,7 @@ def build_tree(entries):
     return root
 
 
-def count_nodes(node):
+def count_nodes(node: dict[str, Any]) -> tuple[int, int]:
     dirs = files = 0
     for value in node.values():
         if isinstance(value, dict):
@@ -241,14 +243,14 @@ def count_nodes(node):
     return dirs, files
 
 
-def human(n):
+def human(n: int) -> str | None:
     for unit in ("B", "KiB", "MiB", "GiB"):
         if n < 1024 or unit == "GiB":
             return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
         n /= 1024
 
 
-def print_tree(node, prefix="", sizes=False, max_depth=None, depth=1):
+def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1) -> None:
     if max_depth is not None and depth > max_depth:
         return
     # Directories first, then files, each alphabetically.
@@ -264,7 +266,7 @@ def print_tree(node, prefix="", sizes=False, max_depth=None, depth=1):
             print(f"{prefix}{connector}{name}{label}")
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description="Show the folder tree inside an archive.")
     parser.add_argument("archive", help="path to the archive")
     parser.add_argument("-s", "--sizes", action="store_true", help="show file sizes")

@@ -23,11 +23,12 @@ from pathlib import Path
 
 import libcst as cst
 from loguru import logger
+from typing import Any
 
-SKIP_DIRS = {".git", ".hg", ".venv", "venv", "env", "__pycache__", "node_modules", "site-packages", "build", "dist"}
+SKIP_DIRS: set[str] = {".git", ".hg", ".venv", "venv", "env", "__pycache__", "node_modules", "site-packages", "build", "dist"}
 
 # Platform-specific, optional or side-effecting: these are often lazy on purpose.
-KEEP_LAZY = {
+KEEP_LAZY: set[str] = {
     "__future__",
     "this",
     "antigravity",
@@ -54,7 +55,7 @@ KEEP_LAZY = {
     "ctypes.wintypes",
 }
 
-SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+SCOPES: tuple[Any, ...] = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
 # A key is (module, name_or_None, asname_or_None).
 Key = tuple
@@ -188,7 +189,7 @@ class Hoister(cst.CSTTransformer):
         self.approved = approved
         self.found: dict[Key, None] = {}
 
-    def split(self, stmt):
+    def split(self, stmt: ast.stmt):
         """Return the statement to keep, or None if everything was hoisted."""
         if not isinstance(stmt, (cst.Import, cst.ImportFrom)):
             return stmt
@@ -210,7 +211,7 @@ class Hoister(cst.CSTTransformer):
             changes.update(lpar=None, rpar=None)
         return stmt.with_changes(**changes)
 
-    def strip_block(self, block):
+    def strip_block(self, block: Any):
         if not isinstance(block, cst.IndentedBlock):
             return block  # one-line suites are left untouched
         body, pending = [], []
@@ -237,14 +238,14 @@ class Hoister(cst.CSTTransformer):
             changes["footer"] = [*pending, *block.footer]
         return block.with_changes(**changes)
 
-    def leave_FunctionDef(self, original_node, updated_node):
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.CSTNode:
         return updated_node.with_changes(body=self.strip_block(updated_node.body))
 
-    def leave_ClassDef(self, original_node, updated_node):
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.CSTNode:
         return updated_node.with_changes(body=self.strip_block(updated_node.body))
 
 
-def is_docstring(stmt) -> bool:
+def is_docstring(stmt: ast.stmt) -> bool:
     return (
         isinstance(stmt, cst.SimpleStatementLine)
         and len(stmt.body) == 1
@@ -253,7 +254,7 @@ def is_docstring(stmt) -> bool:
     )
 
 
-def is_import_line(stmt) -> bool:
+def is_import_line(stmt: ast.stmt) -> bool:
     return isinstance(stmt, cst.SimpleStatementLine) and all(
         isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body
     )
@@ -357,7 +358,7 @@ def prune_type_checking(module: cst.Module, hoisted: set) -> cst.Module:
 class _Skeleton(ast.NodeTransformer):
     """Drop imports and `pass` so only the real code is compared."""
 
-    def generic_visit(self, node):
+    def generic_visit(self, node: cst.CSTNode) -> ast.AST | None:
         super().generic_visit(node)
         for field in ("body", "orelse", "finalbody"):
             stmts = getattr(node, field, None)
@@ -376,7 +377,7 @@ def verify(old: bytes, new: bytes, filename: str) -> None:
     compile(new, filename, "exec", dont_inherit=True)
     a, b = ast.parse(old), ast.parse(new)
 
-    def keys(tree):
+    def keys(tree: ast.AST):
         return Counter(k for n in ast.walk(tree) for k in ast_keys(n))
 
     before, after = keys(a), keys(b)

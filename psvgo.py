@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from xml.parsers import expat
 
-__version__ = "4.1.0"
+__version__: str = "4.1.0"
 VERSION: str = __version__
 EXIT_SUCCESS: int = 0
 EXIT_FAILURE: int = 1
@@ -3392,8 +3392,8 @@ def parse_svg(data: str, from_file: str | None = None) -> Document:
     return root
 
 
-_TEXT_ENTITIES = {"&": "&amp;", "'": "&apos;", '"': "&quot;", ">": "&gt;", "<": "&lt;"}
-_VALUE_ENTITIES = {"&": "&amp;", '"': "&quot;", ">": "&gt;", "<": "&lt;"}
+_TEXT_ENTITIES: dict[str, str] = {"&": "&amp;", "'": "&apos;", '"': "&quot;", ">": "&gt;", "<": "&lt;"}
+_VALUE_ENTITIES: dict[str, str] = {"&": "&amp;", '"': "&quot;", ">": "&gt;", "<": "&lt;"}
 _REG_TEXT_ENTITIES = re.compile("[&'\"<>]")
 _REG_VALUE_ENTITIES = re.compile('[&"<>]')
 
@@ -3679,7 +3679,7 @@ def parse_declarations(css: str) -> list[CssDeclaration]:
     return declarations
 
 
-_COMBINATOR_CHARS = ">+~"
+_COMBINATOR_CHARS: str = ">+~"
 
 
 @dataclass
@@ -4873,7 +4873,7 @@ def _minify_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
 
 
 _GENERATE_ID_CHARS: tuple[str, ...] = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-_MAX_ID_INDEX = len(_GENERATE_ID_CHARS) - 1
+_MAX_ID_INDEX: int = len(_GENERATE_ID_CHARS) - 1
 
 
 def _has_string_prefix(value: str, prefixes: Sequence[str]) -> bool:
@@ -5072,8 +5072,8 @@ def _round_view_box_number(value: str, precision: int) -> str:
     return js_number_string(js_to_fixed(parsed, precision))
 
 
-_R_NUMBER_COLOR = r"([+-]?(?:\d*\.?\d+|\d+\.?)%?)"
-_R_COMMA_COLOR = r"(?:\s*,\s*|\s+)"
+_R_NUMBER_COLOR: str = r"([+-]?(?:\d*\.?\d+|\d+\.?)%?)"
+_R_COMMA_COLOR: str = r"(?:\s*,\s*|\s+)"
 _REG_RGB_COLOR = re.compile(
     r"^rgb\(\s*" + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + r"\s*\)$"
 )
@@ -7426,7 +7426,7 @@ def _remove_xmlns(root: Document, params: dict[str, Any], info: dict[str, Any]) 
     return {"element": {"enter": enter}}
 
 
-_ADD_ATTRIBUTES_ENOCLS = (
+_ADD_ATTRIBUTES_ENOCLS: str = (
     'Error in plugin "addAttributesToSVGElement": absent parameters.\n'
     'It should have a list of "attributes" or one "attribute".\n'
     "Config example:\n"
@@ -7494,7 +7494,7 @@ def _add_attributes_to_svg_element(
     return {"element": {"enter": enter}}
 
 
-_ADD_CLASSES_ENOCLS = (
+_ADD_CLASSES_ENOCLS: str = (
     'Error in plugin "addClassesToSVGElement": absent parameters.\n'
     'It should have a list of classes in "classNames" or one "className".\n'
     "Config example:\n"
@@ -8581,7 +8581,7 @@ def optimize(input_svg: str, config: Mapping[str, Any] | None = None) -> dict[st
     return {"data": output}
 
 
-HELP_TEXT = (
+HELP_TEXT: str = (
     "Usage: svgo [options] [INPUT...]\n"
     "\n"
     "SVGO is a Node.js library and command-line application for optimizing vector\n"
@@ -8620,7 +8620,7 @@ HELP_TEXT = (
     "  --no-color                 Output plain text without color\n"
     "  -h, --help                 display help for command\n"
 )
-VERSION_TEXT = "4.1.0\n"
+VERSION_TEXT: str = "4.1.0\n"
 import errno
 import time
 

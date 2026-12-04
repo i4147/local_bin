@@ -5,8 +5,9 @@ import hashlib
 import re
 from pathlib import Path
 from multiprocessing import Pool
+from typing import Any
 
-ROOT = Path(".")
+ROOT: Path = Path(".")
 ASSETS = ROOT / "assets"
 CSS_DIR = ASSETS / "css"
 JS_DIR = ASSETS / "js"
@@ -14,7 +15,7 @@ JS_DIR = ASSETS / "js"
 STYLE_RE = re.compile(r"[ \t]*<style\b[^>]*>(.*?)</style>[ \t]*\n?", re.S | re.I)
 SCRIPT_RE = re.compile(r"[ \t]*<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>[ \t]*\n?", re.S | re.I)
 
-seen = {}  # hash -> relative asset path (dedupe across all files)
+seen: dict[str, Any] = {}  # hash -> relative asset path (dedupe across all files)
 
 
 def asset_for(kind: str, content: str) -> Path:
@@ -45,7 +46,7 @@ def process(html_path: Path) -> str:
 
     changed = False
 
-    def sub_style(m):
+    def sub_style(m: re.Match[str]) -> str:
         nonlocal changed
         content = m.group(1).strip()
         if not content:
@@ -54,7 +55,7 @@ def process(html_path: Path) -> str:
         href = rel_link(asset_for("css", content), html_path)
         return f'<link rel="stylesheet" href="{href}">\n'
 
-    def sub_script(m):
+    def sub_script(m: re.Match[str]) -> str:
         nonlocal changed
         content = m.group(1).strip()
         if not content:
@@ -72,7 +73,7 @@ def process(html_path: Path) -> str:
     return f"PASS {html_path}"
 
 
-def main():
+def main() -> None:
     html_files = [p for p in ROOT.rglob("*.html") if p.is_file() and ASSETS not in p.parents]
     print(f"Found {len(html_files)} HTML files")
     with Pool() as pool:

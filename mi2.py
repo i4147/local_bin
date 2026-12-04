@@ -923,7 +923,7 @@ def resolve_worker_count(jobs_arg: str) -> int:
     is_termux = bool(
         os.environ.get("TERMUX_VERSION")
         or "com.termux" in os.environ.get("PREFIX", "")
-        or Path("#!/data/data/com.termux").exists()
+        or Path("/data/data/com.termux").exists()
     )
 
     # Check cgroup / affinity limits if available

@@ -77,7 +77,7 @@ class InvalidPythonError(ValueError):
 def is_termux() -> bool:
     if "TERMUX_VERSION" in os.environ or "PREFIX" in os.environ and "com.termux" in os.environ["PREFIX"]:
         return True
-    return Path("#!/data/data/com.termux").exists()
+    return Path("/data/data/com.termux").exists()
 
 
 def resolve_worker_count(jobs_arg: str) -> int:

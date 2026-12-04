@@ -1,5 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"Utilities for termux cleaner."
 
 from __future__ import annotations
 
@@ -69,7 +68,7 @@ def expand_and_resolve(pattern: str) -> list[str]:
 def purge_system() -> None:
     deleted_count = 0
     total = 0
-    before = gsz("#!/data/data/com.termux")
+    before = gsz("/data/data/com.termux")
     before += gsz("/sdcard")
 
     for pattern in DIRS_TO_DELETE:
@@ -98,7 +97,7 @@ def purge_system() -> None:
                     except Exception as e:
                         print(f"[!] Error removing file {file_path}: {e}")
 
-    after = gsz("#!/data/data/com.termux")
+    after = gsz("/data/data/com.termux")
     after += gsz("/sdcard")
     diff_size = before - after
     print(f"space freed: {fsz(diff_size)}")

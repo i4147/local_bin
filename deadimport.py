@@ -39,13 +39,14 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Iterable
 
 try:
     import libcst as cst
 except ImportError:
     cst = None
 
-VERSION = "1.0.0"
+VERSION: str = "1.0.0"
 
 
 # --------------------------------------------------------------------------
@@ -90,28 +91,28 @@ class FileReport:
 class ImportCollector(ast.NodeVisitor):
     """Collect import aliases and every name/attribute usage."""
 
-    def __init__(self, source: str):
+    def __init__(self, source: str) -> None:
         self.tree = ast.parse(source)
         self.imports: dict[str, ast.alias] = {}  # binding name -> alias node
         self.used: set[str] = set()
         self._scopes: list[set[str]] = [set()]  # local bindings to ignore shadows
 
     # -- usage tracking ----------------------------------------------------
-    def visit_Name(self, node: ast.Name):
+    def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, ast.Load):
             # ignore if shadowed by a local assignment in some scope
             if not any(node.id in s for s in self._scopes):
                 self.used.add(node.id)
         self.generic_visit(node)
 
-    def visit_Attribute(self, node: ast.Attribute):
+    def visit_Attribute(self, node: ast.Attribute) -> None:
         self.generic_visit(node)  # Name handles the root object
 
-    def visit_arg(self, node):
+    def visit_arg(self, node: cst.CSTNode) -> None:
         self._scopes[-1].add(node.arg)
         self.generic_visit(node)
 
-    def visit_Assign(self, node: ast.Assign):
+    def visit_Assign(self, node: ast.Assign) -> None:
         self._scopes.append(set())
         for t in ast.walk(node.targets[0]) if node.targets else []:
             if isinstance(t, ast.Name):
@@ -119,26 +120,26 @@ class ImportCollector(ast.NodeVisitor):
         self.generic_visit(node)
         self._scopes.pop()
 
-    def visit_FunctionDef(self, node):
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
         self._scopes.append({node.name})
         self.generic_visit(node)
         self._scopes.pop()
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def visit_ClassDef(self, node):
+    def visit_ClassDef(self, node: cst.ClassDef) -> None:
         self._scopes.append({node.name})
         self.generic_visit(node)
         self._scopes.pop()
 
     # -- import tracking ---------------------------------------------------
-    def visit_Import(self, node: ast.Import):
+    def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             binding = alias.asname or alias.name.split(".")[0]
             self.imports[binding] = alias
         self.generic_visit(node)
 
-    def visit_ImportFrom(self, node: ast.ImportFrom):
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.module == "__future__":
             return  # future imports change semantics; never report or remove
         for alias in node.names:
@@ -176,7 +177,7 @@ def find_unused(source: str) -> dict[str, int]:
 # --------------------------------------------------------------------------
 # libcst removal
 # --------------------------------------------------------------------------
-def _make_remover(bindings: set[str]):
+def _make_remover(bindings: set[str]) -> ImportRemover:
     """Build the transformer lazily so the script works without libcst installed."""
 
     class ImportRemover(cst.CSTTransformer):
@@ -184,10 +185,10 @@ def _make_remover(bindings: set[str]):
 
         METADATA_DEPENDENCIES = ()
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.b = bindings
 
-        def _trim(self, seq, original):
+        def _trim(self, seq: Iterable[Any], original: Any) -> Iterable[Any]:
             """Drop trailing comma from the last kept alias after filtering."""
             if len(seq) < len(original.names):  # something was removed
                 last = seq[-1]
@@ -238,7 +239,7 @@ def verify_result(original: str, new_source: str) -> bool:
         return False
 
     # structural sanity: import statement count should not increase
-    def count_imports(tree):
+    def count_imports(tree: ast.AST):
         return sum(1 for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)))
 
     if count_imports(ast.parse(original)) < count_imports(tree_new):
@@ -249,7 +250,7 @@ def verify_result(original: str, new_source: str) -> bool:
 # --------------------------------------------------------------------------
 # file processing
 # --------------------------------------------------------------------------
-DEFAULT_EXCLUDES = {
+DEFAULT_EXCLUDES: set[str] = {
     ".git",
     ".hg",
     ".svn",
@@ -284,7 +285,7 @@ def iter_py_files(root: Path, include_hidden: bool) -> list[Path]:
     return sorted(files)
 
 
-def process_file(path: Path, args) -> FileReport:
+def process_file(path: Path, args: list[Any]) -> FileReport:
     report = FileReport(path=path)
     try:
         source = path.read_text(encoding="utf-8")
@@ -368,7 +369,7 @@ def undo_backups(root: Path, include_hidden: bool) -> int:
 # --------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="deadimport",
         description="Detect and optionally remove unused imports in .py files.",

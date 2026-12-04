@@ -1,0 +1,648 @@
+#!/data/data/com.termux/files/usr/bin/env python
+"""Generate deterministic, schema-validated fixture data.
+
+Examples:
+    python schema_faker.py api.yaml --out fixtures --entities 500 --seed 42
+    python schema_faker.py schema.json --format jsonl --seed 42
+    python schema_faker.py --pydantic myapp.models:User --entities 30
+
+Dependencies:
+    pip install jsonschema
+    pip install Faker  # optional, improves semantic values
+
+For relational fields, either use an x-faker extension:
+    "user_id": {"type": "integer", "x-faker": {"foreignKey": "users.id"}}
+
+or use the conventional <entity>_id field name, where the target entity has
+an "id" property. Every generated row is checked with jsonschema before output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import decimal
+import importlib
+import json
+import random
+import re
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+
+class GenerationError(RuntimeError):
+    """A schema could not be satisfied within the configured attempt limit."""
+
+
+def load_document(path: Path) -> dict[str, Any]:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        try:
+            import yaml  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError("YAML input requires PyYAML: pip install PyYAML") from exc
+        document = yaml.safe_load(text)
+    else:
+        document = json.loads(text)
+
+    if not isinstance(document, dict):
+        raise ValueError("The schema document must be a JSON/YAML object.")
+    return document
+
+
+def load_pydantic_model(spec: str) -> dict[str, Any]:
+    """Load a Pydantic model from 'package.module:ModelName'."""
+    if ":" not in spec:
+        raise ValueError("--pydantic must be in 'module:ClassName' form.")
+    module_name, class_name = spec.split(":", 1)
+    model = getattr(importlib.import_module(module_name), class_name)
+    if hasattr(model, "model_json_schema"):  # Pydantic v2
+        return model.model_json_schema()
+    if hasattr(model, "schema"):  # Pydantic v1
+        return model.schema()
+    raise TypeError(f"{spec!r} is not a Pydantic model.")
+
+
+def json_pointer(document: Any, pointer: str) -> Any:
+    if not pointer.startswith("#/"):
+        raise ValueError(f"Only local JSON Pointer references are supported: {pointer}")
+    result = document
+    for part in pointer[2:].split("/"):
+        part = unquote(part.replace("~1", "/").replace("~0", "~"))
+        if isinstance(result, list):
+            result = result[int(part)]
+        else:
+            result = result[part]
+    return result
+
+
+def dereference(schema: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+    """Resolve a local $ref for generation, retaining sibling keywords."""
+    if "$ref" not in schema:
+        return schema
+    ref = schema["$ref"]
+    target = json_pointer(document, ref)
+    if not isinstance(target, dict):
+        raise ValueError(f"$ref does not point to a schema object: {ref}")
+    merged = dict(target)
+    merged.update({key: value for key, value in schema.items() if key != "$ref"})
+    return merged
+
+
+def find_entities(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return named OpenAPI schemas, or treat a plain schema as one entity."""
+    components = document.get("components", {}).get("schemas")
+    if isinstance(components, dict) and components:
+        return {str(name): schema for name, schema in components.items() if isinstance(schema, dict)}
+
+    # Swagger 2 documents use definitions.
+    definitions = document.get("definitions")
+    if isinstance(definitions, dict) and definitions:
+        return {str(name): schema for name, schema in definitions.items() if isinstance(schema, dict)}
+
+    return {str(document.get("title") or "data"): document}
+
+
+def semantic_value(name: str, schema: dict[str, Any], fake: Any) -> Any:
+    """Return a likely value for familiar field names, or a sentinel."""
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    if fake is None:
+        return _MISSING
+
+    providers = {
+        "email": lambda: fake.email(),
+        "name": lambda: fake.name(),
+        "firstname": lambda: fake.first_name(),
+        "givenname": lambda: fake.first_name(),
+        "lastname": lambda: fake.last_name(),
+        "surname": lambda: fake.last_name(),
+        "username": lambda: fake.user_name(),
+        "phone": lambda: fake.phone_number(),
+        "phonenumber": lambda: fake.phone_number(),
+        "company": lambda: fake.company(),
+        "address": lambda: fake.address().replace("\n", ", "),
+        "street": lambda: fake.street_address(),
+        "city": lambda: fake.city(),
+        "zipcode": lambda: fake.postcode(),
+        "postalcode": lambda: fake.postcode(),
+        "url": lambda: fake.url(),
+        "uuid": lambda: fake.uuid4(),
+        "date": lambda: fake.date(),
+        "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc),
+        "country": lambda: fake.country_code(),
+        "currency": lambda: fake.currency_code(),
+        "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-"),
+    }
+    provider = providers.get(key)
+    if provider:
+        try:
+            return provider()
+        except Exception:
+            return _MISSING
+    return _MISSING
+
+
+_MISSING = object()
+
+
+class Generator:
+    def __init__(
+        self,
+        document: dict[str, Any],
+        rng: random.Random,
+        seed: int,
+        *,
+        use_examples: bool = False,
+        max_depth: int = 12,
+        field_attempts: int = 100,
+    ) -> None:
+        self.document = document
+        self.rng = rng
+        self.use_examples = use_examples
+        self.max_depth = max_depth
+        self.field_attempts = field_attempts
+        self.fake = None
+        try:
+            from faker import Faker  # type: ignore[import-not-found]
+
+            self.fake = Faker()
+            self.fake.seed_instance(seed)
+        except ImportError:
+            pass
+
+    def make(self, schema: dict[str, Any], field_name: str = "", depth: int = 0) -> Any:
+        if depth > self.max_depth:
+            raise GenerationError(f"Maximum recursion depth ({self.max_depth}) reached at {field_name or '<root>'}.")
+
+        schema = dereference(schema, self.document)
+
+        if self.use_examples:
+            if "example" in schema:
+                return schema["example"]
+            if "examples" in schema and schema["examples"]:
+                examples = schema["examples"]
+                return self.rng.choice(examples if isinstance(examples, list) else list(examples.values()))
+
+        extension = schema.get("x-faker")
+        if isinstance(extension, dict) and "value" in extension:
+            return extension["value"]
+        if isinstance(extension, str):
+            value = self._extension_value(extension)
+            if value is not _MISSING:
+                return value
+
+        if "const" in schema:
+            return schema["const"]
+        if "enum" in schema:
+            if not schema["enum"]:
+                raise GenerationError(f"Empty enum at {field_name or '<root>'}.")
+            return self.rng.choice(schema["enum"])
+
+        # Select one composition branch. The validator below checks the result.
+        for keyword in ("oneOf", "anyOf"):
+            if keyword in schema:
+                options = schema[keyword]
+                if not options:
+                    raise GenerationError(f"Empty {keyword} at {field_name or '<root>'}.")
+                return self.make(self.rng.choice(options), field_name, depth + 1)
+
+        if "allOf" in schema:
+            merged: dict[str, Any] = {}
+            for part in schema["allOf"]:
+                part = dereference(part, self.document)
+                merged.update(part)
+            merged.update({k: v for k, v in schema.items() if k != "allOf"})
+            return self.make(merged, field_name, depth + 1)
+
+        if schema.get("type") == "null" or schema.get("nullable") is True:
+            if schema.get("type") == "null" or self.rng.random() < 0.1:
+                return None
+
+        if isinstance(schema.get("type"), list):
+            possible = [t for t in schema["type"] if t != "null"]
+            if "null" in schema["type"] and self.rng.random() < 0.1:
+                return None
+            if not possible:
+                return None
+            schema = dict(schema, type=self.rng.choice(possible))
+
+        if "type" not in schema:
+            if "properties" in schema:
+                kind = "object"
+            elif "items" in schema:
+                kind = "array"
+            else:
+                kind = "string"
+        else:
+            kind = schema["type"]
+
+        if kind == "object":
+            properties = schema.get("properties", {})
+            required = set(schema.get("required", []))
+            result = {}
+            for name, child in properties.items():
+                if name not in required and self.rng.random() < 0.25:
+                    continue
+                result[name] = self.make(child, str(name), depth + 1)
+            return result
+
+        if kind == "array":
+            items_schema = schema.get("items", {})
+            minimum = max(0, int(schema.get("minItems", 0)))
+            maximum = int(schema.get("maxItems", max(minimum, 3)))
+            if maximum < minimum:
+                raise GenerationError(f"maxItems is less than minItems at {field_name}.")
+            count = self.rng.randint(minimum, min(maximum, 8))
+            values = [self.make(items_schema, field_name, depth + 1) for _ in range(count)]
+            if schema.get("uniqueItems"):
+                unique = []
+                for item in values:
+                    if item not in unique:
+                        unique.append(item)
+                values = unique
+                while len(values) < minimum:
+                    candidate = self.make(items_schema, field_name, depth + 1)
+                    if candidate not in values:
+                        values.append(candidate)
+            return values
+
+        if kind == "string":
+            return self._string(schema, field_name)
+        if kind in {"integer", "number"}:
+            return self._number(schema, kind, field_name)
+        if kind == "boolean":
+            return bool(self.rng.getrandbits(1))
+        if kind == "null":
+            return None
+
+        raise GenerationError(f"Unsupported schema type {kind!r} at {field_name or '<root>'}.")
+
+    def _extension_value(self, extension: str) -> Any:
+        if extension in {"email", "name", "company", "address", "uuid"}:
+            return semantic_value(extension, {}, self.fake)
+        return _MISSING
+
+    def _string(self, schema: dict[str, Any], field_name: str) -> str:
+        fmt = schema.get("format")
+        for _ in range(self.field_attempts):
+            if fmt == "date-time":
+                value = dt.datetime(2020 + self.rng.randrange(7), 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(
+                    seconds=self.rng.randrange(365 * 24 * 3600)
+                )
+                candidate = value.isoformat().replace("+00:00", "Z")
+            elif fmt == "date":
+                candidate = dt.date(2020 + self.rng.randrange(7), 1, 1).isoformat()
+            elif fmt == "time":
+                candidate = f"{self.rng.randrange(24):02}:{self.rng.randrange(60):02}:{self.rng.randrange(60):02}Z"
+            elif fmt == "uuid":
+                import uuid
+
+                candidate = str(uuid.UUID(int=self.rng.getrandbits(128), version=4))
+            elif fmt == "email":
+                candidate = semantic_value("email", schema, self.fake)
+            else:
+                candidate = semantic_value(field_name, schema, self.fake)
+                if candidate is _MISSING:
+                    candidate = self._plain_string(schema)
+
+            if candidate is _MISSING:
+                candidate = self._plain_string(schema)
+            candidate = str(candidate)
+
+            min_length = int(schema.get("minLength", 0))
+            max_length = schema.get("maxLength")
+            if len(candidate) < min_length:
+                candidate += "x" * (min_length - len(candidate))
+            if max_length is not None:
+                candidate = candidate[: int(max_length)]
+            pattern = schema.get("pattern")
+            try:
+                matches = not pattern or re.search(pattern, candidate) is not None
+            except re.error as exc:
+                raise GenerationError(f"Invalid pattern at {field_name}: {exc}") from exc
+            if len(candidate) >= min_length and matches:
+                return candidate
+
+        raise GenerationError(
+            f"Could not generate a string satisfying constraints at {field_name!r} "
+            f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, "
+            f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r})."
+        )
+
+    def _plain_string(self, schema: dict[str, Any]) -> str:
+        minimum = max(0, int(schema.get("minLength", 1)))
+        maximum = int(schema.get("maxLength", max(minimum, 24)))
+        if maximum < minimum:
+            raise GenerationError("maxLength is less than minLength.")
+        length = self.rng.randint(minimum, min(maximum, 48))
+        alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        return "".join(self.rng.choice(alphabet) for _ in range(length))
+
+    def _number(self, schema: dict[str, Any], kind: str, field_name: str) -> int | decimal.Decimal:
+        minimum = decimal.Decimal(str(schema.get("minimum", schema.get("exclusiveMinimum", 0))))
+        maximum = decimal.Decimal(str(schema.get("maximum", schema.get("exclusiveMaximum", 1000))))
+        if "exclusiveMinimum" in schema:
+            minimum += decimal.Decimal("1") if kind == "integer" else decimal.Decimal("0.01")
+        if "exclusiveMaximum" in schema:
+            maximum -= decimal.Decimal("1") if kind == "integer" else decimal.Decimal("0.01")
+        if maximum < minimum:
+            raise GenerationError(f"Invalid numeric range at {field_name!r}.")
+
+        multiple = schema.get("multipleOf")
+        if kind == "integer":
+            low, high = (
+                int(minimum.to_integral_value(rounding=decimal.ROUND_CEILING)),
+                int(maximum.to_integral_value(rounding=decimal.ROUND_FLOOR)),
+            )
+            if multiple is not None:
+                step = int(decimal.Decimal(str(multiple)))
+                if step <= 0:
+                    raise GenerationError(f"Invalid multipleOf at {field_name!r}.")
+                first = ((low + step - 1) // step) * step
+                options = list(range(first, high + 1, step))
+                if not options:
+                    raise GenerationError(f"No integer satisfies constraints at {field_name!r}.")
+                return self.rng.choice(options)
+            return self.rng.randint(low, high)
+
+        low, high = minimum, maximum
+        if multiple is not None:
+            step = decimal.Decimal(str(multiple))
+            if step <= 0:
+                raise GenerationError(f"Invalid multipleOf at {field_name!r}.")
+            first_n = int((low / step).to_integral_value(rounding=decimal.ROUND_CEILING))
+            last_n = int((high / step).to_integral_value(rounding=decimal.ROUND_FLOOR))
+            if first_n > last_n:
+                raise GenerationError(f"No number satisfies constraints at {field_name!r}.")
+            return step * self.rng.randint(first_n, last_n)
+
+        # Keep numeric values exact; json_dumps emits Decimal as a JSON number.
+        cents_low = int((low * 100).to_integral_value(rounding=decimal.ROUND_CEILING))
+        cents_high = int((high * 100).to_integral_value(rounding=decimal.ROUND_FLOOR))
+        return decimal.Decimal(self.rng.randint(cents_low, cents_high)) / 100
+
+
+def json_dumps(value: Any, *, indent: int | None = 2) -> str:
+    """JSON serializer that writes Decimal values as exact JSON numbers."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, decimal.Decimal):
+        if not value.is_finite():
+            raise ValueError("JSON does not support non-finite numbers.")
+        return format(value, "f")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not (float("-inf") < value < float("inf")):
+            raise ValueError("JSON does not support non-finite numbers.")
+        return json.dumps(value, allow_nan=False)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        if indent is None:
+            return "[" + ",".join(json_dumps(item, indent=None) for item in value) + "]"
+        pad, child_pad = " " * indent, " " * (indent * 2)
+        return "[\n" + ",\n".join(child_pad + json_dumps(item, indent=indent) for item in value) + "\n" + pad + "]"
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        if indent is None:
+            return (
+                "{"
+                + ",".join(
+                    json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None)
+                    for key, item in value.items()
+                )
+                + "}"
+            )
+        pad, child_pad = " " * indent, " " * (indent * 2)
+        return (
+            "{\n"
+            + ",\n".join(
+                child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent)
+                for key, item in value.items()
+            )
+            + "\n"
+            + pad
+            + "}"
+        )
+    raise TypeError(f"Cannot serialize {type(value).__name__} to JSON.")
+
+
+def entity_id_property(schema: dict[str, Any], document: dict[str, Any]) -> str | None:
+    schema = dereference(schema, document)
+    properties = schema.get("properties", {})
+    if "id" in properties:
+        return "id"
+    return None
+
+
+def infer_foreign_target(
+    field_name: str,
+    entities: dict[str, dict[str, Any]],
+    pools: dict[str, list[Any]],
+) -> str | None:
+    normalized = field_name.lower()
+    if not normalized.endswith("_id"):
+        return None
+    prefix = normalized[:-3]
+    for entity in entities:
+        name = entity.lower()
+        singular = name[:-1] if name.endswith("s") else name
+        if prefix in {name, singular} and pools.get(entity):
+            return entity
+    return None
+
+
+def apply_relations(
+    rows: dict[str, list[Any]],
+    entities: dict[str, dict[str, Any]],
+    document: dict[str, Any],
+    rng: random.Random,
+) -> None:
+    """Fill conventional or x-faker-declared FK fields from generated ID pools."""
+    pools: dict[str, list[Any]] = {}
+    for entity, entity_rows in rows.items():
+        id_key = entity_id_property(entities[entity], document)
+        if id_key:
+            pools[entity] = [row[id_key] for row in entity_rows if isinstance(row, dict) and id_key in row]
+
+    for entity, entity_rows in rows.items():
+        for row in entity_rows:
+            if not isinstance(row, dict):
+                continue
+            props = dereference(entities[entity], document).get("properties", {})
+            for field, field_schema in props.items():
+                target = None
+                extension = field_schema.get("x-faker") if isinstance(field_schema, dict) else None
+                if isinstance(extension, dict) and isinstance(extension.get("foreignKey"), str):
+                    target = extension["foreignKey"].split(".", 1)[0]
+                if target not in pools or not pools[target]:
+                    target = infer_foreign_target(field, entities, pools)
+                if target and target in pools and pools[target]:
+                    row[field] = rng.choice(pools[target])
+
+
+def validate_rows(
+    rows: dict[str, list[Any]],
+    entities: dict[str, dict[str, Any]],
+    document: dict[str, Any],
+    attempts: int,
+) -> int:
+    try:
+        from jsonschema import Draft202012Validator, RefResolver  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError("Validation requires jsonschema: pip install jsonschema") from exc
+
+    checked = 0
+    for entity, entity_rows in rows.items():
+        schema = entities[entity]
+        validator = Draft202012Validator(schema, resolver=RefResolver.from_schema(document))
+        for index, row in enumerate(entity_rows):
+            errors = sorted(validator.iter_errors(row), key=lambda error: list(error.path))
+            checked += 1
+            if errors:
+                error = errors[0]
+                location = ".".join(str(part) for part in error.path) or "<root>"
+                raise GenerationError(
+                    f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}."
+                )
+    return checked
+
+
+def generate(
+    document: dict[str, Any],
+    entities: dict[str, dict[str, Any]],
+    count: int,
+    seed: int,
+    attempts: int,
+    use_examples: bool,
+) -> dict[str, list[Any]]:
+    rng = random.Random(seed)
+    generator = Generator(document, rng, seed, use_examples=use_examples)
+    rows: dict[str, list[Any]] = {}
+
+    for entity, schema in entities.items():
+        entity_rows = []
+        for index in range(count):
+            for attempt in range(attempts):
+                try:
+                    row = generator.make(schema)
+                    entity_rows.append(row)
+                    break
+                except GenerationError as exc:
+                    if attempt + 1 == attempts:
+                        raise GenerationError(
+                            f"Unable to generate {entity}[{index}] after {attempts} attempts: {exc}"
+                        ) from exc
+            else:
+                raise GenerationError(f"Unable to generate {entity}[{index}].")
+        rows[entity] = entity_rows
+
+    apply_relations(rows, entities, document, rng)
+    validate_rows(rows, entities, document, attempts)
+    return rows
+
+
+def write_output(
+    rows: dict[str, list[Any]],
+    out: Path,
+    output_format: str,
+) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+
+    for entity, documents in rows.items():
+        if output_format == "json":
+            path = out / f"{entity}.json"
+            path.write_text(json_dumps(documents) + "\n", encoding="utf-8")
+        elif output_format == "jsonl":
+            path = out / f"{entity}.jsonl"
+            path.write_text(
+                "".join(json_dumps(item, indent=None) + "\n" for item in documents),
+                encoding="utf-8",
+            )
+        elif output_format == "csv":
+            path = out / f"{entity}.csv"
+            if not documents or not all(isinstance(item, dict) for item in documents):
+                raise ValueError(f"CSV output requires object rows ({entity}).")
+            fieldnames = sorted({key for item in documents for key in item})
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=fieldnames)
+                writer.writeheader()
+                for item in documents:
+                    writer.writerow({
+                        key: json_dumps(item.get(key), indent=None)
+                        if isinstance(item.get(key), (dict, list, decimal.Decimal))
+                        else item.get(key)
+                        for key in fieldnames
+                    })
+        elif output_format == "sql":
+            path = out / f"{entity}.sql"
+            with path.open("w", encoding="utf-8") as stream:
+                for item in documents:
+                    if not isinstance(item, dict):
+                        raise ValueError(f"SQL output requires object rows ({entity}).")
+                    columns = ", ".join(f'"{key.replace(chr(34), chr(34) * 2)}"' for key in item)
+                    values = ", ".join(_sql_value(value) for value in item.values())
+                    table = entity.replace('"', '""')
+                    stream.write(f'INSERT INTO "{table}" ({columns}) VALUES ({values});\n')
+
+
+def _sql_value(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if value is True:
+        return "TRUE"
+    if value is False:
+        return "FALSE"
+    if isinstance(value, (int, float, decimal.Decimal)):
+        return str(value)
+    if isinstance(value, (dict, list)):
+        value = json_dumps(value, indent=None)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("schema", nargs="?", type=Path, help="JSON Schema or OpenAPI YAML/JSON")
+    parser.add_argument("--pydantic", help="Import model as module:ClassName")
+    parser.add_argument("--out", type=Path, default=Path("fixtures"))
+    parser.add_argument("--entities", type=int, default=10, help="Rows per named schema")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--format", choices=("json", "jsonl", "csv", "sql"), default="json")
+    parser.add_argument("--attempts", type=int, default=20, help="Bounded generation attempts")
+    parser.add_argument("--use-examples", action="store_true", help="Prefer schema examples")
+    args = parser.parse_args(argv)
+
+    if bool(args.schema) == bool(args.pydantic):
+        parser.error("Provide exactly one schema file or --pydantic module:ClassName.")
+    if args.entities < 0 or args.attempts < 1:
+        parser.error("--entities must be non-negative and --attempts must be at least 1.")
+
+    try:
+        document = load_pydantic_model(args.pydantic) if args.pydantic else load_document(args.schema)
+        entities = find_entities(document)
+        if not entities:
+            raise ValueError("No schemas were found.")
+        rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
+        write_output(rows, args.out, args.format)
+        total = sum(len(items) for items in rows.values())
+        print(f"Wrote {total} rows across {len(rows)} entities to {args.out}")
+        print(f"Validated {total} documents; 0 schema violations.")
+    except Exception as exc:
+        print(f"schema-faker: error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

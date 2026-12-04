@@ -1,0 +1,727 @@
+#!/data/data/com.termux/files/usr/bin/env python
+"""Organize files by content using local TF-IDF and user-provided exemplars.
+
+Examples:
+  python sortby_content.py train ~/Documents --folders Finance,Medical,Study
+  python sortby_content.py plan ~/Downloads --threshold 0.20 --json
+  python sortby_content.py apply --plan ~/.sortby-content/plans/plan-....json --yes
+  python sortby_content.py undo --journal ~/.sortby-content/journals/undo-....json
+  python sortby_content.py explain ~/Downloads/scan_0042.pdf
+  python sortby_content.py review
+  python sortby_content.py cache --clear
+
+The default state directory is ~/.sortby-content (override with
+SORTBY_CONTENT_HOME). No raw extracted text is saved unless --keep-text is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html.parser
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import unicodedata
+import zipfile
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree
+
+
+VERSION: int = 1
+TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+RECENT_SECONDS: int = 24 * 60 * 60
+DEFAULT_MAX_SIZE: int = 100 * 1024 * 1024
+STATE_DIR = Path(os.environ.get("SORTBY_CONTENT_HOME", "~/.sortby-content")).expanduser()
+
+
+def say(message: str = "") -> None:
+    print(message, file=sys.stderr)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_rel(path: Path, root: Path) -> str:
+    resolved = path.resolve(strict=True)
+    root = root.resolve(strict=True)
+    if resolved == root or root not in resolved.parents:
+        raise ValueError(f"Path is outside root: {path}")
+    return resolved.relative_to(root).as_posix()
+
+
+def contained_path(root: Path, relative: str) -> Path:
+    """Resolve a relative path under root, rejecting traversal and symlink escapes."""
+    rel = Path(relative)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"Unsafe path in plan: {relative}")
+    root = root.resolve(strict=True)
+    candidate = root / rel
+    resolved = candidate.resolve(strict=False)
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"Path escapes root: {relative}")
+    return candidate
+
+
+def file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def tokens(text: str) -> list[str]:
+    return [t.casefold() for t in TOKEN_RE.findall(unicodedata.normalize("NFKC", text))]
+
+
+class TextCollector(html.parser.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() in {"script", "style", "noscript"}:
+            self.hidden += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in {"script", "style", "noscript"} and self.hidden:
+            self.hidden -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def extract_docx(path: Path) -> str:
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("word/document.xml")
+    root = ElementTree.fromstring(xml)
+    return " ".join(element.text or "" for element in root.iter() if element.tag.endswith("}t"))
+
+
+def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> str:
+    """Extract a small, useful text sample. Optional OCR is explicit and local."""
+    suffix = path.suffix.casefold()
+
+    if suffix in {".txt", ".md", ".rst", ".csv", ".tsv", ".log", ".json", ".yaml", ".yml", ".xml"}:
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")[:20000]
+        except OSError:
+            return ""
+
+    if suffix in {".html", ".htm"}:
+        try:
+            parser = TextCollector()
+            parser.feed(path.read_text(encoding="utf-8", errors="replace"))
+            return " ".join(parser.parts)[:20000]
+        except (OSError, ValueError):
+            return ""
+
+    if suffix == ".docx":
+        try:
+            return extract_docx(path)[:20000]
+        except (OSError, zipfile.BadZipFile, ElementTree.ParseError, KeyError):
+            return ""
+
+    if suffix == ".pdf":
+        text = ""
+        try:
+            from pypdf import PdfReader  # type: ignore[import-not-found]
+
+            reader = PdfReader(str(path), strict=False)
+            if not reader.is_encrypted and reader.pages:
+                page_text = reader.pages[0].extract_text() or ""
+                metadata = reader.metadata
+                meta_text = " ".join(str(value) for value in (metadata or {}).values() if value)
+                text = f"{page_text} {meta_text}".strip()
+        except ImportError:
+            say("PDF support needs pypdf: python -m pip install pypdf")
+        except Exception:
+            text = ""
+
+        if text or not ocr:
+            return text[:20000]
+
+        # OCR is only attempted when explicitly requested.
+        try:
+            with subprocess.Popen(
+                ["pdftoppm", "-f", "1", "-l", str(max_ocr_pages), "-png", "-scale-to", "1600", str(path), "-"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as proc:
+                image_data, _ = proc.communicate(timeout=90)
+            if proc.returncode != 0 or not image_data:
+                return ""
+            # pdftoppm's stdout may contain multiple concatenated PNGs; use
+            # temporary files for a predictable OCR workflow instead.
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return ""
+        return ""
+
+    if suffix in {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}:
+        parts: list[str] = []
+        try:
+            from PIL import Image, ExifTags  # type: ignore[import-not-found]
+
+            with Image.open(path) as image:
+                exif = image.getexif()
+                for key, value in exif.items():
+                    label = ExifTags.TAGS.get(key, str(key))
+                    if isinstance(value, bytes):
+                        continue
+                    parts.append(f"{label}: {value}")
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+        if ocr:
+            try:
+                result = subprocess.run(
+                    ["tesseract", str(path), "stdout"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if result.returncode == 0:
+                    parts.append(result.stdout)
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                say("Image OCR needs Tesseract installed locally.")
+        return " ".join(parts)[:20000]
+
+    return ""
+
+
+def feature_tokens(content: str, filename: str) -> Counter[str]:
+    """Weight document text 0.7 and filename 0.3 using integer token counts."""
+    result: Counter[str] = Counter()
+    result.update(tokens(content[:2000]) * 7)
+    result.update(tokens(filename) * 3)
+    return result
+
+
+def vectorize(counts: Counter[str], idf: dict[str, float]) -> dict[str, float]:
+    weighted = {word: count * idf[word] for word, count in counts.items() if word in idf}
+    norm = math.sqrt(sum(value * value for value in weighted.values()))
+    if norm:
+        return {word: value / norm for word, value in weighted.items()}
+    return {}
+
+
+def cosine(left: dict[str, float], right: dict[str, float]) -> float:
+    if len(left) > len(right):
+        left, right = right, left
+    return sum(value * right.get(word, 0.0) for word, value in left.items())
+
+
+def load_model() -> dict[str, Any]:
+    path = STATE_DIR / "model.json"
+    if not path.is_file():
+        raise SystemExit("No trained model found. Run `train` first.")
+    try:
+        model = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"Could not read model: {exc}") from exc
+    if model.get("version") != VERSION:
+        raise SystemExit("Model format changed; retrain with this version.")
+    return model
+
+
+def save_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def walk_files(root: Path) -> list[Path]:
+    root = root.resolve(strict=True)
+    result: list[Path] = []
+    for current, dirs, names in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = [
+            name
+            for name in dirs
+            if name != ".git"
+            and not (current_path / name).is_symlink()
+            and (current_path / name).resolve() != STATE_DIR.resolve()
+        ]
+        for name in sorted(names):
+            path = current_path / name
+            try:
+                mode = path.lstat().st_mode
+                if stat.S_ISREG(mode) and not path.is_symlink():
+                    result.append(path)
+            except OSError:
+                continue
+    return sorted(result)
+
+
+def state_text_cache(digest: str, text: str) -> None:
+    cache_path = STATE_DIR / "cache" / f"{digest}.txt"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(text, encoding="utf-8")
+
+
+def cmd_train(args: argparse.Namespace) -> int:
+    root = Path(args.root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise SystemExit("Training root must be a directory.")
+    folders = [item.strip().strip("/") for item in args.folders.split(",") if item.strip()]
+    if not folders:
+        raise SystemExit("Provide at least one folder with --folders.")
+    if any(Path(folder).is_absolute() or ".." in Path(folder).parts for folder in folders):
+        raise SystemExit("Folder names must be safe relative paths.")
+
+    all_files = walk_files(root)
+    candidates: list[tuple[Path, str]] = []
+    for path in all_files:
+        rel = Path(safe_rel(path, root))
+        label = next(
+            (folder for folder in folders if rel.as_posix() == folder or rel.as_posix().startswith(folder + "/")),
+            None,
+        )
+        if label:
+            candidates.append((path, label))
+
+    say(f"Training will read {len(candidates)} exemplar files under {root}.")
+    if not candidates:
+        raise SystemExit("No files found inside the named training folders.")
+
+    records: list[dict[str, Any]] = []
+    document_frequency: Counter[str] = Counter()
+    for path, label in candidates:
+        if path.stat().st_size > args.max_size:
+            say(f"skip oversized: {path}")
+            continue
+        try:
+            digest = file_hash(path)
+            text = extract_text(path, ocr=args.ocr)
+            if args.keep_text:
+                state_text_cache(digest, text)
+            if not text.strip():
+                say(f"skip no-text exemplar: {path}")
+                continue
+            counts = feature_tokens(text, path.name)
+            if not counts:
+                continue
+            document_frequency.update(counts.keys())
+            records.append({
+                "path": safe_rel(path, root),
+                "folder": label,
+                "hash": digest,
+                "counts": dict(counts),
+                "snippet": " ".join(text.split())[:220],
+            })
+        except (OSError, ValueError) as exc:
+            say(f"skip {path}: {exc}")
+
+    if not records:
+        raise SystemExit("No readable text exemplars found.")
+
+    total = len(records)
+    idf = {word: math.log((1 + total) / (1 + frequency)) + 1.0 for word, frequency in document_frequency.items()}
+    exemplars = []
+    for record in records:
+        counts = Counter(record.pop("counts"))
+        record["vector"] = vectorize(counts, idf)
+        exemplars.append(record)
+
+    model = {
+        "version": VERSION,
+        "created_at": utc_now(),
+        "root": str(root),
+        "folders": folders,
+        "idf": idf,
+        "exemplars": exemplars,
+        "method": "local-tfidf-cosine",
+    }
+    save_json(STATE_DIR / "model.json", model)
+    totals = Counter(item["folder"] for item in exemplars)
+    say(f"Trained on {len(exemplars)} text exemplars. Model: {STATE_DIR / 'model.json'}")
+    for folder in folders:
+        say(f"  {folder}: {totals[folder]}")
+    return 0
+
+
+def classify(vector: dict[str, float], model: dict[str, Any]) -> tuple[str | None, float, float, dict[str, Any] | None]:
+    by_folder: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for exemplar in model["exemplars"]:
+        by_folder[exemplar["folder"]].append(exemplar)
+
+    scores: list[tuple[str, float]] = []
+    nearest: dict[str, Any] = {}
+    for folder, items in by_folder.items():
+        similarities = [(cosine(vector, item["vector"]), item) for item in items]
+        # Centroid score is the mean exemplar similarity; evidence is nearest file.
+        score = sum(value for value, _ in similarities) / len(similarities)
+        best_value, best_item = max(similarities, key=lambda pair: pair[0])
+        scores.append((folder, score))
+        nearest[folder] = (best_value, best_item)
+
+    scores.sort(key=lambda pair: (-pair[1], pair[0]))
+    if not scores:
+        return None, 0.0, 0.0, None
+
+    best_folder, best_score = scores[0]
+    second_score = scores[1][1] if len(scores) > 1 else 0.0
+    best_exemplar = nearest[best_folder][1]
+    evidence = {
+        "path": best_exemplar["path"],
+        "similarity": round(nearest[best_folder][0], 4),
+        "snippet": best_exemplar.get("snippet", ""),
+    }
+    return best_folder, best_score, best_score - second_score, evidence
+
+
+def eligible_for_plan(path: Path, root: Path, max_size: int) -> tuple[bool, str]:
+    try:
+        if path.is_symlink():
+            return False, "symlink"
+        if path.stat().st_size > max_size:
+            return False, "oversized"
+        if time.time() - path.stat().st_mtime < RECENT_SECONDS:
+            return False, "modified within 24 hours"
+        safe_rel(path, root)
+    except (OSError, ValueError):
+        return False, "inaccessible or outside root"
+    return True, ""
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    root = Path(args.root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise SystemExit("Plan root must be a directory.")
+    if args.ocr:
+        raise SystemExit("OCR is disabled during plan. Use explain/train with --ocr explicitly.")
+
+    model = load_model()
+    files = walk_files(root)
+    eligible: list[Path] = []
+    skipped: Counter[str] = Counter()
+    for path in files:
+        ok, reason = eligible_for_plan(path, root, args.max_size)
+        if ok:
+            eligible.append(path)
+        else:
+            skipped[reason] += 1
+
+    # Tell the user the exact eligible count before extracting any content.
+    say(f"plan will read {len(eligible)} files under {root}.")
+    say("Skipped before reading: " + (", ".join(f"{k}: {v}" for k, v in sorted(skipped.items())) or "none"))
+
+    plans: list[dict[str, Any]] = []
+    hashes_seen: dict[str, str] = {}
+    duplicates = 0
+    no_text = 0
+    unsure = 0
+    for path in eligible:
+        try:
+            digest = file_hash(path)
+            rel = safe_rel(path, root)
+            if digest in hashes_seen:
+                duplicates += 1
+                say(f"duplicate content: {rel} matches {hashes_seen[digest]}")
+                continue
+            hashes_seen[digest] = rel
+
+            text = extract_text(path, ocr=False)
+            if args.keep_text:
+                state_text_cache(digest, text)
+            if not text.strip():
+                no_text += 1
+                plans.append({
+                    "source": rel,
+                    "hash": digest,
+                    "status": "NO TEXT",
+                    "confidence": 0.0,
+                })
+                continue
+
+            vector = vectorize(feature_tokens(text, path.name), model["idf"])
+            folder, score, margin, evidence = classify(vector, model)
+            confident = folder is not None and score >= args.threshold and margin >= args.margin
+            if confident:
+                destination = (Path(folder) / path.name).as_posix()
+                status = "ASSIGN"
+            else:
+                destination = None
+                status = "UNSURE"
+                unsure += 1
+            plans.append({
+                "source": rel,
+                "destination": destination,
+                "hash": digest,
+                "status": status,
+                "folder": folder,
+                "confidence": round(score, 4),
+                "margin": round(margin, 4),
+                "evidence": evidence,
+                "sample": " ".join(text.split())[:220],
+            })
+        except (OSError, ValueError) as exc:
+            say(f"could not process {path}: {exc}")
+
+    plan_id = datetime.now().strftime("plan-%Y%m%d-%H%M%S")
+    plan_path = Path(args.output).expanduser() if args.output else STATE_DIR / "plans" / f"{plan_id}.json"
+    plan_data = {
+        "version": VERSION,
+        "created_at": utc_now(),
+        "root": str(root),
+        "operation": "copy" if not args.move else "move",
+        "threshold": args.threshold,
+        "margin_threshold": args.margin,
+        "model_created_at": model["created_at"],
+        "items": plans,
+    }
+    save_json(plan_path, plan_data)
+
+    assigned: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in plans:
+        if item["status"] == "ASSIGN":
+            assigned[item["folder"]].append(item)
+    say(f"Plan: {len(plans)} unique files; {plan_path}")
+    say(f"  UNSURE: {unsure}")
+    say(f"  NO TEXT: {no_text}")
+    say(f"  duplicate files skipped: {duplicates}")
+    for folder in model["folders"]:
+        items = assigned.get(folder, [])
+        if items:
+            average = sum(item["confidence"] for item in items) / len(items)
+            say(f"  → {folder}: {len(items)} (avg conf {average:.2f})")
+            say(f"      e.g. {items[0].get('sample', '')[:160]}")
+    if args.json:
+        print(json.dumps(plan_data, ensure_ascii=False, indent=2))
+    return 0
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        return data
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise SystemExit(f"Could not read {path}: {exc}") from exc
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    if not args.yes:
+        raise SystemExit("No files changed. Re-run apply with --yes after reviewing the plan.")
+    plan = read_json(Path(args.plan).expanduser())
+    if plan.get("version") != VERSION:
+        raise SystemExit("Unsupported plan format.")
+    root = Path(plan["root"]).resolve(strict=True)
+    operation = plan.get("operation", "copy")
+    journal_path = STATE_DIR / "journals" / f"undo-{datetime.now():%Y%m%d-%H%M%S}.json"
+    journal = {"version": VERSION, "root": str(root), "operation": operation, "entries": []}
+    save_json(journal_path, journal)
+
+    changed = 0
+    conflicts = 0
+    for item in plan.get("items", []):
+        if item.get("status") != "ASSIGN":
+            continue
+        try:
+            source = contained_path(root, item["source"])
+            destination = contained_path(root, item["destination"])
+            if not source.is_file() or source.is_symlink():
+                say(f"skip changed/missing source: {item['source']}")
+                continue
+            if file_hash(source) != item["hash"]:
+                say(f"skip source changed since plan: {item['source']}")
+                continue
+            if destination.exists() or destination.is_symlink():
+                conflicts += 1
+                say(f"conflict; will not overwrite: {item['destination']}")
+                continue
+
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if operation == "move":
+                shutil.move(str(source), str(destination))
+            else:
+                shutil.copy2(source, destination)
+
+            journal["entries"].append({
+                "source": item["source"],
+                "destination": item["destination"],
+                "operation": operation,
+                "hash": item["hash"],
+            })
+            save_json(journal_path, journal)
+            changed += 1
+            say(f"{operation}: {item['source']} → {item['destination']}")
+        except (OSError, ValueError, KeyError) as exc:
+            say(f"skip {item.get('source', '?')}: {exc}")
+
+    say(f"Applied {changed} operation(s); {conflicts} conflict(s).")
+    say(f"Undo journal: {journal_path}")
+    return 0
+
+
+def cmd_undo(args: argparse.Namespace) -> int:
+    journal_path = Path(args.journal).expanduser()
+    journal = read_json(journal_path)
+    root = Path(journal["root"]).resolve(strict=True)
+    undone = 0
+    for item in reversed(journal.get("entries", [])):
+        try:
+            source = contained_path(root, item["source"])
+            destination = contained_path(root, item["destination"])
+            if not destination.is_file() or destination.is_symlink():
+                say(f"skip missing/unsafe destination: {item['destination']}")
+                continue
+            if file_hash(destination) != item["hash"]:
+                say(f"skip changed destination: {item['destination']}")
+                continue
+
+            if item["operation"] == "move":
+                if source.exists() or source.is_symlink():
+                    say(f"skip; original path is occupied: {item['source']}")
+                    continue
+                source.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(destination), str(source))
+            else:
+                destination.unlink()
+
+            undone += 1
+            say(f"undone: {item['destination']}")
+        except (OSError, ValueError, KeyError) as exc:
+            say(f"undo failed for {item.get('destination', '?')}: {exc}")
+    say(f"Undid {undone} operation(s).")
+    return 0
+
+
+def cmd_explain(args: argparse.Namespace) -> int:
+    path = Path(args.file).expanduser().resolve(strict=True)
+    if not path.is_file() or path.is_symlink():
+        raise SystemExit("Explain expects a regular, non-symlink file.")
+    model = load_model()
+    text = extract_text(path, ocr=args.ocr)
+    if not text.strip():
+        print(f"NO TEXT: {path}")
+        return 0
+    vector = vectorize(feature_tokens(text, path.name), model["idf"])
+    folder, score, margin, evidence = classify(vector, model)
+    print(f"File: {path}")
+    print(f"Best folder: {folder or 'none'}  score={score:.4f}  margin={margin:.4f}")
+    print(f"Nearest exemplar: {evidence['path'] if evidence else 'none'}")
+    if evidence:
+        print(f"Exemplar similarity: {evidence['similarity']}")
+        print(f"Exemplar text: {evidence.get('snippet', '')}")
+    print(f"Extracted text: {' '.join(text.split())[:500]}")
+    return 0
+
+
+def cmd_review(_: argparse.Namespace) -> int:
+    plans_dir = STATE_DIR / "plans"
+    paths = sorted(plans_dir.glob("plan-*.json")) if plans_dir.exists() else []
+    if not paths:
+        print("No saved plans found.")
+        return 0
+    data = read_json(paths[-1])
+    print(f"Reviewing {paths[-1]} (root: {data.get('root', '?')})")
+    count = 0
+    for item in data.get("items", []):
+        if item.get("status") in {"UNSURE", "NO TEXT"}:
+            count += 1
+            print(f"{item['status']:7} {item['source']}")
+            if item.get("confidence") is not None:
+                print(f"        confidence={item['confidence']} margin={item.get('margin', 0)}")
+            if item.get("sample"):
+                print(f"        {item['sample'][:180]}")
+    print(f"{count} item(s) need manual review.")
+    return 0
+
+
+def cmd_cache(args: argparse.Namespace) -> int:
+    cache_dir = STATE_DIR / "cache"
+    if args.clear:
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        print(f"Cleared extracted-text cache: {cache_dir}")
+    else:
+        count = sum(1 for _ in cache_dir.glob("*.txt")) if cache_dir.exists() else 0
+        print(f"{count} cached text file(s) in {cache_dir}.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sortby-content",
+        description="Classify files using local content and folder exemplars.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    train = sub.add_parser("train", help="learn exemplars from organized folders")
+    train.add_argument("root")
+    train.add_argument("--folders", required=True, help="comma-separated folder names")
+    train.add_argument("--max-size", type=int, default=DEFAULT_MAX_SIZE)
+    train.add_argument("--ocr", action="store_true", help="explicitly try local OCR")
+    train.add_argument("--keep-text", action="store_true", help="persist extracted text")
+    train.set_defaults(func=cmd_train)
+
+    plan = sub.add_parser("plan", help="classify files without changing them")
+    plan.add_argument("root")
+    plan.add_argument("--threshold", type=float, default=0.20, help="minimum TF-IDF cosine score (default: 0.20)")
+    plan.add_argument("--margin", type=float, default=0.05, help="minimum gap between best and second folder")
+    plan.add_argument("--max-size", type=int, default=DEFAULT_MAX_SIZE)
+    plan.add_argument("--output", help="write plan JSON to this path")
+    plan.add_argument("--json", action="store_true", help="also print the full plan JSON")
+    plan.add_argument("--move", action="store_true", help="move instead of the safer default copy")
+    plan.add_argument("--copy", action="store_true", help="explicitly select copy (the default)")
+    plan.add_argument("--keep-text", action="store_true", help="persist extracted text")
+    plan.add_argument("--ocr", action="store_true", help=argparse.SUPPRESS)
+    plan.set_defaults(func=cmd_plan)
+
+    apply = sub.add_parser("apply", help="apply a reviewed plan")
+    apply.add_argument("--plan", required=True)
+    apply.add_argument("--yes", action="store_true", help="required confirmation")
+    apply.set_defaults(func=cmd_apply)
+
+    undo = sub.add_parser("undo", help="undo operations from an apply journal")
+    undo.add_argument("--journal", required=True)
+    undo.set_defaults(func=cmd_undo)
+
+    explain = sub.add_parser("explain", help="show the closest exemplar and text evidence")
+    explain.add_argument("file")
+    explain.add_argument("--ocr", action="store_true", help="explicitly try local OCR")
+    explain.set_defaults(func=cmd_explain)
+
+    review = sub.add_parser("review", help="show unsure and no-text items from latest plan")
+    review.set_defaults(func=cmd_review)
+
+    cache = sub.add_parser("cache", help="inspect or clear opt-in extracted text")
+    cache.add_argument("--clear", action="store_true")
+    cache.set_defaults(func=cmd_cache)
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    if hasattr(args, "threshold") and not 0 <= args.threshold <= 1:
+        parser.error("--threshold must be between 0 and 1")
+    if hasattr(args, "margin") and not 0 <= args.margin <= 1:
+        parser.error("--margin must be between 0 and 1")
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

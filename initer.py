@@ -90,7 +90,7 @@ def esc_none(s: str) -> str:
     return s
 
 
-PYTHON_GENERIC: str = r'''#!#!/data/data/com.termux/files/usr/bin/env python
+PYTHON_GENERIC: str = r'''#!/data/data/com.termux/files/usr/bin/env python
 """
 @@DESCRIPTION@@
 
@@ -133,7 +133,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 '''
 
-PYTHON_TYPER: str = r'''#!#!/data/data/com.termux/files/usr/bin/env python
+PYTHON_TYPER: str = r'''#!/data/data/com.termux/files/usr/bin/env python
 """
 @@DESCRIPTION@@
 
@@ -293,7 +293,7 @@ if __name__ == "__main__":
     app()
 '''
 
-SHELL_SH: str = r"""#!#!/data/data/com.termux/files/usr/bin/bash
+SHELL_SH: str = r"""#!/data/data/com.termux/files/usr/bin/bash
 # @@DESCRIPTION@@
 #
 # Created on: @@DATE@@
@@ -307,7 +307,7 @@ main() {
 main "$@"
 """
 
-SHELL_ZSH: str = r"""#!#!/data/data/com.termux/files/usr/bin/zsh
+SHELL_ZSH: str = r"""#!/data/data/com.termux/files/usr/bin/zsh
 
 # @@DESCRIPTION@@
 #
@@ -323,7 +323,7 @@ main() {
 main "$@"
 """
 
-RUST: str = r"""#!#!/data/data/com.termux/files/usr/bin/env rust-script
+RUST: str = r"""#!/data/data/com.termux/files/usr/bin/env rust-script
 
 // @@DESCRIPTION@@
 //

@@ -21,7 +21,7 @@ from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
 SKIP_DIRS = frozenset({"__pycache__"})
-SUFFIXES = (".py", ".pyi")
+SUFFIXES: tuple[str, str] = (".py", ".pyi")
 COOKIE = re.compile(r"^#.*?coding[:=][ \t]*[-\w.]+", re.ASCII)
 KEEP = re.compile(r"^#\s*(?:editor |fmt\s*:)", re.IGNORECASE)
 PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")

@@ -11,13 +11,13 @@ from tree_sitter import Language, Parser, Node
 HTML_LANGUAGE = Language(tree_sitter_html.language())
 XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
 
-XML_EXTENSIONS = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
-HTML_EXTENSIONS = {".html", ".htm"}
+XML_EXTENSIONS: set[str] = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
+HTML_EXTENSIONS: set[str] = {".html", ".htm"}
 
 # elements whose inner content must never be re-indented
-RAW_TEXT_TAGS = {"script", "style"}
+RAW_TEXT_TAGS: set[str] = {"script", "style"}
 
-VOID_TAGS = {
+VOID_TAGS: set[str] = {
     "area",
     "base",
     "br",
@@ -46,7 +46,7 @@ def _has_error(node: Node) -> bool:
 
 
 class Formatter:
-    def __init__(self, indent_size: int = 2):
+    def __init__(self, indent_size: int = 2) -> None:
         self.indent = " " * indent_size
 
     def format(self, source: str, language: Language) -> str:

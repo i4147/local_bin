@@ -798,7 +798,7 @@ class TokenTable:
         return len(self._ids)
 
 
-def _skip_heredoc_bodies(src: str, i: int, line: int, patterns: list[Any]):
+def _skip_heredoc_bodies(src: str, i: int, line: int, patterns: list[Any]) -> tuple[int, int]:
     """Advance past the body of every pending heredoc (called at EOL)."""
     n = len(src)
     for pat in patterns:
@@ -1010,7 +1010,7 @@ def lex_c_like(src: str, conf: Any, exact: Any):
     return toks
 
 
-def _scan_py_string(src: str, i: int):
+def _scan_py_string(src: str, i: int) -> tuple[int, int]:
     """Scan a Python string starting at the quote (prefix already consumed).
     Returns (end_index, newline_count).  Handles triple quotes, escape
     sequences and line continuations inside strings.

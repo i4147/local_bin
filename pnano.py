@@ -309,7 +309,7 @@ DECO = re.compile(r"\s*@[\w.]*")
 # attr ids: 0 plain, 1 keyword, 2 builtin, 3 string, 4 comment, 5 number, 6 def/class name, 7 decorator
 
 
-def find_end(s: str, i: int, q: str):
+def find_end(s: str, i: int, q: str) -> int:
     n = len(s)
     ql = len(q)
     while i < n:

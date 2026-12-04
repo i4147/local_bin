@@ -1,14 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Git clean/smudge filter: normalize shebangs.
-
-clean  (stage):   #!/abs/path/interp [args]        -> #!/usr/bin/env interp [args]
-                  (uses `env -S` when args are present)
-smudge (checkout):#!/usr/bin/env [-S] interp [args] -> #!$PREFIX/bin/interp [args]
-                  (only if that interpreter exists in $PREFIX/bin)
-
-Non-shebang files are streamed through unchanged.
-"""
-
 from __future__ import annotations
 
 import os
@@ -24,7 +14,7 @@ logger.add(
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
 
-PREFIX = os.environ.get("PREFIX", "#!/data/data/com.termux/files/usr")
+PREFIX = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
 BIN_DIR = Path(PREFIX) / "bin"
 CHUNK: int = 65536
 

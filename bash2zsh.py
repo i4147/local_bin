@@ -29,7 +29,7 @@ Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
 Subs: TypeAlias = tuple[tuple["re.Pattern[str]", str], ...]
 
-PREFIX: Final[str] = os.environ.get("PREFIX", "#!/data/data/com.termux/files/usr")
+PREFIX: Final[str] = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
 ZSH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/zsh"
 SH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/bash"
 ZSH_PROLOGUE_LINES: Final[tuple[str, ...]] = (
