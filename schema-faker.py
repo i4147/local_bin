@@ -18,16 +18,17 @@ an "id" property. Every generated row is checked with jsonschema before output.
 """
 
 from __future__ import annotations
+
 import argparse
 import csv
 import datetime as dt
 import decimal
 import importlib
 import json
-from pathlib import Path
 import random
 import re
 import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 

@@ -1,16 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Unused import finder/remover with conditional import edge case handling."""
 
 from __future__ import annotations
+
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field
 import difflib
 import multiprocessing as mp
-from pathlib import Path
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 import libcst as cst

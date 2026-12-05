@@ -5,25 +5,25 @@ that exclusively use them, powered by LibCST scope analysis.
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
 import difflib
 import hashlib
 import os
-from pathlib import Path
 import re
 import sys
 import tempfile
 import tokenize
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import libcst as cst
 from libcst.metadata import BuiltinAssignment, GlobalScope, MetadataWrapper, ParentNodeProvider, Scope, ScopeProvider
 from loguru import logger
-
 
 # ---------------------------------------------------------------------------
 # Constants & Exit Codes

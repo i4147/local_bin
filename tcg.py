@@ -1,11 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from pathlib import Path
+
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
-
 
 TERMUX_SHEBANGS: dict[str, str] = {
     "python": "#!/data/data/com.termux/files/usr/bin/env python",

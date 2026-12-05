@@ -14,6 +14,7 @@ Press M-H (or ^G) inside the editor for the key list.
 """
 
 from __future__ import annotations
+
 import builtins
 import contextlib
 import ctypes
@@ -35,9 +36,8 @@ import threading
 import time
 import traceback
 import types
-from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 import warnings
-
+from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input

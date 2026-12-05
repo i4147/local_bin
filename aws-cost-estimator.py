@@ -2,16 +2,16 @@
 """Read-only AWS cost explanations and idle-resource checks. Requires Python 3.11+ and boto3."""
 
 from __future__ import annotations
+
 import argparse
 import datetime as dt
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
-
 
 try:
     import boto3

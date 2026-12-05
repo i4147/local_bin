@@ -1,35 +1,35 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-from collections.abc import Callable, Iterable
+
 import contextlib
 import hashlib
 import html
 import os
-from pathlib import Path
-from pprint import pprint
 import re
 import sys
 import tempfile
 import time
-from typing import Any
-from urllib.parse import urljoin
 import urllib.request
 import urllib.robotparser
 import webbrowser
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from pprint import pprint
+from typing import Any
+from urllib.parse import urljoin
 
 import diskcache
 import just
 import justext
 import langdetect
-from loguru import logger
 import lxml.html
+import requests
+import ujson as json
+from loguru import logger
 from lxml.html import fromstring
 from metadate import parse_date
-import requests
 from tldextract import tldextract
-import ujson as json
-
 
 logger.remove()
 logger.add(

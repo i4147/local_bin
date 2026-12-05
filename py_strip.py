@@ -5,31 +5,31 @@ CLI entry point; walks files or directories recursively and dispatches work
 through a multiprocessing pool."""
 
 from __future__ import annotations
+
 import argparse
 import ast
 import codecs
-from collections import deque
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
 import difflib
 import enum
 import functools
 import io
 import multiprocessing as mp
-from multiprocessing.pool import AsyncResult, Pool
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import sys
 import tempfile
 import tokenize
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from multiprocessing.pool import AsyncResult, Pool
+from pathlib import Path
 from typing import Final, Literal, get_args
 
 import libcst as cst
 from loguru import logger
-
 
 # --------------------------------------------------------------------------- #
 # Constants

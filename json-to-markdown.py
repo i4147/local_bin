@@ -2,18 +2,18 @@
 """Render JSON-like rows as GitHub-Flavoured Markdown tables."""
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Iterable, Mapping, Sequence
 import datetime as dt
-from decimal import Decimal, InvalidOperation
 import json
 import math
-from pathlib import Path
 import sys
 import tempfile
-from typing import Any, TextIO
 import unicodedata
-
+from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, TextIO
 
 try:
     from wcwidth import wcswidth as _wcswidth

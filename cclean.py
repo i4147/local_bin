@@ -7,27 +7,27 @@ problems, optionally rewrites them safely, and can act as a CI gate.
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import bz2
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
 import difflib
 import fnmatch
 import gzip
 import io
 import lzma
 import os
-from pathlib import PurePosixPath
 import re
 import stat
 import sys
 import tarfile
 import tempfile
 import tokenize
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
 import zipfile
-
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
 __version__: str = "1.0.0"
 

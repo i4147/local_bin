@@ -15,26 +15,26 @@ SORTBY_CONTENT_HOME). No raw extracted text is saved unless --keep-text is used.
 """
 
 from __future__ import annotations
+
 import argparse
-from collections import Counter, defaultdict
-from datetime import datetime, timezone
 import hashlib
 import html.parser
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import subprocess
 import sys
 import time
-from typing import Any
 import unicodedata
-from xml.etree import ElementTree
 import zipfile
-
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree
 
 VERSION: int = 1
 TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)

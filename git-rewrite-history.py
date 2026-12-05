@@ -18,22 +18,22 @@ The script never performs tree surgery or rewrites objects itself.
 """
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import textwrap
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

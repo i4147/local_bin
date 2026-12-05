@@ -29,26 +29,26 @@ of the diagrams found in a Markdown file runs on a thread pool
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
-from dataclasses import dataclass, field, replace
 import io
 import itertools
 import json
 import math
 import os
-from pathlib import Path
 import re
 import sys
-from typing import Any, NoReturn, TypeAlias
 import zlib
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, NoReturn, TypeAlias
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

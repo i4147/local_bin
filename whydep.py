@@ -2,18 +2,19 @@
 """whydep - Explain why an installed Python package is present."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass, field
 import importlib.metadata as metadata
-from importlib.metadata import PackageNotFoundError
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass, field
+from importlib.metadata import PackageNotFoundError
+from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 from urllib.parse import urlsplit
 
@@ -21,7 +22,6 @@ from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
-
 
 # ---------------------------------------------------------------------------
 # Exit codes

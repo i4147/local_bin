@@ -5,21 +5,21 @@ Python 3.11+, standard library only.
 """
 
 from __future__ import annotations
+
 import argparse
 import csv
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
-
 
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
 COUNT_LIMIT: int = 5_000_000

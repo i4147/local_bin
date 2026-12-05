@@ -18,12 +18,11 @@ Project files live in ~/.config/switch/projects/*.toml by default.
 """
 
 from __future__ import annotations
+
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import signal
@@ -32,8 +31,9 @@ import subprocess
 import sys
 import time
 import tomllib
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
-
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "switch" / "projects"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "switch"

@@ -2,19 +2,20 @@
 """Audit Python source files for comments, docstrings, and bare string expressions."""
 
 from __future__ import annotations
+
 import argparse
 import ast
+import io
+import json
+import multiprocessing as mp
+import re
+import sys
+import tokenize
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import partial
-import io
-import json
-import multiprocessing as mp
 from pathlib import Path
-import re
-import sys
-import tokenize
 
 import libcst as cst
 from libcst.metadata import PositionProvider
@@ -24,7 +25,6 @@ from rich.panel import Panel
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
-
 
 DEFAULT_WORKERS: int = 4
 

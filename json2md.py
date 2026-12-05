@@ -2,19 +2,19 @@
 """Convert JSON from a file or stdin into a Markdown table or list."""
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Sequence
 import fnmatch
-from itertools import product
 import json
 import os
-from pathlib import Path
 import sys
+from collections.abc import Sequence
+from itertools import product
+from pathlib import Path
 from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

@@ -18,20 +18,20 @@ perform deletions.
 """
 
 from __future__ import annotations
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+
 import fnmatch
 import json
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Sequence
 
+import typer
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
-import typer
-
 
 app = typer.Typer(
     help="Safely find and remove local branches whose work has landed.",

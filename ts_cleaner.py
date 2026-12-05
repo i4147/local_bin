@@ -1,31 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Strip tree-sitter comments and blank lines from source files in place.
-
-Files are selected by extension or, for extensionless/unknown filenames, a
-Bash or Zsh shebang. Every cleaned file is parsed again before atomic replace;
-the rewrite is refused if cleanup makes the syntax tree worse than the input.
-HTML ``<script>``/``<style>`` raw-text blocks are parsed with their JavaScript,
-TypeScript, or CSS grammar and cleaned the same way, while non-code blocks
-(JSON-LD, import maps, text templates) and preformatted regions (``<pre>``,
-``<textarea>``, template literals, heredocs, raw strings) are left untouched.
-
-Usage::
-
-    python tree_sitter_strip.py [--check] [PATH ...]
-    python tree_sitter_strip.py src/ deploy.sh
-
-Install the grammar wheels in ``requirements.txt`` to enable all published
-bindings. A missing language binding affects only files of that language.
-"""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass
 import importlib
 import os
-from pathlib import Path
 import re
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
 from dh import atomic_write
@@ -35,7 +18,6 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser
-
 
 logger.remove()
 logger.add(

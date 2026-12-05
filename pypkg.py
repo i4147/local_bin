@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
 import base64
 import hashlib
@@ -12,9 +13,8 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import zipfile
-
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 PROTECTED: set[str] = {
     "pip",

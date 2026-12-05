@@ -2,20 +2,20 @@
 "Optimized Zip Brute-Forcer for Python 3.11+"
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass, field
-from itertools import islice
 import multiprocessing
 import os
-from pathlib import Path
 import sys
 import time
-from typing import TYPE_CHECKING, Final
 import zipfile
 import zlib
+from dataclasses import dataclass, field
+from itertools import islice
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

@@ -2,26 +2,26 @@
 "Unified compression / decompression CLI."
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Callable, Sequence
 import contextlib
-from dataclasses import dataclass
-from datetime import datetime
 import importlib
 import io
 import lzma
-from multiprocessing import Pool
 import os
-from pathlib import Path
 import shutil
 import sys
 import tarfile
 import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from multiprocessing import Pool
+from pathlib import Path
 from typing import Any
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

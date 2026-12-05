@@ -21,7 +21,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-
 try:
     from markdown_it import MarkdownIt
 except ImportError:

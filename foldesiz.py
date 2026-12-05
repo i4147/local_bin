@@ -7,9 +7,9 @@ Usage: foldesiz Examples: $ foldesiz Runs as a script (``python foldesiz.py``) i
 from __future__ import annotations
 
 import operator
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 from dh import fsz, should_skip, unique_path
 

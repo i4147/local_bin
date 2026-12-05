@@ -2,24 +2,24 @@
 "Unified archive scanner and uncompressed-size reporter (merges xreport.py, xreport2.py, zreport.py)."
 
 from __future__ import annotations
+
 import argparse
 import bz2
-from collections.abc import Callable, Iterable
 import gzip
 import importlib
 import json
 import lzma
 import os
-from pathlib import Path
 import shutil
 import sys
 import tarfile
-from typing import Any
 import zipfile
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

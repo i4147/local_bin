@@ -13,6 +13,7 @@ Usage:
 """
 
 from __future__ import annotations
+
 import argparse
 import bz2
 import gzip
@@ -22,9 +23,8 @@ import lzma
 import os
 import sys
 import tarfile
-from typing import Any
 import zipfile
-
+from typing import Any
 
 # Compression wrappers recognised by extension (used when there is no magic).
 CODEC_EXT: dict[str, str] = {

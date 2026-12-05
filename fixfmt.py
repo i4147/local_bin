@@ -63,21 +63,21 @@ How it works
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import builtins
-from collections.abc import Sequence
-from dataclasses import dataclass, field
 import io
 import os
-from pathlib import Path
 import re
 import sys
 import tokenize
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(

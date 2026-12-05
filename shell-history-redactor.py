@@ -7,21 +7,21 @@ Optimized for bash & zsh (fish support removed).
 """
 
 from __future__ import annotations
+
 import argparse
-from collections import Counter
 import dataclasses
 import datetime as dt
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import sys
 import tempfile
+from collections import Counter
+from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
-
 
 VERSION = "0.2.0"
 

@@ -1,23 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Strip Python comments/docstrings recursively, updating files atomically.
-AST transformations use only the standard library.
-Application dependency: loguru.
-Optional Rust walker: your fastwalk library, enabled with --fastwalk.
-Inputs default to the current directory; operations default to -c -d.
-Optional progress: python -m pip install rich
-Requires Python 3.14 for cf.interpreter; other backends work on 3.11+.
-Install: python -m pip install tree-sitter tree-sitter-python
-LibCST backend: python -m pip install libcst
-Optional: python -m pip install joblib
-"""
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections.abc import Iterable, Iterator
 import concurrent.futures as cf
-from contextlib import nullcontext
-from dataclasses import asdict, dataclass
 import difflib
 import fnmatch
 import importlib
@@ -25,34 +12,33 @@ import importlib.util
 import io
 import json
 import multiprocessing as mp
-from multiprocessing.pool import ThreadPool
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
 import sys
 import tempfile
 import threading
-from time import perf_counter
 import tokenize
 import traceback
+from collections.abc import Iterable, Iterator
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
+from multiprocessing.pool import ThreadPool
+from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, cast
-
 
 if TYPE_CHECKING:
     from libcst import CSTTransformer
 
 from loguru import logger
 
-
 _Edit = tuple[int, int, bytes]
 
 
 @dataclass
 class StripFileResult:
-    """Store path, saved, modified, error, elapsed and related state."""
-
     path: Path
     saved: int = 0
     modified: bool = False
@@ -64,10 +50,6 @@ class StripFileResult:
 
 
 class ASTStripper:
-    """AST docstring ranges and tokenize comments; never regenerates code."""
-
-    # Extend this list for project-specific tools. Deliberately conservative:
-    # comments resembling tool instructions are retained rather than removed.
     _DIRECTIVE_RE = re.compile(
         r"^#\s*(?:type|fmt|mypy|pylint|ruff|pyright|basedpyright|noqa|"
         r"nosec|bandit|isort|yapf|autopep8|flake8|black|pyre|pytype|"
@@ -84,7 +66,6 @@ class ASTStripper:
         remove_blank_lines: bool = False,
         strip_all: bool = False,
     ) -> None:
-        """Initialize the instance state from the supplied arguments."""
         self.strip_comments = strip_comments or strip_all
         self.strip_docstrings = strip_docstrings or strip_all
         self.strip_all = strip_all
@@ -168,8 +149,6 @@ class ASTStripper:
             if alone_on_lines and not next_is_string and (isinstance(node, ast.Module) or len(node.body) > 1):
                 edits.append((line_start, line_end, b""))
             elif isinstance(node, ast.Module) and not next_is_string:
-                # A pass here would break a following __future__ import. Remove
-                # a separating semicolon as well, without reformatting the rest.
                 tail = end
                 while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
                     tail += 1
@@ -180,16 +159,12 @@ class ASTStripper:
                     end = tail
                 edits.append((start, end, b""))
             else:
-                # Keeps empty suites/one-line suites valid, and avoids promoting
-                # a following standalone string literal to a new docstring.
                 edits.append((start, end, b"pass"))
         return edits
 
     def strip(self, source: str) -> str:
-        tree = ast.parse(source)  # Never rewrite invalid input.
+        tree = ast.parse(source)
         src = source.encode("utf-8")
-        # Process docstrings first, then reparse for comment offsets. This avoids
-        # overlapping edits when a deleted docstring line has a trailing comment.
         if self.strip_docstrings:
             src = self._apply(src, self._collect_docstrings(src, tree))
         if self.strip_comments and b"#" in src:
@@ -198,8 +173,7 @@ class ASTStripper:
         if self.remove_blank_lines:
             result = remove_blank_lines(result)
         if result != source and not self.remove_blank_lines:
-            # Blank-line removal already validates both ASTs itself.
-            ast.parse(result)  # Validate before writing.
+            ast.parse(result)
         return result
 
     @staticmethod
@@ -240,7 +214,6 @@ class ASTStripper:
         backup: bool = False,
         show_diff: bool = False,
     ) -> StripFileResult:
-        """Strip file."""
         started = perf_counter()
         result = StripFileResult(path)
         try:
@@ -251,17 +224,13 @@ class ASTStripper:
             source = original.decode(encoding)
             stripped = self.strip(source)
             if stripped != source:
-                # Without its encoding cookie, non-UTF-8 Python must be transcoded.
                 output_encoding = "utf-8" if self.strip_all and self.strip_comments else encoding
                 data = stripped.encode(output_encoding)
-                # strip() validated the Unicode AST. Verify the serialized bytes
-                # decode to that same text under Python's own cookie/BOM rules,
-                # rather than parsing the whole module a redundant third time.
                 actual_encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
                 if data.decode(actual_encoding) != stripped:
                     raise ValueError("Output encoding declaration does not match serialized source")
                 result.saved = len(original) - len(data)
-                result.modified = True  # In dry runs this means "would modify".
+                result.modified = True
                 if show_diff:
                     result.diff = make_diff(source, stripped, path.name)
                 if not dryrun:
@@ -280,7 +249,6 @@ class ASTStripper:
 
 
 def make_diff(before: str, after: str, name: str) -> str:
-    """Unified diff with explicit markers for missing final newlines."""
 
     output: list[str] = []
     for line in difflib.unified_diff(
@@ -296,9 +264,7 @@ def make_diff(before: str, after: str, name: str) -> str:
 
 
 def create_backup(path: Path, original: bytes) -> Path:
-    """Never overwrite an existing backup, including a symlink at that name."""
     backup = path.with_name(path.name + ".bak")
-    # Exclusive creation: fail safely rather than clobber an earlier backup.
     with backup.open("xb") as stream:
         try:
             stream.write(original)
@@ -312,20 +278,17 @@ def create_backup(path: Path, original: bytes) -> Path:
 
 
 def remove_blank_lines(source: str) -> str:
-    """Remove whitespace-only physical lines, never string contents/continuations.
-    Token spans protect multiline strings, including f/t-string literal chunks.
-    An AST equivalence check guards against accidental semantic changes.
-    """
     protected: set[int] = set()
     tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+
     for token in tokens:
         if token.start[0] != token.end[0]:
             protected.update(range(token.start[0], token.end[0] + 1))
+
     lines = io.StringIO(source).readlines()
     for row, line in enumerate(lines, 1):
         if line.rstrip("\r\n").endswith("\\"):
             protected.add(row + 1)
-        # Keep encoding declarations in their original physical header position.
         if row <= 2 and ASTStripper._COOKIE_RE.search(line.encode("utf-8")):
             protected.update(range(1, row + 1))
     result = "".join(line for row, line in enumerate(lines, 1) if row in protected or line.strip(" \t\f\r\n"))
@@ -337,8 +300,6 @@ def remove_blank_lines(source: str) -> str:
 
 
 class TSStripper(ASTStripper):
-    """Tree-sitter comments with the shared AST docstring/editing machinery."""
-
     def __init__(
         self,
         strip_comments: bool,
@@ -346,7 +307,6 @@ class TSStripper(ASTStripper):
         remove_blank_lines: bool = False,
         strip_all: bool = False,
     ) -> None:
-        """Initialize the instance state from the supplied arguments."""
         super().__init__(strip_comments, strip_docstrings, remove_blank_lines, strip_all)
         import tree_sitter
         import tree_sitter_python
@@ -372,7 +332,6 @@ class TSStripper(ASTStripper):
                 start = node.start_byte
                 while start and src[start - 1 : start] in (b" ", b"\t"):
                     start -= 1
-                # Leave newline characters untouched, including CRLF.
                 edits.append((start, node.end_byte, b""))
         return edits
 
@@ -432,8 +391,6 @@ def _cst_transformer_types(
     class _DocstringRemover(cst.CSTTransformer):
         @staticmethod
         def _is_docstring(expr: cst.CSTNode) -> bool:
-            # SimpleString also includes bytes literals, which are NOT docstrings.
-            # ConcatenatedString may contain formatted strings: exclude those too.
             if not isinstance(expr, cst.Expr):
                 return False
             if not isinstance(expr.value, (cst.SimpleString, cst.ConcatenatedString)):
@@ -447,7 +404,6 @@ def _cst_transformer_types(
         def _strip_suite(self, suite: cst.BaseSuite) -> cst.BaseSuite:
             if isinstance(suite, cst.SimpleStatementSuite):
                 if suite.body and self._is_docstring(suite.body[0]):
-                    # Retain separators and any trailing comment verbatim.
                     first = suite.body[0]
                     return suite.with_changes(body=[cst.Pass(semicolon=first.semicolon), *suite.body[1:]])
                 return suite
@@ -498,12 +454,9 @@ def _cst_transformer_types(
             if next_is_string:
                 replacement = first.with_changes(body=[cst.Pass()])
                 return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
-            # Unlike a class/function, an empty module needs no pass. This also
-            # keeps __future__ imports legal after removing the module docstring.
             return updated_node.with_changes(body=updated_node.body[1:])
 
         def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-            # Includes async functions. Module and control-flow blocks are untouched.
             return updated_node.with_changes(body=self._strip_suite(updated_node.body))
 
         def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
@@ -530,8 +483,6 @@ def _libcst_strip(source: str, comments: bool, docstrings: bool, strip_all: bool
 
 
 class CSTStripper(ASTStripper):
-    """LibCST transformations with the same safe file I/O as TSStripper."""
-
     def strip(self, source: str) -> str:
         result = _libcst_strip(source, self.strip_comments, self.strip_docstrings, self.strip_all)
         return remove_blank_lines(result) if self.remove_blank_lines else result
@@ -539,8 +490,6 @@ class CSTStripper(ASTStripper):
 
 @dataclass(frozen=True)
 class FileOptions:
-    """Store comments, docstrings, backend, blank_lines, strip_all and related state."""
-
     comments: bool = False
     docstrings: bool = False
     backend: str = "tree-sitter"
@@ -553,8 +502,6 @@ class FileOptions:
 
 @dataclass(frozen=True)
 class Task:
-    """Store path, options."""
-
     path: Path
     options: FileOptions
 
@@ -565,10 +512,6 @@ class _WorkerState:
 
 
 def get_worker_stripper(options: FileOptions) -> ASTStripper:
-    # Keep live parsers on the current Thread, not in a module global: joblib's
-    # cloudpickle would otherwise try to serialize a populated parser cache when
-    # this file is executed as __main__. Thread attributes stay local to workers.
-    """Return worker stripper."""
     thread = threading.current_thread()
     state = cast(_WorkerState | None, getattr(thread, "_strip_python_worker_state_v1", None))
     if state is None:
@@ -594,7 +537,6 @@ def get_worker_stripper(options: FileOptions) -> ASTStripper:
 
 
 def process_file(task: Task) -> StripFileResult:
-    """Process file."""
     started = perf_counter()
     path, options = task.path, task.options
     try:
@@ -607,7 +549,6 @@ def process_file(task: Task) -> StripFileResult:
 
 
 def check_interpreter_backend(backend: str) -> str:
-    """Preflight native extension compatibility before any file can be written."""
     try:
         get_worker_stripper(FileOptions(backend=backend, comments=True)).strip("x = 1 # probe\n")
     except Exception as exc:
@@ -616,10 +557,6 @@ def check_interpreter_backend(backend: str) -> str:
 
 
 def process_file_wire(payload: bytes) -> bytes:
-    """Use primitive bytes across subinterpreters, never __main__ dataclasses.
-    The explicit wire format also avoids sharing Path/parser objects and works
-    across Python 3.14 patch versions with differing interpreter transports.
-    """
     data = json.loads(payload)
     result = process_file(Task(Path(data["path"]), FileOptions(**data["options"])))
     output = asdict(result)
@@ -667,13 +604,10 @@ SKIP_DIRS: frozenset[str] = frozenset({
 
 
 class WalkFiles(Protocol):
-    """Describe the WalkFiles interface."""
-
     def __call__(self, root: str | Path, /) -> list[Path]: ...
 
 
 def should_skip(path: Path, root_dir: Path) -> bool:
-    """Check every ancestor too: the walker might follow directory symlinks."""
     root = root_dir.absolute()
     candidate = path if path.is_absolute() else path.absolute()
     try:
@@ -693,7 +627,6 @@ def should_skip(path: Path, root_dir: Path) -> bool:
 
 
 def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bool:
-    """Recognize .py and extensionless scripts with a Python/PyPy shebang."""
 
     if path.suffix.lower() == ".py":
         return True
@@ -715,7 +648,6 @@ def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bo
         return False
     interpreter = Path(words[0]).name
     if interpreter == "env":
-        # env -S may itself hold a quoted command string.
         candidates: list[str] = []
         try:
             for word in words[1:]:
@@ -731,19 +663,15 @@ def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bo
 
 
 def is_skip_dir(path: Path) -> bool:
-    """Return whether skip dir."""
     return path.name in SKIP_DIRS or path.name.endswith(".egg-info")
 
 
 def has_symlink_component(path: Path) -> bool:
-    """Return whether symlink component."""
     return path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
 
 
 @dataclass(frozen=True)
 class DiscoveryIssue:
-    """Store path, error."""
-
     path: Path
     error: str
 
@@ -756,7 +684,6 @@ def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIss
 
 
 def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
-    """Return whether excluded."""
     if not patterns:
         return False
     try:
@@ -775,7 +702,6 @@ def pathlib_walk_files(
     excludes: tuple[str, ...] = (),
     issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
-    """Lazy pathlib traversal; excluded directories are never opened."""
     if has_symlink_component(root_dir) or is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
         return
     pending = [root_dir]
@@ -789,15 +715,12 @@ def pathlib_walk_files(
                     continue
                 try:
                     if sys.version_info >= (3, 14):
-                        # iterdir() pre-populates Path.info from directory entries;
-                        # use it rather than issuing a fresh stat for every file.
                         info = path.info
                         if info.is_symlink():
                             continue
                         is_directory = info.is_dir(follow_symlinks=False)
                         is_regular = not is_directory and info.is_file(follow_symlinks=False)
                     else:
-                        # Older pathlib: one lstat, not three separate probes.
                         mode = path.lstat().st_mode
                         is_directory = stat.S_ISDIR(mode)
                         is_regular = stat.S_ISREG(mode)
@@ -820,11 +743,10 @@ def iter_python_files(
     excludes: tuple[str, ...] = (),
     issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
-    """Yield Python files; only the fastwalk path requires ancestor rechecking."""
     root_dir = root_dir.expanduser().absolute()
     if has_symlink_component(root_dir):
         return
-    mode = root_dir.stat().st_mode  # Raises for missing inputs instead of hiding errors.
+    mode = root_dir.stat().st_mode
     if stat.S_ISREG(mode):
         if (
             not should_skip(root_dir, root_dir.parent)
@@ -839,7 +761,6 @@ def iter_python_files(
     if is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
         return
     if use_fastwalk:
-        # Rust API returns a list; filtering cannot prune its internal traversal.
         walk_files = cast(WalkFiles, importlib.import_module("fastwalk").walk_files)
         safe_parents: dict[Path, bool] = {root_dir: True}
         for path in walk_files(root_dir):
@@ -869,7 +790,6 @@ def iter_python_files(
                 record_discovery_error(path, exc, issues)
     else:
         for path in pathlib_walk_files(root_dir, exclude_dirs=exclude_dirs, excludes=excludes, issues=issues):
-            # The pathlib walker already checked file type, symlinks and skips.
             if is_python_file(path, issues):
                 yield path
 
@@ -882,7 +802,6 @@ def iter_input_files(
     excludes: tuple[str, ...] = (),
     issues: list[DiscoveryIssue] | None = None,
 ) -> Iterator[Path]:
-    """Deduplicate overlapping inputs; keep processing after traversal errors."""
     seen: set[Path] = set()
     for input_path in inputs:
         try:
@@ -925,9 +844,8 @@ METHODS: tuple[str, ...] = (
 
 
 def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | None = None) -> Iterator[StripFileResult]:
-    """Run tasks."""
     if not tasks:
-        return  # Do not launch four processes for an empty directory.
+        return
     workers = min(workers, len(tasks))
     chunk = chunksize or max(1, min(64, (len(tasks) + 4 * workers - 1) // (4 * workers)))
     if chunk < 1:
@@ -937,7 +855,6 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
         operation = method.split(".", 1)[1]
         with pool_type(workers) as pool:
             if operation == "apply":
-                # apply blocks; this option is necessarily serial.
                 for task in tasks:
                     yield pool.apply(process_file, (task,))
             elif operation == "apply_async":
@@ -988,7 +905,6 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
 
 
 def write_json_report(path: Path, report: dict[str, object]) -> None:
-    """Atomic UTF-8 report output; original sources never appear in the JSON."""
     data = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
@@ -1003,7 +919,6 @@ def write_json_report(path: Path, report: dict[str, object]) -> None:
 
 
 def colorize_diff(diff: str, color: bool) -> str:
-    """Colorize diff."""
     if not color:
         return diff
     output: list[str] = []
@@ -1024,7 +939,6 @@ def colorize_diff(diff: str, color: bool) -> str:
 
 
 def main() -> int:
-    """Run the command-line interface."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -1217,13 +1131,11 @@ def main() -> int:
     discovery_issues: list[DiscoveryIssue] = []
     try:
         inputs: list[Path] = args.inputs or [Path.cwd()]
-        # Validate all explicit inputs before writing any source files.
         for input_path in inputs:
             expanded = input_path.expanduser()
             if not has_symlink_component(expanded.absolute()) and not expanded.exists():
                 raise FileNotFoundError(f"Input does not exist: {input_path}")
         if args.fastwalk:
-            # Fail early even when every input happens to be a single file.
             if not callable(getattr(importlib.import_module("fastwalk"), "walk_files", None)):
                 raise AttributeError("fastwalk.walk_files is missing or is not callable")
         paths = sorted(

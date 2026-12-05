@@ -5,21 +5,22 @@ CLI entry point; runs the three tools over files or directories using a thread
 pool."""
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Iterable
 import contextlib
-from dataclasses import dataclass, field, replace
 import difflib
-from functools import partial
 import json
-from multiprocessing import cpu_count
-from multiprocessing.dummy import Pool
-from pathlib import Path
 import shutil
-from subprocess import run
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from functools import partial
+from multiprocessing import cpu_count
+from multiprocessing.dummy import Pool
+from pathlib import Path
+from subprocess import run
 from typing import TYPE_CHECKING, Any
 
 from autoflake import fix_code
@@ -30,7 +31,6 @@ from loguru import logger
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from rich.table import Table
-
 
 try:
     from black import TargetVersion

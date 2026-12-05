@@ -9,20 +9,20 @@ matches files anywhere below docs/.
 """
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass, field
 import datetime as dt
 import fnmatch
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
-
 
 try:
     from pathspec import PathSpec

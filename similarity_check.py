@@ -5,10 +5,9 @@ CLI entry point; writes Markdown and SVG reports to the output directory unless
 disabled."""
 
 from __future__ import annotations
+
 import ast
 import collections
-from collections.abc import Iterable, Sequence
-from concurrent.futures import ProcessPoolExecutor
 import datetime as dt
 import difflib
 import hashlib
@@ -19,16 +18,17 @@ import json
 import keyword
 import math
 import os
-from pathlib import Path
 import re
 import tokenize
+import zlib
+from collections.abc import Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Any
-import zlib
 
-from dh import atomic_write, should_skip
 import typer
-
+from dh import atomic_write, should_skip
 
 ROOT = Path.cwd().resolve()
 MAX_FILE_BYTES: int = 2 * 1024 * 1024

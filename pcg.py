@@ -1,15 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from pathlib import Path
+
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-from dh import atomic_write
 import libcst as cst
 import libcst.matchers as m
-
+from dh import atomic_write
 
 TERMUX_SHEBANGS: dict[str, str] = {
     "python": "#!/data/data/com.termux/files/usr/bin/env python",

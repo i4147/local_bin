@@ -1,68 +1,67 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Strip non-vital comments and blank lines using tree-sitter.
-
-Refactored for Termux/mobile stability:
-  * uses ``spawn`` context (fixes fork + rich.Live deadlocks)
-  * auto-detects TTY and skips Live when redirected
-  * worker config passed via pool initializer (not per-task)
-  * maxtasksperchild bounds memory leaks
-  * interrupt-safe pool teardown with terminate/kill fallback
-  * throttle + tail-limit table rendering
-  * graceful fallback to sequential mode
-"""
-
-from __future__ import annotations
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass
+import difflib
 import hashlib
 import importlib
 import importlib.util
 import multiprocessing as mp
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
 import sys
 import time
-from typing import Any, Iterable, Literal, NamedTuple, Protocol, Sequence, cast
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Final, Literal, NamedTuple, Protocol
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
+from rich import box
 from rich.console import Console
 from rich.live import Live
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 from rich.text import Text
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Tree
 
+# ---------------------------------------------------------------------------
+# Optional libcst (for Python stripping)
+# ---------------------------------------------------------------------------
+_HAS_LIBCST: bool = False
+_libcst_module: object | None = None
+_PositionProvider: object | None = None
+
+try:
+    import libcst as _libcst_mod
+    from libcst.metadata import PositionProvider as _PP
+
+    _libcst_module = _libcst_mod
+    _PositionProvider = _PP
+    _HAS_LIBCST = True
+except Exception:  # noqa: BLE001
+    _HAS_LIBCST = False
+
+__version__: Final[str] = "1.1.0"
 
 Status = Literal["changed", "unchanged", "skipped", "unsupported", "invalid", "error"]
 VetoFn = Callable[[Node, bytes], bool]
 
 
 class _DigestLike(Protocol):
-    def update(self, data: Any, /) -> None: ...
+    def update(self, data: bytes, /) -> None: ...
 
 
-class _TsPackModule(Protocol):
-    def languages(self) -> None: ...
+DEFAULT_WORKERS: Final[int] = 4
+DEFAULT_MAX_SIZE: Final[int] = 5 * 1024 * 1024
+LIVE_REFRESH_HZ: Final[int] = 12
+LIVE_MIN_INTERVAL: Final[float] = 1.0 / LIVE_REFRESH_HZ
+MAX_TABLE_ROWS: Final[int] = 30
+MAX_DIFF_BYTES: Final[int] = 32 * 1024
 
-    def get_parser(self, name: str) -> None: ...
-
-
-# --------------------------------------------------------------------------
-# Tuning (Termux-friendly)
-# --------------------------------------------------------------------------
-DEFAULT_WORKERS: int = 4
-DEFAULT_MAX_SIZE: int = 5 * 1024 * 1024
-LIVE_REFRESH_HZ: int = 4  # was 12 — mobile CPUs burn out on 12 Hz
-LIVE_MIN_INTERVAL: float = 1.0 / LIVE_REFRESH_HZ
-LIVE_TAIL_ROWS: int = 15  # never render more than this many rows
-WORKER_MAXTASKS: int = 100  # recycle workers to bound memory
-POOL_JOIN_GRACE: float = 5.0  # seconds before terminate() escalates to kill()
-
-_DEFAULT_COMMENT_TYPES = frozenset({
+_DEFAULT_COMMENT_TYPES: Final[frozenset[str]] = frozenset({
     "comment",
     "line_comment",
     "block_comment",
@@ -73,12 +72,12 @@ _DEFAULT_COMMENT_TYPES = frozenset({
     "multiline_comment",
     "js_comment",
 })
-_XML_COMMENT_TYPES = _DEFAULT_COMMENT_TYPES | frozenset({"Comment"})
-_LATEX_COMMENT_TYPES = _DEFAULT_COMMENT_TYPES | frozenset({"comment_environment"})
-_ALL_COMMENT_TYPES = _XML_COMMENT_TYPES | _LATEX_COMMENT_TYPES
-_TEXT_NODE_TYPES = frozenset({"text", "CharData"})
-_DOC_PREFIXES: tuple[bytes, bytes, bytes] = (b"/**", b"///", b"//!")
-_PROTECTED_NODE_TYPES = frozenset({
+_XML_COMMENT_TYPES: Final[frozenset[str]] = _DEFAULT_COMMENT_TYPES | frozenset({"Comment"})
+_LATEX_COMMENT_TYPES: Final[frozenset[str]] = _DEFAULT_COMMENT_TYPES | frozenset({"comment_environment"})
+_ALL_COMMENT_TYPES: Final[frozenset[str]] = _XML_COMMENT_TYPES | _LATEX_COMMENT_TYPES
+_TEXT_NODE_TYPES: Final[frozenset[str]] = frozenset({"text", "CharData"})
+_DOC_PREFIXES: Final[tuple[bytes, bytes, bytes]] = (b"/**", b"///", b"//!")
+_PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({
     "template_string",
     "heredoc_body",
     "here_document",
@@ -100,9 +99,9 @@ _PROTECTED_NODE_TYPES = frozenset({
     "block_scalar",
     "preproc_arg",
 })
-_HTML_PREFORMATTED_TAGS = frozenset({b"pre", b"textarea"})
-_PROSE_LANGUAGES = frozenset({"markdown", "rst", "org"})
-_SCRIPT_TYPE_LANGUAGES: dict[str, str] = {
+_HTML_PREFORMATTED_TAGS: Final[frozenset[bytes]] = frozenset({b"pre", b"textarea"})
+_PROSE_LANGUAGES: Final[frozenset[str]] = frozenset({"markdown", "rst", "org"})
+_SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {
     "": "javascript",
     "module": "javascript",
     "text/javascript": "javascript",
@@ -120,8 +119,8 @@ _SCRIPT_TYPE_LANGUAGES: dict[str, str] = {
     "text/tsx": "tsx",
     "text/ts": "typescript",
 }
-_STYLE_TYPE_LANGUAGES: dict[str, str] = {"": "css", "text/css": "css"}
-_COMMON_VITAL: str = (
+_STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "css", "text/css": "css"}
+_COMMON_VITAL: Final[str] = (
     r"copyright|\(c\)\s*\d|\u00a9|spdx-|spdx\b|licen[cs]e|all rights reserved"
     r"|permission is hereby granted|licensed (?:under|to)|@license|@preserve"
     r"|@generated|code generated|auto-?generated|do not (?:remove|delete|edit|modify)"
@@ -129,26 +128,26 @@ _COMMON_VITAL: str = (
     r"|prettier-ignore|fmt:\s*(?:on|off|skip)|pragma|[#/]\s*(?:end)?region\b"
     r"|sourceMappingURL|sourceURL"
 )
-_C_VITAL: str = r"\A/\*!|clang-format|clang-tidy|coverity|fallthrough|-Wno-|cppcheck-suppress"
-_JS_VITAL: str = (
+_C_VITAL: Final[str] = r"\A/\*!|clang-format|clang-tidy|coverity|fallthrough|-Wno-|cppcheck-suppress"
+_JS_VITAL: Final[str] = (
     r"\A/\*!|\A///\s*<|@cc_on|eslint|@ts-|tslint|jshint|biome-ignore|oxlint"
     r"|istanbul|c8 ignore|v8 ignore|webpack(?:Chunk|Mode|Prefetch|Preload|Ignore|Include|Exclude|Exports)"
     r"|@jsx|@flow|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__"
 )
-_SHELL_VITAL: str = r"\A#!|shellcheck|shfmt"
-_JVM_VITAL: str = (
+_SHELL_VITAL: Final[str] = r"\A#!|shellcheck|shfmt"
+_JVM_VITAL: Final[str] = (
     r"noinspection|checkstyle|spotbugs|nopmd|@formatter:|formatter:\s*(?:on|off)"
     r"|ktlint|detekt|scalafmt|wartremover"
 )
-_CSS_VITAL: str = r"\A/\*!|@charset|stylelint|postcss|autoprefixer|rtl:"
-_HTML_VITAL: str = (
+_CSS_VITAL: Final[str] = r"\A/\*!|@charset|stylelint|postcss|autoprefixer|rtl:"
+_HTML_VITAL: Final[str] = (
     r"\A<!--\s*\[if|\[endif\]|\A<!--!|svelte-ignore|@vite-ignore|eslint-"
     r"|\A<!--\s*#(?:include|exec|echo|config|set|if|else|endif)"
 )
 
 
-def _is_cgo_preamble(node: Any, src: Path) -> bool:
-    sibling = node.next_sibling
+def _is_cgo_preamble(node: Node, src: bytes) -> bool:
+    sibling: Node | None = node.next_sibling
     while sibling is not None and sibling.type in _ALL_COMMENT_TYPES:
         sibling = sibling.next_sibling
     return (
@@ -169,15 +168,15 @@ class LangSpec:
 
 
 def _spec(
-    factories: Any,
-    suffixes: list[Any],
+    factories: tuple[tuple[str, str], ...],
+    suffixes: str,
     extra_vital: str = "",
     *,
-    comment_types: frozenset[Any] = _DEFAULT_COMMENT_TYPES,
+    comment_types: frozenset[str] = _DEFAULT_COMMENT_TYPES,
     filenames: str = "",
-    veto: Any = None,
+    veto: VetoFn | None = None,
 ) -> LangSpec:
-    pattern = "|".join(part for part in (_COMMON_VITAL, extra_vital) if part)
+    pattern: str = "|".join(part for part in (_COMMON_VITAL, extra_vital) if part)
     return LangSpec(
         factories=factories,
         suffixes=frozenset(suffixes.split()),
@@ -188,15 +187,21 @@ def _spec(
     )
 
 
-LANGUAGES: dict[str, Any] = {
+LANGUAGES: Final[dict[str, LangSpec]] = {
     "bash": _spec((("tree_sitter_bash", "language"),), ".sh .bash .ksh", _SHELL_VITAL),
     "zsh": _spec((("tree_sitter_zsh", "language"), ("tree_sitter_bash", "language")), ".zsh", _SHELL_VITAL),
     "fish": _spec((("tree_sitter_fish", "language"),), ".fish", _SHELL_VITAL),
     "powershell": _spec(
-        (("tree_sitter_powershell", "language"),), ".ps1 .psm1 .psd1", r"\A#!|requires\s+-|psscriptanalyzer|<#\s*\."
+        (("tree_sitter_powershell", "language"),),
+        ".ps1 .psm1 .psd1",
+        r"\A#!|requires\s+-|psscriptanalyzer|<#\s*\.",
     ),
     "c": _spec((("tree_sitter_c", "language"),), ".c .h", _C_VITAL),
-    "cpp": _spec((("tree_sitter_cpp", "language"),), ".cc .cpp .cxx .c++ .hh .hpp .hxx .h++", _C_VITAL),
+    "cpp": _spec(
+        (("tree_sitter_cpp", "language"),),
+        ".cc .cpp .cxx .c++ .hh .hpp .hxx .h++",
+        _C_VITAL,
+    ),
     "c_sharp": _spec((("tree_sitter_c_sharp", "language"),), ".cs", r"\A/\*!|resharper|<auto-generated"),
     "css": _spec((("tree_sitter_css", "language"),), ".css", _CSS_VITAL),
     "scss": _spec((("tree_sitter_scss", "language"),), ".scss", _CSS_VITAL),
@@ -220,7 +225,11 @@ LANGUAGES: dict[str, Any] = {
         ".ts .mts .cts .d.ts",
         _JS_VITAL,
     ),
-    "tsx": _spec((("tree_sitter_typescript", "language_tsx"), ("tree_sitter_tsx", "language")), ".tsx", _JS_VITAL),
+    "tsx": _spec(
+        (("tree_sitter_typescript", "language_tsx"), ("tree_sitter_tsx", "language")),
+        ".tsx",
+        _JS_VITAL,
+    ),
     "json": _spec((("tree_sitter_json", "language"),), ".json .jsonc"),
     "latex": _spec(
         (("tree_sitter_latex", "language"),),
@@ -238,6 +247,11 @@ LANGUAGES: dict[str, Any] = {
         (("tree_sitter_php", "language_php"), ("tree_sitter_php", "language")),
         ".php .phtml",
         r"\A#!|phpcs|phpstan|psalm|php-cs-fixer|noinspection|@var|@codeCoverageIgnore|@psalm-|@phpstan-",
+    ),
+    "python": _spec(
+        (("tree_sitter_python", "language"),),
+        ".py .pyw",
+        r"\A#!|type:\s*ignore|pylint:|pyright:|mypy:|ruff:|isort:|bandit:|pyre-",
     ),
     "query": _spec((("tree_sitter_query", "language"),), ".scm"),
     "rst": _spec((("tree_sitter_rst", "language"),), ".rst"),
@@ -273,7 +287,9 @@ LANGUAGES: dict[str, Any] = {
     "graphql": _spec((("tree_sitter_graphql", "language"),), ".graphql .gql"),
     "toml": _spec((("tree_sitter_toml", "language"),), ".toml", r"taplo|\A#:schema|:schema"),
     "yaml": _spec(
-        (("tree_sitter_yaml", "language"),), ".yaml .yml", r"yamllint|yaml-language-server:|checkov:|hadolint"
+        (("tree_sitter_yaml", "language"),),
+        ".yaml .yml",
+        r"yamllint|yaml-language-server:|checkov:|hadolint",
     ),
     "ini": _spec((("tree_sitter_ini", "language"),), ".ini .cfg .conf"),
     "vim": _spec((("tree_sitter_vim", "language"),), ".vim", r"vint:"),
@@ -285,7 +301,10 @@ LANGUAGES: dict[str, Any] = {
     ),
     "proto": _spec((("tree_sitter_proto", "language"),), ".proto", r"buf:lint|clang-format"),
     "cmake": _spec(
-        (("tree_sitter_cmake", "language"),), ".cmake", r"cmake-format|cmakelint", filenames="cmakelists.txt"
+        (("tree_sitter_cmake", "language"),),
+        ".cmake",
+        r"cmake-format|cmakelint",
+        filenames="cmakelists.txt",
     ),
     "dockerfile": _spec(
         (("tree_sitter_dockerfile", "language"),),
@@ -293,14 +312,19 @@ LANGUAGES: dict[str, Any] = {
         r"\A#\s*(?:syntax|escape|check)\s*=|hadolint",
         filenames="dockerfile",
     ),
-    "make": _spec((("tree_sitter_make", "language"),), ".make .mk", _SHELL_VITAL, filenames="makefile gnumakefile"),
+    "make": _spec(
+        (("tree_sitter_make", "language"),),
+        ".make .mk",
+        _SHELL_VITAL,
+        filenames="makefile gnumakefile",
+    ),
     "nix": _spec((("tree_sitter_nix", "language"),), ".nix", r"nixfmt|statix"),
     "pug": _spec((("tree_sitter_pug", "language"),), ".pug"),
     "wasm": _spec((("tree_sitter_wasm", "language"),), ".wasm .wat"),
     "wgsl": _spec((("tree_sitter_wgsl", "language"),), ".wgsl"),
 }
-
-_INTERPRETERS: tuple[tuple[re.Pattern[str], str], ...] = (
+_INTERPRETERS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
+    (re.compile(r"python[\d.]*", re.IGNORECASE), "python"),
     (re.compile(r"zsh", re.IGNORECASE), "zsh"),
     (re.compile(r"(?:ba|da|k|mk|pdk|a)?sh", re.IGNORECASE), "bash"),
     (re.compile(r"fish", re.IGNORECASE), "fish"),
@@ -316,37 +340,16 @@ _INTERPRETERS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
-def _load_tspack():
-    try:
-        mod = importlib.import_module("tspack")
-    except (ImportError, OSError):
-        return None, frozenset()
-    langs_fn = getattr(mod, "languages", None)
-    parser_fn = getattr(mod, "get_parser", None)
-    if not callable(langs_fn) or not callable(parser_fn):
-        return None, frozenset()
-    try:
-        raw_langs = langs_fn()
-    except Exception:
-        return None, frozenset()
-    if not isinstance(raw_langs, tuple):
-        return None, frozenset()
-    compiled = frozenset(str(name) for name in raw_langs if isinstance(name, str) and name in LANGUAGES)
-    return cast(_TsPackModule, mod), compiled
-
-
-def _probe_fallback_factories(skip_langs: Any):
-    available = {}
-    spec_cache = {}
+def _probe_available_factories() -> dict[str, tuple[str, str]]:
+    available: dict[str, tuple[str, str]] = {}
+    spec_cache: dict[str, bool] = {}
     for lang, spec in LANGUAGES.items():
-        if lang in skip_langs:
-            continue
         for module_name, factory_name in spec.factories:
-            installed = spec_cache.get(module_name)
+            installed: bool | None = spec_cache.get(module_name)
             if installed is None:
                 try:
                     installed = importlib.util.find_spec(module_name) is not None
-                except (ImportError, ValueError):
+                except Exception:  # noqa: BLE001
                     installed = False
                 spec_cache[module_name] = installed
             if installed:
@@ -355,19 +358,13 @@ def _probe_fallback_factories(skip_langs: Any):
     return available
 
 
-_TSPACK_MOD, _TSPACK_LANGS = _load_tspack()
-_FALLBACK_FACTORIES = _probe_fallback_factories(_TSPACK_LANGS)
-_TSPACK_ZSH_FALLBACK: bool = "zsh" not in _TSPACK_LANGS and "zsh" not in _FALLBACK_FACTORIES and "bash" in _TSPACK_LANGS
-AVAILABLE_LANGS = (
-    _TSPACK_LANGS | frozenset(_FALLBACK_FACTORIES) | (frozenset({"zsh"}) if _TSPACK_ZSH_FALLBACK else frozenset())
-)
-
-_MULTI_SUFFIX_TO_LANG = tuple(
+AVAILABLE_FACTORIES: Final[dict[str, tuple[str, str]]] = _probe_available_factories()
+_MULTI_SUFFIX_TO_LANG: Final[tuple[tuple[str, str], ...]] = tuple(
     sorted(
         (
             (suffix, lang)
             for lang, spec in LANGUAGES.items()
-            if lang in AVAILABLE_LANGS
+            if lang in AVAILABLE_FACTORIES
             for suffix in spec.suffixes
             if suffix.count(".") > 1
         ),
@@ -375,46 +372,38 @@ _MULTI_SUFFIX_TO_LANG = tuple(
         reverse=True,
     )
 )
-_SUFFIX_TO_LANG: dict[Any, Any] = {
+_SUFFIX_TO_LANG: Final[dict[str, str]] = {
     suffix: lang
     for lang, spec in LANGUAGES.items()
-    if lang in AVAILABLE_LANGS
+    if lang in AVAILABLE_FACTORIES
     for suffix in spec.suffixes
     if suffix.count(".") == 1
 }
-_FILENAME_TO_LANG: dict[Any, Any] = {
-    filename: lang for lang, spec in LANGUAGES.items() if lang in AVAILABLE_LANGS for filename in spec.filenames
+_FILENAME_TO_LANG: Final[dict[str, str]] = {
+    filename: lang for lang, spec in LANGUAGES.items() if lang in AVAILABLE_FACTORIES for filename in spec.filenames
 }
 _PARSERS: dict[str, Parser] = {}
 _UNAVAILABLE_PARSERS: set[str] = set()
 
 
-# --------------------------------------------------------------------------
-# Worker-side config (set via pool initializer; avoids per-task pickling)
-# --------------------------------------------------------------------------
-@dataclass(frozen=True, slots=True)
-class WorkerConfig:
+class Task(NamedTuple):
+    path: Path
     check_only: bool
     backup: bool
     keep_doc: bool
     max_size: int
-
-
-_WORKER_CFG: WorkerConfig | None = None
-
-
-def _worker_init(check_only: Any, backup: Any, keep_doc: Any, max_size: int) -> None:
-    global _WORKER_CFG
-    _WORKER_CFG = WorkerConfig(check_only, backup, keep_doc, max_size)
+    no_libcst: bool = False
+    diff: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class ProcessResult:
-    path: str
+    path: Path
     original_bytes: int
     reduced_bytes: int
     status: Status
     detail: str = ""
+    diff: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,95 +422,84 @@ class _EmbeddedValidation:
     removed_spans: frozenset[tuple[int, int]]
 
 
-def _load_fallback_parser(lang: str):
-    factory_info = _FALLBACK_FACTORIES.get(lang)
-    candidates = (factory_info,) if factory_info is not None else LANGUAGES[lang].factories
-    for module_name, factory_name in candidates:
-        try:
-            module = importlib.import_module(module_name)
-            factory = getattr(module, factory_name)
-            language = Language(factory())
-            try:
-                return Parser(language)
-            except TypeError:
-                parser = Parser()
-                parser.language = language
-                return parser
-        except (ImportError, AttributeError, OSError, TypeError, ValueError):
-            continue
-    return None
-
-
-def _get_parser(lang: str):
+# ---------------------------------------------------------------------------
+# Parser helpers
+# ---------------------------------------------------------------------------
+def _get_parser(lang: str) -> Parser | None:
     if lang in _UNAVAILABLE_PARSERS:
         return None
-    cached = _PARSERS.get(lang)
+    cached: Parser | None = _PARSERS.get(lang)
     if cached is not None:
         return cached
-    if _TSPACK_MOD is not None:
-        tspack_key = lang if lang in _TSPACK_LANGS else ("bash" if lang == "zsh" and _TSPACK_ZSH_FALLBACK else None)
-        if tspack_key is not None:
-            try:
-                parser = _TSPACK_MOD.get_parser(tspack_key)
-                _PARSERS[lang] = parser
-                return parser
-            except (ImportError, LookupError, OSError, RuntimeError, TypeError, ValueError):
-                pass
-    fallback_parser = _load_fallback_parser(lang)
-    if fallback_parser is not None:
-        _PARSERS[lang] = fallback_parser
-        return fallback_parser
-    _UNAVAILABLE_PARSERS.add(lang)
-    return None
+    factory_info: tuple[str, str] | None = AVAILABLE_FACTORIES.get(lang)
+    if factory_info is None:
+        _UNAVAILABLE_PARSERS.add(lang)
+        return None
+    module_name, factory_name = factory_info
+    try:
+        module = importlib.import_module(module_name)
+        factory: Callable[[], object] = getattr(module, factory_name)
+        language = Language(factory())
+        try:
+            parser = Parser(language)
+        except TypeError:
+            parser = Parser()
+            parser.language = language
+        _PARSERS[lang] = parser
+        return parser
+    except Exception as exc:  # noqa: BLE001 - robust against broken grammars
+        logger.debug("{} | parser initialisation failed: {}", lang, exc)
+        _UNAVAILABLE_PARSERS.add(lang)
+        return None
 
 
-def _shebang_language(first_line: str):
+def _shebang_language(first_line: bytes) -> str | None:
     if not first_line.startswith(b"#!"):
         return None
-    line = first_line[2:].decode("utf-8", "replace").strip()
+    line: str = first_line[2:].decode("utf-8", "replace").strip()
     if not line:
         return None
     try:
-        parts = shlex.split(line)
+        parts: list[str] = shlex.split(line)
     except ValueError:
         parts = line.split()
     if not parts:
         return None
-    interpreter = PurePosixPath(parts[0]).name
+    interpreter: str = PurePosixPath(parts[0]).name
     if interpreter == "env":
-        rest = [part for part in parts[1:] if not part.startswith("-") and "=" not in part]
+        rest: list[str] = [part for part in parts[1:] if not part.startswith("-") and "=" not in part]
         if not rest:
             return None
         interpreter = PurePosixPath(rest[0]).name
     for pattern, lang in _INTERPRETERS:
         if pattern.fullmatch(interpreter):
-            if lang in AVAILABLE_LANGS:
+            if lang in AVAILABLE_FACTORIES:
                 return lang
-            if lang == "zsh" and "bash" in AVAILABLE_LANGS:
+            if lang == "zsh" and "bash" in AVAILABLE_FACTORIES:
                 return "bash"
             return None
     return None
 
 
-def _detect_language_by_name(name: str):
-    lower_name = name.lower()
-    by_filename = _FILENAME_TO_LANG.get(lower_name)
+def _detect_language_by_name(name: str) -> str | None:
+    lower_name: str = name.lower()
+    by_filename: str | None = _FILENAME_TO_LANG.get(lower_name)
     if by_filename is not None:
         return by_filename
     for suffix, lang in _MULTI_SUFFIX_TO_LANG:
         if lower_name.endswith(suffix):
             return lang
-    dot_idx = lower_name.rfind(".")
+    dot_idx: int = lower_name.rfind(".")
     if dot_idx > 0:
         return _SUFFIX_TO_LANG.get(lower_name[dot_idx:])
     return None
 
 
-def detect_language(path: Path, source: str | None = None):
-    by_name = _detect_language_by_name(path.name)
-    head = b""
+def detect_language(path: Path, source: bytes | None = None) -> str | None:
+    by_name: str | None = _detect_language_by_name(path.name)
+    head: bytes = b""
     if source is not None:
-        nl = source.find(b"\n", 0, 512)
+        nl: int = source.find(b"\n", 0, 512)
         head = source[:512] if nl == -1 else source[:nl]
     elif by_name is None:
         try:
@@ -530,20 +508,55 @@ def detect_language(path: Path, source: str | None = None):
         except OSError:
             return None
     if head.startswith(b"#!"):
-        shebang_lang = _shebang_language(head.rstrip(b"\r\n"))
+        shebang_lang: str | None = _shebang_language(head.rstrip(b"\r\n"))
         if shebang_lang is not None:
             return shebang_lang
     return by_name
 
 
-def _scan_dir(root: Path, excludes: Any):
-    stack = [root]
+# ---------------------------------------------------------------------------
+# Extension filtering
+# ---------------------------------------------------------------------------
+def _normalize_ext(ext: str) -> str:
+    ext = ext.strip().lower()
+    if not ext.startswith("."):
+        ext = "." + ext
+    return ext
+
+
+def _path_has_ext(path: Path, exts: frozenset[str]) -> bool:
+    name = path.name.lower()
+    return any(name.endswith(ext) for ext in exts)
+
+
+def _matches_ext_filters(
+    path: Path,
+    include_exts: frozenset[str] | None,
+    exclude_exts: frozenset[str],
+) -> bool:
+    if include_exts is not None and not _path_has_ext(path, include_exts):
+        return False
+    if exclude_exts and _path_has_ext(path, exclude_exts):
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Directory traversal
+# ---------------------------------------------------------------------------
+def _scan_dir(
+    root: Path,
+    excludes: frozenset[str],
+    include_exts: frozenset[str] | None,
+    exclude_exts: frozenset[str],
+) -> Iterator[Path]:
+    stack: list[Path] = [root]
     while stack:
-        current = stack.pop()
+        current: Path = stack.pop()
         try:
             with os.scandir(current) as entries:
-                subdirs = []
-                files = []
+                subdirs: list[Path] = []
+                files: list[Path] = []
                 for entry in entries:
                     try:
                         if entry.is_symlink():
@@ -552,13 +565,15 @@ def _scan_dir(root: Path, excludes: Any):
                             if entry.name not in excludes:
                                 subdirs.append(Path(entry.path))
                         elif entry.is_file(follow_symlinks=False):
-                            lang = _detect_language_by_name(entry.name)
+                            entry_path = Path(entry.path)
+                            if not _matches_ext_filters(entry_path, include_exts, exclude_exts):
+                                continue
+                            lang: str | None = _detect_language_by_name(entry.name)
                             if lang is not None:
-                                files.append(Path(entry.path))
+                                files.append(entry_path)
                             elif "." not in entry.name:
-                                candidate = Path(entry.path)
-                                if detect_language(candidate) is not None:
-                                    files.append(candidate)
+                                if detect_language(entry_path) is not None:
+                                    files.append(entry_path)
                     except OSError as exc:
                         logger.error("{} | cannot inspect entry: {}", entry.path, exc)
                 subdirs.sort(reverse=True)
@@ -569,39 +584,49 @@ def _scan_dir(root: Path, excludes: Any):
             logger.error("{} | cannot scan directory: {}", current, exc)
 
 
-def collect_supported_files(inputs: Any, excludes: Any):
-    targets = inputs if inputs else (Path.cwd(),)
-    seen = set()
-    unique_files = []
+def collect_supported_files(
+    inputs: Sequence[Path],
+    excludes: frozenset[str],
+    include_exts: frozenset[str] | None = None,
+    exclude_exts: frozenset[str] = frozenset(),
+) -> list[Path]:
+    targets: Sequence[Path] = inputs if inputs else (Path.cwd(),)
+    seen: set[Path] = set()
+    unique_files: list[Path] = []
     for input_path in targets:
         if input_path.is_symlink():
-            logger.warning("{} | symlink skipped", input_path)
+            logger.warning("{} | symlink skipped", input_path.name)
             continue
         if not input_path.exists():
-            logger.error("{} | path does not exist", input_path)
+            logger.error("{} | path does not exist", input_path.name)
             continue
         if input_path.is_file():
+            if not _matches_ext_filters(input_path, include_exts, exclude_exts):
+                continue
             if detect_language(input_path) is not None:
-                resolved = input_path.resolve()
+                resolved: Path = input_path.resolve()
                 if resolved not in seen:
                     seen.add(resolved)
                     unique_files.append(input_path)
             else:
-                logger.debug("{} | unsupported or grammar not installed, skipping", input_path)
+                logger.debug("{} | unsupported or grammar not installed, skipping", input_path.name)
         elif input_path.is_dir():
-            for candidate in _scan_dir(input_path, excludes):
-                resolved_candidate = candidate.resolve()
+            for candidate in _scan_dir(input_path, excludes, include_exts, exclude_exts):
+                resolved_candidate: Path = candidate.resolve()
                 if resolved_candidate not in seen:
                     seen.add(resolved_candidate)
                     unique_files.append(candidate)
         else:
-            logger.warning("{} | not a regular file or directory, skipping", input_path)
+            logger.warning("{} | not a regular file or directory, skipping", input_path.name)
     unique_files.sort(key=lambda item: str(item).lower())
     return unique_files
 
 
-def _is_vital_comment(src: Path, start: int, end: int, spec: Any, keep_doc: Any) -> bool:
-    raw = src[start:end]
+# ---------------------------------------------------------------------------
+# Comment classification / collection
+# ---------------------------------------------------------------------------
+def _is_vital_comment(src: bytes, start: int, end: int, spec: LangSpec, keep_doc: bool) -> bool:
+    raw: bytes = src[start:end]
     if start == 0 and raw.startswith(b"#!"):
         return True
     if keep_doc and raw.startswith(_DOC_PREFIXES) and raw != b"/**/":
@@ -609,66 +634,71 @@ def _is_vital_comment(src: Path, start: int, end: int, spec: Any, keep_doc: Any)
     return spec.vital_re.search(raw.decode("utf-8", "replace")) is not None
 
 
-def _collect_removable_comments(root: Path, src: Path, spec: Any, keep_doc: Any):
-    ranges = []
-    comment_types = spec.comment_types
-    veto = spec.veto
-    stack = [root]
+def _collect_removable_comments(
+    root: Node,
+    src: bytes,
+    spec: LangSpec,
+    keep_doc: bool,
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    comment_types: frozenset[str] = spec.comment_types
+    veto: VetoFn | None = spec.veto
+    stack: list[Node] = [root]
     while stack:
-        node = stack.pop()
+        node: Node = stack.pop()
         if node.is_missing:
             continue
         if node.type in comment_types:
-            start = node.start_byte
-            end = node.end_byte
+            start: int = node.start_byte
+            end: int = node.end_byte
             if _is_vital_comment(src, start, end, spec, keep_doc):
                 continue
             if veto is not None and veto(node, src):
                 continue
             ranges.append((start, end))
             continue
-        children = node.children
+        children: list[Node] = node.children
         if children:
             stack.extend(reversed(children))
     return ranges
 
 
-def _attribute_text(node: Any) -> bytes:
+def _attribute_text(node: Node) -> bytes:
     for child in node.children:
         if child.type == "quoted_attribute_value":
-            inner = next((item for item in child.children if item.type == "attribute_value"), None)
+            inner: Node | None = next((item for item in child.children if item.type == "attribute_value"), None)
             return inner.text or b"" if inner is not None else b""
         if child.type == "attribute_value":
             return child.text or b""
     return b""
 
 
-def _embedded_language(start_tag: str, kind: str):
+def _embedded_language(start_tag: Node | None, kind: str) -> str | None:
     if start_tag is None:
         return None
-    table = _SCRIPT_TYPE_LANGUAGES if kind == "script" else _STYLE_TYPE_LANGUAGES
-    value = b""
+    table: dict[str, str] = _SCRIPT_TYPE_LANGUAGES if kind == "script" else _STYLE_TYPE_LANGUAGES
+    value: bytes = b""
     for attribute in start_tag.children:
         if attribute.type != "attribute":
             continue
-        name = next((child for child in attribute.children if child.type == "attribute_name"), None)
+        name: Node | None = next((child for child in attribute.children if child.type == "attribute_name"), None)
         if name is None or (name.text or b"").lower() != b"type":
             continue
         value = _attribute_text(attribute)
         break
-    mime = value.split(b";")[0].strip().lower().decode("utf-8", "replace")
+    mime: str = value.split(b";")[0].strip().lower().decode("utf-8", "replace")
     return table.get(mime)
 
 
-def _html_raw_text_blocks(root: Path):
-    blocks = []
-    stack = [root]
+def _html_raw_text_blocks(root: Node) -> list[_EmbeddedBlock]:
+    blocks: list[_EmbeddedBlock] = []
+    stack: list[Node] = [root]
     while stack:
-        node = stack.pop()
+        node: Node = stack.pop()
         if node.type in {"script_element", "style_element"}:
-            kind = "script" if node.type == "script_element" else "style"
-            start_tag = next((child for child in node.children if child.type == "start_tag"), None)
-            raw_text = next((child for child in node.children if child.type == "raw_text"), None)
+            kind: str = "script" if node.type == "script_element" else "style"
+            start_tag: Node | None = next((child for child in node.children if child.type == "start_tag"), None)
+            raw_text: Node | None = next((child for child in node.children if child.type == "raw_text"), None)
             if raw_text is not None:
                 start, end = raw_text.start_byte, raw_text.end_byte
             else:
@@ -680,19 +710,17 @@ def _html_raw_text_blocks(root: Path):
             for index, child in enumerate(node.children):
                 if child.type != "start_tag":
                     continue
-                tag_name = next((item for item in child.children if item.type == "tag_name"), None)
-                tag_kind = (tag_name.text or b"").lower().decode("utf-8", "replace") if tag_name is not None else ""
+                tag_name: Node | None = next((item for item in child.children if item.type == "tag_name"), None)
+                tag_kind: str = (
+                    (tag_name.text or b"").lower().decode("utf-8", "replace") if tag_name is not None else ""
+                )
                 if tag_kind not in {"script", "style"}:
                     continue
-                following = node.children[index + 1] if index + 1 < len(node.children) else None
+                following: Node | None = node.children[index + 1] if index + 1 < len(node.children) else None
                 if following is None or following.type != "raw_text":
                     continue
                 blocks.append(
-                    _EmbeddedBlock(
-                        _embedded_language(child, tag_kind),
-                        following.start_byte,
-                        following.end_byte,
-                    )
+                    _EmbeddedBlock(_embedded_language(child, tag_kind), following.start_byte, following.end_byte)
                 )
             stack.extend(reversed(node.children))
             continue
@@ -701,16 +729,16 @@ def _html_raw_text_blocks(root: Path):
     return blocks
 
 
-def _legacy_html_comment_ranges(embedded: Sequence[Any], root: Path, spec: Any, keep_doc: Any):
-    ranges = []
-    stack = [root]
+def _legacy_html_comment_ranges(embedded: bytes, root: Node, spec: LangSpec, keep_doc: bool) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    stack: list[Node] = [root]
     while stack:
-        node = stack.pop()
+        node: Node = stack.pop()
         if node.type == "html_comment":
             if _is_vital_comment(embedded, node.start_byte, node.end_byte, spec, keep_doc):
                 continue
-            line_start = embedded.rfind(b"\n", 0, node.start_byte) + 1
-            line_end = embedded.find(b"\n", node.end_byte)
+            line_start: int = embedded.rfind(b"\n", 0, node.start_byte) + 1
+            line_end: int = embedded.find(b"\n", node.end_byte)
             if line_end == -1:
                 line_end = len(embedded)
             if not embedded[line_start : node.start_byte].strip() and not embedded[node.end_byte : line_end].strip():
@@ -721,19 +749,25 @@ def _legacy_html_comment_ranges(embedded: Sequence[Any], root: Path, spec: Any, 
     return ranges
 
 
-def _html_embedded_comments(blocks: Iterable[Any], source: str, keep_doc: Any) -> tuple[list[Any], list[Any]]:
-    ranges = []
-    validations = []
+def _html_embedded_comments(
+    blocks: Sequence[_EmbeddedBlock],
+    source: bytes,
+    keep_doc: bool,
+) -> tuple[list[tuple[int, int]], list[_EmbeddedValidation]]:
+    ranges: list[tuple[int, int]] = []
+    validations: list[_EmbeddedValidation] = []
     for block_index, block in enumerate(blocks):
         if block.language is None or block.end <= block.start:
             continue
-        embedded_parser = _get_parser(block.language)
+        embedded_parser: Parser | None = _get_parser(block.language)
         if embedded_parser is None:
             continue
-        embedded_spec = LANGUAGES[block.language]
-        embedded = source[block.start : block.end]
-        embedded_tree = embedded_parser.parse(embedded)
-        embedded_ranges = _collect_removable_comments(embedded_tree.root_node, embedded, embedded_spec, keep_doc)
+        embedded_spec: LangSpec = LANGUAGES[block.language]
+        embedded: bytes = source[block.start : block.end]
+        embedded_tree: Tree = embedded_parser.parse(embedded)
+        embedded_ranges: list[tuple[int, int]] = _collect_removable_comments(
+            embedded_tree.root_node, embedded, embedded_spec, keep_doc
+        )
         if block.language in {"javascript", "typescript", "tsx"}:
             embedded_ranges.extend(
                 _legacy_html_comment_ranges(embedded, embedded_tree.root_node, embedded_spec, keep_doc)
@@ -752,13 +786,19 @@ def _html_embedded_comments(blocks: Iterable[Any], source: str, keep_doc: Any) -
     return ranges, validations
 
 
-def _scan_json_comment_ranges(source: str, spec: Any, keep_doc: Any, *, preserve_vital: bool = True):
-    ranges = []
-    length = len(source)
-    i = 0
-    in_string = False
+def _scan_json_comment_ranges(
+    source: bytes,
+    spec: LangSpec,
+    keep_doc: bool,
+    *,
+    preserve_vital: bool = True,
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    length: int = len(source)
+    i: int = 0
+    in_string: bool = False
     while i < length:
-        ch = source[i]
+        ch: int = source[i]
         if in_string:
             if ch == 0x5C:
                 i += 2
@@ -772,10 +812,10 @@ def _scan_json_comment_ranges(source: str, spec: Any, keep_doc: Any, *, preserve
             i += 1
             continue
         if ch == 0x2F and i + 1 < length:
-            nxt = source[i + 1]
+            nxt: int = source[i + 1]
             if nxt == 0x2F:
-                start = i
-                end = source.find(b"\n", i + 2)
+                start: int = i
+                end: int = source.find(b"\n", i + 2)
                 if end == -1:
                     end = length
                 elif end > start and source[end - 1] == 0x0D:
@@ -786,7 +826,7 @@ def _scan_json_comment_ranges(source: str, spec: Any, keep_doc: Any, *, preserve
                 continue
             if nxt == 0x2A:
                 start = i
-                close_pos = source.find(b"*/", i + 2)
+                close_pos: int = source.find(b"*/", i + 2)
                 if close_pos == -1:
                     break
                 end = close_pos + 2
@@ -798,27 +838,30 @@ def _scan_json_comment_ranges(source: str, spec: Any, keep_doc: Any, *, preserve
     return ranges
 
 
-def _remove_comment_ranges(source: str, ranges: Iterable[Any]):
+# ---------------------------------------------------------------------------
+# Byte manipulation helpers
+# ---------------------------------------------------------------------------
+def _remove_comment_ranges(source: bytes, ranges: list[tuple[int, int]]) -> bytes:
     if not ranges:
         return source
-    merged = []
+    merged: list[tuple[int, int]] = []
     for start, end in sorted(ranges):
         if merged and start <= merged[-1][1]:
             prev_start, prev_end = merged[-1]
             merged[-1] = (prev_start, max(prev_end, end))
         else:
             merged.append((start, end))
-    view = memoryview(source)
-    output = bytearray()
-    cursor = 0
-    src_len = len(source)
+    view: memoryview = memoryview(source)
+    output: bytearray = bytearray()
+    cursor: int = 0
+    src_len: int = len(source)
     for start, end in merged:
         output.extend(view[cursor:start])
-        comment = source[start:end]
-        line_breaks = bytes(byte for byte in comment if byte in (0x0A, 0x0D))
+        comment: bytes = source[start:end]
+        line_breaks: bytes = bytes(byte for byte in comment if byte in (0x0A, 0x0D))
         if not line_breaks and start > 0 and end < src_len:
-            before = source[start - 1]
-            after = source[end]
+            before: int = source[start - 1]
+            after: int = source[end]
             if before not in b" \t\r\n" and after not in b" \t\r\n":
                 output.append(0x20)
         output.extend(line_breaks)
@@ -827,28 +870,28 @@ def _remove_comment_ranges(source: str, ranges: Iterable[Any]):
     return bytes(output)
 
 
-def _element_name(node: Any) -> bytes:
-    start_tag = next((child for child in node.children if child.type == "start_tag"), None)
+def _element_name(node: Node) -> bytes:
+    start_tag: Node | None = next((child for child in node.children if child.type == "start_tag"), None)
     if start_tag is None:
         return b""
-    name = next((child for child in start_tag.children if child.type == "tag_name"), None)
+    name: Node | None = next((child for child in start_tag.children if child.type == "tag_name"), None)
     return (name.text or b"").lower() if name is not None else b""
 
 
-def _protected_spans(root: Path, source: str, lang: str):
-    spans = []
-    stack = [root]
+def _protected_spans(root: Node, source: bytes, lang: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    stack: list[Node] = [root]
     while stack:
-        node = stack.pop()
+        node: Node = stack.pop()
         if node.type in _PROTECTED_NODE_TYPES:
             if b"\n" in source[node.start_byte : node.end_byte]:
                 spans.append((node.start_byte, node.end_byte))
             continue
         if lang == "html" and node.type == "element" and _element_name(node) in _HTML_PREFORMATTED_TAGS:
-            start_tag = next((child for child in node.children if child.type == "start_tag"), None)
-            end_tag = next((child for child in node.children if child.type == "end_tag"), None)
-            open_end = start_tag.end_byte if start_tag is not None else node.start_byte
-            close_start = end_tag.start_byte if end_tag is not None else node.end_byte
+            start_tag: Node | None = next((child for child in node.children if child.type == "start_tag"), None)
+            end_tag: Node | None = next((child for child in node.children if child.type == "end_tag"), None)
+            open_end: int = start_tag.end_byte if start_tag is not None else node.start_byte
+            close_start: int = end_tag.start_byte if end_tag is not None else node.end_byte
             if close_start > open_end:
                 spans.append((open_end, close_start))
             continue
@@ -857,8 +900,8 @@ def _protected_spans(root: Path, source: str, lang: str):
     return spans
 
 
-def _protected_regions(root: Path, source: str, lang: str):
-    spans = _protected_spans(root, source, lang)
+def _protected_regions(root: Node, source: bytes, lang: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = _protected_spans(root, source, lang)
     if lang != "html":
         return spans
     for block in _html_raw_text_blocks(root):
@@ -867,12 +910,12 @@ def _protected_regions(root: Path, source: str, lang: str):
         if block.language is None:
             spans.append((block.start, block.end))
             continue
-        embedded_parser = _get_parser(block.language)
+        embedded_parser: Parser | None = _get_parser(block.language)
         if embedded_parser is None:
             spans.append((block.start, block.end))
             continue
-        embedded = source[block.start : block.end]
-        embedded_root = embedded_parser.parse(embedded).root_node
+        embedded: bytes = source[block.start : block.end]
+        embedded_root: Node = embedded_parser.parse(embedded).root_node
         spans.extend(
             (block.start + left, block.start + right)
             for left, right in _protected_spans(embedded_root, embedded, block.language)
@@ -880,15 +923,15 @@ def _protected_regions(root: Path, source: str, lang: str):
     return spans
 
 
-def _remove_blank_lines(source: str, protected: Iterable[Any]) -> str:
-    spans = sorted(protected)
-    retained = []
-    offset = 0
-    span_index = 0
-    span_count = len(spans)
+def _remove_blank_lines(source: bytes, protected: list[tuple[int, int]]) -> bytes:
+    spans: list[tuple[int, int]] = sorted(protected)
+    retained: list[bytes] = []
+    offset: int = 0
+    span_index: int = 0
+    span_count: int = len(spans)
     for line in source.splitlines(keepends=True):
-        start = offset
-        end = offset + len(line)
+        start: int = offset
+        end: int = offset + len(line)
         offset = end
         while span_index < span_count and spans[span_index][1] <= start:
             span_index += 1
@@ -907,16 +950,16 @@ def _remove_blank_lines(source: str, protected: Iterable[Any]) -> str:
     return b"".join(retained)
 
 
-def _significant_bytes(data: str) -> str:
+def _significant_bytes(data: bytes) -> bytes:
     return b"".join(data.split())
 
 
-def _defect_counts(node: Any) -> tuple[int, int]:
-    errors = 0
-    missing = 0
-    stack = [node]
+def _defect_counts(node: Node) -> tuple[int, int]:
+    errors: int = 0
+    missing: int = 0
+    stack: list[Node] = [node]
     while stack:
-        current = stack.pop()
+        current: Node = stack.pop()
         if current.type == "ERROR":
             errors += 1
         elif current.is_missing:
@@ -926,7 +969,7 @@ def _defect_counts(node: Any) -> tuple[int, int]:
     return errors, missing
 
 
-def _regressed(before: Any, after: Any) -> bool:
+def _regressed(before: Node, after: Node) -> bool:
     if not after.has_error:
         return False
     if not before.has_error:
@@ -936,30 +979,34 @@ def _regressed(before: Any, after: Any) -> bool:
     return after_errors > before_errors or after_missing > before_missing
 
 
-def _flush_text(digest: dict[str, Any], pending: Any) -> None:
+def _flush_text(digest: _DigestLike, pending: list[bytes]) -> None:
     if pending:
-        normalized = b" ".join(b"".join(pending).split())
+        normalized: bytes = b" ".join(b"".join(pending).split())
         if normalized:
             digest.update(b"T\0" + normalized + b"\0")
         pending.clear()
 
 
 def _fingerprint(
-    root: Path, src: Path, comment_types: Any, removed_spans: Any, embedded_spans: frozenset[Any] = frozenset()
+    root: Node,
+    src: bytes,
+    comment_types: frozenset[str],
+    removed_spans: frozenset[tuple[int, int]],
+    embedded_spans: frozenset[tuple[int, int]] = frozenset(),
 ) -> bytes:
     digest = hashlib.blake2b(digest_size=16)
-    pending = []
-    stack = [root]
+    pending: list[bytes] = []
+    stack: list[Node] = [root]
     while stack:
-        node = stack.pop()
+        node: Node = stack.pop()
         if node.is_missing:
             continue
-        key = (node.start_byte, node.end_byte)
+        key: tuple[int, int] = (node.start_byte, node.end_byte)
         if node.type in comment_types or node.type == "html_comment":
             if key in removed_spans:
                 continue
             _flush_text(digest, pending)
-            chunk = src[node.start_byte : node.end_byte].rstrip()
+            chunk: bytes = src[node.start_byte : node.end_byte].rstrip()
             if chunk:
                 digest.update(node.type.encode("utf-8") + b"\0" + chunk + b"\0")
             continue
@@ -968,7 +1015,7 @@ def _fingerprint(
             digest.update(b"raw_text\0<embedded>\0")
             continue
         if node.child_count == 0:
-            leaf = src[node.start_byte : node.end_byte]
+            leaf: bytes = src[node.start_byte : node.end_byte]
             if node.type in _TEXT_NODE_TYPES:
                 pending.append(leaf)
                 continue
@@ -983,120 +1030,251 @@ def _fingerprint(
 
 
 def _validate_tree(
-    original_root: Any,
-    original_src: Any,
-    cleaned_root: Any,
-    cleaned_src: Any,
-    comment_types: Any,
-    removed_spans: Any,
-    orig_embedded_spans: frozenset[Any] = frozenset(),
-    clean_embedded_spans: frozenset[Any] = frozenset(),
+    original_root: Node,
+    original_src: bytes,
+    cleaned_root: Node,
+    cleaned_src: bytes,
+    comment_types: frozenset[str],
+    removed_spans: frozenset[tuple[int, int]],
+    orig_embedded_spans: frozenset[tuple[int, int]] = frozenset(),
+    clean_embedded_spans: frozenset[tuple[int, int]] = frozenset(),
 ) -> str | None:
     if _regressed(original_root, cleaned_root):
         return "cleaned output introduces tree-sitter parse errors"
-    before_fp = _fingerprint(original_root, original_src, comment_types, removed_spans, orig_embedded_spans)
-    after_fp = _fingerprint(cleaned_root, cleaned_src, comment_types, frozenset(), clean_embedded_spans)
+    before_fp: bytes = _fingerprint(original_root, original_src, comment_types, removed_spans, orig_embedded_spans)
+    after_fp: bytes = _fingerprint(cleaned_root, cleaned_src, comment_types, frozenset(), clean_embedded_spans)
     if before_fp != after_fp:
         return "token stream changed beyond intended comment removal"
     return None
 
 
-def _process_json(path: Path, source: str, cfg: Any, ref: str):
-    parser = _get_parser("json")
-    if parser is None:
-        return ProcessResult(path.name, len(source), 0, "skipped", "grammar not installed: json")
-    spec = LANGUAGES["json"]
-    comment_ranges = _scan_json_comment_ranges(source, spec, cfg.keep_doc)
+# ---------------------------------------------------------------------------
+# libcst helpers for Python
+# ---------------------------------------------------------------------------
+def _build_line_offsets(source: bytes) -> list[int]:
+    offsets: list[int] = [0]
+    for i, b in enumerate(source):
+        if b == 0x0A:
+            offsets.append(i + 1)
+    return offsets
+
+
+def _code_position_to_byte(source: bytes, line_starts: list[int], line: int, col: int) -> int:
+    if line < 1:
+        return 0
+    idx = line - 1
+    if idx >= len(line_starts):
+        return len(source)
+    line_start = line_starts[idx]
+    line_end = line_starts[idx + 1] if idx + 1 < len(line_starts) else len(source)
+    line_bytes = source[line_start:line_end]
+    text = line_bytes.decode("utf-8", "surrogateescape")
+    prefix_bytes = text[:col].encode("utf-8", "surrogateescape")
+    return line_start + len(prefix_bytes)
+
+
+def _process_python_libcst(
+    path: Path,
+    source: bytes,
+    task: Task,
+    ref: os.stat_result,
+    parser: Parser,
+) -> ProcessResult | None:
+    """Attempt to process a Python file using libcst.
+
+    Returns ``None`` if libcst cannot handle the file, so that the caller
+    can transparently fall back to the tree-sitter pipeline.
+    """
+    if not _HAS_LIBCST or _libcst_module is None or _PositionProvider is None:
+        return None
+    try:
+        source_str = source.decode("utf-8", "surrogateescape")
+        module = _libcst_module.parse_module(source_str)  # type: ignore[attr-defined]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("{} | libcst parse failed, falling back to tree-sitter: {}", path.name, exc)
+        return None
+    try:
+        wrapper = _libcst_module.MetadataWrapper(module)  # type: ignore[attr-defined]
+        positions = wrapper.resolve(_PositionProvider)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("{} | libcst metadata resolution failed: {}", path.name, exc)
+        return None
+
+    line_starts = _build_line_offsets(source)
+    spec = LANGUAGES["python"]
+    comment_ranges: list[tuple[int, int]] = []
+
+    class _Collector(_libcst_module.CSTVisitor):  # type: ignore[misc, name-defined]
+        def visit_Comment(self, node: object) -> bool:  # noqa: N802
+            try:
+                pos = positions.get(node)
+                if pos is None:
+                    return True
+                start_byte = _code_position_to_byte(source, line_starts, pos.start.line, pos.start.column)
+                end_byte = _code_position_to_byte(source, line_starts, pos.end.line, pos.end.column)
+            except Exception:  # noqa: BLE001
+                return True
+            if _is_vital_comment(source, start_byte, end_byte, spec, task.keep_doc):
+                return True
+            comment_ranges.append((start_byte, end_byte))
+            return True
+
+    try:
+        module.visit(_Collector())
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("{} | libcst comment collection failed: {}", path.name, exc)
+        return None
+
     comment_free = _remove_comment_ranges(source, comment_ranges)
-    cleaned = _remove_blank_lines(comment_free, [])
+    stripped_tree: Tree = parser.parse(comment_free)
+    protected: list[tuple[int, int]] = _protected_regions(stripped_tree.root_node, comment_free, "python")
+    cleaned: bytes = _remove_blank_lines(comment_free, protected)
+
     if _significant_bytes(cleaned) != _significant_bytes(comment_free):
-        return ProcessResult(path.name, len(source), 0, "invalid", "cleanup would drop non-whitespace bytes")
+        return ProcessResult(path, len(source), 0, "invalid", "libcst cleanup would drop non-whitespace bytes")
     if cleaned == source:
-        return ProcessResult(path.name, len(source), 0, "unchanged")
-    all_orig_comments = _scan_json_comment_ranges(source, spec, cfg.keep_doc, preserve_vital=False)
-    all_clean_comments = _scan_json_comment_ranges(cleaned, spec, cfg.keep_doc, preserve_vital=False)
-    strict_orig = _remove_comment_ranges(source, all_orig_comments)
-    strict_clean = _remove_comment_ranges(cleaned, all_clean_comments)
-    orig_tree = parser.parse(strict_orig)
-    clean_tree = parser.parse(strict_clean)
-    problem = _validate_tree(
-        orig_tree.root_node,
-        strict_orig,
-        clean_tree.root_node,
-        strict_clean,
-        spec.comment_types,
-        frozenset(),
+        return ProcessResult(path, len(source), 0, "unchanged")
+
+    try:
+        _libcst_module.parse_module(cleaned.decode("utf-8", "surrogateescape"))  # type: ignore[attr-defined]
+    except Exception as exc:  # noqa: BLE001
+        return ProcessResult(path, len(source), 0, "invalid", f"libcst re-parse failed: {exc}")
+
+    return _commit_result(path, source, cleaned, task, ref)
+
+
+# ---------------------------------------------------------------------------
+# JSON processing
+# ---------------------------------------------------------------------------
+def _process_json(path: Path, source: bytes, task: Task, ref: os.stat_result) -> ProcessResult:
+    parser: Parser | None = _get_parser("json")
+    if parser is None:
+        return ProcessResult(path, len(source), 0, "skipped", "grammar not installed: json")
+    spec: LangSpec = LANGUAGES["json"]
+    comment_ranges: list[tuple[int, int]] = _scan_json_comment_ranges(source, spec, task.keep_doc)
+    comment_free: bytes = _remove_comment_ranges(source, comment_ranges)
+    cleaned: bytes = _remove_blank_lines(comment_free, [])
+    if _significant_bytes(cleaned) != _significant_bytes(comment_free):
+        return ProcessResult(path, len(source), 0, "invalid", "cleanup would drop non-whitespace bytes")
+    if cleaned == source:
+        return ProcessResult(path, len(source), 0, "unchanged")
+    all_orig_comments: list[tuple[int, int]] = _scan_json_comment_ranges(
+        source, spec, task.keep_doc, preserve_vital=False
+    )
+    all_clean_comments: list[tuple[int, int]] = _scan_json_comment_ranges(
+        cleaned, spec, task.keep_doc, preserve_vital=False
+    )
+    strict_orig: bytes = _remove_comment_ranges(source, all_orig_comments)
+    strict_clean: bytes = _remove_comment_ranges(cleaned, all_clean_comments)
+    orig_tree: Tree = parser.parse(strict_orig)
+    clean_tree: Tree = parser.parse(strict_clean)
+    problem: str | None = _validate_tree(
+        orig_tree.root_node, strict_orig, clean_tree.root_node, strict_clean, spec.comment_types, frozenset()
     )
     if problem is not None:
-        return ProcessResult(path.name, len(source), 0, "invalid", f"JSON validation failed: {problem}")
-    return _commit_result(path, source, cleaned, cfg, ref)
+        return ProcessResult(path, len(source), 0, "invalid", f"JSON validation failed: {problem}")
+    return _commit_result(path, source, cleaned, task, ref)
 
 
-def _commit_result(path: Path, source: str, cleaned: Sequence[Any], cfg: Any, ref: str) -> ProcessResult:
-    reduced = max(0, len(source) - len(cleaned))
+# ---------------------------------------------------------------------------
+# Diff / commit
+# ---------------------------------------------------------------------------
+def _make_diff(path: Path, original: bytes, cleaned: bytes) -> str:
+    try:
+        orig_lines = original.decode("utf-8", "replace").splitlines(keepends=True)
+        clean_lines = cleaned.decode("utf-8", "replace").splitlines(keepends=True)
+    except Exception:  # noqa: BLE001
+        return ""
+    try:
+        diff_lines = list(difflib.unified_diff(orig_lines, clean_lines, fromfile=path.name, tofile=path.name, n=2))
+    except Exception:  # noqa: BLE001
+        return ""
+    result = "".join(diff_lines)
+    if len(result) > MAX_DIFF_BYTES:
+        result = result[:MAX_DIFF_BYTES] + "\n... (truncated)\n"
+    return result
+
+
+def _commit_result(
+    path: Path,
+    source: bytes,
+    cleaned: bytes,
+    task: Task,
+    ref: os.stat_result,
+) -> ProcessResult:
+    reduced: int = max(0, len(source) - len(cleaned))
     if cleaned == source:
-        return ProcessResult(path.name, len(source), 0, "unchanged")
-    if not cfg.check_only:
-        current = path.stat()
+        return ProcessResult(path, len(source), 0, "unchanged")
+    if not task.check_only:
+        current: os.stat_result = path.stat()
         if (current.st_mtime_ns, current.st_size) != (ref.st_mtime_ns, ref.st_size):
-            return ProcessResult(path.name, len(source), 0, "skipped", "file modified concurrently")
-        if cfg.backup:
+            return ProcessResult(path, len(source), 0, "skipped", "file modified concurrently")
+        if task.backup:
             shutil.copy2(path, path.with_name(f"{path.name}.bak"))
         atomic_write(path, cleaned)
-    return ProcessResult(path.name, len(source), reduced, "changed")
+    diff_text = _make_diff(path, source, cleaned) if task.diff else ""
+    return ProcessResult(path, len(source), reduced, "changed", diff=diff_text)
 
 
-def process_file(path: Path) -> ProcessResult:
-    cfg = _WORKER_CFG
-    if cfg is None:
-        cfg = WorkerConfig(False, False, False, DEFAULT_MAX_SIZE)
+# ---------------------------------------------------------------------------
+# Main processing pipeline
+# ---------------------------------------------------------------------------
+def process_file(task: Task) -> ProcessResult:
+    path: Path = task.path
     try:
         if path.is_symlink() or not path.is_file():
-            return ProcessResult(path.name, 0, 0, "skipped", "not a regular file")
-        ref = path.stat()
+            return ProcessResult(path, 0, 0, "skipped", "not a regular file")
+        ref: os.stat_result = path.stat()
         if ref.st_size == 0:
-            return ProcessResult(path.name, 0, 0, "unchanged")
-        if ref.st_size > cfg.max_size:
-            return ProcessResult(path.name, ref.st_size, 0, "skipped", f"exceeds max size ({cfg.max_size} bytes)")
-        source = path.read_bytes()
+            return ProcessResult(path, 0, 0, "unchanged")
+        if ref.st_size > task.max_size:
+            return ProcessResult(path, ref.st_size, 0, "skipped", f"exceeds max size ({task.max_size} bytes)")
+        source: bytes = path.read_bytes()
         if b"\x00" in source[:4096]:
-            return ProcessResult(path.name, len(source), 0, "skipped", "binary file")
-        lang = detect_language(path, source)
+            return ProcessResult(path, len(source), 0, "skipped", "binary file")
+        lang: str | None = detect_language(path, source)
         if lang is None:
-            return ProcessResult(path.name, len(source), 0, "unsupported", "no supported extension or grammar")
+            return ProcessResult(path, len(source), 0, "unsupported", "no supported extension or grammar")
         if lang == "json":
-            return _process_json(path, source, cfg, ref)
-        parser = _get_parser(lang)
+            return _process_json(path, source, task, ref)
+        parser: Parser | None = _get_parser(lang)
         if parser is None:
-            return ProcessResult(path.name, len(source), 0, "skipped", f"grammar not installed: {lang}")
-        spec = LANGUAGES[lang]
-        original_tree = parser.parse(source)
-        comment_ranges = _collect_removable_comments(original_tree.root_node, source, spec, cfg.keep_doc)
-        embedded_validations = []
-        orig_html_blocks = []
+            return ProcessResult(path, len(source), 0, "skipped", f"grammar not installed: {lang}")
+        # Prefer libcst for Python (falls back to tree-sitter on any issue).
+        if lang == "python" and not task.no_libcst and _HAS_LIBCST:
+            libcst_result = _process_python_libcst(path, source, task, ref, parser)
+            if libcst_result is not None:
+                return libcst_result
+        spec: LangSpec = LANGUAGES[lang]
+        original_tree: Tree = parser.parse(source)
+        comment_ranges: list[tuple[int, int]] = _collect_removable_comments(
+            original_tree.root_node, source, spec, task.keep_doc
+        )
+        embedded_validations: list[_EmbeddedValidation] = []
+        orig_html_blocks: list[_EmbeddedBlock] = []
         if lang == "html":
             orig_html_blocks = _html_raw_text_blocks(original_tree.root_node)
-            embedded_ranges, embedded_validations = _html_embedded_comments(orig_html_blocks, source, cfg.keep_doc)
+            embedded_ranges, embedded_validations = _html_embedded_comments(orig_html_blocks, source, task.keep_doc)
             comment_ranges.extend(embedded_ranges)
-        comment_free = _remove_comment_ranges(source, comment_ranges)
+        comment_free: bytes = _remove_comment_ranges(source, comment_ranges)
         if lang in _PROSE_LANGUAGES:
-            cleaned = comment_free
+            cleaned: bytes = comment_free
         else:
-            stripped_tree = parser.parse(comment_free)
-            protected = _protected_regions(stripped_tree.root_node, comment_free, lang)
+            stripped_tree: Tree = parser.parse(comment_free)
+            protected: list[tuple[int, int]] = _protected_regions(stripped_tree.root_node, comment_free, lang)
             cleaned = _remove_blank_lines(comment_free, protected)
         if _significant_bytes(cleaned) != _significant_bytes(comment_free):
-            return ProcessResult(path.name, len(source), 0, "invalid", "cleanup would drop non-whitespace bytes")
+            return ProcessResult(path, len(source), 0, "invalid", "cleanup would drop non-whitespace bytes")
         if cleaned == source:
-            return ProcessResult(path.name, len(source), 0, "unchanged")
-        cleaned_tree = parser.parse(cleaned)
-        orig_embedded_spans = frozenset()
-        clean_embedded_spans = frozenset()
+            return ProcessResult(path, len(source), 0, "unchanged")
+        cleaned_tree: Tree = parser.parse(cleaned)
+        orig_embedded_spans: frozenset[tuple[int, int]] = frozenset()
+        clean_embedded_spans: frozenset[tuple[int, int]] = frozenset()
         if embedded_validations:
-            cleaned_html_blocks = _html_raw_text_blocks(cleaned_tree.root_node)
+            cleaned_html_blocks: list[_EmbeddedBlock] = _html_raw_text_blocks(cleaned_tree.root_node)
             if len(cleaned_html_blocks) != len(orig_html_blocks):
-                return ProcessResult(path.name, len(source), 0, "invalid", "HTML embedded block count changed")
-            validated_indices = {item.block_index for item in embedded_validations}
+                return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block count changed")
+            validated_indices: set[int] = {item.block_index for item in embedded_validations}
             orig_embedded_spans = frozenset(
                 (orig_html_blocks[idx].start, orig_html_blocks[idx].end) for idx in validated_indices
             )
@@ -1105,18 +1283,16 @@ def process_file(path: Path) -> ProcessResult:
             )
             for item in embedded_validations:
                 if item.block_index >= len(cleaned_html_blocks):
-                    return ProcessResult(path.name, len(source), 0, "invalid", "HTML embedded block missing")
-                clean_block = cleaned_html_blocks[item.block_index]
+                    return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block missing")
+                clean_block: _EmbeddedBlock = cleaned_html_blocks[item.block_index]
                 if clean_block.language != item.language:
-                    return ProcessResult(path.name, len(source), 0, "invalid", "HTML embedded block language changed")
-                emb_parser = _get_parser(item.language)
+                    return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block language changed")
+                emb_parser: Parser | None = _get_parser(item.language)
                 if emb_parser is None:
-                    return ProcessResult(
-                        path.name, len(source), 0, "skipped", f"grammar not installed: {item.language}"
-                    )
-                clean_emb_bytes = cleaned[clean_block.start : clean_block.end]
-                clean_emb_root = emb_parser.parse(clean_emb_bytes).root_node
-                emb_problem = _validate_tree(
+                    return ProcessResult(path, len(source), 0, "skipped", f"grammar not installed: {item.language}")
+                clean_emb_bytes: bytes = cleaned[clean_block.start : clean_block.end]
+                clean_emb_root: Node = emb_parser.parse(clean_emb_bytes).root_node
+                emb_problem: str | None = _validate_tree(
                     item.original_root,
                     item.original_bytes,
                     clean_emb_root,
@@ -1125,15 +1301,13 @@ def process_file(path: Path) -> ProcessResult:
                     item.removed_spans,
                 )
                 if emb_problem is not None:
-                    return ProcessResult(
-                        path.name, len(source), 0, "invalid", f"embedded {item.language}: {emb_problem}"
-                    )
-        outer_removed = frozenset(
+                    return ProcessResult(path, len(source), 0, "invalid", f"embedded {item.language}: {emb_problem}")
+        outer_removed: frozenset[tuple[int, int]] = frozenset(
             span
             for span in comment_ranges
             if not any(left <= span[0] and span[1] <= right for left, right in orig_embedded_spans)
         )
-        problem = _validate_tree(
+        problem: str | None = _validate_tree(
             original_tree.root_node,
             source,
             cleaned_tree.root_node,
@@ -1144,39 +1318,95 @@ def process_file(path: Path) -> ProcessResult:
             clean_embedded_spans,
         )
         if problem is not None:
-            return ProcessResult(path.name, len(source), 0, "invalid", problem)
-        return _commit_result(path, source, cleaned, cfg, ref)
-    except Exception as exc:
-        return ProcessResult(path.name, 0, 0, "error", f"{type(exc).__name__}: {exc}")
+            return ProcessResult(path, len(source), 0, "invalid", problem)
+        return _commit_result(path, source, cleaned, task, ref)
+    except Exception as exc:  # noqa: BLE001 - per-file resilience
+        logger.debug("{} | processing exception: {}", path.name, exc)
+        return ProcessResult(path, 0, 0, "error", f"{type(exc).__name__}: {exc}")
 
 
-# --------------------------------------------------------------------------
-# Rendering
-# --------------------------------------------------------------------------
-def _build_table(results: list[Any], total: str, width: int, tail: int = LIVE_TAIL_ROWS):
-    """Render only the tail of the result list — mobile-safe."""
+# ---------------------------------------------------------------------------
+# Rich display helpers
+# ---------------------------------------------------------------------------
+_STATUS_STYLE: Final[dict[str, str]] = {
+    "changed": "green",
+    "unchanged": "dim",
+    "skipped": "yellow",
+    "unsupported": "dim",
+    "invalid": "red",
+    "error": "bold red",
+}
+
+
+def _build_table(results: Sequence[ProcessResult], total: int, width: int) -> Table:
     table = Table(show_header=False, box=None, padding=(0, 1), expand=True, width=width)
-    index_width = len(f"[{max(total, 1)}/{max(total, 1)}]")
+    index_width: int = len(f"[{max(total, 1)}/{max(total, 1)}]")
     table.add_column("index", justify="right", no_wrap=True, width=index_width)
     table.add_column("filename", overflow="ellipsis", no_wrap=True, ratio=1)
     table.add_column("bytes", justify="right", no_wrap=True, width=10)
-    start = max(0, len(results) - tail)
-    for offset, result in enumerate(results[start:], start=start + 1):
-        style = "green" if result.reduced_bytes > 0 else "dim"
-        table.add_row(f"[{offset}/{total}]", str(result.path), Text(str(result.reduced_bytes), style=style))
+    display = results[-MAX_TABLE_ROWS:] if len(results) > MAX_TABLE_ROWS else results
+    start_index = len(results) - len(display) + 1
+    for index, result in enumerate(display, start=start_index):
+        style = _STATUS_STYLE.get(result.status, "dim")
+        table.add_row(
+            f"[{index}/{total}]",
+            result.path.name,
+            Text(str(result.reduced_bytes), style=style),
+        )
     return table
 
 
-def _configure_logging(verbose: bool, log_file: Path) -> None:
+def _print_diff(console: Console, result: ProcessResult) -> None:
+    console.print()
+    console.print(Text(result.path.name, style="bold cyan"))
+    for line in result.diff.splitlines():
+        if line.startswith(("+++", "---")):
+            style = "bold"
+        elif line.startswith("@@"):
+            style = "cyan"
+        elif line.startswith("+"):
+            style = "green"
+        elif line.startswith("-"):
+            style = "red"
+        else:
+            style = "dim"
+        console.print(Text(f"  {line}", style=style))
+
+
+def _print_summary(
+    console: Console,
+    results: Sequence[ProcessResult],
+    total_freed: int,
+    check_mode: bool,
+) -> None:
+    label = "Potential space freed" if check_mode else "Total space freed"
+    console.print()
+    console.print(f"[bold]{label}:[/] [green]{total_freed}[/] bytes")
+    counts = Counter(r.status for r in results)
+    parts: list[str] = []
+    for status in ("changed", "unchanged", "skipped", "unsupported", "invalid", "error"):
+        count = counts.get(status, 0)
+        if count:
+            style = _STATUS_STYLE.get(status, "white")
+            parts.append(f"[{style}]{count} {status}[/]")
+    if parts:
+        console.print("  " + " | ".join(parts))
+
+
+# ---------------------------------------------------------------------------
+# Logging / CLI
+# ---------------------------------------------------------------------------
+def _configure_logging(verbose: bool, log_file: Path | None) -> None:
     logger.remove()
-    logger.add(sys.stderr, level="DEBUG" if verbose else "ERROR", format="{time:HH:mm:ss} | {level: <8} | {message}")
+    logger.add(
+        sys.stderr,
+        level="DEBUG" if verbose else "ERROR",
+        format="{time:HH:mm:ss} | {level: <8} | {message}",
+    )
     if log_file is not None:
         logger.add(log_file, level="DEBUG", rotation="10 MB", encoding="utf-8")
 
 
-# --------------------------------------------------------------------------
-# CLI
-# --------------------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
 class CliArgs:
     paths: tuple[Path, ...]
@@ -1188,15 +1418,19 @@ class CliArgs:
     exclude: tuple[str, ...]
     log_file: Path | None
     verbose: bool
-    sequential: bool
-    no_live: bool
+    ext: tuple[str, ...] = ()
+    skip_ext: tuple[str, ...] = ()
+    progress: bool = False
+    diff: bool = False
+    no_libcst: bool = False
+    quiet: bool = False
 
 
 def _positive_int(raw: str) -> int:
     try:
-        value = int(raw)
+        value: int = int(raw)
     except ValueError as exc:
-        msg = f"invalid integer value: {raw!r}"
+        msg: str = f"invalid integer value: {raw!r}"
         raise argparse.ArgumentTypeError(msg) from exc
     if value < 1:
         msg = "must be >= 1"
@@ -1204,18 +1438,26 @@ def _positive_int(raw: str) -> int:
     return value
 
 
-def _build_arg_parser():
+def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tsclean",
-        description="Strip non-vital comments and blank lines using tree-sitter, safely and in parallel.",
+        description="Strip non-vital comments and blank lines using tree-sitter (and libcst for Python).",
     )
     parser.add_argument(
-        "paths", nargs="*", type=Path, metavar="PATH", help="files/directories (default: current directory)"
+        "paths",
+        nargs="*",
+        type=Path,
+        metavar="PATH",
+        help="files/directories (default: current directory)",
     )
     parser.add_argument("-c", "--check", action="store_true", help="report potential savings without writing")
+    parser.add_argument("--dry-run", action="store_true", help="alias for --check")
     parser.add_argument("-b", "--backup", action="store_true", help="save .bak copy before modifying files")
     parser.add_argument(
-        "--keep-doc", action=argparse.BooleanOptionalAction, default=False, help="preserve doc comments (/**, ///, //!)"
+        "--keep-doc",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="preserve doc comments (/** , ///, //!)",
     )
     parser.add_argument(
         "-w",
@@ -1231,163 +1473,168 @@ def _build_arg_parser():
         help=f"maximum file size in bytes to process (default: {DEFAULT_MAX_SIZE})",
     )
     parser.add_argument(
-        "-x", "--exclude", action="append", default=[], metavar="NAME", help="additional directory names to skip"
+        "-x",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional directory names to skip",
     )
+    parser.add_argument(
+        "-e",
+        "--ext",
+        action="append",
+        default=[],
+        metavar="EXT",
+        help="only strip files with these extensions (e.g. -e py -e js)",
+    )
+    parser.add_argument(
+        "--skip-ext", action="append", default=[], metavar="EXT", help="do not strip files with these extensions"
+    )
+    parser.add_argument(
+        "--progress", action="store_true", help="show a rich progress bar instead of the live result table"
+    )
+    parser.add_argument("--diff", action="store_true", help="print a colored unified diff for each changed file")
+    parser.add_argument("--no-libcst", action="store_true", help="disable libcst for Python (fall back to tree-sitter)")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress non-error output")
     parser.add_argument("--log-file", type=Path, default=None, help="optional path to write loguru logs")
     parser.add_argument("-v", "--verbose", action="store_true", help="enable verbose loguru output")
-    parser.add_argument(
-        "--sequential", action="store_true", help="run in the current process (no worker pool; easiest to Ctrl+C)"
-    )
-    parser.add_argument(
-        "--no-live", action="store_true", help="disable rich Live rendering (use when redirecting or debugging)"
-    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
-def _parse_args(argv: list[str] | None = None) -> CliArgs:
-    ns = _build_arg_parser().parse_args(argv)
+def _parse_args(argv: Sequence[str] | None = None) -> CliArgs:
+    ns: argparse.Namespace = _build_arg_parser().parse_args(argv)
+    raw_paths: list[Path] = list(ns.paths)
+    raw_excludes: list[str] = list(ns.exclude)
     return CliArgs(
-        paths=tuple(ns.paths),
-        check=bool(ns.check),
+        paths=tuple(raw_paths),
+        check=bool(ns.check or ns.dry_run),
         backup=bool(ns.backup),
         keep_doc=bool(ns.keep_doc),
         workers=int(ns.workers),
         max_size=int(ns.max_size),
-        exclude=tuple(ns.exclude),
+        exclude=tuple(raw_excludes),
         log_file=ns.log_file if isinstance(ns.log_file, Path) else None,
         verbose=bool(ns.verbose),
-        sequential=bool(ns.sequential),
-        no_live=bool(ns.no_live),
+        ext=tuple(_normalize_ext(e) for e in ns.ext),
+        skip_ext=tuple(_normalize_ext(e) for e in ns.skip_ext),
+        progress=bool(ns.progress),
+        diff=bool(ns.diff),
+        no_libcst=bool(ns.no_libcst),
+        quiet=bool(ns.quiet),
     )
 
 
-def _get_mp_context():
-    """Prefer ``spawn`` so workers do not inherit Live's rendering thread.
-
-    Forking with an active rich.Live thread is the root cause of the
-    intermittent hangs on Termux: the child inherits a half-initialized
-    thread and can deadlock in atexit.
-    """
-    try:
-        return mp.get_context("spawn")
-    except (ValueError, RuntimeError):
-        pass
-    try:
-        return mp.get_context("forkserver")
-    except (ValueError, RuntimeError):
-        pass
-    return mp.get_context()
-
-
-def _safe_pool_teardown(pool: Any, completed: Any) -> None:
-    if completed:
-        pool.close()
-    else:
-        pool.terminate()
-    try:
-        pool.join()
-        return
-    except Exception as exc:
-        logger.error("pool.join failed: {}", exc)
-    if hasattr(pool, "kill"):
-        try:
-            pool.kill()
-        except Exception:
-            pass
-        try:
-            pool.join()
-        except Exception:
-            pass
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+def main(argv: Sequence[str] | None = None) -> int:
+    args: CliArgs = _parse_args(argv)
     _configure_logging(args.verbose, args.log_file)
     console = Console()
 
-    if not AVAILABLE_LANGS:
+    if not AVAILABLE_FACTORIES:
         logger.error("No tree-sitter grammar libraries are installed.")
         console.print("[yellow]No supported tree-sitter grammars installed.[/]")
         return 0
 
-    logger.debug("grammars loaded: tspack={} fallback={}", len(_TSPACK_LANGS), len(_FALLBACK_FACTORIES))
+    excludes: frozenset[str] = frozenset(SKIP_DIRS) | frozenset(args.exclude)
+    include_exts: frozenset[str] | None = frozenset(args.ext) if args.ext else None
+    exclude_exts: frozenset[str] = frozenset(args.skip_ext)
+    target_paths: Sequence[Path] = args.paths if args.paths else (Path.cwd(),)
+    files: list[Path] = collect_supported_files(target_paths, excludes, include_exts, exclude_exts)
 
-    excludes = frozenset(SKIP_DIRS) | frozenset(args.exclude)
-    target_paths = args.paths if args.paths else (Path.cwd(),)
-    files = collect_supported_files(target_paths, excludes)
     if not files:
-        console.print("[yellow]No supported files found.[/]")
+        if not args.quiet:
+            console.print("[yellow]No supported files found.[/]")
         return 0
 
-    total = len(files)
+    total: int = len(files)
+    if not args.quiet:
+        console.print(f"[bold]Processing {total} file(s) with {args.workers} worker(s)...[/]")
 
-    # Prime sequential-mode workers, and also allows fallback if pool fails.
-    global _WORKER_CFG
-    _WORKER_CFG = WorkerConfig(args.check, args.backup, args.keep_doc, args.max_size)
-
-    use_live = console.is_terminal and not args.no_live
-    use_pool = (not args.sequential) and args.workers > 1 and total > 1
+    tasks: list[Task] = [
+        Task(path, args.check, args.backup, args.keep_doc, args.max_size, args.no_libcst, args.diff) for path in files
+    ]
+    chunksize: int = max(1, min(8, total // (args.workers * 4) or 1))
 
     results: list[ProcessResult] = []
-    total_freed = 0
+    total_freed: int = 0
+    pool_failed: bool = False
 
-    def record(result: ProcessResult) -> None:
+    def _handle_result(result: ProcessResult) -> None:
         nonlocal total_freed
         results.append(result)
         total_freed += result.reduced_bytes
-
-    completed = False
-    pool = None
+        if result.status in {"invalid", "error"}:
+            logger.error("{} | {} ({})", result.path.name, result.detail, result.status)
 
     try:
-        if use_pool:
-            ctx = _get_mp_context()
-            logger.debug("multiprocessing context: {}", ctx.get_start_method())
-            pool = ctx.Pool(
-                processes=args.workers,
-                maxtasksperchild=WORKER_MAXTASKS,
-                initializer=_worker_init,
-                initargs=(args.check, args.backup, args.keep_doc, args.max_size),
-            )
-            chunksize = max(1, min(8, total // (args.workers * 4) or 1))
-            iterator = pool.imap_unordered(process_file, files, chunksize=chunksize)
-        else:
-            iterator = (process_file(p) for p in files)
+        with mp.Pool(processes=args.workers) as pool:
+            iterator = pool.imap_unordered(process_file, tasks, chunksize=chunksize)
 
-        if use_live:
-            with Live(
-                _build_table(results, total, console.width), console=console, refresh_per_second=LIVE_REFRESH_HZ
-            ) as live:
-                last_refresh = 0.0
-                for result in iterator:
-                    record(result)
-                    now = time.monotonic()
-                    if now - last_refresh >= LIVE_MIN_INTERVAL or len(results) == total:
-                        live.update(_build_table(results, total, console.width))
-                        last_refresh = now
-        else:
-            for result in iterator:
-                record(result)
+            if args.quiet:
+                try:
+                    for result in iterator:
+                        _handle_result(result)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("pool iteration failed: {}", exc)
+                    pool_failed = True
 
-        completed = True
+            elif args.progress:
+                with Progress(
+                    SpinnerColumn(),
+                    TextColumn("[progress.description]{task.description}"),
+                    BarColumn(),
+                    MofNCompleteColumn(),
+                    TimeElapsedColumn(),
+                    console=console,
+                ) as progress:
+                    task_id = progress.add_task("Stripping comments", total=total)
+                    try:
+                        for result in iterator:
+                            _handle_result(result)
+                            progress.update(
+                                task_id,
+                                advance=1,
+                                description=f"[dim]{result.path.name}[/]",
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error("pool iteration failed: {}", exc)
+                        pool_failed = True
+            else:
+                with Live(
+                    _build_table(results, total, console.width),
+                    console=console,
+                    refresh_per_second=LIVE_REFRESH_HZ,
+                ) as live:
+                    last_refresh: float = 0.0
+                    try:
+                        for result in iterator:
+                            _handle_result(result)
+                            now: float = time.monotonic()
+                            if now - last_refresh >= LIVE_MIN_INTERVAL or len(results) == total:
+                                live.update(_build_table(results, total, console.width))
+                                last_refresh = now
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error("pool iteration failed: {}", exc)
+                        pool_failed = True
+    except Exception as exc:  # noqa: BLE001 - pool creation itself failed
+        logger.error("multiprocessing pool failed: {}", exc)
+        console.print(f"[bold red]Pool error:[/] {exc}")
+        return 2
 
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Interrupted[/]")
-        if pool is not None:
-            _safe_pool_teardown(pool, completed=False)
-            pool = None
-        raise SystemExit(130)
-    finally:
-        if pool is not None:
-            _safe_pool_teardown(pool, completed=completed)
+    if args.diff and not args.quiet:
+        for result in results:
+            if result.status == "changed" and result.diff:
+                _print_diff(console, result)
 
-    total_label = "Potential space freed" if args.check else "Total space freed"
-    console.print(f"\n[bold]{total_label}:[/] [green]{total_freed}[/] bytes")
+    if not args.quiet:
+        _print_summary(console, results, total_freed, args.check)
 
-    errors = [res for res in results if res.status in {"invalid", "error"}]
-    for res in errors:
-        logger.error("{} | {} ({})", res.path, res.detail, res.status)
-    return 1 if errors else 0
+    has_errors = any(r.status in {"invalid", "error"} for r in results)
+    return 1 if (has_errors or pool_failed) else 0
 
 
 if __name__ == "__main__":

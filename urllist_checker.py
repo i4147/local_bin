@@ -10,12 +10,10 @@ Examples:
 """
 
 from __future__ import annotations
+
 import argparse
 import concurrent.futures
 import csv
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 import fnmatch
 import io
 import json
@@ -25,9 +23,11 @@ import shlex
 import sys
 import threading
 import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
-
 
 try:
     import pycurl

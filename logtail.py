@@ -17,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
-
 # ---------------------------------------------------------------------------
 # Predicate parser: field=value and duration_ms>500 and (level=ERROR or ...)
 # ---------------------------------------------------------------------------

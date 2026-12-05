@@ -1,10 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from multiprocessing import Pool
+
 import os
+from multiprocessing import Pool
 from pathlib import Path
 from typing import Iterator
-
 
 SKIP_DIRS = frozenset({
     ".git",

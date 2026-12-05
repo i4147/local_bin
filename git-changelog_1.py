@@ -18,15 +18,15 @@ It does not modify ``CHANGELOG.md``.
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Final, Sequence
-
 
 DEFAULT_LOG_FORMAT: Final[str] = "%H%x00%aI%x00%an%x00%s%x00%b%x1e"
 CONVENTIONAL_COMMIT_RE: Final[re.Pattern[str]] = re.compile(

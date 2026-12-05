@@ -57,16 +57,16 @@ available, otherwise the current directory (override with ``--root``).
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import difflib
 import io
 import os
-from pathlib import Path
 import sys
 import tokenize
+from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
-
 
 # --------------------------------------------------------------------------
 # Configuration

@@ -5,12 +5,10 @@ CLI entry point with separate build and search parsers; indexing stores paths in
 SQLite for later pattern queries."""
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Callable, Iterator
 import contextlib
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import re
 import shlex
 import signal
@@ -19,9 +17,11 @@ import struct
 import sys
 import time
 import zlib
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

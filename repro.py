@@ -12,13 +12,11 @@ Exit codes:
 """
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
 import platform
 import re
 import shlex
@@ -29,9 +27,11 @@ import sys
 import tempfile
 import threading
 import time
-from typing import BinaryIO, Sequence
 import zipfile
-
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import BinaryIO, Sequence
 
 # Output is capped independently for stdout and stderr. The child process keeps
 # running after the cap is reached; excess bytes are drained but not retained.

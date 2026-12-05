@@ -57,18 +57,16 @@ Fixes (bugs found in 2.0)
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections.abc import Callable, Iterator, Sequence
 import concurrent.futures
 import contextlib
-from dataclasses import dataclass, field
 import difflib
 import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
@@ -77,10 +75,12 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

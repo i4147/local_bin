@@ -2,14 +2,13 @@
 """Homeprobe: a small, concurrent health checker for homelab services."""
 
 from __future__ import annotations
+
 import argparse
 import asyncio
-from dataclasses import asdict, dataclass
 import datetime as dt
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import socket
@@ -18,10 +17,12 @@ import subprocess
 import sys
 import time
 import tomllib
-from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 
 
 @dataclass

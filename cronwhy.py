@@ -2,19 +2,19 @@
 "Explain cron expressions in plain English and estimate next runs."
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
 import json
 import os
 import re
 import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

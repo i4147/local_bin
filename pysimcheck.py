@@ -405,7 +405,7 @@ def build_requirements(scripts: list[dict]) -> tuple[list[str], dict]:
     best-effort (import name unless a known alias); versions left unpinned."""
     dist_versions = {}
     try:
-        from importlib.metadata import version, PackageNotFoundError
+        from importlib.metadata import PackageNotFoundError, version
 
         for s in scripts:
             for ip, dist in s["thirdparty"].items():

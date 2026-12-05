@@ -21,20 +21,20 @@ Examples:
 """
 
 from __future__ import annotations
+
 import argparse
 import copy
-from dataclasses import asdict, dataclass
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
-from typing import Any
 import urllib.error
 import urllib.request
-
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 
 try:
     from ruamel.yaml import YAML

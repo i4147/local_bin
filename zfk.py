@@ -59,20 +59,17 @@ Exit codes: 0 ok, 1 ``--check`` found imports / nothing to undo, 2 errors,
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import base64
-from collections.abc import Iterator, Sequence
 import contextlib
-from dataclasses import asdict, dataclass, field, replace
 import difflib
 import fnmatch
 import hashlib
 import io
 import json
-from multiprocessing import Pool
 import os
-from pathlib import Path
 import re
 import shutil
 import stat as stat_module
@@ -80,8 +77,11 @@ import sys
 import tempfile
 import time
 import tokenize
+from collections.abc import Iterator, Sequence
+from dataclasses import asdict, dataclass, field, replace
+from multiprocessing import Pool
+from pathlib import Path
 from typing import Any
-
 
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".unused-imports"

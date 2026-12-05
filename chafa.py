@@ -1,25 +1,25 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
 import base64
-from collections.abc import Iterable
-from dataclasses import dataclass
-from enum import Enum
 import io
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
-from typing import Any
 import unicodedata
 import zlib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any
 
-from loguru import logger
 import numpy as np
+from loguru import logger
 from PIL import Image, ImageOps
-
 
 logger.remove()
 logger.add(

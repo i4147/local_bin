@@ -11,18 +11,18 @@ estimate volume sizes.
 """
 
 from __future__ import annotations
+
 import argparse
-from collections import defaultdict
 import json
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections import defaultdict
+from pathlib import Path
 from typing import Any
-
 
 PROJECT_LABEL: str = "com.docker.compose.project"
 CONFIG_PATH = Path.home() / ".config" / "docker-cleanup" / "keep.toml"

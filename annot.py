@@ -1,18 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
 import builtins
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import contextlib
 import ctypes
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import difflib
 import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -20,18 +17,17 @@ import stat
 import sys
 import tempfile
 import time
-from typing import TYPE_CHECKING, TypedDict, cast
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from dh import SKIP_DIRS, atomic_write
 import libcst as cst
+from dh import SKIP_DIRS, atomic_write
 from loguru import logger
 from rich.progress import Progress
-
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
-    from typing import NotRequired
-
 
 if sys.version_info >= (3, 12):
     from typing import override
@@ -40,15 +36,9 @@ else:  # Python 3.10–3.11
 
 
 def _create_progress() -> Progress | None:
-    from rich.progress import (
-        BarColumn,
-        MofNCompleteColumn,
-        Progress as _RichProgress,
-        SpinnerColumn,
-        TextColumn,
-        TimeElapsedColumn,
-        TimeRemainingColumn,
-    )
+    from rich.progress import BarColumn, MofNCompleteColumn
+    from rich.progress import Progress as _RichProgress
+    from rich.progress import SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 
     return _RichProgress(
         SpinnerColumn(),
@@ -4801,7 +4791,7 @@ class ResultCache:
             "result": result,
         }
         try:
-            atomic_write & (self._entry_path(content_sha), entry)
+            atomic_write(self._entry_path(content_sha), entry)
         except OSError as e:
             if not self._warned:
                 self._warned = True
@@ -4988,7 +4978,7 @@ class JobState:
                 os.fsync(stream.fileno())
         except OSError as e:
             self._warned = True
-            print(f"warning: cannot save progress to {self.log_path}: {e}", file=sys.stderr)
+            logger.debug(f"warning: cannot save progress to {self.log_path}: {e}", file=sys.stderr)
 
     def _repair_torn_tail(self) -> None:
         """Terminate a half-written last line so the next record is not glued onto it.

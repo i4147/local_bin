@@ -1,18 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
-from collections import defaultdict
 import multiprocessing as mp
 import os
-from pathlib import Path
 import textwrap
 import time
+from collections import defaultdict
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dh import SKIP_DIRS, atomic_write
 import libcst as cst
+from dh import SKIP_DIRS, atomic_write
 from libcst.metadata import MetadataWrapper, PositionProvider
-
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

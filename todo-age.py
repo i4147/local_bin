@@ -2,22 +2,22 @@
 """Find, age, and budget TODO-style debt in a Git repository (Python 3.11+)."""
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
 import datetime as dt
 import fnmatch
 import json
-from pathlib import Path
 import re
 import statistics
 import subprocess
 import sys
 import tokenize
 import tomllib
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
-
 
 DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]
 DEFAULT_EXCLUDES: tuple[str, str, str, str] = (

@@ -19,35 +19,32 @@ Examples::
 """
 
 from __future__ import annotations
+
 import argparse
 import bisect
-from collections import deque
-from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import (
-    dataclass,
-    field,
-    replace as dc_replace,
-)
 import difflib
 import fnmatch
 import functools
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
-from re import Match, Pattern
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from dataclasses import replace as dc_replace
+from pathlib import Path
+from re import Match, Pattern
 from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
-
 
 # --------------------------------------------------------------------------- #
 # Constants

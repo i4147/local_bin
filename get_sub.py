@@ -2,31 +2,31 @@
 "download subtitles easily"
 
 from __future__ import annotations
+
 import argparse
-from collections import OrderedDict
-from contextlib import closing, suppress
 import copy
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import re
-from shutil import get_terminal_size
 import subprocess
 import sys
 import tempfile
+import zipfile
+from collections import OrderedDict
+from contextlib import closing, suppress
+from io import BytesIO
+from pathlib import Path
+from shutil import get_terminal_size
 from traceback import format_exc
 from typing import Any
 from urllib.parse import quote, urljoin
-import zipfile
 
+import rarfile
+import requests
 from bs4 import BeautifulSoup, Tag
 from guessit import guessit
 from loguru import logger
-import rarfile
-import requests
 from requests import exceptions
-
 
 logger.remove()
 logger.add(

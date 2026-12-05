@@ -21,22 +21,22 @@ Flatten uses ``ast.unparse`` so comments are not preserved (docstrings are).
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import base64
 import builtins
 import configparser
-from dataclasses import dataclass, field
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import tokenize
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
-
 
 try:
     import tomllib

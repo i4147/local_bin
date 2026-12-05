@@ -1,13 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
+import sys
 from collections.abc import Callable
 from pathlib import Path
-import sys
 
 from dh import SKIP_DIRS, unique_path
 from loguru import logger
-
 
 SCRIPT_NAME: str = Path(__file__).name
 

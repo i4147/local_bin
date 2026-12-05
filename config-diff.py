@@ -6,21 +6,21 @@ Snapshot files contain redacted values; review them before sharing.
 """
 
 from __future__ import annotations
+
 import argparse
 import configparser
-from datetime import datetime, timezone
 import fnmatch
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import socket
 import subprocess
 import sys
 import tomllib
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
-
 
 SNAPSHOT_VERSION: int = 1
 EFFECTS_VERSION: str = "v1"

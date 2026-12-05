@@ -1,22 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import base64
-from concurrent.futures import Future, ProcessPoolExecutor
-from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
 import functools
-from html.entities import html5 as _HTML5_ENTITIES
 import json
 import math
 import os
-from pathlib import Path
 import re
 import signal
 import sys
-from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 import urllib.parse
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+from html.entities import html5 as _HTML5_ENTITIES
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from xml.parsers import expat
-
 
 __version__: str = "4.1.0"
 VERSION: str = __version__
@@ -8622,7 +8622,6 @@ HELP_TEXT: str = (
 VERSION_TEXT: str = "4.1.0\n"
 import errno
 import time
-
 
 _WORKERS: int = 4
 _TASK_CHUNK: int = 32

@@ -53,19 +53,17 @@ Exit codes: 0 ok, 1 ``--check`` found removable imports (or nothing to undo),
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
 import base64
 import contextlib
-from dataclasses import asdict, dataclass, field, replace
 import difflib
 import fnmatch
 import hashlib
 import io
 import json
-from multiprocessing import Pool
 import os
-from pathlib import Path
 import re
 import shutil
 import stat as stat_module
@@ -73,13 +71,15 @@ import sys
 import tempfile
 import time
 import tokenize
+from dataclasses import asdict, dataclass, field, replace
+from multiprocessing import Pool
+from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from dh import SKIP_DIRS, atomic_write
 import libcst as cst
+from dh import SKIP_DIRS, atomic_write
 from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
-
 
 VERSION: str = "1.0.0"
 STATE_DIR_NAME: str = ".unused-imports"

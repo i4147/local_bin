@@ -30,24 +30,24 @@ readable output.
 """
 
 from __future__ import annotations
+
 import argparse
-from collections.abc import Sequence
-from dataclasses import dataclass, field
 import difflib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from loguru import logger
 import tomlkit
+from loguru import logger
 from tomlkit.items import Table
-
 
 logger.remove()
 logger.add(

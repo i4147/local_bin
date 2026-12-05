@@ -7,18 +7,18 @@ Usage:
 """
 
 from __future__ import annotations
+
 import argparse
 import ast
-from collections.abc import Sequence
-from dataclasses import dataclass
 import difflib
 import multiprocessing as mp
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
-
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4

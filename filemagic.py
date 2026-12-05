@@ -23,20 +23,20 @@ Use libmagic with a maintained database for comprehensive format coverage.
 """
 
 from __future__ import annotations
+
 import argparse
 import codecs
-from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
 import json
 import os
 import re
 import shlex
 import stat
 import sys
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

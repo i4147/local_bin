@@ -2,18 +2,18 @@
 "Minify HTML files in the current directory in place."
 
 from __future__ import annotations
+
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import os
-from pathlib import Path
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 from typing import NamedTuple
 
 from dh import get_files, runcmd
 from loguru import logger
-
 
 logger.remove()
 logger.add(

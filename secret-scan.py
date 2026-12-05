@@ -2,22 +2,22 @@
 """Offline, explainable secret scanner. Requires Python 3.11+; no dependencies."""
 
 from __future__ import annotations
+
 import argparse
 import ast
-from dataclasses import asdict, dataclass
-from datetime import date
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
+from datetime import date
+from pathlib import Path
 from typing import Any, Iterable
 
 from dh import SKIP_DIRS
-
 
 MAX_FILE_BYTES: int = 1_000_000
 SECRET_NAME = re.compile(r"(?i)(key|secret|token|pass(?:word)?|cred(?:ential)?|sig|hmac|auth)")
