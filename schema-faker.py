@@ -18,17 +18,16 @@ an "id" property. Every generated row is checked with jsonschema before output.
 """
 
 from __future__ import annotations
-
 import argparse
 import csv
 import datetime as dt
 import decimal
 import importlib
 import json
+from pathlib import Path
 import random
 import re
 import sys
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -499,7 +498,10 @@ def validate_rows(
     attempts: int,
 ) -> int:
     try:
-        from jsonschema import Draft202012Validator, RefResolver  # type: ignore[import-not-found]
+        from jsonschema import (  # type: ignore[import-not-found]
+            Draft202012Validator,
+            RefResolver,
+        )
     except ImportError as exc:
         raise RuntimeError("Validation requires jsonschema: pip install jsonschema") from exc
 

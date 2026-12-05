@@ -80,26 +80,26 @@ Design notes
 """
 
 from __future__ import annotations
-
 import argparse
 import base64
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from html.parser import HTMLParser
 import mimetypes
 import os
+from pathlib import Path
 import re
 import ssl
 import sys
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
-from datetime import datetime, UTC
-from html.parser import HTMLParser
-from pathlib import Path
 from typing import Any
+import urllib.error
 from urllib.parse import urljoin
+import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

@@ -2,11 +2,14 @@
 """Restore-drill MVP. Requires Python 3.11+; optional Ed25519 support uses cryptography."""
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
+from pathlib import Path, PurePosixPath
 import random
 import shlex
 import shutil
@@ -18,10 +21,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
-from typing import TextIO, Any
+from typing import Any, TextIO
 
 
 class DrillError(RuntimeError):
@@ -302,7 +302,6 @@ class ResticAdapter(Adapter):
 
     def hash_path(self, path: str) -> str:
         result = self._run(["dump", self._snapshot_id(), norm_path(path)])
-        import io
 
         return sha256_stream(io.BytesIO(result.stdout))
 
@@ -349,7 +348,6 @@ class BorgAdapter(Adapter):
 
     def hash_path(self, path: str) -> str:
         result = self._run(["extract", "--stdout", self.archive_ref, norm_path(path).lstrip("/")])
-        import io
 
         return sha256_stream(io.BytesIO(result.stdout))
 
@@ -383,7 +381,6 @@ class RcloneAdapter(Adapter):
         return items, None
 
     def hash_path(self, path: str) -> str:
-        import io
 
         result = self._run(["cat", self.remote.rstrip("/") + "/" + norm_path(path).lstrip("/")])
         return sha256_stream(io.BytesIO(result.stdout))

@@ -2,20 +2,21 @@
 "Generate readable markdown documentation from Python sources using libcst."
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, field
 import importlib
 import inspect
-import os
-import sys
-from dataclasses import dataclass, field
+from itertools import count
 from multiprocessing import get_context
+import os
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
+from dh import SKIP_DIRS, atomic_write
 import libcst as cst
-from dh import atomic_write, SKIP_DIRS
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -217,7 +218,6 @@ def render_markdown(info: ModuleInfo) -> str:
 
 
 def unique_path(path: Path) -> Path:
-    from itertools import count
 
     if not path.exists():
         return path

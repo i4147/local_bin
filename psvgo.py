@@ -1,21 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import base64
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 import functools
+from html.entities import html5 as _HTML5_ENTITIES
 import json
 import math
 import os
+from pathlib import Path
 import re
 import signal
 import sys
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures import Future
-from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_HALF_UP
-from html.entities import html5 as _HTML5_ENTITIES
-from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
+import urllib.parse
 from xml.parsers import expat
+
 
 __version__: str = "4.1.0"
 VERSION: str = __version__
@@ -4119,7 +4120,6 @@ _REG_REFERENCES_BEGIN = re.compile(r"(\w+)\.[a-zA-Z]")
 
 
 def _decode_uri(value: str) -> str:
-    import urllib.parse
 
     try:
         return urllib.parse.unquote(
@@ -4201,7 +4201,6 @@ _EXECUTABLE_DATA_MEDIA_TYPES: frozenset[str] = frozenset({"application/xhtml+xml
 
 
 def is_executable_url(value: str) -> bool:
-    import urllib.parse
 
     normalized = re.sub(r"[\t\n\r]", "", value).lstrip().lower()
     if normalized.startswith("javascript:") or normalized.startswith("vbscript:"):
@@ -8623,6 +8622,7 @@ HELP_TEXT: str = (
 VERSION_TEXT: str = "4.1.0\n"
 import errno
 import time
+
 
 _WORKERS: int = 4
 _TASK_CHUNK: int = 32

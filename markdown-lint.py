@@ -10,18 +10,17 @@ Examples:
 """
 
 from __future__ import annotations
-
 import argparse
-import re
-import sys
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+import re
+import sys
+from typing import Any
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
-from typing import Any
 
 
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}

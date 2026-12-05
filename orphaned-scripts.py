@@ -2,20 +2,19 @@
 """Read-only archaeology for one-off scripts. Requires Python 3.11+."""
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tokenize
-from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Iterable
 
 

@@ -2,26 +2,26 @@
 "OCR CLI"
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Iterable, Sequence
 import contextlib
 import ctypes
+from html.parser import HTMLParser
+from io import BytesIO
 import locale
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import xml.dom.minidom
-from collections.abc import Iterable, Sequence
-from html.parser import HTMLParser
-from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TextIO
+import xml.dom.minidom
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

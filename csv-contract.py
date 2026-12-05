@@ -10,21 +10,21 @@ Exit codes: 0 = ok, 1 = warnings (if fail-on warning), 2 = breaking
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import Counter, defaultdict
 import csv
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import sys
-from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence, TextIO
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -630,7 +630,6 @@ def build_contract(
     path: Path,
     sample: int = DEFAULT_SAMPLE,
 ) -> Contract:
-    from datetime import timezone
 
     headers, col_vals, enc, delim, has_hdr, row_count, fhash = collect_column_values_streaming(path, sample=sample)
 

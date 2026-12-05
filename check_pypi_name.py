@@ -6,33 +6,28 @@ argparse CLI version (no typer/rich dependency).
 """
 
 from __future__ import annotations
-
 import argparse
 import asyncio
-import hashlib
-import json
-import keyword
-import os
-import re
-import sys
-import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+import hashlib
+import json
+import keyword
+import os
 from pathlib import Path
+import re
+import sys
+import time
 from typing import Any
 
 import httpx
 from loguru import logger
 from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
-from tenacity import (
-    AsyncRetrying,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+
 
 try:
     import msgpack  # type: ignore[import-not-found]

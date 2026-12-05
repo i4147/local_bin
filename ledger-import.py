@@ -6,19 +6,18 @@ Optional dependency for journal loading and validation:
 """
 
 from __future__ import annotations
-
 import argparse
-import csv
-import json
-import re
-import sys
-import tomllib
 from collections import defaultdict
+import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
+import json
 from pathlib import Path
+import re
+import sys
+import tomllib
 from typing import Any, Iterable
 
 

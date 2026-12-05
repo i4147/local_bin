@@ -8,20 +8,20 @@ Requires:  pip install libcst
 """
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Iterable, Iterator, Sequence
 import io
 import os
+from pathlib import Path
 import re
 import sys
 import tokenize
-from collections.abc import Iterable, Iterator, Sequence
-from pathlib import Path
 from typing import Any, TypeVar
 
-import libcst as cst
 from dh import atomic_write
+import libcst as cst
 from loguru import logger
+
 
 logger.remove()
 logger.add(

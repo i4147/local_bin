@@ -2,21 +2,22 @@
 "Strip comments (and optionally docstrings/blank lines) from Python sources."
 
 from __future__ import annotations
-
 import argparse
 import ast
+from dataclasses import dataclass
 import io
+import math
 import multiprocessing as mp
 import os
+from pathlib import Path
 import re
 import sys
 import tokenize
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from dh import atomic_write, MAX_WORKERS, SKIP_DIRS
+from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -383,7 +384,6 @@ def _format_result(r: _Result, color: bool, verbose: int) -> str | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     "Run the command-line interface."
-    import math
 
     parser = _build_parser()
     args = parser.parse_args(argv)

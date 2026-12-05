@@ -62,22 +62,22 @@ Typical usage::
 """
 
 from __future__ import annotations
-
-import importlib
-import io
-import lzma
-import os
-import shutil
-import sys
-import tarfile
-import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
+import importlib
+import io
+import lzma
+import os
 from pathlib import Path
+import shutil
+import sys
+import tarfile
+import time
 from types import ModuleType
 from typing import Any, TypeVar
+
 
 _T = TypeVar("_T")
 _R = TypeVar("_R")
@@ -86,6 +86,7 @@ import argparse
 
 from dh import atomic_write
 from loguru import logger
+
 
 __version__: str = "1.0.0"
 

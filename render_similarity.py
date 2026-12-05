@@ -6,15 +6,16 @@ from module docstrings / CLI help text inspected during the run.
 """
 
 from __future__ import annotations
-
 import json
 import os
-import sys
 from pathlib import Path
+import sys
 from typing import Any
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -574,7 +575,6 @@ def main() -> None:
     (REPORTS / "python_similarity.md").write_text(md(), encoding="utf-8")
     (REPORTS / "python_similarity.svg").write_text(svg(), encoding="utf-8")
     (REPORTS / "python_similarity.mmd").write_text(mmd(), encoding="utf-8")
-    import xml.etree.ElementTree as ET
 
     ET.parse(REPORTS / "python_similarity.svg")
     print("md/svg/mmd written; SVG parses as valid XML")

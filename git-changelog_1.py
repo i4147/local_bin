@@ -18,14 +18,13 @@ It does not modify ``CHANGELOG.md``.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from dataclasses import dataclass
+from pathlib import Path
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Final, Sequence
 
 

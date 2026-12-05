@@ -6,27 +6,27 @@ Requires: libcst>=1.0.  Optional: zstandard (for .zst archives).
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
+from dataclasses import asdict, dataclass, field
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
 import tarfile
 import textwrap
-import zipfile
-from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence
+import zipfile
 
+from dh import SKIP_DIRS, atomic_write
 import libcst as cst
-from dh import atomic_write, SKIP_DIRS
 from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
+
 
 try:
     import zstandard as zstd

@@ -21,25 +21,25 @@ Exit codes:
 """
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 import fnmatch
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, UTC
-from pathlib import Path
 from typing import Any, Literal
+import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

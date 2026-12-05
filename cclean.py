@@ -7,27 +7,27 @@ problems, optionally rewrites them safely, and can act as a CI gate.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import bz2
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 import difflib
 import fnmatch
 import gzip
 import io
 import lzma
 import os
+from pathlib import PurePosixPath
 import re
 import stat
 import sys
 import tarfile
 import tempfile
 import tokenize
-import zipfile
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
+import zipfile
+
 
 __version__: str = "1.0.0"
 
@@ -106,7 +106,7 @@ class Edit:
 
     start: int
     end: int
-    new_lines: List[str]
+    new_lines: list[str]
     code: str = ""
 
 
@@ -114,7 +114,7 @@ class Edit:
 class FileReport:
     path: str
     status: str = "ok"  # ok | changed | skipped | error
-    issues: List[Issue] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
     changed: bool = False
     diff: str = ""
     note: str = ""
@@ -133,7 +133,7 @@ class Config:
     jobs: int = 0
     max_line_length: int = 100
     max_file_size: int = 2 * 1024 * 1024
-    excludes: List[str] = field(default_factory=list)
+    excludes: list[str] = field(default_factory=list)
     archives: bool = False
     show_diff: bool = False
     color: bool = True
@@ -153,7 +153,7 @@ class Config:
 # --------------------------------------------------------------------------- #
 
 
-def decode_source(raw: bytes) -> Tuple[str, str, str]:
+def decode_source(raw: bytes) -> tuple[str, str, str]:
     """Return (normalised_text, encoding, newline)."""
     if b"\x00" in raw[:8192]:
         raise SkipError("binary file")
@@ -249,7 +249,7 @@ def _handler_catches_import_error(handler: ast.ExceptHandler) -> bool:
     node = handler.type
     if node is None:
         return True
-    names: List[str] = []
+    names: list[str] = []
     if isinstance(node, ast.Name):
         names.append(node.id)
     elif isinstance(node, ast.Tuple):
@@ -267,7 +267,7 @@ def _iter_annotation_strings(tree: ast.AST):
                 yield value.value
 
 
-def _plan_import_edit(node: ast.AST, keep: List[ast.alias], lines: Sequence[str]) -> Optional[Edit]:
+def _plan_import_edit(node: ast.AST, keep: list[ast.alias], lines: Sequence[str]) -> Optional[Edit]:
     """Build an edit that rewrites or deletes an import statement."""
     # Do not touch statements that share a line with other code.
     tail_last = lines[node.end_lineno - 1][node.end_col_offset :]
@@ -297,10 +297,10 @@ def _plan_import_edit(node: ast.AST, keep: List[ast.alias], lines: Sequence[str]
     return Edit(node.lineno, node.lineno, [new_line], "F401")
 
 
-def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], List[Edit]]:
+def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], list[Edit]]:
     """Return (issues, edits) for a piece of Python source."""
-    issues: List[Issue] = []
-    edits: List[Edit] = []
+    issues: list[Issue] = []
+    edits: list[Edit] = []
     lines = text.split("\n")
 
     # ---- line based checks -------------------------------------------------
@@ -354,7 +354,7 @@ def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], L
                     exported.add(sub.value)
 
     # ---- import inspection -------------------------------------------------
-    import_nodes: List[Tuple[ast.AST, bool]] = []
+    import_nodes: list[tuple[ast.AST, bool]] = []
 
     def walk_imports(node: ast.AST, protected: bool) -> None:
         if isinstance(node, TRY_NODES):
@@ -388,8 +388,8 @@ def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], L
             continue
 
         is_from = isinstance(node, ast.ImportFrom)
-        unused_idx: List[int] = []
-        redundant_idx: List[int] = []
+        unused_idx: list[int] = []
+        redundant_idx: list[int] = []
 
         for idx, alias in enumerate(node.names):
             if _is_redundant_alias(alias):
@@ -476,7 +476,7 @@ def analyze_source(text: str, display: str, cfg: Config) -> Tuple[List[Issue], L
 
 def apply_edits(text: str, edits: Sequence[Edit]) -> str:
     lines = text.split("\n")
-    out: List[str] = []
+    out: list[str] = []
     cursor = 1
     for edit in sorted(edits, key=lambda e: (e.start, e.end)):
         if edit.start < cursor:
@@ -568,7 +568,7 @@ def _safe_member_name(name: str) -> bool:
 
 
 def _read_limited(stream: Iterable[Any], limit: int) -> bytes:
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
     total = 0
     while True:
         chunk = stream.read(65536)
@@ -592,15 +592,15 @@ def _archive_kind(path: str) -> Optional[str]:
     return None
 
 
-def _process_member(raw: bytes, name: str, display: str, cfg: Config, reports: List[FileReport]) -> None:
+def _process_member(raw: bytes, name: str, display: str, cfg: Config, reports: list[FileReport]) -> None:
     if len(raw) > cfg.max_file_size:
         reports.append(FileReport(f"{display}!{name}", status="skipped", note="member too large"))
         return
     reports.append(_analyze_bytes(raw, f"{display}!{name}", cfg, write_path=None))
 
 
-def process_archive(path: str, display: str, cfg: Config) -> List[FileReport]:
-    reports: List[FileReport] = []
+def process_archive(path: str, display: str, cfg: Config) -> list[FileReport]:
+    reports: list[FileReport] = []
     kind = _archive_kind(path)
     try:
         if kind == "zip":
@@ -668,7 +668,7 @@ def process_archive(path: str, display: str, cfg: Config) -> List[FileReport]:
     return reports
 
 
-def process_target(target: Target, cfg: Config) -> List[FileReport]:
+def process_target(target: Target, cfg: Config) -> list[FileReport]:
     if target.kind == "archive":
         return process_archive(target.path, target.display, cfg)
     return [process_path(target.path, target.display, cfg)]
@@ -691,9 +691,9 @@ def _display(path: str) -> str:
     return path if rel.startswith("..") else rel
 
 
-def discover(paths: Sequence[str], cfg: Config) -> Tuple[List[Target], List[Tuple[str, str]]]:
-    targets: List[Target] = []
-    errors: List[Tuple[str, str]] = []
+def discover(paths: Sequence[str], cfg: Config) -> tuple[list[Target], list[tuple[str, str]]]:
+    targets: list[Target] = []
+    errors: list[tuple[str, str]] = []
     seen = set()
 
     def add(kind: str, full: str, display: str) -> None:
@@ -910,7 +910,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     workers = cfg.jobs or min(32, (os.cpu_count() or 1) * 4)
     workers = max(1, min(workers, len(targets)))
 
-    results: List[Optional[List[FileReport]]] = [None] * len(targets)
+    results: list[Optional[list[FileReport]]] = [None] * len(targets)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_map = {pool.submit(process_target, target, cfg): idx for idx, target in enumerate(targets)}
         for future in future_map:
@@ -920,7 +920,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             except Exception as exc:  # pragma: no cover - defensive
                 results[idx] = [FileReport(targets[idx].display, status="error", note=f"internal error: {exc!r}")]
 
-    reports: List[FileReport] = []
+    reports: list[FileReport] = []
     for chunk in results:
         if chunk:
             reports.extend(chunk)

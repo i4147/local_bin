@@ -5,17 +5,17 @@ Fully type-annotated and self-contained for Python 3.12+.
 """
 
 from __future__ import annotations
-
 import argparse
 import dataclasses
+from datetime import UTC, datetime, timedelta
 import json
 import os
-import sys
-from datetime import datetime, timedelta, UTC
 from pathlib import Path
+import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

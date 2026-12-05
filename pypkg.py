@@ -1,6 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import base64
 import hashlib
@@ -11,9 +10,11 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
-import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+import zipfile
+
 
 PROTECTED: set[str] = {
     "pip",
@@ -56,7 +57,6 @@ def site_dir() -> str:
     d = os.environ.get("PYPKG_SITE_DIR")
     if d:
         return os.path.abspath(d)
-    import sysconfig
 
     p = sysconfig.get_paths().get("purelib")
     if p and os.path.isdir(p):
@@ -83,7 +83,7 @@ def is_binary(fname: str) -> bool:
     return fname.endswith((".so", ".pyd", ".dylib", ".dll", ".exe")) or ".so." in fname
 
 
-def iter_files(path: str) -> Iterable[Tuple[str, str]]:
+def iter_files(path: str) -> Iterable[tuple[str, str]]:
     for root, dirs, files in os.walk(path):
         dirs[:] = [d for d in sorted(dirs) if d != "__pycache__"]
         for f in sorted(files):
@@ -93,7 +93,7 @@ def iter_files(path: str) -> Iterable[Tuple[str, str]]:
             yield src, os.path.relpath(src, path)
 
 
-def analyze(path: str) -> Tuple[int, int]:
+def analyze(path: str) -> tuple[int, int]:
     if os.path.isfile(path):
         return (1 if path.endswith(".py") else 0, 0)
     npy = nbin = 0
@@ -117,8 +117,8 @@ def cache_path() -> str:
     return os.path.join(base, "pypkg", "cache.json")
 
 
-def load_cache(path: str) -> Dict[str, Any]:
-    empty: Dict[str, Any] = {"version": CACHE_VERSION, "sites": {}}
+def load_cache(path: str) -> dict[str, Any]:
+    empty: dict[str, Any] = {"version": CACHE_VERSION, "sites": {}}
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -129,7 +129,7 @@ def load_cache(path: str) -> Dict[str, Any]:
     return data
 
 
-def save_cache(path: str, data: Dict[str, Any], *, dry_run: bool = False) -> None:
+def save_cache(path: str, data: dict[str, Any], *, dry_run: bool = False) -> None:
     if dry_run:
         return
     try:
@@ -158,7 +158,7 @@ def is_namespace(path: str, is_module: bool) -> bool:
         return False
 
 
-def skip_reason(p: Dict[str, Any]) -> Optional[str]:
+def skip_reason(p: dict[str, Any]) -> Optional[str]:
     if p.get("editable"):
         return "editable install"
     if p.get("multi_top"):
@@ -190,9 +190,9 @@ def _is_dist_editable(dist_dir: str) -> bool:
     return False
 
 
-def _scan_editable_markers(sd: str) -> Set[str]:
+def _scan_editable_markers(sd: str) -> set[str]:
     """Detect legacy .egg-link and __editable__*.pth / external-path .pth files."""
-    editable_norms: Set[str] = set()
+    editable_norms: set[str] = set()
     try:
         entries = os.listdir(sd)
     except OSError:
@@ -228,9 +228,9 @@ def _scan_editable_markers(sd: str) -> Set[str]:
     return editable_norms
 
 
-def read_dists(sd: str, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+def read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, dict[str, Any]]:
     cached = cached or {}
-    out: Dict[str, Dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     try:
         entries = os.listdir(sd)
     except OSError:
@@ -259,7 +259,7 @@ def read_dists(sd: str, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Di
         name, sep, ver = body.rpartition("-")
         if not sep or not name:
             name, ver = body, ""
-        tops: Set[str] = set()
+        tops: set[str] = set()
         tl = os.path.join(d, "top_level.txt")
         rec = os.path.join(d, "RECORD")
         try:
@@ -284,18 +284,18 @@ def read_dists(sd: str, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Di
     return out
 
 
-def list_installed(sd: str, cache: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
     old_pkgs = (cache or {}).get("pkgs", {})
     old_failed = (cache or {}).get("failed", {})
     dists = read_dists(sd, (cache or {}).get("dists"))
     editable_markers = _scan_editable_markers(sd)
 
-    top_index: Dict[str, List[str]] = {}
+    top_index: dict[str, list[str]] = {}
     for k, v in dists.items():
         for t in v["tops"]:
             top_index.setdefault(norm(t), []).append(k)
-    new_pkgs: Dict[str, Any] = {}
-    pkgs: List[Dict[str, Any]] = []
+    new_pkgs: dict[str, Any] = {}
+    pkgs: list[dict[str, Any]] = []
     total = hits = 0
     try:
         entries = sorted(os.listdir(sd))
@@ -303,7 +303,7 @@ def list_installed(sd: str, cache: Optional[Dict[str, Any]] = None) -> List[Dict
         raise SystemExit(f"cannot list site dir {sd}: {e}")
 
     # Track how many distinct normalized top-level entries belong to each distribution
-    dist_top_entries: Dict[str, Set[str]] = {}
+    dist_top_entries: dict[str, set[str]] = {}
     for entry in entries:
         if entry.startswith("__") or entry == "bin":
             continue
@@ -383,8 +383,8 @@ def list_installed(sd: str, cache: Optional[Dict[str, Any]] = None) -> List[Dict
     return pkgs
 
 
-def list_packed(pl: str) -> List[Dict[str, Any]]:
-    packed: List[Dict[str, Any]] = []
+def list_packed(pl: str) -> list[dict[str, Any]]:
+    packed: list[dict[str, Any]] = []
     if not os.path.isdir(pl):
         return packed
     for fname in sorted(os.listdir(pl)):
@@ -399,8 +399,8 @@ def list_packed(pl: str) -> List[Dict[str, Any]]:
             name, ver = stem, ""
         has_py = False
         has_pyc = False
-        dist_dirs: Set[str] = set()
-        top_entries: Set[str] = set()
+        dist_dirs: set[str] = set()
+        top_entries: set[str] = set()
         entry_count = 0
         try:
             with zipfile.ZipFile(full, "r") as zf:
@@ -447,7 +447,7 @@ def list_packed(pl: str) -> List[Dict[str, Any]]:
 
 
 def print_list_report(
-    sd: str, pl: str, allp: List[Dict[str, Any]], packed: List[Dict[str, Any]], reverse: bool
+    sd: str, pl: str, allp: list[dict[str, Any]], packed: list[dict[str, Any]], reverse: bool
 ) -> None:
     print()
     if reverse:
@@ -483,7 +483,7 @@ def print_list_report(
             print(f"  *  {p['entry']}")
 
 
-def find_pkg(pkgs: List[Dict[str, Any]], tok: str) -> Optional[Dict[str, Any]]:
+def find_pkg(pkgs: list[dict[str, Any]], tok: str) -> Optional[dict[str, Any]]:
     if tok.isdigit():
         idx = int(tok)
         return pkgs[idx - 1] if 1 <= idx <= len(pkgs) else None
@@ -497,7 +497,7 @@ def find_pkg(pkgs: List[Dict[str, Any]], tok: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def select_packages(pkgs: List[Dict[str, Any]], title: str, hidden_note: str = "") -> List[Dict[str, Any]]:
+def select_packages(pkgs: list[dict[str, Any]], title: str, hidden_note: str = "") -> list[dict[str, Any]]:
     print()
     print(title)
     for i, p in enumerate(pkgs, 1):
@@ -522,7 +522,7 @@ def select_packages(pkgs: List[Dict[str, Any]], title: str, hidden_note: str = "
             return []
         if ans.lower() in ("a", "all"):
             return list(pkgs)
-        chosen: List[Dict[str, Any]] = []
+        chosen: list[dict[str, Any]] = []
         for tok in [t.strip() for t in ans.split(",") if t.strip()]:
             p = find_pkg(pkgs, tok)
             if p is None:
@@ -534,14 +534,14 @@ def select_packages(pkgs: List[Dict[str, Any]], title: str, hidden_note: str = "
         print("  Nothing selected.")
 
 
-def select_from_file(path: str, allp: List[Dict[str, Any]], reverse: bool = False) -> List[Dict[str, Any]]:
+def select_from_file(path: str, allp: list[dict[str, Any]], reverse: bool = False) -> list[dict[str, Any]]:
     try:
         with open(path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
     except OSError as e:
         raise SystemExit(f"cannot read {path}: {e}")
     where = pylibs_dir() if reverse else site_dir()
-    chosen: List[Dict[str, Any]] = []
+    chosen: list[dict[str, Any]] = []
     for line in lines:
         line = line.split("#", 1)[0]
         for tok in re.split(r"[,\s]+", line):
@@ -562,7 +562,7 @@ def select_from_file(path: str, allp: List[Dict[str, Any]], reverse: bool = Fals
     return chosen
 
 
-def _write_dist_info_into_zip(sd: str, pkg: Dict[str, Any], zf: zipfile.ZipFile) -> None:
+def _write_dist_info_into_zip(sd: str, pkg: dict[str, Any], zf: zipfile.ZipFile) -> None:
     """Embed matching .dist-info/.egg-info metadata into the zip so --revert can restore it cleanly."""
     for d in pkg.get("dists", []):
         dist_path = os.path.join(sd, d)
@@ -572,7 +572,7 @@ def _write_dist_info_into_zip(sd: str, pkg: Dict[str, Any], zf: zipfile.ZipFile)
             zf.write(src, os.path.join(d, rel))
 
 
-def build_zip_pyc(sd: str, pkg: Dict[str, Any], out_zip: str, optimize: int) -> Tuple[bool, int]:
+def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> tuple[bool, int]:
     name, path = pkg["name"], pkg["path"]
     n = 0
     ok = True
@@ -614,7 +614,7 @@ def build_zip_pyc(sd: str, pkg: Dict[str, Any], out_zip: str, optimize: int) -> 
     return ok, n
 
 
-def build_zip_sources(sd: str, pkg: Dict[str, Any], out_zip: str) -> Tuple[bool, int]:
+def build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool, int]:
     name, path = pkg["name"], pkg["path"]
     n = 0
     out_dir = os.path.dirname(out_zip)
@@ -679,8 +679,8 @@ def _rm(path: str) -> bool:
         return False
 
 
-def uninstall_pkg(sd: str, pkg: Dict[str, Any]) -> List[str]:
-    removed: List[str] = []
+def uninstall_pkg(sd: str, pkg: dict[str, Any]) -> list[str]:
+    removed: list[str] = []
     name = pkg["name"]
     if _rm(pkg["path"]):
         removed.append(os.path.basename(pkg["path"]))
@@ -702,7 +702,7 @@ def uninstall_pkg(sd: str, pkg: Dict[str, Any]) -> List[str]:
     return removed
 
 
-def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files: List[str]) -> str:
+def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files: list[str]) -> str:
     """Create minimal PEP 376 .dist-info metadata if the zip lacked embedded .dist-info."""
     dist_name = pkg_name.replace("-", "_")
     ver = version or "0.0.0"
@@ -757,7 +757,7 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
     return dist_dir_name
 
 
-def revert_package(sd: str, pkg: Dict[str, Any], force_pyc: bool = False, dry_run: bool = False) -> bool:
+def revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_run: bool = False) -> bool:
     name = pkg["name"]
     zip_path = pkg["path"]
     if pkg.get("pyc_only") and not force_pyc:
@@ -774,8 +774,8 @@ def revert_package(sd: str, pkg: Dict[str, Any], force_pyc: bool = False, dry_ru
         return True
 
     print(f"  Reverting {pkg['entry']} -> {sd}")
-    extracted_files: List[str] = []
-    top_targets: Set[str] = set()
+    extracted_files: list[str] = []
+    top_targets: set[str] = set()
 
     try:
         with tempfile.TemporaryDirectory(prefix="pypkg-revert-", dir=sd) as stage:
@@ -890,7 +890,7 @@ def cleanup_sitecustomize_if_empty(sd: str, pl: str, *, dry_run: bool = False) -
 def process_package(
     sd: str,
     pl: str,
-    pkg: Dict[str, Any],
+    pkg: dict[str, Any],
     use_pyc: bool,
     optimize: int,
     *,
@@ -1001,8 +1001,8 @@ def _main() -> int:
         print("Dry-run:         enabled (no files or cache will be modified)")
 
     cpath = cache_path()
-    data: Dict[str, Any] = {"version": CACHE_VERSION, "sites": {}}
-    site_cache: Optional[Dict[str, Any]] = None
+    data: dict[str, Any] = {"version": CACHE_VERSION, "sites": {}}
+    site_cache: Optional[dict[str, Any]] = None
     if not args.no_cache:
         data = load_cache(cpath)
         if args.rescan:

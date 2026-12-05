@@ -2,14 +2,15 @@
 from __future__ import annotations
 import ast
 import builtins
+from collections import Counter
+from itertools import count, product
 import keyword
+from pathlib import Path
 import string
 import subprocess
 import sys
-from collections import Counter
-from itertools import count, product
-from pathlib import Path
-from typing import Iterator, Any
+from typing import Any, Iterator
+
 
 TEXT1: str = "Return full type-annotated code in one markdown block, no docstrings & no comments"
 USAGE: str = """\

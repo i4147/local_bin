@@ -1,11 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 """Extract inline <style>/<script> from HTML files into assets/, replace with links. In-place."""
 
+from __future__ import annotations
+
 import hashlib
-import re
-from pathlib import Path
 from multiprocessing import Pool
+from os.path import relpath
+from pathlib import Path
+import re
 from typing import Any
+
 
 ROOT: Path = Path(".")
 ASSETS = ROOT / "assets"
@@ -33,7 +37,6 @@ def asset_for(kind: str, content: str) -> Path:
 
 def rel_link(target: Path, html_path: Path) -> str:
     """Relative link from the HTML file to the asset."""
-    from os.path import relpath
 
     return Path(relpath(target, html_path.parent)).as_posix()
 

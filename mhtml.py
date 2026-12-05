@@ -77,43 +77,47 @@ License: MIT (as both sources).
 """
 
 from __future__ import annotations
-
 import argparse
 import base64
 import binascii
 import codecs
-import hashlib
-import html as html_stdlib
-import ipaddress
-import json
-import mimetypes
-import quopri
-import re
-import socket
-import sys
-import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from concurrent.futures import as_completed, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, fields
 from email import policy
 from email.header import decode_header
 from email.message import Message
 from email.parser import BytesParser
 from enum import Enum
+import glob as glob_module
+import hashlib
+import html as html_stdlib
 from http.client import HTTPMessage
+import ipaddress
+import json
+import mimetypes
 from pathlib import Path
-from typing import Any, BinaryIO, cast, ClassVar, IO, Self
+import quopri
+import re
+import socket
+import sys
+import threading
+from typing import IO, Any, BinaryIO, ClassVar, Self, cast
+import urllib.error
+import urllib.parse
 from urllib.parse import urlsplit
+import urllib.request
 
-import tinycss2
 from loguru import logger
-from lxml import etree, html as lxml_html
+from lxml import (
+    etree,
+    html as lxml_html,
+)
 from lxml_html_clean import Cleaner
+import tinycss2
 from tinycss2.ast import StringToken
+
 
 # ---------------------------------------------------------------------------
 # Version, shared CLI plumbing, exceptions and shared constants
@@ -4204,7 +4208,6 @@ CONVERSION_FAILURE_EXIT: int = 2
 
 def _discover_inputs(paths: Sequence[str]) -> list[Path]:
     """Expand files, directories, and glob patterns into a list of archives."""
-    import glob as glob_module
 
     result: list[Path] = []
     seen: set[Path] = set()

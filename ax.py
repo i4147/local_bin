@@ -1,34 +1,35 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
+from collections.abc import Callable, Iterable
 import contextlib
 import hashlib
 import html
 import os
+from pathlib import Path
+from pprint import pprint
 import re
 import sys
 import tempfile
 import time
+from typing import Any
+from urllib.parse import urljoin
 import urllib.request
 import urllib.robotparser
 import webbrowser
-from collections.abc import Callable, Iterable
-from pathlib import Path
-from typing import Any
-from urllib.parse import urljoin
 
 import diskcache
 import just
 import justext
 import langdetect
-import lxml.html
-import requests
-import ujson as json
 from loguru import logger
+import lxml.html
 from lxml.html import fromstring
 from metadate import parse_date
+import requests
 from tldextract import tldextract
+import ujson as json
+
 
 logger.remove()
 logger.add(
@@ -1010,7 +1011,6 @@ def view_html(x: str) -> None:
 
 def main() -> None:
     "Run the command-line interface."
-    from pprint import pprint
 
     pprint(test_url(sys.argv[1]))
 

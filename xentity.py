@@ -1,21 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
+import argparse
+from collections import defaultdict
 import multiprocessing as mp
 import os
+from pathlib import Path
 import textwrap
 import time
-from collections import defaultdict
-from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dh import SKIP_DIRS, atomic_write
 import libcst as cst
-from dh import atomic_write, SKIP_DIRS
 from libcst.metadata import MetadataWrapper, PositionProvider
 
+
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Iterator
+
     from rich.console import Console
 
 OUT_DIR: Path = Path("output")
@@ -251,7 +252,6 @@ def _rel_folder(py: Path) -> Path:
 
 
 def main() -> None:
-    import argparse
     from rich.console import Console
 
     ap = argparse.ArgumentParser()

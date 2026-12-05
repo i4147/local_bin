@@ -29,23 +29,26 @@ of the diagrams found in a Markdown file runs on a thread pool
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
+from dataclasses import dataclass, field, replace
+import io
+import itertools
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any, NoReturn, TypeAlias
+import zlib
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1431,7 +1434,6 @@ def canvas_to_pdf(
     size: int | None = None,
 ) -> bytes:
     """Serialize a :class:`Canvas` to a single-page PDF file."""
-    import zlib
 
     px2pt = 0.75  # CSS px (1/96 in) to PDF points (1/72 in)
     eff = min(1.0, size / max(canvas.w, canvas.h)) if size else 1.0
@@ -1720,7 +1722,6 @@ def _pil_color(color: str | None) -> Any:
 
 def _dashed_segments(pts: Sequence[Pt], dash: Sequence[float]) -> list[tuple[Pt, Pt]]:
     """Break a polyline into dashed sub-segments."""
-    import itertools
 
     on = True
     segs: list[tuple[Pt, Pt]] = []
@@ -1756,7 +1757,6 @@ def canvas_to_png(
     size: int | None = None,
 ) -> bytes:
     """Rasterize a :class:`Canvas` to PNG bytes using Pillow."""
-    import io
 
     try:
         from PIL import Image, ImageDraw

@@ -69,27 +69,27 @@ names are always passed to git as argv entries - never through a shell.
 """
 
 from __future__ import annotations
-
-import fnmatch
-import json
-import os
-import re
-import subprocess
-import sys
-import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+import fnmatch
+import json
+import os
 from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
 from typing import Annotated, Any
 
-import typer
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
+import typer
+
 
 __all__: list[str] = [
     "Branch",

@@ -7,27 +7,22 @@ code generation.
 """
 
 from __future__ import annotations
-
 import argparse
 import base64
+from collections.abc import Callable, Sequence
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import configparser
+from dataclasses import dataclass, field
+import heapq
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Sequence
-from concurrent.futures import (
-    as_completed,
-    Executor,
-    ProcessPoolExecutor,
-    ThreadPoolExecutor,
-)
-from dataclasses import dataclass, field
-from pathlib import Path
 
 import libcst as cst
 import libcst.matchers as m
@@ -42,6 +37,7 @@ from libcst.metadata import (
     ScopeProvider,
 )
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1557,9 +1553,7 @@ def _toposort_records(
             if owner_idx is not None and owner_idx != idx and idx not in adj[owner_idx]:
                 adj[owner_idx].add(idx)
                 indegree[idx] += 1
-
     # Priority queue using sorted ready indices to preserve original relative order
-    import heapq
 
     ready = [i for i in range(n) if indegree[i] == 0]
     heapq.heapify(ready)
@@ -1613,8 +1607,6 @@ def _sort_state_records_respecting_intra_module_order(
             for owner_idx in defined_by.get(ref, ()):
                 if records[owner_idx].module != rec.module:
                     add_edge(owner_idx, idx)
-
-    import heapq
 
     ready = [i for i in range(n) if indegree[i] == 0]
     heapq.heapify(ready)

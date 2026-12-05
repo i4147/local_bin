@@ -5,42 +5,25 @@ that exclusively use them, powered by LibCST scope analysis.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 import difflib
 import hashlib
 import os
+from pathlib import Path
 import re
 import sys
 import tempfile
 import tokenize
-from collections import defaultdict
-from concurrent.futures import as_completed, ProcessPoolExecutor
-from dataclasses import dataclass
-from pathlib import Path
-from typing import (
-    Dict,
-    FrozenSet,
-    Iterable,
-    List,
-    Optional,
-    Sequence,
-    Set,
-    Tuple,
-    Union,
-)
+from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import libcst as cst
-from libcst.metadata import (
-    BuiltinAssignment,
-    GlobalScope,
-    MetadataWrapper,
-    ParentNodeProvider,
-    Scope,
-    ScopeProvider,
-)
+from libcst.metadata import BuiltinAssignment, GlobalScope, MetadataWrapper, ParentNodeProvider, Scope, ScopeProvider
 from loguru import logger
+
 
 # ---------------------------------------------------------------------------
 # Constants & Exit Codes
@@ -50,7 +33,7 @@ EXIT_OK: int = 0
 EXIT_CHANGES_NEEDED: int = 1
 EXIT_ERROR: int = 2
 
-DEFAULT_EXCLUDE_DIRS: FrozenSet[str] = frozenset({
+DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset({
     ".git",
     ".hg",
     ".svn",
@@ -72,7 +55,7 @@ DEFAULT_EXCLUDE_DIRS: FrozenSet[str] = frozenset({
     "site-packages",
 })
 
-PY_EXTENSIONS: FrozenSet[str] = frozenset({".py", ".pyw"})
+PY_EXTENSIONS: frozenset[str] = frozenset({".py", ".pyw"})
 
 # ---------------------------------------------------------------------------
 # Data Structures
@@ -84,12 +67,12 @@ class ImportedBinding:
     """Represents a single bound symbol introduced by a top-level import."""
 
     bound_name: str
-    statement_node: Union[cst.Import, cst.ImportFrom]
+    statement_node: cst.Import | cst.ImportFrom
     alias_node: cst.ImportAlias
     is_from_import: bool
     module_node: Optional[cst.Attribute | cst.Name]
-    relative_dots: Tuple[cst.Dot, ...]
-    original_name: Union[cst.Attribute, cst.Name]
+    relative_dots: tuple[cst.Dot, ...]
+    original_name: cst.Attribute | cst.Name
     asname: Optional[cst.AsName]
 
 
@@ -130,15 +113,15 @@ class ImportSafetyAnalyzer:
     def __init__(self, wrapper: MetadataWrapper) -> None:
         self.wrapper = wrapper
         self.module = wrapper.module
-        self.scopes: Dict[cst.CSTNode, Scope] = wrapper.resolve(ScopeProvider)
-        self.parents: Dict[cst.CSTNode, cst.CSTNode] = wrapper.resolve(ParentNodeProvider)
+        self.scopes: dict[cst.CSTNode, Scope] = wrapper.resolve(ScopeProvider)
+        self.parents: dict[cst.CSTNode, cst.CSTNode] = wrapper.resolve(ParentNodeProvider)
         self.module_scope: Optional[Scope] = self.scopes.get(self.module)
 
     def analyze(
         self,
-    ) -> Tuple[
-        Dict[Union[cst.Import, cst.ImportFrom], Set[str]],
-        Dict[Union[cst.FunctionDef, cst.ClassDef], List[ImportedBinding]],
+    ) -> tuple[
+        dict[cst.Import | cst.ImportFrom, set[str]],
+        dict[cst.FunctionDef | cst.ClassDef, list[ImportedBinding]],
     ]:
         """
         Returns:
@@ -156,8 +139,8 @@ class ImportSafetyAnalyzer:
             return {}, {}
 
         # Map each symbol name in module scope to its assignments and accesses
-        removals: Dict[Union[cst.Import, cst.ImportFrom], Set[str]] = defaultdict(set)
-        insertions: Dict[Union[cst.FunctionDef, cst.ClassDef], List[ImportedBinding]] = defaultdict(list)
+        removals: dict[cst.Import | cst.ImportFrom, set[str]] = defaultdict(set)
+        insertions: dict[cst.FunctionDef | cst.ClassDef, list[ImportedBinding]] = defaultdict(list)
 
         for bound_name, binding in top_level_bindings.items():
             if not self._is_binding_safe_to_move(
@@ -190,13 +173,13 @@ class ImportSafetyAnalyzer:
                                     return True
         return False
 
-    def _extract_dunder_all(self) -> Optional[Set[str]]:
+    def _extract_dunder_all(self) -> Optional[set[str]]:
         """
         Extract static string names from `__all__`.
         Returns None if `__all__` is dynamically constructed or augmented (e.g. `+=`),
         signaling that we should conservatively preserve top-level bindings.
         """
-        exported: Set[str] = set()
+        exported: set[str] = set()
         found_all = False
 
         for stmt in self.module.body:
@@ -227,10 +210,10 @@ class ImportSafetyAnalyzer:
         return exported if found_all else set()
 
     @staticmethod
-    def _eval_static_str_sequence(node: cst.BaseExpression) -> Optional[Set[str]]:
+    def _eval_static_str_sequence(node: cst.BaseExpression) -> Optional[set[str]]:
         if not isinstance(node, (cst.List, cst.Tuple, cst.Set)):
             return None
-        result: Set[str] = set()
+        result: set[str] = set()
         for el in node.elements:
             if isinstance(el, cst.Element) and isinstance(el.value, cst.SimpleString):
                 try:
@@ -245,13 +228,13 @@ class ImportSafetyAnalyzer:
                 return None
         return result
 
-    def _collect_top_level_bindings(self) -> Dict[str, ImportedBinding]:
+    def _collect_top_level_bindings(self) -> dict[str, ImportedBinding]:
         """
         Collect direct module-body `import` and `from ... import ...` bindings.
         Skips imports inside `try/except`, `if TYPE_CHECKING:`, functions, or classes.
         """
-        bindings: Dict[str, ImportedBinding] = {}
-        duplicate_names: Set[str] = set()
+        bindings: dict[str, ImportedBinding] = {}
+        duplicate_names: set[str] = set()
 
         for stmt in self.module.body:
             if not isinstance(stmt, cst.SimpleStatementLine):
@@ -307,7 +290,7 @@ class ImportSafetyAnalyzer:
         bound_name: str,
         binding: ImportedBinding,
         has_future_annotations: bool,
-        exported_names: Optional[Set[str]],
+        exported_names: Optional[set[str]],
     ) -> bool:
         assert self.module_scope is not None
 
@@ -364,15 +347,13 @@ class ImportSafetyAnalyzer:
 
         return True
 
-    def _find_target_scopes(
-        self, bound_name: str, binding: ImportedBinding
-    ) -> List[Union[cst.FunctionDef, cst.ClassDef]]:
+    def _find_target_scopes(self, bound_name: str, binding: ImportedBinding) -> list[cst.FunctionDef | cst.ClassDef]:
         """
         Determine the outermost FunctionDef or ClassDef nodes (top-level or nested)
         into which the import should be placed.
         """
         assert self.module_scope is not None
-        target_nodes: Set[Union[cst.FunctionDef, cst.ClassDef]] = set()
+        target_nodes: set[cst.FunctionDef | cst.ClassDef] = set()
 
         for access in self.module_scope.accesses[bound_name]:
             scope = access.scope
@@ -388,7 +369,7 @@ class ImportSafetyAnalyzer:
             target_nodes.add(scope.node)
 
         # Preserve deterministic document order
-        ordered_targets: List[Union[cst.FunctionDef, cst.ClassDef]] = []
+        ordered_targets: list[cst.FunctionDef | cst.ClassDef] = []
         for stmt in self.module.body:
             if stmt in target_nodes:
                 ordered_targets.append(stmt)  # type: ignore[arg-type]
@@ -492,8 +473,8 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
 
     def __init__(
         self,
-        removals: Dict[Union[cst.Import, cst.ImportFrom], Set[str]],
-        insertions: Dict[Union[cst.FunctionDef, cst.ClassDef], List[ImportedBinding]],
+        removals: dict[cst.Import | cst.ImportFrom, set[str]],
+        insertions: dict[cst.FunctionDef | cst.ClassDef, list[ImportedBinding]],
     ) -> None:
         super().__init__()
         self.removals = removals
@@ -502,8 +483,8 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
 
     def leave_SimpleStatementLine(
         self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
-    ) -> Union[cst.SimpleStatementLine, cst.RemovalSentinel]:
-        new_body: List[cst.BaseSmallStatement] = []
+    ) -> cst.SimpleStatementLine | cst.RemovalSentinel:
+        new_body: list[cst.BaseSmallStatement] = []
         modified = False
 
         for orig_stmt, upd_stmt in zip(original_node.body, updated_node.body):
@@ -523,7 +504,7 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
             return cst.RemoveFromParent()
 
         # Clean trailing semicolons if multi-statement line was reduced to one statement
-        cleaned_body: List[cst.BaseSmallStatement] = []
+        cleaned_body: list[cst.BaseSmallStatement] = []
         for idx, stmt in enumerate(new_body):
             if idx == len(new_body) - 1:
                 stmt = stmt.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
@@ -547,14 +528,14 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
 
     @staticmethod
     def _prune_import_statement(
-        stmt: cst.BaseSmallStatement, names_to_remove: Set[str]
-    ) -> Optional[Union[cst.Import, cst.ImportFrom]]:
+        stmt: cst.BaseSmallStatement, names_to_remove: set[str]
+    ) -> Optional[cst.Import | cst.ImportFrom]:
         if not isinstance(stmt, (cst.Import, cst.ImportFrom)):
             return None
         if isinstance(stmt.names, cst.ImportStar):
             return stmt
 
-        remaining_aliases: List[cst.ImportAlias] = []
+        remaining_aliases: list[cst.ImportAlias] = []
         for alias in stmt.names:
             bound = alias.evaluated_name
             if bound not in names_to_remove:
@@ -569,7 +550,7 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
 
         return stmt.with_changes(names=remaining_aliases)
 
-    def _inject_imports_into_suite(self, suite: cst.BaseSuite, bindings: List[ImportedBinding]) -> cst.BaseSuite:
+    def _inject_imports_into_suite(self, suite: cst.BaseSuite, bindings: list[ImportedBinding]) -> cst.BaseSuite:
         import_stmts = self._build_import_statements(bindings)
         if not import_stmts:
             return suite
@@ -577,7 +558,7 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
         # Case 1: One-liner suite (e.g., `def foo(): return json.dumps(x)`)
         if isinstance(suite, cst.SimpleStatementSuite):
             existing_line = cst.SimpleStatementLine(body=list(suite.body))
-            new_body: List[cst.BaseStatement] = [*import_stmts, existing_line]
+            new_body: list[cst.BaseStatement] = [*import_stmts, existing_line]
             return cst.IndentedBlock(body=new_body)
 
         # Case 2: Standard IndentedBlock
@@ -612,23 +593,23 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
         return False
 
     @staticmethod
-    def _build_import_statements(bindings: List[ImportedBinding]) -> List[cst.SimpleStatementLine]:
+    def _build_import_statements(bindings: list[ImportedBinding]) -> list[cst.SimpleStatementLine]:
         """
         Group bindings cleanly:
           - Plain `import x` statements stay individual or grouped cleanly
           - `from mod import a, b` bindings from the same module/relative level are grouped together
         """
         # Deduplicate preserving order
-        seen: Set[str] = set()
-        unique_bindings: List[ImportedBinding] = []
+        seen: set[str] = set()
+        unique_bindings: list[ImportedBinding] = []
         for b in bindings:
             if b.bound_name not in seen:
                 seen.add(b.bound_name)
                 unique_bindings.append(b)
 
-        lines: List[cst.SimpleStatementLine] = []
-        from_groups: Dict[Tuple[Tuple[str, ...], str], List[ImportedBinding]] = defaultdict(list)
-        group_order: List[Union[ImportedBinding, Tuple[Tuple[str, ...], str]]] = []
+        lines: list[cst.SimpleStatementLine] = []
+        from_groups: dict[tuple[tuple[str, ...], str], list[ImportedBinding]] = defaultdict(list)
+        group_order: list[ImportedBinding | tuple[tuple[str, ...], str]] = []
 
         for b in unique_bindings:
             if not b.is_from_import:
@@ -652,7 +633,7 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
             else:
                 grouped = from_groups[entry]
                 first = grouped[0]
-                aliases: List[cst.ImportAlias] = []
+                aliases: list[cst.ImportAlias] = []
                 for idx, item in enumerate(grouped):
                     comma = (
                         cst.Comma(whitespace_after=cst.SimpleWhitespace(" "))
@@ -681,7 +662,7 @@ class ImportLocalizerTransformer(cst.CSTTransformer):
 # ---------------------------------------------------------------------------
 
 
-def read_python_source(path: Path) -> Tuple[str, str, bool, FileSnapshot]:
+def read_python_source(path: Path) -> tuple[str, str, bool, FileSnapshot]:
     """
     Read file bytes, capture atomic snapshot metadata, detect PEP 263 encoding
     and UTF-8 BOM, and decode to string.
@@ -853,15 +834,15 @@ def refactor_file(
 
 def discover_python_files(
     targets: Sequence[Path],
-    exclude_names: FrozenSet[str],
-) -> Tuple[List[Path], List[str]]:
+    exclude_names: frozenset[str],
+) -> tuple[list[Path], list[str]]:
     """
     Recursively discover `.py` and `.pyw` files without following symlinks,
     skipping excluded directory/file names and deduplicating by `(st_dev, st_ino)`.
     """
-    discovered: List[Path] = []
-    errors: List[str] = []
-    seen_inodes: Set[Tuple[int, int]] = set()
+    discovered: list[Path] = []
+    errors: list[str] = []
+    seen_inodes: set[tuple[int, int]] = set()
 
     def _register_file(file_path: Path, st: os.stat_result) -> None:
         if file_path.suffix not in PY_EXTENSIONS:
@@ -890,7 +871,7 @@ def discover_python_files(
         if os.path.isdir(target):
             for root, dirs, files in os.walk(target, followlinks=False):
                 # Prune excluded directories and symlinks in-place
-                kept_dirs: List[str] = []
+                kept_dirs: list[str] = []
                 for d in dirs:
                     if d in exclude_names:
                         continue
@@ -964,7 +945,7 @@ def should_use_color(color_mode: str) -> bool:
 def colorize_diff(diff_text: str, use_color: bool) -> str:
     if not use_color or not diff_text:
         return diff_text
-    out: List[str] = []
+    out: list[str] = []
     for line in diff_text.splitlines(keepends=True):
         if line.startswith(("+++", "---")):
             out.append(f"\033[1m{line}\033[0m")
@@ -1083,7 +1064,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     logger.debug(f"Scanning {len(files)} file(s) using {workers} worker(s)...")
 
-    results: List[RefactorResult] = []
+    results: list[RefactorResult] = []
     if workers == 1 or len(files) == 1:
         for fpath in files:
             results.append(refactor_file(fpath, write=write_changes, compute_diff=compute_diff))

@@ -11,19 +11,20 @@ Supported:
 Usage:
   python3 archive_tree.py ARCHIVE [-s] [-L DEPTH]
 """
-from __future__ import annotations
 
+from __future__ import annotations
 import argparse
 import bz2
 import gzip
-import io
 import importlib
+import io
 import lzma
 import os
 import sys
 import tarfile
-import zipfile
 from typing import Any
+import zipfile
+
 
 # Compression wrappers recognised by extension (used when there is no magic).
 CODEC_EXT: dict[str, str] = {
@@ -250,7 +251,9 @@ def human(n: int) -> str | None:
         n /= 1024
 
 
-def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1) -> None:
+def print_tree(
+    node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1
+) -> None:
     if max_depth is not None and depth > max_depth:
         return
     # Directories first, then files, each alphabetically.

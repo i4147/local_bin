@@ -1,7 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
-import sys
+from __future__ import annotations
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 from typing import Any
+
 
 TERMUX_SHEBANGS: dict[str, str] = {
     "python": "#!/data/data/com.termux/files/usr/bin/env python",
@@ -28,7 +32,6 @@ ARCHIVE_DIR = Path.home() / "isaac" / "may" / "scripts"
 
 
 def get_clipboard_content() -> str:
-    import subprocess
 
     try:
         result = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, check=True)
@@ -55,7 +58,6 @@ def replace_shebang(content: str, lang: str) -> str:
 
 
 def archive_existing_file(path: Path) -> None:
-    import shutil
 
     if not path.exists():
         return

@@ -2,23 +2,24 @@
 "Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects."
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, field
+import datetime as dt
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tomllib
+from typing import Any, Final
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Final
 
 from dh import atomic_write
 from dotenv import load_dotenv
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -704,7 +705,6 @@ def render_test(cfg: ProjectConfig) -> str:
 
 def render_license(cfg: ProjectConfig) -> str:
     "Render license."
-    import datetime as dt
 
     year = dt.date.today().year
     author = cfg.author or "The Authors"

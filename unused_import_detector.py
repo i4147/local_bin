@@ -1,16 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
 import difflib
 import multiprocessing as mp
 import os
+from pathlib import Path
 import shutil
 import sys
 import tempfile
-from concurrent.futures import as_completed, ProcessPoolExecutor
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Protocol
 
 import libcst as cst

@@ -57,13 +57,16 @@ available, otherwise the current directory (override with ``--root``).
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+import difflib
+import io
 import os
-import sys
 from pathlib import Path
+import sys
+import tokenize
 from typing import Any, Callable, Iterable, Iterator
+
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -1154,8 +1157,6 @@ def constraints_for(path: Path) -> tuple[Any, bool]:
 
 def read_source(path: Path) -> tuple[str,]:
     """Read the file honouring PEP 263 encoding declarations; return (text, enc)."""
-    import io
-    import tokenize
 
     with open(path, "rb") as fh:
         raw = fh.read()
@@ -1185,7 +1186,6 @@ def apply_edits(source: str, edits: Iterable[Any]) -> str:
 
 
 def diff_text(path: Path, old: str, new: str) -> str:
-    import difflib
 
     return "".join(
         difflib.unified_diff(

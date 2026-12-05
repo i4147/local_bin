@@ -2,19 +2,19 @@
 """Detect the natural language of text files with gcld3, pycld2 and langdetect."""
 
 from __future__ import annotations
-
 import argparse
 import json
 import multiprocessing
+from pathlib import Path
 import sys
 import threading
-from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import gcld3
-import pycld2 as cld2
 from dh import is_binary
-from langdetect import detect_langs, DetectorFactory
+import gcld3
+from langdetect import DetectorFactory, detect_langs
+import pycld2 as cld2
+
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator

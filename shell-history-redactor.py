@@ -7,20 +7,21 @@ Optimized for bash & zsh (fish support removed).
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import Counter
 import dataclasses
 import datetime as dt
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
 import sys
 import tempfile
-from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
+
 
 VERSION = "0.2.0"
 
@@ -76,7 +77,6 @@ def _char_to_byte(data: bytes, char_offset: int) -> int:
 def _entropy(s: str) -> float:
     if not s:
         return 0.0
-    from collections import Counter
 
     counts = Counter(s)
     n = len(s)
@@ -101,7 +101,7 @@ def _is_probably_secret_token(s: str) -> bool:
 # Secret detectors
 # ---------------------------------------------------------------------------
 
-KNOWN_PREFIX_PATTERNS: List[Tuple[re.Pattern, str]] = [
+KNOWN_PREFIX_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "aws-access-key"),
     (re.compile(r"\b(ASIA[0-9A-Z]{16})\b"), "aws-temp-key"),
     (re.compile(r"\b(ghp_[A-Za-z0-9_]{36,})\b"), "github-pat"),
@@ -119,7 +119,7 @@ KNOWN_PREFIX_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"\b(xoxe\.[A-Za-z0-9\-.]{80,})\b"), "slack-enterprise"),
 ]
 
-CLI_FLAG_PATTERNS: List[Tuple[re.Pattern, str]] = [
+CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"),
     (
         re.compile(
@@ -137,7 +137,7 @@ CLI_FLAG_PATTERNS: List[Tuple[re.Pattern, str]] = [
     ),
 ]
 
-ASSIGNMENT_PATTERNS: List[Tuple[re.Pattern, str]] = [
+ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [
     (
         re.compile(
             r"""(?:^|[\s;])((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|AUTH|CREDENTIALS?)[A-Za-z0-9_]*)=([^\s;\"']+)""",
@@ -176,8 +176,8 @@ def _is_placeholder(text: str) -> bool:
     return bool(PLACEHOLDER_RE.search(text))
 
 
-def detect_secrets(command: str, min_confidence: str = "medium") -> List[Tuple[int, int, str, str]]:
-    findings: List[Tuple[int, int, str, str, int]] = []
+def detect_secrets(command: str, min_confidence: str = "medium") -> list[tuple[int, int, str, str]]:
+    findings: list[tuple[int, int, str, str, int]] = []
 
     def add(start: int, end: int, label: str, conf: str, prio: int = 0) -> None:
         matched = command[start:end]
@@ -220,7 +220,7 @@ def detect_secrets(command: str, min_confidence: str = "medium") -> List[Tuple[i
                 add(m.start(g), m.end(g), "long-blob", "low", 10)
 
     findings.sort(key=lambda x: (-x[4], -(x[1] - x[0]), x[0]))
-    selected: List[Tuple[int, int, str, str]] = []
+    selected: list[tuple[int, int, str, str]] = []
     occupied = [False] * len(command)
     for start, end, label, conf, _ in findings:
         if any(occupied[start:end]):
@@ -237,13 +237,13 @@ def detect_secrets(command: str, min_confidence: str = "medium") -> List[Tuple[i
 # ---------------------------------------------------------------------------
 
 
-def parse_bash(data: bytes) -> List[Record]:
+def parse_bash(data: bytes) -> list[Record]:
     """
     Bash history: plain lines.
     Optional HISTTIMEFORMAT → '#<epoch>' on its own line before the command.
     Multi-line commands are stored as separate lines — treated independently.
     """
-    records: List[Record] = []
+    records: list[Record] = []
     lines = data.splitlines(keepends=True)
     i = 0
     line_no = 1
@@ -301,7 +301,7 @@ def parse_bash(data: bytes) -> List[Record]:
 _ZSH_HEADER = re.compile(rb"(?:^|(?<=\n))(: (\d+):(\d+);)")
 
 
-def parse_zsh(data: bytes) -> List[Record]:
+def parse_zsh(data: bytes) -> list[Record]:
     """
     zsh EXTENDED_HISTORY (byte-exact):
 
@@ -310,9 +310,9 @@ def parse_zsh(data: bytes) -> List[Record]:
     Multi-line commands contain literal newlines until the next line-leading
     ': <digits>:<digits>;'.  raw_span is a pure slice of the input bytes.
     """
-    records: List[Record] = []
+    records: list[Record] = []
 
-    starts: List[Tuple[int, int, int, int]] = []
+    starts: list[tuple[int, int, int, int]] = []
     for m in _ZSH_HEADER.finditer(data):
         # m.start(1) points at the leading ':'
         starts.append((m.start(1), m.end(1), int(m.group(2)), int(m.group(3))))
@@ -372,7 +372,7 @@ def detect_shell(path: Path, data: bytes) -> str:
     return "bash"
 
 
-def parse_history(path: Path, data: bytes) -> List[Record]:
+def parse_history(path: Path, data: bytes) -> list[Record]:
     if detect_shell(path, data) == "zsh":
         return parse_zsh(data)
     return parse_bash(data)
@@ -406,7 +406,7 @@ def redact_record(
     raw = bytearray(record.raw_span)
     cmd_bytes = bytes(raw[cmd_start:cmd_end])
 
-    replacements: List[Tuple[int, int, bytes]] = []
+    replacements: list[tuple[int, int, bytes]] = []
     for f in relevant:
         b0 = _char_to_byte(cmd_bytes, f.start)
         b1 = _char_to_byte(cmd_bytes, f.end)
@@ -425,9 +425,9 @@ def redact_record(
 # ---------------------------------------------------------------------------
 
 
-def default_history_paths() -> List[Path]:
+def default_history_paths() -> list[Path]:
     home = Path.home()
-    candidates: List[Path] = []
+    candidates: list[Path] = []
 
     histfile = os.environ.get("HISTFILE")
     if histfile:
@@ -448,7 +448,7 @@ def default_history_paths() -> List[Path]:
             candidates.append(Path(str(base) + suffix))
 
     seen: set = set()
-    result: List[Path] = []
+    result: list[Path] = []
     for p in candidates:
         try:
             rp = p.resolve()
@@ -521,7 +521,7 @@ def scan_file(
     path: Path,
     min_confidence: str = "medium",
     since: Optional[dt.datetime] = None,
-) -> List[Finding]:
+) -> list[Finding]:
     try:
         data = path.read_bytes()
     except PermissionError:
@@ -532,7 +532,7 @@ def scan_file(
         return []
 
     records = parse_history(path, data)
-    findings: List[Finding] = []
+    findings: list[Finding] = []
     for rec in records:
         if since is not None:
             epoch = rec.meta.get("epoch")
@@ -565,11 +565,11 @@ def redact_file(
     in_place: bool = False,
     do_backup: bool = True,
     force: bool = False,
-) -> Tuple[bytes, List[Finding], Optional[Path]]:
+) -> tuple[bytes, list[Finding], Optional[Path]]:
     data = path.read_bytes()
     records = parse_history(path, data)
 
-    all_findings: List[Finding] = []
+    all_findings: list[Finding] = []
     for rec in records:
         matches = detect_secrets(rec.command_text, min_confidence="medium")
         for start, end, label, conf in matches:
@@ -597,7 +597,7 @@ def redact_file(
     for f in to_redact:
         by_id.setdefault(id(f.record), []).append(f)
 
-    new_parts: List[bytes] = []
+    new_parts: list[bytes] = []
     for rec in records:
         fs = by_id.get(id(rec), [])
         if fs:
@@ -649,7 +649,7 @@ def parse_since(value: str) -> dt.datetime:
         raise argparse.ArgumentTypeError(f"invalid --since: {value}") from e
 
 
-def print_findings(findings: List[Finding], as_json: bool = False) -> None:
+def print_findings(findings: list[Finding], as_json: bool = False) -> None:
     if as_json:
         out = [
             {
@@ -681,7 +681,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print("No history files found.", file=sys.stderr)
         return 1
     since = parse_since(args.since) if args.since else None
-    all_findings: List[Finding] = []
+    all_findings: list[Finding] = []
     for p in paths:
         print(f"# scanning {p}", file=sys.stderr)
         findings = scan_file(p, min_confidence=args.min_confidence, since=since)

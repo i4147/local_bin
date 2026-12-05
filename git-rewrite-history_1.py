@@ -6,17 +6,16 @@ mirror clone and prints a plan for a human to review and execute separately.
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
-from pathlib import Path
 
 
 @dataclass

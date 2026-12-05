@@ -28,18 +28,19 @@ Usage
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
-import difflib
-import json
-import os
-import shutil
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+import difflib
+import fnmatch
+import json
+import os
 from pathlib import Path
+import shutil
+import sys
 from typing import Any, Iterable
+
 
 try:
     import libcst as cst
@@ -407,7 +408,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             files.extend(iter_py_files(root, args.include_hidden))
     # apply extra exclude globs
-    import fnmatch
 
     if args.exclude:
 

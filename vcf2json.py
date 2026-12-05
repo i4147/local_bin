@@ -5,17 +5,17 @@ CLI entry point; unescapes vCard property values and splits unquoted separators
 before writing the chosen format."""
 
 from __future__ import annotations
-
 import argparse
 import csv
 import json
 import os
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

@@ -14,12 +14,13 @@ Usage:
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import asdict, dataclass, field
 import hashlib
 import importlib.metadata
 import json
 import os
+from pathlib import Path
 import platform
 import re
 import shutil
@@ -29,10 +30,8 @@ import tempfile
 import textwrap
 import time
 import traceback
-import zipfile
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Iterable, Sequence
+import zipfile
 
 
 SCHEMA: int = 1

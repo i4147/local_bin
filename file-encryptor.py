@@ -46,12 +46,12 @@ The tool cannot verify that a listed backup exists or corresponds to the key.
 """
 
 from __future__ import annotations
-
 import argparse
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import secrets
 import shutil
 import stat
@@ -60,7 +60,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 from typing import Any
 
 

@@ -2,13 +2,13 @@
 """Audit and safely apply a plain dotfiles repository."""
 
 from __future__ import annotations
-
 import argparse
 import difflib
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
@@ -17,8 +17,8 @@ import sys
 import tempfile
 import time
 import tomllib
-from pathlib import Path
 from typing import Any, Iterable
+
 
 MANIFEST_NAME: str = ".dotsync.toml"
 MAX_FILE_SIZE: int = 5 * 1024 * 1024

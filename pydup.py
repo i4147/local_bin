@@ -2,17 +2,26 @@
 "Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints."
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from copy import deepcopy
 import csv
+from dataclasses import dataclass
+from datetime import UTC, datetime
+import difflib
 import fnmatch
+import functools
 import hashlib
 import importlib
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -21,17 +30,11 @@ import sys
 import threading
 import time
 import tokenize
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import as_completed, ProcessPoolExecutor
-from copy import deepcopy
-from dataclasses import dataclass
-from datetime import datetime, UTC
-from pathlib import Path
 from typing import Any, TypeAlias
 
-from dh import atomic_write, MAX_WORKERS
+from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+
 
 try:
     from xxhash import xxh64_hexdigest as _xxh64_hexdigest
@@ -1007,8 +1010,6 @@ def _run_mp_pool(
     operation: str,
     on_complete: Callable[[], None] | None,
 ) -> list[WorkerResult]:
-    import functools
-    import multiprocessing
 
     results: list[WorkerResult] = []
     pool = multiprocessing.Pool(processes=workers)
@@ -1147,14 +1148,7 @@ def process_files(
         results.extend(_run_jobs(path_texts, cfg, worker_count, method))
         return results, cache_hits
     try:
-        from rich.progress import (
-            BarColumn,
-            Progress,
-            SpinnerColumn,
-            TextColumn,
-            TimeElapsedColumn,
-            TimeRemainingColumn,
-        )
+        from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
     except ImportError:
         LOGGER.warning("rich is unavailable; falling back to basic progress output")
         if not sys.stderr.isatty():
@@ -2689,7 +2683,6 @@ def _apply_removals(
 
 
 def _run_diff(args: argparse.Namespace) -> int:
-    import difflib
 
     left_path, right_path = args.diff
     texts: list[str] = []

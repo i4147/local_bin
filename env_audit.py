@@ -2,19 +2,19 @@
 """env-audit: Reconcile .env, .env.example, CI, and Python code via static AST analysis."""
 
 from __future__ import annotations
-
 import argparse
 import ast
+from dataclasses import dataclass, field
 import os
 import pathlib
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
 from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

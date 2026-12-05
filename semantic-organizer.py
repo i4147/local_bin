@@ -15,26 +15,25 @@ SORTBY_CONTENT_HOME). No raw extracted text is saved unless --keep-text is used.
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import hashlib
 import html.parser
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
 import subprocess
 import sys
 import time
-import unicodedata
-import zipfile
-from collections import Counter, defaultdict
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
+import unicodedata
 from xml.etree import ElementTree
+import zipfile
 
 
 VERSION: int = 1
@@ -173,7 +172,7 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
     if suffix in {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}:
         parts: list[str] = []
         try:
-            from PIL import Image, ExifTags  # type: ignore[import-not-found]
+            from PIL import ExifTags, Image  # type: ignore[import-not-found]
 
             with Image.open(path) as image:
                 exif = image.getexif()

@@ -9,18 +9,18 @@ Requires:
 """
 
 from __future__ import annotations
-
+from collections.abc import Iterator
 import multiprocessing as mp
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
-from pathlib import Path
 
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
+
 
 logger.remove()
 logger.add(

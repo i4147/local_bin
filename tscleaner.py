@@ -12,30 +12,30 @@ Refactored for Termux/mobile stability:
 """
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
 import hashlib
 import importlib
 import importlib.util
 import multiprocessing as mp
 import os
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
 import sys
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Sequence, cast, Literal, NamedTuple, Protocol
+from typing import Any, Iterable, Literal, NamedTuple, Protocol, Sequence, cast
 
-from dh import atomic_write, SKIP_DIRS
+from dh import SKIP_DIRS, atomic_write
 from loguru import logger
 from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser
+
 
 Status = Literal["changed", "unchanged", "skipped", "unsupported", "invalid", "error"]
 VetoFn = Callable[[Node, bytes], bool]

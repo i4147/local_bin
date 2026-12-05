@@ -13,32 +13,34 @@ Commented-out code is ALWAYS preserved, in every mode (including -a).
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass
+import difflib
 import fnmatch
 import gc
+from importlib import import_module
+from importlib.util import find_spec
 import io
 import multiprocessing as mp
+from multiprocessing.context import BaseContext
 import os
+from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import stat
 import sys
 import tempfile
 import textwrap
-import tokenize
-import warnings
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import ExitStack, suppress
-from dataclasses import dataclass
-from importlib import import_module
-from importlib.util import find_spec
-from multiprocessing.context import BaseContext
-from pathlib import Path
 from time import perf_counter
-from typing import cast, Protocol, TYPE_CHECKING, TypeGuard
+import tokenize
+from typing import TYPE_CHECKING, Protocol, TypeGuard, cast
+import warnings
+
 
 try:
     import libcst as cst
@@ -387,7 +389,6 @@ def strip_source(source: str, options: Options) -> str:
 
 
 def make_diff(before: str, after: str, name: str) -> str:
-    import difflib
 
     output: list[str] = []
     for line in difflib.unified_diff(
@@ -491,7 +492,6 @@ def is_skip_name(name: str) -> bool:
 
 
 def is_python_file(path: Path) -> bool:
-    import shlex
 
     suffix = path.suffix
     if suffix:

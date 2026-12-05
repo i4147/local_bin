@@ -5,18 +5,19 @@ CLI entry point; reads mounted filesystems via os.statvfs and renders a coloured
 table."""
 
 from __future__ import annotations
-
 import argparse
+from math import log
 import os
+from pathlib import Path
 import re
 import struct
 import subprocess
 import sys
-import unicodedata
-from pathlib import Path
 from typing import Any
+import unicodedata
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -165,7 +166,6 @@ class DumbStatus:
 
 
 def hfnum(size: int, base: int, inodes: bool) -> str:
-    from math import log
 
     if size == 0:
         return "0"

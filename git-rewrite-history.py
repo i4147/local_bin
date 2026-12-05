@@ -18,20 +18,22 @@ The script never performs tree surgery or rewrites objects itself.
 """
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, UTC
-from pathlib import Path
+import textwrap
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -255,7 +257,6 @@ def object_store_hash(repo: Path) -> str:
     names = result.splitlines()
     if not names:
         return "empty"
-    import hashlib
 
     digest = hashlib.sha256()
     for name in sorted(names):
@@ -424,7 +425,6 @@ def create_plan(repo: Path, options: RewriteOptions) -> RewritePlan:
 
 def plan_token(plan: RewritePlan) -> str:
     """Produce a stable digest used to verify that a plan was reviewed."""
-    import hashlib
 
     payload = json.dumps(plan.as_json(), sort_keys=True).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -630,7 +630,6 @@ def positive_int(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser."""
-    import textwrap
 
     parser = argparse.ArgumentParser(
         prog="rewrite-plan",

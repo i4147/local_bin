@@ -23,33 +23,30 @@ Everything is parsed with libcst, never with string surgery on source code.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import base64
 import builtins
+import configparser
+from dataclasses import dataclass, field
+import fnmatch
 import importlib.util
 import json
 import keyword
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import textwrap
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
+
 
 try:
     import libcst as cst
     from libcst import metadata as md
-    from libcst.metadata import (
-        ExpressionContext,
-        ExpressionContextProvider,
-        ParentNodeProvider,
-        PositionProvider,
-    )
+    from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 except ImportError:  # pragma: no cover - dependency check
     sys.stderr.write("consolidate.py needs libcst:\n\n    python3 -m pip install libcst\n\n")
     raise SystemExit(2)
@@ -364,7 +361,6 @@ def _is_excluded(relpath: str, patterns: Sequence[str]) -> bool:
 
 
 def fnmatch_any(name: str, pattern: str) -> bool:
-    import fnmatch
 
     return fnmatch.fnmatch(name, pattern)
 
@@ -2693,7 +2689,6 @@ def _read_pyproject(path: Path, meta: dict[str, Any]) -> None:
 
 
 def _read_setup_cfg(path: Path, meta: dict[str, Any]) -> None:
-    import configparser
 
     parser = configparser.ConfigParser()
     try:

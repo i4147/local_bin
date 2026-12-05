@@ -1,18 +1,19 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 import difflib
+from functools import lru_cache
 import io
 import os
+from pathlib import Path
 import stat
 import sys
 import tempfile
 import tokenize
-from collections import defaultdict
-from concurrent.futures import as_completed, ThreadPoolExecutor
-from dataclasses import dataclass, field
-from functools import lru_cache
-from pathlib import Path
-from typing import Any, cast, Iterable, Iterator, Literal, TypeGuard
+from typing import Any, Iterable, Iterator, Literal, TypeGuard, cast
 
 import libcst as cst
 import libcst.helpers
@@ -28,6 +29,7 @@ from libcst.metadata.scope_provider import (
     Scope,
 )
 from loguru import logger
+
 
 OwnerNode = cst.FunctionDef | cst.ClassDef
 OwnerScope = FunctionScope | ClassScope

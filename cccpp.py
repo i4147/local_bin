@@ -1,17 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
-import os
-import sys
 from multiprocessing import Pool
+import os
 from pathlib import Path
+import sys
 from typing import Any, Iterator
 
-import tree_sitter_c
-import tree_sitter_cpp
 from loguru import logger
 from tree_sitter import Language, Parser
+import tree_sitter_c
+import tree_sitter_cpp
+
 
 logger.remove()
 logger.add(

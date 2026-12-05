@@ -5,8 +5,8 @@ Linux-only, Python 3.11+, standard library only.
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass
 import datetime as dt
 import http.client
 import ipaddress
@@ -17,7 +17,6 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 

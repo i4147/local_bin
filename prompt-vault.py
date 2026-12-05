@@ -21,24 +21,24 @@ There is deliberately no conditional template syntax.
 """
 
 from __future__ import annotations
-
 import argparse
 import concurrent.futures
+from dataclasses import asdict, dataclass
 import difflib
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
 import time
+from typing import Any
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from typing import Any
+
 
 try:
     import yaml

@@ -2,19 +2,20 @@
 "Optimized Zip Brute-Forcer for Python 3.11+"
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, field
+from itertools import islice
 import multiprocessing
 import os
+from pathlib import Path
 import sys
 import time
+from typing import TYPE_CHECKING, Final
 import zipfile
 import zlib
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Final, TYPE_CHECKING
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -84,7 +85,6 @@ def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | No
 
 def get_wordlist_batches(path: Path, batch_size: int) -> Generator[list[str], None, None]:
     "Return wordlist batches."
-    from itertools import islice
 
     with path.open("r", encoding="utf-8", errors="ignore") as f:
         while True:

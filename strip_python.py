@@ -12,33 +12,39 @@ Optional: python -m pip install joblib
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections.abc import Iterable, Iterator
 import concurrent.futures as cf
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
+import difflib
 import fnmatch
 import importlib
+import importlib.util
 import io
 import json
 import multiprocessing as mp
+from multiprocessing.pool import ThreadPool
 import os
+from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import tempfile
 import threading
+from time import perf_counter
 import tokenize
 import traceback
-from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass
-from multiprocessing.pool import ThreadPool
-from pathlib import Path
-from time import perf_counter
-from typing import cast, Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
+
 
 if TYPE_CHECKING:
     from libcst import CSTTransformer
+
 from loguru import logger
+
 
 _Edit = tuple[int, int, bytes]
 
@@ -275,7 +281,6 @@ class ASTStripper:
 
 def make_diff(before: str, after: str, name: str) -> str:
     """Unified diff with explicit markers for missing final newlines."""
-    import difflib
 
     output: list[str] = []
     for line in difflib.unified_diff(
@@ -689,7 +694,6 @@ def should_skip(path: Path, root_dir: Path) -> bool:
 
 def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bool:
     """Recognize .py and extensionless scripts with a Python/PyPy shebang."""
-    import shlex
 
     if path.suffix.lower() == ".py":
         return True
@@ -1021,8 +1025,6 @@ def colorize_diff(diff: str, color: bool) -> str:
 
 def main() -> int:
     """Run the command-line interface."""
-    import importlib.util
-    from contextlib import nullcontext
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -1158,13 +1160,7 @@ def main() -> int:
     progress_id = None
     if args.rich:
         from rich.console import Console
-        from rich.progress import (
-            BarColumn,
-            Progress,
-            TaskProgressColumn,
-            TextColumn,
-            TimeElapsedColumn,
-        )
+        from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn
         from rich.text import Text
 
         force_terminal = True if args.color == "always" else False if args.color == "never" else None

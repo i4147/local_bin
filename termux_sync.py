@@ -5,23 +5,28 @@ CLI entry point; creates tar backups, can upload them to Google Drive, and
 installs its dependencies on demand."""
 
 from __future__ import annotations
-
 import argparse
+import base64
 import contextlib
 import datetime as dt
 import hashlib
 import json
 import os
+from pathlib import Path
+import re as _re
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
-from pathlib import Path
+import time as _time
 from typing import Any, Literal
+import urllib.error
+import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -582,8 +587,6 @@ class GitHubStorage:
         return f"{self.API}/repos/{self.repo}/releases/assets/{asset_id}"
 
     def _api(self, method: str, endpoint: str, **kwargs: Any):
-        import urllib.error
-        import urllib.request
 
         url = f"{self.API}{endpoint}"
         data = json.dumps(kwargs.get("json", {})).encode() if "json" in kwargs else None
@@ -602,7 +605,6 @@ class GitHubStorage:
             raise RuntimeError(msg) from e
 
     def _push_file(self, local_path: Path, remote_path: str, message: str) -> None:
-        import base64
 
         content = base64.b64encode(local_path.read_bytes()).decode()
         sha = None
@@ -669,9 +671,6 @@ class GitHubStorage:
         return chunks
 
     def _upload_one_asset(self, release_id: int, local_path: Path, progress_task: Any, progress: Progress):
-        import time as _time
-        import urllib.error
-        import urllib.request
 
         upload_url = f"https://uploads.github.com/repos/{self.repo}/releases/{release_id}/assets?name={local_path.name}"
         file_size = local_path.stat().st_size
@@ -776,9 +775,6 @@ class GitHubStorage:
         return backups
 
     def download(self, backup_name: str, dest: Path, progress: Progress) -> None:
-        import re as _re
-        import time as _time
-        import urllib.request
 
         release = self._get_release_by_tag(backup_name)
         if not release:

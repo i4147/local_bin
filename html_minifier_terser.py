@@ -2,18 +2,18 @@
 """Single-file Python port of html-minifier-terser (Python 3.12+)."""
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
 import sys
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

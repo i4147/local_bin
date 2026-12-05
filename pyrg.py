@@ -19,28 +19,35 @@ Examples::
 """
 
 from __future__ import annotations
-
 import argparse
+import bisect
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import (
+    dataclass,
+    field,
+    replace as dc_replace,
+)
+import difflib
 import fnmatch
 import functools
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
+from re import Match, Pattern
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
-from collections import deque
-from collections.abc import Iterator
-from concurrent.futures import as_completed, ProcessPoolExecutor
-from dataclasses import dataclass, field, replace as dc_replace
-from pathlib import Path
-from re import Match, Pattern
 from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -807,7 +814,6 @@ def _env_int(name: str) -> int | None:
 
 
 def subprocess_run(cmd: list[str], **kwargs: Any) -> Any:
-    import subprocess
 
     return subprocess.run(cmd, capture_output=True, check=False, **kwargs)
 
@@ -1300,7 +1306,6 @@ def _process_multiline(
             line_starts.append(i + 1)
 
     def to_line_idx(offset: int) -> int:
-        import bisect
 
         return max(0, bisect.bisect_right(line_starts, offset) - 1)
 
@@ -1847,7 +1852,6 @@ def _undo_from_journal(journal: Path, cwd: Path) -> int:
 
 
 def _unified_diff(path: Path, old: str, new: str) -> str:
-    import difflib
 
     return "".join(
         difflib.unified_diff(

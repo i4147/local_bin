@@ -116,30 +116,32 @@ Deliberate behaviour changes
 """
 
 from __future__ import annotations
-
+from abc import ABCMeta, abstractmethod
 import argparse
 import builtins
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from enum import Enum
 import importlib
+import inspect
 import os
+from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
-from abc import ABCMeta, abstractmethod
-from collections import defaultdict, OrderedDict
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from enum import Enum
-from pathlib import Path
 from typing import Any
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, ParentNodeProvider, PositionProvider
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -4209,7 +4211,6 @@ class AutoSlim:
 
     # -- run -------------------------------------------------------------------------
     def generate(self) -> AutoSlim:
-        import inspect
 
         # an already built Entry can be passed straight in (StringEntry(snippets, roots=..))
         entry = self.entries if isinstance(self.entries, Entry) else self._entry_type.build(self.entries)
@@ -4811,7 +4812,6 @@ def cmd_graph(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     """Slim, then run the same command in both trees and compare the output."""
-    import shlex
 
     entry = _build_entry(args)
     parser = Parser(entry, endpoints=_endpoints_for(args, entry))

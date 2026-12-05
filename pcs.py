@@ -3,18 +3,19 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
-import keyword
-import os
-import string
-import subprocess
-import sys
 from collections import Counter
 from collections.abc import Iterator
 from itertools import count, product
+import keyword
+import os
 from pathlib import Path
+import string
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

@@ -6,24 +6,29 @@ recursively processes Python files under the current directory. Typer is used
 when available; otherwise the script falls back to argparse.
 """
 
+from __future__ import annotations
+
 import argparse
-import io
-import os
-import re
-import stat
-import sys
-import tempfile
-import tokenize
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import difflib
 from enum import Enum
 from fnmatch import fnmatchcase
+import io
+import os
 from pathlib import Path
-from typing import Any, BinaryIO, cast, Final, TypeAlias
+import re
+import stat
+import sys
+import tempfile
+from textwrap import dedent
+import tokenize
+from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -37,9 +42,9 @@ VERSION: Final = "2.0.0"
 
 try:
     import libcst as cst
-    import libcst.metadata as md
     from libcst import matchers as m
     from libcst.helpers import get_full_name_for_node
+    import libcst.metadata as md
 except ModuleNotFoundError as exc:
     raise SystemExit(f"{PROG}: libcst is required; install it with 'python -m pip install libcst' ({exc})") from exc
 
@@ -657,7 +662,6 @@ def flush_stdout() -> None:
 
 
 def emit_diff(before: str, after: str, path: Path, context: int, color: Color) -> None:
-    import difflib
 
     enabled = color_enabled(color)
     diff: Iterable[str] = difflib.unified_diff(
@@ -1001,7 +1005,6 @@ def positive_int(value: str) -> int:
 
 
 def build_argparse_parser() -> argparse.ArgumentParser:
-    from textwrap import dedent
 
     parser = argparse.ArgumentParser(
         prog=PROG,

@@ -1,12 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
-import sys
 from pathlib import Path
+import sys
 
+from loguru import logger
+from tree_sitter import Language, Node, Parser
 import tree_sitter_html
 import tree_sitter_xml
-from loguru import logger
-from tree_sitter import Language, Parser, Node
+
 
 HTML_LANGUAGE = Language(tree_sitter_html.language())
 XML_LANGUAGE = Language(tree_sitter_xml.language_xml())

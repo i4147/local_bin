@@ -6,18 +6,18 @@ Optional OpenAI-compatible polishing requires NARRATE_OPENAI_API_KEY.
 """
 
 from __future__ import annotations
-
 import argparse
 import dataclasses
 import json
 import os
+from pathlib import Path
 import re
 import statistics
 import sys
+from typing import Any, Iterator
 import urllib.error
 import urllib.request
-from pathlib import Path
-from typing import Iterator, Any
+
 
 try:
     import yaml

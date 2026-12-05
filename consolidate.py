@@ -2,20 +2,20 @@
 "Consolidate a multi-file Python package into one module."
 
 from __future__ import annotations
-
 import argparse
 import ast
-import re
-import sys
-import time
-import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
+import sys
+import time
 from typing import Any, NoReturn
+import warnings
 
-from dh import atomic_write, MAX_WORKERS
+from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+
 
 LOGURU_LOGFORMAT: str = "{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file.name}:{line} {message}"
 MERGED_FILE_HEADER_RE: re.Pattern[str] = re.compile(r"^#\s*File:\s*(.+?)\s*$", re.MULTILINE)

@@ -1,15 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import io
 import multiprocessing as mp
-import sys
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
+from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 import libcst as cst
-from dh import atomic_write, MAX_WORKERS, SKIP_DIRS
+
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence

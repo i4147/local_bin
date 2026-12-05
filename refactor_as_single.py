@@ -20,17 +20,17 @@ Command-line script:
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import os
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
 from typing import Any
 
-from dh import atomic_write, MAX_WORKERS
+from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

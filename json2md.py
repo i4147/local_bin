@@ -2,18 +2,19 @@
 """Convert JSON from a file or stdin into a Markdown table or list."""
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Sequence
 import fnmatch
+from itertools import product
 import json
 import os
-import sys
-from collections.abc import Sequence
 from pathlib import Path
+import sys
 from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -42,7 +43,6 @@ def read_json(source: str) -> Any:
 
 def expand_arrays(value: Any, array_mode: str) -> list[Any]:
     """Expand arrays into multiple values, including arrays nested in objects."""
-    from itertools import product
 
     if isinstance(value, list):
         if array_mode != "expand":

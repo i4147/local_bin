@@ -5,37 +5,32 @@ CLI entry point; runs the three tools over files or directories using a thread
 pool."""
 
 from __future__ import annotations
-
 import argparse
-import contextlib
-import json
-import shutil
-import sys
-import tempfile
-import time
 from collections.abc import Iterable
+import contextlib
 from dataclasses import dataclass, field, replace
+import difflib
+from functools import partial
+import json
 from multiprocessing import cpu_count
 from multiprocessing.dummy import Pool
 from pathlib import Path
+import shutil
 from subprocess import run
-from typing import Any, TYPE_CHECKING
+import sys
+import tempfile
+import time
+from typing import TYPE_CHECKING, Any
 
 from autoflake import fix_code
-from black import DEFAULT_LINE_LENGTH, FileMode, format_file_contents, NothingChanged
+from black import DEFAULT_LINE_LENGTH, FileMode, NothingChanged, format_file_contents
 from dh import atomic_write
+from isort import code as isort_code
 from loguru import logger
 from rich.console import Console
-from rich.progress import (
-    BarColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-)
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from rich.table import Table
 
-from isort import code as isort_code
 
 try:
     from black import TargetVersion
@@ -274,7 +269,6 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
 
 
 def _print_diff(path: Path, old: str, new: str) -> None:
-    import difflib
 
     diff = difflib.unified_diff(
         old.splitlines(keepends=True),
@@ -381,7 +375,6 @@ def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
 
 def clean_ipynb(ipynb_file_path: Path, config: Config):
     """Clean ipynb."""
-    from functools import partial
 
     if config.clear_output:
         try:

@@ -1,9 +1,36 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+import argparse
+import builtins
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import contextlib
+import ctypes
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import difflib
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
 import re
+import shutil
+import signal
+import stat
 import sys
+import tempfile
+import time
 from typing import TYPE_CHECKING, TypedDict, cast
+
+from dh import SKIP_DIRS, atomic_write
+import libcst as cst
+from loguru import logger
+from rich.progress import Progress
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+    from typing import NotRequired
 
 
 if sys.version_info >= (3, 12):
@@ -11,28 +38,8 @@ if sys.version_info >= (3, 12):
 else:  # Python 3.10–3.11
     from typing_extensions import override
 
-if TYPE_CHECKING:
-    import argparse
-    from concurrent.futures import ProcessPoolExecutor
-    from typing import NotRequired
-
-import contextlib
-from pathlib import Path
-
-import libcst as cst
-
-from dh import SKIP_DIRS
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
-    from rich.progress import Progress
-
 
 def _create_progress() -> Progress | None:
-    """Build a ``rich`` progress bar, or return None when rich is unavailable.
-    Importing rich lazily keeps startup fast on constrained environments such
-    as Termux, where rich is typically not installed at all.
-    """
     from rich.progress import (
         BarColumn,
         MofNCompleteColumn,
@@ -53,7 +60,7 @@ def _create_progress() -> Progress | None:
     )
 
 
-DEFAULT_JOBS: int = 8
+DEFAULT_JOBS: int = 4
 DEFAULT_PASSES: int = 6
 MAX_INFER_DEPTH: int = 6
 MAX_TUPLE_ELEMENTS: int = 4
@@ -1298,7 +1305,6 @@ class _ModuleNameCollector(cst.CSTVisitor):
     """Collect every name bound anywhere in a CST module."""
 
     def __init__(self, *, include_builtins: bool = False) -> None:
-        import builtins
 
         self.defined: set[str] = set(dir(builtins)) if include_builtins else set()
 
@@ -3843,7 +3849,6 @@ class _AnnotationStripper(cst.CSTTransformer):
 
 def _cst_structure(node: object) -> object:
     """Serialize a CST node tree ignoring formatting, defaults, and syntax tokens."""
-    from typing import cast
 
     from libcst.helpers import filter_node_fields
 
@@ -3978,7 +3983,6 @@ def load_for_run(
 
 def _live_diff(path: Path, original: str, current: str, label: str) -> None:
     """Show a current-file preview on stderr; final diffs are emitted separately."""
-    import sys
 
     if not _LIVE_DIFF or original == current:
         return
@@ -4000,9 +4004,6 @@ def _die_with_parent() -> None:
     Guards against orphaned workers burning CPU after the parent is SIGKILLed
     or OOM-killed; a no-op elsewhere (or when ``prctl`` is unavailable).
     """
-    import ctypes
-    import os
-    import signal
 
     try:
         libc = ctypes.CDLL(None)  # the process' own libc (glibc, musl, bionic)
@@ -4019,8 +4020,6 @@ def _die_with_parent() -> None:
 
 def _init_worker(verbose: bool) -> None:
     """Configure logging and signal handling explicitly for both fork and spawn workers."""
-    import signal
-    import sys
 
     from loguru import logger
 
@@ -4085,7 +4084,6 @@ def infer_file_text(
 
 def unified_diff(old_text: str, new_text: str, path: Path, context: int = 3, label: str = "annotated") -> list[str]:
     """Build a unified diff between original and rewritten source text."""
-    import difflib
 
     return list(
         difflib.unified_diff(
@@ -4107,7 +4105,6 @@ def diff_stats(lines: list[str]) -> tuple[int, int]:
 
 def color_enabled(mode: str, stream: object) -> bool:
     """Resolve ``--color`` against environment variables and stream TTY state."""
-    import os
 
     if mode == "always":
         return True
@@ -4137,7 +4134,6 @@ def _split_marker(line: str) -> tuple[str, str, str]:
 
 def emphasize_pair(old_line: str, new_line: str, *, enabled: bool) -> tuple[str, str]:
     """Colorize a removed/added line pair, highlighting changed characters."""
-    import difflib
 
     if not enabled:
         return old_line, new_line
@@ -4202,7 +4198,6 @@ def colorize_diff(lines: list[str], *, enabled: bool) -> list[str]:
 
 def emit_diff(result: FileResult, *, enabled: bool) -> None:
     """Write a single file's unified diff to stdout."""
-    import sys
 
     diff = result.get("diff", [])
     if not diff:
@@ -4215,48 +4210,14 @@ def emit_diff(result: FileResult, *, enabled: bool) -> None:
 
 def emit_diffs(results: list[FileResult], color: str) -> None:
     """Write all collected file diffs to stdout."""
-    import sys
 
     enabled = color_enabled(color, sys.stdout)
     for result in results:
         emit_diff(result, enabled=enabled)
 
 
-def atomic_write(path: Path, payload: bytes) -> str:
-    """Replace a regular file with a same-directory temporary, preserving mode.
-
-    Replacement is atomic, but cannot prevent a concurrent writer racing between
-    the caller's pre-write check and os.replace. Symlinks are refused.
-    """
-    import os
-    import stat
-    import tempfile
-
-    temp_name = None
-    try:
-        if path.is_symlink():
-            return "refusing to replace a symlink"
-        mode = stat.S_IMODE(path.stat().st_mode)
-        fd, temp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temp_name, mode)
-        os.replace(temp_name, path)
-        temp_name = None
-        return ""
-    except OSError as e:
-        return f"write failed: {e}"
-    finally:
-        if temp_name is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(temp_name)
-
-
 def sha256_bytes(payload: bytes) -> str:
     """Return the hex SHA-256 of ``payload`` (cache keys and resume checks)."""
-    import hashlib
 
     return hashlib.sha256(payload).hexdigest()
 
@@ -4268,35 +4229,8 @@ def file_sha256(path: Path) -> str:
 
 def _utc_now_iso() -> str:
     """UTC timestamp that also sorts lexicographically across runs."""
-    from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _write_json_atomic(path: Path, payload: object, *, compact: bool = False) -> None:
-    """Serialize ``payload`` to ``path`` through a same-directory temp file and rename.
-
-    Raises ``OSError`` when the directory cannot be created or written; the
-    previous contents of ``path`` are left intact in that case.
-    """
-    import json
-    import os
-    import tempfile
-
-    data = json.dumps(payload, separators=(",", ":")) if compact else json.dumps(payload, indent=1)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data.encode("utf-8"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-        temp_name = None
-    finally:
-        if temp_name is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(temp_name)
 
 
 def finalize_report(
@@ -4313,9 +4247,6 @@ def finalize_report(
     label: str = "annotated",
 ) -> FileResult:
     """Validate rewritten output and optionally back up and overwrite the file."""
-    import shutil
-
-    from loguru import logger
 
     if not edits or new_text == ctx.text:
         info["status"] = "no-change"
@@ -4509,7 +4440,6 @@ def process_files(
     strip: bool = False,
 ) -> Iterator[FileResult]:
     """Process files sequentially or in parallel and yield results as completed."""
-    from concurrent.futures import ProcessPoolExecutor, as_completed
 
     if not _use_pool(files, jobs):
         for file_path in files:
@@ -4590,7 +4520,6 @@ def iter_with_progress(
     on Ctrl+C; closing it abandons the pool, and ``rich`` cleans up the bar on
     the ``GeneratorExit`` raised at the suspended ``yield``.
     """
-    import sys
 
     progress = _create_progress()
     if progress is None:
@@ -4662,7 +4591,6 @@ def drain_with_progress(
 
 def report_failure(result: FileResult) -> None:
     """Print failed file statuses and reasons to stderr."""
-    import sys
 
     if result["status"] in ERROR_STATUSES:
         name = Path(result["file"]).name
@@ -4679,7 +4607,6 @@ def summarize(results: list[FileResult]) -> tuple[int, int, int]:
 
 def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
     """Return True when ``path`` matches any user-supplied exclusion pattern."""
-    import fnmatch
 
     if not patterns:
         return False
@@ -4699,7 +4626,6 @@ def _walk_python_files(
     use_default_excludes: bool,
 ) -> list[Path]:
     """Recursively collect ``.py`` files under ``root``, pruning excluded folders."""
-    import os
 
     collected: list[Path] = []
     for dirpath_str, dirnames, filenames in os.walk(root):
@@ -4753,7 +4679,6 @@ def expand_paths(
 
 def resolve_workers(jobs: int, file_count: int) -> int:
     """Clamp worker count to a sensible positive bound for the workload."""
-    import os
 
     if jobs <= 0:
         jobs = min(DEFAULT_JOBS, os.cpu_count() or 1)
@@ -4774,7 +4699,6 @@ CACHE_OPTION_KEYS: tuple[str, ...] = ("strip", "write", "backup", "style", "add_
 
 def default_cache_dir() -> Path:
     """Resolve the cache root: $ANNOT_CACHE_DIR, else $XDG_CACHE_HOME/annot, else ~/.cache/annot."""
-    import os
 
     override = os.environ.get("ANNOT_CACHE_DIR")
     if override:
@@ -4786,7 +4710,6 @@ def default_cache_dir() -> Path:
 
 def clear_cache(root: Path) -> int:
     """Delete every cached result below ``root``; return how many were removed."""
-    import shutil
 
     entries = root / CACHE_ENTRIES_DIR
     removed = sum(1 for _ in entries.rglob("*.json")) if entries.is_dir() else 0
@@ -4813,7 +4736,6 @@ class ResultCache:
     """
 
     def __init__(self, root: Path, *, options: dict[str, object], tool_hash: str, enabled: bool = True) -> None:
-        import json
 
         self.root = root
         self.entries = root / CACHE_ENTRIES_DIR
@@ -4835,8 +4757,6 @@ class ResultCache:
 
     def lookup(self, path: Path, content_sha: str, *, write: bool) -> FileResult | None:
         """Return the stored result for exactly these bytes and options, if any."""
-        import json
-        import os
 
         if not self.enabled:
             return None
@@ -4881,7 +4801,7 @@ class ResultCache:
             "result": result,
         }
         try:
-            _write_json_atomic(self._entry_path(content_sha), entry, compact=True)
+            atomic_write & (self._entry_path(content_sha), entry)
         except OSError as e:
             if not self._warned:
                 self._warned = True
@@ -4906,7 +4826,6 @@ class ResultCache:
 
     def _prune(self) -> None:
         """Keep the newest ``CACHE_MAX_ENTRIES`` entries (mtime = last store or hit)."""
-        import os
 
         if not self.entries.is_dir():
             return
@@ -4931,7 +4850,6 @@ class ResultCache:
 
 def _job_key(raw: str, cwd: str) -> str:
     """Absolute, case-normalized identity of a path that may be relative to ``cwd``."""
-    import os
 
     return os.path.normcase(os.path.abspath(os.path.join(cwd, raw)))
 
@@ -4973,7 +4891,6 @@ class JobState:
 
     @property
     def cwd(self) -> str:
-        import os
 
         return str(self.meta.get("cwd") or os.getcwd())
 
@@ -5008,7 +4925,6 @@ class JobState:
 
     def materialize(self, raw: str) -> Path:
         """Turn a recorded path into one that is valid from the current directory."""
-        import os
 
         path = Path(raw)
         if path.is_absolute() or os.path.normcase(os.getcwd()) == os.path.normcase(self.cwd):
@@ -5018,8 +4934,6 @@ class JobState:
     @classmethod
     def create(cls, jobs_root: Path, files: list[Path], options: dict[str, object]) -> JobState:
         """Write the header for a new job and return its (still empty) state."""
-        import os
-        import time
 
         job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
         directory = jobs_root / job_id
@@ -5036,14 +4950,13 @@ class JobState:
             "files": [str(item) for item in files],
         }
         directory.mkdir(parents=True, exist_ok=False)
-        _write_json_atomic(directory / "job.json", meta)
+        atomic_write(directory / "job.json", meta)
         (directory / "results.jsonl").touch()
         return cls(directory, meta, [])
 
     @classmethod
     def load(cls, directory: Path) -> JobState:
         """Rebuild state from a checkpoint directory."""
-        import json
 
         meta_raw = json.loads((directory / "job.json").read_text(encoding="utf-8"))
         if not isinstance(meta_raw, dict):
@@ -5062,8 +4975,6 @@ class JobState:
 
     def record(self, result: FileResult) -> None:
         """Append one finished result to the log (fsynced) so it survives a crash."""
-        import json
-        import os
 
         self.results.append(result)
         self._done[self.key(result["file"])] = result
@@ -5086,7 +4997,6 @@ class JobState:
         newline; that line is skipped on load, but the record appended right
         after it would otherwise be corrupted as well.
         """
-        import os
 
         try:
             with self.log_path.open("rb") as stream:
@@ -5126,13 +5036,12 @@ class JobState:
         self.meta["status"] = status
         self.meta["updated"] = _utc_now_iso()
         try:
-            _write_json_atomic(self.meta_path, self.meta)
+            atomic_write(self.meta_path, self.meta)
         except OSError as e:
             print(f"warning: cannot update {self.meta_path}: {e}", file=sys.stderr)
 
     def complete(self) -> None:
         """Mark the job finished and delete its checkpoint: nothing is left to resume."""
-        import shutil
 
         self.set_status("completed")
         shutil.rmtree(self.directory, ignore_errors=True)
@@ -5144,8 +5053,6 @@ def find_job(jobs_root: Path, ref: bool | str) -> Path | None:
     ``ref`` is ``True`` for the newest unfinished job recorded in the current
     directory, or a job id / checkpoint path.
     """
-    import json
-    import os
 
     if isinstance(ref, str) and ref:
         candidate = Path(ref).expanduser()
@@ -5195,7 +5102,6 @@ def _start_job(jobs_root: Path, files: list[Path], options: dict[str, object]) -
 
 def _install_exit_signal_handlers() -> None:
     """Make SIGTERM/SIGHUP raise KeyboardInterrupt so they save progress like Ctrl+C does."""
-    import signal
 
     def _interrupt(signum: object, frame: object) -> None:
         raise KeyboardInterrupt
@@ -5209,7 +5115,6 @@ def _install_exit_signal_handlers() -> None:
 
 def _hold_off_signals() -> None:
     """Ignore further SIGINT/SIGTERM/SIGHUP while the interrupt checkpoint is written."""
-    import signal
 
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         sig = getattr(signal, name, None)
@@ -5273,16 +5178,15 @@ def _resume_overlay(args: argparse.Namespace, recorded: dict[str, object], given
 
 def build_parser() -> argparse.ArgumentParser:
     """Create and configure the command-line argument parser."""
-    import argparse
 
     desc = __doc__.splitlines()[0] if __doc__ else "annotate python files using LibCST"
     epilog = """examples:
-  annotate.py src/                        infer annotations for a tree (writes in place)
-  annotate.py --dry-run --diff src/       preview inferred annotations
-  annotate.py --strip --backup pkg.py     remove annotations, keeping .bak copies
-  annotate.py --check --json - src/       CI gate: exit 1 when files need changes
-  annotate.py --resume                    continue the run interrupted with Ctrl+C
-  annotate.py --resume 20260101-120000-123   ... or a specific job by id
+  annot.py src/                        infer annotations for a tree (writes in place)
+  annot.py --dry-run --diff src/       preview inferred annotations
+  annot.py --strip --backup pkg.py     remove annotations, keeping .bak copies
+  annot.py --check --json - src/       CI gate: exit 1 when files need changes
+  annot.py --resume                    continue the run interrupted with Ctrl+C
+  annot.py --resume 20260101-120000-123   ... or a specific job by id
 """
     ap = argparse.ArgumentParser(
         description=desc,
@@ -5297,6 +5201,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=".py files or directories to process (default: recurse '.' in place)",
     )
     mode.add_argument(
+        "-s",
         "--strip",
         "--remove-annotations",
         dest="strip",
@@ -5320,11 +5225,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="run inference without writing any files to disk",
     )
     write_modes.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="check if files would change without writing; exit 1 if needed",
     )
     run.add_argument(
+        "-b",
         "--backup",
         action="store_true",
         help="write a .bak backup copy before overwriting a modified file",
@@ -5341,6 +5248,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not insert 'from __future__ import annotations' for PEP 604 unions",
     )
     run.add_argument(
+        "-p",
         "--passes",
         type=int,
         default=DEFAULT_PASSES,
@@ -5348,6 +5256,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     output = ap.add_argument_group("output")
     output.add_argument(
+        "-d",
         "--diff",
         action="store_true",
         help="show provisional per-pass diffs on stderr and final diffs at end; uses sequential processing",
@@ -5355,7 +5264,7 @@ def build_parser() -> argparse.ArgumentParser:
     output.add_argument(
         "--color",
         choices=("auto", "always", "never"),
-        default="auto",
+        default="always",
         help="colorize --diff output (default: auto)",
     )
     output.add_argument(
@@ -5377,13 +5286,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="suppress non-error summary output",
     )
     output.add_argument(
-        "-p",
         "--progress",
         action="store_true",
         help="show a rich progress bar",
     )
     scope = ap.add_argument_group("file selection")
     scope.add_argument(
+        "-x",
         "--exclude",
         action="append",
         default=[],
@@ -5396,6 +5305,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not skip standard ignored directories (.git, .venv, __pycache__, ...)",
     )
     scope.add_argument(
+        "-N",
         "--limit",
         type=int,
         default=0,
@@ -5475,12 +5385,9 @@ def main(argv: list[str] | None = None) -> int:
     results cache; Ctrl+C, SIGTERM and SIGHUP stop the run with exit code 130
     and leave the checkpoint in place for ``--resume``.
     """
-    import json
-    import sys
 
     ap = build_parser()
     args = ap.parse_args(argv)
-    from loguru import logger
 
     logger.remove()
     if args.verbose:

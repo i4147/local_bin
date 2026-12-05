@@ -2,27 +2,27 @@
 "Extract supported archives; originals are removed after successful extraction."
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Generator
+from contextlib import contextmanager
 import gzip
 import io
 import lzma
+from multiprocessing import Pool
 import os
+from pathlib import Path
 import shutil
 import sys
 import tarfile
-import zipfile
-from collections.abc import Generator
-from contextlib import contextmanager
-from multiprocessing import Pool
-from pathlib import Path
 from typing import Any, BinaryIO, Literal
+import zipfile
 
+from loguru import logger
 import lz4.block
 import lz4.frame
 import py7zr
 import zstandard
-from loguru import logger
+
 
 logger.remove()
 logger.add(

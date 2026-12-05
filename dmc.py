@@ -24,18 +24,18 @@ Keys:
 """
 
 from __future__ import annotations
-
 import curses
+from datetime import datetime
 import os
+from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
-from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

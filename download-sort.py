@@ -2,7 +2,6 @@
 """Rule-based file organization with planning, journaling, and undo."""
 
 from __future__ import annotations
-
 import argparse
 import datetime as dt
 import fnmatch
@@ -10,16 +9,16 @@ import hashlib
 import json
 import mimetypes
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
 import sys
 import time
 import tomllib
+from typing import Any
 import uuid
 import zipfile
-from pathlib import Path
-from typing import Any
 
 
 APP_DIR: str = ".download-sort"
@@ -171,7 +170,10 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         elif suffix in {".jpg", ".jpeg", ".tif", ".tiff"}:
             try:
-                from PIL import Image, ExifTags  # type: ignore[import-not-found]
+                from PIL import (
+                    ExifTags,  # type: ignore[import-not-found]
+                    Image,
+                )
 
                 with Image.open(path) as image:
                     exif = image.getexif()
