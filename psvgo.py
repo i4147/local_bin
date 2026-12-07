@@ -1,6 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import base64
 import functools
 import json
@@ -1563,7 +1562,7 @@ ELEMS: dict[str, dict[str, Any]] = {
         "deprecated": {"unsafe": frozenset(("g1", "g2", "k", "u1", "u2"))},
     },
 }
-EDITOR_NAMESPACES: frozenset[str] = frozenset((  # editor namespaces
+EDITOR_NAMESPACES: frozenset[str] = frozenset((
     "http://creativecommons.org/ns#",
     "http://inkscape.sourceforge.net/DTD/sodipodi-0.dtd",
     "http://krita.org/namespaces/svg/krita",
@@ -4120,7 +4119,6 @@ _REG_REFERENCES_BEGIN = re.compile(r"(\w+)\.[a-zA-Z]")
 
 
 def _decode_uri(value: str) -> str:
-
     try:
         return urllib.parse.unquote(
             value,
@@ -4201,7 +4199,6 @@ _EXECUTABLE_DATA_MEDIA_TYPES: frozenset[str] = frozenset({"application/xhtml+xml
 
 
 def is_executable_url(value: str) -> bool:
-
     normalized = re.sub(r"[\t\n\r]", "", value).lstrip().lower()
     if normalized.startswith("javascript:") or normalized.startswith("vbscript:"):
         return True

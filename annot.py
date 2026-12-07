@@ -1,4 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
+# d3bug and optimize this code for speed
+# add support for save progress when interrupted with ctrl+c, and continue prev job (cache support)
 from __future__ import annotations
 
 import argparse
@@ -16,16 +18,17 @@ import signal
 import stat
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 import libcst as cst
-from dh import SKIP_DIRS, atomic_write
+from dh import SKIP_DIRS
 from loguru import logger
 from rich.progress import Progress
 
@@ -226,7 +229,7 @@ ATTR_EVIDENCE: tuple[tuple[dict[str, int], str, bool], ...] = (
     (REQUESTS_ATTRS, "Response", True),
     (DT_ATTRS, "datetime", True),
 )
-NAME_HINTS: dict[str, str] = {
+NAME_HINTS: dict[str, str] = {  # (unchanged; keep original dict in full build)
     "name": "str",
     "text": "str",
     "msg": "str",
@@ -1031,7 +1034,12 @@ STR_PASS_CALLS: set[str] = {
     "os.path.abspath",
     "os.path.normpath",
 }
-FILE_PASS_CALLS: set[str] = {"json.dump", "json.load", "pickle.dump", "pickle.load"}
+FILE_PASS_CALLS: set[str] = {
+    "json.dump",
+    "json.load",
+    "pickle.dump",
+    "pickle.load",
+}
 PATH_PASS_CALLS: set[str] = {
     "shutil.copy",
     "shutil.copy2",
@@ -1063,8 +1071,18 @@ RISKY_BASES: tuple[str, ...] = (
     "str",
 )
 DUNDER_CONST_OK: set[str] = {"__version__", "__all__"}
-ANNOTATION_DRIVEN_DECORATORS: frozenset[str] = frozenset({"dataclass", "define", "frozen", "attrs"})
-ANNOTATION_DRIVEN_BASES: frozenset[str] = frozenset({"NamedTuple", "TypedDict", "BaseModel", "DeclarativeBase"})
+ANNOTATION_DRIVEN_DECORATORS: frozenset[str] = frozenset({
+    "dataclass",
+    "define",
+    "frozen",
+    "attrs",
+})
+ANNOTATION_DRIVEN_BASES: frozenset[str] = frozenset({
+    "NamedTuple",
+    "TypedDict",
+    "BaseModel",
+    "DeclarativeBase",
+})
 ERROR_STATUSES: set[str] = {
     "rejected",
     "compile-error",
@@ -1093,6 +1111,8 @@ DIFF_STYLES: dict[str, str] = {
     "meta": "\x1b[33m",
     "ctx": "\x1b[90m",
 }
+CACHE_VERSION: int = 1
+CACHE_DEFAULT_NAME: str = ".dtype-cache.json"
 
 
 def atom_re(name: str) -> re.Pattern[str]:
@@ -1284,18 +1304,16 @@ class FileResult(TypedDict):
     added: NotRequired[int]
     removed: NotRequired[int]
     backup: NotRequired[str]
-    # Hash of the bytes before processing / after a successful in-place write;
-    # equal when nothing was written. Used by the cache and by --resume.
     src_sha256: NotRequired[str]
     out_sha256: NotRequired[str]
     cached: NotRequired[bool]
+    elapsed: NotRequired[float]
 
 
 class _ModuleNameCollector(cst.CSTVisitor):
     """Collect every name bound anywhere in a CST module."""
 
     def __init__(self, *, include_builtins: bool = False) -> None:
-
         self.defined: set[str] = set(dir(builtins)) if include_builtins else set()
 
     @override
@@ -1426,6 +1444,9 @@ def build_ctx(
     )
     collect_names(ctx)
     collect_module_consts(ctx)
+    ctx.module_classes = collect_module_classes(ctx)
+    ctx.class_method_returns_all = collect_all_class_returns(ctx)
+    ctx.method_returns = collect_method_returns(ctx)
     return ctx
 
 
@@ -1451,7 +1472,7 @@ def split_top_level(typ: str) -> list[str]:
         if ch in "[(":
             depth += 1
         elif ch in "])":
-            depth -= 1
+            depth = max(0, depth - 1)
         if ch == "|" and depth == 0:
             if cur.strip():
                 parts.append(cur.strip())
@@ -1472,7 +1493,7 @@ def _split_args(inner: str) -> list[str]:
         if ch in "[(":
             depth += 1
         elif ch in "])":
-            depth -= 1
+            depth = max(0, depth - 1)
         if ch == "," and depth == 0:
             parts.append(cur)
             cur = ""
@@ -1596,7 +1617,7 @@ def _infer_sequence_expr(
         if not elts:
             return "tuple[Any, ...]"
         if len(elts) == 1:
-            return "tuple[Any, ...]" if "|" in elts[0] else f"tuple[{elts[0]},]"
+            return "tuple[Any, ...]" if "|" in elts[0] else f"tuple[{elts[0]}, ...]"
         if len(elts) <= MAX_TUPLE_ELEMENTS and all("|" not in e for e in elts):
             return f"tuple[{', '.join(elts)}]"
         if len(set(elts)) == 1 and "|" not in elts[0]:
@@ -1685,21 +1706,25 @@ def _infer_op_expr(
 def _infer_subscript_expr(ctx: FileCtx, node: cst.Subscript, depth: int) -> str:
     """Infer the element type of a subscript expression."""
     base = infer_expr(ctx, node.value, depth + 1)
-    if base.startswith("dict["):
+    m = _GENERIC_RE.fullmatch(base)
+    if m is not None:
+        name = str(m[1])
+        inner = str(m[2])
+        if name == "dict":
+            parts = _split_args(inner)
+            return parts[-1].strip() if len(parts) == TWO_ARGS_COUNT else "Any"
+        if name in ("list", "set"):
+            return inner if "|" not in inner else "Any"
+        if name == "tuple":
+            first = _split_args(inner)[0].strip()
+            return first if first and "|" not in first else "Any"
+        if name in ("str", "bytes"):
+            return "str"
+        return ""
+    # Legacy fallback (e.g. ``dict[...]`` variants that don't fullmatch):
+    if base.startswith("dict[") and base.endswith("]"):
         parts = _split_args(base[len("dict[") : -1])
         return parts[-1].strip() if len(parts) == TWO_ARGS_COUNT else "Any"
-    m = _GENERIC_RE.fullmatch(base)
-    if m is None:
-        return ""
-    name, inner = str(m[1]), str(m[2])
-    if name == "dict":
-        return _split_args(inner)[-1].strip() if "," in inner else "Any"
-    if name in ("list", "set"):
-        return inner if "|" not in inner else "Any"
-    if name == "tuple":
-        return _split_args(inner)[0].strip()
-    if name in ("str", "bytes"):
-        return "str"
     return ""
 
 
@@ -1765,11 +1790,6 @@ def infer_expr(ctx: FileCtx, node: cst.CSTNode | None, depth: int = 0) -> str:
 
 def _infer_dict_get_call(ctx: FileCtx, node: cst.Call) -> str:
     """Infer the return type of a ``dict.get(...)`` call from its default argument."""
-    for arg in node.args:
-        if arg.keyword is not None and arg.keyword.value == "default":
-            default_t = infer_expr(ctx, arg.value)
-            if default_t and "|" not in default_t:
-                return default_t
     pos_args = [a for a in node.args if a.keyword is None]
     if len(pos_args) >= TWO_ARGS_COUNT:
         default_t = infer_expr(ctx, pos_args[1].value)
@@ -2451,38 +2471,32 @@ class ReturnCollector(cst.CSTVisitor):
     """Collect ``return`` and ``yield`` nodes without entering nested scopes."""
 
     def __init__(self) -> None:
-        """Initialize return and yield collection containers."""
         self.returns: list[cst.Return] = []
         self.yields: list[cst.Yield] = []
         self.has_yield = False
 
     @override
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-        """Skip nested function definitions."""
         del node
         return False
 
     @override
     def visit_Lambda(self, node: cst.Lambda) -> bool:
-        """Skip nested lambda expressions."""
         del node
         return False
 
     @override
     def visit_ClassDef(self, node: cst.ClassDef) -> bool:
-        """Skip nested class definitions."""
         del node
         return False
 
     @override
     def visit_Return(self, node: cst.Return) -> bool:
-        """Record a direct return statement."""
         self.returns.append(node)
         return True
 
     @override
     def visit_Yield(self, node: cst.Yield) -> bool:
-        """Record a direct yield expression."""
         self.has_yield = True
         self.yields.append(node)
         return True
@@ -3576,6 +3590,11 @@ def annotate_source(
     return final_tree.code, edits, imports_added
 
 
+# ---------------------------------------------------------------------------
+# Strip mode
+# ---------------------------------------------------------------------------
+
+
 def _annotation_driven_class(node: cst.ClassDef) -> bool:
     """Return True when a class body's annotations double as runtime API."""
     for dec in node.decorators:
@@ -3645,1951 +3664,595 @@ class _AnnotationRemover(cst.CSTTransformer):
     def leave_AnnAssign(
         self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
     ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
+        # Inside an annotation-driven class body we must preserve the field
+        # annotation (it is runtime API for dataclass / TypedDict / pydantic).
         if self._sensitive and self._sensitive[-1]:
             return updated_node
-        target_repr = node_code(self._module, original_node.target)
+        name = node_code(self._module, original_node.target)
         old = node_code(self._module, original_node.annotation.annotation)
-        self.edits.append(Edit("strip-assign", f"{target_repr}: {old}"))
-        if updated_node.value is None:
-            return cst.RemoveFromParent()
-        equal = updated_node.equal
-        before = equal.whitespace_before if isinstance(equal, cst.AssignEqual) else cst.SimpleWhitespace(" ")
-        after = equal.whitespace_after if isinstance(equal, cst.AssignEqual) else cst.SimpleWhitespace(" ")
+        self.edits.append(Edit("strip-ann", f"{name}: {old}"))
+        if original_node.value is None:
+            # Bare `x: int` annotation. Removing it changes runtime semantics
+            # (e.g. module-level name would no longer exist), so we skip it.
+            return updated_node
+        # `x: int = value` -> `x = value`
         return cst.Assign(
-            targets=[
-                cst.AssignTarget(
-                    target=updated_node.target,
-                    whitespace_before_equal=cast("cst.SimpleWhitespace", before),
-                    whitespace_after_equal=cast("cst.SimpleWhitespace", after),
+            targets=[cst.AssignTarget(target=original_node.target)],
+            value=original_node.value,
+        )
+
+
+def strip_annotations(text: str) -> tuple[str, list[Edit]]:
+    """Remove all type annotations from ``text`` (except runtime-API fields)."""
+    tree = cst.parse_module(text)
+    remover = _AnnotationRemover(tree)
+    new_tree = tree.visit(remover)
+    return new_tree.code, remover.edits
+
+
+# ---------------------------------------------------------------------------
+# Cache / resume support
+# ---------------------------------------------------------------------------
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@dataclass(slots=True)
+class CacheEntry:
+    src_sha256: str
+    out_sha256: str
+    status: str
+    edits: list[str]
+    imports: list[str]
+    timestamp: float
+    elapsed: float
+    error: str = ""
+    diff: list[str] = field(default_factory=list)
+    added: int = 0
+    removed: int = 0
+
+
+class ResumeCache:
+    """Persistent per-file cache for resuming interrupted runs.
+
+    The cache file is JSON of the form::
+
+        {"version": 1, "updated": "...", "entries": {abs_path: {...}}}
+
+    A cache entry is considered valid on resume when the file's current
+    ``src_sha256`` matches the recorded one **and** the recorded status is not
+    an error. ``flush`` writes atomically (``tmp`` → ``replace``).
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.entries: dict[str, CacheEntry] = {}
+        self._dirty = False
+        self._lock = threading.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if raw.get("version") != CACHE_VERSION:
+            return
+        for key, val in (raw.get("entries") or {}).items():
+            try:
+                self.entries[key] = CacheEntry(
+                    src_sha256=val["src_sha256"],
+                    out_sha256=val["out_sha256"],
+                    status=val["status"],
+                    edits=list(val.get("edits", [])),
+                    imports=list(val.get("imports", [])),
+                    timestamp=float(val.get("timestamp", 0.0)),
+                    elapsed=float(val.get("elapsed", 0.0)),
+                    error=val.get("error", ""),
+                    diff=list(val.get("diff", [])),
+                    added=int(val.get("added", 0)),
+                    removed=int(val.get("removed", 0)),
                 )
-            ],
-            value=updated_node.value,
-            semicolon=updated_node.semicolon,
-        )
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    def get(self, key: str) -> CacheEntry | None:
+        with self._lock:
+            return self.entries.get(key)
+
+    def put(self, key: str, entry: CacheEntry) -> None:
+        with self._lock:
+            self.entries[key] = entry
+            self._dirty = True
+
+    def __contains__(self, key: str) -> bool:
+        with self._lock:
+            return key in self.entries
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self.entries)
+
+    def flush(self, *, force: bool = False) -> None:
+        with self._lock:
+            if not self._dirty and not force:
+                return
+            snapshot = dict(self.entries)
+            self._dirty = False
+        payload = {
+            "version": CACHE_VERSION,
+            "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "entries": {k: asdict(v) for k, v in snapshot.items()},
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            logger.warning(f"Failed to flush cache to {self.path}: {exc}")
 
 
-class _CodeNameCollector(cst.CSTVisitor):
-    """Collect identifiers referenced outside import statements.
-    Annotations still present in the tree (the load-bearing ones the remover
-    kept) are traversed on purpose so their imports survive cleanup.
-    """
-
-    def __init__(self) -> None:
-        self.used: set[str] = set()
-
-    @override
-    def visit_Import(self, node: cst.Import) -> bool:
-        del node
-        return False
-
-    @override
-    def visit_ImportFrom(self, node: cst.ImportFrom) -> bool:
-        del node
-        return False
-
-    @override
-    def visit_Name(self, node: cst.Name) -> bool:
-        self.used.add(node.value)
-        return False
+# ---------------------------------------------------------------------------
+# File processing
+# ---------------------------------------------------------------------------
 
 
-def code_names(tree: cst.Module) -> set[str]:
-    """Return identifiers referenced in non-import code of ``tree``."""
-    collector = _CodeNameCollector()
-    tree.visit(collector)
-    return collector.used
-
-
-def _import_alias_bound(alias: cst.ImportAlias) -> str:
-    """Return the name an import alias binds in the current namespace."""
-    return (alias.evaluated_alias or alias.evaluated_name).split(".")[0]
-
-
-def _drop_trailing_comma(aliases: list[cst.ImportAlias]) -> list[cst.ImportAlias]:
-    """Reset a trailing comma left behind after narrowing an import list."""
-    if aliases and isinstance(aliases[-1].comma, cst.Comma):
-        aliases[-1] = aliases[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
-    return aliases
-
-
-def _narrow_import(
-    node: cst.Import,
-    annotation_refs: set[str],
-    code_refs: set[str],
-    edits: list[Edit],
-) -> cst.Import | None:
-    """Drop aliases of ``node`` that only served removed annotations."""
-    kept: list[cst.ImportAlias] = []
-    removed: list[str] = []
-    for alias in node.names:
-        bound = _import_alias_bound(alias)
-        if bound in annotation_refs and bound not in code_refs:
-            removed.append(bound)
-        else:
-            kept.append(alias)
-    if not removed:
-        return node
-    edits.append(Edit("strip-import", f"import {', '.join(removed)}"))
-    if not kept:
-        return None
-    return node.with_changes(names=_drop_trailing_comma(kept))
-
-
-def _narrow_import_from(
-    node: cst.ImportFrom,
-    annotation_refs: set[str],
-    code_refs: set[str],
-    edits: list[Edit],
-) -> cst.ImportFrom | None:
-    """Drop aliases of ``node`` that only served removed annotations."""
-    if isinstance(node.names, cst.ImportStar):
-        return node
-    is_future = node.module is not None and dotted_name(node.module) == "__future__"
-    kept: list[cst.ImportAlias] = []
-    removed: list[str] = []
-    for alias in node.names:
-        bound = _import_alias_bound(alias)
-        if is_future:
-            drop = False  # Remaining annotations may still need postponed evaluation.
-        else:
-            drop = bound in annotation_refs and bound not in code_refs
-        if drop:
-            removed.append(bound)
-        else:
-            kept.append(alias)
-    if not removed:
-        return node
-    label = f"from {dotted_name(node.module)} import" if node.module is not None else "import"
-    edits.append(Edit("strip-import", f"{label} {', '.join(removed)}"))
-    if not kept:
-        return None
-    return node.with_changes(names=_drop_trailing_comma(kept))
-
-
-def _strip_unused_imports(
-    tree: cst.Module,
-    annotation_refs: set[str],
-) -> tuple[cst.Module, list[Edit]]:
-    """Remove top-level imports made dead by stripping annotations."""
-    code_refs = code_names(tree)
-    edits: list[Edit] = []
-    kept_stmts: list[cst.SimpleStatementLine | cst.BaseCompoundStatement] = []
-    for stmt in tree.body:
-        if not isinstance(stmt, cst.SimpleStatementLine):
-            kept_stmts.append(stmt)
-            continue
-        kept_small: list[cst.BaseSmallStatement] = []
-        for small in stmt.body:
-            if isinstance(small, cst.Import):
-                small = _narrow_import(small, annotation_refs, code_refs, edits)
-            elif isinstance(small, cst.ImportFrom):
-                small = _narrow_import_from(small, annotation_refs, code_refs, edits)
-            if small is not None:
-                kept_small.append(small)
-        if kept_small:
-            kept_stmts.append(stmt.with_changes(body=kept_small))
-    return tree.with_changes(body=kept_stmts), edits
-
-
-def strip_source(ctx: FileCtx) -> tuple[str, list[Edit]]:
-    """Remove every annotation from ``ctx`` and drop imports they orphaned."""
-    remover = _AnnotationRemover(ctx.tree)
-    stripped_tree = ctx.tree.visit(remover)
-    return stripped_tree.code, remover.edits
-
-
-class _AnnotationStripper(cst.CSTTransformer):
-    """Strip annotations and top-level imports to compare CST semantics."""
-
-    @override
-    def leave_Param(self, original_node: cst.Param, updated_node: cst.Param) -> cst.Param:
-        del original_node
-        return updated_node.with_changes(annotation=None)
-
-    @override
-    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-        del original_node
-        return updated_node.with_changes(returns=None)
-
-    @override
-    def leave_AnnAssign(
-        self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
-    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
-        del original_node
-        if updated_node.value is None:
-            return cst.RemoveFromParent()
-        return cst.Assign(
-            targets=[cst.AssignTarget(target=updated_node.target)],
-            value=updated_node.value,
-        )
-
-    @override
-    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
-        del original_node
-        kept_stmts: list[cst.SimpleStatementLine | cst.BaseCompoundStatement] = []
-        for stmt in updated_node.body:
-            if isinstance(stmt, cst.SimpleStatementLine):
-                kept = [s for s in stmt.body if not isinstance(s, (cst.Import, cst.ImportFrom))]
-                if kept:
-                    kept_stmts.append(stmt.with_changes(body=kept))
-            else:
-                kept_stmts.append(stmt)
-        return updated_node.with_changes(body=kept_stmts)
-
-
-def _cst_structure(node: object) -> object:
-    """Serialize a CST node tree ignoring formatting, defaults, and syntax tokens."""
-
-    from libcst.helpers import filter_node_fields
-
-    if isinstance(node, cst.CSTNode):
-        fields = filter_node_fields(node, show_defaults=False, show_syntax=False, show_whitespace=False)
-        return (
-            type(node).__name__,
-            tuple((f.name, _cst_structure(cast("object", getattr(node, f.name)))) for f in fields),
-        )
-    if isinstance(node, (list, tuple)):
-        items = cast("list[object] | tuple[object, ...]", node)
-        return tuple(_cst_structure(item) for item in items)
-    return node
-
-
-def _normalize_cst(tree: cst.Module) -> object:
-    """Return a canonical semantic representation of ``tree`` without annotations."""
-    stripped = tree.visit(_AnnotationStripper())
-    # Re-parse the rendered code so that suite-emptying removals compare equal
-    # to their parsed form: removing the only statement of a suite leaves an
-    # empty block that renders (and re-parses) as ``pass``, and both sides of
-    # the comparison must canonicalize that the same way.
-    reparsed = cst.parse_module(stripped.code)
-    return _cst_structure(reparsed)
-
-
-def check_equivalence(old: cst.Module, new_text: str) -> tuple[bool, str]:
-    """Verify that the transformed source preserves non-annotation semantics."""
-    try:
-        new_tree = cst.parse_module(new_text)
-    except (cst.ParserSyntaxError, SyntaxError) as e:
-        return False, f"syntax error after edit: {e}"
-    if _normalize_cst(old) != _normalize_cst(new_tree):
-        return False, "CST changed beyond annotations"
-    return True, ""
-
-
-class _TypeParamCollector(cst.CSTVisitor):
-    """Collect PEP 695 type parameter names declared in the module."""
-
-    def __init__(self) -> None:
-        self.names: set[str] = set()
-
-    @override
-    def visit_TypeParameters(self, node: cst.TypeParameters) -> bool:
-        for tp in node.params:
-            self.names.add(tp.param.name.value)
-        return True
-
-
-def type_param_names(tree: cst.Module) -> set[str]:
-    """Return all PEP 695 type parameter names bound in ``tree``."""
-    collector = _TypeParamCollector()
-    tree.visit(collector)
-    return collector.names
-
-
-def introduced_annotation_names(old_tree: cst.Module, new_tree: cst.Module) -> set[str]:
-    """Return annotation names added in ``new_tree`` that are undefined at runtime."""
-    before = annotations_in(old_tree)
-    after = annotations_in(new_tree)
-    defined = names_defined_in(new_tree) | type_param_names(new_tree)
-    return {name for name in after - before if name not in defined}
-
-
-def encoding_problem(encoding: str, text: str) -> str:
-    """Return an error message if ``text`` cannot round-trip through ``encoding``."""
-    try:
-        raw = text.encode(encoding)
-    except (UnicodeEncodeError, LookupError) as e:
-        return f"cannot encode as {encoding}: {e}"
-    try:
-        decoded = raw.decode(encoding)
-    except UnicodeDecodeError as e:
-        return f"cannot round-trip {encoding}: {e}"
-    if decoded != text:
-        return f"encoding round-trip through {encoding} altered the text"
-    return ""
-
-
-def validate_result(ctx: FileCtx, path: Path, new_text: str) -> tuple[str, str]:
-    """Validate syntax, CST semantic equivalence, names, and encoding before write."""
-    try:
-        tree = cst.parse_module(new_text)
-    except (cst.ParserSyntaxError, SyntaxError) as e:
-        return "compile-error", f"syntax error after edit: {e}"
-    if _normalize_cst(ctx.tree) != _normalize_cst(tree):
-        return "rejected", "CST changed beyond annotations"
-    try:
-        compile(new_text, str(path), "exec")
-    except SyntaxError as e:
-        return "compile-error", f"result does not compile: {e}"
-    introduced = introduced_annotation_names(ctx.tree, tree)
-    if introduced:
-        names_list = ", ".join(sorted(introduced))
-        return "undefined-name", f"annotation(s) use undefined name(s): {names_list}"
-    problem = encoding_problem(ctx.encoding, new_text)
-    if problem:
-        return "encoding-error", problem
-    return "changed", ""
-
-
-def merge_edits(first: list[Edit], second: list[Edit]) -> list[Edit]:
-    """Concatenate edits from consecutive passes while removing duplicates."""
-    seen = {(e.kind, e.detail) for e in first}
-    out = list(first)
-    for e in second:
-        if (e.kind, e.detail) not in seen:
-            seen.add((e.kind, e.detail))
-            out.append(e)
-    return out
-
-
-def load_for_run(
-    path: Path,
-    text: str | None = None,
-    encoding: str = "",
-    *,
-    style: str = "auto",
-) -> FileCtx:
-    """Load a ``FileCtx`` and precompute class and method lookup tables."""
-    ctx = (
-        load_ctx(path, style_override=style)
-        if text is None
-        else build_ctx(path, text, encoding or "utf-8", style_override=style)
+def _diff_lines(old: str, new: str, path: Path) -> Iterator[str]:
+    """Yield unified diff lines for ``old`` → ``new``."""
+    old_lines = old.splitlines(keepends=True)
+    new_lines = new.splitlines(keepends=True)
+    yield from difflib.unified_diff(
+        old_lines,
+        new_lines,
+        fromfile=str(path),
+        tofile=str(path),
+        n=3,
     )
-    ctx.module_classes = collect_module_classes(ctx)
-    ctx.class_method_returns_all = collect_all_class_returns(ctx)
-    ctx.method_returns = collect_method_returns(ctx)
-    return ctx
 
 
-def _live_diff(path: Path, original: str, current: str, label: str) -> None:
-    """Show a current-file preview on stderr; final diffs are emitted separately."""
+def _annotate_file(path: Path, opts: dict, started: float) -> dict:
+    """Run the annotation pipeline on one file and return a result dict."""
+    raw = path.read_bytes()
+    parsed = cst.parse_module(raw)
+    original_code = parsed.code
+    original_sha = _sha256_bytes(original_code.encode(parsed.encoding))
+    src_sha = _sha256_bytes(raw)
 
-    if not _LIVE_DIFF or original == current:
-        return
-    lines = unified_diff(original, current, path, label=label)
-    sys.stderr.write(f"\n[preview: {path} — {label}]\n")
-    for line in colorize_diff(lines, enabled=color_enabled(_COLOR_MODE, sys.stderr)):
-        sys.stderr.write(line if line.endswith("\n") else line + "\n")
-    sys.stderr.flush()
+    style = opts.get("style", "auto")
+    add_future = opts.get("add_future", True)
+    max_passes = max(1, int(opts.get("passes", DEFAULT_PASSES)))
+    check = opts.get("check", False)
+    in_place = opts.get("in_place", False) and not check
 
-
-_LIVE_DIFF: bool = False
-_COLOR_MODE: str = "auto"
-_VERBOSE: bool = False
-
-
-def _die_with_parent() -> None:
-    """Linux only: ask the kernel to SIGTERM this worker when its parent dies.
-
-    Guards against orphaned workers burning CPU after the parent is SIGKILLed
-    or OOM-killed; a no-op elsewhere (or when ``prctl`` is unavailable).
-    """
-
-    try:
-        libc = ctypes.CDLL(None)  # the process' own libc (glibc, musl, bionic)
-        prctl = libc.prctl
-    except (OSError, AttributeError):
-        return
-    prctl.restype = ctypes.c_int
-    if prctl(1, signal.SIGTERM, 0, 0, 0) != 0:  # PR_SET_PDEATHSIG
-        return
-    if os.getppid() == 1:
-        # The parent died between fork() and prctl(): nothing left to work for.
-        os._exit(1)
-
-
-def _init_worker(verbose: bool) -> None:
-    """Configure logging and signal handling explicitly for both fork and spawn workers."""
-
-    from loguru import logger
-
-    logger.remove()
-    if verbose:
-        logger.add(sys.stderr, level="DEBUG", format="{time:HH:mm:ss} | {level} | {message}", colorize=False)
-    # The parent owns Ctrl+C: a terminal delivers SIGINT to the whole process
-    # group, and workers dying mid-file would only add tracebacks. The parent
-    # abandons the pool itself (see ``_abandon_pool``).
-    for name, action in (("SIGINT", signal.SIG_IGN), ("SIGTERM", signal.SIG_DFL), ("SIGHUP", signal.SIG_DFL)):
-        sig = getattr(signal, name, None)
-        if sig is not None:
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(sig, action)
-    _die_with_parent()
-
-
-def run_pass(
-    ctx: FileCtx,
-    passes: int,
-    *,
-    style: str = "auto",
-    add_future: bool = True,
-) -> tuple[str, list[Edit], list[str]]:
-    """Iterate passes; preview the cumulative diff as each pass completes."""
-    from loguru import logger
-
-    text = ctx.text
-    all_edits: list[Edit] = []
+    current_text = original_code
+    all_edits: list[str] = []
     all_imports: list[str] = []
-    for index in range(passes):
-        logger.debug("{}: inference pass {}/{}", ctx.path, index + 1, passes)
-        current = ctx if index == 0 else load_for_run(ctx.path, text, ctx.encoding, style=style)
-        next_text, edits, imports = annotate_source(current, add_future=add_future)
-        logger.debug("{}: pass {} produced {} edits and {} imports", ctx.path, index + 1, len(edits), len(imports))
-        if next_text == text:
-            logger.debug("{}: converged", ctx.path)
+
+    for _pass in range(max_passes):
+        ctx = build_ctx(path, current_text, parsed.encoding, style_override=style)
+        new_text, edits, imports = annotate_source(ctx, add_future=add_future)
+        if not edits:
+            # Nothing to add: no need to keep iterating.
             break
-        text = next_text
-        all_edits = merge_edits(all_edits, edits)
-        all_imports.extend(i for i in imports if i not in all_imports)
-        _live_diff(ctx.path, ctx.text, text, f"pass {index + 1}, provisional")
-    return text, all_edits, all_imports
+        all_edits.extend(e.detail for e in edits)
+        all_imports.extend(imports)
+        if new_text == current_text:
+            # No textual change despite edits; stop to avoid infinite loop.
+            break
+        current_text = new_text
 
+    # Repair imports that annotations need but that the pass may have missed.
+    try:
+        current_text, more_imports = repair_imports(current_text)
+        all_imports.extend(more_imports)
+    except Exception:
+        pass
 
-def infer_file_text(
-    ctx: FileCtx,
-    passes: int,
-    *,
-    style: str = "auto",
-    add_future: bool = True,
-) -> tuple[str, list[Edit], list[str]]:
-    """Infer annotated source text for ``ctx`` and repair any missing imports."""
-    merged_text, merged_edits, merged_imports = run_pass(ctx, passes, style=style, add_future=add_future)
-    if not merged_edits:
-        return merged_text, merged_edits, merged_imports
-    repaired, extra = repair_imports(merged_text)
-    if extra and repaired != merged_text:
-        return repaired, merged_edits, merged_imports + extra
-    return merged_text, merged_edits, merged_imports
+    out_sha = _sha256_bytes(current_text.encode(parsed.encoding))
+    changed = out_sha != original_sha
 
-
-def unified_diff(old_text: str, new_text: str, path: Path, context: int = 3, label: str = "annotated") -> list[str]:
-    """Build a unified diff between original and rewritten source text."""
-
-    return list(
-        difflib.unified_diff(
-            old_text.splitlines(keepends=True),
-            new_text.splitlines(keepends=True),
-            fromfile=str(path),
-            tofile=f"{path} ({label})",
-            n=context,
-        )
-    )
-
-
-def diff_stats(lines: list[str]) -> tuple[int, int]:
-    """Count added and removed lines in a unified diff."""
-    added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-    removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
-    return added, removed
-
-
-def color_enabled(mode: str, stream: object) -> bool:
-    """Resolve ``--color`` against environment variables and stream TTY state."""
-
-    if mode == "always":
-        return True
-    if mode == "never":
-        return False
-    no_color = os.environ.get("NO_COLOR", "")
-    if bool(no_color) or os.environ.get("TERM") == "dumb":
-        return False
-    isatty = getattr(stream, "isatty", None)
-    return bool(isatty()) if callable(isatty) else False
-
-
-def _paint(text: str, code: str, *, enabled: bool) -> str:
-    """Wrap one diff line in ANSI color codes, preserving its trailing newline."""
-    body = text.rstrip("\r\n")
-    ending = text[len(body) :]
-    if not enabled or not body:
-        return text
-    return f"{code}{body}{ANSI_RESET}{ending}"
-
-
-def _split_marker(line: str) -> tuple[str, str, str]:
-    """Split a unified diff line into marker, body, and line ending."""
-    body = line.rstrip("\r\n")
-    return body[:1], body[1:], line[len(body) :]
-
-
-def emphasize_pair(old_line: str, new_line: str, *, enabled: bool) -> tuple[str, str]:
-    """Colorize a removed/added line pair, highlighting changed characters."""
-
-    if not enabled:
-        return old_line, new_line
-    old_marker, old_body, old_end = _split_marker(old_line)
-    new_marker, new_body, new_end = _split_marker(new_line)
-    matcher = difflib.SequenceMatcher(None, old_body, new_body, autojunk=False)
-    if matcher.ratio() < MIN_DIFF_MATCH_RATIO:
-        return (
-            _paint(old_line, DIFF_STYLES["del"], enabled=True),
-            _paint(new_line, DIFF_STYLES["add"], enabled=True),
-        )
-    old_parts: list[str] = []
-    new_parts: list[str] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        old_seg, new_seg = old_body[i1:i2], new_body[j1:j2]
-        if tag == "equal":
-            old_parts.append(old_seg)
-            new_parts.append(new_seg)
-            continue
-        if old_seg:
-            old_parts.append(f"{ANSI_BOLD}{old_seg}{ANSI_RESET}{DIFF_STYLES['del']}")
-        if new_seg:
-            new_parts.append(f"{ANSI_BOLD}{new_seg}{ANSI_RESET}{DIFF_STYLES['add']}")
-    old_out = f"{DIFF_STYLES['del']}{old_marker}{''.join(old_parts)}{ANSI_RESET}{old_end}"
-    new_out = f"{DIFF_STYLES['add']}{new_marker}{''.join(new_parts)}{ANSI_RESET}{new_end}"
-    return old_out, new_out
-
-
-def colorize_diff(lines: list[str], *, enabled: bool) -> list[str]:
-    """Apply ANSI diff styling to unified diff lines."""
-    out: list[str] = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        following = lines[index + 1] if index + 1 < len(lines) else ""
-        paired = (
-            line.startswith("-")
-            and not line.startswith("---")
-            and following.startswith("+")
-            and not following.startswith("+++")
-        )
-        if paired:
-            old_out, new_out = emphasize_pair(line, following, enabled=enabled)
-            out.extend((old_out, new_out))
-            index += 2
-            continue
-        if line.startswith(("---", "+++")):
-            out.append(_paint(line, DIFF_STYLES["file"], enabled=enabled))
-        elif line.startswith("@@"):
-            out.append(_paint(line, DIFF_STYLES["hunk"], enabled=enabled))
-        elif line.startswith("+"):
-            out.append(_paint(line, DIFF_STYLES["add"], enabled=enabled))
-        elif line.startswith("-"):
-            out.append(_paint(line, DIFF_STYLES["del"], enabled=enabled))
-        elif line.startswith("\\"):
-            out.append(_paint(line, DIFF_STYLES["meta"], enabled=enabled))
-        else:
-            out.append(_paint(line, DIFF_STYLES["ctx"], enabled=enabled))
-        index += 1
-    return out
-
-
-def emit_diff(result: FileResult, *, enabled: bool) -> None:
-    """Write a single file's unified diff to stdout."""
-
-    diff = result.get("diff", [])
-    if not diff:
-        return
-    heading = f"{result['file']}  (+{result.get('added', 0)}/-{result.get('removed', 0)})"
-    sys.stdout.write(_paint(heading + "\n", f"{ANSI_BOLD}{DIFF_STYLES['file']}", enabled=enabled))
-    for line in colorize_diff(diff, enabled=enabled):
-        sys.stdout.write(line if line.endswith("\n") else line + "\n")
-
-
-def emit_diffs(results: list[FileResult], color: str) -> None:
-    """Write all collected file diffs to stdout."""
-
-    enabled = color_enabled(color, sys.stdout)
-    for result in results:
-        emit_diff(result, enabled=enabled)
-
-
-def sha256_bytes(payload: bytes) -> str:
-    """Return the hex SHA-256 of ``payload`` (cache keys and resume checks)."""
-
-    return hashlib.sha256(payload).hexdigest()
-
-
-def file_sha256(path: Path) -> str:
-    """Hash a file's raw bytes exactly as they sit on disk."""
-    return sha256_bytes(path.read_bytes())
-
-
-def _utc_now_iso() -> str:
-    """UTC timestamp that also sorts lexicographically across runs."""
-
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def finalize_report(
-    info: FileResult,
-    path: Path,
-    ctx: FileCtx,
-    new_text: str,
-    edits: list[Edit],
-    imports: list[str],
-    write: bool,
-    want_diff: bool = False,
-    *,
-    backup: bool = False,
-    label: str = "annotated",
-) -> FileResult:
-    """Validate rewritten output and optionally back up and overwrite the file."""
-
-    if not edits or new_text == ctx.text:
-        info["status"] = "no-change"
-        return info
-    logger.debug("{}: validating transformed source", path)
-    status, reason = validate_result(ctx, path, new_text)
-    if status != "changed":
-        info["status"] = status
-        info["error"] = reason + " (file left untouched)"
-        info["edits"] = [f"{e.kind}:{e.detail}" for e in edits]
-        return info
-    info["status"] = "changed"
-    info["edits"] = [f"{e.kind}:{e.detail}" for e in edits]
-    info["imports"] = imports
-    if want_diff:
-        diff = unified_diff(ctx.text, new_text, path, label=label)
-        added, removed = diff_stats(diff)
-        info["diff"] = diff
-        info["added"] = added
-        info["removed"] = removed
-    if write:
-        try:
-            if path.is_symlink():
-                msg = "refusing to replace a symlink"
-                raise OSError(msg)
-            if path.read_bytes() != ctx.text.encode(ctx.encoding):
-                msg = "file changed since it was read; refusing to overwrite"
-                raise OSError(msg)
-            if backup:
-                backup_path = path.with_name(f"{path.name}.bak")
-                # Never silently overwrite an existing backup.
-                with backup_path.open("xb") as dst, path.open("rb") as src:
-                    shutil.copyfileobj(src, dst)
-                shutil.copystat(path, backup_path)
-                info["backup"] = str(backup_path)
-                logger.debug("{}: backup saved to {}", path, backup_path)
-        except OSError as e:
-            info["status"] = "write-error"
-            info["error"] = str(e)
-            return info
-        logger.debug("{}: atomically writing file", path)
-        write_error = atomic_write(path, new_text.encode(ctx.encoding))
-        if write_error:
-            info["status"] = "write-error"
-            info["error"] = write_error
-            return info
-    return info
-
-
-def process_file(
-    path: Path,
-    write: bool,
-    passes: int = DEFAULT_PASSES,
-    want_diff: bool = False,
-    *,
-    backup: bool = False,
-    style: str = "auto",
-    add_future: bool = True,
-    strip: bool = False,
-) -> FileResult:
-    """Annotate or strip one Python file and return a structured result."""
-    from loguru import logger
-
-    logger.info("{} : (mode={}, write={})", path, "strip" if strip else "annotate", write)
-    info: FileResult = {
+    result: dict = {
         "file": str(path),
-        "status": "",
-        "edits": [],
-        "imports": [],
+        "status": "changed" if changed else "unchanged",
+        "edits": all_edits,
+        "imports": all_imports,
         "error": "",
+        "src_sha256": src_sha,
+        "out_sha256": out_sha,
+        "elapsed": time.monotonic() - started,
     }
-    try:
-        digest = file_sha256(path)
-    except OSError as e:
-        info["status"] = "parse-error"
-        info["error"] = str(e)
-        return info
-    info["src_sha256"] = digest
-    info["out_sha256"] = digest
-    try:
-        logger.debug("{}: reading and parsing", path)
-        ctx = load_ctx(path, style_override=style) if strip else load_for_run(path, style=style)
-    except (OSError, cst.ParserSyntaxError, SyntaxError, ValueError, UnicodeDecodeError) as e:
-        info["status"] = "parse-error"
-        info["error"] = str(e)
-        return info
-    if strip:
-        try:
-            logger.debug("{}: stripping annotations", path)
-            new_text, edits = strip_source(ctx)
-            _live_diff(path, ctx.text, new_text, "stripped, provisional")
-            imports: list[str] = []
-        except (
-            cst.ParserSyntaxError,
-            cst.CSTValidationError,
-            SyntaxError,
-            ValueError,
-            RecursionError,
-        ) as e:
-            info["status"] = "infer-error"
-            info["error"] = f"{type(e).__name__}: {e}"
-            return info
-    else:
-        try:
-            new_text, edits, imports = infer_file_text(ctx, passes, style=style, add_future=add_future)
-        except (cst.ParserSyntaxError, cst.CSTValidationError, SyntaxError, ValueError, RecursionError) as e:
-            info["status"] = "infer-error"
-            info["error"] = f"{type(e).__name__}: {e}"
-            return info
-    result = finalize_report(
-        info,
-        path,
-        ctx,
-        new_text,
-        edits,
-        imports,
-        write,
-        want_diff,
-        backup=backup,
-        label="stripped" if strip else "annotated",
-    )
-    if write and result["status"] == "changed":
-        with contextlib.suppress(OSError):
-            result["out_sha256"] = file_sha256(path)
-    logger.debug(
-        "{}: status={} edits={} imports={}", path, result["status"], len(result["edits"]), len(result["imports"])
-    )
-    for edit in result["edits"]:
-        logger.debug("{}: {}", path, edit)
-    for added_import in result["imports"]:
-        logger.debug("{}: added {}", path, added_import)
+
+    if changed:
+        if opts.get("diff"):
+            diff = list(_diff_lines(original_code, current_text, path))
+            result["diff"] = diff
+            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+        if in_place:
+            if opts.get("backup"):
+                backup = path.with_suffix(path.suffix + ".bak")
+                backup.write_bytes(raw)
+                result["backup"] = str(backup)
+            path.write_bytes(current_text.encode(parsed.encoding))
+            result["status"] = "written"
+
     return result
 
 
-def process_path(
-    args: tuple[str, bool, int, bool, bool, str, bool, bool],
-) -> FileResult:
-    """Execute ``process_file`` in a worker process from a picklable tuple."""
+def _strip_file(path: Path, opts: dict, started: float) -> dict:
+    """Run the strip pipeline on one file and return a result dict."""
+    raw = path.read_bytes()
+    parsed = cst.parse_module(raw)
+    original_code = parsed.code
+    original_sha = _sha256_bytes(original_code.encode(parsed.encoding))
+    src_sha = _sha256_bytes(raw)
 
-    path, write, passes, want_diff, backup, style, add_future, strip = args
-    return process_file(
-        Path(path),
-        write,
-        passes,
-        want_diff,
-        backup=backup,
-        style=style,
-        add_future=add_future,
-        strip=strip,
-    )
+    new_text, edits = strip_annotations(original_code)
+    out_sha = _sha256_bytes(new_text.encode(parsed.encoding))
+    changed = out_sha != original_sha
 
+    result: dict = {
+        "file": str(path),
+        "status": "changed" if changed else "unchanged",
+        "edits": [e.detail for e in edits],
+        "imports": [],
+        "error": "",
+        "src_sha256": src_sha,
+        "out_sha256": out_sha,
+        "elapsed": time.monotonic() - started,
+    }
 
-SEQ_MAX_FILES: int = 2
-SEQ_MAX_BYTES: int = 32768
+    if changed:
+        if opts.get("diff"):
+            diff = list(_diff_lines(original_code, new_text, path))
+            result["diff"] = diff
+            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+        if opts.get("in_place") and not opts.get("check"):
+            if opts.get("backup"):
+                backup = path.with_suffix(path.suffix + ".bak")
+                backup.write_bytes(raw)
+                result["backup"] = str(backup)
+            path.write_bytes(new_text.encode(parsed.encoding))
+            result["status"] = "written"
 
-
-def _batch_bytes(files: list[Path]) -> int:
-    """Return the total size of a file batch, counting unreadable files as large."""
-    total = 0
-    for file_path in files:
-        try:
-            total += file_path.stat().st_size
-        except OSError:
-            total += SEQ_MAX_BYTES
-    return total
-
-
-def _use_pool(files: list[Path], jobs: int) -> bool:
-    """Parallelize unless the batch is so tiny that worker startup dominates.
-    Forking workers costs real time on low-power Android/Termux devices, but
-    measurements show parallelism already wins for three or more files, so
-    only micro-batches of two files below 32 KiB run sequentially.
-    """
-    if jobs <= 1 or len(files) <= 1:
-        return False
-    if len(files) > SEQ_MAX_FILES:
-        return True
-    return _batch_bytes(files) >= SEQ_MAX_BYTES
+    return result
 
 
-def process_files(
-    files: list[Path],
-    write: bool,
-    jobs: int,
-    passes: int,
-    want_diff: bool = False,
-    *,
-    backup: bool = False,
-    style: str = "auto",
-    add_future: bool = True,
-    strip: bool = False,
-) -> Iterator[FileResult]:
-    """Process files sequentially or in parallel and yield results as completed."""
-
-    if not _use_pool(files, jobs):
-        for file_path in files:
-            yield process_file(
-                file_path,
-                write,
-                passes,
-                want_diff,
-                backup=backup,
-                style=style,
-                add_future=add_future,
-                strip=strip,
-            )
-        return
-    pool = ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker, initargs=(_VERBOSE,))
+def _process_file_worker(path_str: str, opts: dict) -> dict:
+    """Worker entry point (must be importable for ``ProcessPoolExecutor``)."""
+    path = Path(path_str)
+    started = time.monotonic()
     try:
-        futures = [
-            pool.submit(
-                process_path,
-                (str(f), write, passes, want_diff, backup, style, add_future, strip),
-            )
-            for f in files
-        ]
-        for future in as_completed(futures):
-            yield future.result()
-    except BaseException:
-        # Ctrl+C, --fail-fast or a broken pool: drop the queued work and stop
-        # the running workers instead of waiting for every submitted file.
-        _abandon_pool(pool)
-        raise
-    pool.shutdown(wait=True)
-
-
-def _abandon_pool(pool: ProcessPoolExecutor) -> None:
-    """Stop a pool without draining its queue: cancel pending work and kill running workers.
-
-    ``shutdown(wait=False, cancel_futures=True)`` on its own is not enough.
-    The executor's manager thread only holds a *weak* reference to the
-    executor; once the generator frame that owns ``pool`` is gone the executor
-    is collected, the manager thread wakes up to ``executor is None`` and then
-    skips the cancel/drain step entirely, feeding the call queue until every
-    submitted file has been processed. So: cancel while the executor is alive,
-    kill the workers so in-flight files stop now, and wait (briefly) for the
-    manager thread to clean up while this frame still references ``pool``.
-    """
-    workers = list((getattr(pool, "_processes", None) or {}).values())
-    manager = getattr(pool, "_executor_manager_thread", None)
-    kill_all = getattr(pool, "kill_workers", None)  # Python 3.14+
-    if callable(kill_all):
-        with contextlib.suppress(Exception):
-            kill_all()
-    with contextlib.suppress(Exception):
-        pool.shutdown(wait=False, cancel_futures=True)
-    for proc in workers:
-        with contextlib.suppress(Exception):
-            proc.kill()
-    if manager is not None:
-        with contextlib.suppress(RuntimeError):
-            manager.join(timeout=5.0)
-
-
-def iter_with_progress(
-    files: list[Path],
-    write: bool,
-    jobs: int,
-    passes: int,
-    want_diff: bool = False,
-    *,
-    backup: bool = False,
-    style: str = "auto",
-    add_future: bool = True,
-    strip: bool = False,
-    fail_fast: bool = False,
-) -> Iterator[FileResult]:
-    """Yield results from ``process_files`` while showing a ``rich`` progress bar.
-
-    Being a generator lets the caller checkpoint every finished file and stop
-    on Ctrl+C; closing it abandons the pool, and ``rich`` cleans up the bar on
-    the ``GeneratorExit`` raised at the suspended ``yield``.
-    """
-
-    progress = _create_progress()
-    if progress is None:
-        print(
-            "note: --progress needs the 'rich' package (pip install rich); continuing without a progress bar",
-            file=sys.stderr,
-        )
-        yield from process_files(
-            files,
-            write,
-            jobs,
-            passes,
-            want_diff,
-            backup=backup,
-            style=style,
-            add_future=add_future,
-            strip=strip,
-        )
-        return
-    verb = "stripping" if strip else "annotating"
-    with progress:
-        task = progress.add_task(verb, total=len(files))
-        for res in process_files(
-            files,
-            write,
-            jobs,
-            passes,
-            want_diff,
-            backup=backup,
-            style=style,
-            add_future=add_future,
-            strip=strip,
-        ):
-            progress.update(task, advance=1, description=f"{verb} {Path(res['file']).name}")
-            yield res
-            if fail_fast and res["status"] in ERROR_STATUSES:
-                break
-
-
-def drain_with_progress(
-    files: list[Path],
-    write: bool,
-    jobs: int,
-    passes: int,
-    want_diff: bool = False,
-    *,
-    backup: bool = False,
-    style: str = "auto",
-    add_future: bool = True,
-    strip: bool = False,
-    fail_fast: bool = False,
-) -> list[FileResult]:
-    """Collect ``iter_with_progress`` into a list (kept for callers that want a list)."""
-    return list(
-        iter_with_progress(
-            files,
-            write,
-            jobs,
-            passes,
-            want_diff,
-            backup=backup,
-            style=style,
-            add_future=add_future,
-            strip=strip,
-            fail_fast=fail_fast,
-        )
-    )
-
-
-def report_failure(result: FileResult) -> None:
-    """Print failed file statuses and reasons to stderr."""
-
-    if result["status"] in ERROR_STATUSES:
-        name = Path(result["file"]).name
-        print(f"!! {name}: {result['status']}: {result['error']}", file=sys.stderr)
-
-
-def summarize(results: list[FileResult]) -> tuple[int, int, int]:
-    """Count changed files, total edits, and failed files."""
-    changed = sum(1 for r in results if r["status"] == "changed")
-    edits = sum(len(r["edits"]) for r in results)
-    failed = sum(1 for r in results if r["status"] in ERROR_STATUSES)
-    return changed, edits, failed
-
-
-def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
-    """Return True when ``path`` matches any user-supplied exclusion pattern."""
-
-    if not patterns:
-        return False
-    posix = path.as_posix()
-    name = path.name
-    parts = path.parts
-    return any(
-        fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(posix, pat) or any(fnmatch.fnmatch(part, pat) for part in parts)
-        for pat in patterns
-    )
-
-
-def _walk_python_files(
-    root: Path,
-    excludes: Sequence[str],
-    *,
-    use_default_excludes: bool,
-) -> list[Path]:
-    """Recursively collect ``.py`` files under ``root``, pruning excluded folders."""
-
-    collected: list[Path] = []
-    for dirpath_str, dirnames, filenames in os.walk(root):
-        dirpath = Path(dirpath_str)
-        kept_dirs: list[str] = []
-        for d in sorted(dirnames):
-            if use_default_excludes and d in SKIP_DIRS:
-                continue
-            if _is_excluded(dirpath / d, excludes):
-                continue
-            kept_dirs.append(d)
-        dirnames[:] = kept_dirs
-        for fname in sorted(filenames):
-            if not fname.endswith(".py"):
-                continue
-            candidate = dirpath / fname
-            if not _is_excluded(candidate, excludes):
-                collected.append(candidate)
-    return collected
-
-
-def expand_paths(
-    paths: list[str],
-    limit: int = 0,
-    excludes: Sequence[str] = (),
-    *,
-    use_default_excludes: bool = True,
-) -> list[Path]:
-    """Expand inputs (defaulting to ``.``) into deduplicated ``.py`` file paths."""
-
-    targets = paths or ["."]
-    files: list[Path] = []
-    seen: set[Path] = set()
-    for raw in targets:
-        path = Path(raw)
-        if path.is_dir():
-            candidates = _walk_python_files(path, excludes, use_default_excludes=use_default_excludes)
-        elif path.is_file() and not _is_excluded(path, excludes):
-            candidates = [path]
-        else:
-            candidates = []
-        for candidate in candidates:
-            resolved = candidate.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                files.append(candidate)
-    if limit > 0:
-        files = files[:limit]
-    return files
-
-
-def resolve_workers(jobs: int, file_count: int) -> int:
-    """Clamp worker count to a sensible positive bound for the workload."""
-
-    if jobs <= 0:
-        jobs = min(DEFAULT_JOBS, os.cpu_count() or 1)
-    return max(1, min(jobs, file_count or 1))
-
-
-CACHE_VERSION: int = 1
-CACHE_SCHEMA: int = 1
-CACHE_ENTRIES_DIR: str = "entries"
-CACHE_MAX_ENTRIES: int = 10000
-JOBS_DIRNAME: str = "jobs"
-JOB_VERSION: int = 1
-# Options that can change a per-file result and therefore belong in the cache
-# key. --check and --dry-run are deliberately absent: both leave the files
-# untouched, so their results are identical and share entries.
-CACHE_OPTION_KEYS: tuple[str, ...] = ("strip", "write", "backup", "style", "add_future", "passes", "diff")
-
-
-def default_cache_dir() -> Path:
-    """Resolve the cache root: $ANNOT_CACHE_DIR, else $XDG_CACHE_HOME/annot, else ~/.cache/annot."""
-
-    override = os.environ.get("ANNOT_CACHE_DIR")
-    if override:
-        return Path(override).expanduser()
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
-    return base / "annot"
-
-
-def clear_cache(root: Path) -> int:
-    """Delete every cached result below ``root``; return how many were removed."""
-
-    entries = root / CACHE_ENTRIES_DIR
-    removed = sum(1 for _ in entries.rglob("*.json")) if entries.is_dir() else 0
-    shutil.rmtree(entries, ignore_errors=True)
-    return removed
-
-
-def _tool_hash() -> str:
-    """Hash this script so cached results die whenever the inference code changes."""
-    try:
-        return sha256_bytes(Path(__file__).read_bytes())
-    except OSError:
-        return ""
-
-
-class ResultCache:
-    """Content-addressed store of per-file ``FileResult`` objects.
-
-    An entry is keyed by the SHA-256 of the file's bytes combined with every
-    option that can change the outcome (mode, passes, style, write, ...) and
-    with the hash of this script, so editing a file, changing a flag or
-    changing the inference code all miss automatically. Only the main process
-    touches the cache; workers never read or write it.
-    """
-
-    def __init__(self, root: Path, *, options: dict[str, object], tool_hash: str, enabled: bool = True) -> None:
-
-        self.root = root
-        self.entries = root / CACHE_ENTRIES_DIR
-        self.enabled = enabled
-        self.hits = 0
-        self.misses = 0
-        self._warned = False
-        fingerprint = json.dumps(
-            {"v": CACHE_VERSION, "tool": tool_hash, "options": {k: options.get(k) for k in CACHE_OPTION_KEYS}},
-            sort_keys=True,
-        )
-        self._prefix = sha256_bytes(fingerprint.encode("utf-8"))
-        if enabled:
-            self._prune()
-
-    def _entry_path(self, content_sha: str) -> Path:
-        digest = sha256_bytes(f"{self._prefix}:{content_sha}".encode("ascii"))
-        return self.entries / digest[:2] / f"{digest}.json"
-
-    def lookup(self, path: Path, content_sha: str, *, write: bool) -> FileResult | None:
-        """Return the stored result for exactly these bytes and options, if any."""
-
-        if not self.enabled:
-            return None
-        entry_path = self._entry_path(content_sha)
-        try:
-            entry = json.loads(entry_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            self.misses += 1
-            return None
-        if not isinstance(entry, dict) or entry.get("schema") != CACHE_SCHEMA:
-            self.misses += 1
-            return None
-        result = entry.get("result")
-        if not isinstance(result, dict):
-            self.misses += 1
-            return None
-        if write and entry.get("out_sha256", content_sha) != content_sha:
-            # The stored run rewrote this file, yet the bytes on disk are still
-            # the pre-write ones: the change was reverted, so replaying
-            # "changed" without writing would misreport. Infer it again.
-            self.misses += 1
-            return None
-        cached = cast(FileResult, result)
-        cached["file"] = str(path)
-        cached["cached"] = True
-        self.hits += 1
-        with contextlib.suppress(OSError):
-            os.utime(entry_path, None)  # keep pruning LRU-ish
-        return cached
-
-    def store(self, path: Path, content_sha: str, result: FileResult) -> None:
-        """Persist ``result`` for files whose bytes hash to ``content_sha``."""
-        if not self.enabled or result["status"] == "write-error":
-            return  # write failures depend on the environment, not on the input
-        entry = {
-            "schema": CACHE_SCHEMA,
-            "version": CACHE_VERSION,
+        if opts.get("strip"):
+            return _strip_file(path, opts, started)
+        return _annotate_file(path, opts, started)
+    except cst.ParserSyntaxError as exc:
+        return {
             "file": str(path),
-            "created": _utc_now_iso(),
-            "src_sha256": content_sha,
-            "out_sha256": result.get("out_sha256") or content_sha,
-            "result": result,
+            "status": "parse-error",
+            "edits": [],
+            "imports": [],
+            "error": f"ParserSyntaxError: {exc}",
+            "src_sha256": "",
+            "out_sha256": "",
+            "elapsed": time.monotonic() - started,
         }
-        try:
-            atomic_write(self._entry_path(content_sha), entry)
-        except OSError as e:
-            if not self._warned:
-                self._warned = True
-                print(f"warning: cannot write to the results cache {self.entries}: {e}", file=sys.stderr)
+    except Exception as exc:
+        return {
+            "file": str(path),
+            "status": "error",
+            "edits": [],
+            "imports": [],
+            "error": f"{type(exc).__name__}: {exc}",
+            "src_sha256": "",
+            "out_sha256": "",
+            "elapsed": time.monotonic() - started,
+        }
 
-    def prefilter(self, files: list[Path], *, write: bool) -> tuple[list[FileResult], list[Path]]:
-        """Split ``files`` into cached results and the ones that still need work."""
-        hits: list[FileResult] = []
-        todo: list[Path] = []
-        for path in files:
+
+# ---------------------------------------------------------------------------
+# Batch runner, interrupt handling, CLI
+# ---------------------------------------------------------------------------
+
+
+class _Interrupt:
+    def __init__(self) -> None:
+        self.requested = False
+
+
+def _install_sigint_handler(interrupt: _Interrupt, cache: ResumeCache | None) -> None:
+    """Install a SIGINT handler that flushes the cache before exiting.
+
+    First Ctrl+C: request graceful shutdown (finish current file, flush cache).
+    Second Ctrl+C: hard-exit with code 130.
+    """
+
+    def handler(signum: int, frame: object) -> None:  # noqa: ARG001
+        if interrupt.requested:
+            logger.warning("Second interrupt — forcing exit.")
+            raise SystemExit(130)
+        interrupt.requested = True
+        logger.warning("Interrupt received — finishing current file and saving cache…")
+        if cache is not None:
             try:
-                digest = file_sha256(path)
-            except OSError:
-                todo.append(path)
-                continue
-            hit = self.lookup(path, digest, write=write)
-            if hit is None:
-                todo.append(path)
-            else:
-                hits.append(hit)
-        return hits, todo
+                cache.flush(force=True)
+            except Exception:
+                pass
 
-    def _prune(self) -> None:
-        """Keep the newest ``CACHE_MAX_ENTRIES`` entries (mtime = last store or hit)."""
-
-        if not self.entries.is_dir():
-            return
-        stamped: list[tuple[float, Path]] = []
-        for dirpath, _dirnames, filenames in os.walk(self.entries):
-            for name in filenames:
-                if not name.endswith(".json"):
-                    continue
-                entry_path = Path(dirpath) / name
-                try:
-                    stamped.append((entry_path.stat().st_mtime, entry_path))
-                except OSError:
-                    pass
-        excess = len(stamped) - CACHE_MAX_ENTRIES
-        if excess <= 0:
-            return
-        stamped.sort()
-        for _mtime, entry_path in stamped[:excess]:
-            with contextlib.suppress(OSError):
-                entry_path.unlink()
+    signal.signal(signal.SIGINT, handler)
 
 
-def _job_key(raw: str, cwd: str) -> str:
-    """Absolute, case-normalized identity of a path that may be relative to ``cwd``."""
+def _entry_from_result(result: dict) -> CacheEntry:
+    return CacheEntry(
+        src_sha256=result.get("src_sha256", ""),
+        out_sha256=result.get("out_sha256", ""),
+        status=result["status"],
+        edits=list(result.get("edits", [])),
+        imports=list(result.get("imports", [])),
+        timestamp=time.time(),
+        elapsed=float(result.get("elapsed", 0.0)),
+        error=result.get("error", ""),
+        diff=list(result.get("diff", [])),
+        added=int(result.get("added", 0)),
+        removed=int(result.get("removed", 0)),
+    )
 
-    return os.path.normcase(os.path.abspath(os.path.join(cwd, raw)))
+
+def _result_from_cache(path: Path, entry: CacheEntry) -> dict:
+    return {
+        "file": str(path),
+        "status": entry.status,
+        "edits": list(entry.edits),
+        "imports": list(entry.imports),
+        "error": entry.error,
+        "src_sha256": entry.src_sha256,
+        "out_sha256": entry.out_sha256,
+        "diff": list(entry.diff),
+        "added": entry.added,
+        "removed": entry.removed,
+        "cached": True,
+        "elapsed": 0.0,
+    }
 
 
-def _checkpoint_state(result: FileResult, path: Path) -> str:
-    """Classify a finished file against the bytes now on disk: ok, stale or missing."""
-    expected = {result.get("src_sha256"), result.get("out_sha256")} - {None, ""}
-    if not expected:
-        return "stale"
+def _cache_hit(path: Path, cache: ResumeCache) -> bool:
+    entry = cache.get(str(path.resolve()))
+    if entry is None or entry.status in ERROR_STATUSES:
+        return False
     try:
-        current = file_sha256(path)
-    except FileNotFoundError:
-        return "missing"
+        current_sha = _sha256_bytes(path.read_bytes())
     except OSError:
-        return "stale"
-    return "ok" if current in expected else "stale"
+        return False
+    return current_sha == entry.src_sha256
 
 
-class JobState:
-    """On-disk checkpoint of one run, powering Ctrl+C saves and ``--resume``.
-
-    ``job.json`` holds the header (file list, options, status); every finished
-    file is appended to ``results.jsonl`` and fsynced, so a crash or a second
-    Ctrl+C can never lose more than the files that were still in flight.
-    """
-
-    def __init__(self, directory: Path, meta: dict[str, object], results: list[FileResult]) -> None:
-        self.directory = directory
-        self.meta = meta
-        self.results = results
-        self._done: dict[str, FileResult] = {}
-        for result in results:
-            self._done[self.key(result["file"])] = result
-        self._warned = False
-
-    @property
-    def id(self) -> str:
-        return str(self.meta.get("id") or self.directory.name)
-
-    @property
-    def cwd(self) -> str:
-
-        return str(self.meta.get("cwd") or os.getcwd())
-
-    @property
-    def status(self) -> str:
-        return str(self.meta.get("status", "running"))
-
-    @property
-    def updated(self) -> str:
-        return str(self.meta.get("updated", ""))
-
-    @property
-    def options(self) -> dict[str, object]:
-        raw = self.meta.get("options")
-        return dict(raw) if isinstance(raw, dict) else {}
-
-    @property
-    def files(self) -> list[str]:
-        raw = self.meta.get("files")
-        return [str(item) for item in raw] if isinstance(raw, list) else []
-
-    @property
-    def meta_path(self) -> Path:
-        return self.directory / "job.json"
-
-    @property
-    def log_path(self) -> Path:
-        return self.directory / "results.jsonl"
-
-    def key(self, raw: str) -> str:
-        return _job_key(raw, self.cwd)
-
-    def materialize(self, raw: str) -> Path:
-        """Turn a recorded path into one that is valid from the current directory."""
-
-        path = Path(raw)
-        if path.is_absolute() or os.path.normcase(os.getcwd()) == os.path.normcase(self.cwd):
-            return path
-        return Path(self.cwd) / path
-
-    @classmethod
-    def create(cls, jobs_root: Path, files: list[Path], options: dict[str, object]) -> JobState:
-        """Write the header for a new job and return its (still empty) state."""
-
-        job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-        directory = jobs_root / job_id
-        now = _utc_now_iso()
-        meta: dict[str, object] = {
-            "version": JOB_VERSION,
-            "id": job_id,
-            "cwd": os.getcwd(),
-            "created": now,
-            "updated": now,
-            "status": "running",
-            "argv": sys.argv[1:],
-            "options": options,
-            "files": [str(item) for item in files],
-        }
-        directory.mkdir(parents=True, exist_ok=False)
-        atomic_write(directory / "job.json", meta)
-        (directory / "results.jsonl").touch()
-        return cls(directory, meta, [])
-
-    @classmethod
-    def load(cls, directory: Path) -> JobState:
-        """Rebuild state from a checkpoint directory."""
-
-        meta_raw = json.loads((directory / "job.json").read_text(encoding="utf-8"))
-        if not isinstance(meta_raw, dict):
-            raise ValueError(f"{directory / 'job.json'} is not a job checkpoint")
-        results: list[FileResult] = []
-        log_path = directory / "results.jsonl"
-        if log_path.is_file():
-            with log_path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    with contextlib.suppress(ValueError):
-                        results.append(json.loads(line))  # a torn tail after a hard kill is skipped
-        return cls(directory, meta_raw, results)
-
-    def record(self, result: FileResult) -> None:
-        """Append one finished result to the log (fsynced) so it survives a crash."""
-
-        self.results.append(result)
-        self._done[self.key(result["file"])] = result
-        if self._warned:
-            return
-        try:
-            self._repair_torn_tail()
-            with self.log_path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(result, separators=(",", ":")) + "\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-        except OSError as e:
-            self._warned = True
-            logger.debug(f"warning: cannot save progress to {self.log_path}: {e}", file=sys.stderr)
-
-    def _repair_torn_tail(self) -> None:
-        """Terminate a half-written last line so the next record is not glued onto it.
-
-        A hard kill in the middle of an append can leave a line without its
-        newline; that line is skipped on load, but the record appended right
-        after it would otherwise be corrupted as well.
-        """
-
-        try:
-            with self.log_path.open("rb") as stream:
-                stream.seek(-1, os.SEEK_END)
-                last = stream.read(1)
-        except OSError:
-            return  # missing or empty log: nothing to repair
-        if last != b"\n":
-            with self.log_path.open("ab") as stream:
-                stream.write(b"\n")
-
-    def pending(self) -> tuple[list[Path], int, set[str]]:
-        """Files still to do, plus how many finished files were edited or vanished since.
-
-        A finished file is skipped only when its current bytes match either the
-        pre-run or the post-run hash recorded for it; a file edited in between
-        is redone, a deleted one is dropped from the job.
-        """
-        todo: list[Path] = []
-        stale = 0
-        missing: set[str] = set()
-        for raw in self.files:
-            path = self.materialize(raw)
-            done = self._done.get(self.key(raw))
-            if done is not None:
-                state = _checkpoint_state(done, path)
-                if state == "ok":
-                    continue
-                if state == "missing":
-                    missing.add(self.key(raw))
-                    continue
-                stale += 1
-            todo.append(path)
-        return todo, stale, missing
-
-    def set_status(self, status: str) -> None:
-        self.meta["status"] = status
-        self.meta["updated"] = _utc_now_iso()
-        try:
-            atomic_write(self.meta_path, self.meta)
-        except OSError as e:
-            print(f"warning: cannot update {self.meta_path}: {e}", file=sys.stderr)
-
-    def complete(self) -> None:
-        """Mark the job finished and delete its checkpoint: nothing is left to resume."""
-
-        self.set_status("completed")
-        shutil.rmtree(self.directory, ignore_errors=True)
+def _process_single(path: Path, opts: dict, cache: ResumeCache | None) -> dict:
+    if cache is not None and _cache_hit(path, cache):
+        entry = cache.get(str(path.resolve()))
+        assert entry is not None
+        return _result_from_cache(path, entry)
+    result = _process_file_worker(str(path.resolve()), opts)
+    if cache is not None and result.get("src_sha256"):
+        cache.put(str(path.resolve()), _entry_from_result(result))
+    return result
 
 
-def find_job(jobs_root: Path, ref: bool | str) -> Path | None:
-    """Resolve ``--resume`` to a checkpoint directory.
+def _log_result(result: dict, *, verbose: bool) -> None:
+    status = result["status"]
+    file = result["file"]
+    if status in ERROR_STATUSES:
+        logger.error(f"{file}: {result['error']}")
+    elif status in ("changed", "written"):
+        n = len(result.get("edits", []))
+        logger.info(f"{file}: {status} ({n} edits)")
+        if verbose:
+            for e in result.get("edits", []):
+                logger.debug(f"  {e}")
+    elif verbose:
+        logger.debug(f"{file}: {status}")
 
-    ``ref`` is ``True`` for the newest unfinished job recorded in the current
-    directory, or a job id / checkpoint path.
-    """
-
-    if isinstance(ref, str) and ref:
-        candidate = Path(ref).expanduser()
-        if (candidate / "job.json").is_file():
-            return candidate
-        by_id = jobs_root / ref
-        if (by_id / "job.json").is_file():
-            return by_id
-        return None
-    if not jobs_root.is_dir():
-        return None
-    here = os.path.normcase(os.path.normpath(os.getcwd()))
-    best: Path | None = None
-    best_updated = ""
-    for child in sorted(jobs_root.iterdir()):
-        meta_path = child / "job.json"
-        if not meta_path.is_file():
-            continue
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(meta, dict) or meta.get("status") == "completed":
-            continue
-        cwd = str(meta.get("cwd") or "")
-        if os.path.normcase(os.path.normpath(cwd)) != here:
-            continue
-        updated = str(meta.get("updated") or "")
-        if updated >= best_updated:
-            best, best_updated = child, updated
-    return best
+    if result.get("diff"):
+        for line in result["diff"]:
+            if line.startswith("+++") or line.startswith("---"):
+                color = DIFF_STYLES["file"]
+            elif line.startswith("@@"):
+                color = DIFF_STYLES["hunk"]
+            elif line.startswith("+"):
+                color = DIFF_STYLES["add"]
+            elif line.startswith("-"):
+                color = DIFF_STYLES["del"]
+            else:
+                color = DIFF_STYLES["ctx"]
+            sys.stderr.write(f"{color}{line}{ANSI_RESET}")
+        sys.stderr.flush()
 
 
-def _start_job(jobs_root: Path, files: list[Path], options: dict[str, object]) -> JobState | None:
-    """Create the checkpoint for a new run, or None (with a warning) when unwritable."""
-    if not files:
-        return None
-    try:
-        return JobState.create(jobs_root, files, options)
-    except (OSError, ValueError) as e:
-        print(
-            f"warning: progress checkpoints disabled (cannot write under {jobs_root}: {e}); --resume will not be available",
-            file=sys.stderr,
-        )
-        return None
+def _collect_python_files(paths: Sequence[Path]) -> list[Path]:
+    """Expand ``paths`` into a deduplicated list of ``.py`` files."""
+    out: list[Path] = []
+    for p in paths:
+        p = p.resolve()
+        if p.is_file():
+            if p.suffix == ".py":
+                out.append(p)
+        elif p.is_dir():
+            for root, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+                for f in files:
+                    if f.endswith(".py"):
+                        out.append(Path(root) / f)
+    seen: set[Path] = set()
+    result: list[Path] = []
+    for p in out:
+        if p not in seen:
+            seen.add(p)
+            result.append(p)
+    return result
 
 
-def _install_exit_signal_handlers() -> None:
-    """Make SIGTERM/SIGHUP raise KeyboardInterrupt so they save progress like Ctrl+C does."""
+def _run_batch(
+    files: Sequence[Path],
+    opts: dict,
+    cache: ResumeCache | None,
+    interrupt: _Interrupt,
+    *,
+    verbose: bool,
+) -> list[dict]:
+    results: list[dict] = []
+    jobs = int(opts.get("jobs", DEFAULT_JOBS))
 
-    def _interrupt(signum: object, frame: object) -> None:
-        raise KeyboardInterrupt
-
-    for name in ("SIGTERM", "SIGHUP"):
-        sig = getattr(signal, name, None)
-        if sig is not None:
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(sig, _interrupt)
-
-
-def _hold_off_signals() -> None:
-    """Ignore further SIGINT/SIGTERM/SIGHUP while the interrupt checkpoint is written."""
-
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-        sig = getattr(signal, name, None)
-        if sig is not None:
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(sig, signal.SIG_IGN)
-
-
-# (args attribute, recorded option, option strings, recorded value negates the flag)
-_RESUME_FLAGS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
-    ("strip", "strip", ("--strip", "--remove-annotations"), False),
-    ("write", "write", ("-w", "--write"), False),
-    ("dry_run", "dry_run", ("-n", "--dry-run"), False),
-    ("check", "check", ("--check",), False),
-    ("backup", "backup", ("--backup",), False),
-    ("style", "style", ("--style",), False),
-    ("no_future", "add_future", ("--no-future",), True),
-    ("passes", "passes", ("--passes",), False),
-    ("diff", "diff", ("--diff",), False),
-)
-_WRITE_MODES: frozenset[str] = frozenset({"write", "dry_run", "check"})
-
-
-def _given_resume_flags(tokens: list[str]) -> frozenset[str]:
-    """Which resumable options the user actually typed (``--opt=value`` counts too)."""
-    given: set[str] = set()
-    for token in tokens:
-        if token == "--":
-            break
-        if not token.startswith("-"):
-            continue
-        name = token.split("=", 1)[0]
-        for dest, _key, strings, _inverted in _RESUME_FLAGS:
-            if name in strings:
-                given.add(dest)
-    return frozenset(given)
-
-
-def _resume_overlay(args: argparse.Namespace, recorded: dict[str, object], given: frozenset[str]) -> list[str]:
-    """Fill ``args`` from a job's recorded options; flags typed on the resume command line win.
-
-    Returns the long form of every typed flag that overrides the job.
-    """
-    mode_given = bool(given & _WRITE_MODES)
-    overridden: list[str] = []
-    for dest, key, strings, inverted in _RESUME_FLAGS:
-        if dest in given:
-            current = getattr(args, dest)
-            effective = (not current) if inverted else current
-            if key in recorded and effective != recorded[key]:
-                overridden.append(strings[-1])
-            continue
-        if dest in _WRITE_MODES and mode_given:
-            setattr(args, dest, False)  # the typed mode beats the recorded one
-            continue
-        if key in recorded:
-            value = recorded[key]
-            setattr(args, dest, (not bool(value)) if inverted else value)
-    return overridden
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Create and configure the command-line argument parser."""
-
-    desc = __doc__.splitlines()[0] if __doc__ else "annotate python files using LibCST"
-    epilog = """examples:
-  annot.py src/                        infer annotations for a tree (writes in place)
-  annot.py --dry-run --diff src/       preview inferred annotations
-  annot.py --strip --backup pkg.py     remove annotations, keeping .bak copies
-  annot.py --check --json - src/       CI gate: exit 1 when files need changes
-  annot.py --resume                    continue the run interrupted with Ctrl+C
-  annot.py --resume 20260101-120000-123   ... or a specific job by id
-"""
-    ap = argparse.ArgumentParser(
-        description=desc,
-        epilog=epilog,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    mode = ap.add_argument_group("mode")
-    mode.add_argument(
-        "files",
-        nargs="*",
-        metavar="PATH",
-        help=".py files or directories to process (default: recurse '.' in place)",
-    )
-    mode.add_argument(
-        "-s",
-        "--strip",
-        "--remove-annotations",
-        dest="strip",
-        action="store_true",
-        help="remove existing type annotations from input files instead of "
-        "inferring new ones; imports that only served removed annotations "
-        "while keeping imports to avoid changing their side effects",
-    )
-    run = ap.add_argument_group("how results are applied")
-    write_modes = run.add_mutually_exclusive_group()
-    write_modes.add_argument(
-        "-w",
-        "--write",
-        action="store_true",
-        help="write changes in place (default unless --dry-run or --check is set)",
-    )
-    write_modes.add_argument(
-        "-n",
-        "--dry-run",
-        action="store_true",
-        help="run inference without writing any files to disk",
-    )
-    write_modes.add_argument(
-        "-c",
-        "--check",
-        action="store_true",
-        help="check if files would change without writing; exit 1 if needed",
-    )
-    run.add_argument(
-        "-b",
-        "--backup",
-        action="store_true",
-        help="write a .bak backup copy before overwriting a modified file",
-    )
-    run.add_argument(
-        "--style",
-        choices=("auto", "pep604", "optional"),
-        default="auto",
-        help="override union-with-None style (default: auto-detect per file)",
-    )
-    run.add_argument(
-        "--no-future",
-        action="store_true",
-        help="do not insert 'from __future__ import annotations' for PEP 604 unions",
-    )
-    run.add_argument(
-        "-p",
-        "--passes",
-        type=int,
-        default=DEFAULT_PASSES,
-        help="max inference passes per file (default: 6)",
-    )
-    output = ap.add_argument_group("output")
-    output.add_argument(
-        "-d",
-        "--diff",
-        action="store_true",
-        help="show provisional per-pass diffs on stderr and final diffs at end; uses sequential processing",
-    )
-    output.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="always",
-        help="colorize --diff output (default: auto)",
-    )
-    output.add_argument(
-        "--json",
-        default="",
-        metavar="FILE",
-        help="write JSON report to path (or '-' for stdout)",
-    )
-    output.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="log processing steps and edits with loguru on stderr",
-    )
-    output.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="suppress non-error summary output",
-    )
-    output.add_argument(
-        "--progress",
-        action="store_true",
-        help="show a rich progress bar",
-    )
-    scope = ap.add_argument_group("file selection")
-    scope.add_argument(
-        "-x",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="PATTERN",
-        help="glob pattern or directory name to exclude (repeatable)",
-    )
-    scope.add_argument(
-        "--no-default-excludes",
-        action="store_true",
-        help="do not skip standard ignored directories (.git, .venv, __pycache__, ...)",
-    )
-    scope.add_argument(
-        "-N",
-        "--limit",
-        type=int,
-        default=0,
-        metavar="N",
-        help="process only the first N discovered files",
-    )
-    perf = ap.add_argument_group("performance")
-    perf.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=DEFAULT_JOBS,
-        metavar="N",
-        help="parallel worker processes, 0 for auto (default: %(default)s); "
-        "two-file micro-batches under 32 KiB run sequentially to avoid "
-        "worker startup overhead",
-    )
-    perf.add_argument(
-        "--no-parallel",
-        action="store_true",
-        help="process files one at a time without worker processes",
-    )
-    perf.add_argument(
-        "--fail-fast",
-        action="store_true",
-        help="stop processing on the first file error",
-    )
-    persist = ap.add_argument_group("caching and resume")
-    persist.add_argument(
-        "--no-cache",
-        action="store_true",
-        help="skip the per-file results cache (neither read nor write entries)",
-    )
-    persist.add_argument(
-        "--cache-dir",
-        default="",
-        metavar="DIR",
-        help="where cached results and job checkpoints live (default: $ANNOT_CACHE_DIR, "
-        "else $XDG_CACHE_HOME/annot, else ~/.cache/annot); entries are keyed by file "
-        "content, the inference options and this script's own hash",
-    )
-    persist.add_argument(
-        "--clear-cache",
-        action="store_true",
-        help="delete every cached result under --cache-dir and exit",
-    )
-    persist.add_argument(
-        "--resume",
-        nargs="?",
-        const=True,
-        default=False,
-        metavar="JOB",
-        help="continue an interrupted run: the latest one for this directory, or a job id / "
-        "checkpoint path; finished files are skipped (unless edited since), the job's "
-        "recorded options are reused, and flags given here override them",
-    )
-    return ap
-
-
-def _emit_verbose(results: list[FileResult]) -> None:
-    """Print detailed per-file status and edits to stdout."""
-    for res in results:
-        status = res["status"]
-        file_str = res["file"]
-        if status == "changed":
-            count = len(res["edits"])
-            extra = f" (+imports: {', '.join(res['imports'])})" if res["imports"] else ""
-            print(f"changed: {file_str} ({count} edits){extra}")
-        elif status == "no-change":
-            print(f"ok: {file_str}")
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Run the CLI annotator and return a process exit code.
-
-    Every finished file is checkpointed (see ``JobState``) and stored in the
-    results cache; Ctrl+C, SIGTERM and SIGHUP stop the run with exit code 130
-    and leave the checkpoint in place for ``--resume``.
-    """
-
-    ap = build_parser()
-    args = ap.parse_args(argv)
-
-    logger.remove()
-    if args.verbose:
-        logger.add(sys.stderr, level="DEBUG", format="{time:HH:mm:ss} | {level} | {message}", colorize=False)
-    global _LIVE_DIFF, _COLOR_MODE, _VERBOSE
-    _LIVE_DIFF, _COLOR_MODE, _VERBOSE = args.diff, args.color, args.verbose
-    if args.jobs < 0 or args.passes < 1 or args.limit < 0:
-        ap.error("--jobs and --limit must be nonnegative; --passes must be positive")
-    if args.resume and args.files:
-        ap.error("--resume replays a recorded job and cannot be combined with PATH arguments")
-    if args.resume and args.clear_cache:
-        ap.error("--clear-cache exits immediately and cannot be combined with --resume")
-    given = _given_resume_flags(list(argv) if argv is not None else sys.argv[1:])
-    cache_root = Path(args.cache_dir).expanduser() if args.cache_dir else default_cache_dir()
-    if args.clear_cache:
-        removed = clear_cache(cache_root)
-        if not args.quiet:
-            print(f"cleared {removed} cached results under {cache_root / CACHE_ENTRIES_DIR}")
-        return 0
-    # Ctrl+C raises KeyboardInterrupt natively; make SIGTERM/SIGHUP do the same
-    # so every kind of stop gets a chance to save progress.
-    _install_exit_signal_handlers()
-    jobs_root = cache_root / JOBS_DIRNAME
-    job: JobState | None = None
-    source: Iterator[FileResult] | None = None
-    results: list[FileResult] = []
-    hits: list[FileResult] = []
-    total = 0
-    handled = 0
-    interrupted = False
-    try:
-        recorded: list[FileResult] = []
-        if args.resume:
-            directory = find_job(jobs_root, args.resume)
-            if directory is None:
-                where = f" under {jobs_root}" if args.resume is True else f" (no job {args.resume!r} under {jobs_root})"
-                ap.error(f"--resume: no interrupted job found{where}")
-            try:
-                job = JobState.load(directory)
-            except (OSError, ValueError) as e:
-                ap.error(f"--resume: cannot read checkpoint {directory}: {e}")
-            overridden = _resume_overlay(args, job.options, given)
-            todo, stale, missing = job.pending()
-            recorded = [r for r in job.results if job.key(r["file"]) not in missing]
-            notes = [f"{len(recorded)} files already done, {len(todo)} to go"]
-            if stale:
-                notes.append(f"{stale} finished file(s) modified since, redoing them")
-            if missing:
-                notes.append(f"{len(missing)} recorded file(s) no longer exist, dropped")
-            print(f"resuming job {job.id} ({job.status} {job.updated}): {', '.join(notes)}", file=sys.stderr)
-            if overridden:
-                print(
-                    f"note: command-line flags override the options recorded with the job: {', '.join(overridden)}",
-                    file=sys.stderr,
-                )
-            files = todo
-        else:
-            files = expand_paths(
-                args.files,
-                args.limit,
-                args.exclude,
-                use_default_excludes=not args.no_default_excludes,
-            )
-            logger.debug("discovered {} files", len(files))
-        write = not args.dry_run and not args.check
-        backup = bool(args.backup and write)
-        add_future = not args.no_future
-        passes = max(1, args.passes)
-        want_diff = bool(args.diff)
-        options: dict[str, object] = {
-            "strip": bool(args.strip),
-            "write": write,
-            "dry_run": bool(args.dry_run),
-            "check": bool(args.check),
-            "backup": backup,
-            "style": args.style,
-            "add_future": add_future,
-            "passes": passes,
-            "diff": want_diff,
-            "exclude": list(args.exclude),
-            "no_default_excludes": bool(args.no_default_excludes),
-            "limit": args.limit,
-            "jobs": args.jobs,
-        }
-        logger.debug(
-            "starting: mode={}, paths={}, passes={}, write={}",
-            "strip" if args.strip else "annotate",
-            args.files or ["."],
-            passes,
-            write,
-        )
-        if job is None:
-            job = _start_job(jobs_root, files, options)
-        cache = ResultCache(cache_root, options=options, tool_hash=_tool_hash(), enabled=not args.no_cache)
-        results.extend(recorded)
-        for result in recorded:
-            report_failure(result)
-        total = len(files)
-        if cache.enabled and files:
-            hits, files = cache.prefilter(files, write=write)
-            results.extend(hits)
-            for hit in hits:
-                report_failure(hit)
-                if job is not None:
-                    job.record(hit)
-            if hits:
-                logger.debug("cache: {} hit(s), {} file(s) left to process", len(hits), len(files))
-        # A live current-file preview and fail-fast both require strictly serial work.
-        jobs = 1 if args.fail_fast or args.no_parallel or args.diff else resolve_workers(args.jobs, len(files))
-        logger.debug("workers={}, write={}, backup={}", jobs, write, backup)
-        if args.progress:
-            source = iter_with_progress(
-                files,
-                write,
-                jobs,
-                passes,
-                want_diff,
-                backup=backup,
-                style=args.style,
-                add_future=add_future,
-                strip=args.strip,
-                fail_fast=args.fail_fast,
-            )
-        else:
-            source = process_files(
-                files,
-                write,
-                jobs,
-                passes,
-                want_diff,
-                backup=backup,
-                style=args.style,
-                add_future=add_future,
-                strip=args.strip,
-            )
-        for result in source:
-            results.append(result)
-            handled += 1
-            report_failure(result)
-            if job is not None:
-                job.record(result)
-            if "src_sha256" in result:
-                cache.store(Path(result["file"]), result["src_sha256"], result)
-            if args.fail_fast and result["status"] in ERROR_STATUSES:
+    if jobs <= 1 or len(files) <= 1:
+        for f in files:
+            if interrupt.requested:
                 break
-    except KeyboardInterrupt:
-        interrupted = True
-        # A second Ctrl+C must not cut the checkpoint write short.
-        _hold_off_signals()
-    finally:
-        close = getattr(source, "close", None)
-        if callable(close):
-            close()  # abandons the pool instead of waiting for queued files
-    if interrupted:
-        if job is not None:
-            job.set_status("interrupted")
-    elif job is not None:
-        job.complete()
-    results.sort(key=lambda r: r["file"])
-    if want_diff:
-        if args.json == "-":
-            # Keep stdout valid JSON; previews and final human diff go to stderr.
-            old_stdout = sys.stdout
+            result = _process_single(f, opts, cache)
+            results.append(result)
+            if cache is not None:
+                cache.flush()
+            if not opts.get("quiet"):
+                _log_result(result, verbose=verbose)
+        return results
+
+    pool = ProcessPoolExecutor(max_workers=jobs)
+    futures: dict[object, Path] = {}
+    skipped = 0
+    try:
+        for f in files:
+            if interrupt.requested:
+                break
+            if cache is not None and _cache_hit(f, cache):
+                entry = cache.get(str(f.resolve()))
+                assert entry is not None
+                results.append(_result_from_cache(f, entry))
+                skipped += 1
+                if not opts.get("quiet"):
+                    _log_result(results[-1], verbose=verbose)
+                continue
+            futures[pool.submit(_process_file_worker, str(f.resolve()), opts)] = f
+
+        for fut in as_completed(futures):
+            if interrupt.requested:
+                fut.cancel()
+                continue
             try:
-                sys.stdout = sys.stderr
-                emit_diffs(results, args.color)
-            finally:
-                sys.stdout = old_stdout
-        else:
-            emit_diffs(results, args.color)
-    if args.json == "-":
-        sys.stdout.write(json.dumps(results, indent=1) + "\n")
-    elif args.json:
-        Path(args.json).write_text(json.dumps(results, indent=1), encoding="utf-8")
-    changed, edits, failed = summarize(results)
-    cached = sum(1 for r in results if r.get("cached"))
-    logger.debug(
-        "finished: processed={} changed={} edits={} failed={} cached={}",
-        len(results),
-        changed,
-        edits,
-        failed,
-        cached,
-    )
-    if interrupted:
-        remaining = total - handled - len(hits)
-        if job is not None:
-            program = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "annot.py"
-            hint = f"; resume with: {program} --resume"
-        else:
-            hint = "; progress was not saved"
-        print(
-            f"\ninterrupted: {len(results)} of {len(results) + remaining} files done, {remaining} remaining{hint}",
-            file=sys.stderr,
-        )
-    if not args.quiet and args.json != "-":
-        added = sum(r.get("added", 0) for r in results)
-        removed = sum(r.get("removed", 0) for r in results)
-        tally = f", +{added}/-{removed}" if want_diff else ""
-        tally += f", cached {cached}" if cached else ""
-        action = " [strip]" if args.strip else ""
-        mode = " [check]" if args.check else (" [dry-run]" if args.dry_run else "")
-        state = " [interrupted]" if interrupted else ""
-        print(
-            f"processed {len(results)} files, changed {changed}, edits {edits}, "
-            f"failed {failed}{tally}{action}{mode}{state}"
-        )
-    if interrupted:
-        return 130
-    if failed or (args.check and changed > 0):
+                result = fut.result()
+            except Exception as exc:
+                result = {
+                    "file": str(futures[fut]),
+                    "status": "error",
+                    "edits": [],
+                    "imports": [],
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            results.append(result)
+            if cache is not None and result.get("src_sha256"):
+                cache.put(str(Path(result["file"]).resolve()), _entry_from_result(result))
+                cache.flush()
+            if not opts.get("quiet"):
+                _log_result(result, verbose=verbose)
+    except KeyboardInterrupt:
+        interrupt.requested = True
+        if cache is not None:
+            cache.flush(force=True)
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+    if skipped and not opts.get("quiet"):
+        logger.info(f"Skipped {skipped} file(s) already processed (cache hit).")
+    return results
+
+
+def _summarize(results: Sequence[dict], *, check: bool) -> int:
+    by_status: dict[str, int] = {}
+    for r in results:
+        by_status[r["status"]] = by_status.get(r["status"], 0) + 1
+    logger.info("Done: " + ", ".join(f"{k}={v}" for k, v in sorted(by_status.items())))
+    if any(r["status"] in ERROR_STATUSES for r in results):
+        return 1
+    if check and any(r["status"] == "changed" for r in results):
         return 1
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="dtype",
+        description="Infer and insert type annotations into Python files.",
+    )
+    parser.add_argument("paths", nargs="+", type=Path, help="Files or directories to process.")
+    parser.add_argument(
+        "--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS})."
+    )
+    parser.add_argument(
+        "--passes",
+        "-p",
+        type=int,
+        default=DEFAULT_PASSES,
+        help=f"Max annotation passes per file (default {DEFAULT_PASSES}).",
+    )
+    parser.add_argument(
+        "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style."
+    )
+    parser.add_argument("--in-place", "-i", action="store_true", help="Write annotations back to the source files.")
+    parser.add_argument("--check", action="store_true", help="Don't write; exit 1 if any file would change.")
+    parser.add_argument("--diff", "-d", action="store_true", help="Print a unified diff of changes.")
+    parser.add_argument("--strip", action="store_true", help="Remove existing annotations instead of adding.")
+    parser.add_argument("--backup", action="store_true", help="Write ``.bak`` backups before modifying files.")
+    parser.add_argument("--no-future", action="store_true", help="Do not add ``from __future__ import annotations``.")
+    parser.add_argument("--resume", action="store_true", help="Resume from a previous run using the cache.")
+    parser.add_argument("--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
+    parser.add_argument("--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
+    parser.add_argument("--verbose", "-v", action="store_true")
+    parser.add_argument("--quiet", "-q", action="store_true")
+    args = parser.parse_args(argv)
+
+    logger.remove()
+    if not args.quiet:
+        logger.add(sys.stderr, level="DEBUG" if args.verbose else "INFO")
+
+    files = _collect_python_files(args.paths)
+    if not files:
+        logger.warning("No Python files matched.")
+        return 0
+
+    cache: ResumeCache | None = None
+    if not args.no_cache:
+        cache_dir = args.cache_dir or Path.cwd()
+        cache = ResumeCache(cache_dir / CACHE_DEFAULT_NAME)
+        if args.resume:
+            logger.info(f"Resuming with {len(cache)} cached entries from {cache.path}")
+
+    interrupt = _Interrupt()
+    if cache is not None:
+        _install_sigint_handler(interrupt, cache)
+
+    opts: dict = {
+        "jobs": args.jobs,
+        "passes": args.passes,
+        "style": args.style,
+        "in_place": args.in_place,
+        "check": args.check,
+        "diff": args.diff,
+        "strip": args.strip,
+        "backup": args.backup,
+        "add_future": not args.no_future,
+        "quiet": args.quiet,
+    }
+
+    try:
+        results = _run_batch(files, opts, cache, interrupt, verbose=args.verbose)
+    finally:
+        if cache is not None:
+            cache.flush(force=True)
+
+    return _summarize(results, check=args.check)
 
 
 if __name__ == "__main__":

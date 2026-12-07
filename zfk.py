@@ -84,9 +84,9 @@ from pathlib import Path
 from typing import Any
 
 VERSION: str = "2.0.0"
-STATE_DIR_NAME: str = ".unused-imports"
-CACHE_NAME: str = "cache.json"
-UNDO_NAME: str = "undo.json"
+STATE_DIR_NAME: str = ".afk_cache"
+CACHE_NAME: str = ".cache.json"
+UNDO_NAME: str = ".undo.json"
 JOURNAL_KEEP_SESSIONS: int = 10
 DEFAULT_WORKERS: int = 4
 DEFAULT_MAX_FILE_BYTES: int = 8 * 1024 * 1024
@@ -100,7 +100,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
-    ".tox",
+    ".afk_cache",
     ".nox",
     ".venv",
     "venv",

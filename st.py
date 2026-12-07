@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
-bfrom __future__ import annotations
+from __future__ import annotations
 
 import argparse
 import base64
@@ -27,8 +27,6 @@ VFS_PREFIX = "/st_vfs"
 
 class BuildError(Exception):
     pass
-
-
 
 
 def _pattern_variants(pattern: str) -> list[list[str]]:
@@ -68,7 +66,6 @@ def _matches(pattern: str, segments: list[str]) -> bool:
 
 def _any_match(patterns: tuple[str, ...], segments: list[str]) -> bool:
     return any(_matches(p, segments) for p in patterns)
-
 
 
 _DENIED_DIR_PATTERNS = (
@@ -115,8 +112,6 @@ def _denied(parts: tuple[str, ...]) -> bool:
     return False
 
 
-
-
 def _read_source(path: Path) -> str:
     raw = path.read_bytes()
     encoding = "utf-8"
@@ -131,8 +126,6 @@ def _read_source(path: Path) -> str:
         raise BuildError(f"{path}: cannot decode as {encoding!r} ({exc})") from exc
     except OSError as exc:
         raise BuildError(f"{path}: cannot read file ({exc})") from exc
-
-
 
 
 @dataclass
@@ -197,7 +190,6 @@ def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
         if pkg_dir.is_dir() and any(pkg_dir.rglob("*.py")):
             return _Target("package", name, pkg_dir.resolve(), namespace=True)
     raise BuildError(f"could not find module or package named {name!r} (searched --search-path entries and sys.path)")
-
 
 
 _SYNTH_INIT = "# synthesized by st: namespace package without __init__.py\n"
@@ -334,8 +326,6 @@ def _collect(
     return bundle
 
 
-
-
 def _b64_literal(data: bytes, width: int = 88) -> str:
     text = base64.b64encode(data).decode("ascii")
     if not text:
@@ -398,7 +388,6 @@ def _banner(bundle: _Bundle, entry: str | None, compress: bool, header_lines: li
         lines.append("")
         lines.extend(header_lines)
     return "\n".join("# " + ln for ln in lines)
-
 
 
 _RUNTIME_TEMPLATE = r'''# ---------------------------------------------------------------------------
@@ -831,8 +820,6 @@ if __name__ == "__main__":
 '''
 
 
-
-
 def _render(bundle: _Bundle, entry: str | None, *, compress: bool, shebang: bool, header: str | None) -> str:
     modules_b64 = {name: src.encode("utf-8") for name, src in bundle.modules.items()}
     data_b64 = dict(bundle.data)
@@ -905,8 +892,6 @@ def _validate_modules(bundle: _Bundle) -> None:
             raise BuildError(f"module {name!r} does not compile: {exc}") from exc
 
 
-
-
 def tape(
     target: str | os.PathLike[str],
     output: str | os.PathLike[str] | None = None,
@@ -955,8 +940,6 @@ def tape(
     if shebang:
         out_path.chmod(out_path.stat().st_mode | 0o755)
     return out_path
-
-
 
 
 def _build_parser() -> argparse.ArgumentParser:

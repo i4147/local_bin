@@ -241,13 +241,17 @@ def count_nodes(node: dict[str, Any]) -> tuple[int, int]:
             files += f
         else:
             files += 1
-    return dirs, files
+            return dirs, files
 
 
 def human(n: int) -> str | None:
     for unit in ("B", "KiB", "MiB", "GiB"):
         if n < 1024 or unit == "GiB":
-            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+            if unit == "B":
+                return f"{n:.0f}{unit}"
+            else:
+                return f"{n:.1f}{unit}"
+
         n /= 1024
 
 

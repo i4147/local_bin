@@ -1,11 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-import_localizer: Refactor module-level Python imports into the functions and classes
-that exclusively use them, powered by LibCST scope analysis.
-"""
-
-from __future__ import annotations
-
+# use libcst for altering python code
+# verify result code before writing to file
+# add support for saving progress when interrupted with ctrl+c, and continue prev job based on saved progress
+# add cache support
+# add other functionalities,features & flags that you recommend,
+# by preserving script's orig behaviour & functionality, and return the full refactored & type-annotated code, in one markdown block.
 import argparse
 import ast
 import difflib
@@ -19,7 +18,18 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import (
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Literal,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import libcst as cst
 from libcst.metadata import BuiltinAssignment, GlobalScope, MetadataWrapper, ParentNodeProvider, Scope, ScopeProvider
@@ -57,9 +67,318 @@ DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset({
 
 PY_EXTENSIONS: frozenset[str] = frozenset({".py", ".pyw"})
 
+# Set of standard-library top-level module names, used by `--third-party-only`
+# to distinguish stdlib imports from third-party imports.
+if hasattr(sys, "stdlib_module_names"):
+    STDLIB_MODULES: frozenset[str] = frozenset(sys.stdlib_module_names)
+else:  # pragma: no cover -- fallback for Python < 3.10
+    STDLIB_MODULES = frozenset({
+        "__future__",
+        "_abc",
+        "_ast",
+        "_asyncio",
+        "_bisect",
+        "_blake2",
+        "_bootlocale",
+        "_bz2",
+        "_codecs",
+        "_collections",
+        "_collections_abc",
+        "_compat_pickle",
+        "_compression",
+        "_contextvars",
+        "_csv",
+        "_ctypes",
+        "_curses",
+        "_datetime",
+        "_dbm",
+        "_decimal",
+        "_elementtree",
+        "_frozen_importlib",
+        "_frozen_importlib_external",
+        "_functools",
+        "_gdbm",
+        "_hashlib",
+        "_heapq",
+        "_imp",
+        "_io",
+        "_json",
+        "_locale",
+        "_lsprof",
+        "_lzma",
+        "_markupbase",
+        "_md5",
+        "_msi",
+        "_multibytecodec",
+        "_multiprocessing",
+        "_opcode",
+        "_operator",
+        "_osx_support",
+        "_overlapped",
+        "_pickle",
+        "_posixshmem",
+        "_posixsubprocess",
+        "_py_abc",
+        "_pydecimal",
+        "_pyio",
+        "_queue",
+        "_random",
+        "_sha1",
+        "_sha256",
+        "_sha3",
+        "_sha512",
+        "_signal",
+        "_sitebuiltins",
+        "_socket",
+        "_sqlite3",
+        "_sre",
+        "_ssl",
+        "_stat",
+        "_statistics",
+        "_string",
+        "_strptime",
+        "_struct",
+        "_symtable",
+        "_thread",
+        "_threading_local",
+        "_tkinter",
+        "_tracemalloc",
+        "_uuid",
+        "_warnings",
+        "_weakref",
+        "_weakrefset",
+        "_winapi",
+        "abc",
+        "aifc",
+        "antigravity",
+        "argparse",
+        "array",
+        "ast",
+        "asynchat",
+        "asyncio",
+        "asyncore",
+        "atexit",
+        "audioop",
+        "base64",
+        "bdb",
+        "binascii",
+        "binhex",
+        "bisect",
+        "builtins",
+        "bz2",
+        "cProfile",
+        "calendar",
+        "cgi",
+        "cgitb",
+        "chunk",
+        "cmath",
+        "cmd",
+        "code",
+        "codecs",
+        "codeop",
+        "collections",
+        "colorsys",
+        "compileall",
+        "concurrent",
+        "configparser",
+        "contextlib",
+        "contextvars",
+        "copy",
+        "copyreg",
+        "crypt",
+        "csv",
+        "ctypes",
+        "curses",
+        "dataclasses",
+        "datetime",
+        "dbm",
+        "decimal",
+        "difflib",
+        "dis",
+        "distutils",
+        "doctest",
+        "dummy_threading",
+        "email",
+        "encodings",
+        "ensurepip",
+        "enum",
+        "errno",
+        "faulthandler",
+        "fcntl",
+        "filecmp",
+        "fileinput",
+        "fnmatch",
+        "formatter",
+        "fpectl",
+        "fractions",
+        "ftplib",
+        "functools",
+        "gc",
+        "genericpath",
+        "getopt",
+        "getpass",
+        "gettext",
+        "glob",
+        "graphlib",
+        "grp",
+        "gzip",
+        "hashlib",
+        "heapq",
+        "hmac",
+        "html",
+        "http",
+        "idlelib",
+        "imaplib",
+        "imghdr",
+        "imp",
+        "importlib",
+        "inspect",
+        "io",
+        "ipaddress",
+        "itertools",
+        "json",
+        "keyword",
+        "lib2to3",
+        "linecache",
+        "locale",
+        "logging",
+        "lzma",
+        "macpath",
+        "mailbox",
+        "mailcap",
+        "marshal",
+        "math",
+        "mimetypes",
+        "mmap",
+        "modulefinder",
+        "msilib",
+        "msvcrt",
+        "multiprocessing",
+        "netrc",
+        "nis",
+        "nntplib",
+        "nt",
+        "ntpath",
+        "nturl2path",
+        "numbers",
+        "opcode",
+        "operator",
+        "optparse",
+        "os",
+        "ossaudiodev",
+        "parser",
+        "pathlib",
+        "pdb",
+        "pickle",
+        "pickletools",
+        "pipes",
+        "pkgutil",
+        "platform",
+        "plistlib",
+        "poplib",
+        "posix",
+        "posixpath",
+        "pprint",
+        "profile",
+        "pstats",
+        "pty",
+        "pwd",
+        "py_compile",
+        "pyclbr",
+        "pydoc",
+        "pydoc_data",
+        "pyexpat",
+        "queue",
+        "quopri",
+        "random",
+        "re",
+        "readline",
+        "reprlib",
+        "resource",
+        "rlcompleter",
+        "runpy",
+        "sched",
+        "secrets",
+        "select",
+        "selectors",
+        "shelve",
+        "shlex",
+        "shutil",
+        "signal",
+        "site",
+        "smtpd",
+        "smtplib",
+        "sndhdr",
+        "socket",
+        "socketserver",
+        "spwd",
+        "sqlite3",
+        "sre_compile",
+        "sre_constants",
+        "sre_parse",
+        "ssl",
+        "stat",
+        "statistics",
+        "string",
+        "stringprep",
+        "struct",
+        "subprocess",
+        "sunau",
+        "symbol",
+        "symtable",
+        "sys",
+        "sysconfig",
+        "syslog",
+        "tabnanny",
+        "tarfile",
+        "telnetlib",
+        "tempfile",
+        "termios",
+        "test",
+        "textwrap",
+        "this",
+        "threading",
+        "time",
+        "timeit",
+        "tkinter",
+        "token",
+        "tokenize",
+        "trace",
+        "traceback",
+        "tracemalloc",
+        "tty",
+        "turtle",
+        "turtledemo",
+        "types",
+        "typing",
+        "unicodedata",
+        "unittest",
+        "urllib",
+        "uu",
+        "uuid",
+        "venv",
+        "warnings",
+        "wave",
+        "weakref",
+        "webbrowser",
+        "winreg",
+        "winsound",
+        "wsgiref",
+        "xdrlib",
+        "xml",
+        "xmlrpc",
+        "zipapp",
+        "zipfile",
+        "zipimport",
+        "zlib",
+        "zoneinfo",
+    })
+
 # ---------------------------------------------------------------------------
 # Data Structures
 # ---------------------------------------------------------------------------
+
+ImportKind = Literal["stdlib", "third_party", "local"]
 
 
 @dataclass(frozen=True)
@@ -100,6 +419,62 @@ class FileSnapshot:
 
 
 # ---------------------------------------------------------------------------
+# Import Classification (stdlib / third-party / local)
+# ---------------------------------------------------------------------------
+
+
+def _get_import_root_module(binding: ImportedBinding) -> Optional[str]:
+    """
+    Return the top-level module name introduced by a binding, or ``None`` for
+    relative (i.e. local) imports or unrecognized forms.
+
+    Examples:
+        ``import os.path``            -> ``"os"``
+        ``import os.path as osp``     -> ``"os"``
+        ``from os.path import join``  -> ``"os"``
+        ``from . import sibling``     -> ``None``
+    """
+    if binding.relative_dots:
+        return None
+
+    if binding.is_from_import:
+        node = binding.module_node
+        if node is None:
+            return None
+        root: cst.CSTNode = node
+        while isinstance(root, cst.Attribute):
+            root = root.value
+        return root.value if isinstance(root, cst.Name) else None
+
+    root = binding.original_name
+    while isinstance(root, cst.Attribute):
+        root = root.value
+    return root.value if isinstance(root, cst.Name) else None
+
+
+def classify_import(binding: ImportedBinding) -> ImportKind:
+    """
+    Classify an import binding as ``"stdlib"``, ``"third_party"``, or
+    ``"local"``.
+
+    Notes:
+        * Relative imports are always considered local.
+        * Non-relative imports whose root module appears in
+          :data:`STDLIB_MODULES` are stdlib.
+        * Everything else is treated as third-party. Without a project-aware
+          resolver we cannot reliably distinguish a first-party package from
+          a third-party one, so this mirrors the heuristic used by tools like
+          ``isort`` and ``pylint`` (in their default, unconfigured mode).
+    """
+    root = _get_import_root_module(binding)
+    if root is None:
+        return "local"
+    if root in STDLIB_MODULES:
+        return "stdlib"
+    return "third_party"
+
+
+# ---------------------------------------------------------------------------
 # Scope & Safety Analyzer
 # ---------------------------------------------------------------------------
 
@@ -110,12 +485,13 @@ class ImportSafetyAnalyzer:
     safely be relocated into function or class scopes.
     """
 
-    def __init__(self, wrapper: MetadataWrapper) -> None:
+    def __init__(self, wrapper: MetadataWrapper, *, third_party_only: bool = False) -> None:
         self.wrapper = wrapper
         self.module = wrapper.module
         self.scopes: dict[cst.CSTNode, Scope] = wrapper.resolve(ScopeProvider)
         self.parents: dict[cst.CSTNode, cst.CSTNode] = wrapper.resolve(ParentNodeProvider)
         self.module_scope: Optional[Scope] = self.scopes.get(self.module)
+        self.third_party_only = third_party_only
 
     def analyze(
         self,
@@ -143,6 +519,10 @@ class ImportSafetyAnalyzer:
         insertions: dict[cst.FunctionDef | cst.ClassDef, list[ImportedBinding]] = defaultdict(list)
 
         for bound_name, binding in top_level_bindings.items():
+            # Optional restriction: only relocate third-party imports
+            if self.third_party_only and classify_import(binding) != "third_party":
+                continue
+
             if not self._is_binding_safe_to_move(
                 bound_name=bound_name,
                 binding=binding,
@@ -759,6 +1139,7 @@ def refactor_file(
     path: Path,
     write: bool,
     compute_diff: bool,
+    third_party_only: bool = False,
 ) -> RefactorResult:
     """Parse, analyze, transform, validate, and optionally persist a single Python file."""
     try:
@@ -772,7 +1153,7 @@ def refactor_file(
     try:
         cst_module = cst.parse_module(source)
         wrapper = MetadataWrapper(cst_module)
-        analyzer = ImportSafetyAnalyzer(wrapper)
+        analyzer = ImportSafetyAnalyzer(wrapper, third_party_only=third_party_only)
         removals, insertions = analyzer.analyze()
     except cst.ParserSyntaxError as exc:
         return RefactorResult(path=path, changed=False, error=f"CST parse error: {exc}")
@@ -1007,6 +1388,15 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Report intended changes without writing files to disk.",
     )
     parser.add_argument(
+        "--third-party-only",
+        action="store_true",
+        help=(
+            "Only localize imports from third-party packages; stdlib and relative "
+            "imports are left untouched. Without this flag all safely-relocatable "
+            "imports are localized (default behaviour)."
+        ),
+    )
+    parser.add_argument(
         "-j",
         "--jobs",
         default="auto",
@@ -1048,6 +1438,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     read_only_mode = args.check or args.diff or args.dry_run
     write_changes = not read_only_mode
     compute_diff = args.diff
+    third_party_only = args.third_party_only
 
     excludes = DEFAULT_EXCLUDE_DIRS | frozenset(args.exclude)
     target_paths = [Path(p) for p in args.paths]
@@ -1062,15 +1453,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         logger.info("No Python files found.")
         return EXIT_OK
 
-    logger.debug(f"Scanning {len(files)} file(s) using {workers} worker(s)...")
+    if third_party_only:
+        logger.debug(f"Scanning {len(files)} file(s) using {workers} worker(s) (third-party imports only)...")
+    else:
+        logger.debug(f"Scanning {len(files)} file(s) using {workers} worker(s)...")
 
     results: list[RefactorResult] = []
     if workers == 1 or len(files) == 1:
         for fpath in files:
-            results.append(refactor_file(fpath, write=write_changes, compute_diff=compute_diff))
+            results.append(
+                refactor_file(
+                    fpath,
+                    write=write_changes,
+                    compute_diff=compute_diff,
+                    third_party_only=third_party_only,
+                )
+            )
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            future_map = {pool.submit(refactor_file, fpath, write_changes, compute_diff): fpath for fpath in files}
+            future_map = {
+                pool.submit(refactor_file, fpath, write_changes, compute_diff, third_party_only): fpath
+                for fpath in files
+            }
             for future in as_completed(future_map):
                 fpath = future_map[future]
                 try:
