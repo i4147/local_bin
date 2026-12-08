@@ -9,6 +9,7 @@ from pathlib import Path
 from dh import SKIP_DIRS, unique_path
 from loguru import logger
 
+
 SCRIPT_NAME: str = Path(__file__).name
 
 
@@ -141,11 +142,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Rename files using template with sequential numbering.",
     )
     parser.add_argument(
+        "-d",
         "--dry-run",
         action="store_true",
         help="Show what would be renamed without actually doing it.",
     )
     parser.add_argument(
+        "-R",
         "--recursive",
         action="store_true",
         help="Process directories recursively.",

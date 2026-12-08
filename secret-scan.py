@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Offline, explainable secret scanner. Requires Python 3.11+; no dependencies."""
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any, Iterable
 
 from dh import SKIP_DIRS
 
+
 MAX_FILE_BYTES: int = 1_000_000
 SECRET_NAME = re.compile(r"(?i)(key|secret|token|pass(?:word)?|cred(?:ential)?|sig|hmac|auth)")
 PLACEHOLDER = re.compile(
@@ -26,21 +28,17 @@ PLACEHOLDER = re.compile(
     r"example|placeholder|your[_ -]?(?:key|token|secret)|"
     r"dummy|not-a-secret)"
 )
-ASSIGNMENT_RE = re.compile(
-    r"""(?ix)
+ASSIGNMENT_RE = re.compile(r"""(?ix)
     \b(?P<name>[A-Za-z_]\w*)\b\s*[:=]\s*
     (?P<quote>['"])(?P<value>[^'"\r\n]{12,})(?P=quote)
-    """
-)
-KNOWN_TOKEN_RE = re.compile(
-    r"""(?x)
+    """)
+KNOWN_TOKEN_RE = re.compile(r"""(?x)
     \b(?:AKIA[0-9A-Z]{16}|
        gh[pousr]_[A-Za-z0-9_]{20,}|
        github_pat_[A-Za-z0-9_]{20,}|
        xox[baprs]-[A-Za-z0-9-]{10,}|
        sk_(?:live|test)_[A-Za-z0-9]{12,})
-    """
-)
+    """)
 URL_USERINFO_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
 AUTH_CONTEXT_RE = re.compile(
     r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|"

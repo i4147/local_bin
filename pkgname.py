@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """pkgname: check whether a PyPI package name is available.
 
 Usage::
@@ -47,6 +48,7 @@ from loguru import logger
 from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+
 
 _msgpack: Any
 try:
@@ -1361,44 +1363,50 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pkgname",
         description="Check whether a PyPI package name is available.",
     )
-    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("-V", "--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", metavar="{check,index}")
 
     check = sub.add_parser("check", help="Check a package name.")
     check.add_argument("name", help="Package name to check.")
     check.add_argument(
+        "-s",
         "--source",
         choices=[m.value for m in SourceMode],
         default=SourceMode.auto.value,
         help="Data-source mode (default: %(default)s).",
     )
-    check.add_argument("--index", type=Path, default=None, help="Path to pip.json.")
-    check.add_argument("--json", action="store_true", help="Emit machine-readable JSON only.")
+    check.add_argument("-i", "--index", type=Path, default=None, help="Path to pip.json.")
+    check.add_argument("-j", "--json", action="store_true", help="Emit machine-readable JSON only.")
     check.add_argument(
+        "-r",
         "--recommend",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Force or disable recommendations (default: only when not AVAILABLE).",
     )
     check.add_argument(
+        "-l",
         "--limit",
         type=_int_at_least(1),
         default=DEFAULT_LIMIT,
         help="Max recommendations (default: %(default)s).",
     )
     check.add_argument(
+        "-d",
         "--distance",
         type=_int_at_least(0),
         default=DEFAULT_DISTANCE,
         help="Levenshtein threshold (default: %(default)s).",
     )
     check.add_argument(
+        "-t",
         "--timeout",
         type=_float_at_least(0.1),
         default=DEFAULT_TIMEOUT,
         help="Per-request timeout in seconds (default: %(default)s).",
     )
     check.add_argument(
+        "-c",
         "--concurrency",
         type=_int_at_least(1),
         default=DEFAULT_CONCURRENCY,
@@ -1408,9 +1416,9 @@ def build_parser() -> argparse.ArgumentParser:
     check.set_defaults(func=cmd_check)
 
     index = sub.add_parser("index", help="Show local index statistics.")
-    index.add_argument("--index", type=Path, default=None, help="Path to pip.json.")
-    index.add_argument("--rebuild", action="store_true", help="Ignore cache and rebuild.")
-    index.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
+    index.add_argument("-I", "--index", type=Path, default=None, help="Path to pip.json.")
+    index.add_argument("-R", "--rebuild", action="store_true", help="Ignore cache and rebuild.")
+    index.add_argument("-J", "--json", action="store_true", help="Emit machine-readable JSON.")
     index.add_argument("-v", "--verbose", action="store_true", help="Verbose logging to stderr.")
     index.set_defaults(func=cmd_index)
 

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Audit and safely apply a plain dotfiles repository."""
 
 from __future__ import annotations
@@ -10,7 +11,6 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
 import stat
 import sys
@@ -19,6 +19,7 @@ import time
 import tomllib
 from pathlib import Path
 from typing import Any, Iterable
+
 
 MANIFEST_NAME: str = ".dotsync.toml"
 MAX_FILE_SIZE: int = 5 * 1024 * 1024
@@ -609,23 +610,23 @@ def build_parser() -> argparse.ArgumentParser:
         prog="dotsync",
         description="Audit dotfiles for drift, then apply one selected target safely.",
     )
-    parser.add_argument("--repo", help="dotfiles repo root (defaults to current/ancestor)")
-    parser.add_argument("--home", default=str(Path.home()), help="home directory (default: %(default)s)")
+    parser.add_argument("-r", "--repo", help="dotfiles repo root (defaults to current/ancestor)")
+    parser.add_argument("-h", "--home", default=str(Path.home()), help="home directory (default: %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     scan = sub.add_parser("scan", help="classify managed files and optionally find candidates")
-    scan.add_argument("--untracked", action="store_true", help="also report likely unmanaged dotfiles")
+    scan.add_argument("-u", "--untracked", action="store_true", help="also report likely unmanaged dotfiles")
 
     drift = sub.add_parser("drift", help="show diffs for copied/template files that drifted")
-    drift.add_argument("--word-diff", action="store_true", help="add word-level change markers")
+    drift.add_argument("-w", "--word-diff", action="store_true", help="add word-level change markers")
 
     apply = sub.add_parser("apply", help="apply exactly one managed target")
-    apply.add_argument("--only", required=True, metavar="PATH", help="target path to apply")
+    apply.add_argument("-o", "--only", required=True, metavar="PATH", help="target path to apply")
 
     adopt = sub.add_parser("adopt", help="copy an existing file into the repo and manage it")
     adopt.add_argument("path", help="existing path under HOME")
     adopt.add_argument(
-        "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)"
+        "-a", "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)"
     )
 
     sub.add_parser("secrets", help="report likely secrets in managed repo files")

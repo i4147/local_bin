@@ -21,6 +21,7 @@ import numpy as np
 from loguru import logger
 from PIL import Image, ImageOps
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -2000,10 +2001,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="FMT",
         help="symbols|sixels|kitty|iterm|auto (default: symbols or auto-detected)",
     )
-    parser.add_argument("--symbols", default=None, metavar="SPEC", help="output symbols (see below)")
-    parser.add_argument("--fill", default=None, metavar="SPEC", help="fill symbols for gradients")
+    parser.add_argument("-S", "--symbols", default=None, metavar="SPEC", help="output symbols (see below)")
+    parser.add_argument("-F", "--fill", default=None, metavar="SPEC", help="fill symbols for gradients")
     parser.add_argument(
-        "--color-space", choices=["rgb", "din99d"], default=None, help="color distance metric (default: din99d)"
+        "-C", "--color-space", choices=["rgb", "din99d"], default=None, help="color distance metric (default: din99d)"
     )
     parser.add_argument(
         "-w",
@@ -2014,13 +2015,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="work factor; 1-2 uses nearest-neighbor scaling (default: 5)",
     )
     parser.add_argument(
-        "--dither", choices=["none", "ordered", "diffusion", "noise"], default=None, help="dither mode (default: none)"
+        "-d",
+        "--dither",
+        choices=["none", "ordered", "diffusion", "noise"],
+        default=None,
+        help="dither mode (default: none)",
     )
     parser.add_argument(
-        "--dither-intensity", type=float, default=None, metavar="0..1", help="dither intensity (default: 1.0)"
+        "-D", "--dither-intensity", type=float, default=None, metavar="0..1", help="dither intensity (default: 1.0)"
     )
-    parser.add_argument("--dither-grain", default=None, metavar="WxH", help="dither grain size, 1/2/4/8 (default: 4x4)")
     parser.add_argument(
+        "-i", "--dither-grain", default=None, metavar="WxH", help="dither grain size, 1/2/4/8 (default: 4x4)"
+    )
+    parser.add_argument(
+        "-n",
         "--no-preprocess",
         dest="preprocess",
         action="store_false",
@@ -2035,22 +2043,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="0..1",
         help="transparency threshold (default: 0.5; 1.0 = opaque)",
     )
-    parser.add_argument("--fg", default=None, metavar="COLOR", help="default foreground color")
-    parser.add_argument("--bg", default=None, metavar="COLOR", help="default background color")
-    parser.add_argument("--fg-only", action="store_true", default=False, help="never emit background colors")
-    parser.add_argument("--invert", action="store_true", default=False, help="swap foreground and background colors")
-    parser.add_argument("--stretch", action="store_true", default=False, help="stretch image to fill output dimensions")
+    parser.add_argument("-g", "--fg", default=None, metavar="COLOR", help="default foreground color")
+    parser.add_argument("-b", "--bg", default=None, metavar="COLOR", help="default background color")
+    parser.add_argument("-G", "--fg-only", action="store_true", default=False, help="never emit background colors")
     parser.add_argument(
-        "--align", choices=["start", "center", "end"], default=None, help="horizontal alignment (default: start)"
+        "-I", "--invert", action="store_true", default=False, help="swap foreground and background colors"
     )
     parser.add_argument(
+        "-T", "--stretch", action="store_true", default=False, help="stretch image to fill output dimensions"
+    )
+    parser.add_argument(
+        "-a", "--align", choices=["start", "center", "end"], default=None, help="horizontal alignment (default: start)"
+    )
+    parser.add_argument(
+        "-A",
         "--animate",
         dest="animate",
         action="store_true",
         default=None,
         help="dump all frames of animated input (default)",
     )
-    parser.add_argument("--still", dest="animate", action="store_false")
+    parser.add_argument("-l", "--still", dest="animate", action="store_false")
     parser.add_argument(
         "-V",
         "--version",

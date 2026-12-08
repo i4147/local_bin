@@ -20,6 +20,7 @@ import libcst as cst
 from libcst.codemod import CodemodContext
 from libcst.codemod.visitors import AddImportsVisitor
 
+
 SKIP_DIRS: set[str] = {
     ".git",
     ".hg",
@@ -779,28 +780,35 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("-b", "--backup", action="store_true", help="write FILE.py.bak before modifying a file")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("-n", "--dry-run", action="store_true", help="report what would change, write nothing")
-    mode.add_argument("--apply", action="store_true", help="modify files in place (default)")
+    mode.add_argument("-a", "--apply", action="store_true", help="modify files in place (default)")
     ap.add_argument("-d", "--diff", action="store_true", help="show a (colored) unified diff")
     ap.add_argument(
-        "--color", choices=("auto", "always", "never"), default="auto", help="colorize diff output (default: auto)"
+        "-c",
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="colorize diff output (default: auto)",
     )
-    ap.add_argument("--no-returns", action="store_true", help="skip return-type annotations")
+    ap.add_argument("-N", "--no-returns", action="store_true", help="skip return-type annotations")
     ap.add_argument(
-        "--no-vars", action="store_true", help="skip annotating variables entirely (module, class and local)"
+        "-o", "--no-vars", action="store_true", help="skip annotating variables entirely (module, class and local)"
     )
     ap.add_argument(
+        "-C",
         "--class-vars",
         action="store_true",
         help="also annotate class-body variables (skips decorated classes, "
         "Enum/NamedTuple/TypedDict/Protocol/pydantic-like classes)",
     )
     ap.add_argument(
+        "-l",
         "--local-vars",
         action="store_true",
         help="also annotate local variables inside functions (only names bound "
         "exactly once in the function and never global/nonlocal)",
     )
     ap.add_argument(
+        "-B",
         "--bare-containers",
         action="store_true",
         help="emit bare 'list'/'dict'/... instead of 'list[str]'/'dict[Any, Any]'... "

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """db-query: run named SQL shortcuts or ad-hoc SQL with bound parameters.
 
 Core dependency: sqlglot
@@ -14,7 +15,6 @@ import decimal
 import json
 import os
 import re
-import shlex
 import sqlite3
 import sys
 import threading
@@ -32,7 +32,6 @@ try:
 except ImportError:
     sqlglot = None
     exp = None
-
 
 # ---------- Query metadata and parameter handling ----------
 
@@ -665,6 +664,7 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def expand_env(value: str) -> str:
+
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in os.environ:
@@ -702,18 +702,20 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("command", nargs="?", help="query name, SQL, or list/run/explain/init")
     parser.add_argument("arguments", nargs="*", help="NAME=VALUE parameters; run accepts a file path")
-    parser.add_argument("--config", default="db-query.toml")
-    parser.add_argument("--url", help="Database URL (overrides config)")
-    parser.add_argument("--dialect", help="SQL dialect for parsing, e.g. postgres, mysql, sqlite, duckdb")
-    parser.add_argument("--format", choices=["table", "json", "csv", "markdown"], default="table")
-    parser.add_argument("--out", help="Write output to a file")
-    parser.add_argument("--set", dest="sets", action="append", default=[], metavar="NAME=VALUE")
-    parser.add_argument("--limit", type=int, default=1000, help="Maximum rows to display; 0 disables the cap")
-    parser.add_argument("--write", action="store_true", help="Allow parsed write statements")
-    parser.add_argument("--force", action="store_true", help="Acknowledge that parse failures skip SQL checks")
-    parser.add_argument("--timeout", type=float, help="Query timeout in seconds")
-    parser.add_argument("--tz", help="Display timezone: UTC or an offset such as +02:00")
-    parser.add_argument("--show-url", action="store_true", help="Print the configured URL with its password masked")
+    parser.add_argument("-c", "--config", default="db-query.toml")
+    parser.add_argument("-u", "--url", help="Database URL (overrides config)")
+    parser.add_argument("-d", "--dialect", help="SQL dialect for parsing, e.g. postgres, mysql, sqlite, duckdb")
+    parser.add_argument("-f", "--format", choices=["table", "json", "csv", "markdown"], default="table")
+    parser.add_argument("-o", "--out", help="Write output to a file")
+    parser.add_argument("-s", "--set", dest="sets", action="append", default=[], metavar="NAME=VALUE")
+    parser.add_argument("-l", "--limit", type=int, default=1000, help="Maximum rows to display; 0 disables the cap")
+    parser.add_argument("-w", "--write", action="store_true", help="Allow parsed write statements")
+    parser.add_argument("-F", "--force", action="store_true", help="Acknowledge that parse failures skip SQL checks")
+    parser.add_argument("-t", "--timeout", type=float, help="Query timeout in seconds")
+    parser.add_argument("-T", "--tz", help="Display timezone: UTC or an offset such as +02:00")
+    parser.add_argument(
+        "-S", "--show-url", action="store_true", help="Print the configured URL with its password masked"
+    )
     return parser
 
 

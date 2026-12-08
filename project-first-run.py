@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Read-only setup diagnosis for unfamiliar Python repositories.
 
 This program never runs repository code or shell commands. It reads configuration
@@ -20,6 +21,7 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
+
 
 SKIP_DIRS = {
     ".git",
@@ -549,8 +551,8 @@ def main() -> int:
         description="Read-only setup diagnosis; never runs repository commands or code.",
     )
     parser.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
-    parser.add_argument("--json", action="store_true", help="emit the report as JSON")
-    parser.add_argument("--script", action="store_true", help="print suggested commands only; never execute them")
+    parser.add_argument("-j", "--json", action="store_true", help="emit the report as JSON")
+    parser.add_argument("-s", "--script", action="store_true", help="print suggested commands only; never execute them")
     parser.add_argument("doctor", nargs="?", choices=["doctor"], help=argparse.SUPPRESS)
     args = parser.parse_args()
 

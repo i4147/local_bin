@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 resolve_reqs.py — resolve the full dependency tree for one or more packages
 and emit a lock file (requirements.txt, uv-lock-style TOML, JSON, poetry,
@@ -40,6 +41,7 @@ from typing import Any, Literal
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

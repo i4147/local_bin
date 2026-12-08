@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Explain cron schedules, calculate timezone-aware runs, and inspect cron files.
 
 Python 3.11+. Uses only the standard library.
@@ -15,15 +16,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
 import re
 import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 
 UTC = dt.timezone.utc
 
@@ -554,18 +554,18 @@ def main(argv: list[str] | None = None) -> int:
         description="Explain cron expressions and calculate timezone-aware runs.",
     )
     parser.add_argument("expression", nargs="*", help="five-field cron expression or @macro")
-    parser.add_argument("--file", action="append", type=Path, help="cron file to inspect (repeatable)")
-    parser.add_argument("--tz", default="UTC", help="IANA timezone (default: UTC)")
-    parser.add_argument("--next", type=int, default=5, dest="count", help="number of upcoming runs")
-    parser.add_argument("--after", help="calculate runs after an ISO datetime")
-    parser.add_argument("--window", help="inclusive date window: YYYY-MM-DD:YYYY-MM-DD")
+    parser.add_argument("-f", "--file", action="append", type=Path, help="cron file to inspect (repeatable)")
+    parser.add_argument("-t", "--tz", default="UTC", help="IANA timezone (default: UTC)")
+    parser.add_argument("-n", "--next", type=int, default=5, dest="count", help="number of upcoming runs")
+    parser.add_argument("-a", "--after", help="calculate runs after an ISO datetime")
+    parser.add_argument("-w", "--window", help="inclusive date window: YYYY-MM-DD:YYYY-MM-DD")
     parser.add_argument(
-        "--explain-missed", action="store_true", help="include scheduled wall times that fall into DST gaps"
+        "-e", "--explain-missed", action="store_true", help="include scheduled wall times that fall into DST gaps"
     )
-    parser.add_argument("--dst-warnings", action="store_true", help="include DST findings")
-    parser.add_argument("--overlaps", action="store_true", help="check overlapping declared-duration jobs")
-    parser.add_argument("--min-duration", default="0s", help="minimum overlap to report (default: 0s)")
-    parser.add_argument("--json", action="store_true", help="emit JSON")
+    parser.add_argument("-d", "--dst-warnings", action="store_true", help="include DST findings")
+    parser.add_argument("-o", "--overlaps", action="store_true", help="check overlapping declared-duration jobs")
+    parser.add_argument("-m", "--min-duration", default="0s", help="minimum overlap to report (default: 0s)")
+    parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     args = parser.parse_args(argv)
 
     try:

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 switch — start and manage local development projects.
 
@@ -34,6 +35,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "switch" / "projects"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "switch"
@@ -671,10 +673,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("target", nargs="?", help="project name, status, down, ls, or init")
     parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)
-    parser.add_argument("--no-editor", action="store_true", help="do not open the editor")
-    parser.add_argument("--no-services", action="store_true", help="do not start services")
-    parser.add_argument("--plain", action="store_true", help="print a human report, not shell code")
-    parser.add_argument("--shell", choices=("bash", "zsh", "fish"), help="shell for init")
+    parser.add_argument("-n", "--no-editor", action="store_true", help="do not open the editor")
+    parser.add_argument("-N", "--no-services", action="store_true", help="do not start services")
+    parser.add_argument("-p", "--plain", action="store_true", help="print a human report, not shell code")
+    parser.add_argument("-s", "--shell", choices=("bash", "zsh", "fish"), help="shell for init")
     return parser.parse_args(argv)
 
 

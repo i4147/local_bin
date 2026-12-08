@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Group similar files under a directory tree by pairwise similarity score.
 
 CLI entry point; writes Markdown and SVG reports to the output directory unless
@@ -29,6 +30,7 @@ from typing import Annotated, Any
 
 import typer
 from dh import atomic_write, should_skip
+
 
 ROOT = Path.cwd().resolve()
 MAX_FILE_BYTES: int = 2 * 1024 * 1024

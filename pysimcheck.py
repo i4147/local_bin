@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """pysimcheck.py — similarity & dependency scanner for standalone Python scripts.
 
 Scans a directory (default: current working directory) for *.py files and:
@@ -28,11 +29,10 @@ import hashlib
 import html
 import importlib.util
 import json
-import math
 import re
 import struct
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -655,9 +655,9 @@ def main(argv=None):
     ap.add_argument("root", nargs="?", default=".", help="directory to scan (default: .)")
     ap.add_argument("-o", "--output", default="pysimcheck_report.html")
     ap.add_argument("-r", "--requirements", default="requirements.txt")
-    ap.add_argument("--exclude", action="append", default=[], help="dir name to skip (repeatable)")
-    ap.add_argument("--min-lines", type=int, default=1)
-    ap.add_argument("--json", dest="json_out", default=None, help="also dump raw pair data as JSON")
+    ap.add_argument("-e", "--exclude", action="append", default=[], help="dir name to skip (repeatable)")
+    ap.add_argument("-m", "--min-lines", type=int, default=1)
+    ap.add_argument("-j", "--json", dest="json_out", default=None, help="also dump raw pair data as JSON")
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()

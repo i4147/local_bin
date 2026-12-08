@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """unused-imports - find and remove unused imports from Python source files.
 
 A from-scratch, dependency-free rewrite (v2). The earlier versions leaned on
@@ -83,6 +84,7 @@ from multiprocessing import Pool
 from pathlib import Path
 from typing import Any
 
+
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".afk_cache"
 CACHE_NAME: str = ".cache.json"
@@ -144,7 +146,6 @@ exit status:
   2    errors: unreadable/invalid files, write failures, or no valid targets
   130  aborted with Ctrl-C
 """
-
 
 # --------------------------------------------------------------------------- #
 # Logging (built in - no third-party dependency)
@@ -229,7 +230,6 @@ class Log:
 
 
 log = Log()
-
 
 # --------------------------------------------------------------------------- #
 # Output helpers

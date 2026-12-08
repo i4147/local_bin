@@ -4,7 +4,6 @@ import ast
 import json
 import os
 import sys
-from collections import defaultdict
 from datetime import datetime, timezone
 from itertools import combinations
 from multiprocessing import Pool, cpu_count
@@ -20,6 +19,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+
 
 CATEGORIES = ("functions", "classes", "constants")
 SKIP_DIRS = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}

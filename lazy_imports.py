@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Lazy-load imports for the standalone scripts in the repo root.
 
 For every root-level ``*.py`` file, top-level imports (``import X`` /
@@ -1289,11 +1290,11 @@ def default_files(root: Path):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lazy-load imports for the standalone scripts in the repo root.")
     parser.add_argument("files", nargs="*", type=Path, help="specific .py files (default: every root-level *.py)")
-    parser.add_argument("--root", type=Path, default=None, help="repo root (default: git toplevel or cwd)")
-    parser.add_argument("--diff", action="store_true", help="print unified diffs instead of rewriting")
-    parser.add_argument("--check", action="store_true", help="exit 1 when changes would be made; rewrite nothing")
-    parser.add_argument("--verbose", action="store_true", help="log every move and every keep reason")
-    parser.add_argument("--quiet", action="store_true", help="only report errors")
+    parser.add_argument("-r", "--root", type=Path, default=None, help="repo root (default: git toplevel or cwd)")
+    parser.add_argument("-d", "--diff", action="store_true", help="print unified diffs instead of rewriting")
+    parser.add_argument("-c", "--check", action="store_true", help="exit 1 when changes would be made; rewrite nothing")
+    parser.add_argument("-v", "--verbose", action="store_true", help="log every move and every keep reason")
+    parser.add_argument("-q", "--quiet", action="store_true", help="only report errors")
     args = parser.parse_args(argv)
 
     _root = find_repo_root(args.root)  # informational; per-file scan uses file dir

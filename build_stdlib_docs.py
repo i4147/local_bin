@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 Generate single-file HTML documentation for the Python standard library
 of the current interpreter.
@@ -25,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Safely identify and remove local Git branches whose work has landed.
 
 Install dependencies with::
@@ -32,6 +33,7 @@ import typer
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
+
 
 app = typer.Typer(
     help="Safely find and remove local branches whose work has landed.",

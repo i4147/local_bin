@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Find duplicated Python definitions and optionally strip them."
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
+
 
 logger.remove()
 logger.add(
@@ -314,7 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Substring to exclude from scanning (repeatable).",
     )
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress the summary table.")
-    parser.add_argument("--no-json", action="store_true", help="Do not write the JSON report.")
+    parser.add_argument("-n", "--no-json", action="store_true", help="Do not write the JSON report.")
     parser.add_argument(
         "-V",
         "--version",

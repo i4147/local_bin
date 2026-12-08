@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Read-only AWS cost explanations and idle-resource checks. Requires Python 3.11+ and boto3."""
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ try:
 except ImportError:
     print("Missing dependency: install boto3 with `python -m pip install boto3`.", file=sys.stderr)
     raise SystemExit(2)
-
 
 PRICE_CACHE_TTL: int = 7 * 24 * 60 * 60
 PRICE_CACHE_PATH = Path.home() / ".cache" / "cost-explain" / "prices.json"
@@ -498,23 +498,23 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cost-explain",
         description="Read-only AWS cost attribution, idle-resource checks, and tag audit.",
     )
-    parser.add_argument("--profile", help="AWS shared-config profile")
+    parser.add_argument("-p", "--profile", help="AWS shared-config profile")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     delta = subparsers.add_parser("delta", help="Compare month-over-month costs by resource")
-    delta.add_argument("--period", required=True, help="Complete month range START:END; END exclusive")
-    delta.add_argument("--region", default="us-east-1", help="Region for resource metadata (default: us-east-1)")
-    delta.add_argument("--min-usd", type=float, default=0.01, help="Minimum absolute resource delta")
-    delta.add_argument("--limit", type=int, default=20, help="Maximum contributors to display")
+    delta.add_argument("-P", "--period", required=True, help="Complete month range START:END; END exclusive")
+    delta.add_argument("-r", "--region", default="us-east-1", help="Region for resource metadata (default: us-east-1)")
+    delta.add_argument("-m", "--min-usd", type=float, default=0.01, help="Minimum absolute resource delta")
+    delta.add_argument("-l", "--limit", type=int, default=20, help="Maximum contributors to display")
 
     idle = subparsers.add_parser("idle", help="Find common idle resources")
-    idle.add_argument("--region", required=True)
-    idle.add_argument("--min-usd", type=float, default=0.0, help="Minimum monthly estimate to display")
-    idle.add_argument("--lookback-days", type=int, default=14)
+    idle.add_argument("-R", "--region", required=True)
+    idle.add_argument("-M", "--min-usd", type=float, default=0.0, help="Minimum monthly estimate to display")
+    idle.add_argument("-L", "--lookback-days", type=int, default=14)
 
     audit = subparsers.add_parser("tag-audit", help="Find missing required tags")
-    audit.add_argument("--region", required=True)
-    audit.add_argument("--require", required=True, help="Comma-separated required tag keys")
+    audit.add_argument("-e", "--region", required=True)
+    audit.add_argument("-E", "--require", required=True, help="Comma-separated required tag keys")
 
     subparsers.add_parser("iam-policy", help="Print a starting read-only IAM policy")
     return parser

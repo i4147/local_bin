@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """sortplan: plan, apply and undo rule-based file organization (Python 3.12+).
 
 The standard-library-only core never deletes duplicate content: duplicates are
@@ -73,6 +74,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

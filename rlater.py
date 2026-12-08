@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """rlater - a local-first, terminal-native "read it later" app.
 
 Save a URL into a local SQLite database, strip the page down to its readable
@@ -40,12 +41,13 @@ import sys
 import textwrap
 import webbrowser
 import zlib
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NoReturn
+from typing import Final, NoReturn
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -53,15 +55,13 @@ from urllib.request import Request, urlopen
 from dh import atomic_write
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
 
 __version__: str = "1.0.0"
 APP: Final = "rlater"
@@ -549,8 +549,7 @@ TAG_WEIGHT: Final = {
     "dl": -3.0,
     "li": -3.0,
     "address": -3.0,
-    "th": -5.0,
-}  # fmt: skip
+    "th": -5.0,}  # fmt: skip
 
 
 def class_tokens(node: Node) -> set[str]:
@@ -1130,11 +1129,8 @@ class Library:
     def pick(self, mode: str) -> int | None:
         base = "SELECT id FROM articles WHERE read_at IS NULL AND archived = 0"
         order = {
-            "oldest": "ORDER BY added_at ASC, id ASC",
-            "newest": "ORDER BY added_at DESC, id DESC",
-            "random": "ORDER BY RANDOM()",
-            "shortest": "ORDER BY word_count ASC"
-        }[mode]  # fmt: skip
+            "oldest": "ORDER BY added_at ASC, id ASC", "newest": "ORDER BY added_at DESC, id DESC",
+            "random": "ORDER BY RANDOM()", "shortest": "ORDER BY word_count ASC"}[mode]  # fmt: skip
         row = self.conn.execute(f"{base} {order} LIMIT 1").fetchone()
         return None if row is None else int(row["id"])
 
@@ -1519,15 +1515,8 @@ def cmd_add(lib: Library, args: argparse.Namespace) -> int:
         title=args.title,
     )  # fmt: skip
     if args.read and ids:
-        do_read(lib,
-                ids[:1] if len(ids) == 1 else ids,
-                width=terminal_width(None),
-                no_color=False,
-                links=False,
-                use_pager=True,
-                mark=True,
-                archive=False,
-                raw=False)  # fmt: skip
+        do_read(lib, ids[:1] if len(ids) == 1 else ids, width=terminal_width(None), no_color=False, links=False,
+                use_pager=True, mark=True, archive=False, raw=False)  # fmt: skip
     return 1 if failures else 0
 
 
@@ -1584,8 +1573,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         "oldest": "a.added_at ASC, a.id ASC",
         "title": "a.title COLLATE NOCASE",
         "longest": "a.word_count DESC",
-        "shortest": "a.word_count ASC",
-    }[args.sort]  # fmt: skip
+        "shortest": "a.word_count ASC",}[args.sort]  # fmt: skip
     sql = (
         "SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, "
         "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags "
@@ -1798,8 +1786,7 @@ def front_matter(row: sqlite3.Row, tags: Sequence[str]) -> str:
         "author": row["author"],
         "published": row["published"],
         "saved": row["added_at"],
-        "tags": list(tags),
-    }  # fmt: skip
+        "tags": list(tags),}  # fmt: skip
     return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items()) + "\n---\n"
 
 
@@ -1918,12 +1905,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     net.add_argument("-j", "--jobs", type=int, default=4, help="parallel downloads (default: 4)")
 
-    def command(name: str,
-                func: Callable[[Library, argparse.Namespace], int],
-                *,
-                aliases: Sequence[str] = (),
-                parents: Sequence[argparse.ArgumentParser] = (),
-                help_: str) -> argparse.ArgumentParser:  # fmt: skip
+    def command(name: str, func: Callable[[Library, argparse.Namespace], int], *, aliases: Sequence[str] = (),
+                parents: Sequence[argparse.ArgumentParser] = (), help_: str) -> argparse.ArgumentParser:  # fmt: skip
         p = sub.add_parser(
             name,
             aliases=list(aliases),
@@ -2020,9 +2003,7 @@ def build_parser() -> argparse.ArgumentParser:
         help_="read articles in a pager (no id: next unread)",
     )
     p.add_argument("ids", nargs="*", metavar="ID", help="ids, ranges (3-7), or '-' for stdin")
-    p.add_argument("--pick",
-                   choices=["oldest", "newest", "random", "shortest"],
-                   default="oldest",
+    p.add_argument("--pick", choices=["oldest", "newest", "random", "shortest"], default="oldest",
                    help="which unread article to open when no id is given")  # fmt: skip
     p.add_argument("-w", "--width", type=int, help="wrap width (default: terminal width, max 80)")
     p.add_argument(

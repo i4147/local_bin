@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 cron-explain: Advanced Crontab Parser, Explainer, and DST Simulator.
 Fully type-annotated and self-contained for Python 3.12+.
@@ -16,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -383,29 +385,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Cron expression string (e.g., '*/5 9-17 * * MON-FRI')",
     )
-    parser.add_argument("--file", default=None, help="Path to crontab or cron.d file")
+    parser.add_argument("-f", "--file", default=None, help="Path to crontab or cron.d file")
     parser.add_argument(
+        "-t",
         "--tz",
         default="UTC",
         help="Target timezone (e.g., America/Toronto, Europe/London)",
     )
-    parser.add_argument("--next", type=int, default=5, help="Number of next runs to compute")
+    parser.add_argument("-n", "--next", type=int, default=5, help="Number of next runs to compute")
     parser.add_argument(
+        "-d",
         "--dst-warnings",
         action="store_true",
         help="Enable strict DST gap/fold analysis",
     )
     parser.add_argument(
+        "-o",
         "--overlaps",
         action="store_true",
         help="Check for overlapping job executions",
     )
     parser.add_argument(
+        "-m",
         "--min-duration",
         default="30m",
         help="Assumed job duration for overlap analysis",
     )
     parser.add_argument(
+        "-j",
         "--json",
         dest="json",
         action="store_true",

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Count commands in Bash and/or Zsh history files and write a CSV.
 
 By default, the CSV is rebuilt from the selected history files. Use -u/--update
@@ -16,12 +17,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
+
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
     parser.add_argument(
+        "-h",
         "--history-file",
         action="append",
         type=Path,
@@ -29,6 +32,7 @@ def parse_args() -> argparse.Namespace:
         help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."),
     )
     parser.add_argument(
+        "-o",
         "--output",
         type=Path,
         default=Path("cmdstats.csv"),
@@ -42,12 +46,14 @@ def parse_args() -> argparse.Namespace:
         help="Add this run's counts to counts already in the output CSV.",
     )
     parser.add_argument(
+        "-t",
         "--top",
         type=int,
         metavar="N",
         help="Write only the N most-used commands.",
     )
     parser.add_argument(
+        "-m",
         "--min-count",
         type=int,
         default=1,
@@ -55,17 +61,20 @@ def parse_args() -> argparse.Namespace:
         help="Omit commands used fewer than N times (default: 1).",
     )
     parser.add_argument(
+        "-s",
         "--sort",
         choices=("count", "name"),
         default="count",
         help="Sort by usage count or command name (default: count).",
     )
     parser.add_argument(
+        "-a",
         "--ascending",
         action="store_true",
         help="Sort counts from lowest to highest; applies with --sort count.",
     )
     parser.add_argument(
+        "-q",
         "--quiet",
         action="store_true",
         help="Suppress the completion message.",

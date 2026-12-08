@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 mose.py — a dependency-free, MOSS-style source-code similarity detector.
 A single-file, pure-stdlib (Python 3.8+) re-implementation of the core ideas
@@ -85,6 +86,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -2252,6 +2254,7 @@ def build_argparser():
         help="second folder, file or repository URL",
     )
     p.add_argument(
+        "-s",
         "--self",
         dest="self_mode",
         action="store_true",
@@ -2278,11 +2281,13 @@ def build_argparser():
         help="winnowing window size; matches of at least k+w-1 tokens are guaranteed to be found (default %(default)s)",
     )
     p.add_argument(
+        "-e",
         "--exact-idents",
         action="store_true",
         help="keep identifier/number names (default: normalize them, so renaming does not hide copies)",
     )
     p.add_argument(
+        "-m",
         "--merge-gap",
         type=int,
         default=None,
@@ -2290,6 +2295,7 @@ def build_argparser():
         help="max token gap used to chain neighboring matches into one region (default: k)",
     )
     p.add_argument(
+        "-t",
         "--threshold",
         type=float,
         default=0.0,
@@ -2297,6 +2303,7 @@ def build_argparser():
         help="only keep pairs with max(simA, simB) >= PCT percent (default %(default)s)",
     )
     p.add_argument(
+        "-M",
         "--min-matched",
         type=int,
         default=None,
@@ -2304,6 +2311,7 @@ def build_argparser():
         help="min matched tokens per pair (default 2*k)",
     )
     p.add_argument(
+        "-T",
         "--top",
         type=int,
         default=DEFAULT_TOP,
@@ -2311,17 +2319,20 @@ def build_argparser():
         help="pairs shown on the console and in HTML (default %(default)s; JSON always contains all)",
     )
     p.add_argument(
+        "-b",
         "--base",
         metavar="PATH",
         help="base corpus (file/folder/URL of shared starter code); its k-grams are excluded from matches",
     )
-    p.add_argument("--json", metavar="FILE", help="write a JSON report")
+    p.add_argument("-j", "--json", metavar="FILE", help="write a JSON report")
     p.add_argument(
+        "-h",
         "--html",
         metavar="FILE",
         help="write a self-contained HTML report with side-by-side match regions",
     )
     p.add_argument(
+        "-E",
         "--exclude",
         action="append",
         default=[],
@@ -2329,6 +2340,7 @@ def build_argparser():
         help="skip files/dirs matching a glob, e.g. 'tests/*' (repeatable)",
     )
     p.add_argument(
+        "-i",
         "--include",
         action="append",
         default=[],
@@ -2336,6 +2348,7 @@ def build_argparser():
         help="also scan files matching a glob, e.g. '*.txt' (repeatable)",
     )
     p.add_argument(
+        "-a",
         "--max-file-kb",
         type=int,
         default=MAX_FILE_BYTES >> 10,
@@ -2343,6 +2356,7 @@ def build_argparser():
         help="skip source files larger than this (default %(default)s KB)",
     )
     p.add_argument(
+        "-A",
         "--max-hash-pairs",
         type=int,
         default=HASH_PAIR_CAP,
@@ -2355,7 +2369,7 @@ def build_argparser():
         action="store_true",
         help="suppress console output (the table is still printed unless --json/--html is given)",
     )
-    p.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    p.add_argument("-v", "--version", action="version", version="%(prog)s " + VERSION)
     return p
 
 

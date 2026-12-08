@@ -18,18 +18,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import (
-    Dict,
-    FrozenSet,
-    Iterable,
-    List,
-    Literal,
-    Optional,
-    Sequence,
-    Set,
-    Tuple,
-    Union,
-)
+from typing import Iterable, Literal, Optional, Sequence
 
 import libcst as cst
 from libcst.metadata import BuiltinAssignment, GlobalScope, MetadataWrapper, ParentNodeProvider, Scope, ScopeProvider
@@ -1373,21 +1362,25 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Files or directories to inspect (default: current directory).",
     )
     parser.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="Check whether files would be reformatted without writing; exit 1 if changes are needed.",
     )
     parser.add_argument(
+        "-d",
         "--diff",
         action="store_true",
         help="Print unified diff of proposed changes without modifying files.",
     )
     parser.add_argument(
+        "-D",
         "--dry-run",
         action="store_true",
         help="Report intended changes without writing files to disk.",
     )
     parser.add_argument(
+        "-t",
         "--third-party-only",
         action="store_true",
         help=(
@@ -1403,6 +1396,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Number of worker processes ('auto' or positive integer; default: auto).",
     )
     parser.add_argument(
+        "-e",
         "--exclude",
         action="append",
         default=[],
@@ -1410,6 +1404,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Additional directory or file basename to exclude (can be passed multiple times).",
     )
     parser.add_argument(
+        "-C",
         "--color",
         choices=("auto", "always", "never"),
         default="auto",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from moviepy.editor import AudioFileClip
 
+
 file: str = "2.mkv"
 output: str = "last_5_minutes.mp3"
 

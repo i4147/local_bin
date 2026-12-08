@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Explain cron expressions in plain English and estimate next runs."
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -355,20 +357,21 @@ def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Explain cron expressions in plain English and estimate next runs.")
     parser.add_argument("expression", nargs="?", default=None, help="A single cron expression like '*/5 * * * *'")
-    parser.add_argument("--file", default=None, help="Crontab file to parse instead of one expression")
-    parser.add_argument("--tz", default="UTC", help="Timezone to evaluate scheduling in, e.g. Europe/London")
-    parser.add_argument("--next", type=int, default=5, help="How many future run times to show")
+    parser.add_argument("-f", "--file", default=None, help="Crontab file to parse instead of one expression")
+    parser.add_argument("-t", "--tz", default="UTC", help="Timezone to evaluate scheduling in, e.g. Europe/London")
+    parser.add_argument("-n", "--next", type=int, default=5, help="How many future run times to show")
     parser.add_argument(
+        "-o",
         "--overlaps",
         action="store_true",
         default=False,
         help="Detect duplicate/overlapping schedules in a crontab file",
     )
     parser.add_argument(
-        "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions"
+        "-d", "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions"
     )
-    parser.add_argument("--json", action="store_true", default=False, help="Emit JSON output")
-    parser.add_argument("--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
+    parser.add_argument("-j", "--json", action="store_true", default=False, help="Emit JSON output")
+    parser.add_argument("-h", "--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
     return parser
 
 

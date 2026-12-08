@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Read-only planner for safe Git history rewrites (Python 3.11+).
 
 This program never rewrites or pushes a repository. It inspects a temporary
@@ -8,7 +9,6 @@ mirror clone and prints a plan for a human to review and execute separately.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shlex
 import shutil
@@ -75,6 +75,7 @@ def human_size(size: int) -> str:
 
 
 def inspect_repo(repo_dir: Path, threshold: int, remove_paths: list[str]) -> RepoFacts:
+
     def git(*args: str, input_text: str | None = None) -> str:
         return run(["git", *args], cwd=repo_dir, input_text=input_text).stdout
 
@@ -183,11 +184,13 @@ def main() -> int:
         description="Inspect a repository and print a read-only history rewrite plan.",
     )
     parser.add_argument(
+        "-r",
         "--repo",
         default=".",
         help="local repository path or clone URL (default: current directory)",
     )
     parser.add_argument(
+        "-R",
         "--remove",
         action="append",
         default=[],
@@ -195,17 +198,20 @@ def main() -> int:
         help="remove a path from history; repeatable, e.g. path:secrets/",
     )
     parser.add_argument(
+        "-b",
         "--bigger-than",
         type=parse_size,
         metavar="SIZE",
         help="plan to strip blobs larger than SIZE, e.g. 5M",
     )
     parser.add_argument(
+        "-a",
         "--analyze",
         action="store_true",
         help="include local tags, signatures, refs, and contributor counts",
     )
     parser.add_argument(
+        "-k",
         "--keep-backup",
         default="30d",
         help="retention recommendation for a separately created backup (default: 30d)",

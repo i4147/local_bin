@@ -31,6 +31,7 @@ from lxml.html import fromstring
 from metadate import parse_date
 from tldextract import tldextract
 
+
 logger.remove()
 logger.add(
     sys.stderr,

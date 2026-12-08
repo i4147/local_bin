@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "download subtitles easily"
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from bs4 import BeautifulSoup, Tag
 from guessit import guessit
 from loguru import logger
 from requests import exceptions
+
 
 logger.remove()
 logger.add(
@@ -1117,9 +1119,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="choose downloader from " + ", ".join(DownloaderManager.downloader_names),
     )
-    parser.add_argument("--debug", action="store_true", default=False, help="show more info of the error")
+    parser.add_argument("-D", "--debug", action="store_true", default=False, help="show more info of the error")
     parser.add_argument(
-        "--plex", action="store_true", default=False, help="add .zh to the subtitle's name for plex to recognize"
+        "-P", "--plex", action="store_true", default=False, help="add .zh to the subtitle's name for plex to recognize"
     )
     return parser
 

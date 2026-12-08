@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """pkgsingle -- turn a Python package into ONE .py file.  Stdlib only.
 
     pkgsingle.py PACKAGE_DIR [-o out/pkg.py] [--bundle] [--verify] [...]
@@ -1433,17 +1434,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("package", nargs="?", type=Path, help="package directory (contains __init__.py)")
     ap.add_argument("-f", "--merged-file", type=Path, help="read '# File: <path>' sectioned dump instead")
     ap.add_argument("-o", "--output", type=Path, help="output file (default: ./output/<pkg>.py)")
-    ap.add_argument("--bundle", action="store_true", help="verbatim embed + extractor instead of flattening")
-    ap.add_argument("--strip", action="store_true", help="(bundle) re-emit sources through ast (drops comments)")
-    ap.add_argument("--no-docstrings", action="store_true", help="drop function/class/module docstrings")
-    ap.add_argument("--modernize", metavar="PASSES", help="comma list: six,ospath")
-    ap.add_argument("--exclude-tests", action="store_true")
-    ap.add_argument("--no-data", action="store_true", help="do not embed non-.py files")
-    ap.add_argument("--verify", action="store_true", help="import original and result in fresh processes and compare")
-    ap.add_argument("--force", action="store_true", help="overwrite an existing output file")
-    ap.add_argument("--stdout", action="store_true")
+    ap.add_argument("-b", "--bundle", action="store_true", help="verbatim embed + extractor instead of flattening")
+    ap.add_argument("-s", "--strip", action="store_true", help="(bundle) re-emit sources through ast (drops comments)")
+    ap.add_argument("-n", "--no-docstrings", action="store_true", help="drop function/class/module docstrings")
+    ap.add_argument("-m", "--modernize", metavar="PASSES", help="comma list: six,ospath")
+    ap.add_argument("-e", "--exclude-tests", action="store_true")
+    ap.add_argument("-N", "--no-data", action="store_true", help="do not embed non-.py files")
+    ap.add_argument(
+        "-v", "--verify", action="store_true", help="import original and result in fresh processes and compare"
+    )
+    ap.add_argument("-F", "--force", action="store_true", help="overwrite an existing output file")
+    ap.add_argument("-S", "--stdout", action="store_true")
     ap.add_argument("-q", "--quiet", action="store_true")
-    ap.add_argument("--version", action="version", version=f"pkgsingle {__version__}")
+    ap.add_argument("-V", "--version", action="version", version=f"pkgsingle {__version__}")
     args = ap.parse_args(argv)
 
     warnings: list[str] = []

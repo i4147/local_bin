@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Read-only archaeology for one-off scripts. Requires Python 3.11+."""
 
 from __future__ import annotations
@@ -7,7 +8,6 @@ import argparse
 import ast
 import datetime as dt
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -17,6 +17,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
+
 
 SKIP_DIRS: set[str] = {
     ".git",
@@ -722,13 +723,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Read-only evidence report for scripts that may be obsolete.",
     )
     parser.add_argument("paths", nargs="*", help="script directories/files to scan (default: scripts/)")
-    parser.add_argument("--repo", default=".", help="repository root (default: .)")
-    parser.add_argument("--root", action="append", default=[], help="additional script root; repeatable")
-    parser.add_argument("--history", action="append", default=[], help="runtime history/log file; repeatable")
-    parser.add_argument("--dead-only", action="store_true", help="show only high-confidence dead scripts")
-    parser.add_argument("--explain", metavar="PATH", help="show all evidence for one script")
-    parser.add_argument("--export-candidates", action="store_true", help="emit a reviewable Markdown checklist")
-    parser.add_argument("--json", action="store_true", help="emit JSON")
+    parser.add_argument("-r", "--repo", default=".", help="repository root (default: .)")
+    parser.add_argument("-R", "--root", action="append", default=[], help="additional script root; repeatable")
+    parser.add_argument("-h", "--history", action="append", default=[], help="runtime history/log file; repeatable")
+    parser.add_argument("-d", "--dead-only", action="store_true", help="show only high-confidence dead scripts")
+    parser.add_argument("-e", "--explain", metavar="PATH", help="show all evidence for one script")
+    parser.add_argument("-E", "--export-candidates", action="store_true", help="emit a reviewable Markdown checklist")
+    parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).expanduser().resolve()

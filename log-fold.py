@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 logfold - collapse repeated log lines into templates (streaming + batch)
 
@@ -32,11 +33,11 @@ import json
 import re
 import sys
 import time
-from collections import OrderedDict, defaultdict
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional, TextIO
+from typing import Any, Iterator, Optional
 
 # ---------------------------------------------------------------------------
 # Constants / defaults
@@ -479,42 +480,47 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         description="Collapse repeated log lines into templates (streaming capable)",
     )
     p.add_argument("files", nargs="*", help="Log files (default: stdin)")
-    p.add_argument("--stream", action="store_true", help="Streaming mode (online)")
+    p.add_argument("-s", "--stream", action="store_true", help="Streaming mode (online)")
     p.add_argument(
+        "-a",
         "--alert-on",
         choices=["new-template"],
         help="Emit alerts for new templates to stderr",
     )
     p.add_argument(
+        "-d",
         "--diff",
         type=Path,
         metavar="BASELINE",
         help="Baseline .fold.json for new-template detection",
     )
     p.add_argument(
+        "-S",
         "--save-baseline",
         type=Path,
         metavar="OUT",
         help="Write final template set as baseline",
     )
     p.add_argument(
+        "-e",
         "--exit-after",
         type=float,
         metavar="SECS",
         help="Exit after N seconds (useful with -f streams)",
     )
-    p.add_argument("--json", action="store_true", help="JSON output")
-    p.add_argument("--no-join", action="store_true", help="Disable multi-line joining")
-    p.add_argument("--max-templates", type=int, default=DEFAULT_MAX_TEMPLATES)
-    p.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
-    p.add_argument("--sim", type=float, default=DEFAULT_SIM_TH, dest="sim_th")
+    p.add_argument("-j", "--json", action="store_true", help="JSON output")
+    p.add_argument("-n", "--no-join", action="store_true", help="Disable multi-line joining")
+    p.add_argument("-m", "--max-templates", type=int, default=DEFAULT_MAX_TEMPLATES)
+    p.add_argument("-D", "--depth", type=int, default=DEFAULT_DEPTH)
+    p.add_argument("-i", "--sim", type=float, default=DEFAULT_SIM_TH, dest="sim_th")
     p.add_argument(
+        "-k",
         "--keep-tokens",
         default=",".join(sorted(KEEP_TOKENS)),
         help="Comma-separated tokens that must never be masked",
     )
-    p.add_argument("--truncate", type=int, default=DEFAULT_TRUNCATE, help="Max line length")
-    p.add_argument("--no-examples", action="store_true", help="Do not show example raw lines")
+    p.add_argument("-t", "--truncate", type=int, default=DEFAULT_TRUNCATE, help="Max line length")
+    p.add_argument("-N", "--no-examples", action="store_true", help="Do not show example raw lines")
     return p.parse_args(argv)
 
 

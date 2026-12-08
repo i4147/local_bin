@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Import bank CSVs into Beancount and inspect transactions across exports.
 
 Optional dependency for journal loading and validation:
@@ -15,7 +16,7 @@ import sys
 import tomllib
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -641,24 +642,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_import = sub.add_parser("import", help="import CSV files to Beancount")
     p_import.add_argument("files", nargs="+")
-    p_import.add_argument("--account", required=True)
-    p_import.add_argument("--out", required=True)
-    p_import.add_argument("--rules")
-    p_import.add_argument("--currency", default="CAD")
-    p_import.add_argument("--format", choices=("beancount",), default="beancount")
+    p_import.add_argument("-a", "--account", required=True)
+    p_import.add_argument("-o", "--out", required=True)
+    p_import.add_argument("-r", "--rules")
+    p_import.add_argument("-c", "--currency", default="CAD")
+    p_import.add_argument("-f", "--format", choices=("beancount",), default="beancount")
     p_import.set_defaults(func=import_files)
 
     p_reconcile = sub.add_parser("reconcile", help="find duplicates and transfer candidates")
-    p_reconcile.add_argument("--journal", required=True)
-    p_reconcile.add_argument("--since")
-    p_reconcile.add_argument("--format", choices=("table", "json"), default="table")
-    p_reconcile.add_argument("--window", type=int, default=2)
+    p_reconcile.add_argument("-j", "--journal", required=True)
+    p_reconcile.add_argument("-s", "--since")
+    p_reconcile.add_argument("-F", "--format", choices=("table", "json"), default="table")
+    p_reconcile.add_argument("-w", "--window", type=int, default=2)
     p_reconcile.set_defaults(func=reconcile)
 
     p_learn = sub.add_parser("learn", help="derive reviewable rules from a journal")
-    p_learn.add_argument("--journal", required=True)
-    p_learn.add_argument("--from", dest="from_path", required=True)
-    p_learn.add_argument("--out", default="learned-rules.toml")
+    p_learn.add_argument("-J", "--journal", required=True)
+    p_learn.add_argument("-R", "--from", dest="from_path", required=True)
+    p_learn.add_argument("-O", "--out", default="learned-rules.toml")
     p_learn.set_defaults(func=learn)
 
     return parser

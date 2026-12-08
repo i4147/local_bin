@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Relocate `from pathlib import Path` to module top level.
 
 Usage:
@@ -19,6 +20,7 @@ from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
+
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4

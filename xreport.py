@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Unified archive scanner and uncompressed-size reporter (merges xreport.py, xreport2.py, zreport.py)."
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

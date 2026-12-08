@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """tokei.py -- count code, quickly. A single-file, stdlib-only reimplementation of tokei.
 
 tokei (https://github.com/XAMPPRocky/tokei) counts files, lines, code, comments
@@ -37,12 +38,14 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -50,9 +53,6 @@ logger.add(
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
 
 __version__: str = "1.0.0"
 

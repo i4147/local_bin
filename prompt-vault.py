@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """A file-first prompt runner and evaluator for Python 3.11+.
 
 Prompt directory layout:
@@ -36,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +110,7 @@ class Renderer:
         return self._render(text, values, ())
 
     def _render(self, text: str, values: dict[str, Any], stack: tuple[Path, ...]) -> str:
+
         def replace(match: re.Match[str]) -> str:
             token = match.group(1).strip()
             include_match = self.INCLUDE.match(token)
@@ -701,8 +703,8 @@ def command_promote(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="prompt-vault", description="Versioned, runnable prompts")
-    parser.add_argument("--prompts", type=Path, default=Path("prompts"), help="prompt root (default: ./prompts)")
-    parser.add_argument("--cache", type=Path, default=Path(".prompt-vault/cache.json"))
+    parser.add_argument("-p", "--prompts", type=Path, default=Path("prompts"), help="prompt root (default: ./prompts)")
+    parser.add_argument("-c", "--cache", type=Path, default=Path(".prompt-vault/cache.json"))
     sub = parser.add_subparsers(dest="command", required=True)
 
     listing = sub.add_parser("list", help="list discovered prompts")
@@ -712,33 +714,35 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("name")
     run.add_argument("-i", "--input", required=True, help="input file (or path relative to prompt directory)")
     run.add_argument("-s", "--set", action="append", default=[], metavar="NAME=VALUE")
-    run.add_argument("--model")
-    run.add_argument("--temperature", type=float)
-    run.add_argument("--no-cache", action="store_true")
-    run.add_argument("--json", action="store_true")
+    run.add_argument("-m", "--model")
+    run.add_argument("-t", "--temperature", type=float)
+    run.add_argument("-n", "--no-cache", action="store_true")
+    run.add_argument("-j", "--json", action="store_true")
     run.set_defaults(func=command_run)
 
     evaluate = sub.add_parser("eval", help="evaluate all cases across models")
     evaluate.add_argument("name")
-    evaluate.add_argument("--models", help="comma-separated model specs")
+    evaluate.add_argument("-M", "--models", help="comma-separated model specs")
     evaluate.add_argument("-s", "--set", action="append", default=[], metavar="NAME=VALUE")
-    evaluate.add_argument("--temperature", type=float, default=0.0, help="defaults to deterministic temperature 0")
-    evaluate.add_argument("--concurrency", type=int, default=2)
-    evaluate.add_argument("--no-cache", action="store_true")
-    evaluate.add_argument("--baseline", help="previous JSON report for snapshot comparison")
-    evaluate.add_argument("--report", help="write a report file")
-    evaluate.add_argument("--format", choices=("json", "junit"), default="json")
+    evaluate.add_argument(
+        "-T", "--temperature", type=float, default=0.0, help="defaults to deterministic temperature 0"
+    )
+    evaluate.add_argument("-C", "--concurrency", type=int, default=2)
+    evaluate.add_argument("-N", "--no-cache", action="store_true")
+    evaluate.add_argument("-b", "--baseline", help="previous JSON report for snapshot comparison")
+    evaluate.add_argument("-r", "--report", help="write a report file")
+    evaluate.add_argument("-f", "--format", choices=("json", "junit"), default="json")
     evaluate.set_defaults(func=command_eval)
 
     diff = sub.add_parser("diff", help="diff prompt versions in Git")
     diff.add_argument("name")
-    diff.add_argument("--from", dest="from_version", required=True)
-    diff.add_argument("--to", dest="to_version", default="working", help="Git version/tag or working")
+    diff.add_argument("-F", "--from", dest="from_version", required=True)
+    diff.add_argument("-o", "--to", dest="to_version", default="working", help="Git version/tag or working")
     diff.set_defaults(func=command_diff)
 
     promote = sub.add_parser("promote", help="update metadata/changelog and create a Git tag")
     promote.add_argument("name")
-    promote.add_argument("--to", required=True)
+    promote.add_argument("-O", "--to", required=True)
     promote.set_defaults(func=command_promote)
     return parser
 

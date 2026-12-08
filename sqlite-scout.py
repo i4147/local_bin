@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Find and triage SQLite databases without modifying the source tree.
 
 Python 3.11+, standard library only.
@@ -20,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+
 
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
 COUNT_LIMIT: int = 5_000_000
@@ -144,14 +146,12 @@ def human_size(size: int) -> str:
 def dbstat_row_estimates(conn: sqlite3.Connection) -> dict[str, int] | None:
     """Estimate table row counts using dbstat, when the build supports it."""
     try:
-        rows = conn.execute(
-            """
+        rows = conn.execute("""
             SELECT name, SUM(ncell)
             FROM dbstat
             WHERE pagetype = 'leaf'
             GROUP BY name
-            """
-        ).fetchall()
+            """).fetchall()
     except sqlite3.DatabaseError:
         return None
     return {str(name): int(count or 0) for name, count in rows}
@@ -300,14 +300,12 @@ def inspect_database(
             except sqlite3.DatabaseError as exc:
                 result["integrity_check"] = f"error: {exc}"
 
-        schema_rows = conn.execute(
-            """
+        schema_rows = conn.execute("""
             SELECT type, name, tbl_name, sql
             FROM sqlite_master
             WHERE name NOT LIKE 'sqlite_%'
             ORDER BY type, name
-            """
-        ).fetchall()
+            """).fetchall()
         canonical = "\n".join(
             f"{row['type']}|{row['name']}|{row['tbl_name']}|{normalize_schema(row['sql'])}" for row in schema_rows
         )
@@ -325,14 +323,12 @@ def inspect_database(
         estimates = dbstat_row_estimates(conn)
         result["dbstat_available"] = estimates is not None
 
-        table_rows = conn.execute(
-            """
+        table_rows = conn.execute("""
             SELECT name, sql
             FROM sqlite_master
             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
             ORDER BY name
-            """
-        ).fetchall()
+            """).fetchall()
 
         for row in table_rows:
             name = str(row["name"])

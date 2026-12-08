@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Compress a file or directory with several algorithms and verify each round-trip.
 
 CLI entry point; writes archives plus a JSON report to the output directory, using
@@ -46,6 +47,7 @@ from rich.progress import (
 )
 from rich.table import Table
 from rich.text import Text
+
 
 logger.remove()
 logger.add(
@@ -557,13 +559,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-o", "--out-dir", type=Path, default=Path("output"))
     parser.add_argument("-p", "--preset", choices=list(LEVELS), default="max")
     parser.add_argument("-a", "--algos", action="append", default=ORDER, metavar="ALGO")
-    parser.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--force", action="store_true", default=False)
-    parser.add_argument("--keep-tar", action="store_true", default=False)
+    parser.add_argument("-v", "--verify", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("-f", "--force", action="store_true", default=False)
+    parser.add_argument("-k", "--keep-tar", action="store_true", default=False)
     parser.add_argument(
-        "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None
+        "-t", "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None
     )
-    parser.add_argument("--json", dest="json_path", type=Path, default=None)
+    parser.add_argument("-j", "--json", dest="json_path", type=Path, default=None)
     return parser
 
 

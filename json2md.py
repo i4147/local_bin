@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Convert JSON from a file or stdin into a Markdown table or list."""
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -209,13 +211,15 @@ def build_parser() -> argparse.ArgumentParser:
         "-f", "--format", choices=["table", "list"], default="table", help="output format (default: table)"
     )
     parser.add_argument(
+        "-a",
         "--array-mode",
         choices=["json", "join", "expand"],
         default="json",
         help="how to display or handle arrays: compact JSON, join scalar values, or expand array items into rows (default: json)",
     )
-    parser.add_argument("--separator", default=".", help="separator used in flattened column paths (default: .)")
+    parser.add_argument("-s", "--separator", default=".", help="separator used in flattened column paths (default: .)")
     parser.add_argument(
+        "-h",
         "--header",
         action="append",
         type=parse_header,
@@ -224,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="rename a flattened column; may be supplied more than once",
     )
     parser.add_argument(
+        "-e",
         "--exclude",
         action="append",
         default=[],
@@ -231,15 +236,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="exclude columns matching a glob pattern; may be supplied more than once",
     )
     parser.add_argument(
+        "-S",
         "--sort-columns",
         action="store_true",
         default=False,
         help="sort columns alphabetically by their displayed header",
     )
     parser.add_argument(
-        "--no-header", action="store_true", default=False, help="omit the header and separator rows (table format only)"
+        "-n",
+        "--no-header",
+        action="store_true",
+        default=False,
+        help="omit the header and separator rows (table format only)",
     )
-    parser.add_argument("--null-text", default="—", help="text to use for JSON null values (default: —)")
+    parser.add_argument("-N", "--null-text", default="—", help="text to use for JSON null values (default: —)")
     return parser
 
 

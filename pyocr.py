@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "OCR CLI"
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, TextIO
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

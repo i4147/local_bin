@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "📦 Recursively compress/decompress files using Brotli with parallel processing (deletes originals by default)"
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 import brotli
 from dh import MAX_WORKERS, SKIP_DIRS
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1152,43 +1154,50 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Brotli compression quality (0-11, default: 11). Only valid with -c/--compress.",
     )
     parser.add_argument(
+        "-C",
         "--chunk-size",
         type=int,
         default=DEFAULT_CHUNK_SIZE,
         help=f"Streaming chunk size in bytes (default: {DEFAULT_CHUNK_SIZE}, minimum: {MIN_CHUNK_SIZE})",
     )
     parser.add_argument(
+        "-v",
         "--verify",
         action="store_true",
         default=False,
         help="Decompress each result in memory and compare SHA-256 with the source before deleting originals",
     )
     parser.add_argument(
+        "-k",
         "--keep-originals",
         action="store_true",
         default=False,
         help="Keep original files after processing (default: delete originals)",
     )
     parser.add_argument(
+        "-a",
         "--allow-truncated",
         action="store_true",
         default=False,
         help="Accept Brotli streams without an end-of-stream marker (only valid with -d/--decompress)",
     )
     parser.add_argument(
+        "-E",
         "--exclude",
         action="append",
         default=[],
         help="Directory/file patterns to exclude from processing (e.g., node_modules .git)",
     )
-    parser.add_argument("--no-parallel", action="store_true", default=False, help="Disable parallel processing")
+    parser.add_argument("-n", "--no-parallel", action="store_true", default=False, help="Disable parallel processing")
     parser.add_argument(
+        "-D",
         "--dry-run",
         action="store_true",
         default=False,
         help="Show what would be processed without actually modifying files",
     )
     parser.add_argument(
+        "-N",
         "--no-skip-compressed",
         action="store_true",
         default=False,

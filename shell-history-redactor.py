@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 shell-history-redactor — scrub secrets out of bash/zsh history files.
 
@@ -21,7 +22,8 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Optional, Sequence
+
 
 VERSION = "0.2.0"
 
@@ -740,8 +742,7 @@ def cmd_redact(args: argparse.Namespace) -> int:
 
 
 def cmd_install_hook(_: argparse.Namespace) -> int:
-    print(
-        """\
+    print("""\
 # Prevent secrets from being written to history in the first place.
 
 # Bash (~/.bashrc):
@@ -753,8 +754,7 @@ HISTORY_IGNORE="*AWS_SECRET_ACCESS_KEY=*|*SECRET=*|*TOKEN=*|*PASSWORD=*|*API_KEY
 # pre-commit (dotfiles repo):
 #   shell-history-redactor scan --min-confidence high
 #   exit non-zero if findings present
-"""
-    )
+""")
     return 0
 
 

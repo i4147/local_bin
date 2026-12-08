@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Unified Python code-entity extractor (libcst edition).
 
 Subcommands: extract, nodes, sexpr, funcnames, constants.

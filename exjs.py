@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Extract inline <style>/<script> from HTML files into assets/, replace with links. In-place."""
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from multiprocessing import Pool
 from os.path import relpath
 from pathlib import Path
 from typing import Any
+
 
 ROOT: Path = Path(".")
 ASSETS = ROOT / "assets"

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """argparse2typer - convert an argparse based script into a Typer based one.
 
 Usage:
@@ -45,6 +46,7 @@ from typing import Any, Literal, TypeGuard
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

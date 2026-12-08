@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Single-file GNU Midnight Commander clone built on curses.
 
 CLI entry point; opens a full-screen two-panel file manager over the local
@@ -36,6 +37,7 @@ from typing import Any, Literal
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

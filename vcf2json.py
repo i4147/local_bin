@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Convert a vCard (.vcf) file to JSON or CSV.
 
 CLI entry point; unescapes vCard property values and splits unquoted separators
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

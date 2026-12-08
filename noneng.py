@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Find non-English lines in text files and save a JSON report.
 
 With no input paths, recursively scans the current directory. Findings are
@@ -25,6 +26,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
+
 
 logger.remove()
 logger.add(
@@ -367,12 +369,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON report destination.",
     )
     parser.add_argument(
+        "-m",
         "--min-confidence",
         type=_confidence_float,
         default=0.80,
         help="Minimum backend confidence when available.",
     )
     parser.add_argument(
+        "-M",
         "--min-letters",
         type=_positive_int,
         default=4,

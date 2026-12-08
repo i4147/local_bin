@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Compare local LLMs for fit, latency, throughput, and human preference.
 
 Requires Python 3.11+ and httpx. The fit calculation is an estimate, not a
@@ -19,16 +20,15 @@ import statistics
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 try:
     import httpx
 except ImportError:
     print("Missing dependency: install httpx with `python -m pip install httpx`.", file=sys.stderr)
     raise SystemExit(2)
-
 
 DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 DEFAULT_OPENAI_URL = os.environ.get("MODEL_BENCH_OPENAI_BASE_URL", "http://localhost:8000/v1")
@@ -777,36 +777,36 @@ def build_parser() -> argparse.ArgumentParser:
         prog="model-bench",
         description="Measure local model fit, latency, throughput, and preference.",
     )
-    parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
-    parser.add_argument("--openai-url", default=DEFAULT_OPENAI_URL)
-    parser.add_argument("--timeout", type=float, default=300.0)
+    parser.add_argument("-o", "--ollama-url", default=DEFAULT_OLLAMA_URL)
+    parser.add_argument("-O", "--openai-url", default=DEFAULT_OPENAI_URL)
+    parser.add_argument("-t", "--timeout", type=float, default=300.0)
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list", help="List installed Ollama models.")
 
     run = sub.add_parser("run", help="Run prompt benchmarks sequentially.")
-    run.add_argument("--models", required=True, help="ollama:*, or comma-separated names.")
-    run.add_argument("--prompt-file")
-    run.add_argument("--prompt")
-    run.add_argument("--runs", type=int, default=3)
-    run.add_argument("--context", type=parse_size, default=8192)
-    run.add_argument("--out", default=str(DEFAULT_REPORT))
+    run.add_argument("-m", "--models", required=True, help="ollama:*, or comma-separated names.")
+    run.add_argument("-p", "--prompt-file")
+    run.add_argument("-P", "--prompt")
+    run.add_argument("-r", "--runs", type=int, default=3)
+    run.add_argument("-c", "--context", type=parse_size, default=8192)
+    run.add_argument("-u", "--out", default=str(DEFAULT_REPORT))
 
     fit = sub.add_parser("fit", help="Estimate model memory fit.")
-    fit.add_argument("--models", required=True)
-    fit.add_argument("--context", type=parse_size, default=8192)
+    fit.add_argument("-M", "--models", required=True)
+    fit.add_argument("-C", "--context", type=parse_size, default=8192)
 
     compare = sub.add_parser("compare", help="Blind pairwise human comparison.")
-    compare.add_argument("--models", required=True)
-    compare.add_argument("--cases", required=True, help="Directory of prompt files.")
-    compare.add_argument("--context", type=parse_size, default=8192)
-    compare.add_argument("--seed", type=int, default=42)
-    compare.add_argument("--out", default=str(DEFAULT_REPORT))
+    compare.add_argument("-d", "--models", required=True)
+    compare.add_argument("-a", "--cases", required=True, help="Directory of prompt files.")
+    compare.add_argument("-n", "--context", type=parse_size, default=8192)
+    compare.add_argument("-s", "--seed", type=int, default=42)
+    compare.add_argument("-U", "--out", default=str(DEFAULT_REPORT))
 
     report = sub.add_parser("report", help="Display or convert a saved JSON report.")
-    report.add_argument("--input", default=str(DEFAULT_REPORT))
-    report.add_argument("--json", action="store_true")
-    report.add_argument("--out")
+    report.add_argument("-i", "--input", default=str(DEFAULT_REPORT))
+    report.add_argument("-j", "--json", action="store_true")
+    report.add_argument("-T", "--out")
 
     return parser
 

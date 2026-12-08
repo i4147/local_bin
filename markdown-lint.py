@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Check local Markdown links and heading anchors in a repository.
 
 Requires Python 3.11+ and markdown-it-py:
@@ -22,6 +23,7 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+
 
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}
 IGNORED_DIRS: set[str] = {
@@ -385,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         help="repository or documentation directory to scan (default: current directory)",
     )
     arg_parser.add_argument(
+        "-s",
         "--slug-fn",
         choices=("github", "mkdocs"),
         help="override slug algorithm; otherwise detect mkdocs.yml/mkdocs.yaml",

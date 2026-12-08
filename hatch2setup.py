@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Convert a Hatch/Hatchling pyproject.toml to setuptools.
 
 The tool is designed for one-shot migrations and CI enforcement. Supported
@@ -48,6 +49,7 @@ from typing import Any
 import tomlkit
 from loguru import logger
 from tomlkit.items import Table
+
 
 logger.remove()
 logger.add(
@@ -1194,6 +1196,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Backend selection
     p.add_argument(
+        "-F",
         "--from",
         dest="source_backend",
         choices=["hatch"],
@@ -1201,6 +1204,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="source build backend (only 'hatch' is implemented)",
     )
     p.add_argument(
+        "-t",
         "--to",
         dest="target_backend",
         choices=["setuptools"],
@@ -1210,21 +1214,25 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Output modes
     p.add_argument(
+        "-d",
         "--dry-run",
         action="store_true",
         help="print the converted TOML to stdout; do not write",
     )
     p.add_argument(
+        "-s",
         "--stdout",
         action="store_true",
         help="like --dry-run but suppress diagnostics on stderr",
     )
     p.add_argument(
+        "-D",
         "--diff",
         action="store_true",
         help="print a unified diff instead of the full converted TOML",
     )
     p.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="exit 1 if conversion is needed; never write",
@@ -1250,32 +1258,38 @@ def _build_parser() -> argparse.ArgumentParser:
         help="rewrite even if the file already uses setuptools",
     )
     p.add_argument(
+        "-S",
         "--strict",
         action="store_true",
         help="treat warnings as errors",
     )
     p.add_argument(
+        "-k",
         "--keep-hatch",
         action="store_true",
         help="keep [tool.hatch] (staged migration)",
     )
     p.add_argument(
+        "-n",
         "--no-version-file",
         action="store_true",
         help="do not migrate Hatch's vcs version-file setting",
     )
     p.add_argument(
+        "-m",
         "--merge-policy",
         choices=["abort", "keep", "overwrite"],
         default="abort",
         help="how to resolve [tool.setuptools_scm].version_file conflicts (default: abort)",
     )
     p.add_argument(
+        "-O",
         "--follow-symlinks",
         action="store_true",
         help="resolve symlinks before reading/writing",
     )
     p.add_argument(
+        "-p",
         "--preserve-mtime",
         action="store_true",
         help="preserve mtime on the rewritten file",
@@ -1283,12 +1297,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Dependencies
     p.add_argument(
+        "-e",
         "--setuptools-version",
         default=">=61",
         metavar="SPEC",
         help="version specifier for setuptools (default: >=61)",
     )
     p.add_argument(
+        "-C",
         "--scm-version",
         default=">=8",
         metavar="SPEC",
@@ -1297,11 +1313,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Extra checks
     p.add_argument(
+        "-V",
         "--validate",
         action="store_true",
         help="validate the converted pyproject with validate-pyproject",
     )
     p.add_argument(
+        "-B",
         "--build-check",
         action="store_true",
         help="run 'python -m build' in a temp copy of the project",
@@ -1309,12 +1327,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Diagnostics
     p.add_argument(
+        "-j",
         "--json",
         dest="json_output",
         action="store_true",
         help="emit diagnostics as JSON on stdout",
     )
     p.add_argument(
+        "-i",
         "--ignore-check",
         action="append",
         default=[],
@@ -1344,6 +1364,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="walk directories looking for pyproject.toml",
     )
     p.add_argument(
+        "-E",
         "--exclude",
         action="append",
         default=[],
@@ -1351,6 +1372,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="glob pattern to exclude when recursing (repeatable)",
     )
     p.add_argument(
+        "-N",
         "--config",
         type=Path,
         help="TOML file with default option values",
@@ -1358,11 +1380,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Side emissions
     p.add_argument(
+        "-M",
         "--emit-manifest",
         action="store_true",
         help="generate MANIFEST.in from [tool.hatch.build.targets.sdist]",
     )
     p.add_argument(
+        "-I",
         "--emit-nox",
         action="store_true",
         help="generate noxfile.py from [tool.hatch.envs]",

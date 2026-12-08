@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Create a redacted, shareable Markdown or ZIP report from a local command.
 
 Exit codes:
@@ -20,7 +21,6 @@ import os
 import platform
 import re
 import shlex
-import signal
 import stat
 import subprocess
 import sys
@@ -61,13 +61,11 @@ ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Redact common assignment forms, bearer credentials, well-known token forms,
 # and private-key blocks. This is intentionally heuristic, not a guarantee.
 REDACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(
-        r"""(?ix)
+    re.compile(r"""(?ix)
         (\b(?:api[_-]?key|access[_-]?key|client[_-]?secret|secret|token|
         password|passwd|pwd|credential|private[_-]?key)\b\s*[:=]\s*)
         (["']?)([^\s,;'"<>]+)
-        """
-    ),
+        """),
     re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+"),
     re.compile(r"\b(AKIA)[A-Z0-9]{16}\b"),
     re.compile(r"\b(gh[pousr]_[A-Za-z0-9_]{20,})\b"),
@@ -612,21 +610,24 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
     run_parser = subparsers.add_parser("run", help="run a command and create a report")
-    run_parser.add_argument("--output", help="report path (default: repro-report.md/.zip)")
+    run_parser.add_argument("-o", "--output", help="report path (default: repro-report.md/.zip)")
     run_parser.add_argument(
+        "-f",
         "--format",
         choices=("markdown", "zip"),
         default="markdown",
         help="report format (default: markdown)",
     )
-    run_parser.add_argument("--force", action="store_true", help="allow overwriting the output")
+    run_parser.add_argument("-F", "--force", action="store_true", help="allow overwriting the output")
     run_parser.add_argument(
+        "-i",
         "--include-env",
         default="",
         metavar="KEY1,KEY2",
         help="include only these environment variables (values are still redacted)",
     )
     run_parser.add_argument(
+        "-n",
         "--no-redact",
         action="store_true",
         help="disable automatic secret redaction (explicit privacy opt-out)",

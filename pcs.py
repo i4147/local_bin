@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -24,21 +25,13 @@ logger.add(
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
 
-if TYPE_CHECKING:
-    import libcst as cst
+import libcst as cst
 
-    HAS_LIBCST: bool = True
-else:
-    try:
-        import libcst as cst
 
-        HAS_LIBCST = True
-    except ImportError:
-        cst = None
-        HAS_LIBCST = False
+HAS_LIBCST: bool = True
 
-TEXT1: str = "Add any recommended features & flags, while preserving orig behaviour, final code must pass ty (typechecker) and mypy without error, Return full refactored & type-annotated code in one markdown block"
-USAGE: str = """\
+TEXT1: str = "Add any recommended features & flags, while preserving orig behaviour, final code must pass ty (typechecker) and mypy without error, Return full refactored code in one markdown block"
+USAGE: str = """
 Usage: {prog} <path> [start [end]] [-m|--mangle | -x]
        {prog} <path> -s <line> [<line> ...] [-m|--mangle | -x]
   start/end  1-based inclusive line range (end defaults to last line)
@@ -53,7 +46,8 @@ Usage: {prog} <path> [start [end]] [-m|--mangle | -x]
              Requires libcst; only applies to Python files.
 By default, a whole .py file has its shebang line and module docstring
 stripped before copying; use --orig to copy it untouched.
-Without -m/-x, other content is copied as-is."""
+Without -m/-x, other content is copied as-is.
+"""
 RESERVED = set(dir(builtins)) | set(keyword.kwlist)
 SCOPE_NODES: tuple[Any, ...] = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 

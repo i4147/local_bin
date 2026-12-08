@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Render JSON-like rows as GitHub-Flavoured Markdown tables."""
 
 from __future__ import annotations
@@ -415,20 +416,21 @@ def main(argv: list[str] | None = None) -> int:
         description="Render a JSON array or JSONL stream as a Markdown table.",
     )
     parser.add_argument("--input", "-i", default="-", help="input path, or - for stdin")
-    parser.add_argument("--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")
-    parser.add_argument("--columns", help="comma-separated column names; default: keys from the first row")
+    parser.add_argument("-f", "--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")
+    parser.add_argument("-c", "--columns", help="comma-separated column names; default: keys from the first row")
     parser.add_argument(
+        "-a",
         "--align",
         action="append",
         default=[],
         metavar="COLUMN=ALIGNMENT",
         help="override alignment (left, right, or center); may be repeated",
     )
-    parser.add_argument("--max-width", type=int, help="truncate cells to this display width")
-    parser.add_argument("--truncate-marker", default="…", help="marker appended to truncated cells")
-    parser.add_argument("--sample", type=int, help="include only the first N rows in the table")
-    parser.add_argument("--schema", action="store_true", help="print observed field types to stderr")
-    parser.add_argument("--no-escape", action="store_true", help="do not escape pipes or line breaks")
+    parser.add_argument("-m", "--max-width", type=int, help="truncate cells to this display width")
+    parser.add_argument("-t", "--truncate-marker", default="…", help="marker appended to truncated cells")
+    parser.add_argument("-s", "--sample", type=int, help="include only the first N rows in the table")
+    parser.add_argument("-S", "--schema", action="store_true", help="print observed field types to stderr")
+    parser.add_argument("-n", "--no-escape", action="store_true", help="do not escape pipes or line breaks")
     args = parser.parse_args(argv)
 
     if args.max_width is not None and args.max_width < 0:

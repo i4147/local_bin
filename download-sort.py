@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Rule-based file organization with planning, journaling, and undo."""
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
+
 
 APP_DIR: str = ".download-sort"
 CHUNK_SIZE: int = 1024 * 1024
@@ -774,24 +776,24 @@ def make_parser() -> argparse.ArgumentParser:
 
     plan_parser = subparsers.add_parser("plan", help="create a dry-run plan")
     plan_parser.add_argument("root", type=Path)
-    plan_parser.add_argument("--config", type=Path)
-    plan_parser.add_argument("--output", type=Path)
-    plan_parser.add_argument("--json", action="store_true")
-    plan_parser.add_argument("--recursive", action="store_true")
-    plan_parser.add_argument("--follow-symlinks", action="store_true")
+    plan_parser.add_argument("-c", "--config", type=Path)
+    plan_parser.add_argument("-o", "--output", type=Path)
+    plan_parser.add_argument("-j", "--json", action="store_true")
+    plan_parser.add_argument("-r", "--recursive", action="store_true")
+    plan_parser.add_argument("-f", "--follow-symlinks", action="store_true")
     plan_parser.set_defaults(func=build_plan)
 
     apply_parser = subparsers.add_parser("apply", help="apply a saved plan")
-    apply_parser.add_argument("--plan", required=True, type=Path)
-    apply_parser.add_argument("--yes", action="store_true")
+    apply_parser.add_argument("-p", "--plan", required=True, type=Path)
+    apply_parser.add_argument("-y", "--yes", action="store_true")
     apply_parser.set_defaults(func=lambda a: apply_plan(expand_path(a.plan), a.yes))
 
     undo_parser = subparsers.add_parser("undo", help="undo a journal")
     selection = undo_parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--last", action="store_true")
-    selection.add_argument("--plan-id")
-    undo_parser.add_argument("--root", type=Path, default=Path("~/Downloads"))
-    undo_parser.add_argument("--state-dir", type=Path)
+    selection.add_argument("-l", "--last", action="store_true")
+    selection.add_argument("-P", "--plan-id")
+    undo_parser.add_argument("-R", "--root", type=Path, default=Path("~/Downloads"))
+    undo_parser.add_argument("-s", "--state-dir", type=Path)
     undo_parser.set_defaults(
         func=lambda a: undo_journal(
             (expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR)
@@ -804,18 +806,18 @@ def make_parser() -> argparse.ArgumentParser:
     )
 
     dedupe_parser = subparsers.add_parser("dedupe", help="quarantine duplicate files by content")
-    dedupe_parser.add_argument("--root", type=Path, default=Path("~/Downloads"))
-    dedupe_parser.add_argument("--by", choices=("content",), default="content")
-    dedupe_parser.add_argument("--keep", choices=("oldest", "newest", "shallowest"), default="oldest")
-    dedupe_parser.add_argument("--recursive", action="store_true")
-    dedupe_parser.add_argument("--follow-symlinks", action="store_true")
-    dedupe_parser.add_argument("--yes", action="store_true")
+    dedupe_parser.add_argument("-O", "--root", type=Path, default=Path("~/Downloads"))
+    dedupe_parser.add_argument("-b", "--by", choices=("content",), default="content")
+    dedupe_parser.add_argument("-k", "--keep", choices=("oldest", "newest", "shallowest"), default="oldest")
+    dedupe_parser.add_argument("-e", "--recursive", action="store_true")
+    dedupe_parser.add_argument("-F", "--follow-symlinks", action="store_true")
+    dedupe_parser.add_argument("-Y", "--yes", action="store_true")
     dedupe_parser.set_defaults(func=dedupe_command)
 
     explain_parser = subparsers.add_parser("explain", help="show why a rule matches")
     explain_parser.add_argument("filename")
-    explain_parser.add_argument("--config", type=Path)
-    explain_parser.add_argument("--root", type=Path)
+    explain_parser.add_argument("-C", "--config", type=Path)
+    explain_parser.add_argument("-t", "--root", type=Path)
     explain_parser.set_defaults(
         func=lambda a: explain_command(a.filename, expand_path(a.config) if a.config else None, a.root)
     )

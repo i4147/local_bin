@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Shorten identifier names in a Python file, or across a whole package.
 
 This module extends the classic single-file name shortener to packages:
@@ -91,6 +92,7 @@ import libcst as cst
 from dh import atomic_write
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -101,6 +103,7 @@ logger.add(
 _DeclT = TypeVar("_DeclT", cst.Global, cst.Nonlocal)
 from libcst.helpers import get_full_name_for_node
 from libcst.metadata import ClassScope, MetadataWrapper, ScopeProvider
+
 
 __all__: list[str] = ["shorten_names"]
 

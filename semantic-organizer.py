@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Organize files by content using local TF-IDF and user-provided exemplars.
 
 Examples:
@@ -35,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
+
 
 VERSION: int = 1
 TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)

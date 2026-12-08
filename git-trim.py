@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """git-trim - bulk-safe branch cleanup for git repositories.
 
 ``git branch --merged main`` misses everything merged through GitHub's
@@ -91,6 +92,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+
 __all__: list[str] = [
     "Branch",
     "BranchReport",
@@ -150,7 +152,6 @@ _GIT_CONFIG: tuple[str, ...] = ("-c", "diff.relative=false")
 
 # Quiet when imported as a library; the CLI callback re-enables logging.
 logger.disable(__name__)
-
 
 # ---------------------------------------------------------------------------
 # Git plumbing (thin subprocess wrapper - argv lists only, never a shell)

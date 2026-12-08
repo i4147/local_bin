@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Detect the natural language of text files with gcld3, pycld2 and langdetect."""
 
 from __future__ import annotations
@@ -8,16 +9,15 @@ import json
 import multiprocessing
 import sys
 import threading
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import gcld3
 import pycld2 as cld2
 from dh import is_binary
 from langdetect import DetectorFactory, detect_langs
 
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
 
 DetectorFactory.seed = 0
 
@@ -265,12 +265,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("-o", "--output", type=Path, help="write aggregated results as JSON")
     parser.add_argument(
+        "-m",
         "--min-len",
         type=int,
         default=DEFAULT_MIN_LEN,
         help=f"minimum characters of text to analyze (default: {DEFAULT_MIN_LEN})",
     )
-    parser.add_argument("--quiet", action="store_true", help="suppress per-file console lines")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file console lines")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be >= 1")

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Single-file Python port of html-minifier-terser (Python 3.12+)."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -432,9 +434,9 @@ def build_parser():
     p.add_argument("files", nargs="*", help="input HTML files; stdin is used when omitted")
     p.add_argument("-o", "--output", help="output file (default: stdout)")
     p.add_argument("-c", "--config-file", help="JSON configuration file")
-    p.add_argument("--input-dir", help="input directory")
-    p.add_argument("--output-dir", help="output directory")
-    p.add_argument("--file-ext", default="html", help="file extension to read, e.g. html")
+    p.add_argument("-i", "--input-dir", help="input directory")
+    p.add_argument("-O", "--output-dir", help="output directory")
+    p.add_argument("-f", "--file-ext", default="html", help="file extension to read, e.g. html")
     for flag, dest, action, meta in CLI_FLAGS:
         if action in ("store_true", "store_false"):
             p.add_argument(flag, dest=dest, action=action, default=None)

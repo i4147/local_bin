@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """git-rewrite-history — *plan* a safe bulk Git history rewrite, then execute it.
 **You do not want a rewriter.  You want a safety layer around the one that
 already exists.**
@@ -106,6 +107,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -2162,14 +2164,16 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="bare mirror clone (dir.git) or working tree (refused unless --backup-only)",
     )
-    parser.add_argument("--analyze", action="store_true", help="print the plan and consequences only")
-    parser.add_argument("--dry-run", action="store_true", help="print the plan; guarantees zero writes")
+    parser.add_argument("-a", "--analyze", action="store_true", help="print the plan and consequences only")
+    parser.add_argument("-d", "--dry-run", action="store_true", help="print the plan; guarantees zero writes")
     parser.add_argument(
+        "-b",
         "--backup-only",
         action="store_true",
         help="create the mirror backup and stop (never rewrites)",
     )
     parser.add_argument(
+        "-r",
         "--remove",
         action="append",
         default=[],
@@ -2177,84 +2181,98 @@ def _build_parser() -> argparse.ArgumentParser:
         help="drop this path/prefix from all history (repeatable)",
     )
     parser.add_argument(
+        "-B",
         "--bigger-than",
         metavar="SIZE",
         help="strip blobs larger than SIZE (e.g. 5M, 1.5G)",
     )
     parser.add_argument(
+        "-R",
         "--rename",
         action="append",
         default=[],
         metavar="OLD:NEW",
         help="rename a path prefix in history (repeatable)",
     )
-    parser.add_argument("--subdirectory-filter", metavar="DIR", help="keep only DIR/ in history")
+    parser.add_argument("-s", "--subdirectory-filter", metavar="DIR", help="keep only DIR/ in history")
     parser.add_argument(
+        "-e",
         "--replace-text",
         metavar="FILE",
         help="git-filter-repo replacement expressions file",
     )
     parser.add_argument(
+        "-p",
         "--prune-empty",
         default="never",
         choices=("always", "auto", "never"),
         help="empty-commit policy (default: never)",
     )
-    parser.add_argument("--refs", metavar="RANGE", help="restrict to a rev range, e.g. 'main~50..main'")
+    parser.add_argument("-E", "--refs", metavar="RANGE", help="restrict to a rev range, e.g. 'main~50..main'")
     parser.add_argument(
+        "-A",
         "--acknowledge-signatures",
         action="store_true",
         help="state that losing GPG signatures is accepted (still needs --i-know twice when they exist)",
     )
     parser.add_argument(
+        "-i",
         "--i-know",
         action="count",
         default=0,
         help="acknowledge blocking consequences; must be given TWICE",
     )
     parser.add_argument(
+        "-j",
         "--junit-xml",
+        "-P",
         "--report",
         dest="junit_xml",
         metavar="FILE",
         help="write consequences as JUnit XML",
     )
     parser.add_argument(
+        "-f",
         "--fresh",
         metavar="FORGE:OWNER/REPO",
         help="verify the mirror is a fresh copy (github:, gitlab:, or URL)",
     )
     parser.add_argument(
+        "-k",
         "--keep-backup",
         default=DEFAULT_KEEP_BACKUP,
         metavar="DURATION",
         help="backup retention hint, e.g. 30d (default: %(default)s)",
     )
     parser.add_argument(
+        "-u",
         "--prune-backups",
         action="store_true",
         help="actually delete expired backups (default: keep and print the rm line)",
     )
     parser.add_argument(
+        "-S",
         "--strict",
         action="store_true",
         help="exit 3 when any blocking or warning consequence exists",
     )
     parser.add_argument(
+        "-F",
         "--filter-repo",
         default="git-filter-repo",
         metavar="BIN",
         help="git-filter-repo executable (default: %(default)s)",
     )
     parser.add_argument(
+        "-g",
         "--gh-remote",
         default="origin",
         metavar="NAME",
         help="remote for `gh pr list` (default: %(default)s)",
     )
     parser.add_argument("--bare", action="store_true", help="force bare-repo treatment of TARGET")
-    parser.add_argument("--docs-only", action="store_true", help="print the safety model and exit 0")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("-D", "--docs-only", action="store_true", help="print the safety model and exit 0")
+    parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 

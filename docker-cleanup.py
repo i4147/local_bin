@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Conservative Docker cleanup with compose-project attribution.
 
 Python 3.11+, standard library only. Destructive actions are dry-run by default;
@@ -16,13 +17,13 @@ import argparse
 import json
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tomllib
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
 
 PROJECT_LABEL: str = "com.docker.compose.project"
 CONFIG_PATH = Path.home() / ".config" / "docker-cleanup" / "keep.toml"
@@ -517,16 +518,17 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     preview = subparsers.add_parser("preview", help="show reclaimable resources")
-    preview.add_argument("--json", action="store_true", help="emit JSON")
+    preview.add_argument("-j", "--json", action="store_true", help="emit JSON")
 
     subparsers.add_parser("config", help="show configured exclusions")
 
     apply_parser = subparsers.add_parser("apply", help="remove selected resources")
     selection = apply_parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--project", help="remove resources labeled with this compose project")
-    selection.add_argument("--volume", action="append", help="remove this exact volume (repeatable)")
-    apply_parser.add_argument("--keep-image", action="append", default=[], help="protect exact image name/tag")
+    selection.add_argument("-p", "--project", help="remove resources labeled with this compose project")
+    selection.add_argument("-v", "--volume", action="append", help="remove this exact volume (repeatable)")
+    apply_parser.add_argument("-k", "--keep-image", action="append", default=[], help="protect exact image name/tag")
     apply_parser.add_argument(
+        "-y",
         "--yes",
         action="store_true",
         help="execute actions; without this flag, print commands only",

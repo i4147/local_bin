@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 env-stamp: capture, redact, compare, and bisect Python environments.
 
@@ -25,14 +26,12 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import textwrap
 import time
-import traceback
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
+
 
 SCHEMA: int = 1
 DENY_NAME = re.compile(r"(?i)(key|token|secret|pass|cred|auth|dsn|url)")
@@ -792,22 +791,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     capture = sub.add_parser("capture", help="Capture the current environment")
     capture.add_argument("--out", "-o", help="Write the stamp to this file")
-    capture.add_argument("--no-redact", action="store_true", help="WARNING: values are not included in output")
-    capture.add_argument("--allow-values", default="", help="Comma-separated variable names allowed in env_redacted")
-    capture.add_argument("--no-paths", action="store_true", help="Strip local/file and editable paths")
+    capture.add_argument("-n", "--no-redact", action="store_true", help="WARNING: values are not included in output")
+    capture.add_argument(
+        "-a", "--allow-values", default="", help="Comma-separated variable names allowed in env_redacted"
+    )
+    capture.add_argument("-N", "--no-paths", action="store_true", help="Strip local/file and editable paths")
 
     diff = sub.add_parser("diff", help="Rank differences between two stamps")
     diff.add_argument("baseline", nargs="?")
     diff.add_argument("candidate", nargs="?")
-    diff.add_argument("--stdin", action="store_true", help="Read the candidate stamp from stdin")
-    diff.add_argument("--format", choices=("terminal", "markdown", "json"), default="terminal")
+    diff.add_argument("-s", "--stdin", action="store_true", help="Read the candidate stamp from stdin")
+    diff.add_argument("-f", "--format", choices=("terminal", "markdown", "json"), default="terminal")
 
     bisect = sub.add_parser("bisect", help="Bisect package differences")
-    bisect.add_argument("--baseline", required=True, help="Known-good stamp")
-    bisect.add_argument("--test", required=True, help="Shell command to run")
-    bisect.add_argument("--venv", default=".env-stamp-venv", help="Throwaway virtual environment")
-    bisect.add_argument("--max-runs", type=int, default=12)
-    bisect.add_argument("--parallel", action="store_true", help="Reserved: axis-level parallelism only")
+    bisect.add_argument("-b", "--baseline", required=True, help="Known-good stamp")
+    bisect.add_argument("-t", "--test", required=True, help="Shell command to run")
+    bisect.add_argument("-v", "--venv", default=".env-stamp-venv", help="Throwaway virtual environment")
+    bisect.add_argument("-m", "--max-runs", type=int, default=12)
+    bisect.add_argument("-p", "--parallel", action="store_true", help="Reserved: axis-level parallelism only")
     return parser
 
 

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Extract supported archives; originals are removed after successful extraction."
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import py7zr
 import zstandard
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -35,6 +37,7 @@ try:
     import brotli
 except ImportError:
     import brotlicffi as brotli
+
 
 MAX_WORKERS: int = 4
 CHUNK_SIZE: int = 1024 * 1024

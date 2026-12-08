@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Small, dependency-free content classifier for Python 3.11+.
 
 This is NOT a libmagic replacement or a security/file-validation boundary.
@@ -37,6 +38,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -507,7 +509,7 @@ def file(path: str | os.PathLike[str]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("paths", nargs="*", help="files/directories; '-' reads standard input")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "-m",
         "--magic",
@@ -517,17 +519,18 @@ def main(argv: list[str] | None = None) -> int:
         help="load custom rules before built-ins (repeatable)",
     )
     parser.add_argument("-b", "--brief", action="store_true", help="omit filename labels")
-    parser.add_argument("--mime", action="store_true", help="print MIME type instead of description")
-    parser.add_argument("--json", action="store_true", help="emit one JSON object per path (JSON Lines)")
+    parser.add_argument("-M", "--mime", action="store_true", help="print MIME type instead of description")
+    parser.add_argument("-j", "--json", action="store_true", help="emit one JSON object per path (JSON Lines)")
     parser.add_argument(
+        "-B",
         "--bytes",
         type=int,
         default=DEFAULT_READ_SIZE,
         metavar="N",
         help=f"maximum sample size, 1..{MAX_READ_SIZE} (default: %(default)s)",
     )
-    parser.add_argument("--no-text", action="store_true", help="disable text/script heuristics")
-    parser.add_argument("--no-follow-symlinks", action="store_true", help="report links without opening targets")
+    parser.add_argument("-n", "--no-text", action="store_true", help="disable text/script heuristics")
+    parser.add_argument("-N", "--no-follow-symlinks", action="store_true", help="report links without opening targets")
     args = parser.parse_args(argv)
     if not args.paths:
         parser.error("at least one path is required (use '-' for standard input)")

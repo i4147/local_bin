@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Consolidate a pure-Python package or script into a single self-contained file."
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 __version__: str = "1.4.7"
 __all__: list[str] = [
@@ -1313,6 +1315,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="extra directories to search for local packages (repeatable; ':'-separated lists allowed)",
     )
     parser.add_argument(
+        "-i",
         "--include-package",
         action="append",
         default=[],
@@ -1320,6 +1323,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="pure-Python third-party packages to bundle (name or path)",
     )
     parser.add_argument(
+        "-s",
         "--site-path",
         action="append",
         default=[],
@@ -1327,6 +1331,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="extra directories searched for --include-package names",
     )
     parser.add_argument(
+        "-e",
         "--exclude-module",
         action="append",
         default=[],
@@ -1334,6 +1339,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="exclude modules/packages (fnmatch on dotted names; a bare name excludes its whole subtree)",
     )
     parser.add_argument(
+        "-I",
         "--include-data",
         action="append",
         default=[],
@@ -1341,6 +1347,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="embed data files: 'PKG:GLOB', 'GLOB' (relative to the entry directory and --add-python-path roots), or an existing directory/file path",
     )
     parser.add_argument(
+        "-E",
         "--exclude-data",
         action="append",
         default=[],
@@ -1348,12 +1355,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="exclude data files (glob matched against bundle-relative paths)",
     )
     parser.add_argument(
+        "-M",
         "--main-module",
         default=None,
         metavar="MOD",
         help="module inside the entry package to run as its __main__ (dotted, relative to the package; auto-detected if omitted)",
     )
     parser.add_argument(
+        "-n",
         "--no-whole-package",
         dest="whole_package",
         action="store_false",
@@ -1361,25 +1370,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="embed only statically reachable modules instead of whole packages",
     )
     parser.add_argument(
+        "-P",
         "--python",
         default=None,
         metavar="INTERP",
         help="shebang interpreter (default: the python running consolidator)",
     )
     parser.add_argument(
-        "--compression", choices=sorted(_COMPRESSIONS), default="deflate", help="payload compression (default: deflate)"
+        "-c",
+        "--compression",
+        choices=sorted(_COMPRESSIONS),
+        default="deflate",
+        help="payload compression (default: deflate)",
     )
     parser.add_argument(
-        "--keep-tmpdir", action="store_true", default=False, help="the generated bundle keeps its extraction directory"
+        "-k",
+        "--keep-tmpdir",
+        action="store_true",
+        default=False,
+        help="the generated bundle keeps its extraction directory",
     )
     parser.add_argument(
+        "-r",
         "--runtime-debug",
         action="store_true",
         default=False,
         help="the generated bundle prints its extraction directory to stderr",
     )
-    parser.add_argument("--strict", action="store_true", default=False, help="fail the build on unresolved imports")
     parser.add_argument(
+        "-S", "--strict", action="store_true", default=False, help="fail the build on unresolved imports"
+    )
+    parser.add_argument(
+        "-N",
         "--no-deterministic",
         dest="deterministic",
         action="store_false",
@@ -1387,11 +1409,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="embed the build date instead of a fixed timestamp",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", default=False, help="print the consolidation plan and exit without writing"
+        "-d",
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="print the consolidation plan and exit without writing",
     )
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="only report errors")
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="log more detail while building")
     parser.add_argument(
+        "-V",
         "--version",
         action="version",
         version=f"consolidator {__version__}",

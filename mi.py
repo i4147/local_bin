@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Literal, TypeGuard, cast
 
 import libcst as cst
-import libcst.helpers
 from libcst.metadata import MetadataWrapper, ScopeProvider
 from libcst.metadata.scope_provider import (
     Access,
@@ -30,6 +29,7 @@ from libcst.metadata.scope_provider import (
     Scope,
 )
 from loguru import logger
+
 
 OwnerNode = cst.FunctionDef | cst.ClassDef
 OwnerScope = FunctionScope | ClassScope
@@ -742,16 +742,19 @@ def build_parser() -> LoggingArgumentParser:
         help="Python file(s) and/or recursive directories (default: .)",
     )
     parser.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="exit with status 1 if any files would be modified without writing changes",
     )
     parser.add_argument(
+        "-d",
         "--diff",
         action="store_true",
         help="show a colored unified diff without changing any files",
     )
     parser.add_argument(
+        "-D",
         "--dry-run",
         action="store_true",
         help="report files that would change without changing them",
@@ -770,6 +773,7 @@ def build_parser() -> LoggingArgumentParser:
         help="worker count or 'auto' (default: auto; Termux-aware)",
     )
     parser.add_argument(
+        "-e",
         "--exclude",
         action="append",
         default=[],
@@ -777,6 +781,7 @@ def build_parser() -> LoggingArgumentParser:
         help="additional directory or file name to skip (repeatable)",
     )
     parser.add_argument(
+        "-C",
         "--color",
         choices=("auto", "always", "never"),
         default="auto",

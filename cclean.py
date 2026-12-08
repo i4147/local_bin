@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 cclean — command-line code-quality and cleanup tool for Python source trees.
 
@@ -27,7 +28,8 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Iterable, Optional, Sequence
+
 
 __version__: str = "1.0.0"
 
@@ -833,9 +835,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-j", "--jobs", type=int, default=0, metavar="N", help="worker threads (0 = auto)")
     parser.add_argument(
-        "--max-line-length", type=int, default=120, metavar="N", help="maximum allowed line length (default: 120)"
+        "-M", "--max-line-length", type=int, default=120, metavar="N", help="maximum allowed line length (default: 120)"
     )
     parser.add_argument(
+        "-a",
         "--max-file-size",
         type=int,
         default=2 * 1024 * 1024,
@@ -843,23 +846,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip files larger than this (default: 2 MiB)",
     )
     parser.add_argument(
-        "--exclude", action="append", default=[], metavar="PATTERN", help="extra exclude glob (repeatable)"
-    )
-    parser.add_argument("--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venvs, etc.")
-    parser.add_argument(
-        "--archives", action="store_true", help="also inspect zip/tar/gz/bz2/xz archives found in trees"
-    )
-    parser.add_argument("--diff", action="store_true", help="fix mode: print a unified diff instead of writing files")
-    parser.add_argument(
-        "--select", action="append", default=[], metavar="CODE", help="only run these check codes (repeatable)"
+        "-e", "--exclude", action="append", default=[], metavar="PATTERN", help="extra exclude glob (repeatable)"
     )
     parser.add_argument(
-        "--ignore", action="append", default=[], metavar="CODE", help="skip these check codes (repeatable)"
+        "-n", "--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venvs, etc."
+    )
+    parser.add_argument(
+        "-A", "--archives", action="store_true", help="also inspect zip/tar/gz/bz2/xz archives found in trees"
+    )
+    parser.add_argument(
+        "-d", "--diff", action="store_true", help="fix mode: print a unified diff instead of writing files"
+    )
+    parser.add_argument(
+        "-s", "--select", action="append", default=[], metavar="CODE", help="only run these check codes (repeatable)"
+    )
+    parser.add_argument(
+        "-i", "--ignore", action="append", default=[], metavar="CODE", help="skip these check codes (repeatable)"
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="extra detail, including skipped files")
     parser.add_argument("-q", "--quiet", action="store_true", help="only print the summary (and errors)")
-    parser.add_argument("--no-color", action="store_true", help="disable ANSI colour output")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("-N", "--no-color", action="store_true", help="disable ANSI colour output")
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 

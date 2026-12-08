@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 file-encryptor: file-encryption operations and auditing helpers.
 
@@ -62,6 +63,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
 
 SHARE_MAGIC: bytes = b"FESHARE\x00"
 SHARE_VERSION: int = 1
@@ -662,41 +664,44 @@ def build_parser() -> argparse.ArgumentParser:
     split.add_argument("input", help="file to split (use a random recovery key)")
     split.add_argument("--threshold", "-t", type=int, required=True, help="shares required")
     split.add_argument("--shares", "-n", type=int, required=True, help="total shares to create")
-    split.add_argument("--out-dir", default=".", help="directory for share files")
-    split.add_argument("--force", action="store_true", help="allow replacing existing output files")
+    split.add_argument("-O", "--out-dir", default=".", help="directory for share files")
+    split.add_argument("-f", "--force", action="store_true", help="allow replacing existing output files")
     split.set_defaults(func=command_secret_split)
 
     recover = secret_sub.add_parser("recover", help="recover a file from shares")
     recover.add_argument("shares", nargs="+", help="share files")
     recover.add_argument("--output", "-o", required=True, help="recovered output path")
-    recover.add_argument("--force", action="store_true", help="allow replacing the output file")
+    recover.add_argument("-F", "--force", action="store_true", help="allow replacing the output file")
     recover.set_defaults(func=command_secret_recover)
 
     rotate = commands.add_parser("age-rotate", help="re-encrypt .age files for new recipients")
     rotate.add_argument("directory", help="directory to scan recursively")
     rotate.add_argument(
+        "-i",
         "--identity",
         action="append",
         required=True,
         help="old age identity file; repeat for multiple identities",
     )
     rotate.add_argument(
+        "-N",
         "--new-identity",
         action="append",
         help="identity used to verify new ciphertext; defaults to --identity",
     )
     rotate.add_argument(
+        "-r",
         "--recipient",
         action="append",
         required=True,
         help="new age recipient; repeat for multiple recipients",
     )
-    rotate.add_argument("--age-bin", default="age", help="age executable (default: age)")
+    rotate.add_argument("-a", "--age-bin", default="age", help="age executable (default: age)")
     rotate.set_defaults(func=command_age_rotate)
 
     rollback = commands.add_parser("age-rollback", help="restore original ciphertexts using a rotation manifest")
     rollback.add_argument("manifest", help="path to age-rotate manifest.json")
-    rollback.add_argument("--force", action="store_true", help="restore even if current files changed")
+    rollback.add_argument("-R", "--force", action="store_true", help="restore even if current files changed")
     rollback.set_defaults(func=command_age_rollback)
 
     audit = commands.add_parser(
@@ -704,18 +709,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit.add_argument("directory", help="directory to scan recursively")
     audit.add_argument(
+        "-k",
         "--key-backup-index",
         help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}',
     )
-    audit.add_argument("--min-entropy", type=float, default=7.5, help="entropy threshold (default: 7.5)")
-    audit.add_argument("--min-bytes", type=int, default=256, help="minimum sample size (default: 256)")
+    audit.add_argument("-m", "--min-entropy", type=float, default=7.5, help="entropy threshold (default: 7.5)")
+    audit.add_argument("-M", "--min-bytes", type=int, default=256, help="minimum sample size (default: 256)")
     audit.add_argument(
+        "-s",
         "--sample-bytes",
         type=int,
         default=65536,
         help="maximum leading bytes sampled per file (default: 65536)",
     )
-    audit.add_argument("--json", action="store_true", help="emit JSON report")
+    audit.add_argument("-j", "--json", action="store_true", help="emit JSON report")
     audit.set_defaults(func=command_encfs_audit)
 
     return parser

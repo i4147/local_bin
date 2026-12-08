@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """mmdc -- a pure-Python implementation of the mermaid-cli command line tool.
 This is a drop-in replacement for the Node.js based `mmdc` command from
 @mermaid-js/mermaid-cli (upstream v12.0.0).  It mirrors the upstream CLI
@@ -49,6 +50,7 @@ from typing import Any, NoReturn, TypeAlias
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -5359,6 +5361,7 @@ def _build_parser() -> _CommanderParser:
         help='Theme of the chart\n(default: "Mermaid default (depends on diagram type)")',
     )
     parser.add_argument(
+        "-S",
         "--size",
         type=_positive_int,
         default=None,
@@ -5441,6 +5444,7 @@ def _build_parser() -> _CommanderParser:
         help="Puppeteer scale factor (default: 1)",
     )
     parser.add_argument(
+        "-n",
         "--no-font-embed",
         dest="font_embed",
         action="store_false",
@@ -5448,6 +5452,7 @@ def _build_parser() -> _CommanderParser:
         "result in missing fonts if they are not available on the system.",
     )
     parser.add_argument(
+        "-P",
         "--pdf-paper-format",
         dest="pdf_paper_format",
         metavar="paperFormat",
@@ -5468,6 +5473,7 @@ def _build_parser() -> _CommanderParser:
         help="JSON configuration file for puppeteer.",
     )
     parser.add_argument(
+        "-O",
         "--iconPacks",
         action="append",
         default=None,
@@ -5479,6 +5485,7 @@ def _build_parser() -> _CommanderParser:
         ),
     )
     parser.add_argument(
+        "-N",
         "--iconPacksNamesAndUrls",
         action="append",
         default=None,

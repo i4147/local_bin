@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Deterministic log reduction and citation-gated root-cause summaries (Python 3.11+)."""
 
 from __future__ import annotations
@@ -667,18 +668,18 @@ def render_report(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create an inspectable root-cause digest from a large log.")
     parser.add_argument("log", help="Path to the log file")
-    parser.add_argument("--format", choices=("auto", "json", "logfmt", "plain"), default="auto")
-    parser.add_argument("--include-debug", action="store_true")
-    parser.add_argument("--baseline", help="Previous good-run log")
-    parser.add_argument("--changes", help="Optional deployment/change diff to include as unverified context")
-    parser.add_argument("--tz", help="Timezone for naive timestamps, e.g. America/Los_Angeles")
-    parser.add_argument("--provider", choices=("ollama", "openai", "anthropic"), default="ollama")
-    parser.add_argument("--model", default="llama3.1:8b")
-    parser.add_argument("--max-tokens", type=int, default=6000)
-    parser.add_argument("--no-llm", action="store_true", help="Print deterministic digest only")
-    parser.add_argument("--show-prompt", action="store_true")
-    parser.add_argument("--json", action="store_true", dest="as_json")
-    parser.add_argument("--redact", choices=("auto", "basic", "strict"), default="auto")
+    parser.add_argument("-f", "--format", choices=("auto", "json", "logfmt", "plain"), default="auto")
+    parser.add_argument("-i", "--include-debug", action="store_true")
+    parser.add_argument("-b", "--baseline", help="Previous good-run log")
+    parser.add_argument("-c", "--changes", help="Optional deployment/change diff to include as unverified context")
+    parser.add_argument("-t", "--tz", help="Timezone for naive timestamps, e.g. America/Los_Angeles")
+    parser.add_argument("-p", "--provider", choices=("ollama", "openai", "anthropic"), default="ollama")
+    parser.add_argument("-m", "--model", default="llama3.1:8b")
+    parser.add_argument("-M", "--max-tokens", type=int, default=6000)
+    parser.add_argument("-n", "--no-llm", action="store_true", help="Print deterministic digest only")
+    parser.add_argument("-s", "--show-prompt", action="store_true")
+    parser.add_argument("-j", "--json", action="store_true", dest="as_json")
+    parser.add_argument("-r", "--redact", choices=("auto", "basic", "strict"), default="auto")
     args = parser.parse_args(argv)
 
     try:

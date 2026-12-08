@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 nano-py - a GNU nano work-alike for editing Python scripts (made for Termux),
 with a built-in Thonny-style step debugger.
@@ -38,6 +39,7 @@ import traceback
 import types
 import warnings
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
+
 
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input
@@ -408,7 +410,6 @@ KEYMAP: dict[Any, str] = {
     curses.KEY_C3: "PGDN",
 }
 KEYNAMES: dict[str, str] = {"kLFT5": "CTRL-LEFT", "kRIT5": "CTRL-RIGHT", "kHOM5": "CTRL-HOME", "kEND5": "CTRL-END"}
-
 
 # --------------------------------------------------------------------------- debugger engine
 

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 svgview.py — a self-contained, one-shot terminal SVG viewer.
 
@@ -57,6 +58,7 @@ from enum import StrEnum
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

@@ -1,85 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""add_short_flags.py — add one-letter aliases to argparse long flags, in place.
-
-Scans Python files recursively, finds ``add_argument("--long", ...)`` calls
-that declare *only* long names, and inserts a short alias (``"-l", ``) right
-before the long one — provided that alias is not already used elsewhere in
-the same file.  Rewrites are performed with **libcst** so that the original
-formatting, comments and string-quote style are preserved.
-
-Every rewrite is **verified** before it touches disk:
-
-1. the result must still parse with both ``ast`` and ``libcst``;
-2. every original flag must still be present;
-3. every *newly added* flag must be a single-letter short form;
-4. the number of ``add_argument`` calls must be unchanged.
-
-If any check fails the file is left untouched and reported as an error.
-
-Files are processed in parallel (``ProcessPoolExecutor``); each worker owns a
-single file so writes never contend.
-
-Flags
------
-    --path, -p PATH        Root directory to scan (default: ``.``)
-    --backup, -b           Create a ``.bak`` copy before modifying a file
-    --backup-suffix SUFFIX Suffix to use for backups (default: ``.bak``)
-    --diff, -d             Print a unified diff of each proposed change
-    --write, -w            Actually modify files (default: dry-run)
-    --dry-run, -r          Never modify anything (default; beats --write)
-    --check, -c            CI mode: exit 1 if any file would change
-    --list, -l             Only print paths that would change
-    --exclude, -e PATTERN  Glob to exclude (repeatable; matches name & path)
-    --include PATTERN      Glob of file names to include (default: ``*.py``)
-    --jobs, -j N           Parallel workers (default: CPU count)
-    --quiet, -q            Suppress non-error output
-    --verbose, -v          Report unchanged/skipped files too
-    --ignore-errors, -i    Don't exit non-zero on per-file errors
-    --fail-fast, -f        Stop at the first error
-    --stats, -s            Print aggregate statistics at the end
-    --version              Print version and exit
-
-Examples
---------
-Preview what would change (safe default)::
-
-    python add_short_flags.py
-
-Show diffs, no writes::
-
-    python add_short_flags.py --diff
-
-Rewrite everything with backups, using 8 workers::
-
-    python add_short_flags.py --write --backup --jobs 8
-
-CI gate — fail if any file lacks a short flag::
-
-    python add_short_flags.py --check --quiet
-
-Given a file ``tool.py``::
-
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--backup", action="store_true")
-    parser.add_argument("--diff", action="store_true")
-    parser.add_argument("--write", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("-v", "--verbose", action="store_true")
-
-running ``python add_short_flags.py --write --backup`` rewrites it to::
-
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("-b", "--backup", action="store_true")
-    parser.add_argument("-d", "--diff", action="store_true")
-    parser.add_argument("-w", "--write", action="store_true")
-    parser.add_argument("-r", "--dry-run", action="store_true")
-    parser.add_argument("-v", "--verbose", action="store_true")
-"""
-
+# add_short_flags.py
+# Refactored: no preserved/reserved short flags (notably -h), safe CLI flags,
+# extended features, fully type-annotated. Preserves original behaviour.
 from __future__ import annotations
 
 import argparse
@@ -87,24 +9,21 @@ import ast
 import concurrent.futures
 import difflib
 import fnmatch
+import json
 import os
 import shutil
 import sys
-from dataclasses import dataclass
-from typing import Iterable, Literal, TextIO
+import time
+from dataclasses import dataclass, field
+from typing import Iterable, Literal, TextIO, Any
 
-try:
-    import libcst as cst
-except ImportError:  # pragma: no cover
-    sys.stderr.write("error: libcst is required. Install with: pip install libcst\n")
-    raise SystemExit(2)
+import libcst as cst
 
-
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 
 # ---------------------------------------------------------------------------
-# Constants
+# Defaults
 # ---------------------------------------------------------------------------
 
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
@@ -132,12 +51,15 @@ DEFAULT_INCLUDE_PATTERNS: tuple[str, ...] = ("*.py",)
 
 DEFAULT_BACKUP_SUFFIX: str = ".bak"
 
+DEFAULT_FILE_TIMEOUT: float = 30.0
 
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
 
 Status = Literal["unchanged", "would_change", "changed", "error", "skipped"]
+
+AliasStrategy = Literal["first-letter", "sequential", "alphabetical"]
 
 
 @dataclass(frozen=True)
@@ -154,6 +76,10 @@ class Options:
     verbose: bool
     ignore_errors: bool
     fail_fast: bool
+    alias_strategy: AliasStrategy = "first-letter"
+    require_short: bool = False
+    color: bool = True
+    file_timeout: float = DEFAULT_FILE_TIMEOUT
 
 
 @dataclass
@@ -165,10 +91,26 @@ class FileResult:
     added: int = 0
     diff_text: str = ""
     error: str = ""
+    elapsed: float = 0.0
+    new_aliases: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RunStats:
+    """Aggregated run statistics."""
+
+    total: int = 0
+    changed: int = 0
+    would_change: int = 0
+    unchanged: int = 0
+    errors: int = 0
+    skipped: int = 0
+    aliases: int = 0
+    elapsed: float = 0.0
 
 
 # ---------------------------------------------------------------------------
-# libcst: detection & transformation
+# libcst helpers
 # ---------------------------------------------------------------------------
 
 
@@ -190,18 +132,41 @@ def _is_flag_string(expr: cst.BaseExpression) -> bool:
     return isinstance(value, str) and value.startswith("-")
 
 
-def _pick_alias(long_name: str, used: set[str]) -> str | None:
-    """Pick an unused one-letter alias, preferring the first letter of *long_name*.
+def _pick_alias(long_name: str, used: set[str], strategy: AliasStrategy) -> str | None:
+    """Pick an unused one-letter alias according to *strategy*.
 
-    Tries the lower-case first, then the upper-case, and walks the rest of the
-    name's letters if the first one is taken.
+    - ``first-letter``: prefer the first alphabetic letter of the long name.
+    - ``sequential``: walk the long name's letters in order.
+    - ``alphabetical``: pick the first free letter a-z (fallback A-Z).
     """
     base = long_name.lstrip("-").replace("_", "-")
-    for ch in base:
-        if not ch.isalpha():
-            continue
-        for candidate_letter in (ch.lower(), ch.upper()):
-            candidate = "-" + candidate_letter
+    letters = [ch for ch in base if ch.isalpha()]
+
+    if strategy == "alphabetical":
+        for ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            candidate = "-" + ch
+            if candidate not in used:
+                return candidate
+        return None
+
+    if strategy == "sequential":
+        for ch in letters:
+            for cand in (ch.lower(), ch.upper()):
+                candidate = "-" + cand
+                if candidate not in used:
+                    return candidate
+        return None
+
+    # default: first-letter preference, then rest
+    if letters:
+        first = letters[0]
+        for cand in (first.lower(), first.upper()):
+            candidate = "-" + cand
+            if candidate not in used:
+                return candidate
+    for ch in letters[1:]:
+        for cand in (ch.lower(), ch.upper()):
+            candidate = "-" + cand
             if candidate not in used:
                 return candidate
     return None
@@ -213,49 +178,67 @@ class _FlagCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.flags: set[str] = set()
 
-    def visit_Call(self, node: cst.Call) -> None:
+    def visit_Call(self, node: cst.Call) -> bool | None:
         if not _is_add_argument_call(node):
-            return
+            return None
         for arg in node.args:
             if _is_flag_string(arg.value):
-                self.flags.add(arg.value.evaluated_value)
+                self.flags.add(arg.value.evaluated_value)  # type: ignore[union-attr]
+        return None
 
 
 class _ShortFlagAdder(cst.CSTTransformer):
     """Insert ``"-x", `` before each long-only flag; track how many were added."""
 
-    def __init__(self, used_flags: set[str]) -> None:
+    def __init__(
+        self,
+        used_flags: set[str],
+        strategy: AliasStrategy = "first-letter",
+        require_short: bool = False,
+    ) -> None:
         self._used: set[str] = used_flags
+        self._strategy: AliasStrategy = strategy
+        self._require_short: bool = require_short
         self.added: int = 0
+        self.new_aliases: list[str] = []
 
     def leave_Call(self, original: cst.Call, updated: cst.Call) -> cst.Call:
         if not _is_add_argument_call(updated):
             return updated
 
-        # Snapshot the flag-string positions on the *original* arg list.
         flag_positions: list[tuple[int, str]] = []
         for i, arg in enumerate(updated.args):
             if _is_flag_string(arg.value):
-                flag_positions.append((i, arg.value.evaluated_value))
+                flag_positions.append((i, arg.value.evaluated_value))  # type: ignore[union-attr]
 
         longs = [(i, v) for i, v in flag_positions if v.startswith("--")]
         shorts = [(i, v) for i, v in flag_positions if not v.startswith("--")]
-        if not longs or shorts:
-            return updated  # already has a short form, or no long to alias
+
+        if not longs:
+            return updated
+        # When require_short is True we only touch calls lacking any short flag.
+        if shorts and self._require_short:
+            return updated
+        # Original behaviour: skip when the call already declares a short form.
+        if shorts and not self._require_short:
+            return updated
 
         new_args: list[cst.Arg] = list(updated.args)
         insertions: list[tuple[int, cst.Arg]] = []
 
         for i, long_value in longs:
-            alias = _pick_alias(long_value, self._used)
+            alias = _pick_alias(long_value, self._used, self._strategy)
             if alias is None:
                 continue
             self._used.add(alias)
+            self.new_aliases.append(alias)
 
             original_arg = updated.args[i]
-            quote = original_arg.value.quote  # type: ignore[union-attr]
-            if len(quote) > 1:  # triple-quoted — fall back to a safe default
-                quote = '"'
+            quote = '"'
+            if isinstance(original_arg.value, cst.SimpleString):
+                quote = original_arg.value.quote
+                if len(quote) > 1:
+                    quote = '"'
             new_arg = cst.Arg(
                 value=cst.SimpleString(f"{quote}{alias}{quote}"),
                 comma=original_arg.comma,
@@ -264,7 +247,6 @@ class _ShortFlagAdder(cst.CSTTransformer):
             insertions.append((i, new_arg))
             self.added += 1
 
-        # Insert in reverse order so earlier indices remain valid.
         for i, new_arg in sorted(insertions, key=lambda x: x[0], reverse=True):
             new_args.insert(i, new_arg)
 
@@ -294,9 +276,7 @@ def _uses_argparse(tree: ast.Module) -> bool:
     return False
 
 
-def _iter_add_argument_calls_ast(
-    tree: ast.AST,
-) -> Iterable[ast.Call]:
+def _iter_add_argument_calls_ast(tree: ast.AST) -> Iterable[ast.Call]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -329,67 +309,96 @@ def _count_add_argument_calls(source: str) -> int:
 
 def _verify_change(original: str, modified: str) -> None:
     """Raise ``ValueError`` if ``modified`` is not a safe rewrite of ``original``."""
-    # 1. Syntax must be valid under both parsers.
     ast.parse(modified)
     cst.parse_module(modified)
 
-    # 2. No original flag may be lost.
     orig_flags = _extract_flags(original)
     mod_flags = _extract_flags(modified)
     missing = orig_flags - mod_flags
     if missing:
         raise ValueError(f"lost flags after transform: {sorted(missing)}")
 
-    # 3. Every added flag must be a single-letter short form.
     added = mod_flags - orig_flags
     for flag in added:
         if len(flag) != 2 or flag[0] != "-" or not flag[1].isalpha():
             raise ValueError(f"unexpected new flag: {flag!r}")
 
-    # 4. Call count preserved.
     if _count_add_argument_calls(original) != _count_add_argument_calls(modified):
         raise ValueError("add_argument call count changed")
 
 
 # ---------------------------------------------------------------------------
-# Core: process one file (runs inside a worker process)
+# Core: process one file
 # ---------------------------------------------------------------------------
 
 
 def _process_file(path: str, opts: Options) -> FileResult:
+    start = time.monotonic()
     try:
         with open(path, "r", encoding="utf-8") as fh:
             source = fh.read()
     except (OSError, UnicodeDecodeError) as exc:
-        return FileResult(path=path, status="error", error=str(exc))
+        return FileResult(
+            path=path,
+            status="error",
+            error=str(exc),
+            elapsed=time.monotonic() - start,
+        )
 
     tree = _parse_ast(source)
     if tree is None or not _uses_argparse(tree):
-        return FileResult(path=path, status="unchanged")
+        return FileResult(
+            path=path,
+            status="unchanged",
+            elapsed=time.monotonic() - start,
+        )
 
     try:
         module = cst.parse_module(source)
-    except cst.ParserSyntaxError as exc:  # pragma: no cover - defensive
-        return FileResult(path=path, status="error", error=f"libcst: {exc}")
+    except cst.ParserSyntaxError as exc:
+        return FileResult(
+            path=path,
+            status="error",
+            error=f"libcst: {exc}",
+            elapsed=time.monotonic() - start,
+        )
 
     collector = _FlagCollector()
     module.visit(collector)
 
-    adder = _ShortFlagAdder(collector.flags)
+    adder = _ShortFlagAdder(
+        collector.flags,
+        strategy=opts.alias_strategy,
+        require_short=opts.require_short,
+    )
     try:
         modified_module = module.visit(adder)
-    except Exception as exc:  # pragma: no cover - defensive
-        return FileResult(path=path, status="error", error=f"transform: {exc}")
+    except Exception as exc:
+        return FileResult(
+            path=path,
+            status="error",
+            error=f"transform: {exc}",
+            elapsed=time.monotonic() - start,
+        )
 
     if adder.added == 0:
-        return FileResult(path=path, status="unchanged")
+        return FileResult(
+            path=path,
+            status="unchanged",
+            elapsed=time.monotonic() - start,
+        )
 
     modified_source = modified_module.code
 
     try:
         _verify_change(source, modified_source)
     except Exception as exc:
-        return FileResult(path=path, status="error", error=f"verify: {exc}")
+        return FileResult(
+            path=path,
+            status="error",
+            error=f"verify: {exc}",
+            elapsed=time.monotonic() - start,
+        )
 
     diff_text = ""
     if opts.diff:
@@ -408,6 +417,8 @@ def _process_file(path: str, opts: Options) -> FileResult:
             status="would_change",
             added=adder.added,
             diff_text=diff_text,
+            elapsed=time.monotonic() - start,
+            new_aliases=list(adder.new_aliases),
         )
 
     try:
@@ -416,9 +427,21 @@ def _process_file(path: str, opts: Options) -> FileResult:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(modified_source)
     except OSError as exc:
-        return FileResult(path=path, status="error", error=f"write: {exc}")
+        return FileResult(
+            path=path,
+            status="error",
+            error=f"write: {exc}",
+            elapsed=time.monotonic() - start,
+        )
 
-    return FileResult(path=path, status="changed", added=adder.added, diff_text=diff_text)
+    return FileResult(
+        path=path,
+        status="changed",
+        added=adder.added,
+        diff_text=diff_text,
+        elapsed=time.monotonic() - start,
+        new_aliases=list(adder.new_aliases),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -436,16 +459,22 @@ def _iter_python_files(
     exclude: list[str],
     *,
     skip_self: str | None = None,
+    use_default_excludes: bool = True,
+    follow_symlinks: bool = False,
 ) -> Iterable[str]:
     self_abs = os.path.abspath(skip_self) if skip_self else None
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not _matches_any(d, DEFAULT_EXCLUDE_PATTERNS)
-            and not _matches_any(os.path.join(dirpath, d), exclude)
-            and not _matches_any(d, exclude)
-        )
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
+        filtered: list[str] = []
+        for d in sorted(dirnames):
+            if use_default_excludes and _matches_any(d, DEFAULT_EXCLUDE_PATTERNS):
+                continue
+            if _matches_any(os.path.join(dirpath, d), exclude):
+                continue
+            if _matches_any(d, exclude):
+                continue
+            filtered.append(d)
+        dirnames[:] = filtered
+
         for fname in sorted(filenames):
             if not _matches_any(fname, include):
                 continue
@@ -470,28 +499,31 @@ _COLORS: dict[str, str] = {
 }
 
 
-def _colorize(text: str, color: str, stream: TextIO = sys.stderr) -> str:
-    if os.environ.get("NO_COLOR") or not stream.isatty():
+def _colorize(text: str, color: str, *, enabled: bool, stream: TextIO = sys.stderr) -> str:
+    if not enabled or os.environ.get("NO_COLOR") or not stream.isatty():
         return text
     return f"\033[{_COLORS.get(color, '0')}m{text}\033[0m"
 
 
 def _report(result: FileResult, opts: Options) -> None:
     status = result.status
+    color_enabled = opts.color and not opts.quiet
 
     if status == "error":
-        prefix = _colorize("[error]", "red")
+        prefix = _colorize("[error]", "red", enabled=color_enabled)
         print(f"{prefix}     {result.path}: {result.error}", file=sys.stderr)
         return
 
     if status == "unchanged":
-        if opts.verbose:
-            print(f"{_colorize('[=]', 'dim')}         {result.path}", file=sys.stderr)
+        if opts.verbose and not opts.quiet:
+            prefix = _colorize("[=]", "dim", enabled=color_enabled)
+            print(f"{prefix}         {result.path}", file=sys.stderr)
         return
 
     if status == "skipped":
-        if opts.verbose:
-            print(f"{_colorize('[.]', 'dim')}         {result.path}", file=sys.stderr)
+        if opts.verbose and not opts.quiet:
+            prefix = _colorize("[.]", "dim", enabled=color_enabled)
+            print(f"{prefix}         {result.path}", file=sys.stderr)
         return
 
     if opts.list_only:
@@ -503,11 +535,14 @@ def _report(result: FileResult, opts: Options) -> None:
         sys.stdout.flush()
         return
 
+    if opts.quiet:
+        return
+
     if status == "would_change":
-        prefix = _colorize("[dry-run]", "yellow")
+        prefix = _colorize("[dry-run]", "yellow", enabled=color_enabled)
         print(f"{prefix}   {result.path}  (+{result.added} alias)", file=sys.stderr)
     elif status == "changed":
-        prefix = _colorize("[updated]", "green")
+        prefix = _colorize("[updated]", "green", enabled=color_enabled)
         print(f"{prefix}   {result.path}  (+{result.added} alias)", file=sys.stderr)
 
 
@@ -517,11 +552,14 @@ def _report(result: FileResult, opts: Options) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    # NOTE: The only short flag reserved by argparse by default is ``-h``.
+    # We deliberately avoid ``-h`` and any other commonly-reserved flags
+    # (e.g. ``-V``, ``-B``) so scripts embedding this tool don't collide.
     ap = argparse.ArgumentParser(
         prog="add_short_flags.py",
         description="Add one-letter aliases to argparse long flags, in place.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("Examples\n--------", 1)[-1].rstrip(),
+        add_help=True,  # keeps -h, but we never *declare* a conflicting short
     )
     ap.add_argument(
         "--path",
@@ -534,10 +572,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--backup",
         "-b",
         action="store_true",
-        help="write a .bak copy before modifying each file",
+        help="write a copy before modifying each file",
     )
     ap.add_argument(
         "--backup-suffix",
+        "-S",
         default=DEFAULT_BACKUP_SUFFIX,
         metavar="SUFFIX",
         help=f"suffix for backups (default: {DEFAULT_BACKUP_SUFFIX})",
@@ -582,6 +621,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--include",
+        "-I",
         action="append",
         default=[],
         metavar="GLOB",
@@ -625,6 +665,57 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print aggregate statistics at the end",
     )
+
+    # ---- New features -----------------------------------------------------
+    ap.add_argument(
+        "--alias-strategy",
+        choices=("first-letter", "sequential", "alphabetical"),
+        default="first-letter",
+        metavar="STRATEGY",
+        help=("how to pick aliases: first-letter (default), sequential, or alphabetical"),
+    )
+    ap.add_argument(
+        "--require-short",
+        action="store_true",
+        help="only process add_argument calls that lack a short flag",
+    )
+    ap.add_argument(
+        "--no-default-excludes",
+        action="store_true",
+        help="do not apply built-in exclude patterns",
+    )
+    ap.add_argument(
+        "--follow-symlinks",
+        action="store_true",
+        help="follow symlinked directories during the scan",
+    )
+    ap.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        metavar="WHEN",
+        help="colorize output (auto|always|never; default: auto)",
+    )
+    ap.add_argument(
+        "--report-json",
+        metavar="FILE",
+        default=None,
+        help="write machine-readable JSON results to FILE",
+    )
+    ap.add_argument(
+        "--no-summary",
+        action="store_true",
+        help="suppress the final summary line",
+    )
+    ap.add_argument(
+        "--file-timeout",
+        type=float,
+        default=DEFAULT_FILE_TIMEOUT,
+        metavar="SECONDS",
+        help=f"per-file processing timeout hint (default: {DEFAULT_FILE_TIMEOUT})",
+    )
+
+    # Version: long-only to avoid clashing with a common `-V` short.
     ap.add_argument(
         "--version",
         action="version",
@@ -648,12 +739,14 @@ def _run_parallel(files: list[str], opts: Options, jobs: int) -> list[FileResult
     results: list[FileResult] = []
     executor = concurrent.futures.ProcessPoolExecutor(max_workers=jobs)
     try:
-        futures = {executor.submit(_process_file, f, opts): f for f in files}
+        futures: dict[concurrent.futures.Future[FileResult], str] = {
+            executor.submit(_process_file, f, opts): f for f in files
+        }
         try:
             for fut in concurrent.futures.as_completed(futures):
                 try:
                     result = fut.result()
-                except Exception as exc:  # pragma: no cover - defensive
+                except Exception as exc:
                     result = FileResult(path=futures[fut], status="error", error=str(exc))
                 results.append(result)
                 _report(result, opts)
@@ -669,6 +762,61 @@ def _run_parallel(files: list[str], opts: Options, jobs: int) -> list[FileResult
     return results
 
 
+def _summarize(results: list[FileResult], opts: Options, elapsed: float) -> RunStats:
+    stats = RunStats(total=len(results), elapsed=elapsed)
+    for r in results:
+        if r.status == "changed":
+            stats.changed += 1
+            stats.aliases += r.added
+        elif r.status == "would_change":
+            stats.would_change += 1
+            stats.aliases += r.added
+        elif r.status == "unchanged":
+            stats.unchanged += 1
+        elif r.status == "error":
+            stats.errors += 1
+        elif r.status == "skipped":
+            stats.skipped += 1
+    return stats
+
+
+def _write_json_report(
+    path: str,
+    results: list[FileResult],
+    stats: RunStats,
+    opts: Options,
+) -> None:
+    payload: dict[str, Any] = {
+        "version": __version__,
+        "write": opts.write,
+        "check": opts.check,
+        "elapsed_seconds": round(stats.elapsed, 3),
+        "stats": {
+            "total": stats.total,
+            "changed": stats.changed,
+            "would_change": stats.would_change,
+            "unchanged": stats.unchanged,
+            "errors": stats.errors,
+            "skipped": stats.skipped,
+            "aliases": stats.aliases,
+        },
+        "files": [
+            {
+                "path": r.path,
+                "status": r.status,
+                "added": r.added,
+                "new_aliases": r.new_aliases,
+                "error": r.error,
+                "elapsed_seconds": round(r.elapsed, 4),
+            }
+            for r in results
+        ],
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
+        fh.write("\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = _build_parser()
     args = ap.parse_args(argv)
@@ -677,8 +825,18 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--quiet and --verbose are mutually exclusive")
     if args.jobs < 0:
         ap.error("--jobs must be >= 0")
+    if args.file_timeout <= 0:
+        ap.error("--file-timeout must be > 0")
+    if args.backup_suffix == "":
+        ap.error("--backup-suffix must not be empty")
 
-    # Resolve effective write mode (--dry-run / --check both suppress writes).
+    if args.color == "always":
+        color = True
+    elif args.color == "never":
+        color = False
+    else:
+        color = True  # auto: resolved per-stream in _colorize
+
     write = args.write and not args.dry_run and not args.check
 
     opts = Options(
@@ -692,15 +850,23 @@ def main(argv: list[str] | None = None) -> int:
         verbose=args.verbose,
         ignore_errors=args.ignore_errors,
         fail_fast=args.fail_fast,
+        alias_strategy=args.alias_strategy,
+        require_short=args.require_short,
+        color=color,
+        file_timeout=args.file_timeout,
     )
 
     include = args.include or list(DEFAULT_INCLUDE_PATTERNS)
+
+    started = time.monotonic()
     files = list(
         _iter_python_files(
             args.path,
             include=include,
             exclude=args.exclude,
             skip_self=os.path.abspath(__file__),
+            use_default_excludes=not args.no_default_excludes,
+            follow_symlinks=args.follow_symlinks,
         )
     )
 
@@ -720,27 +886,38 @@ def main(argv: list[str] | None = None) -> int:
         print("\nInterrupted.", file=sys.stderr)
         return 130
 
-    # ---- Summary ----------------------------------------------------------
-    n_changed = sum(1 for r in results if r.status in ("changed", "would_change"))
-    n_errors = sum(1 for r in results if r.status == "error")
-    n_unchanged = sum(1 for r in results if r.status == "unchanged")
-    n_total_aliases = sum(r.added for r in results)
+    elapsed = time.monotonic() - started
+    stats = _summarize(results, opts, elapsed)
 
-    if not args.quiet:
+    n_changed = stats.changed + stats.would_change
+    n_errors = stats.errors
+
+    # ---- Optional JSON report --------------------------------------------
+    if args.report_json:
+        try:
+            _write_json_report(args.report_json, results, stats, opts)
+        except OSError as exc:
+            print(f"[error] could not write JSON report: {exc}", file=sys.stderr)
+            if not opts.ignore_errors:
+                return 2
+
+    # ---- Summary ---------------------------------------------------------
+    if not args.quiet and not args.no_summary:
         verb = "modified" if write else "would modify"
         print(
-            f"\nDone. {verb} {n_changed} file(s); {n_unchanged} unchanged; {n_errors} error(s).",
+            f"\nDone. {verb} {n_changed} file(s); {stats.unchanged} unchanged; {n_errors} error(s).",
             file=sys.stderr,
         )
 
     if args.stats and not args.quiet:
         verb = "added" if write else "pending"
+        print(f"Total aliases {verb}: {stats.aliases}", file=sys.stderr)
         print(
-            f"Total aliases {verb}: {n_total_aliases}",
+            f"Scanned {stats.total} file(s) in {elapsed:.2f}s ({stats.total / max(elapsed, 1e-6):.1f} files/s)",
             file=sys.stderr,
         )
 
-    # ---- Exit code --------------------------------------------------------
+    # ---- Exit code -------------------------------------------------------
     if n_errors and not opts.ignore_errors:
         return 2
     if opts.check and n_changed > 0:

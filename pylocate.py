@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Build and search a compressed file-name database, mlocate-style.
 
 CLI entry point with separate build and search parsers; indexing stores paths in
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -482,6 +484,7 @@ def _parse_updatedb(argv: list[str]) -> argparse.Namespace:
         help="directory to index (repeatable)",
     )
     parser.add_argument(
+        "-p",
         "--prune",
         action="append",
         default=[],

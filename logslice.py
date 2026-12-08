@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Extract a time window from timestamped log files without modifying them."""
 
 from __future__ import annotations
@@ -11,10 +12,11 @@ import sys
 import warnings
 from collections import Counter, deque
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 
 READ_BUFFER = 4 * 1024 * 1024
 SAMPLE_LINES = 200
@@ -437,20 +439,20 @@ def main(argv: list[str] | None = None) -> int:
         description="Cut a time window out of timestamped log files.",
     )
     parser.add_argument("files", nargs="+", help="log files to read")
-    parser.add_argument("--since", help="inclusive start time (ISO, time-of-day, or relative duration)")
-    parser.add_argument("--until", help="inclusive end time (ISO, time-of-day, or relative duration)")
-    parser.add_argument("--date", help="date to use with time-of-day boundaries (YYYY-MM-DD)")
+    parser.add_argument("-s", "--since", help="inclusive start time (ISO, time-of-day, or relative duration)")
+    parser.add_argument("-u", "--until", help="inclusive end time (ISO, time-of-day, or relative duration)")
+    parser.add_argument("-d", "--date", help="date to use with time-of-day boundaries (YYYY-MM-DD)")
     parser.add_argument(
-        "--assume-year", type=int, default=datetime.now().year, help="year for RFC 3164 syslog timestamps"
+        "-a", "--assume-year", type=int, default=datetime.now().year, help="year for RFC 3164 syslog timestamps"
     )
-    parser.add_argument("--tz", help="timezone for timestamps without an offset (default: UTC)")
-    parser.add_argument("--context", type=int, default=0, help="include N neighboring records around matches")
-    parser.add_argument("--format", choices=("text", "json"), default="text", help="output format")
-    parser.add_argument("--grep", help="additional regular expression filter")
-    parser.add_argument("--stats", action="store_true", help="print a per-minute histogram to stderr")
-    parser.add_argument("--explain-formats", action="store_true", help="show detection results and exit")
+    parser.add_argument("-t", "--tz", help="timezone for timestamps without an offset (default: UTC)")
+    parser.add_argument("-c", "--context", type=int, default=0, help="include N neighboring records around matches")
+    parser.add_argument("-f", "--format", choices=("text", "json"), default="text", help="output format")
+    parser.add_argument("-g", "--grep", help="additional regular expression filter")
+    parser.add_argument("-S", "--stats", action="store_true", help="print a per-minute histogram to stderr")
+    parser.add_argument("-e", "--explain-formats", action="store_true", help="show detection results and exit")
     parser.add_argument(
-        "--no-sort", action="store_true", help="keep file/record scan order instead of sorting by timestamp"
+        "-n", "--no-sort", action="store_true", help="keep file/record scan order instead of sorting by timestamp"
     )
     args = parser.parse_args(argv)
 

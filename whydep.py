@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """whydep - Explain why an installed Python package is present."""
 
 from __future__ import annotations
@@ -8,20 +9,16 @@ import importlib.metadata as metadata
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from importlib.metadata import PackageNotFoundError
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence
-from urllib.parse import urlsplit
+from typing import Sequence
 
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from packaging.version import InvalidVersion, Version
 
 # ---------------------------------------------------------------------------
 # Exit codes
@@ -31,7 +28,6 @@ EXIT_OK: int = 0
 EXIT_NOT_INSTALLED: int = 1
 EXIT_ANALYSIS_ERROR: int = 2
 EXIT_USAGE_ERROR: int = 3
-
 
 # ---------------------------------------------------------------------------
 # Data model

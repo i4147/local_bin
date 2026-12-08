@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """unused-imports - find and remove unused imports from Python source files.
 
 A consolidated rewrite of four prototype scripts (afk.py, afk2.py, afkco.py,
@@ -57,7 +58,6 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
-import contextlib
 import difflib
 import fnmatch
 import hashlib
@@ -66,9 +66,7 @@ import json
 import os
 import re
 import shutil
-import stat as stat_module
 import sys
-import tempfile
 import time
 import tokenize
 from dataclasses import asdict, dataclass, field, replace
@@ -77,9 +75,10 @@ from pathlib import Path
 from typing import Any, Iterator, Sequence
 
 import libcst as cst
-from dh import SKIP_DIRS, atomic_write
+from dh import atomic_write
 from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
+
 
 VERSION: str = "1.0.0"
 STATE_DIR_NAME: str = ".unused-imports"
@@ -1409,6 +1408,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "-d",
         "--dry-run",
         dest="mode",
         action="store_const",
@@ -1424,6 +1424,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="remove unused imports in place (validated writes + undo journal)",
     )
     mode.add_argument(
+        "-c",
         "--check",
         dest="mode",
         action="store_const",
@@ -1431,6 +1432,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="CI gate: report only; exit 1 when removable unused imports exist",
     )
     mode.add_argument(
+        "-u",
         "--undo",
         dest="mode",
         action="store_const",
@@ -1439,6 +1441,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.set_defaults(mode="dry")
     parser.add_argument(
+        "-D",
         "--diff",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -1446,6 +1449,7 @@ def build_parser() -> argparse.ArgumentParser:
         "off for --check/--apply unless requested; --no-diff disables)",
     )
     parser.add_argument(
+        "-b",
         "--backup",
         nargs="?",
         const="",
@@ -1462,16 +1466,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="glob matched against relative paths and path components; repeatable",
     )
     parser.add_argument(
+        "-n",
         "--no-default-excludes",
         action="store_true",
         help="do not skip .git, __pycache__, venv, node_modules, ... by default",
     )
     parser.add_argument(
+        "-i",
         "--include-init",
         action="store_true",
         help="analyze __init__.py files too (relative re-exports inside are kept)",
     )
     parser.add_argument(
+        "-s",
         "--scan-strings",
         action="store_true",
         help="conservative mode: identifiers inside ANY string literal count as "
@@ -1486,6 +1493,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="parallel worker processes (default: %(default)s)",
     )
     parser.add_argument(
+        "-m",
         "--max-file-size",
         type=int,
         default=DEFAULT_MAX_FILE_BYTES,
@@ -1493,27 +1501,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip files larger than this (default: %(default)s)",
     )
     parser.add_argument(
+        "-S",
         "--state-dir",
         default=STATE_DIR_NAME,
         metavar="DIR",
         help="directory for cache, undo journal and default backups (default: %(default)s)",
     )
     parser.add_argument(
+        "-C",
         "--cache",
         action=argparse.BooleanOptionalAction,
         default=True,
         help="cache analysis results between runs (default: on; --no-cache disables)",
     )
     parser.add_argument(
+        "-o",
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
         help="colorize output (default: auto)",
     )
     parser.add_argument("-q", "--quiet", action="store_true", help="only errors and the final summary")
-    parser.add_argument("--debug", action="store_true", help="verbose (DEBUG) logging")
-    parser.add_argument("--log-file", default=None, metavar="FILE", help="also write logs to FILE")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    parser.add_argument("-e", "--debug", action="store_true", help="verbose (DEBUG) logging")
+    parser.add_argument("-l", "--log-file", default=None, metavar="FILE", help="also write logs to FILE")
+    parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {VERSION}")
     return parser
 
 

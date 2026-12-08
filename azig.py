@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Consolidate a small-to-medium Python package directory into a single .py file.
 
 Uses LibCST (``libcst``) for parsing, comment/docstring stripping (``--strip``),
@@ -38,6 +39,7 @@ from libcst.metadata import (
     ScopeProvider,
 )
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -3020,16 +3022,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Override the detected package name.",
     )
     parser.add_argument(
+        "-s",
         "--strip",
         action="store_true",
         help="Strip non-directive comments and module/class/function docstrings via LibCST before consolidation.",
     )
     parser.add_argument(
+        "-e",
         "--exclude-tests",
         action="store_true",
         help="Exclude test directories/files inside the package directory.",
     )
     parser.add_argument(
+        "-N",
         "--no-verify",
         action="store_true",
         help="Skip post-build compile and isolated runtime import verification.",
@@ -3041,6 +3046,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Print detailed consolidation summary.",
     )
     parser.add_argument(
+        "-j",
         "--json-events",
         action="store_true",
         help="Emit line-delimited JSON progress events to stdout.",

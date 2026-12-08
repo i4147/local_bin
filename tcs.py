@@ -12,6 +12,7 @@ from itertools import count, product
 from pathlib import Path
 from typing import Any, Iterator
 
+
 TEXT1: str = "Return full type-annotated code in one markdown block, no docstrings & no comments"
 USAGE: str = """\
 Usage: {prog} <path> [start [end]] [-m|--mangle | -x]

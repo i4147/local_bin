@@ -5,27 +5,21 @@ from __future__ import annotations
 
 import argparse
 import builtins
-import contextlib
-import ctypes
 import difflib
-import fnmatch
 import hashlib
 import json
 import os
 import re
-import shutil
 import signal
-import stat
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from typing import NotRequired, TypedDict
 
 import libcst as cst
 from dh import SKIP_DIRS
@@ -1112,7 +1106,7 @@ DIFF_STYLES: dict[str, str] = {
     "ctx": "\x1b[90m",
 }
 CACHE_VERSION: int = 1
-CACHE_DEFAULT_NAME: str = ".dtype-cache.json"
+CACHE_DEFAULT_NAME: str = "/data/data/com.termux/files/home/.cache/annot/.cache.json"
 
 
 def atom_re(name: str) -> re.Pattern[str]:
@@ -4183,7 +4177,7 @@ def _summarize(results: Sequence[dict], *, check: bool) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="dtype",
+        prog="annot",
         description="Infer and insert type annotations into Python files.",
     )
     parser.add_argument("paths", nargs="+", type=Path, help="Files or directories to process.")
@@ -4198,17 +4192,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=f"Max annotation passes per file (default {DEFAULT_PASSES}).",
     )
     parser.add_argument(
-        "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style."
+        "-s", "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style."
     )
     parser.add_argument("--in-place", "-i", action="store_true", help="Write annotations back to the source files.")
-    parser.add_argument("--check", action="store_true", help="Don't write; exit 1 if any file would change.")
+    parser.add_argument("-c", "--check", action="store_true", help="Don't write; exit 1 if any file would change.")
     parser.add_argument("--diff", "-d", action="store_true", help="Print a unified diff of changes.")
-    parser.add_argument("--strip", action="store_true", help="Remove existing annotations instead of adding.")
-    parser.add_argument("--backup", action="store_true", help="Write ``.bak`` backups before modifying files.")
-    parser.add_argument("--no-future", action="store_true", help="Do not add ``from __future__ import annotations``.")
-    parser.add_argument("--resume", action="store_true", help="Resume from a previous run using the cache.")
-    parser.add_argument("--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
-    parser.add_argument("--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
+    parser.add_argument("-S", "--strip", action="store_true", help="Remove existing annotations instead of adding.")
+    parser.add_argument("-b", "--backup", action="store_true", help="Write ``.bak`` backups before modifying files.")
+    parser.add_argument(
+        "-n", "--no-future", action="store_true", help="Do not add ``from __future__ import annotations``."
+    )
+    parser.add_argument("-r", "--resume", action="store_true", help="Resume from a previous run using the cache.")
+    parser.add_argument("-N", "--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
+    parser.add_argument("-C", "--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
     parser.add_argument("--verbose", "-v", action="store_true")
     parser.add_argument("--quiet", "-q", action="store_true")
     args = parser.parse_args(argv)

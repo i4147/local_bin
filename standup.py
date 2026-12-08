@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Assemble a local, multi-repository standup summary.
 
 Requires Python 3.11+ and Git. The GitHub CLI (gh) is optional.
@@ -15,13 +16,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
 
 SKIP_DIRS: set[str] = {
     ".git",

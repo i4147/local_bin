@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Restore-drill MVP. Requires Python 3.11+; optional Ed25519 support uses cryptography."""
 
 from __future__ import annotations
@@ -700,15 +701,15 @@ def main() -> int:
 
     drill_p = sub.add_parser("drill", help="run one or all restore drills")
     drill_p.add_argument("name", nargs="?", help="drill name; omit to run all")
-    drill_p.add_argument("--config", type=Path, default=Path("backup-validator.toml"))
-    drill_p.add_argument("--json", action="store_true", help="emit JSON")
-    drill_p.add_argument("--sign", type=Path, help="Ed25519 private key (PEM or raw 32-byte key)")
-    drill_p.add_argument("--report", type=Path, help="write JSON report to this path")
+    drill_p.add_argument("-c", "--config", type=Path, default=Path("backup-validator.toml"))
+    drill_p.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    drill_p.add_argument("-s", "--sign", type=Path, help="Ed25519 private key (PEM or raw 32-byte key)")
+    drill_p.add_argument("-r", "--report", type=Path, help="write JSON report to this path")
 
     inv_p = sub.add_parser("inventory", help="write a source inventory with SHA-256 hashes")
-    inv_p.add_argument("--from", dest="source_name", required=True)
-    inv_p.add_argument("--config", type=Path, default=Path("backup-validator.toml"))
-    inv_p.add_argument("--output", type=Path)
+    inv_p.add_argument("-f", "--from", dest="source_name", required=True)
+    inv_p.add_argument("-C", "--config", type=Path, default=Path("backup-validator.toml"))
+    inv_p.add_argument("-o", "--output", type=Path)
 
     args = parser.parse_args()
     try:

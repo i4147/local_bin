@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 csv-contract — catch silent changes in recurring CSV exports.
 
@@ -14,17 +15,14 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import io
 import json
-import os
-import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Iterator, Optional, Sequence, TextIO
+from typing import Any, Iterator, Sequence, TextIO
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -1031,7 +1029,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="csv-contract",
         description="Catch silent changes in recurring CSV exports by learning a contract from a known-good file.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # init
@@ -1039,20 +1037,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_init.add_argument("file", help="Path to the reference CSV")
     p_init.add_argument("--contract", "-c", required=True, help="Output contract JSON path")
     p_init.add_argument(
-        "--sample", type=int, default=DEFAULT_SAMPLE, help=f"Max rows to sample for stats (default {DEFAULT_SAMPLE})"
+        "-s",
+        "--sample",
+        type=int,
+        default=DEFAULT_SAMPLE,
+        help=f"Max rows to sample for stats (default {DEFAULT_SAMPLE})",
     )
-    p_init.add_argument("--update", action="store_true", help="Deliberately update an existing contract")
-    p_init.add_argument("--accept", nargs="*", default=[], help="Column names accepted as intentional changes")
-    p_init.add_argument("--force", action="store_true", help="Overwrite existing contract without --update")
+    p_init.add_argument("-u", "--update", action="store_true", help="Deliberately update an existing contract")
+    p_init.add_argument("-a", "--accept", nargs="*", default=[], help="Column names accepted as intentional changes")
+    p_init.add_argument("-f", "--force", action="store_true", help="Overwrite existing contract without --update")
     p_init.set_defaults(func=cmd_init)
 
     # check
     p_check = sub.add_parser("check", help="Check CSV(s) against a contract")
     p_check.add_argument("files", nargs="+", help="CSV file(s) or glob patterns")
     p_check.add_argument("--contract", "-c", required=True, help="Contract JSON path")
-    p_check.add_argument("--sample", type=int, default=DEFAULT_SAMPLE, help="Max rows to sample")
-    p_check.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+    p_check.add_argument("-S", "--sample", type=int, default=DEFAULT_SAMPLE, help="Max rows to sample")
+    p_check.add_argument("-j", "--json", action="store_true", help="Machine-readable JSON output")
     p_check.add_argument(
+        "-F",
         "--fail-on",
         choices=("breaking", "warning", "never"),
         default="breaking",

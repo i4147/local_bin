@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """reformat_python -- restore indentation to a flattened Python source file.
 
 Some tools (bad formatters, mail transports that strip leading whitespace,
@@ -78,6 +79,7 @@ from pathlib import Path
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1894,11 +1896,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="overwrite the input file with the result",
     )
     parser.add_argument(
+        "-n",
         "--no-validate",
         action="store_true",
         help="skip the final ast.parse() check",
     )
     parser.add_argument(
+        "-v",
         "--version",
         action="version",
         version=__version__,

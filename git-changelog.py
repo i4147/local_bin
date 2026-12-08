@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """git-changelog - release notes written for the people who *use* the software.
 
 Turning commits into Markdown is a solved problem (``git-cliff``,
@@ -90,6 +91,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
+
 
 __all__: list[str] = [
     "ApiChange",
@@ -285,7 +287,6 @@ TYPE_ALIASES: dict[str, str] = {
     "reverts": "revert",
 }
 """Spellings people actually use, mapped to the canonical type."""
-
 
 # ---------------------------------------------------------------------------
 # Small text helpers
@@ -3698,7 +3699,6 @@ CHECK_ADVICE: str = (
     'entry in a new commit that names the change ("docs: migration note for #123").'
 )
 """What ``--check`` tells people to do about a missing migration note."""
-
 
 # ---------------------------------------------------------------------------
 # CHANGELOG.md: insert, never rewrite

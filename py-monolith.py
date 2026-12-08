@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """monolith.py -- save a complete web page as a single self-contained HTML file.
 
 A pure-stdlib Python 3.12+ port of the Rust ``monolith`` utility
@@ -100,6 +101,7 @@ from urllib.parse import urljoin
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -933,7 +935,11 @@ def build_parser() -> argparse.ArgumentParser:
         "-I", "--isolate", action="store_true", default=False, help="isolate the document (inject strict CSP)"
     )
     parser.add_argument(
-        "--no-color", action="store_true", default=False, help="suppress ANSI color in stderr messages (extension)"
+        "-n",
+        "--no-color",
+        action="store_true",
+        default=False,
+        help="suppress ANSI color in stderr messages (extension)",
     )
     parser.add_argument(
         "-D", "--make-dirs", action="store_true", default=False, help="create missing directories in the output path"

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Filter and follow structured log files."""
 
 from __future__ import annotations
@@ -686,6 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "-f",
         "--follow",
         action="store_true",
         help="follow files by name, retry missing files, and handle rotation",
@@ -697,28 +699,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="log files to read",
     )
     parser.add_argument(
+        "-w",
         "--where",
         metavar="EXPR",
         help="predicate, e.g. 'level=ERROR and duration_ms>500'",
     )
     parser.add_argument(
+        "-d",
         "--dedupe",
         metavar="FIELD",
         help="suppress repeated values of this field (falls back to the full line)",
     )
     parser.add_argument(
+        "-r",
         "--rate",
         type=parse_rate,
         metavar="N/UNIT",
         help="maximum output rate, e.g. 20/s, 100/m, or 1000/h",
     )
     parser.add_argument(
+        "-s",
         "--since",
         type=parse_duration,
         metavar="DURATION",
         help="emit records with timestamps within this lookback, e.g. 10m or 2h",
     )
     parser.add_argument(
+        "-j",
         "--json",
         action="store_true",
         dest="json_output",

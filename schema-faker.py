@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Generate deterministic, schema-validated fixture data.
 
 Examples:

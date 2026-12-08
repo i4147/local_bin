@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Consolidated single-file MHTML -> HTML converter.
 
 This script merges the two uploaded converters into one:
@@ -4281,25 +4282,29 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Output HTML path (single input only; default: beside the input with a .html suffix)",
     )
     parser.add_argument(
+        "-p",
         "--profile",
         default=ConversionProfile.STANDARD.value,
         help="Conversion preset (minimal/standard/full/secure/optimized)",
     )
     parser.add_argument(
+        "-f",
         "--fetch-external",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Fetch referenced public HTTP(S) assets missing from the archive (SSRF-guarded)",
     )
     parser.add_argument(
+        "-e",
         "--enable-scripts",
         dest="enable_scripts",
         action="store_true",
         default=True,
         help="Keep scripts and event handlers (--no-scripts strips them)",
     )
-    parser.add_argument("--no-scripts", dest="enable_scripts", action="store_false")
+    parser.add_argument("-n", "--no-scripts", dest="enable_scripts", action="store_false")
     parser.add_argument(
+        "-c",
         "--csp",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -4307,6 +4312,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Inject a Content-Security-Policy meta tag into the output",
     )
     parser.add_argument(
+        "-a",
         "--allow-domain",
         action="append",
         default=[],
@@ -4314,6 +4320,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Restrict external fetches to this domain; may be repeated",
     )
     parser.add_argument(
+        "-b",
         "--block-domain",
         action="append",
         default=[],
@@ -4321,19 +4328,22 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Block external fetches to this domain; may be repeated",
     )
     parser.add_argument(
+        "-A",
         "--allow-private-network",
         action="store_true",
         default=False,
         help="Allow external fetches from loopback/private addresses (blocked by default)",
     )
     parser.add_argument(
+        "-r",
         "--resource-handling",
         choices=["inline", "external", "mixed"],
         default=None,
         help="Override the profile's resource handling strategy",
     )
-    parser.add_argument("--minify", action="store_true", default=False, help="Minify HTML and CSS output")
+    parser.add_argument("-m", "--minify", action="store_true", default=False, help="Minify HTML and CSS output")
     parser.add_argument(
+        "-t",
         "--timeout",
         type=float,
         default=None,
@@ -4341,6 +4351,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Connect/read timeout for external fetches (seconds)",
     )
     parser.add_argument(
+        "-M",
         "--max-size",
         type=int,
         default=None,
@@ -4348,15 +4359,16 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Maximum size of externally fetched resources (bytes)",
     )
     parser.add_argument(
-        "--no-clobber", action="store_true", default=False, help="Never overwrite an existing output file"
+        "-N", "--no-clobber", action="store_true", default=False, help="Never overwrite an existing output file"
     )
     parser.add_argument(
-        "--fail-fast", action="store_true", default=False, help="Abort the batch on the first conversion failure"
+        "-F", "--fail-fast", action="store_true", default=False, help="Abort the batch on the first conversion failure"
     )
     parser.add_argument(
-        "--progress", action="store_true", default=False, help="Print conversion progress to standard error"
+        "-P", "--progress", action="store_true", default=False, help="Print conversion progress to standard error"
     )
     parser.add_argument(
+        "-l",
         "--log-level",
         choices=["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"],
         default=None,
@@ -4365,7 +4377,11 @@ def _build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="Verbose (DEBUG) logging")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="Suppress per-file logs")
     parser.add_argument(
-        "--version", action="version", version=f"mhtml_converter {__version__}", help="Show the version number and exit"
+        "-V",
+        "--version",
+        action="version",
+        version=f"mhtml_converter {__version__}",
+        help="Show the version number and exit",
     )
     return parser
 

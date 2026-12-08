@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 sr — recursive search & replace (modern Python 3.10+ / Typer rewrite).
 
@@ -32,6 +33,7 @@ from rich.console import Console
 from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
+
 
 logger.remove()
 logger.add(

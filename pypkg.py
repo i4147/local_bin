@@ -14,7 +14,8 @@ import sys
 import sysconfig
 import tempfile
 import zipfile
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Iterable, Optional
+
 
 PROTECTED: set[str] = {
     "pip",
@@ -957,28 +958,38 @@ def parse_args() -> argparse.Namespace:
         help="preview planned changes without writing, extracting, or deleting files",
     )
     ap.add_argument(
+        "-r",
         "--reverse",
+        "-R",
         "--revert",
+        "-u",
         "--undo",
         dest="reverse",
         action="store_true",
         help="unpack zipped packages from pylibs back into site-packages and remove the zips",
     )
     ap.add_argument(
+        "-F",
         "--force-pyc-revert",
         action="store_true",
         help="allow --revert to unpack .pyc-only zip archives (may break if Python version changed)",
     )
     ap.add_argument(
+        "-p",
         "--pyc",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="write compiled .pyc into the zips instead of .py sources (default: --no-pyc, i.e. sources)",
     )
-    ap.add_argument("--no-cache", action="store_true", help="do not read or write the scan cache")
-    ap.add_argument("--rescan", action="store_true", help="discard cached scan data for this site dir and rebuild it")
-    ap.add_argument("--retry-failed", action="store_true", help="offer packages that failed in an earlier run again")
+    ap.add_argument("-N", "--no-cache", action="store_true", help="do not read or write the scan cache")
     ap.add_argument(
+        "-e", "--rescan", action="store_true", help="discard cached scan data for this site dir and rebuild it"
+    )
+    ap.add_argument(
+        "-E", "--retry-failed", action="store_true", help="offer packages that failed in an earlier run again"
+    )
+    ap.add_argument(
+        "-o",
         "--optimize",
         type=int,
         choices=(0, 1, 2),

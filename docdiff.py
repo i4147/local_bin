@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Compare Markdown documents at the instruction level.
 
 Examples:
@@ -679,13 +680,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Compare Markdown instructions, not just Markdown lines.",
     )
     parser.add_argument("paths", nargs="+", help="Two Markdown files, or a path with --ref")
-    parser.add_argument("--ref", action="append", default=[], help="Git ref; specify twice to compare refs")
-    parser.add_argument("--format", choices=("text", "json", "markdown"), default="text")
-    parser.add_argument("--breaking-only", action="store_true")
-    parser.add_argument("--similarity", type=float, default=0.75)
-    parser.add_argument("--ignore-words", nargs="*", default=[])
-    parser.add_argument("--check-code", action="store_true")
-    parser.add_argument("--cli", help="CLI executable to check with --check-code")
+    parser.add_argument("-r", "--ref", action="append", default=[], help="Git ref; specify twice to compare refs")
+    parser.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
+    parser.add_argument("-b", "--breaking-only", action="store_true")
+    parser.add_argument("-s", "--similarity", type=float, default=0.75)
+    parser.add_argument("-i", "--ignore-words", nargs="*", default=[])
+    parser.add_argument("-c", "--check-code", action="store_true")
+    parser.add_argument("-C", "--cli", help="CLI executable to check with --check-code")
     args = parser.parse_args(argv)
 
     if not 0 <= args.similarity <= 1:

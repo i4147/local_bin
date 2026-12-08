@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Manage pre-commit hook configurations across multiple repositories.
 
 Requires Python 3.11+ and ruamel.yaml:
@@ -45,7 +46,6 @@ except ImportError:
         file=sys.stderr,
     )
     raise SystemExit(2)
-
 
 CONFIG_NAME: str = ".pre-commit-config.yaml"
 SKIP_DIRS: set[str] = {
@@ -508,17 +508,20 @@ def format_findings(findings: list[Finding], output_format: str) -> str:
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
+        "-r",
         "--root",
         type=Path,
         default=Path.cwd(),
         help="directory to scan (default: current directory)",
     )
     parser.add_argument(
+        "-b",
         "--baseline",
         help="baseline YAML path or HTTP(S) URL (default: .pre-commit-config.yaml in the current directory)",
     )
-    parser.add_argument("--depth", type=int, default=8, help="maximum discovery depth")
+    parser.add_argument("-d", "--depth", type=int, default=8, help="maximum discovery depth")
     parser.add_argument(
+        "-f",
         "--follow",
         action="store_true",
         help="follow symlinked directories and include symlinked configs",
@@ -537,18 +540,19 @@ def main(argv: list[str] | None = None) -> int:
 
     drift_parser = subparsers.add_parser("drift", help="compare repos with the baseline")
     add_common_options(drift_parser)
-    drift_parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
+    drift_parser.add_argument("-F", "--format", choices=("text", "markdown", "json"), default="text")
 
     report_parser = subparsers.add_parser("report", help="report hook drift")
     add_common_options(report_parser)
-    report_parser.add_argument("--format", choices=("text", "markdown", "json"), default="markdown")
+    report_parser.add_argument("-o", "--format", choices=("text", "markdown", "json"), default="markdown")
 
     sync_parser = subparsers.add_parser("sync", help="merge the baseline into repositories")
     add_common_options(sync_parser)
-    sync_parser.add_argument("--all", action="store_true", help="sync every discovered repository")
-    sync_parser.add_argument("--yes", action="store_true", help="write changes (default is dry-run)")
-    sync_parser.add_argument("--prune", action="store_true", help="remove extra non-local hooks/repos")
+    sync_parser.add_argument("-a", "--all", action="store_true", help="sync every discovered repository")
+    sync_parser.add_argument("-y", "--yes", action="store_true", help="write changes (default is dry-run)")
+    sync_parser.add_argument("-p", "--prune", action="store_true", help="remove extra non-local hooks/repos")
     sync_parser.add_argument(
+        "-n",
         "--no-autoupdate",
         action="store_true",
         help="skip pre-commit autoupdate after writing (install-hooks still runs)",
@@ -556,9 +560,9 @@ def main(argv: list[str] | None = None) -> int:
 
     pin_parser = subparsers.add_parser("pin", help="pin a hook revision across repositories")
     add_common_options(pin_parser)
-    pin_parser.add_argument("--hook", required=True, help="hook id to pin")
-    pin_parser.add_argument("--rev", required=True, help="tag/revision to pin")
-    pin_parser.add_argument("--yes", action="store_true", help="write changes (default is dry-run)")
+    pin_parser.add_argument("-h", "--hook", required=True, help="hook id to pin")
+    pin_parser.add_argument("-R", "--rev", required=True, help="tag/revision to pin")
+    pin_parser.add_argument("-Y", "--yes", action="store_true", help="write changes (default is dry-run)")
 
     args = parser.parse_args(argv)
     root = args.root.expanduser().resolve()

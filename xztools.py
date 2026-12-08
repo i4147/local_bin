@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Unified compression / decompression CLI."
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Any
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

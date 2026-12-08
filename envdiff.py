@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Compare Python environments and dependency snapshots without changing them.
 
 Supported file inputs:
@@ -447,14 +448,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     left = compare_parser.add_mutually_exclusive_group(required=True)
-    left.add_argument("--left-env", metavar="PATH", help="left virtual environment")
-    left.add_argument("--left-file", metavar="PATH", help="left dependency snapshot")
+    left.add_argument("-l", "--left-env", metavar="PATH", help="left virtual environment")
+    left.add_argument("-L", "--left-file", metavar="PATH", help="left dependency snapshot")
 
     right = compare_parser.add_mutually_exclusive_group(required=True)
-    right.add_argument("--right-env", metavar="PATH", help="right virtual environment")
-    right.add_argument("--right-file", metavar="PATH", help="right dependency snapshot")
+    right.add_argument("-r", "--right-env", metavar="PATH", help="right virtual environment")
+    right.add_argument("-R", "--right-file", metavar="PATH", help="right dependency snapshot")
 
     compare_parser.add_argument(
+        "-t",
         "--timeout",
         type=float,
         default=10.0,
@@ -462,6 +464,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="maximum time for each interpreter inspection (default: 10)",
     )
     compare_parser.add_argument(
+        "-j",
         "--json",
         action="store_true",
         help="print schema-versioned JSON only to stdout",

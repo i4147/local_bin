@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "List and bulk-delete branches that are already merged into the base branch."
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -26,9 +29,6 @@ logger.add(
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 Scope = Literal["local", "remote"]
 Kind = Literal["merged", "squash"]
@@ -507,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-s", "--scope", choices=["local", "remote", "both"], default="local", help="which branches to consider"
     )
-    parser.add_argument("--remote", default="origin", help="remote name (default: origin)")
+    parser.add_argument("-r", "--remote", default="origin", help="remote name (default: origin)")
     parser.add_argument(
         "-x",
         "--exclude",
@@ -520,24 +520,32 @@ def build_parser() -> argparse.ArgumentParser:
         "-e", "--regex", default=None, help="only consider branch names matching this regular expression"
     )
     parser.add_argument(
+        "-o",
         "--older-than",
         type=int,
         default=None,
         metavar="DAYS",
         help="only branches whose last commit is older than DAYS",
     )
-    parser.add_argument("--author", default=None, help="only branches whose last commit author contains this text")
+    parser.add_argument(
+        "-a", "--author", default=None, help="only branches whose last commit author contains this text"
+    )
     parser.add_argument(
         "-p", "--protect", action="append", default=[], metavar="GLOB", help="extra protected branch globs (repeatable)"
     )
     parser.add_argument(
+        "-N",
         "--no-default-protect",
         action="store_true",
         default=False,
         help=f"do not protect {', '.join(DEFAULT_PROTECTED)}",
     )
     parser.add_argument(
-        "--squash", action="store_true", default=False, help="also detect squash/rebase-merged branches (git 2.38+)"
+        "-S",
+        "--squash",
+        action="store_true",
+        default=False,
+        help="also detect squash/rebase-merged branches (git 2.38+)",
     )
     parser.add_argument(
         "-F", "--fetch", action="store_true", default=False, help="run 'git fetch --prune' on the remote first"
@@ -554,18 +562,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --delete, print the commands without running them",
     )
     parser.add_argument(
+        "-h",
         "--show-skipped",
         action="store_true",
         default=False,
         help="list protected and checked-out branches that were kept",
     )
     parser.add_argument(
-        "--json", dest="as_json", action="store_true", default=False, help="print machine-readable output (no deletion)"
+        "-j",
+        "--json",
+        dest="as_json",
+        action="store_true",
+        default=False,
+        help="print machine-readable output (no deletion)",
     )
     parser.add_argument(
-        "--undo-file", type=Path, default=None, help="write a shell script that restores the deleted branches"
+        "-u", "--undo-file", type=Path, default=None, help="write a shell script that restores the deleted branches"
     )
-    parser.add_argument("--no-color", action="store_true", default=False, help="disable colored output")
+    parser.add_argument("-O", "--no-color", action="store_true", default=False, help="disable colored output")
     return parser
 
 

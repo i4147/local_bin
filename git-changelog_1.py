@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Generate user-focused Markdown release notes from a Git repository.
 
 The script uses only the Python standard library. It can parse conventional and
@@ -27,6 +28,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Sequence
+
 
 DEFAULT_LOG_FORMAT: Final[str] = "%H%x00%aI%x00%an%x00%s%x00%b%x1e"
 CONVENTIONAL_COMMIT_RE: Final[re.Pattern[str]] = re.compile(
@@ -486,26 +488,30 @@ def render_api_diff(from_ref: str, to_ref: str) -> str:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Build and parse command-line arguments."""
     parser = argparse.ArgumentParser(description="Generate audience-focused release notes from Git commits.")
-    parser.add_argument("--from", dest="from_ref", help="Starting tag or Git ref.")
-    parser.add_argument("--to", dest="to_ref", default="HEAD", help="Ending tag or Git ref (default: HEAD).")
+    parser.add_argument("-f", "--from", dest="from_ref", help="Starting tag or Git ref.")
+    parser.add_argument("-t", "--to", dest="to_ref", default="HEAD", help="Ending tag or Git ref (default: HEAD).")
     parser.add_argument(
+        "-u",
         "--unreleased",
         action="store_true",
         help="Generate notes since the highest version-sorted tag through HEAD.",
     )
     parser.add_argument(
+        "-a",
         "--audience",
         choices=("users", "maintainers"),
         default="users",
         help="Choose the level of detail for the release notes.",
     )
-    parser.add_argument("--format", choices=("md",), default="md", help="Output format (currently md).")
+    parser.add_argument("-F", "--format", choices=("md",), default="md", help="Output format (currently md).")
     parser.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="Fail if an unreleased breaking change lacks migration guidance.",
     )
     parser.add_argument(
+        "-A",
         "--api-diff",
         metavar="FROM..TO",
         help="Compare public Python APIs between two refs and exit.",

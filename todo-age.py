@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Find, age, and budget TODO-style debt in a Git repository (Python 3.11+)."""
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
 
 DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]
 DEFAULT_EXCLUDES: tuple[str, str, str, str] = (

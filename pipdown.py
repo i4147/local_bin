@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Find and download Python distributions from PEP 503/691 indexes."
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, interpreter_name, interpreter_version
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
+
 
 PYPI: str = "https://pypi.org/simple/"
 TSINGHUA: str = "https://pypi.tuna.tsinghua.edu.cn/simple/"
@@ -841,6 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="download destination directory",
     )
     p.add_argument(
+        "-p",
         "--py-version",
         type=parse_version_arg,
         default=None,
@@ -848,6 +851,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="override target Python version",
     )
     p.add_argument(
+        "-P",
         "--platform",
         action="append",
         default=[],
@@ -855,6 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="override platform tag, repeatable",
     )
     p.add_argument(
+        "-A",
         "--abi",
         action="append",
         default=[],
@@ -862,22 +867,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="override ABI tag, repeatable",
     )
     p.add_argument(
+        "-I",
         "--impl",
         default=None,
         metavar="IMPL",
         help="override Python implementation",
     )
     p.add_argument(
+        "-n",
         "--no-binary",
         action="store_true",
         help="exclude wheels",
     )
     p.add_argument(
+        "-o",
         "--only-binary",
         action="store_true",
         help="wheels only",
     )
     p.add_argument(
+        "-r",
         "--pre",
         action="store_true",
         help="allow prereleases",
@@ -895,6 +904,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print JSON metadata",
     )
     p.add_argument(
+        "-N",
         "--no-download",
         action="store_true",
         help="resolve only, no download",

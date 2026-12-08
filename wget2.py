@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Python port of the wget2 download CLI with multi-connection transfers.
 
 CLI entry point built on pycurl; reads URL lists (plain/JSON/CSV), resumes
@@ -36,6 +37,7 @@ from dh import atomic_write
 from loguru import logger
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TaskID, TextColumn, TimeElapsedColumn, TransferSpeedColumn
+
 
 logger.remove()
 logger.add(

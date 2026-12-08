@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 deadimport.py — find (and optionally remove) unused imports in .py files.
 
@@ -377,18 +378,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("paths", nargs="*", default=["."], help="files/dirs to scan (default: .)")
     parser.add_argument("-r", "--remove", action="store_true", help="remove unused imports")
-    parser.add_argument("--diff", action="store_true", help="show colored unified diffs for changes")
-    parser.add_argument("--backup", action="store_true", help="write <file>.py.bak before modifying (enables --undo)")
-    parser.add_argument("--undo", action="store_true", help="restore all *.py.bak backups and exit")
-    parser.add_argument("--check", action="store_true", help="exit 1 if unused imports found (CI mode)")
-    parser.add_argument("--stats", action="store_true", help="print summary statistics")
-    parser.add_argument("--json", action="store_true", help="output report as JSON (disables colors)")
+    parser.add_argument("-d", "--diff", action="store_true", help="show colored unified diffs for changes")
+    parser.add_argument(
+        "-b", "--backup", action="store_true", help="write <file>.py.bak before modifying (enables --undo)"
+    )
+    parser.add_argument("-u", "--undo", action="store_true", help="restore all *.py.bak backups and exit")
+    parser.add_argument("-c", "--check", action="store_true", help="exit 1 if unused imports found (CI mode)")
+    parser.add_argument("-s", "--stats", action="store_true", help="print summary statistics")
+    parser.add_argument("-J", "--json", action="store_true", help="output report as JSON (disables colors)")
     parser.add_argument("--verbose", "-V", action="store_true", help="list each unused import with line number")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 4, help="parallel workers")
     parser.add_argument(
-        "--exclude", action="append", default=[], metavar="GLOB", help="extra exclusion glob (repeatable)"
+        "-e", "--exclude", action="append", default=[], metavar="GLOB", help="extra exclusion glob (repeatable)"
     )
-    parser.add_argument("--include-hidden", action="store_true", help="scan hidden directories too")
+    parser.add_argument("-i", "--include-hidden", action="store_true", help="scan hidden directories too")
     parser.add_argument("--version", "-v", action="version", version=f"%(prog)s {VERSION}")
     args = parser.parse_args(argv)
 

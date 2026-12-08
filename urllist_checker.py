@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Batch-check user-supplied HTTP(S) URLs using pycurl.
 
 Install: python -m pip install pycurl
@@ -37,7 +38,6 @@ except ImportError:
         file=sys.stderr,
     )
     raise SystemExit(3)
-
 
 MAX_BODY_BYTES: int = 1_000_000
 REDIRECT_CODES: set[int] = {301, 302, 303, 307, 308}

@@ -7,17 +7,14 @@ import os
 import textwrap
 import time
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import libcst as cst
 from dh import SKIP_DIRS, atomic_write
 from libcst.metadata import MetadataWrapper, PositionProvider
+from rich.console import Console
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from rich.console import Console
 
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)

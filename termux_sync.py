@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Back up and restore a Termux environment across devices.
 
 CLI entry point; creates tar backups, can upload them to Google Drive, and
@@ -27,6 +28,7 @@ from typing import Any, Literal
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

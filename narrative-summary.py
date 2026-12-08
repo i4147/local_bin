@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Turn configuration files or JSON responses into deterministic, sourced summaries.
 
 Python 3.11+. YAML support requires PyYAML: python -m pip install PyYAML
@@ -12,7 +13,6 @@ import dataclasses
 import json
 import os
 import re
-import statistics
 import sys
 import urllib.error
 import urllib.request
@@ -898,11 +898,11 @@ def main(argv: list[str] | None = None) -> int:
         description="Turn a config or JSON blob into a sourced, deterministic summary.",
     )
     parser.add_argument("inputs", nargs="+", help="Config file, or OLD NEW with --change")
-    parser.add_argument("--domain", choices=("k8s", "compose", "app", "auto"), default="auto")
-    parser.add_argument("--change", action="store_true", help="Compare two input files")
-    parser.add_argument("--shape", action="store_true", help="Summarize JSON structure")
-    parser.add_argument("--polish", action="store_true", help="Polish extracted facts with an LLM")
-    parser.add_argument("--format", choices=("md", "text", "json"), default="text")
+    parser.add_argument("-d", "--domain", choices=("k8s", "compose", "app", "auto"), default="auto")
+    parser.add_argument("-c", "--change", action="store_true", help="Compare two input files")
+    parser.add_argument("-s", "--shape", action="store_true", help="Summarize JSON structure")
+    parser.add_argument("-p", "--polish", action="store_true", help="Polish extracted facts with an LLM")
+    parser.add_argument("-f", "--format", choices=("md", "text", "json"), default="text")
     args = parser.parse_args(argv)
 
     try:

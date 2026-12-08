@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """pip-search: fast substring search over PyPI package names.
 
 Placate-style minimal SQLite DB (stdlib only):
@@ -26,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -442,45 +444,52 @@ def main() -> int:
         help="rebuild database from JSON (or online with --online)",
     )
     ap.add_argument(
+        "-o",
         "--online",
         action="store_true",
         help="search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)",
     )
     ap.add_argument(
+        "-d",
         "--db",
         type=Path,
         default=DB_PATH,
         help=f"database path (default: {DB_PATH}; env PIP_DB)",
     )
     ap.add_argument(
+        "-j",
         "--json-file",
         type=Path,
         default=None,
         help="JSON input file for -u (default: auto-detect packages.json/pip.json)",
     )
     ap.add_argument("-e", "--exact", action="store_true", help="exact name match only")
-    ap.add_argument("--prefix", action="store_true", help="prefix match only")
+    ap.add_argument("-p", "--prefix", action="store_true", help="prefix match only")
     ap.add_argument(
+        "-m",
         "--min-downloads",
         type=int,
         default=0,
         help="only packages with all-time downloads >= N",
     )
     ap.add_argument(
+        "-s",
         "--sort",
         choices=["downloads", "name"],
         default="downloads",
         help="sort order (default: downloads)",
     )
-    ap.add_argument("--count", action="store_true", help="print match count only")
-    ap.add_argument("--json", action="store_true", dest="json_output", help="output as JSON")
-    ap.add_argument("--stats", action="store_true", help="show database stats and exit")
+    ap.add_argument("-c", "--count", action="store_true", help="print match count only")
+    ap.add_argument("-J", "--json", action="store_true", dest="json_output", help="output as JSON")
+    ap.add_argument("-S", "--stats", action="store_true", help="show database stats and exit")
     ap.add_argument(
+        "-O",
         "--optimize",
         action="store_true",
         help="VACUUM database to reclaim space and exit",
     )
     ap.add_argument(
+        "-t",
         "--timeout",
         type=int,
         default=30,

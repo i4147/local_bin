@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Convert archives and compressed files between formats with auto-detection.
 
 This module exposes a Typer-based command line interface and reusable helpers for
@@ -34,6 +35,7 @@ from types import ModuleType
 from typing import IO, Any, Literal, cast
 
 from loguru import logger
+
 
 CHUNK: int = 1 << 20
 """Read/write chunk size in bytes."""
@@ -948,16 +950,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("inputs", nargs="*", type=Path, help="Input archive or compressed files.")
     parser.add_argument("-t", "--to", default=None, help="Target format, e.g. zip, tar.gz, zst.")
-    parser.add_argument("--remove", action="store_true", help="Remove source after successful conversion.")
+    parser.add_argument("-r", "--remove", action="store_true", help="Remove source after successful conversion.")
     parser.add_argument("-o", "--output-dir", type=Path, default=None, help="Directory for outputs.")
     parser.add_argument("-f", "--force", action="store_true", help="Overwrite existing output files.")
     parser.add_argument("-l", "--level", type=int, default=None, help="Compression level (format dependent).")
-    parser.add_argument("--dry-run", action="store_true", help="Print the conversion plan without writing.")
+    parser.add_argument("-d", "--dry-run", action="store_true", help="Print the conversion plan without writing.")
     parser.add_argument("-j", "--jobs", type=int, default=1, help="Number of files to convert in parallel.")
-    parser.add_argument("--verify", action="store_true", help="Verify output after conversion.")
-    parser.add_argument("--strict", action="store_true", help="Fail when extension and content disagree.")
-    parser.add_argument("--tmpdir", type=Path, default=None, help="Temporary directory for staged conversions.")
-    parser.add_argument("--list-formats", action="store_true", help="List supported formats and exit.")
+    parser.add_argument("-V", "--verify", action="store_true", help="Verify output after conversion.")
+    parser.add_argument("-s", "--strict", action="store_true", help="Fail when extension and content disagree.")
+    parser.add_argument("-T", "--tmpdir", type=Path, default=None, help="Temporary directory for staged conversions.")
+    parser.add_argument("-L", "--list-formats", action="store_true", help="List supported formats and exit.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Only log errors.")
     return parser

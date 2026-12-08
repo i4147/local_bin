@@ -23,6 +23,7 @@ from pathlib import Path
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -1148,7 +1149,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colour output.")
+    parser.add_argument("-n", "--no-color", action="store_true", help="Disable ANSI colour output.")
     sub = parser.add_subparsers(dest="command", required=True)
     p_imp = sub.add_parser("imports", help="Detect (and optionally remove) unused imports.")
     p_imp.add_argument(
@@ -1158,15 +1159,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Files, dirs, .whl, .tar.zst (default: current dir).",
     )
     p_imp.add_argument(
+        "-b",
         "--backend",
         choices=["ast", "autoflake"],
         default="ast",
         help="Detection engine (default: ast).",
     )
     p_imp.add_argument("-a", "--autofix", action="store_true", help="Remove unused imports in-place.")
-    p_imp.add_argument("--dry-run", action="store_true", help="Preview changes without writing.")
+    p_imp.add_argument("-d", "--dry-run", action="store_true", help="Preview changes without writing.")
     p_imp.add_argument("-v", "--verbose", action="store_true")
     p_imp.add_argument(
+        "-e",
         "--exclude",
         action="append",
         default=[],
@@ -1174,47 +1177,55 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Regex to exclude files (repeatable).",
     )
     p_imp.add_argument(
+        "-I",
         "--ignore-init",
         action="store_true",
         help="Treat all imports in __init__.py as used.",
     )
     p_imp.add_argument(
+        "-D",
         "--diff",
         action="store_true",
         help="(autoflake backend) show unified diff of changes.",
     )
     p_imp.set_defaults(func=_cmd_imports)
     p_def = sub.add_parser("defs", help="Detect/remove/extract unused functions, classes, constants.")
-    p_def.add_argument("--dir", default=".", help="Root directory to scan (default: current dir).")
+    p_def.add_argument("-r", "--dir", default=".", help="Root directory to scan (default: current dir).")
     p_def.add_argument(
+        "-s",
         "--scope",
         choices=["global", "file"],
         default="global",
         help="'global' (cross-file, detect_unused.py) or 'file' (per-file, rmunused*). Default: global.",
     )
     p_def.add_argument(
+        "-k",
         "--kind",
         choices=["all", "func", "class", "const"],
         default="all",
         help="Which symbol kinds to report/remove.",
     )
     p_def.add_argument(
+        "-R",
         "--remove",
         action="store_true",
         help="Remove unused top-level functions/classes in-place.",
     )
-    p_def.add_argument("--backup", action="store_true", help="Create .bak copies when removing.")
+    p_def.add_argument("-B", "--backup", action="store_true", help="Create .bak copies when removing.")
     p_def.add_argument(
+        "-y",
         "--dry-run",
         action="store_true",
         help="Show what would be removed (implies --remove).",
     )
     p_def.add_argument(
+        "-E",
         "--extract",
         action="store_true",
         help="Extract unused objects into ./output/{func,classes,const}/.",
     )
     p_def.add_argument(
+        "-x",
         "--extract-dir",
         default=None,
         help="Override extraction root dir (default: <dir>/output).",
@@ -1223,19 +1234,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_vul = sub.add_parser("vulture", help="Process vulture output file and fix/annotate findings.")
     p_vul.add_argument("file", nargs="?", help="Vulture output file (default: stdin).")
     p_vul.add_argument(
+        "-m",
         "--mode",
         choices=["comment-vars", "comment-all", "remove-all", "skip-dirs"],
         default="comment-vars",
         help="Which kind of fix to apply.",
     )
     p_vul.add_argument(
+        "-A",
         "--apply",
         action="store_true",
         help="Actually write changes (default: show diff only).",
     )
-    p_vul.add_argument("--backup", action="store_true", help="Save .bak copies before writing.")
-    p_vul.add_argument("--yes", action="store_true", help="Do not prompt for confirmation.")
-    p_vul.add_argument("--summary", action="store_true", help="Print summary at the end.")
+    p_vul.add_argument("-c", "--backup", action="store_true", help="Save .bak copies before writing.")
+    p_vul.add_argument("-Y", "--yes", action="store_true", help="Do not prompt for confirmation.")
+    p_vul.add_argument("-S", "--summary", action="store_true", help="Print summary at the end.")
     p_vul.set_defaults(func=_cmd_vulture)
     p_rep = sub.add_parser("replace", help="Replace/patch functions or code blocks across files.")
     rep_sub = p_rep.add_subparsers(dest="replace_mode", required=True)
@@ -1251,11 +1264,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rb = rep_sub.add_parser("block", help="Remove a fixed block of code from many files.")
     p_rb.add_argument("files", nargs="*", help="Target .py files (default: cwd rglob).")
     p_rb.add_argument(
+        "-l",
         "--block-file",
         default=str(Path.home() / "lic"),
         help="Path to file containing the block to remove (default: ~/lic).",
     )
     p_rb.add_argument(
+        "-M",
         "--import-line",
         default="from dh import cprint",
         help="Import line to ensure exists after removal (default: 'from dh import cprint').",

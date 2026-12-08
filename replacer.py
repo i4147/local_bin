@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """replacer-pure 2.1 - fast, safe find & replace over directory trees.
 
 Pure-Python variant of replacer 2.1: NO compiled dependencies (no rignore
@@ -82,6 +83,7 @@ from typing import Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
 
+
 logger.remove()
 logger.add(
     sys.stderr,
@@ -108,32 +110,7 @@ except ImportError:
         _toml = None
 
 # dh: the author's helper module. Only SKIP_DIRS is required; a default set
-# keeps the tool standalone when dh is not installed.
-_DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytest_cache",
-    ".tox",
-    ".venv",
-    "venv",
-    "node_modules",
-    ".direnv",
-    ".eggs",
-    "build",
-    "dist",
-})
-SKIP_DIRS: frozenset[str] = _DEFAULT_SKIP_DIRS
-try:
-    from dh import SKIP_DIRS as _dh_skip_dirs  # type: ignore[import-not-found]
-
-    if _dh_skip_dirs:
-        SKIP_DIRS = frozenset(_dh_skip_dirs)
-except Exception:  # ImportError or anything broken in dh itself
-    pass
+from dh import SKIP_DIRS
 
 EXIT_OK: int = 0
 EXIT_NO_MATCH: int = 1

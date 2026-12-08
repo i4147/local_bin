@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Command-line utility to query domains in the WhoisXML API WHOIS service similarly to the whois command."
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from loguru import logger
 from pygments import highlight
 from pygments.formatters.terminal import TerminalFormatter
 from pygments.lexers.data import JsonLexer
+
 
 logger.remove()
 logger.add(

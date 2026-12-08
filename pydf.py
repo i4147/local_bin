@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """df-style filesystem usage report with colourised terminal output.
 
 CLI entry point; reads mounted filesystems via os.statvfs and renders a coloured
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -319,7 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="df-style filesystem usage report with colourised terminal output.",
         add_help=False,
     )
-    parser.add_argument("--help", action="help", help="show this help message and exit")
+    parser.add_argument("-e", "--help", action="help", help="show this help message and exit")
     parser.add_argument("-a", "--all", dest="all_fss", action="store_true", help="include filesystems having 0 blocks")
     parser.add_argument(
         "-h",
@@ -347,9 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-k", "--kilobytes", action="store_true", help="like --block-size=1024")
     parser.add_argument("-m", "--megabytes", action="store_true", help="like --block-size=1048576")
     parser.add_argument("-g", "--gigabytes", action="store_true", help="like --block-size=1073741824")
-    parser.add_argument("--blocks", action="store_true", help="use filesystem native block size")
-    parser.add_argument("--bw", action="store_true", help="do not use colours")
+    parser.add_argument("-L", "--blocks", action="store_true", help="use filesystem native block size")
+    parser.add_argument("-w", "--bw", action="store_true", help="do not use colours")
     parser.add_argument(
+        "-M",
         "--mounts",
         dest="mounts_file",
         default=None,

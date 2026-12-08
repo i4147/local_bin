@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Convert Bash/sh scripts to Zsh and back (Termux-oriented).
 
 Modes (mutually exclusive, default --check):
@@ -24,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, TypeAlias, cast
+
 
 Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
@@ -838,8 +840,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Conversion direction; auto swaps Bash/sh and Zsh scripts.",
     )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--apply", dest="mode", action="store_const", const="apply", help="Perform the migration.")
-    mode.add_argument("--check", dest="mode", action="store_const", const="check", help="Verify the tree (default).")
+    mode.add_argument("-a", "--apply", dest="mode", action="store_const", const="apply", help="Perform the migration.")
+    mode.add_argument(
+        "-c", "--check", dest="mode", action="store_const", const="check", help="Verify the tree (default)."
+    )
     mode.add_argument(
         "-n", "--dry-run", dest="mode", action="store_const", const="dry-run", help="Show what --apply would do."
     )
@@ -847,17 +851,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-x", "--exclude", action="append", metavar="GLOB", help="Skip matching names/paths (repeatable)."
     )
-    parser.add_argument("--git-mv", action="store_true", help="Use `git mv` for tracked files to keep history.")
-    parser.add_argument("--no-refs", action="store_true", help="Do not rewrite references to renamed scripts.")
-    parser.add_argument("--refs-root", metavar="DIR", help="Rewrite references under DIR (for non-git trees).")
+    parser.add_argument("-g", "--git-mv", action="store_true", help="Use `git mv` for tracked files to keep history.")
+    parser.add_argument("-N", "--no-refs", action="store_true", help="Do not rewrite references to renamed scripts.")
+    parser.add_argument("-r", "--refs-root", metavar="DIR", help="Rewrite references under DIR (for non-git trees).")
     parser.add_argument(
+        "-b",
         "--bare-refs",
         action="store_true",
         help="Also rewrite references to extensionless scripts (only after a '/').",
     )
-    parser.add_argument("--no-symlinks", action="store_true", help="Do not retarget symlinks.")
-    parser.add_argument("--no-syntax-check", action="store_true", help="Skip `zsh -n` / `bash -n` in --check.")
-    parser.add_argument("--max-size", type=int, default=MAX_FILE_SIZE, metavar="BYTES", help="Skip larger files.")
+    parser.add_argument("-o", "--no-symlinks", action="store_true", help="Do not retarget symlinks.")
+    parser.add_argument("-O", "--no-syntax-check", action="store_true", help="Skip `zsh -n` / `bash -n` in --check.")
+    parser.add_argument("-m", "--max-size", type=int, default=MAX_FILE_SIZE, metavar="BYTES", help="Skip larger files.")
     parser.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel syntax checks.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show per-file details.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Only print errors.")

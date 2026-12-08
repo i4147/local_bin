@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Static reconciliation of dotenv files, Python environment usage, and CI config."""
 
 from __future__ import annotations
@@ -8,7 +9,6 @@ import ast
 import difflib
 import json
 import math
-import os
 import re
 import shlex
 import subprocess
@@ -16,7 +16,8 @@ import sys
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+
 
 DEFAULT_IGNORES: set[str] = {
     "CI",
@@ -749,43 +750,43 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="reconcile code, dotenv, and CI inventories")
-    check.add_argument("--example")
-    check.add_argument("--env")
-    check.add_argument("--source")
-    check.add_argument("--strict", action="store_true")
-    check.add_argument("--format", choices=("text", "json", "markdown"), default="text")
-    check.add_argument("--show-values", action="store_true")
-    check.add_argument("--yes", action="store_true")
+    check.add_argument("-e", "--example")
+    check.add_argument("-E", "--env")
+    check.add_argument("-s", "--source")
+    check.add_argument("-S", "--strict", action="store_true")
+    check.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
+    check.add_argument("-h", "--show-values", action="store_true")
+    check.add_argument("-y", "--yes", action="store_true")
     check.set_defaults(func=_check_command)
 
     scan = sub.add_parser("scan", help="extract environment usage from Python")
-    scan.add_argument("--source", default=".")
-    scan.add_argument("--redact", action="store_true", help="reserved; values are not emitted")
-    scan.add_argument("--format", choices=("text", "json"), default="text")
+    scan.add_argument("-o", "--source", default=".")
+    scan.add_argument("-r", "--redact", action="store_true", help="reserved; values are not emitted")
+    scan.add_argument("-F", "--format", choices=("text", "json"), default="text")
     scan.set_defaults(func=_scan_command)
 
     diff = sub.add_parser("diff", help="compare two dotenv files")
     diff.add_argument("left")
     diff.add_argument("right")
-    diff.add_argument("--keys-only", action="store_true")
-    diff.add_argument("--show-values", action="store_true")
-    diff.add_argument("--yes", action="store_true")
+    diff.add_argument("-k", "--keys-only", action="store_true")
+    diff.add_argument("-H", "--show-values", action="store_true")
+    diff.add_argument("-Y", "--yes", action="store_true")
     diff.set_defaults(func=_diff_command)
 
     report = sub.add_parser("report", help="write a reconciliation report")
-    report.add_argument("--format", choices=("text", "json", "markdown"), default="markdown")
-    report.add_argument("--example")
-    report.add_argument("--env")
-    report.add_argument("--source")
-    report.add_argument("--show-values", action="store_true")
+    report.add_argument("-O", "--format", choices=("text", "json", "markdown"), default="markdown")
+    report.add_argument("-x", "--example")
+    report.add_argument("-n", "--env")
+    report.add_argument("-u", "--source")
+    report.add_argument("-w", "--show-values", action="store_true")
     report.add_argument("--yes", action="store_true")
     report.set_defaults(func=_check_command)
 
     init = sub.add_parser("init", help="generate an example dotenv file from code usage")
-    init.add_argument("--source", default=".")
-    init.add_argument("--env", default=".env")
-    init.add_argument("--output", default=".env.example")
-    init.add_argument("--force", action="store_true")
+    init.add_argument("-U", "--source", default=".")
+    init.add_argument("-N", "--env", default=".env")
+    init.add_argument("-t", "--output", default=".env.example")
+    init.add_argument("-R", "--force", action="store_true")
     init.set_defaults(func=_init_command)
     return parser
 

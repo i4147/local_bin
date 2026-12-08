@@ -25,6 +25,7 @@ import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 
+
 __version__: str = "1.1.0"
 
 RESERVED_PREFIX: str = "_PKG_"
@@ -5467,7 +5468,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)"
     )
     parser.add_argument(
-        "--package-name", default=None, help="import name of the package when it differs from the directory name"
+        "-p", "--package-name", default=None, help="import name of the package when it differs from the directory name"
     )
     parser.add_argument(
         "-x",
@@ -5478,22 +5479,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="submodule or subpackage to leave out (repeatable)",
     )
     parser.add_argument(
-        "--data-exclude", action="append", default=None, metavar="GLOB", help="glob of data paths to skip (repeatable)"
+        "-d",
+        "--data-exclude",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="glob of data paths to skip (repeatable)",
     )
-    parser.add_argument("--no-data", action="store_true", help="do not inline data files")
-    parser.add_argument("--verify", action="store_true", help="compare the merged file with the real package")
+    parser.add_argument("-n", "--no-data", action="store_true", help="do not inline data files")
+    parser.add_argument("-v", "--verify", action="store_true", help="compare the merged file with the real package")
     parser.add_argument(
-        "--module", action="append", default=[], metavar="NAME", help="extra submodule to exercise during --verify"
+        "-m",
+        "--module",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="extra submodule to exercise during --verify",
     )
-    parser.add_argument("--check", action="store_true", help="compile the generated file and self-check order")
-    parser.add_argument("--no-main", action="store_true", help="do not emit the __main__ block")
-    parser.add_argument("--no-headers", action="store_true", help="omit the per-module banner comments")
+    parser.add_argument("-c", "--check", action="store_true", help="compile the generated file and self-check order")
+    parser.add_argument("-N", "--no-main", action="store_true", help="do not emit the __main__ block")
+    parser.add_argument("-O", "--no-headers", action="store_true", help="omit the per-module banner comments")
     parser.add_argument(
+        "-s",
         "--strip",
         action="store_true",
         help="drop comments and docstrings (keeps the directive ones: noqa, type:, pylint:, coding)",
     )
     parser.add_argument(
+        "-V",
         "--verify-script",
         type=Path,
         default=None,
@@ -5501,6 +5514,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="run this script against the package and against the merged file; both runs must agree",
     )
     parser.add_argument(
+        "-M",
         "--modernize",
         action="append",
         default=[],
@@ -5508,7 +5522,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="rewrite the generated file: 'six' (six -> plain Python 3) or 'ospath' (os.path -> pathlib)",
     )
     parser.add_argument("-q", "--quiet", action="store_true")
-    parser.add_argument("--version", action="version", version=f"consolidate.py {__version__}")
+    parser.add_argument("-e", "--version", action="version", version=f"consolidate.py {__version__}")
     return parser
 
 

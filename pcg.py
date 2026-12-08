@@ -11,6 +11,7 @@ import libcst as cst
 import libcst.matchers as m
 from dh import atomic_write
 
+
 TERMUX_SHEBANGS: dict[str, str] = {
     "python": "#!/data/data/com.termux/files/usr/bin/env python",
     "bash": "#!/data/data/com.termux/files/usr/bin/bash",

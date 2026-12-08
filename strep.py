@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 Recursively strip all shared libraries (.so, .so.N, .so.N.N.N, ...) in the
 current directory, in parallel, using `rich` for nicely aligned output.
@@ -21,6 +22,7 @@ from pathlib import Path
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
+
 
 logger.remove()
 logger.add(

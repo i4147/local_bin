@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 Check PyPI package name availability, squatting similarity, and get safe alternatives.
 
@@ -1312,6 +1313,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Check PyPI package name availability, similarity, and alternative recommendations.",
     )
     parser.add_argument(
+        "-V",
         "--version",
         action="version",
         version=f"pkgname {__version__}",
@@ -1326,23 +1328,27 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_check.add_argument("name", help="Candidate PyPI package name.")
     p_check.add_argument(
+        "-s",
         "--source",
         choices=[m.value for m in SourceMode],
         default=SourceMode.AUTO.value,
         help="Data-source mode (default: auto).",
     )
     p_check.add_argument(
+        "-i",
         "--index",
         type=Path,
         default=None,
         help="Path to pip.json (default: /sdcard/data/pip.json or $PKGNAME_INDEX).",
     )
     p_check.add_argument(
+        "-j",
         "--json",
         action="store_true",
         help="Emit machine-readable JSON only.",
     )
     p_check.add_argument(
+        "-r",
         "--recommend",
         dest="recommend",
         action="store_true",
@@ -1350,12 +1356,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Force recommendations.",
     )
     p_check.add_argument(
+        "-n",
         "--no-recommend",
         dest="recommend",
         action="store_false",
         help="Disable recommendations.",
     )
     p_check.add_argument(
+        "-l",
         "--limit",
         type=int,
         default=10,
@@ -1364,6 +1372,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Max recommendations (1-100, default: 10).",
     )
     p_check.add_argument(
+        "-d",
         "--distance",
         type=int,
         default=2,
@@ -1372,6 +1381,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Levenshtein threshold (0-10, default: 2).",
     )
     p_check.add_argument(
+        "-t",
         "--timeout",
         type=float,
         default=10.0,
@@ -1379,6 +1389,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Per-request timeout seconds (default: 10.0).",
     )
     p_check.add_argument(
+        "-c",
         "--concurrency",
         type=int,
         default=10,
@@ -1397,17 +1408,20 @@ def _build_parser() -> argparse.ArgumentParser:
     # -- index ---------------------------------------------------------------
     p_index = sub.add_parser("index", help="Inspect or rebuild the local piwheels index cache.")
     p_index.add_argument(
+        "-I",
         "--index",
         type=Path,
         default=None,
         help="Path to pip.json.",
     )
     p_index.add_argument(
+        "-R",
         "--rebuild",
         action="store_true",
         help="Force cache rebuild (ignore mtime/sha).",
     )
     p_index.add_argument(
+        "-J",
         "--json",
         action="store_true",
         help="Machine-readable output.",

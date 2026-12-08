@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 extract_assets.py — Recursively extract CSS/JS/data-URIs and other referenced
 assets from HTML files, with optional HTML rewriting.
@@ -1565,84 +1566,89 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="decode data: URIs into files",
     )
-    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
+        "-h",
         "--help-optional",
         action="store_true",
         help="show optional 3rd-party library status",
     )
     g = p.add_argument_group("selection")
-    g.add_argument("--include", action="append", default=[], metavar="GLOB")
-    g.add_argument("--exclude", action="append", default=[], metavar="GLOB")
-    g.add_argument("--max-depth", type=int, default=0)
-    g.add_argument("--exts", default=".html,.htm,.xhtml,.shtml")
+    g.add_argument("-i", "--include", action="append", default=[], metavar="GLOB")
+    g.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB")
+    g.add_argument("-m", "--max-depth", type=int, default=0)
+    g.add_argument("-E", "--exts", default=".html,.htm,.xhtml,.shtml")
     g.add_argument(
+        "-n",
         "--no-follow-symlinks",
         dest="follow_symlinks",
         action="store_false",
         default=True,
     )
-    g.add_argument("--respect-gitignore", action="store_true")
+    g.add_argument("-R", "--respect-gitignore", action="store_true")
     g = p.add_argument_group("inline extraction")
-    g.add_argument("--no-inline-styles", action="store_true")
-    g.add_argument("--no-inline-scripts", action="store_true")
-    g.add_argument("--concat-style", action="store_true")
-    g.add_argument("--concat-script", action="store_true")
-    g.add_argument("--name-by-id", action="store_true")
-    g.add_argument("--strip-comments", action="store_true")
-    g.add_argument("--minify", action="store_true")
-    g.add_argument("--beautify", action="store_true")
-    g.add_argument("--extract-noscript", action="store_true")
-    g.add_argument("--extract-template", action="store_true")
-    g.add_argument("--extract-jsonld", action="store_true")
+    g.add_argument("-N", "--no-inline-styles", action="store_true")
+    g.add_argument("-O", "--no-inline-scripts", action="store_true")
+    g.add_argument("-c", "--concat-style", action="store_true")
+    g.add_argument("-C", "--concat-script", action="store_true")
+    g.add_argument("-a", "--name-by-id", action="store_true")
+    g.add_argument("-s", "--strip-comments", action="store_true")
+    g.add_argument("-M", "--minify", action="store_true")
+    g.add_argument("-B", "--beautify", action="store_true")
+    g.add_argument("-x", "--extract-noscript", action="store_true")
+    g.add_argument("-X", "--extract-template", action="store_true")
+    g.add_argument("-T", "--extract-jsonld", action="store_true")
     g.add_argument(
+        "-S",
         "--no-skip-jsonld",
         dest="skip_jsonld",
         action="store_false",
         default=True,
         help="include JSON-LD blocks in .js extraction",
     )
-    g.add_argument("--extract-importmap", action="store_true")
+    g.add_argument("-A", "--extract-importmap", action="store_true")
     g.add_argument(
+        "-I",
         "--script-types",
         default="",
         help="comma-separated type= allow-list for inline scripts",
     )
     g = p.add_argument_group("remote fetching")
-    g.add_argument("--allow-host", default="", help="comma-separated host allow-list (blocks SSRF)")
-    g.add_argument("--deny-private-ips", action="store_true")
+    g.add_argument("-l", "--allow-host", default="", help="comma-separated host allow-list (blocks SSRF)")
+    g.add_argument("-d", "--deny-private-ips", action="store_true")
     g.add_argument("--retries", type=int, default=2)
     g.add_argument("--rate", type=float, default=0.0, help="global RPS (0=unlimited)")
-    g.add_argument("--per-host", type=int, default=0, help="per-host concurrency")
+    g.add_argument("-p", "--per-host", type=int, default=0, help="per-host concurrency")
     g.add_argument("-j", "--jobs", type=int, default=8)
     g.add_argument("-t", "--timeout", type=float, default=15.0)
-    g.add_argument("--max-bytes", type=int, default=50 * 1024 * 1024)
-    g.add_argument("--user-agent", default=f"html-extract/{__version__}")
-    g.add_argument("--header", dest="headers", action="append", default=[], metavar="K: V")
-    g.add_argument("--cookie-file", type=Path, default=None)
-    g.add_argument("--auth", default="", metavar="user:pass")
-    g.add_argument("--proxy", default="")
+    g.add_argument("-y", "--max-bytes", type=int, default=50 * 1024 * 1024)
+    g.add_argument("-u", "--user-agent", default=f"html-extract/{__version__}")
+    g.add_argument("-H", "--header", dest="headers", action="append", default=[], metavar="K: V")
+    g.add_argument("-k", "--cookie-file", type=Path, default=None)
+    g.add_argument("-U", "--auth", default="", metavar="user:pass")
+    g.add_argument("-P", "--proxy", default="")
     g.add_argument("--insecure", action="store_true")
-    g.add_argument("--ca-bundle", default="")
-    g.add_argument("--sri-check", action="store_true")
-    g.add_argument("--strip-integrity", action="store_true")
+    g.add_argument("-D", "--ca-bundle", default="")
+    g.add_argument("-K", "--sri-check", action="store_true")
+    g.add_argument("-g", "--strip-integrity", action="store_true")
     g.add_argument(
+        "-f",
         "--no-referer-from-page",
         dest="referer_from_page",
         action="store_false",
         default=True,
     )
-    g.add_argument("--no-quiet-404", dest="quiet_404", action="store_false", default=True)
+    g.add_argument("-Q", "--no-quiet-404", dest="quiet_404", action="store_false", default=True)
     g = p.add_argument_group("extra asset classes")
-    g.add_argument("--favicon", action="store_true")
-    g.add_argument("--preload", action="store_true")
+    g.add_argument("-F", "--favicon", action="store_true")
+    g.add_argument("-L", "--preload", action="store_true")
     g.add_argument("--media", action="store_true")
-    g.add_argument("--webfonts", action="store_true")
-    g.add_argument("--manifest-webmanifest", action="store_true")
+    g.add_argument("-w", "--webfonts", action="store_true")
+    g.add_argument("-W", "--manifest-webmanifest", action="store_true")
     g.add_argument("--serviceworkers", action="store_true")
     g.add_argument("--iframes", action="store_true")
     g.add_argument("--iframes-follow", action="store_true")
-    g.add_argument("--meta-images", action="store_true")
+    g.add_argument("-G", "--meta-images", action="store_true")
     g.add_argument("--all-refs", action="store_true")
     g.add_argument("--sourcemaps", action="store_true")
     g.add_argument("--css-imports", action="store_true")
@@ -1680,10 +1686,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     g.add_argument("--manifest", dest="manifest_file", type=Path, default=None, metavar="PATH")
     g.add_argument("--checksums", action="store_true")
     g.add_argument("--report", choices=["", "json", "csv"], default="")
-    g.add_argument("--zip", dest="zip_output", action="store_true")
+    g.add_argument("-z", "--zip", dest="zip_output", action="store_true")
     g.add_argument("--fail-on-warn", action="store_true")
     g.add_argument("--exit-partial", type=int, default=2)
-    g.add_argument("--dry-run", action="store_true")
+    g.add_argument("-Y", "--dry-run", action="store_true")
     g = p.add_argument_group("misc")
     g.add_argument("--charset", default="auto")
     g.add_argument("-q", "--quiet", action="store_true")

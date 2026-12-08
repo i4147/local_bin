@@ -12,18 +12,23 @@ import signal
 import stat
 import sys
 import tempfile
+import textwrap
 import time
+import token
 import tokenize
 import warnings
 from collections.abc import Iterator, Sequence
 from difflib import unified_diff
 from typing import NamedTuple
 
-from codeutils import LIBCSTStripper
 
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")
+COOKIE = re.compile(r"^#.*?coding[:=][ \t]*[-\w.]+", re.ASCII)
+KEEP = re.compile(r"^#\s*(?:editor |fmt\s*:)", re.IGNORECASE)
 PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")
+_STARTS = frozenset(getattr(token, n) for n in ("FSTRING_START", "TSTRING_START") if hasattr(token, n))
+_ENDS = frozenset(getattr(token, n) for n in ("FSTRING_END", "TSTRING_END") if hasattr(token, n))
 
 
 def default_workers() -> int:
@@ -87,11 +92,81 @@ def discover(roots: Sequence[str]) -> list[Target]:
     return [Target(p, found[p]) for p in sorted(found)]
 
 
-def is_string(node: ast.AST) -> bool:
-    return type(node) is ast.Expr and type(node.value) is ast.Constant and type(node.value.value) is str
+def looks_like_code(text: str) -> bool:
+    try:
+        body = ast.parse(text).body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    for stmt in body:
+        if isinstance(stmt, ast.Expr):
+            value = stmt.value
+            if isinstance(value, ast.Name) or (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                continue
+        return True
+    return False
 
 
-def normalize(tree: ast.Module) -> None:
+def is_commented_code(comments: list[str]) -> bool:
+    parts = [c[1:].removeprefix(" ").rstrip() for c in comments]
+    dedented = textwrap.dedent("\n".join(parts))
+    if looks_like_code(dedented):
+        return True
+    stripped = "\n".join(p.lstrip() for p in parts)
+    return stripped != dedented and looks_like_code(stripped)
+
+
+def scan(source: str, lines: list[str], strip_all: bool) -> tuple[list[tuple[int, int]], set[int]]:
+    doomed: list[tuple[int, int]] = []
+    inside: set[int] = set()
+    block: list[tuple[int, int, str]] = []
+    starts: list[int] = []
+
+    def flush() -> None:
+        if block:
+            if not is_commented_code([text for _, _, text in block]):
+                doomed.extend((row, col) for row, col, _ in block)
+            block.clear()
+
+    for tok in tokenize.generate_tokens(io.StringIO(source, newline=None).readline):
+        kind = tok.type
+        if kind == tokenize.COMMENT:
+            row, col = tok.start
+            if strip_all:
+                doomed.append((row, col))
+                continue
+            text = tok.string
+            standalone = not lines[row - 1][:col].strip()
+            if (
+                (row == 1 and col == 0 and text.startswith("#!"))
+                or (row <= 2 and standalone and COOKIE.match(text))
+                or KEEP.match(text)
+            ):
+                flush()
+            elif not standalone:
+                flush()
+                doomed.append((row, col))
+            else:
+                if block and row != block[-1][0] + 1:
+                    flush()
+                block.append((row, col, text))
+            continue
+        row, end = tok.start[0], tok.end[0]
+        if kind in _STARTS:
+            starts.append(row)
+        elif kind in _ENDS:
+            row = starts.pop()
+        if row < end:
+            inside.update(range(row, end + 1))
+    flush()
+    return doomed, inside
+
+
+def continued(lines: list[str], index: int) -> bool:
+    return index > 0 and lines[index - 1].rstrip("\r\n").endswith("\\")
+
+
+def string_statements(tree: ast.Module) -> list[tuple[list[ast.stmt], bool]]:
+    hits: list[tuple[list[ast.stmt], bool]] = []
     stack: list[ast.AST] = [tree]
     while stack:
         node = stack.pop()
@@ -100,17 +175,76 @@ def normalize(tree: ast.Module) -> None:
             if not children:
                 continue
             stack.extend(children)
-            if field in ("handlers", "cases"):
-                continue
-            if any(is_string(c) for c in children):
-                kept = [c for c in children if not is_string(c)]
-                if not kept:
-                    kept = [ast.Pass()]
-                setattr(node, field, kept)
+            if field not in ("handlers", "cases") and any(map(is_string, children)):
+                hits.append((children, node is tree))
+    return hits
+
+
+def is_string(node: ast.AST) -> bool:
+    return type(node) is ast.Expr and type(node.value) is ast.Constant and type(node.value.value) is str
+
+
+def char_col(line: str, byte_col: int) -> int:
+    return byte_col if line.isascii() else len(line.encode()[:byte_col].decode())
+
+
+def cut(lines: list[str], node: ast.stmt, need_pass: bool) -> bool:
+    first, last = node.lineno - 1, node.end_lineno - 1
+    head = lines[first][: char_col(lines[first], node.col_offset)]
+    tail = lines[last][char_col(lines[last], node.end_col_offset) :]
+    rest = tail.lstrip(" \t\f")
+    semicolon = rest.startswith(";")
+    if semicolon:
+        rest = rest[1:].lstrip(" \t\f")
+    line_done = not rest.rstrip("\r\n") or rest.startswith("#")
+    starts_line = not head.strip(" \t\f")
+    if need_pass or rest.startswith("\\") or (starts_line and continued(lines, first)):
+        merged = head + "pass" + tail
+        need_pass = True
+    elif not line_done:
+        merged = head + rest
+    elif not starts_line:
+        before = head.rstrip(" \t\f").removesuffix(";").rstrip(" \t\f")
+        merged = before + ("  " if rest.startswith("#") else "") + rest
+    elif rest.startswith("#"):
+        merged = head + rest
+    else:
+        merged = ""
+    lines[first] = merged
+    for i in range(first + 1, last + 1):
+        lines[i] = ""
+    return need_pass
 
 
 def rewrite(source: str, tree: ast.Module, strip_all: bool) -> str:
-    return LIBCSTStripper().strip(source)
+    lines = io.StringIO(source, newline="").readlines()
+    doomed, inside = scan(source, lines, strip_all)
+    for row, col in doomed:
+        i = row - 1
+        line = lines[i]
+        ending = line[len(line.rstrip("\r\n")) :]
+        head = line[:col].rstrip(" \t\f")
+        lines[i] = head + ending if head or continued(lines, i) else ""
+    hits = string_statements(tree)
+    work: list[tuple[ast.stmt, bool]] = []
+    for body, is_module in hits:
+        hollow = not is_module and all(map(is_string, body))
+        work.extend((n, hollow and i == 0) for i, n in enumerate(body) if is_string(n))
+    work.sort(key=lambda item: (item[0].lineno, item[0].col_offset), reverse=True)
+    passes = {id(node) for node, need_pass in work if cut(lines, node, need_pass)}
+    for body, _ in hits:
+        body[:] = [ast.Pass() if id(n) in passes else n for n in body if id(n) in passes or not is_string(n)]
+    kept: list[str] = []
+    for number, line in enumerate(lines, 1):
+        if not line:
+            continue
+        if not line.strip(" \t\f\r\n") and number not in inside and not (kept and continued(kept, len(kept))):
+            continue
+        kept.append(line)
+    result = "".join(kept)
+    if not source.endswith(("\n", "\r")):
+        result = result.rstrip("\r\n")
+    return result
 
 
 def same_ast(a: object, b: object) -> bool:
@@ -172,7 +306,6 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
 
 
 def patch(before: str, after: str, name: str) -> str:
-
     old, new = (io.StringIO(s, newline="").readlines() for s in (before, after))
     out: list[str] = []
     for i, line in enumerate(unified_diff(old, new, fromfile=name, tofile=name)):
@@ -218,7 +351,6 @@ def process(index: int) -> Result:
         data = new.encode(enc)
         if data.decode(encoding(data)) != new:
             raise ValueError("Rewrite would change the meaning of the encoding declaration")
-        normalize(tree)
         if not same_ast(tree, parse(data, name, "rewritten output")):
             raise ValueError("Rewrite would change the code")
         diff = patch(source, new, name) if OPTIONS.diff else ""

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Merge JSON files with matching schemas, including bilingual string dictionaries."
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -199,15 +201,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "inputs", nargs="+", help="Input JSON files or glob patterns; quote patterns containing wildcards"
     )
     parser.add_argument(
+        "-o",
         "--output-dir",
         type=Path,
         default=Path.cwd(),
         help="Directory for a randomly named output file (default: current directory)",
     )
     parser.add_argument(
-        "--output", type=Path, default=None, help="Write to this exact path; existing files are not overwritten"
+        "-O", "--output", type=Path, default=None, help="Write to this exact path; existing files are not overwritten"
     )
     parser.add_argument(
+        "-c",
         "--conflict",
         choices=["last", "first", "list", "error"],
         default="last",
@@ -224,6 +228,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "-s", "--sort-keys", action="store_true", default=False, help="Sort object keys in the output JSON"
     )
     parser.add_argument(
+        "-D",
         "--dry-run",
         action="store_true",
         default=False,

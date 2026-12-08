@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Optimized Zip Brute-Forcer for Python 3.11+"
 
 from __future__ import annotations
@@ -10,12 +11,14 @@ import sys
 import time
 import zipfile
 import zlib
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -23,9 +26,6 @@ logger.add(
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
 
 DEFAULT_BATCH_SIZE: Final[int] = 2000
 DEFAULT_UPDATE_INTERVAL: Final[float] = 5.0

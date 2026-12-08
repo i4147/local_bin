@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Move imports out of ``if TYPE_CHECKING:`` blocks to top-level imports.
 
 Uses libcst to safely rewrite Python sources, verifies the resulting code
@@ -29,7 +30,6 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import libcst as cst
-
 
 # ---------------------------------------------------------------------------
 # Directory traversal
@@ -290,22 +290,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     g = p.add_mutually_exclusive_group()
     g.add_argument(
+        "-c",
         "--check",
         action="store_true",
         help="List files that would change; exit 1 if any",
     )
     g.add_argument(
+        "-d",
         "--dry-run",
         action="store_true",
         help="Print unified diff of changes; do not write",
     )
-    g.add_argument("--write", action="store_true", help="Rewrite files in place")
+    g.add_argument("-w", "--write", action="store_true", help="Rewrite files in place")
     g.add_argument(
+        "-u",
         "--undo",
         action="store_true",
         help="Restore files from their .bak backups",
     )
     p.add_argument(
+        "-b",
         "--backup",
         action="store_true",
         help="Create .bak backups before writing (implies --write)",

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Enforce repository size budgets.
 
 Sizes in configuration accept decimal units (MB = 1,000,000 bytes) and binary
@@ -32,7 +33,6 @@ except ImportError:
         file=sys.stderr,
     )
     raise SystemExit(2)
-
 
 SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b)?\s*$", re.I)
 DECIMAL_UNITS: dict[str, int] = {"B": 1, "KB": 1_000, "MB": 1_000_000, "GB": 1_000_000_000, "TB": 1_000_000_000_000}
@@ -722,34 +722,36 @@ def build_parser() -> argparse.ArgumentParser:
         prog="repo-budget",
         description=("Enforce repository size budgets. MB means 1,000,000 bytes; MiB means 1,048,576 bytes."),
     )
-    parser.add_argument("--config", default=".repo-budget.toml", help="configuration file (default: .repo-budget.toml)")
     parser.add_argument(
-        "--case-insensitive", action="store_true", help="case-fold paths before matching budget patterns"
+        "-c", "--config", default=".repo-budget.toml", help="configuration file (default: .repo-budget.toml)"
+    )
+    parser.add_argument(
+        "-C", "--case-insensitive", action="store_true", help="case-fold paths before matching budget patterns"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="check the working tree or a base/head diff")
-    check.add_argument("--base", help="base revision for PR mode")
-    check.add_argument("--head", default="HEAD", help="head revision (default: HEAD)")
-    check.add_argument("--strict", action="store_true", help="fail on existing budget debt in PR mode")
-    check.add_argument("--format", choices=("table", "json", "markdown"), default="table")
+    check.add_argument("-b", "--base", help="base revision for PR mode")
+    check.add_argument("-h", "--head", default="HEAD", help="head revision (default: HEAD)")
+    check.add_argument("-s", "--strict", action="store_true", help="fail on existing budget debt in PR mode")
+    check.add_argument("-f", "--format", choices=("table", "json", "markdown"), default="table")
     check.set_defaults(func=command_check)
 
     explain = sub.add_parser("explain", help="show largest reachable blobs for a path")
     explain.add_argument("path")
-    explain.add_argument("--top", type=int, default=20)
-    explain.add_argument("--json", action="store_true")
+    explain.add_argument("-t", "--top", type=int, default=20)
+    explain.add_argument("-j", "--json", action="store_true")
     explain.set_defaults(func=command_explain)
 
     history = sub.add_parser("history", help="inspect largest reachable blobs")
-    history.add_argument("--top", type=int, default=10)
-    history.add_argument("--json", action="store_true")
+    history.add_argument("-T", "--top", type=int, default=10)
+    history.add_argument("-J", "--json", action="store_true")
     history.set_defaults(func=command_history)
 
     annotations = sub.add_parser("github-annotations", help="emit GitHub Actions workflow annotations")
-    annotations.add_argument("--base", help="base revision for PR mode")
-    annotations.add_argument("--head", default="HEAD", help="head revision")
-    annotations.add_argument("--strict", action="store_true")
+    annotations.add_argument("-B", "--base", help="base revision for PR mode")
+    annotations.add_argument("-H", "--head", default="HEAD", help="head revision")
+    annotations.add_argument("-S", "--strict", action="store_true")
     annotations.set_defaults(func=command_annotations)
 
     return parser

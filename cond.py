@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Bundle a regular Python package into a portable single Python file.
 
 Usage:
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -311,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         help="output file, named <package>.py (default: ./output/<package>.py)",
     )
     parser.add_argument(
+        "-v",
         "--verify",
         action="store_true",
         help="compare root import and public names in subprocesses",

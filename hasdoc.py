@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Audit Python source files for comments, docstrings, and bare string expressions."""
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from rich.panel import Panel
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
+
 
 DEFAULT_WORKERS: int = 4
 
@@ -358,6 +360,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=f"Number of parallel worker processes (default: {DEFAULT_WORKERS}).",
     )
     parser.add_argument(
+        "-s",
         "--skip-dir",
         action="append",
         default=[],
@@ -365,39 +368,46 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Additional directory name to skip (repeatable).",
     )
     parser.add_argument(
+        "-n",
         "--no-default-skips",
         action="store_true",
         help="Do not skip default directories (.venv, __pycache__, .git, etc.).",
     )
     parser.add_argument(
+        "-e",
         "--exclude",
         action="append",
         default=[],
         metavar="GLOB",
         help="Exclude paths matching glob pattern (repeatable).",
     )
-    parser.add_argument("--no-comments", action="store_true", help="Ignore regular comments.")
+    parser.add_argument("-N", "--no-comments", action="store_true", help="Ignore regular comments.")
     parser.add_argument(
+        "-o",
         "--no-docstrings",
         action="store_true",
         help="Ignore module, class, and function docstrings.",
     )
     parser.add_argument(
+        "-O",
         "--no-module-docstrings",
         action="store_true",
         help="Ignore top-level module docstrings only.",
     )
     parser.add_argument(
+        "-b",
         "--no-bare-strings",
         action="store_true",
         help="Ignore standalone bare string expressions.",
     )
     parser.add_argument(
+        "-a",
         "--allow-directives",
         action="store_true",
         help="Treat linter/type directives (# noqa, # type: ignore, # pragma, # fmt) as allowed.",
     )
     parser.add_argument(
+        "-A",
         "--allow-pattern",
         action="append",
         default=[],
@@ -405,6 +415,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Regex pattern of comments to treat as allowed (repeatable).",
     )
     parser.add_argument(
+        "-S",
         "--show-special",
         action="store_true",
         help="Display special/allowed comments (shebangs, encoding, directives) in output.",
@@ -416,12 +427,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Only print summary and errors (suppress per-file findings).",
     )
     parser.add_argument(
+        "-J",
         "--json",
         dest="json_output",
         action="store_true",
         help="Emit machine-readable JSON output to stdout.",
     )
     parser.add_argument(
+        "-c",
         "--no-color",
         action="store_true",
         help="Disable colored ANSI terminal output.",

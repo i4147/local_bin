@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Show which local process owns a port, and where that process came from.
 
 Linux-only, Python 3.11+, standard library only.
@@ -20,6 +21,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
+
 
 TCP_STATES: dict[str, str] = {
     "01": "ESTABLISHED",

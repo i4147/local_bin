@@ -6,6 +6,7 @@ from multiprocessing import Pool
 from pathlib import Path
 from typing import Iterator
 
+
 SKIP_DIRS = frozenset({
     ".git",
     ".hg",

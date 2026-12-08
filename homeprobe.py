@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Homeprobe: a small, concurrent health checker for homelab services."""
 
 from __future__ import annotations
@@ -6,11 +7,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
-import http.client
 import json
 import os
 import re
-import shlex
 import socket
 import ssl
 import subprocess
@@ -547,11 +546,11 @@ def _prometheus(results: list[Result]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="One dashboard for the services you run.")
     parser.add_argument("-c", "--config", default="homeprobe.toml", help="TOML config file")
-    parser.add_argument("--json", action="store_true", help="emit JSON")
-    parser.add_argument("--format", choices=("text", "prometheus"), default=None)
-    parser.add_argument("--deadline", type=float, default=30.0, help="global deadline in seconds (default: 30)")
-    parser.add_argument("--insecure", action="store_true", help="disable TLS certificate verification (unsafe)")
-    parser.add_argument("--sni", help="override TLS SNI name for HTTPS checks")
+    parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    parser.add_argument("-f", "--format", choices=("text", "prometheus"), default=None)
+    parser.add_argument("-d", "--deadline", type=float, default=30.0, help="global deadline in seconds (default: 30)")
+    parser.add_argument("-i", "--insecure", action="store_true", help="disable TLS certificate verification (unsafe)")
+    parser.add_argument("-s", "--sni", help="override TLS SNI name for HTTPS checks")
     args = parser.parse_args(argv)
 
     if args.deadline <= 0:

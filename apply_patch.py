@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Apply patch files to the corresponding source files and write the results
 to an output directory.
 
@@ -39,6 +40,7 @@ from pathlib import Path, PurePosixPath
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -666,30 +668,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional explicit patch file(s); by default all *.patch/*.diff in the patch directory are used",
     )
     parser.add_argument(
+        "-p",
         "--patches",
         action="append",
         metavar="GLOB",
         help="glob(s) for patch files (default: *.patch and *.diff); repeatable",
     )
     parser.add_argument(
+        "-P",
         "--patch-dir",
         default=".",
         metavar="DIR",
         help="directory holding patch files (default: .)",
     )
     parser.add_argument(
+        "-s",
         "--source-dir",
         default=".",
         metavar="DIR",
         help="directory holding the source files (default: .)",
     )
     parser.add_argument(
+        "-o",
         "--output-dir",
         default="output",
         metavar="DIR",
         help="directory for the results (default: output)",
     )
     parser.add_argument(
+        "-l",
         "--layout",
         choices=("auto", "flat", "by-patch"),
         default="auto",
@@ -698,12 +705,14 @@ def build_parser() -> argparse.ArgumentParser:
         "in more than one patch (default)",
     )
     parser.add_argument(
+        "-n",
         "--new-files",
         choices=("skip", "create"),
         default="skip",
         help="what to do with '--- /dev/null' sections: skip them (default) or create the file from the patch",
     )
     parser.add_argument(
+        "-m",
         "--max-offset",
         type=int,
         default=0,
@@ -711,19 +720,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="max line offset when locating a hunk (0 = search whole file)",
     )
     parser.add_argument(
+        "-i",
         "--ignore-whitespace",
         action="store_true",
         help="match hunk context ignoring surrounding whitespace",
     )
-    parser.add_argument("--clean", action="store_true", help="empty the output directory before writing")
-    parser.add_argument("--dry-run", action="store_true", help="check patches without writing anything")
+    parser.add_argument("-c", "--clean", action="store_true", help="empty the output directory before writing")
+    parser.add_argument("-d", "--dry-run", action="store_true", help="check patches without writing anything")
     parser.add_argument(
+        "-S",
         "--strict",
         action="store_true",
         help="exit with status 1 if any section could not be applied",
     )
-    parser.add_argument("--verbose", action="store_true", help="print every file section")
-    parser.add_argument("--quiet", action="store_true", help="suppress the summary")
+    parser.add_argument("-v", "--verbose", action="store_true", help="print every file section")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress the summary")
     return parser
 
 

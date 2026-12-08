@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Render Markdown in your terminal, page through it, and convert between Markdown and HTML.  No subprocess / os.system is used."
 
 from __future__ import annotations
@@ -2581,31 +2582,37 @@ def build_parser() -> GlowArgumentParser:
 
     convert = parser.add_mutually_exclusive_group()
     convert.add_argument(
+        "-t",
         "--to-html",
+        "-m",
         "--md2html",
         dest="to_html",
         action="store_true",
         help="convert Markdown input to HTML",
     )
     convert.add_argument(
+        "-T",
         "--to-markdown",
+        "-h",
         "--html2md",
         dest="to_markdown",
         action="store_true",
         help="convert HTML input to Markdown",
     )
     parser.add_argument(
+        "-i",
         "--input-format",
         choices=("auto", "markdown", "html"),
         default="auto",
         help="force the input format (default: auto-detect)",
     )
     parser.add_argument(
+        "-s",
         "--standalone",
         action="store_true",
         help="with --to-html: emit a complete self-contained HTML document",
     )
-    parser.add_argument("--title", default=None, help="document title for --standalone HTML")
+    parser.add_argument("-I", "--title", default=None, help="document title for --standalone HTML")
     parser.add_argument(
         "-o",
         "--output",
@@ -2623,32 +2630,37 @@ def build_parser() -> GlowArgumentParser:
         metavar="COLS",
         help=f"render width (default: terminal width, {MIN_WIDTH}-{MAX_WIDTH})",
     )
-    look.add_argument("--no-wrap", action="store_true", help="do not wrap long lines")
+    look.add_argument("-n", "--no-wrap", action="store_true", help="do not wrap long lines")
     look.add_argument(
+        "-c",
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
         help="ANSI colour policy (default: auto)",
     )
     look.add_argument(
+        "-H",
         "--theme",
         choices=("dark", "light", "mono"),
         default="dark",
         help="colour theme (default: dark)",
     )
     look.add_argument(
+        "-b",
         "--backend",
         choices=("auto", "rich", "builtin"),
         default="auto",
         help="renderer backend (default: auto)",
     )
     look.add_argument(
+        "-S",
         "--show-links",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="show link/image URLs and enable OSC-8 hyperlinks",
     )
     look.add_argument(
+        "-r",
         "--raw-html",
         action="store_true",
         help="show raw HTML blocks instead of their text in the builtin renderer",
@@ -2656,12 +2668,14 @@ def build_parser() -> GlowArgumentParser:
 
     io_group = parser.add_argument_group("input / output")
     io_group.add_argument(
+        "-e",
         "--encoding",
         default="",
         metavar="ENC",
         help="input text encoding (default: utf-8-sig, then utf-8, latin-1)",
     )
     io_group.add_argument(
+        "-M",
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT,
@@ -2669,6 +2683,7 @@ def build_parser() -> GlowArgumentParser:
         help=f"network timeout (default: {DEFAULT_TIMEOUT})",
     )
     io_group.add_argument(
+        "-a",
         "--max-bytes",
         type=int,
         default=DEFAULT_MAX_BYTES,
@@ -2676,6 +2691,7 @@ def build_parser() -> GlowArgumentParser:
         help=f"maximum input size (default: {DEFAULT_MAX_BYTES})",
     )
     io_group.add_argument(
+        "-A",
         "--allow-html",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -2684,8 +2700,9 @@ def build_parser() -> GlowArgumentParser:
 
     diag = parser.add_argument_group("diagnostics")
     diag.add_argument("-v", "--verbose", action="store_true", help="verbose loguru logging")
-    diag.add_argument("--log-file", type=Path, default=None, metavar="FILE", help="also log to FILE")
+    diag.add_argument("-l", "--log-file", type=Path, default=None, metavar="FILE", help="also log to FILE")
     diag.add_argument(
+        "-d",
         "--doctor",
         action="store_true",
         help="print dependency/backend information and exit",

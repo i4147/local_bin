@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """xztool - one consolidated, recursive compression toolkit.
 
 This script is the product of merging 13 sibling scripts that all performed
@@ -79,6 +80,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, TypeVar
 
+
 _T = TypeVar("_T")
 _R = TypeVar("_R")
 
@@ -86,6 +88,7 @@ import argparse
 
 from dh import atomic_write
 from loguru import logger
+
 
 __version__: str = "1.0.0"
 

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 Multi-template script / code initializer.
 
@@ -40,6 +41,7 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1543,6 +1545,7 @@ def build_parser() -> argparse.ArgumentParser:
                 help=spec.label,
             )
     tmpl.add_argument(
+        "-t",
         "--template",
         dest="template",
         metavar="NAME",
@@ -1550,6 +1553,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "-T",
         "--template-file",
         metavar="PATH",
         help="Render a custom template file (use '-' for stdin).",
@@ -1559,19 +1563,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-V", "--version", action="store_true", help="Print version and exit.")
     parser.add_argument("-l", "--list", action="store_true", help="List templates and exit.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output.")
-    parser.add_argument("--quiet", action="store_true", help="Suppress non-error output.")
-    parser.add_argument("--as-json", action="store_true", help="Machine-readable output.")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress non-error output.")
+    parser.add_argument("-a", "--as-json", action="store_true", help="Machine-readable output.")
 
     # --- output ---
     parser.add_argument("-o", "--output", metavar="DIR", help="Write into DIR.")
-    parser.add_argument("--stdout", action="store_true", help="Print to stdout, don't write a file.")
+    parser.add_argument("-s", "--stdout", action="store_true", help="Print to stdout, don't write a file.")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Show plan, don't write.")
-    parser.add_argument("--diff", action="store_true", help="Show unified diff before overwriting.")
+    parser.add_argument("-D", "--diff", action="store_true", help="Show unified diff before overwriting.")
     parser.add_argument("-f", "--force", action="store_true", help="Overwrite existing files.")
     parser.add_argument("-B", "--backup", action="store_true", help="Write .bak before overwriting.")
-    parser.add_argument("--no-exec", action="store_true", help="Don't chmod +x shebang'd scripts.")
-    parser.add_argument("--mode", metavar="OCTAL", default=None, help="Explicit file mode (e.g. 0o755).")
-    parser.add_argument("--shebang", metavar="STR", default=None, help="Override the shebang line.")
+    parser.add_argument("-N", "--no-exec", action="store_true", help="Don't chmod +x shebang'd scripts.")
+    parser.add_argument("-m", "--mode", metavar="OCTAL", default=None, help="Explicit file mode (e.g. 0o755).")
+    parser.add_argument("-S", "--shebang", metavar="STR", default=None, help="Override the shebang line.")
 
     # --- content ---
     parser.add_argument(
@@ -1580,16 +1584,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Description (default depends on template).",
     )
-    parser.add_argument("--author", default=None, help="Author name (default: git config).")
-    parser.add_argument("--email", default=None, help="Author email (default: git config).")
-    parser.add_argument("--year", type=int, default=None, help="Copyright year.")
+    parser.add_argument("-A", "--author", default=None, help="Author name (default: git config).")
+    parser.add_argument("-e", "--email", default=None, help="Author email (default: git config).")
+    parser.add_argument("-y", "--year", type=int, default=None, help="Copyright year.")
     parser.add_argument(
+        "-E",
         "--date",
         default=None,
         metavar="YYYY-MM-DD",
         help="Creation date (for reproducible output).",
     )
     parser.add_argument(
+        "-r",
         "--var",
         action="append",
         default=[],
@@ -1597,42 +1603,47 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra template variable (repeatable).",
     )
     parser.add_argument(
+        "-L",
         "--license",
         default=None,
         metavar="SPDX",
         help="SPDX license identifier injected as header (and used by LICENSE template).",
     )
-    parser.add_argument("--title", default=None, help="Document title (HTML/Markdown).")
-    parser.add_argument("--lang", default="en", help="HTML lang attribute (default: en).")
+    parser.add_argument("-I", "--title", default=None, help="Document title (HTML/Markdown).")
+    parser.add_argument("-g", "--lang", default="en", help="HTML lang attribute (default: en).")
     parser.add_argument(
+        "-O",
         "--no-timestamp",
         action="store_true",
         help="Omit the creation date from templates.",
     )
     parser.add_argument(
+        "-c",
         "--no-config",
         action="store_true",
         help="Skip git config lookups for author/email.",
     )
     parser.add_argument(
+        "-M",
         "--minimal",
         action="store_true",
         help="Strip TODO scaffolding lines from the output.",
     )
 
     # --- post-processing ---
-    parser.add_argument("--check", action="store_true", help="Syntax-check the output.")
-    parser.add_argument("--format", action="store_true", help="Run the language formatter.")
-    parser.add_argument("--git", action="store_true", help="git init + add if not already in a repo.")
+    parser.add_argument("-C", "--check", action="store_true", help="Syntax-check the output.")
+    parser.add_argument("-F", "--format", action="store_true", help="Run the language formatter.")
+    parser.add_argument("-G", "--git", action="store_true", help="git init + add if not already in a repo.")
     parser.add_argument(
+        "-p",
         "--post-hook",
         metavar="CMD",
         default=None,
         help="Shell command to run after writing.",
     )
     parser.add_argument("-i", "--interactive", action="store_true", help="Prompt for missing values.")
-    parser.add_argument("--open", action="store_true", help="Open the new file in $EDITOR.")
-    parser.add_argument("--open-dir", action="store_true", help="Open the containing directory.")
+    parser.add_argument("-P", "--open", action="store_true", help="Open the new file in $EDITOR.")
+    parser.add_argument("-R", "--open-dir", action="store_true", help="Open the containing directory.")
 
     return parser
 

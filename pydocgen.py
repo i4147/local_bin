@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 "Generate readable markdown documentation from Python sources using libcst."
 
 from __future__ import annotations
@@ -8,15 +9,16 @@ import importlib
 import inspect
 import os
 import sys
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import count
 from multiprocessing import get_context
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import libcst as cst
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -24,9 +26,6 @@ logger.add(
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
 
 DOC_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi", ".pyx", ".pxd"})
 FENCE: str = "```"

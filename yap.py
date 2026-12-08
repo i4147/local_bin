@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Auto-lint .py and .ipynb files with autoflake, isort and black.
 
 CLI entry point; runs the three tools over files or directories using a thread

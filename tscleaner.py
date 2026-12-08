@@ -19,7 +19,6 @@ from typing import Final, Literal, NamedTuple, Protocol
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
-from rich import box
 from rich.console import Console
 from rich.live import Live
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn

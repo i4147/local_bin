@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Recursively minify JavaScript files in place using Terser."""
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
+
 
 logger.remove()
 logger.add(

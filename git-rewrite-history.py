@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """
 git-rewrite-history — safe bulk history rewriting planner.
 This is deliberately a **planner and safety wrapper**, not a history rewriter.
@@ -34,6 +35,7 @@ from pathlib import Path
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -648,30 +650,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Analyze consequences without modifying a repository",
     )
     analyze.add_argument("repository", type=Path)
-    analyze.add_argument("--remove", action="append", default=[], metavar="PATH")
-    analyze.add_argument("--bigger-than", metavar="SIZE")
-    analyze.add_argument("--refs", action="append", default=[], metavar="REF")
+    analyze.add_argument("-r", "--remove", action="append", default=[], metavar="PATH")
+    analyze.add_argument("-b", "--bigger-than", metavar="SIZE")
+    analyze.add_argument("-R", "--refs", action="append", default=[], metavar="REF")
     plan = subparsers.add_parser(
         "plan",
         help="Print and save an exact dry-run plan",
     )
     plan.add_argument("repository", type=Path)
-    plan.add_argument("--remove", action="append", default=[], metavar="PATH")
-    plan.add_argument("--bigger-than", metavar="SIZE")
-    plan.add_argument("--replace-text", metavar="FILE")
-    plan.add_argument("--mailmap", metavar="FILE")
-    plan.add_argument("--refs", action="append", default=[], metavar="REF")
+    plan.add_argument("-e", "--remove", action="append", default=[], metavar="PATH")
+    plan.add_argument("-B", "--bigger-than", metavar="SIZE")
+    plan.add_argument("-E", "--replace-text", metavar="FILE")
+    plan.add_argument("-m", "--mailmap", metavar="FILE")
+    plan.add_argument("-f", "--refs", action="append", default=[], metavar="REF")
     plan.add_argument(
+        "-p",
         "--prune-empty",
         choices=("never", "always", "auto"),
         default="never",
     )
     plan.add_argument(
+        "-d",
         "--dry-run",
         action="store_true",
         help="Required to demonstrate the plan before execution",
     )
     plan.add_argument(
+        "-i",
         "--i-know",
         action="count",
         default=0,
@@ -682,22 +687,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Execute a reviewed plan in a backup mirror",
     )
     execute.add_argument("repository", type=Path)
-    execute.add_argument("--remove", action="append", default=[], metavar="PATH")
-    execute.add_argument("--bigger-than", metavar="SIZE")
-    execute.add_argument("--replace-text", metavar="FILE")
-    execute.add_argument("--mailmap", metavar="FILE")
-    execute.add_argument("--refs", action="append", default=[], metavar="REF")
+    execute.add_argument("-M", "--remove", action="append", default=[], metavar="PATH")
+    execute.add_argument("-I", "--bigger-than", metavar="SIZE")
+    execute.add_argument("-P", "--replace-text", metavar="FILE")
+    execute.add_argument("-a", "--mailmap", metavar="FILE")
+    execute.add_argument("-F", "--refs", action="append", default=[], metavar="REF")
     execute.add_argument(
+        "-u",
         "--prune-empty",
         choices=("never", "always", "auto"),
         default="never",
     )
     execute.add_argument(
+        "-k",
         "--keep-backup",
         metavar="30d",
         default="30d",
     )
     execute.add_argument(
+        "-K",
         "--i-know",
         action="count",
         default=0,

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Nano-like terminal Python editor and debugger."""
 
 from __future__ import annotations
@@ -7,8 +8,6 @@ import ast
 import bdb
 import json
 import os
-import shlex
-import shutil
 import subprocess
 import sys
 import threading
@@ -20,7 +19,6 @@ try:
     import curses
 except ImportError as exc:
     raise SystemExit("This script requires curses.") from exc
-
 
 DEFAULT_NANORC = r"""#set backup
 set saveonexit

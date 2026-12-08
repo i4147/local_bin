@@ -1,21 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import base64
 import functools
 import json
 import math
 import os
 import re
-import signal
 import sys
 import urllib.parse
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from html.entities import html5 as _HTML5_ENTITIES
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 from xml.parsers import expat
+
 
 __version__: str = "4.1.0"
 VERSION: str = __version__
@@ -4329,6 +4330,7 @@ class BuiltinPlugin:
 
 
 def _remove_doctype(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "doctype":
             detach_node_from_parent(node, parent)
@@ -4337,6 +4339,7 @@ def _remove_doctype(root: Document, params: dict[str, Any], info: dict[str, Any]
 
 
 def _remove_xml_proc_inst(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "instruction" and node.name == "xml":
             detach_node_from_parent(node, parent)
@@ -4426,6 +4429,7 @@ def _remove_deprecated_attrs(root: Document, params: dict[str, Any], info: dict[
 
 
 def _remove_metadata(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "element" and node.name == "metadata":
             detach_node_from_parent(node, parent)
@@ -4987,6 +4991,7 @@ def _collect_useful_nodes(node: Element, useful: list[Element]) -> None:
 
 
 def _remove_useless_defs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element":
             return
@@ -5398,6 +5403,7 @@ class _ConvertPathState:
 
 
 def _strong_round(state: _ConvertPathState) -> Callable[[list[float]], list[float]]:
+
     def round_fn(data: list[float]) -> list[float]:
         precision = state.precision if isinstance(state.precision, int) else 0
         for i in range(len(data) - 1, -1, -1):
@@ -5420,6 +5426,7 @@ def _plain_round_fn(data: list[float]) -> list[float]:
 
 
 def _data2path(state: _ConvertPathState, params: dict[str, Any]) -> Callable[[Sequence[PathDataItem]], str]:
+
     def stringify(path_data: Sequence[PathDataItem]) -> str:
         parts: list[str] = []
         for item in path_data:
@@ -6186,6 +6193,7 @@ def _remove_unknowns_and_defaults(root: Document, params: dict[str, Any], info: 
 
 
 def _remove_non_inheritable_group_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element" or node.name != "g":
             return
@@ -6656,6 +6664,7 @@ def _any_nan(*values: float) -> bool:
 
 
 def _convert_ellipse_to_circle(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element" or node.name != "ellipse":
             return
@@ -6980,6 +6989,7 @@ def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, A
 
 
 def _remove_empty_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element":
             return
@@ -7223,6 +7233,7 @@ def _sort_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) ->
 
 
 def _sort_defs_children(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def compare(a: Node, b: Node) -> int:
         if not isinstance(a, Element) or not isinstance(b, Element):
             return 0
@@ -7271,6 +7282,7 @@ def _remove_desc(root: Document, params: dict[str, Any], info: dict[str, Any]) -
 
 
 def _remove_title(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "element" and node.name == "title":
             detach_node_from_parent(node, parent)
@@ -7279,6 +7291,7 @@ def _remove_title(root: Document, params: dict[str, Any], info: dict[str, Any]) 
 
 
 def _remove_style_element(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "element" and node.name == "style":
             detach_node_from_parent(node, parent)
@@ -7287,6 +7300,7 @@ def _remove_style_element(root: Document, params: dict[str, Any], info: dict[str
 
 
 def _remove_raster_images(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element" or node.name != "image":
             return
@@ -7369,6 +7383,7 @@ def _remove_scripts(root: Document, params: dict[str, Any], info: dict[str, Any]
 
 
 def _remove_view_box(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element":
             return
@@ -7396,6 +7411,7 @@ def _remove_view_box(root: Document, params: dict[str, Any], info: dict[str, Any
 
 
 def _remove_dimensions(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element" or node.name != "svg":
             return
@@ -7415,6 +7431,7 @@ def _remove_dimensions(root: Document, params: dict[str, Any], info: dict[str, A
 
 
 def _remove_xmlns(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+
     def enter(node: Node, parent: Node) -> None:
         if node.type == "element" and node.name == "svg":
             node.attributes.pop("xmlns", None)
@@ -8162,6 +8179,7 @@ def _invoke_plugins(
 
 
 def _make_preset(name: str, plugins: Sequence[BuiltinPlugin]) -> BuiltinPlugin:
+
     def preset_fn(root: Document, params: dict[str, Any], info: dict[str, Any]) -> None:
         float_precision = params.get("floatPrecision")
         overrides = params.get("overrides")
@@ -8619,6 +8637,7 @@ HELP_TEXT: str = (
 VERSION_TEXT: str = "4.1.0\n"
 import errno
 import time
+
 
 _WORKERS: int = 4
 _TASK_CHUNK: int = 32

@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Refactor qualified Python imports into direct attribute imports.
 
 By default this tool rewrites files **in place**. With no positional paths it
@@ -28,6 +29,7 @@ from textwrap import dedent
 from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -1072,6 +1074,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Exit 1 if any file would change; never write.",
     )
     mode_group.add_argument(
+        "-s",
         "--stdout",
         dest="mode",
         action="store_const",
@@ -1081,6 +1084,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
     parser.set_defaults(mode=Mode.write)
 
     parser.add_argument(
+        "-o",
         "--color",
         type=Color,
         choices=tuple(Color),
@@ -1102,6 +1106,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Only unique standalone top-level imports and later uses; skip files with star imports.",
     )
     parser.add_argument(
+        "-S",
         "--skip",
         action="append",
         metavar="NAME",
@@ -1114,24 +1119,29 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Retain module bindings, e.g. for re-exports.",
     )
     parser.add_argument(
+        "-i",
         "--include-from-imports",
         action="store_true",
         help="Assume absolute from-imported objects are submodules. Unsafe for classes/functions.",
     )
     parser.add_argument(
+        "-e",
         "--ext",
+        "-E",
         "--extension",
         action="append",
         metavar="EXT",
         help="Directory-discovery extension (repeatable/comma-separated; default .py). Add .pyi for stubs.",
     )
     parser.add_argument(
+        "-x",
         "--exclude",
         action="append",
         metavar="GLOB",
         help="Additional path glob to skip during directory discovery (repeatable/comma-separated).",
     )
     parser.add_argument(
+        "-N",
         "--no-default-excludes",
         action="store_true",
         help="Do not apply the built-in directory excludes.",
@@ -1152,6 +1162,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Number of files to process in parallel (default: 1).",
     )
     parser.add_argument(
+        "-m",
         "--max-passes",
         type=positive_int,
         default=100,
@@ -1173,6 +1184,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
 
     backend_group = parser.add_argument_group("CLI backend")
     backend_group.add_argument(
+        "-p",
         "--parser",
         dest="parser_backend",
         type=ParserBackend,
@@ -1182,6 +1194,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Parser backend: auto, typer or argparse (default: auto).",
     )
     backend_group.add_argument(
+        "-t",
         "--typer",
         dest="parser_backend",
         action="store_const",
@@ -1189,7 +1202,9 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Force the Typer backend (error if Typer is unavailable).",
     )
     backend_group.add_argument(
+        "-a",
         "--argparse",
+        "-O",
         "--no-typer",
         dest="parser_backend",
         action="store_const",

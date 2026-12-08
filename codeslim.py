@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
 import builtins
 import importlib
@@ -21,9 +22,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
 import libcst as cst
 from libcst.metadata import MetadataWrapper, ParentNodeProvider, PositionProvider
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -482,6 +485,7 @@ def bound_names_of(stmt: cst.BaseStatement) -> set[str]:
 
 
 def contains_node_types(node: cst.CSTNode, types: tuple[type, ...]) -> bool:
+
     class _Finder(cst.CSTVisitor):
         def __init__(self) -> None:
             self.found = False
@@ -498,6 +502,7 @@ def contains_node_types(node: cst.CSTNode, types: tuple[type, ...]) -> bool:
 
 
 def assigned_names(node: cst.CSTNode) -> set[str]:
+
     class _Binder(cst.CSTVisitor):
         def __init__(self) -> None:
             self.bound: set[str] = set()
@@ -1867,6 +1872,7 @@ class ClassMerging:
             return f"{SLIM_PREFIX}{chain[index].name}_{name}"
 
         def resolver_for(index: int) -> Callable[[str], str | None]:
+
             def resolve(method: str) -> str | None:
                 for below in range(index + 1, len(chain)):
                     if method in chain[below].methods:
@@ -3794,61 +3800,72 @@ def _shared_options(sub: argparse.ArgumentParser) -> None:
         help="entry python file(s) or module sources",
     )
     sub.add_argument(
+        "-m",
         "--mode",
         choices=["file", "segment"],
         default="segment",
         help="file = copy + flatten imports, segment = also slim (default)",
     )
     sub.add_argument(
+        "-M",
         "--merge",
         choices=["none", "eliminate", "keepone"],
         default="none",
         help="inline inheritance chains into the leaf class",
     )
     sub.add_argument(
+        "-l",
         "--layout",
         choices=["flat", "mirror"],
         default="flat",
         help="flat = one directory (default), mirror = keep the package tree",
     )
     sub.add_argument(
+        "-i",
         "--inline",
         choices=["never", "single", "always"],
         default="never",
         help="fold one-line functions into their call sites",
     )
     sub.add_argument(
+        "-p",
         "--prune-methods",
         action="store_true",
         help="also drop methods nothing can reach",
     )
     sub.add_argument(
+        "-P",
         "--prune-decorated",
         action="store_true",
         help="drop unused defs even when decorated (unsafe)",
     )
     sub.add_argument(
+        "-r",
         "--prune-entry",
         action="store_true",
         help="slim the entry file itself too (by default it is kept whole)",
     )
     sub.add_argument(
+        "-k",
         "--keep-unused-imports",
         action="store_true",
         help="do not drop imports that became unused",
     )
     sub.add_argument(
+        "-K",
         "--keep-external-imports",
         action="store_true",
         help="only drop unused imports of traced local modules",
     )
-    sub.add_argument("--keep-empty", action="store_true", help="write modules that ended up empty")
+    sub.add_argument("-e", "--keep-empty", action="store_true", help="write modules that ended up empty")
     sub.add_argument(
+        "-E",
         "--emit-init",
         action="store_true",
         help="also emit __init__.py files (default: only in mirror layout)",
     )
     sub.add_argument(
+        "-a",
         "--map",
         action="append",
         default=[],
@@ -3856,30 +3873,35 @@ def _shared_options(sub: argparse.ArgumentParser) -> None:
         help="rename a generated module (repeatable)",
     )
     sub.add_argument(
+        "-h",
         "--header",
         default=CODEGEN_PREFIX,
         metavar="TEXT",
         help="comment written on top of generated files",
     )
-    sub.add_argument("--no-header", action="store_true", help="write no header comment")
+    sub.add_argument("-n", "--no-header", action="store_true", help="write no header comment")
     sub.add_argument(
+        "-f",
         "--format-with",
         default=None,
         metavar="CMD",
         help='run a formatter over the output, e.g. "black" or "ruff format"',
     )
     sub.add_argument(
+        "-N",
         "--entry-type",
         choices=["file", "string"],
         default="file",
         help="treat ENTRY as a file path (default) or as python source",
     )
     sub.add_argument(
+        "-R",
         "--resolve-installed",
         action="store_true",
         help="fall back to importlib for imports that are not on disk (executes third party code)",
     )
     sub.add_argument(
+        "-d",
         "--endpoint",
         choices=["local", "builtin", "local+builtin"],
         default="local",
@@ -4221,6 +4243,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
+        "-v",
         "--version",
         action="version",
         version=f"autoslim (libcst edition) {VERSION}, libcst {libcst_version()}, python {platform.python_version()}",
@@ -4229,9 +4252,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     slim = sub.add_parser("slim", help="slim ENTRY files into -o OUT")
     _shared_options(slim)
     slim.add_argument("-o", "--out", required=True, help="output directory")
-    slim.add_argument("--notes", action="store_true", help="print every rewrite note")
-    slim.add_argument("--json", action="store_true", help="print the report as JSON")
+    slim.add_argument("-O", "--notes", action="store_true", help="print every rewrite note")
+    slim.add_argument("-j", "--json", action="store_true", help="print the report as JSON")
     slim.add_argument(
+        "-D",
         "--dry-run",
         action="store_true",
         help="report what would be written, then delete the files",
@@ -4240,36 +4264,38 @@ def build_arg_parser() -> argparse.ArgumentParser:
     slim.set_defaults(func=cmd_slim)
     inspect_cmd = sub.add_parser("inspect", help="print the import graph + symbol tables")
     _shared_options(inspect_cmd)
-    inspect_cmd.add_argument("--json", action="store_true")
+    inspect_cmd.add_argument("-J", "--json", action="store_true")
     inspect_cmd.set_defaults(func=cmd_inspect)
     graph = sub.add_parser("graph", help="print the import graph as a tree or DOT file")
     _shared_options(graph)
-    graph.add_argument("--dot", metavar="FILE", help="write Graphviz DOT (FILE=- for stdout)")
+    graph.add_argument("-t", "--dot", metavar="FILE", help="write Graphviz DOT (FILE=- for stdout)")
     graph.set_defaults(func=cmd_graph)
     verify = sub.add_parser("verify", help="slim, then run a command in both trees and diff it")
     _shared_options(verify)
     verify.add_argument("-o", "--out", default=None, help="output directory (default: a temp dir)")
     verify.add_argument(
+        "-c",
         "--cmd",
         required=True,
         help="command to run in the source tree, e.g. 'python -m pkg.run'",
     )
     verify.add_argument(
+        "-C",
         "--cmd-out",
         default=None,
         help="command for the generated tree (default: the same one)",
     )
-    verify.add_argument("--timeout", type=int, default=300, help="seconds per command")
-    verify.add_argument("--ignore-stderr", action="store_true")
-    verify.add_argument("--notes", action="store_true")
+    verify.add_argument("-T", "--timeout", type=int, default=300, help="seconds per command")
+    verify.add_argument("-I", "--ignore-stderr", action="store_true")
+    verify.add_argument("-s", "--notes", action="store_true")
     verify.add_argument("-q", "--quiet", action="store_true")
     verify.set_defaults(func=cmd_verify)
     demo = sub.add_parser("demo", help="build a tiny package, slim it two ways, run both")
-    demo.add_argument("--workdir", default=None, help="where to put the demo (default: tempdir)")
+    demo.add_argument("-w", "--workdir", default=None, help="where to put the demo (default: tempdir)")
     demo.add_argument("-q", "--quiet", action="store_true")
     demo.set_defaults(func=cmd_demo)
     selftest = sub.add_parser("selftest", help="run the built-in checks (demo + passes)")
-    selftest.add_argument("--workdir", default=None)
+    selftest.add_argument("-W", "--workdir", default=None)
     selftest.add_argument("-q", "--quiet", action="store_true")
     selftest.set_defaults(func=cmd_selftest)
     return parser

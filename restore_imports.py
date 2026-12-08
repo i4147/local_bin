@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 """Move lazy stdlib imports back to top level.
 
 Refactored for live feedback: each file's result (log lines and diff) is
