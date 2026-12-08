@@ -28,14 +28,14 @@ from typing import Any, Iterator, Sequence, TextIO
 # Constants
 # ---------------------------------------------------------------------------
 
-VERSION = "1.0.0"
-DEFAULT_SAMPLE = 5000
-HEADER_PROBE_BYTES = 65536
-MIN_ROWS_FOR_STATS = 1
+VERSION: str = "1.0.0"
+DEFAULT_SAMPLE: int = 5000
+HEADER_PROBE_BYTES: int = 65536
+MIN_ROWS_FOR_STATS: int = 1
 
 # Ordered date formats to try (most specific / unambiguous first).
 # Require 100% of non-null values to parse with the *same* format.
-DATE_FORMATS = [
+DATE_FORMATS: list[str] = [
     "%Y-%m-%d",  # ISO
     "%Y/%m/%d",
     "%Y.%m.%d",
@@ -56,11 +56,11 @@ DATE_FORMATS = [
     "%Y-%m-%dT%H:%M:%SZ",
 ]
 
-BOOLEAN_TRUE = {"true", "1", "yes", "y", "t"}
-BOOLEAN_FALSE = {"false", "0", "no", "n", "f"}
+BOOLEAN_TRUE: set[str] = {"true", "1", "yes", "y", "t"}
+BOOLEAN_FALSE: set[str] = {"false", "0", "no", "n", "f"}
 BOOLEAN_SET = BOOLEAN_TRUE | BOOLEAN_FALSE
 
-SEVERITY_ORDER = {"info": 0, "warning": 1, "breaking": 2}
+SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "breaking": 2}
 
 # ---------------------------------------------------------------------------
 # Optional charset detection

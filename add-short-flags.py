@@ -1,7 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-# add_short_flags.py
-# Refactored: no preserved/reserved short flags (notably -h), safe CLI flags,
-# extended features, fully type-annotated. Preserves original behaviour.
 from __future__ import annotations
 
 import argparse
@@ -19,12 +16,8 @@ from typing import Iterable, Literal, TextIO, Any
 
 import libcst as cst
 
-__version__ = "2.1.0"
+__version__: str = "2.1.0"
 
-
-# ---------------------------------------------------------------------------
-# Defaults
-# ---------------------------------------------------------------------------
 
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
     ".git",
@@ -53,9 +46,6 @@ DEFAULT_BACKUP_SUFFIX: str = ".bak"
 
 DEFAULT_FILE_TIMEOUT: float = 30.0
 
-# ---------------------------------------------------------------------------
-# Data models
-# ---------------------------------------------------------------------------
 
 Status = Literal["unchanged", "would_change", "changed", "error", "skipped"]
 
@@ -114,7 +104,9 @@ class RunStats:
 # ---------------------------------------------------------------------------
 
 
-def _is_add_argument_call(node: cst.Call) -> bool:
+def _is_add_argument_call(
+    node: cst.Call,
+) -> bool:
     """True for ``<anything>.add_argument(...)`` or bare ``add_argument(...)``."""
     fn = node.func
     if isinstance(fn, cst.Attribute):
@@ -124,7 +116,9 @@ def _is_add_argument_call(node: cst.Call) -> bool:
     return False
 
 
-def _is_flag_string(expr: cst.BaseExpression) -> bool:
+def _is_flag_string(
+    expr: cst.BaseExpression,
+) -> bool:
     """True when ``expr`` is a plain string literal beginning with ``-``."""
     if not isinstance(expr, cst.SimpleString):
         return False
@@ -132,7 +126,11 @@ def _is_flag_string(expr: cst.BaseExpression) -> bool:
     return isinstance(value, str) and value.startswith("-")
 
 
-def _pick_alias(long_name: str, used: set[str], strategy: AliasStrategy) -> str | None:
+def _pick_alias(
+    long_name: str,
+    used: set[str],
+    strategy: AliasStrategy,
+) -> str | None:
     """Pick an unused one-letter alias according to *strategy*.
 
     - ``first-letter``: prefer the first alphabetic letter of the long name.
@@ -175,10 +173,15 @@ def _pick_alias(long_name: str, used: set[str], strategy: AliasStrategy) -> str 
 class _FlagCollector(cst.CSTVisitor):
     """Collect every flag literal already declared in the module."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         self.flags: set[str] = set()
 
-    def visit_Call(self, node: cst.Call) -> bool | None:
+    def visit_Call(
+        self,
+        node: cst.Call,
+    ) -> bool | None:
         if not _is_add_argument_call(node):
             return None
         for arg in node.args:
@@ -202,7 +205,11 @@ class _ShortFlagAdder(cst.CSTTransformer):
         self.added: int = 0
         self.new_aliases: list[str] = []
 
-    def leave_Call(self, original: cst.Call, updated: cst.Call) -> cst.Call:
+    def leave_Call(
+        self,
+        original: cst.Call,
+        updated: cst.Call,
+    ) -> cst.Call:
         if not _is_add_argument_call(updated):
             return updated
 
@@ -258,14 +265,18 @@ class _ShortFlagAdder(cst.CSTTransformer):
 # ---------------------------------------------------------------------------
 
 
-def _parse_ast(source: str) -> ast.Module | None:
+def _parse_ast(
+    source: str,
+) -> ast.Module | None:
     try:
         return ast.parse(source)
     except SyntaxError:
         return None
 
 
-def _uses_argparse(tree: ast.Module) -> bool:
+def _uses_argparse(
+    tree: ast.Module,
+) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             if any(a.name == "argparse" for a in node.names):
@@ -276,7 +287,9 @@ def _uses_argparse(tree: ast.Module) -> bool:
     return False
 
 
-def _iter_add_argument_calls_ast(tree: ast.AST) -> Iterable[ast.Call]:
+def _iter_add_argument_calls_ast(
+    tree: ast.AST,
+) -> Iterable[ast.Call]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -287,7 +300,9 @@ def _iter_add_argument_calls_ast(tree: ast.AST) -> Iterable[ast.Call]:
             yield node
 
 
-def _extract_flags(source: str) -> set[str]:
+def _extract_flags(
+    source: str,
+) -> set[str]:
     """Return every literal flag string declared in ``add_argument`` calls."""
     tree = _parse_ast(source)
     if tree is None:
@@ -300,14 +315,19 @@ def _extract_flags(source: str) -> set[str]:
     return flags
 
 
-def _count_add_argument_calls(source: str) -> int:
+def _count_add_argument_calls(
+    source: str,
+) -> int:
     tree = _parse_ast(source)
     if tree is None:
         return -1
     return sum(1 for _ in _iter_add_argument_calls_ast(tree))
 
 
-def _verify_change(original: str, modified: str) -> None:
+def _verify_change(
+    original: str,
+    modified: str,
+) -> None:
     """Raise ``ValueError`` if ``modified`` is not a safe rewrite of ``original``."""
     ast.parse(modified)
     cst.parse_module(modified)
@@ -332,7 +352,10 @@ def _verify_change(original: str, modified: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _process_file(path: str, opts: Options) -> FileResult:
+def _process_file(
+    path: str,
+    opts: Options,
+) -> FileResult:
     start = time.monotonic()
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -449,7 +472,10 @@ def _process_file(path: str, opts: Options) -> FileResult:
 # ---------------------------------------------------------------------------
 
 
-def _matches_any(name: str, patterns: Iterable[str]) -> bool:
+def _matches_any(
+    name: str,
+    patterns: Iterable[str],
+) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in patterns)
 
 
@@ -490,22 +516,25 @@ def _iter_python_files(
 # Reporting
 # ---------------------------------------------------------------------------
 
-_COLORS: dict[str, str] = {
-    "green": "32",
-    "yellow": "33",
-    "red": "31",
-    "cyan": "36",
-    "dim": "2",
-}
+_COLORS: dict[str, str] = {"green": "32", "yellow": "33", "red": "31", "cyan": "36", "dim": "2"}
 
 
-def _colorize(text: str, color: str, *, enabled: bool, stream: TextIO = sys.stderr) -> str:
+def _colorize(
+    text: str,
+    color: str,
+    *,
+    enabled: bool,
+    stream: TextIO = sys.stderr,
+) -> str:
     if not enabled or os.environ.get("NO_COLOR") or not stream.isatty():
         return text
     return f"\033[{_COLORS.get(color, '0')}m{text}\033[0m"
 
 
-def _report(result: FileResult, opts: Options) -> None:
+def _report(
+    result: FileResult,
+    opts: Options,
+) -> None:
     status = result.status
     color_enabled = opts.color and not opts.quiet
 
@@ -724,7 +753,10 @@ def _build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _run_serial(files: list[str], opts: Options) -> list[FileResult]:
+def _run_serial(
+    files: list[str],
+    opts: Options,
+) -> list[FileResult]:
     results: list[FileResult] = []
     for path in files:
         result = _process_file(path, opts)
@@ -735,7 +767,11 @@ def _run_serial(files: list[str], opts: Options) -> list[FileResult]:
     return results
 
 
-def _run_parallel(files: list[str], opts: Options, jobs: int) -> list[FileResult]:
+def _run_parallel(
+    files: list[str],
+    opts: Options,
+    jobs: int,
+) -> list[FileResult]:
     results: list[FileResult] = []
     executor = concurrent.futures.ProcessPoolExecutor(max_workers=jobs)
     try:
@@ -762,7 +798,11 @@ def _run_parallel(files: list[str], opts: Options, jobs: int) -> list[FileResult
     return results
 
 
-def _summarize(results: list[FileResult], opts: Options, elapsed: float) -> RunStats:
+def _summarize(
+    results: list[FileResult],
+    opts: Options,
+    elapsed: float,
+) -> RunStats:
     stats = RunStats(total=len(results), elapsed=elapsed)
     for r in results:
         if r.status == "changed":
@@ -817,7 +857,9 @@ def _write_json_report(
         fh.write("\n")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     ap = _build_parser()
     args = ap.parse_args(argv)
 

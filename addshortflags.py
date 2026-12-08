@@ -16,7 +16,7 @@ try:
 except ImportError:
     sys.stderr.write("error: libcst is required. Install with: pip install libcst\n")
     raise SystemExit(2)
-__version__ = "2.1.0"
+__version__: str = "2.1.0"
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
     ".git",
     ".hg",

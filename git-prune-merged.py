@@ -1,9 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/env python
-
-"List and bulk-delete branches that are already merged into the base branch."
-
 from __future__ import annotations
-
 import argparse
 import fnmatch
 import json
@@ -18,10 +13,8 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
-
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -29,10 +22,8 @@ logger.add(
     level=os.environ.get("LOGURU_LEVEL", "INFO"),
     format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
 )
-
 Scope = Literal["local", "remote"]
 Kind = Literal["merged", "squash"]
-
 DEFAULT_PROTECTED: tuple[str, ...] = (
     "main",
     "master",
@@ -46,13 +37,11 @@ FIELDS: str = "%(refname)%1f%(objectname)%1f%(committerdate:unix)%1f%(authorname
 
 
 class GitError(Exception):
-    "Signal an error raised by this module."
+    pass
 
 
 @dataclass(slots=True)
 class Branch:
-    "Store scope, name, display, refname, sha and related state."
-
     scope: Scope
     name: str
     display: str
@@ -67,8 +56,6 @@ class Branch:
 
 @dataclass(frozen=True, slots=True)
 class Policy:
-    "Store protected, include, exclude, pattern, older_than and related state."
-
     protected: tuple[str, ...]
     include: tuple[str, ...]
     exclude: tuple[str, ...]
@@ -79,8 +66,6 @@ class Policy:
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    "Store repo, remote, scopes, base, policy and related state."
-
     repo: Path
     remote: str
     scopes: tuple[Scope, ...]
@@ -99,8 +84,6 @@ class Options:
 
 @dataclass(slots=True)
 class Scan:
-    "Store candidates, skipped, unmerged, filtered."
-
     candidates: list[Branch]
     skipped: list[tuple[Branch, str]]
     unmerged: int = 0
@@ -113,8 +96,6 @@ def paint(text: str, code: str, enabled: bool) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Console:
-    "Store color."
-
     color: bool
 
     def say(self, text: str = "") -> None:
@@ -129,7 +110,6 @@ class Console:
 
 class Git:
     def __init__(self, cwd: Path) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.cwd = cwd
         self.env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
@@ -156,7 +136,6 @@ class Git:
         return proc.stdout
 
     def ok(self, *args: str) -> bool:
-        """Return whether ok."""
         return self.exec(*args).returncode == 0
 
     def text(self, *args: str) -> str:
@@ -169,7 +148,6 @@ def ref_exists(git: Git, ref: str) -> bool:
 
 
 def detect_base(git: Git, remote: str, explicit: str | None) -> tuple[str, str]:
-    "Detect base."
     if explicit:
         if not ref_exists(git, explicit):
             msg = f"base ref not found: {explicit}"
@@ -231,7 +209,6 @@ def merged_refs(git: Git, base: str, scope: Scope, remote: str) -> set[str]:
 
 
 def matches(name: str, patterns: Sequence[str]) -> bool:
-    """Return whether matches."""
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
@@ -244,7 +221,6 @@ def protect_reason(branch: Branch, locked: dict[str, str], policy: Policy) -> st
 
 
 def passes(branch: Branch, policy: Policy, now: float) -> bool:
-    """Return whether passes."""
     if policy.include and not matches(branch.name, policy.include):
         return False
     if policy.exclude and matches(branch.name, policy.exclude):
@@ -257,7 +233,6 @@ def passes(branch: Branch, policy: Policy, now: float) -> bool:
 
 
 def squash_merged(git: Git, base: str, base_tree: str, branch: Branch) -> bool:
-    """Return whether squash merged."""
     proc = git.exec("merge-tree", "--write-tree", base, branch.refname)
     if proc.returncode != 0 or not proc.stdout.strip():
         return False
@@ -344,7 +319,6 @@ def command(branch: Branch, remote: str) -> str:
 
 
 def restore_command(branch: Branch, remote: str) -> str:
-    "Restore command."
     if branch.scope == "local":
         return f"git branch {shlex.quote(branch.name)} {branch.sha}"
     target = shlex.quote("refs/heads/" + branch.name)
@@ -495,7 +469,6 @@ def run(opts: Options) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build parser."""
     parser = argparse.ArgumentParser(
         description="List and bulk-delete branches that are already merged into the base branch."
     )
@@ -584,7 +557,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Options:
-    "Build options."
     if args.as_json and args.delete:
         parser.error("--json cannot be combined with --delete")
     if args.older_than is not None and args.older_than < 0:
@@ -627,7 +599,6 @@ def build_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    "Run the command-line interface."
     parser = build_parser()
     opts = build_options(parser, parser.parse_args(argv))
     for stream in (sys.stdout, sys.stderr):

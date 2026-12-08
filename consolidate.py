@@ -57,12 +57,12 @@ except ImportError:  # pragma: no cover - dependency check
     raise SystemExit(2)
 
 
-__version__ = "1.0.0"
+__version__: str = "1.0.0"
 
 # Names that must never be used for a flattened (mangled) global.
-RESERVED_PREFIX = "_PKG_"
+RESERVED_PREFIX: str = "_PKG_"
 
-SEP = "__"
+SEP: str = "__"
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +150,7 @@ class Package:
         return bool(f and f.is_package)
 
 
-SKIP_DIRS = {
+SKIP_DIRS: set[str] = {
     "__pycache__",
     ".git",
     ".hg",
@@ -167,9 +167,9 @@ SKIP_DIRS = {
     "dist",
     ".ipynb_checkpoints",
 }
-SKIP_SUFFIXES = {".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll"}
+SKIP_SUFFIXES: set[str] = {".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll"}
 #: directories that hold something other than the package we are after
-NON_PACKAGE_DIRS = {
+NON_PACKAGE_DIRS: set[str] = {
     "tests",
     "test",
     "docs",
@@ -182,7 +182,7 @@ NON_PACKAGE_DIRS = {
     "ci",
     "ci_tools",
 }
-PYTHON_SUFFIXES = {".py"}
+PYTHON_SUFFIXES: set[str] = {".py"}
 
 
 def discover_package(
@@ -898,7 +898,7 @@ class LiteralRef:
     module: str = ""
 
 
-DUNDER_VALUES = {
+DUNDER_VALUES: dict[str, str] = {
     "__name__": "__name__",
     "__file__": "__file__",
     "__package__": "__package__",
@@ -1472,8 +1472,8 @@ def public_entry(ref: Any, ext: "ExternalRegistry") -> str:
 # rewriting a module body into the merged namespace
 # ---------------------------------------------------------------------------
 
-DUNDER_STATIC = {"__name__", "__package__", "__doc__"}
-_DUNDER_BUILDERS = {
+DUNDER_STATIC: set[str] = {"__name__", "__package__", "__doc__"}
+_DUNDER_BUILDERS: dict[str, Any] = {
     "__name__": lambda: cst.Call(func=cst.Name("__pkg_name__"), args=[]),
     "__file__": lambda: cst.Call(func=cst.Name("__pkg_file__"), args=[]),
     "__package__": lambda: cst.Call(func=cst.Name("__pkg_package__"), args=[]),
@@ -2009,11 +2009,11 @@ def _wrap_string(value: str, width: int) -> str:
 # classification of module level statements
 ###############################################################################
 
-DOC_EXPR = "doc"
-ASSIGN_EXPR = "assign"
-CLASS_EXPR = "class"
-FUNC_EXPR = "func"
-OTHER_EXPR = "other"
+DOC_EXPR: str = "doc"
+ASSIGN_EXPR: str = "assign"
+CLASS_EXPR: str = "class"
+FUNC_EXPR: str = "func"
+OTHER_EXPR: str = "other"
 
 
 def is_docstring(stmt: "cst.CSTNode") -> bool:
@@ -2362,7 +2362,7 @@ def _read_setup_py(path: Path, meta: dict[str, Any]) -> None:
 # the runtime that the generated file carries
 ###############################################################################
 
-RUNTIME_HELPERS = r'''
+RUNTIME_HELPERS: str = r'''
 # ---------------------------------------------------------------------------
 # runtime helpers (used by the merged definitions below)
 # ---------------------------------------------------------------------------
@@ -2943,7 +2943,7 @@ def _pkg_find_spec(name, package=None, target=None):
 
 
 #: `_PKG_FUTURE_FEATURES` is filled in by the emitter
-RUNTIME_EXTRA = '''
+RUNTIME_EXTRA: str = '''
 
 def __pkg_future(feature):
     """The ``__future__`` feature object a module imported."""
@@ -3693,7 +3693,7 @@ def register_import(
 # verification: compare the single file against the real package
 ###############################################################################
 
-VERIFY_SOURCE = """\
+VERIFY_SOURCE: str = """\
 import importlib
 import json
 import os
@@ -3866,7 +3866,7 @@ def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -
 
 
 #: the only exception classes the comparison tolerates as "missing data file"
-SOFT_ERRORS = {
+SOFT_ERRORS: set[str] = {
     "FileNotFoundError",
     "IsADirectoryError",
     "NotADirectoryError",
@@ -4323,7 +4323,7 @@ def validate_order(text: str, origin: str = "<generated>") -> list[str]:
     return problems
 
 
-MODULE_DUNDERS = {
+MODULE_DUNDERS: set[str] = {
     "__name__",
     "__file__",
     "__package__",
@@ -4771,7 +4771,7 @@ def block_info(code: str) -> tuple[set[str], set[str]]:
 # command line interface
 ###############################################################################
 
-DEFAULT_DATA_EXCLUDE = (
+DEFAULT_DATA_EXCLUDE: tuple[str, ...] = (
     "*.pyc",
     "*.pyo",
     "*.so",

@@ -4,7 +4,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import re
 from pathlib import Path
 
-IGNORE_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist"}
+IGNORE_DIRS: set[str] = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist"}
 
 
 def get_short_flag(long_flag: str, used_shorts: set[str]) -> str | None:
@@ -118,7 +118,7 @@ def iter_python_files(base_dir: Path):
                 yield root / file
 
 
-def main():
+def main() -> None:
     base_dir = Path(".")
     py_files = list(iter_python_files(base_dir))
 

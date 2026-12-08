@@ -652,7 +652,7 @@ class Flattener:
             return ("mod", f"{m}.{name}")
         return None
 
-    def resolve_from(self, base: Path, orig: str):
+    def resolve_from(self, base: Path, orig: str) -> Path | None:
         r = self.resolve(base, orig)
         if r:
             return r

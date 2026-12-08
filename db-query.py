@@ -340,7 +340,7 @@ def translate_named_binds(sql: str, prefix: str = "$") -> str:
 
 # ---------- SQL safety and row limits ----------
 
-WRITE_NODE_NAMES = {
+WRITE_NODE_NAMES: set[str] = {
     "Insert",
     "Update",
     "Delete",
@@ -421,7 +421,7 @@ def duckdb_path(url: str) -> str:
 
 
 class Database:
-    def __init__(self, url: str | None, timeout: float | None = None):
+    def __init__(self, url: str | None, timeout: float | None = None) -> None:
         self.url = url
         self.timeout = timeout
         self.kind = "duckdb" if not url else url.split(":", 1)[0].lower()
@@ -624,7 +624,7 @@ def render_result(
 
 # ---------- Configuration and CLI ----------
 
-SAMPLE_QUERY = """-- name: monthly-churn
+SAMPLE_QUERY: str = """-- name: monthly-churn
 -- desc: Monthly churn by plan
 -- param: start_date date = date_trunc('month', current_date - interval '1 month')
 -- param: plan string = '%'

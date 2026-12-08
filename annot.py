@@ -1,54 +1,187 @@
 #!/data/data/com.termux/files/usr/bin/env python
-# d3bug and optimize this code for speed
-# add support for save progress when interrupted with ctrl+c, and continue prev job (cache support)
+
 from __future__ import annotations
 
 import argparse
 import builtins
+import concurrent.futures
 import difflib
+import fnmatch
 import hashlib
 import json
+import multiprocessing
 import os
 import re
+import shutil
 import signal
+import sqlite3
 import sys
-import threading
 import time
-from collections.abc import Iterator, Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Any, TYPE_CHECKING, TypedDict, cast
+
+try:
+    from typing import NotRequired, override  # Python 3.11+ / 3.12+
+except ImportError:
+    try:
+        from typing_extensions import NotRequired, override
+    except ImportError:
+        from typing import Optional as NotRequired  # type: ignore[assignment]
+
+        def override(fn: Any):  # type: ignore[no-redef]
+            return fn
+
 
 import libcst as cst
-from dh import SKIP_DIRS
-from loguru import logger
-from rich.progress import Progress
+from libcst.codemod import CodemodContext
+from libcst.codemod.visitors import AddImportsVisitor
+from libcst.helpers import filter_node_fields
 
-if sys.version_info >= (3, 12):
-    from typing import override
-else:  # Python 3.10–3.11
-    from typing_extensions import override
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+try:
+    from loguru import logger as _loguru_logger
+
+    HAVE_LOGURU = True
+except ImportError:
+    _loguru_logger = None
+    HAVE_LOGURU = False
 
 
-def _create_progress() -> Progress | None:
-    from rich.progress import BarColumn, MofNCompleteColumn
-    from rich.progress import Progress as _RichProgress
-    from rich.progress import SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+class _FallbackLogger:
+    """Minimal loguru-compatible fallback if loguru is not installed."""
 
-    return _RichProgress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TimeElapsedColumn(),
-        TimeRemainingColumn(),
+    def __init__(self) -> None:
+        self._enabled = False
+
+    def configure_fallback(self, *, enabled: bool, log_file: str = "") -> None:
+        self._enabled = enabled
+        self._log_file = log_file
+
+    def _emit(self, level: str, msg: str, *args: object) -> None:
+        if not self._enabled and level in ("DEBUG", "INFO"):
+            return
+        text = msg.format(*args) if args else msg
+        line = f"[{level}] {text}\n"
+        sys.stderr.write(line)
+        if getattr(self, "_log_file", ""):
+            try:
+                with open(self._log_file, "a", encoding="utf-8") as fh:
+                    fh.write(line)
+            except OSError:
+                pass
+
+    def debug(self, msg: str, *args: object) -> None:
+        self._emit("DEBUG", msg, *args)
+
+    def info(self, msg: str, *args: object) -> None:
+        self._emit("INFO", msg, *args)
+
+    def warning(self, msg: str, *args: object) -> None:
+        self._emit("WARNING", msg, *args)
+
+    def error(self, msg: str, *args: object) -> None:
+        self._emit("ERROR", msg, *args)
+
+    def success(self, msg: str, *args: object) -> None:
+        self._emit("SUCCESS", msg, *args)
+
+
+log: _FallbackLogger = _loguru_logger if HAVE_LOGURU else _FallbackLogger()
+
+
+def is_termux_env() -> bool:
+    """Detect whether the script is running inside Termux on Android."""
+    if os.environ.get("TERMUX_VERSION"):
+        return True
+    prefix = os.environ.get("PREFIX", "")
+    return "com.termux" in prefix or Path("/data/data/com.termux/files/usr").exists()
+
+
+def default_cache_dir() -> Path:
+    """Return ~/.cache/annot (respecting XDG_CACHE_HOME if set)."""
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
+    return base / "annot"
+
+
+def setup_logging(*, verbose: bool, quiet: bool, log_file: str = "", color: str = "auto") -> None:
+    """Configure loguru (or fallback) based on verbosity flags."""
+    if HAVE_LOGURU and _loguru_logger is not None:
+        _loguru_logger.remove()
+        if verbose:
+            use_color = color == "always" or (
+                color != "never" and not os.environ.get("NO_COLOR") and sys.stderr.isatty()
+            )
+            fmt = "<green>{time:HH:mm:ss.SSS}</green> | <level>{level: <7}</level> | <cyan>{message}</cyan>"
+            _loguru_logger.add(
+                sys.stderr,
+                level="DEBUG",
+                format=fmt,
+                colorize=use_color,
+                enqueue=False,
+            )
+        elif not quiet:
+            _loguru_logger.add(
+                sys.stderr,
+                level="WARNING",
+                format="<level>{level}</level>: {message}",
+                colorize=sys.stderr.isatty(),
+            )
+        if log_file:
+            lp = Path(log_file).expanduser()
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            _loguru_logger.add(
+                str(lp),
+                level="DEBUG",
+                rotation="5 MB",
+                retention=3,
+                encoding="utf-8",
+            )
+    else:
+        cast("_FallbackLogger", log).configure_fallback(enabled=verbose, log_file=log_file)
+        if verbose:
+            log.warning("loguru is not installed; using fallback stderr logger (pip install loguru)")
+
+
+try:
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        SpinnerColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
     )
+    from rich.progress import Progress as _RichProgress
 
+    def _rich_progress():
+        return _RichProgress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            TimeRemainingColumn(),
+        )
 
+    _create_progress = _rich_progress
+    HAVE_RICH = True
+except ImportError:
+
+    def _no_progress() -> None:
+        return None
+
+    _create_progress = _no_progress
+    HAVE_RICH = False
+
+CACHE_SCHEMA_VERSION: str = "2"
 DEFAULT_JOBS: int = 4
 DEFAULT_PASSES: int = 6
+DEFAULT_MAX_FILE_KB: int = 1024
 MAX_INFER_DEPTH: int = 6
 MAX_TUPLE_ELEMENTS: int = 4
 MIN_CTOR_STORE_RATIO: float = 0.5
@@ -61,7 +194,24 @@ MIN_FACTORY_BODY_STMTS: int = 2
 SHORT_NAME_MAX_LEN: int = 2
 TWO_ARGS_COUNT: int = 2
 FALLBACK_PRIORITY: int = 99
-BUILTIN_TYPES: set[str] = {
+
+DEFAULT_EXCLUDES = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "node_modules",
+    "build",
+    "dist",
+    ".tox",
+    ".nox",
+})
+BUILTIN_TYPES = frozenset({
     "int",
     "float",
     "complex",
@@ -78,9 +228,10 @@ BUILTIN_TYPES: set[str] = {
     "type",
     "range",
     "None",
-}
-NUMERIC: set[str] = {"int", "float", "complex"}
-TYPING_NAMES: frozenset[str] = frozenset({
+})
+FAST_PRIMITIVE_TYPES = BUILTIN_TYPES | {"Any"}
+NUMERIC = frozenset({"int", "float", "complex"})
+TYPING_NAMES = frozenset({
     "Any",
     "Optional",
     "Union",
@@ -108,6 +259,7 @@ TYPING_NAMES: frozenset[str] = frozenset({
     "TYPE_CHECKING",
     "Self",
 })
+
 PATH_ATTRS: dict[str, int] = {
     "resolve": 6,
     "read_text": 8,
@@ -154,30 +306,12 @@ STR_ATTRS: dict[str, int] = {
     "removesuffix": 4,
     "removeprefix": 4,
 }
-RICH_STR_ATTRS: dict[str, int] = {
-    "replace": 3,
-    "join": 4,
-    "encode": 5,
-    "format": 2,
-    "partition": 3,
-    "rpartition": 3,
-}
+RICH_STR_ATTRS: dict[str, int] = {"replace": 3, "join": 4, "encode": 5, "format": 2, "partition": 3, "rpartition": 3}
 BYTES_ATTRS: dict[str, int] = {"decode": 8}
 DICT_ATTRS: dict[str, int] = {"keys": 5, "setdefault": 6, "popitem": 5, "get": 2}
 RICH_DICT_ATTRS: dict[str, int] = {"items": 3, "values": 2, "update": 2}
-LIST_ATTRS: dict[str, int] = {
-    "append": 5,
-    "extend": 4,
-    "insert": 4,
-    "sort": 4,
-    "reverse": 4,
-}
-SET_ATTRS: dict[str, int] = {
-    "discard": 5,
-    "issubset": 5,
-    "issuperset": 5,
-    "symmetric_difference": 5,
-}
+LIST_ATTRS: dict[str, int] = {"append": 5, "extend": 4, "insert": 4, "sort": 4, "reverse": 4}
+SET_ATTRS: dict[str, int] = {"discard": 5, "issubset": 5, "issuperset": 5, "symmetric_difference": 5}
 FILE_ATTRS: dict[str, int] = {
     "readlines": 8,
     "readline": 6,
@@ -223,7 +357,7 @@ ATTR_EVIDENCE: tuple[tuple[dict[str, int], str, bool], ...] = (
     (REQUESTS_ATTRS, "Response", True),
     (DT_ATTRS, "datetime", True),
 )
-NAME_HINTS: dict[str, str] = {  # (unchanged; keep original dict in full build)
+NAME_HINTS: dict[str, str] = {
     "name": "str",
     "text": "str",
     "msg": "str",
@@ -375,7 +509,7 @@ NAME_HINTS: dict[str, str] = {  # (unchanged; keep original dict in full build)
     "trim": "bool",
     "use_cache": "bool",
 }
-PATH_LIKE_NAMES: set[str] = {
+PATH_LIKE_NAMES = frozenset({
     "path",
     "src",
     "dst",
@@ -426,7 +560,7 @@ PATH_LIKE_NAMES: set[str] = {
     "trash_dir",
     "cache_dir",
     "temp_path",
-}
+})
 EXPR_NAME_HINTS: dict[str, str] = {
     "node": "ast.AST",
     "expr": "ast.expr",
@@ -481,7 +615,7 @@ CONTAINER_NAMES: dict[str, str] = {
     "metadata": "dict",
     "mapping": "dict",
 }
-CALLABLE_HINTS: set[str] = {
+CALLABLE_HINTS = frozenset({
     "callback",
     "func",
     "handler",
@@ -493,7 +627,7 @@ CALLABLE_HINTS: set[str] = {
     "transform",
     "factory",
     "visitor",
-}
+})
 BUILTIN_CALL_RETURNS: dict[str, str] = {
     "len": "int",
     "int": "int",
@@ -675,7 +809,7 @@ METHOD_RETURNS: dict[str, str] = {
     "run": "Any",
     "check_output": "bytes",
 }
-MODULE_CALL_RETURNS: dict[tuple[str, ...], str] = {
+MODULE_CALL_RETURNS: dict[tuple[Any, ...], str] = {
     ("subprocess", "run"): "subprocess.CompletedProcess[str]",
     ("subprocess", "check_output"): "bytes",
     ("subprocess", "check_call"): "int",
@@ -719,7 +853,7 @@ MODULE_CALL_RETURNS: dict[tuple[str, ...], str] = {
     ("time", "strftime"): "str",
     ("pathlib", "Path"): "Path",
 }
-MODULE_ATTR_RETURNS: dict[tuple[str, str], str] = {
+MODULE_ATTR_RETURNS: dict[tuple[Any, ...], str] = {
     ("os.path", "join"): "str",
     ("os.path", "basename"): "str",
     ("os.path", "dirname"): "str",
@@ -756,7 +890,7 @@ DUNDER_RETURNS: dict[str, str] = {
     "__index__": "int",
     "__next__": "Any",
 }
-BASE_METHOD_RETURNS: dict[tuple[str, str], str] = {
+BASE_METHOD_RETURNS: dict[tuple[Any, ...], str] = {
     ("ast.NodeVisitor", "generic_visit"): "None",
     ("ast.NodeTransformer", "generic_visit"): "ast.AST | None",
     ("cst.CSTVisitor", "generic_visit"): "bool | None",
@@ -774,7 +908,7 @@ BASE_METHOD_RETURNS: dict[tuple[str, str], str] = {
     ("HTMLParser", "handle_charref"): "None",
     ("HTMLParser", "handle_startendtag"): "None",
 }
-TS_ATTRS: set[str] = {
+TS_ATTRS = frozenset({
     "type",
     "children",
     "start_byte",
@@ -791,8 +925,8 @@ TS_ATTRS: set[str] = {
     "field_name_for_child",
     "prev_named_sibling",
     "next_named_sibling",
-}
-AST_ATTRS: set[str] = {
+})
+AST_ATTRS = frozenset({
     "body",
     "targets",
     "id",
@@ -820,7 +954,7 @@ AST_ATTRS: set[str] = {
     "level",
     "module",
     "names",
-}
+})
 PRIORITIES: list[str] = [
     "Response",
     "CompletedProcess",
@@ -842,7 +976,8 @@ PRIORITIES: list[str] = [
     "bool",
     "str",
 ]
-ANY_ONLY: set[str] = {
+PRIORITY_RANK: dict[Any, Any] = {name: idx for idx, name in enumerate(PRIORITIES)}
+ANY_ONLY = frozenset({
     "Any",
     "tuple[Any, ...]",
     "dict[Any, Any]",
@@ -855,7 +990,7 @@ ANY_ONLY: set[str] = {
     "list[Any]",
     "set[Any]",
     "dict[str, Any]",
-}
+})
 EVIDENCE_TYPES: dict[str, str] = {
     "Path": "Path",
     "Command": "str",
@@ -916,15 +1051,7 @@ ITERABLE_NAMES: tuple[str, ...] = (
     "rows",
 )
 BYTES_SUFFIXES: tuple[str, ...] = ("_bytes", "_blob", "_buf", "_buffer", "_raw")
-BYTES_NAMES: tuple[str, ...] = (
-    "data_bytes",
-    "byte_content",
-    "src_bytes",
-    "raw_bytes",
-    "blob",
-    "buf",
-    "buffer",
-)
+BYTES_NAMES: tuple[str, ...] = ("data_bytes", "byte_content", "src_bytes", "raw_bytes", "blob", "buf", "buffer")
 STR_SUFFIXES: tuple[str, ...] = (
     "_name",
     "_text",
@@ -976,17 +1103,9 @@ INT_SUFFIXES: tuple[str, ...] = (
     "_offset",
     "_n",
 )
-BOOL_SUFFIXES: tuple[str, ...] = ("_flag", "_enabled", "_allowed")
-BOOL_PREFIXES: tuple[str, ...] = (
-    "is_",
-    "has_",
-    "should_",
-    "use_",
-    "allow_",
-    "can_",
-    "enable_",
-)
-CALL_EVIDENCE: dict[str, tuple[str, int, bool]] = {
+BOOL_SUFFIXES: tuple[str, str, str] = ("_flag", "_enabled", "_allowed")
+BOOL_PREFIXES: tuple[str, ...] = ("is_", "has_", "should_", "use_", "allow_", "can_", "enable_")
+CALL_EVIDENCE: dict[str, tuple[Any, ...]] = {
     "Path": ("Path", 12, True),
     "open": ("Path", 6, True),
     "str": ("str", 8, False),
@@ -998,56 +1117,25 @@ CALL_EVIDENCE: dict[str, tuple[str, int, bool]] = {
     "repr": ("str", 2, False),
     "range": ("int", 4, False),
 }
-SEQUENCE_CALLS: set[str] = {
-    "len",
-    "sorted",
-    "list",
-    "tuple",
-    "set",
-    "enumerate",
-    "iter",
-    "reversed",
-    "any",
-    "all",
-}
-ITER_CALLS: set[str] = {
-    "iter",
-    "list",
-    "sorted",
-    "set",
-    "tuple",
-    "enumerate",
-    "reversed",
-    "any",
-    "all",
-}
-STR_PASS_CALLS: set[str] = {
+SEQUENCE_CALLS = frozenset({"len", "sorted", "list", "tuple", "set", "enumerate", "iter", "reversed", "any", "all"})
+ITER_CALLS = frozenset({"iter", "list", "sorted", "set", "tuple", "enumerate", "reversed", "any", "all"})
+STR_PASS_CALLS = frozenset({
     "os.path.join",
     "os.path.basename",
     "os.path.dirname",
     "os.path.abspath",
     "os.path.normpath",
-}
-FILE_PASS_CALLS: set[str] = {
-    "json.dump",
-    "json.load",
-    "pickle.dump",
-    "pickle.load",
-}
-PATH_PASS_CALLS: set[str] = {
-    "shutil.copy",
-    "shutil.copy2",
-    "shutil.copyfile",
-    "shutil.move",
-}
-COMMAND_PASS_CALLS: set[str] = {
+})
+FILE_PASS_CALLS = frozenset({"json.dump", "json.load", "pickle.dump", "pickle.load"})
+PATH_PASS_CALLS = frozenset({"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move"})
+COMMAND_PASS_CALLS = frozenset({
     "subprocess.run",
     "subprocess.check_output",
     "subprocess.Popen",
     "subprocess.call",
     "subprocess.check_call",
-}
-PATH_CALL_ATTRS: set[str] = {"exists", "is_file", "is_dir", "mkdir", "unlink"}
+})
+PATH_CALL_ATTRS = frozenset({"exists", "is_file", "is_dir", "mkdir", "unlink"})
 RISKY_BASES: tuple[str, ...] = (
     "NamedTuple",
     "TypedDict",
@@ -1064,28 +1152,16 @@ RISKY_BASES: tuple[str, ...] = (
     "ScrollableContainer",
     "str",
 )
-DUNDER_CONST_OK: set[str] = {"__version__", "__all__"}
-ANNOTATION_DRIVEN_DECORATORS: frozenset[str] = frozenset({
-    "dataclass",
-    "define",
-    "frozen",
-    "attrs",
-})
-ANNOTATION_DRIVEN_BASES: frozenset[str] = frozenset({
-    "NamedTuple",
-    "TypedDict",
-    "BaseModel",
-    "DeclarativeBase",
-})
-ERROR_STATUSES: set[str] = {
+DUNDER_CONST_OK = frozenset({"__version__", "__all__"})
+ERROR_STATUSES = frozenset({
     "rejected",
     "compile-error",
     "undefined-name",
     "encoding-error",
     "infer-error",
     "parse-error",
-    "write-error",
-}
+    "io-error",
+})
 VARARG: str = "__VARARG__"
 KWARG: str = "__KWARG__"
 PEP604_RE = re.compile(r"\|\s*None\b")
@@ -1094,7 +1170,10 @@ _ITERABLE_RE = re.compile(r"(?:\w+\.)?(?:Iterator|Iterable|Sequence|list|set|tup
 _NAME_LEAF_RE = re.compile(r"[A-Za-z_][\w.]*")
 _YIELD_FROM_CONTAINER_RE = re.compile(r"(?:list|set|tuple)\[(.+)\]")
 _RE_USAGE_RE = re.compile(r"(?<![\w.])re\.")
-_ATOM_CACHE: dict[str, re.Pattern[str]] = {}
+_TYPING_PATTERNS: dict[Any, re.Pattern[str]] = {
+    name: re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w.])") for name in (*TYPING_NAMES, "Path")
+}
+_ATOM_CACHE: dict[str, re.Pattern[str]] = dict(_TYPING_PATTERNS)
 ANSI_RESET: str = "\x1b[0m"
 ANSI_BOLD: str = "\x1b[1m"
 DIFF_STYLES: dict[str, str] = {
@@ -1105,12 +1184,284 @@ DIFF_STYLES: dict[str, str] = {
     "meta": "\x1b[33m",
     "ctx": "\x1b[90m",
 }
-CACHE_VERSION: int = 1
-CACHE_DEFAULT_NAME: str = "/data/data/com.termux/files/home/.cache/annot/.cache.json"
+
+
+def fast_hash(data: bytes) -> str:
+    """Fast 128-bit cryptographic digest optimized for ARM64/Termux."""
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
+def compute_job_id(files: Sequence[Path], options_sig: str) -> str:
+    """Deterministic job identifier from resolved target paths and options."""
+    h = hashlib.blake2b(digest_size=12)
+    h.update(options_sig.encode("utf-8"))
+    for f in sorted(str(p.resolve()) for p in files):
+        h.update(b"\0")
+        h.update(f.encode("utf-8", errors="surrogateescape"))
+    return h.hexdigest()
+
+
+class AnnotCache:
+    """SQLite-backed inference cache stored in ~/.cache/annot (Termux-friendly, low inode usage)."""
+
+    def __init__(self, cache_dir: Path, *, enabled: bool = True) -> None:
+        self.cache_dir = cache_dir
+        self.enabled = enabled
+        self.db_path = cache_dir / "cache.sqlite3"
+        self._conn: sqlite3.Connection | None = None
+        self.hits = 0
+        self.misses = 0
+        if self.enabled:
+            self._init_db()
+
+    def _init_db(self) -> None:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS infer_cache (
+                cache_key TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                edits_json TEXT NOT NULL,
+                imports_json TEXT NOT NULL,
+                error TEXT NOT NULL,
+                new_text BLOB,
+                encoding TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stat_cache (
+                stat_key TEXT PRIMARY KEY,
+                size INTEGER NOT NULL,
+                mtime_ns INTEGER NOT NULL,
+                content_hash TEXT NOT NULL,
+                cache_key TEXT NOT NULL
+            )
+            """
+        )
+        self._conn = conn
+
+    def clear(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(self.db_path) + suffix)
+            if p.exists():
+                p.unlink()
+        if self.enabled:
+            self._init_db()
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass
+            self._conn = None
+
+    @staticmethod
+    def make_options_sig(passes: int, style: str, add_future: bool) -> str:
+        return f"v{CACHE_SCHEMA_VERSION}:p{passes}:s{style}:f{int(add_future)}"
+
+    @staticmethod
+    def make_cache_key(content_hash: str, options_sig: str) -> str:
+        return f"{content_hash}:{options_sig}"
+
+    def lookup_stat(self, abs_path: str, size: int, mtime_ns: int, options_sig: str) -> tuple[str, dict] | None:
+        if not self.enabled or self._conn is None:
+            return None
+        stat_key = f"{abs_path}|{options_sig}"
+        try:
+            row = self._conn.execute(
+                "SELECT size, mtime_ns, content_hash, cache_key FROM stat_cache WHERE stat_key = ?",
+                (stat_key,),
+            ).fetchone()
+            if not row or row[0] != size or row[1] != mtime_ns:
+                return None
+            cached = self.get(row[3])
+            if cached is not None:
+                return row[2], cached
+        except sqlite3.Error:
+            return None
+        return None
+
+    def get(self, cache_key: str) -> dict | None:
+        if not self.enabled or self._conn is None:
+            return None
+        try:
+            row = self._conn.execute(
+                "SELECT status, edits_json, imports_json, error, new_text, encoding "
+                "FROM infer_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        if not row:
+            return None
+        new_text_blob = row[4]
+        encoding = row[5] or "utf-8"
+        new_text = (
+            new_text_blob.decode(encoding, errors="surrogateescape")
+            if isinstance(new_text_blob, bytes)
+            else new_text_blob
+        )
+        return {
+            "status": row[0],
+            "edits": json.loads(row[1]),
+            "imports": json.loads(row[2]),
+            "error": row[3],
+            "new_text": new_text,
+            "encoding": encoding,
+        }
+
+    def put(
+        self,
+        *,
+        abs_path: str,
+        size: int,
+        mtime_ns: int,
+        content_hash: str,
+        options_sig: str,
+        status: str,
+        edits: list[str],
+        imports: list[str],
+        error: str,
+        new_text: str | None,
+        encoding: str,
+    ) -> None:
+        if not self.enabled or self._conn is None:
+            return
+        cache_key = self.make_cache_key(content_hash, options_sig)
+        stat_key = f"{abs_path}|{options_sig}"
+        encoded_new = new_text.encode(encoding, errors="surrogateescape") if new_text is not None else None
+        now = time.time()
+        try:
+            self._conn.execute("BEGIN")
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO infer_cache
+                (cache_key, status, edits_json, imports_json, error, new_text, encoding, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cache_key,
+                    status,
+                    json.dumps(edits),
+                    json.dumps(imports),
+                    error,
+                    encoded_new,
+                    encoding,
+                    now,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO stat_cache
+                (stat_key, size, mtime_ns, content_hash, cache_key)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (stat_key, size, mtime_ns, content_hash, cache_key),
+            )
+            self._conn.execute("COMMIT")
+        except sqlite3.Error:
+            try:
+                self._conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+
+
+class JobProgressStore:
+    """Persists per-job progress inside ~/.cache/annot/jobs for Ctrl+C recovery and --resume."""
+
+    def __init__(self, cache_dir: Path, job_id: str) -> None:
+        self.jobs_dir = cache_dir / "jobs"
+        self.job_id = job_id
+        self.state_file = self.jobs_dir / f"{job_id}.json"
+        self.last_file = self.jobs_dir / "latest.json"
+
+    def exists(self) -> bool:
+        return self.state_file.is_file()
+
+    def load(self) -> dict | None:
+        target = self.state_file if self.state_file.is_file() else None
+        if target is None:
+            return None
+        try:
+            return json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    @classmethod
+    def load_latest(cls, cache_dir: Path) -> dict | None:
+        latest = cache_dir / "jobs" / "latest.json"
+        if not latest.is_file():
+            return None
+        try:
+            meta = json.loads(latest.read_text(encoding="utf-8"))
+            job_id = meta.get("job_id", "")
+            if not job_id:
+                return None
+            sf = cache_dir / "jobs" / f"{job_id}.json"
+            if sf.is_file():
+                return json.loads(sf.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return None
+
+    def save(
+        self,
+        *,
+        results: list[FileResult],
+        total_files: int,
+        pending_files: list[str],
+        options: dict[str, object],
+        interrupted: bool,
+    ) -> None:
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "job_id": self.job_id,
+            "updated_at": time.time(),
+            "interrupted": interrupted,
+            "total_files": total_files,
+            "completed_files": [r["file"] for r in results],
+            "pending_files": pending_files,
+            "options": options,
+            "results": results,
+        }
+        tmp = self.state_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+        os.replace(tmp, self.state_file)
+        latest_tmp = self.last_file.with_suffix(".json.tmp")
+        latest_tmp.write_text(
+            json.dumps({"job_id": self.job_id, "updated_at": payload["updated_at"]}),
+            encoding="utf-8",
+        )
+        os.replace(latest_tmp, self.last_file)
+
+    def clear(self) -> None:
+        for p in (self.state_file, self.state_file.with_suffix(".json.tmp")):
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        if self.last_file.is_file():
+            try:
+                meta = json.loads(self.last_file.read_text(encoding="utf-8"))
+                if meta.get("job_id") == self.job_id:
+                    self.last_file.unlink()
+            except (OSError, json.JSONDecodeError):
+                pass
 
 
 def atom_re(name: str) -> re.Pattern[str]:
-    """Compile and memoize a word-boundary matcher for an annotation name."""
     pat = _ATOM_CACHE.get(name)
     if pat is None:
         pat = re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w.])")
@@ -1118,18 +1469,15 @@ def atom_re(name: str) -> re.Pattern[str]:
     return pat
 
 
-def is_param(node: cst.CSTNode | None, name: str) -> bool:
-    """Return True when ``node`` is a direct reference to parameter ``name``."""
+def is_param(node: object, name: str) -> bool:
     return isinstance(node, cst.Name) and node.value == name
 
 
 def node_code(tree: cst.Module, node: cst.CSTNode) -> str:
-    """Render a CST node to source text using the module's formatting config."""
     return tree.code_for_node(node).strip()
 
 
-def suite_stmts(suite: cst.BaseSuite) -> Sequence[cst.CSTNode]:
-    """Return the direct statement sequence inside an indented or inline suite."""
+def suite_stmts(suite: cst.BaseSuite) -> Sequence[cst.BaseStatement | cst.BaseSmallStatement]:
     if isinstance(suite, cst.IndentedBlock):
         return suite.body
     if isinstance(suite, cst.SimpleStatementSuite):
@@ -1137,10 +1485,9 @@ def suite_stmts(suite: cst.BaseSuite) -> Sequence[cst.CSTNode]:
     return ()
 
 
-def dotted_name(node: cst.CSTNode) -> str:
-    """Render ``a.b.c`` for a chain of attribute accesses, or ``""`` otherwise."""
+def dotted_name(node: cst.BaseExpression | cst.CSTNode) -> str:
     parts: list[str] = []
-    cur: cst.CSTNode = node
+    cur = node
     while isinstance(cur, cst.Attribute):
         parts.append(cur.attr.value)
         cur = cur.value
@@ -1151,7 +1498,6 @@ def dotted_name(node: cst.CSTNode) -> str:
 
 
 def literal_type(node: cst.CSTNode | None) -> str:
-    """Return the Python type name of a literal CST node, or ``""``."""
     if node is None:
         return ""
     if isinstance(node, cst.Integer):
@@ -1164,9 +1510,7 @@ def literal_type(node: cst.CSTNode | None) -> str:
         return "str"
     if isinstance(node, (cst.SimpleString, cst.ConcatenatedString)):
         val = node.evaluated_value
-        if isinstance(val, bytes):
-            return "bytes"
-        return "str"
+        return "bytes" if isinstance(val, bytes) else "str"
     if isinstance(node, cst.Name):
         if node.value in ("True", "False"):
             return "bool"
@@ -1176,7 +1520,6 @@ def literal_type(node: cst.CSTNode | None) -> str:
 
 
 def _collect_target_names(node: cst.CSTNode) -> set[str]:
-    """Collect variable names bound by an assignment, loop, or ``with`` target."""
     if isinstance(node, cst.Name):
         return {node.value}
     if isinstance(node, (cst.Tuple, cst.List)):
@@ -1198,8 +1541,7 @@ def _collect_target_names(node: cst.CSTNode) -> set[str]:
 
 
 def iter_params(params: cst.Parameters) -> list[tuple[cst.Param, str]]:
-    """Return all parameters in source order paired with their parameter kind."""
-    ordered: list[tuple[cst.Param, str]] = [
+    ordered = [
         *((p, "pos") for p in params.posonly_params),
         *((p, "pos") for p in params.params),
     ]
@@ -1212,7 +1554,6 @@ def iter_params(params: cst.Parameters) -> list[tuple[cst.Param, str]]:
 
 
 def _has_future_annotations(tree: cst.Module) -> bool:
-    """Return True if the module imports ``annotations`` from ``__future__``."""
     for stmt in tree.body:
         if not isinstance(stmt, cst.SimpleStatementLine):
             continue
@@ -1230,8 +1571,6 @@ def _has_future_annotations(tree: cst.Module) -> bool:
 
 @dataclass(slots=True)
 class FileCtx:
-    """Per-file parsing and type-inference state."""
-
     path: Path
     text: str
     encoding: str
@@ -1255,11 +1594,9 @@ class FileCtx:
     param_types: dict[str, str] = field(default_factory=dict[str, str])
 
     def has_name(self, name: str) -> bool:
-        """Return True when ``name`` is bound in this module or is a builtin type."""
         return name in self.defined_names or name in BUILTIN_TYPES
 
     def can_use(self, name: str) -> bool:
-        """Return True when ``name`` can be emitted directly as an annotation."""
         if name in BUILTIN_TYPES:
             return True
         if name.startswith(("cst.", "re.", "subprocess.")):
@@ -1267,11 +1604,20 @@ class FileCtx:
         return name in self.defined_names
 
     def request(self, typ: str) -> str:
-        """Record imports required by ``typ`` and return ``typ`` unchanged."""
+        # Fast path for plain built-in primitives (avoids 27 regex checks)
+        if typ in BUILTIN_TYPES:
+            return typ
+        if typ == "Any":
+            self.needed.add("Any")
+            return typ
+        if typ == "Path":
+            if not self.has_name("Path"):
+                self.need_path = True
+            return typ
         for name in TYPING_NAMES:
-            if name not in self.needed and atom_re(name).search(typ):
+            if name not in self.needed and name in typ and _TYPING_PATTERNS[name].search(typ):
                 self.needed.add(name)
-        if not self.need_path and not self.has_name("Path") and atom_re("Path").search(typ):
+        if not self.need_path and "Path" in typ and not self.has_name("Path") and _TYPING_PATTERNS["Path"].search(typ):
             self.need_path = True
         if not self.need_re and "re." in typ:
             self.need_re = True
@@ -1280,35 +1626,27 @@ class FileCtx:
 
 @dataclass(frozen=True, slots=True)
 class Edit:
-    """Summary of one annotation change applied to the CST."""
-
     kind: str
     detail: str
 
 
 class FileResult(TypedDict):
-    """Structured result dictionary emitted per processed Python file."""
-
     file: str
     status: str
     edits: list[str]
     imports: list[str]
     error: str
+    cached: NotRequired[bool]
+    elapsed_ms: NotRequired[float]
     diff: NotRequired[list[str]]
     added: NotRequired[int]
     removed: NotRequired[int]
     backup: NotRequired[str]
-    src_sha256: NotRequired[str]
-    out_sha256: NotRequired[str]
-    cached: NotRequired[bool]
-    elapsed: NotRequired[float]
 
 
 class _ModuleNameCollector(cst.CSTVisitor):
-    """Collect every name bound anywhere in a CST module."""
-
     def __init__(self, *, include_builtins: bool = False) -> None:
-        self.defined: set[str] = set(dir(builtins)) if include_builtins else set()
+        self.defined = set(dir(builtins)) if include_builtins else set()
 
     @override
     def visit_Import(self, node: cst.Import) -> bool:
@@ -1380,21 +1718,18 @@ class _ModuleNameCollector(cst.CSTVisitor):
 
 
 def collect_names(ctx: FileCtx) -> None:
-    """Collect every name bound anywhere in the module."""
     collector = _ModuleNameCollector()
     ctx.tree.visit(collector)
     ctx.defined_names.update(collector.defined)
 
 
 def names_defined_in(tree: cst.Module) -> set[str]:
-    """Return all names defined or imported in ``tree``, plus builtins."""
     collector = _ModuleNameCollector(include_builtins=True)
     tree.visit(collector)
     return collector.defined
 
 
 def collect_module_consts(ctx: FileCtx) -> None:
-    """Record inferred types of top-level module constants for later lookups."""
     consts = ctx.module_consts
     for stmt in ctx.tree.body:
         if not isinstance(stmt, cst.SimpleStatementLine):
@@ -1419,7 +1754,6 @@ def build_ctx(
     style_override: str = "auto",
     tree: cst.Module | None = None,
 ) -> FileCtx:
-    """Parse source text with LibCST and construct an inference context."""
     parsed = cst.parse_module(text) if tree is None else tree
     future = _has_future_annotations(parsed)
     if style_override in ("pep604", "optional"):
@@ -1438,16 +1772,12 @@ def build_ctx(
     )
     collect_names(ctx)
     collect_module_consts(ctx)
-    ctx.module_classes = collect_module_classes(ctx)
-    ctx.class_method_returns_all = collect_all_class_returns(ctx)
-    ctx.method_returns = collect_method_returns(ctx)
     return ctx
 
 
-def load_ctx(path: Path, *, style_override: str = "auto") -> FileCtx:
-    """Read a Python file, detect its encoding via LibCST, and build a context."""
-    raw = path.read_bytes()
-    parsed = cst.parse_module(raw)
+def load_ctx(path: Path, *, style_override: str = "auto", raw: bytes | None = None) -> FileCtx:
+    data = path.read_bytes() if raw is None else raw
+    parsed = cst.parse_module(data)
     return build_ctx(
         path,
         parsed.code,
@@ -1458,48 +1788,49 @@ def load_ctx(path: Path, *, style_override: str = "auto") -> FileCtx:
 
 
 def split_top_level(typ: str) -> list[str]:
-    """Split a PEP 604 union annotation on top-level ``|`` separators only."""
+    if "|" not in typ:
+        s = typ.strip()
+        return [s] if s else []
     parts: list[str] = []
     depth = 0
-    cur = ""
-    for ch in typ:
+    start = 0
+    for idx, ch in enumerate(typ):
         if ch in "[(":
             depth += 1
         elif ch in "])":
-            depth = max(0, depth - 1)
-        if ch == "|" and depth == 0:
-            if cur.strip():
-                parts.append(cur.strip())
-            cur = ""
-        else:
-            cur += ch
-    if cur.strip():
-        parts.append(cur.strip())
+            depth -= 1
+        elif ch == "|" and depth == 0:
+            seg = typ[start:idx].strip()
+            if seg:
+                parts.append(seg)
+            start = idx + 1
+    seg = typ[start:].strip()
+    if seg:
+        parts.append(seg)
     return parts
 
 
 def _split_args(inner: str) -> list[str]:
-    """Split a generic type argument list on top-level commas."""
+    if "," not in inner:
+        return [inner] if inner else []
     parts: list[str] = []
     depth = 0
-    cur = ""
-    for ch in inner:
+    start = 0
+    for idx, ch in enumerate(inner):
         if ch in "[(":
             depth += 1
         elif ch in "])":
-            depth = max(0, depth - 1)
-        if ch == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    if cur:
-        parts.append(cur)
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(inner[start:idx])
+            start = idx + 1
+    tail = inner[start:]
+    if tail:
+        parts.append(tail)
     return parts
 
 
 def merge_generics(a: str, b: str) -> str | None:
-    """Merge two related types via numeric promotion or generic element merging."""
     if a == b:
         return a
     ma, mb = _GENERIC_RE.fullmatch(a), _GENERIC_RE.fullmatch(b)
@@ -1514,20 +1845,19 @@ def merge_generics(a: str, b: str) -> str | None:
                     merged.append(x)
                 elif "Any" in (x, y):
                     merged.append(y if x == "Any" else x)
-                elif {x, y} <= NUMERIC:
+                elif x in NUMERIC and y in NUMERIC:
                     merged.append("float")
                 else:
                     return None
             return f"{base}[{', '.join(merged)}]"
-    if {a, b} <= NUMERIC:
-        return "complex" if "complex" in (a, b) else ("float" if "float" in (a, b) else "int")
+    if a in NUMERIC and b in NUMERIC:
+        return "float" if "float" in (a, b) else "int"
     if "Any" in (a, b):
         return b if a == "Any" else a
     return None
 
 
 def _union_none(ctx: FileCtx, typ: str) -> str:
-    """Render ``typ | None`` in the file's configured union style."""
     if typ == "Any" or typ.endswith("| None") or typ.startswith("Optional["):
         return typ
     if ctx.style == "pep604":
@@ -1535,16 +1865,17 @@ def _union_none(ctx: FileCtx, typ: str) -> str:
     ctx.needed.add("Optional")
     if "|" in typ:
         ctx.needed.add("Union")
-        return f"Optional[Union[{', '.join(split_top_level(typ))}]]"
+        return f"Optional[Union[{typ}]]"
     return f"Optional[{typ}]"
 
 
-def join_types(ctx: FileCtx, types: list[str]) -> str:
-    """Collapse candidate types into a single annotation string."""
+def join_types(ctx: FileCtx, types: Sequence[str]) -> str:
     flat: list[str] = []
     for t in types:
         if t:
             flat.extend(split_top_level(t))
+    if len(flat) > 1 and any(t.startswith("tuple[") for t in flat):
+        flat = [t for t in flat if not t.startswith("tuple[")] or ["tuple[Any, ...]"]
     seen: list[str] = []
     for t in flat:
         if t not in seen:
@@ -1555,8 +1886,8 @@ def join_types(ctx: FileCtx, types: list[str]) -> str:
     rest = [t for t in seen if t != "None"]
     if not rest:
         return "None"
-    if set(rest) <= NUMERIC and len(rest) > 1:
-        rest = ["complex" if "complex" in rest else ("float" if "float" in rest else "int")]
+    if len(rest) > 1 and all(t in NUMERIC for t in rest):
+        rest = ["float" if "float" in rest else "int"]
     if len(rest) > TWO_ARGS_COUNT:
         rest = ["Any"]
     elif len(rest) == TWO_ARGS_COUNT:
@@ -1569,7 +1900,6 @@ def join_types(ctx: FileCtx, types: list[str]) -> str:
 
 
 def _infer_name_expr(ctx: FileCtx, node: cst.Name) -> str:
-    """Infer the type of a variable or builtin constant name."""
     name = node.value
     if name in ("True", "False"):
         return "bool"
@@ -1589,29 +1919,17 @@ def _infer_name_expr(ctx: FileCtx, node: cst.Name) -> str:
     return ""
 
 
-def _infer_sequence_expr(
-    ctx: FileCtx,
-    node: cst.List | cst.Tuple | cst.Set,
-    depth: int,
-) -> str:
-    """Infer the type of a list, tuple, or set literal expression."""
+def _infer_sequence_expr(ctx: FileCtx, node: cst.List | cst.Tuple | cst.Set, depth: int) -> str:
     elts = [
         e
-        for e in (
-            infer_expr(
-                ctx,
-                el.value if isinstance(el, cst.Element) else el,
-                depth + 1,
-            )
-            for el in node.elements
-        )
+        for e in (infer_expr(ctx, el.value if isinstance(el, cst.Element) else el, depth + 1) for el in node.elements)
         if e
     ]
     if isinstance(node, cst.Tuple):
         if not elts:
             return "tuple[Any, ...]"
         if len(elts) == 1:
-            return "tuple[Any, ...]" if "|" in elts[0] else f"tuple[{elts[0]}, ...]"
+            return "tuple[Any, ...]" if "|" in elts[0] else f"tuple[{elts[0]},]"
         if len(elts) <= MAX_TUPLE_ELEMENTS and all("|" not in e for e in elts):
             return f"tuple[{', '.join(elts)}]"
         if len(set(elts)) == 1 and "|" not in elts[0]:
@@ -1625,7 +1943,6 @@ def _infer_sequence_expr(
 
 
 def _infer_dict_expr(ctx: FileCtx, node: cst.Dict, depth: int) -> str:
-    """Infer the type of a dictionary literal expression."""
     if not node.elements:
         return "dict[str, Any]"
     ks = [
@@ -1646,7 +1963,6 @@ def _infer_comp_expr(
     node: cst.ListComp | cst.SetComp | cst.DictComp | cst.GeneratorExp,
     depth: int,
 ) -> str:
-    """Infer the type of a comprehension or generator expression."""
     if isinstance(node, cst.DictComp):
         k = infer_expr(ctx, node.key, depth + 1) or "Any"
         v = infer_expr(ctx, node.value, depth + 1) or "Any"
@@ -1666,7 +1982,6 @@ def _infer_op_expr(
     node: cst.BinaryOperation | cst.UnaryOperation | cst.BooleanOperation,
     depth: int,
 ) -> str:
-    """Infer the type of binary, unary, or boolean operator expressions."""
     if isinstance(node, cst.BinaryOperation):
         left = infer_expr(ctx, node.left, depth + 1)
         right = infer_expr(ctx, node.right, depth + 1)
@@ -1698,32 +2013,26 @@ def _infer_op_expr(
 
 
 def _infer_subscript_expr(ctx: FileCtx, node: cst.Subscript, depth: int) -> str:
-    """Infer the element type of a subscript expression."""
     base = infer_expr(ctx, node.value, depth + 1)
-    m = _GENERIC_RE.fullmatch(base)
-    if m is not None:
-        name = str(m[1])
-        inner = str(m[2])
-        if name == "dict":
-            parts = _split_args(inner)
-            return parts[-1].strip() if len(parts) == TWO_ARGS_COUNT else "Any"
-        if name in ("list", "set"):
-            return inner if "|" not in inner else "Any"
-        if name == "tuple":
-            first = _split_args(inner)[0].strip()
-            return first if first and "|" not in first else "Any"
-        if name in ("str", "bytes"):
-            return "str"
-        return ""
-    # Legacy fallback (e.g. ``dict[...]`` variants that don't fullmatch):
-    if base.startswith("dict[") and base.endswith("]"):
+    if base.startswith("dict["):
         parts = _split_args(base[len("dict[") : -1])
         return parts[-1].strip() if len(parts) == TWO_ARGS_COUNT else "Any"
+    m = _GENERIC_RE.fullmatch(base)
+    if m is None:
+        return ""
+    name, inner = str(m[1]), str(m[2])
+    if name == "dict":
+        return _split_args(inner)[-1].strip() if "," in inner else "Any"
+    if name in ("list", "set"):
+        return inner if "|" not in inner else "Any"
+    if name == "tuple":
+        return _split_args(inner)[0].strip()
+    if name in ("str", "bytes"):
+        return "str"
     return ""
 
 
 def infer_expr(ctx: FileCtx, node: cst.CSTNode | None, depth: int = 0) -> str:
-    """Infer the best-effort static type of an expression, or ``""``."""
     if node is None or depth > MAX_INFER_DEPTH:
         return ""
     if ctx.func is not None and isinstance(node, cst.Name):
@@ -1763,11 +2072,7 @@ def infer_expr(ctx: FileCtx, node: cst.CSTNode | None, depth: int = 0) -> str:
         return infer_expr(ctx, node.expression, depth + 1)
     if isinstance(node, cst.Subscript):
         return _infer_subscript_expr(ctx, node, depth)
-    if isinstance(node, cst.Attribute) and dotted_name(node) in (
-        "sys.stderr",
-        "sys.stdout",
-        "sys.stdin",
-    ):
+    if isinstance(node, cst.Attribute) and dotted_name(node) in ("sys.stderr", "sys.stdout", "sys.stdin"):
         return "TextIO"
     if isinstance(node, cst.Call):
         has_pos = any(a.keyword is None for a in node.args)
@@ -1783,7 +2088,11 @@ def infer_expr(ctx: FileCtx, node: cst.CSTNode | None, depth: int = 0) -> str:
 
 
 def _infer_dict_get_call(ctx: FileCtx, node: cst.Call) -> str:
-    """Infer the return type of a ``dict.get(...)`` call from its default argument."""
+    for arg in node.args:
+        if arg.keyword is not None and arg.keyword.value == "default":
+            default_t = infer_expr(ctx, arg.value)
+            if default_t and "|" not in default_t:
+                return default_t
     pos_args = [a for a in node.args if a.keyword is None]
     if len(pos_args) >= TWO_ARGS_COUNT:
         default_t = infer_expr(ctx, pos_args[1].value)
@@ -1793,7 +2102,6 @@ def _infer_dict_get_call(ctx: FileCtx, node: cst.Call) -> str:
 
 
 def _infer_match_method(attr: str) -> str:
-    """Infer the return type of a ``re.Match`` method call."""
     if attr in ("group", "expand"):
         return "str"
     if attr == "groupdict":
@@ -1814,7 +2122,6 @@ def _infer_receiver_method(
     recv: str,
     attr: str,
 ) -> str:
-    """Infer the return type of ``recv.attr(...)`` based on the receiver type."""
     if recv == "Path" and attr in METHOD_RETURNS:
         return METHOD_RETURNS[attr]
     if recv.startswith("str") and attr in METHOD_RETURNS:
@@ -1846,7 +2153,6 @@ def _infer_receiver_method(
 
 
 def infer_call(ctx: FileCtx, node: cst.Call, depth: int) -> str:
-    """Infer the return type of a call from builtins, modules, and receivers."""
     func = node.func
     if isinstance(func, cst.Name):
         name = func.value
@@ -1882,18 +2188,10 @@ def infer_call(ctx: FileCtx, node: cst.Call, depth: int) -> str:
 
 
 def infer_attr(ctx: FileCtx, node: cst.Attribute, depth: int) -> str:
-    """Infer the type of a plain attribute access."""
     dotted = dotted_name(node)
     if dotted in ctx.module_consts:
         return ctx.module_consts[dotted]
-    if dotted in (
-        "os.sep",
-        "os.linesep",
-        "os.pathsep",
-        "sys.platform",
-        "sys.executable",
-        "sys.version",
-    ):
+    if dotted in ("os.sep", "os.linesep", "os.pathsep", "sys.platform", "sys.executable", "sys.version"):
         return "str"
     if dotted == "sys.argv":
         return "list[str]"
@@ -1919,7 +2217,6 @@ def infer_attr(ctx: FileCtx, node: cst.Attribute, depth: int) -> str:
 
 
 def iterable_element(typ: str) -> str:
-    """Extract the element type from an iterable annotation, or ``""``."""
     m = _ITERABLE_RE.fullmatch(typ)
     if m is None:
         return ""
@@ -1933,7 +2230,6 @@ def iterable_element(typ: str) -> str:
 
 
 def infer_element(ctx: FileCtx, node: cst.CSTNode | None) -> str:
-    """Infer the type of an expression used as an iterable element."""
     if node is None:
         return ""
     if isinstance(node, cst.StarredElement):
@@ -1943,15 +2239,13 @@ def infer_element(ctx: FileCtx, node: cst.CSTNode | None) -> str:
 
 
 class Evidence:
-    """Weighted hard and soft evidence gathered about one parameter's usage."""
+    __slots__ = ("counts", "hard")
 
     def __init__(self) -> None:
-        """Initialize empty evidence counters."""
         self.counts: dict[str, int] = {}
         self.hard: dict[str, int] = {}
 
     def add(self, typ: str, weight: int = 1, *, hard: bool = False) -> None:
-        """Record weighted evidence for candidate type ``typ``."""
         if not typ:
             return
         self.counts[typ] = self.counts.get(typ, 0) + weight
@@ -1959,16 +2253,13 @@ class Evidence:
             self.hard[typ] = self.hard.get(typ, 0) + weight
 
     def score(self, typ: str) -> int:
-        """Return total accumulated weight for candidate type ``typ``."""
         return self.counts.get(typ, 0)
 
     def signals(self) -> set[str]:
-        """Return candidate type names with positive evidence excluding ``Any``."""
         return {k for k, v in self.counts.items() if v > 0 and k != "Any"}
 
 
 def collect_call_evidence(ev: Evidence, node: cst.Call, param: str) -> None:
-    """Record evidence from a call consuming parameter ``param``."""
     func = node.func
     positional = any(arg.keyword is None and is_param(arg.value, param) for arg in node.args)
     keywords = {arg.keyword.value for arg in node.args if arg.keyword is not None and is_param(arg.value, param)}
@@ -2019,8 +2310,6 @@ def collect_call_evidence(ev: Evidence, node: cst.Call, param: str) -> None:
 
 
 class _LoopAttrScanner(cst.CSTVisitor):
-    """Scan a loop body for attribute accesses on loop target variables."""
-
     def __init__(self, target_names: set[str], ev: Evidence) -> None:
         self._target_names = target_names
         self._ev = ev
@@ -2037,8 +2326,6 @@ class _LoopAttrScanner(cst.CSTVisitor):
 
 
 class _ParamEvidenceVisitor(cst.CSTVisitor):
-    """Walk a function body to gather type evidence for one parameter."""
-
     def __init__(self, param: str, ev: Evidence) -> None:
         self._param = param
         self._ev = ev
@@ -2144,14 +2431,12 @@ class _ParamEvidenceVisitor(cst.CSTVisitor):
 
 
 def collect_param_evidence(func: cst.FunctionDef, param: str) -> Evidence:
-    """Walk one function body and collect usage evidence for ``param``."""
     ev = Evidence()
     func.body.visit(_ParamEvidenceVisitor(param, ev))
     return ev
 
 
 def evidence_to_type(ev: Evidence, ctx: FileCtx) -> str:
-    """Resolve collected usage evidence into a concrete annotation string."""
     counts = {k: v for k, v in ev.counts.items() if k != "Any"}
     hard = {k: v for k, v in ev.hard.items() if k != "Any"}
     pool = hard or counts
@@ -2159,10 +2444,7 @@ def evidence_to_type(ev: Evidence, ctx: FileCtx) -> str:
         return ""
     best = min(
         pool.items(),
-        key=lambda kv: (
-            -kv[1],
-            PRIORITIES.index(kv[0]) if kv[0] in PRIORITIES else FALLBACK_PRIORITY,
-        ),
+        key=lambda kv: (-kv[1], PRIORITY_RANK.get(kv[0], FALLBACK_PRIORITY)),
     )[0]
     typ = EVIDENCE_TYPES.get(best, best)
     if typ == "Path" and not ctx.has_name("Path"):
@@ -2173,17 +2455,7 @@ def evidence_to_type(ev: Evidence, ctx: FileCtx) -> str:
 
 
 def _name_path_hint(ctx: FileCtx, lname: str) -> str:
-    """Return a Path/str type guess when ``lname`` resembles a path identifier."""
-    if lname in (
-        "paths",
-        "dirs",
-        "files",
-        "folders",
-        "repos",
-        "archives",
-        "sources",
-        "destinations",
-    ):
+    if lname in ("paths", "dirs", "files", "folders", "repos", "archives", "sources", "destinations"):
         return "list[Path]" if ctx.has_name("Path") else "list[str]"
     if lname in (
         "filename",
@@ -2206,7 +2478,6 @@ def _name_path_hint(ctx: FileCtx, lname: str) -> str:
 
 
 def name_based_type(ctx: FileCtx, name: str) -> str:
-    """Guess a parameter annotation from conventional identifier naming."""
     lname = name.lower()
     if lname in EXPR_NAME_HINTS and ctx.has_name("ast"):
         return EXPR_NAME_HINTS[lname]
@@ -2234,17 +2505,7 @@ def name_based_type(ctx: FileCtx, name: str) -> str:
         return "list[str]" if lname == "argv" else "list[Any]"
     if lname in NAME_HINTS:
         return NAME_HINTS[lname]
-    if lname in (
-        "pypi_index",
-        "index",
-        "cache",
-        "lookup",
-        "table",
-        "registry",
-        "packages",
-        "imports",
-        "deps",
-    ):
+    if lname in ("pypi_index", "index", "cache", "lookup", "table", "registry", "packages", "imports", "deps"):
         return "dict[str, Any]"
     if lname.endswith(STR_SUFFIXES):
         return "str"
@@ -2266,8 +2527,6 @@ def name_based_type(ctx: FileCtx, name: str) -> str:
 
 
 class _PercentFormatChecker(cst.CSTVisitor):
-    """Detect ``param % (...)`` old-style string formatting inside a function."""
-
     def __init__(self, name: str) -> None:
         self._name = name
         self.found = False
@@ -2287,14 +2546,12 @@ class _PercentFormatChecker(cst.CSTVisitor):
 
 
 def param_message_percent(func: cst.FunctionDef, name: str) -> bool:
-    """Return True when ``name`` is formatted via the ``%`` operator."""
     checker = _PercentFormatChecker(name)
     func.body.visit(checker)
     return checker.found
 
 
 def infer_default(ctx: FileCtx, default: cst.BaseExpression | None) -> str:
-    """Infer an annotation from a parameter's default expression."""
     if default is None:
         return ""
     lit = literal_type(default)
@@ -2323,7 +2580,6 @@ def infer_default(ctx: FileCtx, default: cst.BaseExpression | None) -> str:
 
 
 def is_override(func: cst.FunctionDef) -> bool:
-    """Return True when ``func`` carries an ``@override`` decorator."""
     return any(
         (isinstance(d.decorator, cst.Name) and d.decorator.value == "override")
         or (isinstance(d.decorator, cst.Attribute) and d.decorator.attr.value == "override")
@@ -2332,7 +2588,6 @@ def is_override(func: cst.FunctionDef) -> bool:
 
 
 def _visitor_kind(func: cst.FunctionDef) -> str:
-    """Extract the CST/AST node kind suffix from ``visit_*`` or ``leave_*``."""
     name = func.name.value
     for prefix in ("visit_", "leave_"):
         if name.startswith(prefix) and len(name) > len(prefix):
@@ -2343,8 +2598,6 @@ def _visitor_kind(func: cst.FunctionDef) -> str:
 
 
 class _TsNodeChecker(cst.CSTVisitor):
-    """Compare tree-sitter vs stdlib AST attribute accesses on one parameter."""
-
     def __init__(self, name: str) -> None:
         self._name = name
         self.ts_score = 0
@@ -2361,7 +2614,6 @@ class _TsNodeChecker(cst.CSTVisitor):
 
 
 def looks_like_ts_node(func: cst.FunctionDef, name: str) -> bool:
-    """Return True when ``name`` mainly accesses tree-sitter node attributes."""
     checker = _TsNodeChecker(name)
     func.body.visit(checker)
     return checker.ts_score > checker.ast_score
@@ -2377,7 +2629,6 @@ def infer_param_type(
     is_first: bool,
     in_class: bool,
 ) -> str:
-    """Infer an annotation string for one parameter, or ``""`` to leave unannotated."""
     name = param.name.value
     if name in ("self", "cls", "mcs") and (in_class or is_first):
         return ""
@@ -2407,14 +2658,7 @@ def infer_param_type(
     container_default = (
         default_type
         if default_type
-        in (
-            "list[Any]",
-            "dict[str, Any]",
-            "set[Any]",
-            "tuple[Any, ...]",
-            "frozenset[Any]",
-            "dict[Any, Any]",
-        )
+        in ("list[Any]", "dict[str, Any]", "set[Any]", "tuple[Any, ...]", "frozenset[Any]", "dict[Any, Any]")
         else ""
     )
     if default_type.startswith("dict[") and default_type != "dict[str, Any]":
@@ -2462,8 +2706,6 @@ def infer_param_type(
 
 
 class ReturnCollector(cst.CSTVisitor):
-    """Collect ``return`` and ``yield`` nodes without entering nested scopes."""
-
     def __init__(self) -> None:
         self.returns: list[cst.Return] = []
         self.yields: list[cst.Yield] = []
@@ -2496,22 +2738,14 @@ class ReturnCollector(cst.CSTVisitor):
         return True
 
 
-def _is_exit_call(node: cst.CSTNode) -> bool:
-    """Return True for calls that terminate execution without returning."""
+def _is_exit_call(node: cst.CSTNode | None) -> bool:
     if not isinstance(node, cst.Call):
         return False
     dotted = dotted_name(node.func)
-    return dotted in (
-        "sys.exit",
-        "os._exit",
-        "parser.error",
-        "ap.error",
-    ) or dotted.endswith((".exit", ".error"))
+    return dotted in ("sys.exit", "os._exit", "parser.error", "ap.error") or dotted.endswith((".exit", ".error"))
 
 
 class _BreakFinder(cst.CSTVisitor):
-    """Detect whether a loop body contains a direct ``break`` statement."""
-
     def __init__(self) -> None:
         self.found = False
 
@@ -2543,25 +2777,20 @@ class _BreakFinder(cst.CSTVisitor):
 
 
 def _contains_break(loop: cst.While) -> bool:
-    """Return True when ``loop.body`` contains a direct ``break`` statement."""
     finder = _BreakFinder()
     loop.body.visit(finder)
     return finder.found
 
 
 def small_stmt_falls_through(stmt: cst.BaseSmallStatement) -> bool:
-    """Return True when a small statement can complete normally."""
     if isinstance(stmt, (cst.Return, cst.Raise)):
         return False
     return not (isinstance(stmt, cst.Expr) and _is_exit_call(stmt.value))
 
 
 def stmt_falls_through(node: cst.CSTNode) -> bool:
-    """Return True when control flow can reach the end of ``node`` normally."""
     if isinstance(node, cst.SimpleStatementLine):
-        if not node.body:
-            return True
-        return small_stmt_falls_through(node.body[-1])
+        return True if not node.body else small_stmt_falls_through(node.body[-1])
     if isinstance(node, cst.BaseSmallStatement):
         return small_stmt_falls_through(node)
     if isinstance(node, cst.If):
@@ -2578,10 +2807,7 @@ def stmt_falls_through(node: cst.CSTNode) -> bool:
         if node.finalbody is not None and not suite_falls_through(node.finalbody.body):
             return False
         ok = suite_falls_through(node.body)
-        if node.handlers:
-            ok = ok or any(suite_falls_through(h.body) for h in node.handlers)
-        else:
-            ok = True
+        ok = (ok or any(suite_falls_through(h.body) for h in node.handlers)) if node.handlers else True
         if node.orelse is not None:
             ok = ok or suite_falls_through(node.orelse.body)
         return ok
@@ -2591,22 +2817,17 @@ def stmt_falls_through(node: cst.CSTNode) -> bool:
 
 
 def suite_falls_through(suite: cst.BaseSuite) -> bool:
-    """Return True when a suite can finish without returning or raising."""
     stmts = suite_stmts(suite)
-    if not stmts:
-        return True
-    return stmt_falls_through(stmts[-1])
+    return True if not stmts else stmt_falls_through(stmts[-1])
 
 
 def _is_raise_stmt(node: cst.CSTNode) -> bool:
-    """Return True when ``node`` is or ends with a ``raise`` statement."""
     if isinstance(node, cst.Raise):
         return True
     return isinstance(node, cst.SimpleStatementLine) and bool(node.body) and isinstance(node.body[-1], cst.Raise)
 
 
 def always_raises(suite: cst.BaseSuite) -> bool:
-    """Return True when a suite unconditionally raises an exception."""
     stmts = suite_stmts(suite)
     if not stmts or len(stmts) > ALWAYS_RAISES_MAX_STMTS:
         return False
@@ -2626,7 +2847,6 @@ def always_raises(suite: cst.BaseSuite) -> bool:
 
 
 def always_raises_stmt(stmt: cst.If) -> bool:
-    """Return True when an ``elif`` chain unconditionally raises."""
     if isinstance(stmt.orelse, cst.Else):
         return always_raises(stmt.body) and always_raises(stmt.orelse.body)
     if isinstance(stmt.orelse, cst.If):
@@ -2634,8 +2854,7 @@ def always_raises_stmt(stmt: cst.If) -> bool:
     return False
 
 
-def base_return_type(bases: list[str], name: str) -> str:
-    """Return known framework callback return annotations for subclass methods."""
+def base_return_type(bases: Sequence[str], name: str) -> str:
     for base in bases:
         if (base, name) in BASE_METHOD_RETURNS:
             return BASE_METHOD_RETURNS[(base, name)]
@@ -2651,8 +2870,6 @@ def base_return_type(bases: list[str], name: str) -> str:
 
 
 class _NestedFuncFinder(cst.CSTVisitor):
-    """Find whether a nested function with a given name exists inside a statement."""
-
     def __init__(self, target_name: str) -> None:
         self._target_name = target_name
         self.found = False
@@ -2666,20 +2883,18 @@ class _NestedFuncFinder(cst.CSTVisitor):
 
 
 def infer_factory_return(func: cst.FunctionDef) -> str:
-    """Detect decorator-factory functions that define and return an inner function."""
     stmts = suite_stmts(func.body)
     if len(stmts) < MIN_FACTORY_BODY_STMTS:
         return ""
     last = stmts[-1]
-    ret: cst.Return | None = None
+    ret = None
     if isinstance(last, cst.Return):
         ret = last
     elif isinstance(last, cst.SimpleStatementLine) and last.body and isinstance(last.body[-1], cst.Return):
         ret = last.body[-1]
     if ret is None or not isinstance(ret.value, cst.Name):
         return ""
-    name = ret.value.value
-    finder = _NestedFuncFinder(name)
+    finder = _NestedFuncFinder(ret.value.value)
     for stmt in stmts[:-1]:
         stmt.visit(finder)
         if finder.found:
@@ -2687,8 +2902,7 @@ def infer_factory_return(func: cst.FunctionDef) -> str:
     return ""
 
 
-def _yield_inner(ctx: FileCtx, yields: list[cst.Yield]) -> str:
-    """Infer the element type yielded by a generator function."""
+def _yield_inner(ctx: FileCtx, yields: Sequence[cst.Yield]) -> str:
     inner_types: list[str] = []
     for y in yields:
         if y.value is None:
@@ -2699,14 +2913,13 @@ def _yield_inner(ctx: FileCtx, yields: list[cst.Yield]) -> str:
             if m is not None:
                 inner_types.append(str(m[1]))
         else:
-            inner_types.append(infer_expr(ctx, y.value))
+            inner_types.append(infer_element(ctx, y.value))
     return join_types(ctx, [t for t in inner_types if t])
 
 
-def _shaped_tuple(ctx: FileCtx, returns: list[cst.Return]) -> str:
-    """Fallback for partially inferred returns: keep tuple shape with ``Any`` slots."""
+def _shaped_tuple(ctx: FileCtx, returns: Sequence[cst.Return]) -> str:
     non_empty = [r for r in returns if r.value is not None]
-    shaped: list[cst.Tuple | cst.List] = [r.value for r in non_empty if isinstance(r.value, (cst.Tuple, cst.List))]
+    shaped = [r.value for r in non_empty if isinstance(r.value, (cst.Tuple, cst.List))]
     if not shaped or len(shaped) != len(non_empty):
         return ""
     arities = {len(seq.elements) for seq in shaped}
@@ -2724,7 +2937,6 @@ def _shaped_tuple(ctx: FileCtx, returns: list[cst.Return]) -> str:
 
 
 def infer_return_type(ctx: FileCtx, func: cst.FunctionDef, *, in_class: bool) -> str:
-    """Infer a return annotation for ``func``, or ``""`` to leave unannotated."""
     name = func.name.value
     if in_class and ctx.class_bases:
         bt = base_return_type(ctx.class_bases, name)
@@ -2780,13 +2992,7 @@ def infer_return_type(ctx: FileCtx, func: cst.FunctionDef, *, in_class: bool) ->
     return typ
 
 
-def param_annotations(
-    ctx: FileCtx,
-    func: cst.FunctionDef,
-    *,
-    in_class: bool,
-) -> dict[str, str]:
-    """Infer annotations for all unannotated parameters of ``func``."""
+def param_annotations(ctx: FileCtx, func: cst.FunctionDef, *, in_class: bool) -> dict[str, str]:
     types_for_params: dict[str, str] = {}
     seen: set[str] = set()
     for param, kind in iter_params(func.params):
@@ -2799,15 +3005,7 @@ def param_annotations(
         is_first = len(seen) == 1 and kind == "pos"
         dflt = None if kind in ("vararg", "kwarg") else param.default
         dflt_repr = VARARG if kind == "vararg" else (KWARG if kind == "kwarg" else "")
-        typ = infer_param_type(
-            ctx,
-            func,
-            param,
-            dflt,
-            dflt_repr,
-            is_first=is_first,
-            in_class=in_class,
-        )
+        typ = infer_param_type(ctx, func, param, dflt, dflt_repr, is_first=is_first, in_class=in_class)
         if typ:
             prefix = "*" if kind == "vararg" else ("**" if kind == "kwarg" else "")
             types_for_params[prefix + pname] = typ
@@ -2815,14 +3013,11 @@ def param_annotations(
 
 
 def _base_is_risky(ctx: FileCtx, base: cst.Arg) -> bool:
-    """Return True when a base class manages its own attributes."""
     name = node_code(ctx.tree, base.value)
     return any(r in name for r in RISKY_BASES)
 
 
 class _SelfStoreCounter(cst.CSTVisitor):
-    """Count ``self.x = ...`` assignments inside ``__init__``."""
-
     def __init__(self, params: set[str]) -> None:
         self._params = params
         self.stores = 0
@@ -2854,32 +3049,22 @@ class _SelfStoreCounter(cst.CSTVisitor):
 
 
 def ctor_heavy(ctx: FileCtx, cls_node: cst.ClassDef | None) -> bool:
-    """Return True if ``__init__`` mainly stores constructor params on ``self``."""
     if cls_node is None or any(_base_is_risky(ctx, b) for b in cls_node.bases):
         return False
-    init: cst.FunctionDef | None = None
+    init = None
     for stmt in suite_stmts(cls_node.body):
         if isinstance(stmt, cst.FunctionDef) and stmt.name.value == "__init__":
             init = stmt
             break
     if init is None:
         return False
-    params = {
-        p.name.value
-        for p in (
-            *init.params.posonly_params,
-            *init.params.params,
-            *init.params.kwonly_params,
-        )
-    }
+    params = {p.name.value for p in (*init.params.posonly_params, *init.params.params, *init.params.kwonly_params)}
     counter = _SelfStoreCounter(params)
     init.body.visit(counter)
     return counter.stores > 0 and counter.param_stores / counter.stores >= MIN_CTOR_STORE_RATIO
 
 
 class _ClassAttrCollector(cst.CSTVisitor):
-    """Collect attribute names already assigned or annotated inside a class."""
-
     def __init__(self) -> None:
         self.names: set[str] = set()
 
@@ -2904,7 +3089,6 @@ class _ClassAttrCollector(cst.CSTVisitor):
 
 
 def class_annotated_attrs(cls_node: cst.ClassDef | None) -> set[str]:
-    """Return attribute names already assigned or annotated anywhere in ``cls_node``."""
     if cls_node is None:
         return set()
     collector = _ClassAttrCollector()
@@ -2913,7 +3097,6 @@ def class_annotated_attrs(cls_node: cst.ClassDef | None) -> set[str]:
 
 
 def attr_assign_type(ctx: FileCtx, node: cst.Assign, annotated: set[str]) -> tuple[str, str] | None:
-    """Infer ``(attr_name, type_str)`` for a ``self.x = value`` assignment."""
     if len(node.targets) != 1:
         return None
     tgt = node.targets[0].target
@@ -2932,7 +3115,6 @@ def attr_assign_type(ctx: FileCtx, node: cst.Assign, annotated: set[str]) -> tup
 
 
 def module_assign_type(ctx: FileCtx, node: cst.Assign) -> str:
-    """Infer the annotation for a top-level module assignment, or ``""``."""
     if len(node.targets) != 1:
         return ""
     tgt = node.targets[0].target
@@ -2952,8 +3134,6 @@ def module_assign_type(ctx: FileCtx, node: cst.Assign) -> str:
 
 
 class _LocalTypesCollector(cst.CSTVisitor):
-    """Collect inferred types of local variables inside one function body."""
-
     def __init__(self, ctx: FileCtx) -> None:
         self._ctx = ctx
         self.out: dict[str, str] = {}
@@ -2974,7 +3154,7 @@ class _LocalTypesCollector(cst.CSTVisitor):
                 merged = merge_generics(prev, typ)
                 if merged is not None:
                     self.out[name] = merged
-                elif {prev, typ} <= NUMERIC:
+                elif prev in NUMERIC and typ in NUMERIC:
                     self.out[name] = "float"
                 else:
                     self.out[name] = "Any"
@@ -3007,14 +3187,12 @@ class _LocalTypesCollector(cst.CSTVisitor):
 
 
 def collect_local_types(ctx: FileCtx, func: cst.FunctionDef) -> dict[str, str]:
-    """Infer types of simple local variables inside ``func``."""
     collector = _LocalTypesCollector(ctx)
     func.body.visit(collector)
     return collector.out
 
 
-def infer_with_item(ctx: FileCtx, expr: cst.BaseExpression) -> str:
-    """Infer the context-manager variable type bound in a ``with`` statement."""
+def infer_with_item(ctx: FileCtx, expr: cst.CSTNode) -> str:
     if isinstance(expr, cst.Call):
         if isinstance(expr.func, cst.Name) and expr.func.value == "open":
             return "TextIO"
@@ -3025,8 +3203,6 @@ def infer_with_item(ctx: FileCtx, expr: cst.BaseExpression) -> str:
 
 
 class _LocalReturnsCollector(cst.CSTVisitor):
-    """Collect return types of nested functions inside an enclosing function."""
-
     def __init__(self, ctx: FileCtx) -> None:
         self._ctx = ctx
         self.out: dict[str, str] = {}
@@ -3041,14 +3217,12 @@ class _LocalReturnsCollector(cst.CSTVisitor):
 
 
 def infer_local_returns(ctx: FileCtx, func: cst.FunctionDef) -> dict[str, str]:
-    """Return inferred return types of nested functions inside ``func``."""
     collector = _LocalReturnsCollector(ctx)
     func.body.visit(collector)
     return collector.out
 
 
 def set_class_attr_types(ctx: FileCtx, cls_node: cst.ClassDef | None) -> None:
-    """Refresh ``ctx.class_attr_types`` from annotated class attributes."""
     ctx.class_attr_types = {}
     if cls_node is None:
         return
@@ -3061,7 +3235,6 @@ def set_class_attr_types(ctx: FileCtx, cls_node: cst.ClassDef | None) -> None:
 
 
 def local_method_returns(ctx: FileCtx, cls_node: cst.ClassDef) -> dict[str, str]:
-    """Return explicit or inferred return types for methods of ``cls_node``."""
     out: dict[str, str] = {}
     saved_bases, saved_attr = ctx.class_bases, ctx.class_attr_types
     ctx.class_bases = [node_code(ctx.tree, b.value) for b in cls_node.bases]
@@ -3079,8 +3252,6 @@ def local_method_returns(ctx: FileCtx, cls_node: cst.ClassDef) -> dict[str, str]
 
 
 class _ModuleClassesCollector(cst.CSTVisitor):
-    """Map each class in the module to its defined method names."""
-
     def __init__(self) -> None:
         self.classes: dict[str, set[str]] = {}
 
@@ -3092,15 +3263,12 @@ class _ModuleClassesCollector(cst.CSTVisitor):
 
 
 def collect_module_classes(ctx: FileCtx) -> dict[str, set[str]]:
-    """Map each class name in the module to the set of methods it defines."""
     collector = _ModuleClassesCollector()
     ctx.tree.visit(collector)
     return collector.classes
 
 
 class _AllClassReturnsCollector(cst.CSTVisitor):
-    """Collect per-class method return types across the module."""
-
     def __init__(self, ctx: FileCtx) -> None:
         self._ctx = ctx
         self.out: dict[str, dict[str, str]] = {}
@@ -3112,15 +3280,12 @@ class _AllClassReturnsCollector(cst.CSTVisitor):
 
 
 def collect_all_class_returns(ctx: FileCtx) -> dict[str, dict[str, str]]:
-    """Collect method return types keyed by class name."""
     collector = _AllClassReturnsCollector(ctx)
     ctx.tree.visit(collector)
     return collector.out
 
 
 class _CommonMethodReturnsCollector(cst.CSTVisitor):
-    """Collect inferred method return types across classes for ``self.x()`` calls."""
-
     def __init__(self, ctx: FileCtx) -> None:
         self._ctx = ctx
         self._bases_stack: list[list[str]] = []
@@ -3147,7 +3312,6 @@ class _CommonMethodReturnsCollector(cst.CSTVisitor):
 
 
 def collect_method_returns(ctx: FileCtx) -> dict[str, str]:
-    """Return the most common inferred return type for each method name."""
     collector = _CommonMethodReturnsCollector(ctx)
     ctx.tree.visit(collector)
     out: dict[str, str] = {}
@@ -3160,7 +3324,6 @@ def collect_method_returns(ctx: FileCtx) -> dict[str, str]:
 
 
 def _spaced_equal(equal: cst.AssignEqual) -> cst.AssignEqual:
-    """Ensure ``=`` has separating spaces while preserving comment whitespace."""
     before = (
         cst.SimpleWhitespace(" ")
         if isinstance(equal.whitespace_before, cst.SimpleWhitespace) and not equal.whitespace_before.value
@@ -3174,18 +3337,17 @@ def _spaced_equal(equal: cst.AssignEqual) -> cst.AssignEqual:
     return equal.with_changes(whitespace_before=before, whitespace_after=after)
 
 
-def _assign_to_annassign(
-    ctx: FileCtx,
-    assign: cst.Assign,
-    typ: str,
-) -> cst.AnnAssign:
-    """Convert a single-target ``Assign`` node into an ``AnnAssign`` node."""
+def _assign_to_annassign(ctx: FileCtx, assign: cst.Assign, typ: str) -> cst.CSTNode:
     tgt = assign.targets[0]
     before = cst.SimpleWhitespace(" ") if not tgt.whitespace_before_equal.value else tgt.whitespace_before_equal
     after = cst.SimpleWhitespace(" ") if not tgt.whitespace_after_equal.value else tgt.whitespace_after_equal
+    try:
+        ann_expr = cst.parse_expression(typ, config=ctx.tree.config_for_parsing)
+    except cst.ParserSyntaxError:
+        return assign
     return cst.AnnAssign(
         target=tgt.target,
-        annotation=cst.Annotation(annotation=cst.parse_expression(typ, config=ctx.tree.config_for_parsing)),
+        annotation=cst.Annotation(annotation=ann_expr),
         value=assign.value,
         equal=cst.AssignEqual(whitespace_before=before, whitespace_after=after),
         semicolon=assign.semicolon,
@@ -3193,14 +3355,7 @@ def _assign_to_annassign(
 
 
 class _InitAssignCollector(cst.CSTVisitor):
-    """Collect ``self.attr = value`` assignments inside ``__init__``."""
-
-    def __init__(
-        self,
-        ctx: FileCtx,
-        annotated: set[str],
-        out: dict[int, tuple[str, str]],
-    ) -> None:
+    def __init__(self, ctx: FileCtx, annotated: set[str], out: dict[int, tuple[str, str]]) -> None:
         self._ctx = ctx
         self._annotated = annotated
         self._out = out
@@ -3244,8 +3399,6 @@ class _FuncState:
 
 
 class _AnnotateTransformer(cst.CSTTransformer):
-    """LibCST transformer that inserts inferred annotations across a module."""
-
     def __init__(self, ctx: FileCtx) -> None:
         self.ctx = ctx
         self.edits: list[Edit] = []
@@ -3352,17 +3505,17 @@ class _AnnotateTransformer(cst.CSTTransformer):
         typ = p_annots.get(key, "")
         if not typ:
             return param
-        ann_expr = cst.parse_expression(self.ctx.request(typ), config=self.ctx.tree.config_for_parsing)
+        try:
+            ann_expr = cst.parse_expression(self.ctx.request(typ), config=self.ctx.tree.config_for_parsing)
+        except cst.ParserSyntaxError:
+            return param
         self.edits.append(Edit("param", f"{func_name}({key}): {typ}"))
         equal = (
             _spaced_equal(param.equal)
             if param.default is not None and isinstance(param.equal, cst.AssignEqual)
             else param.equal
         )
-        return param.with_changes(
-            annotation=cst.Annotation(annotation=ann_expr),
-            equal=equal,
-        )
+        return param.with_changes(annotation=cst.Annotation(annotation=ann_expr), equal=equal)
 
     @override
     def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
@@ -3377,23 +3530,13 @@ class _AnnotateTransformer(cst.CSTTransformer):
         new_posonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.posonly_params]
         new_pos = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.params]
         new_star_arg = (
-            self._annotate_param(
-                params.star_arg,
-                f"*{params.star_arg.name.value}",
-                fname,
-                p_annots,
-            )
+            self._annotate_param(params.star_arg, f"*{params.star_arg.name.value}", fname, p_annots)
             if isinstance(params.star_arg, cst.Param)
             else params.star_arg
         )
         new_kwonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.kwonly_params]
         new_star_kwarg = (
-            self._annotate_param(
-                params.star_kwarg,
-                f"**{params.star_kwarg.name.value}",
-                fname,
-                p_annots,
-            )
+            self._annotate_param(params.star_kwarg, f"**{params.star_kwarg.name.value}", fname, p_annots)
             if params.star_kwarg is not None
             else None
         )
@@ -3406,25 +3549,33 @@ class _AnnotateTransformer(cst.CSTTransformer):
         )
         updated_returns = updated_node.returns
         if original_node.returns is None and state.return_annot:
-            ret_expr = cst.parse_expression(
-                self.ctx.request(state.return_annot),
-                config=self.ctx.tree.config_for_parsing,
-            )
-            updated_returns = cst.Annotation(annotation=ret_expr)
-            self.edits.append(Edit("return", f"{fname} -> {state.return_annot}"))
+            try:
+                ret_expr = cst.parse_expression(
+                    self.ctx.request(state.return_annot),
+                    config=self.ctx.tree.config_for_parsing,
+                )
+            except cst.ParserSyntaxError:
+                ret_expr = None
+            if ret_expr is not None:
+                updated_returns = cst.Annotation(annotation=ret_expr)
+                self.edits.append(Edit("return", f"{fname} -> {state.return_annot}"))
         return updated_node.with_changes(params=updated_params, returns=updated_returns)
 
     @override
-    def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.BaseSmallStatement:
+    def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.CSTNode:
         key = id(original_node)
         if key in self._module_annots:
             var_name, typ = self._module_annots[key]
-            self.edits.append(Edit("module", f"{var_name}: {typ}"))
-            return _assign_to_annassign(self.ctx, updated_node, typ)
+            res = _assign_to_annassign(self.ctx, updated_node, typ)
+            if res is not updated_node:
+                self.edits.append(Edit("module", f"{var_name}: {typ}"))
+            return res
         if key in self._attr_annots:
             attr_name, typ = self._attr_annots[key]
-            self.edits.append(Edit("attr", f"self.{attr_name}: {typ}"))
-            return _assign_to_annassign(self.ctx, updated_node, typ)
+            res = _assign_to_annassign(self.ctx, updated_node, typ)
+            if res is not updated_node:
+                self.edits.append(Edit("attr", f"self.{attr_name}: {typ}"))
+            return res
         return updated_node
 
 
@@ -3436,10 +3587,6 @@ def _apply_needed_imports(
     need_path: bool,
     need_future: bool,
 ) -> tuple[cst.Module, list[str]]:
-    """Insert missing typing, ``re``, ``Path``, and ``__future__`` imports."""
-    from libcst.codemod import CodemodContext
-    from libcst.codemod.visitors import AddImportsVisitor
-
     defined = names_defined_in(tree)
     missing_typing = sorted(n for n in typing_names if n and n not in defined)
     add_path = need_path and "Path" not in defined
@@ -3467,13 +3614,10 @@ def _apply_needed_imports(
 
 
 def _string_names(text: str) -> set[str]:
-    """Extract root identifiers referenced inside a stringified annotation."""
     return {m.group(0).split(".")[0] for m in _NAME_LEAF_RE.finditer(text)}
 
 
 class _AnnotationRefCollector(cst.CSTVisitor):
-    """Collect root identifiers referenced within annotation expressions."""
-
     def __init__(self) -> None:
         self.used: set[str] = set()
 
@@ -3506,8 +3650,6 @@ class _AnnotationRefCollector(cst.CSTVisitor):
 
 
 class _ModuleAnnotationCollector(cst.CSTVisitor):
-    """Walk all annotation positions in a CST module."""
-
     def __init__(self) -> None:
         self.used: set[str] = set()
         self._ref = _AnnotationRefCollector()
@@ -3537,40 +3679,35 @@ class _ModuleAnnotationCollector(cst.CSTVisitor):
 
 
 def annotations_in(tree: cst.Module) -> set[str]:
-    """Return every root name referenced by annotations in ``tree``."""
     collector = _ModuleAnnotationCollector()
     tree.visit(collector)
     return collector.used
 
 
-def repair_imports(text: str) -> tuple[str, list[str]]:
-    """Re-add typing, ``Path``, or ``re`` imports missing for existing annotations."""
-    tree = cst.parse_module(text)
-    used = annotations_in(tree)
-    defined = names_defined_in(tree)
+def repair_imports(text: str, *, tree: cst.Module | None = None) -> tuple[cst.Module, str, list[str]]:
+    parsed = cst.parse_module(text) if tree is None else tree
+    used = annotations_in(parsed)
+    defined = names_defined_in(parsed)
     missing = sorted(n for n in used if n not in defined and n in TYPING_NAMES)
-    uses_re = _RE_USAGE_RE.search(text) is not None
     need_path = "Path" in used and "Path" not in defined
-    need_re = "re" not in defined and uses_re
+    # Fixed bug: only add `import re` if `re` appears in annotations, not comments/strings!
+    need_re = "re" in used and "re" not in defined
     updated, added = _apply_needed_imports(
-        tree,
+        parsed,
         typing_names=missing,
         need_re=need_re,
         need_path=need_path,
         need_future=False,
     )
-    return updated.code, added
+    return updated, (updated.code if added else text), added
 
 
-def annotate_source(
-    ctx: FileCtx,
-    *,
-    add_future: bool = True,
-) -> tuple[str, list[Edit], list[str]]:
-    """Run one annotation pass over ``ctx`` and return text, edits, and imports."""
+def annotate_source(ctx: FileCtx, *, add_future: bool = True) -> tuple[cst.Module, str, list[Edit], list[str]]:
     transformer = _AnnotateTransformer(ctx)
     updated_tree = ctx.tree.visit(transformer)
     edits = transformer.edits
+    if not edits:
+        return ctx.tree, ctx.text, [], []
     need_future = (
         add_future and any("|" in e.detail for e in edits) and not ctx.future_annotations and ctx.style == "pep604"
     )
@@ -3581,674 +3718,1249 @@ def annotate_source(
         need_path=ctx.need_path,
         need_future=need_future,
     )
-    return final_tree.code, edits, imports_added
+    return final_tree, final_tree.code, edits, imports_added
 
 
-# ---------------------------------------------------------------------------
-# Strip mode
-# ---------------------------------------------------------------------------
-
-
-def _annotation_driven_class(node: cst.ClassDef) -> bool:
-    """Return True when a class body's annotations double as runtime API."""
-    for dec in node.decorators:
-        target = dec.decorator
-        callee = target.func if isinstance(target, cst.Call) else target
-        name = dotted_name(callee) if isinstance(callee, (cst.Name, cst.Attribute)) else ""
-        if name and name.rsplit(".", 1)[-1] in ANNOTATION_DRIVEN_DECORATORS:
-            return True
-    for base in node.bases:
-        name = dotted_name(base.value)
-        if name and name.rsplit(".", 1)[-1] in ANNOTATION_DRIVEN_BASES:
-            return True
-    return False
-
-
-class _AnnotationRemover(cst.CSTTransformer):
-    """LibCST transformer that removes existing type annotations from a module.
-    Class-field annotations of annotation-driven classes (``@dataclass``,
-    ``NamedTuple``, ``TypedDict``, pydantic-style bases) are preserved because
-    those frameworks read ``__annotations__`` at runtime and would break.
-    """
-
-    def __init__(self, module: cst.Module) -> None:
-        self._module = module
-        self.edits: list[Edit] = []
-        self._func_names: list[str] = []
-        self._sensitive: list[bool] = []
-
+class _AnnotationStripper(cst.CSTTransformer):
     @override
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
-        self._sensitive.append(_annotation_driven_class(node))
-        return True
-
-    @override
-    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
+    def leave_Param(self, original_node: cst.Param, updated_node: cst.Param) -> cst.Param:
         del original_node
-        self._sensitive.pop()
-        return updated_node
-
-    @override
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-        self._func_names.append(node.name.value)
-        self._sensitive.append(False)
-        return True
+        return updated_node.with_changes(annotation=None)
 
     @override
     def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-        fname = self._func_names.pop()
-        self._sensitive.pop()
-        if original_node.returns is not None:
-            old = node_code(self._module, original_node.returns.annotation)
-            self.edits.append(Edit("strip-return", f"{fname} -> {old}"))
-            return updated_node.with_changes(returns=None)
-        return updated_node
-
-    @override
-    def leave_Param(self, original_node: cst.Param, updated_node: cst.Param) -> cst.Param:
-        if original_node.annotation is None:
-            return updated_node
-        fname = self._func_names[-1] if self._func_names else "<module>"
-        pname = original_node.name.value
-        old = node_code(self._module, original_node.annotation.annotation)
-        self.edits.append(Edit("strip-param", f"{fname}({original_node.star}{pname}): {old}"))
-        return updated_node.with_changes(annotation=None)
+        del original_node
+        return updated_node.with_changes(returns=None)
 
     @override
     def leave_AnnAssign(
         self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
-    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
-        # Inside an annotation-driven class body we must preserve the field
-        # annotation (it is runtime API for dataclass / TypedDict / pydantic).
-        if self._sensitive and self._sensitive[-1]:
-            return updated_node
-        name = node_code(self._module, original_node.target)
-        old = node_code(self._module, original_node.annotation.annotation)
-        self.edits.append(Edit("strip-ann", f"{name}: {old}"))
-        if original_node.value is None:
-            # Bare `x: int` annotation. Removing it changes runtime semantics
-            # (e.g. module-level name would no longer exist), so we skip it.
-            return updated_node
-        # `x: int = value` -> `x = value`
+    ) -> cst.CSTNode | cst.RemovalSentinel:
+        del original_node
+        if updated_node.value is None:
+            return cst.RemoveFromParent()
         return cst.Assign(
-            targets=[cst.AssignTarget(target=original_node.target)],
-            value=original_node.value,
+            targets=[cst.AssignTarget(target=updated_node.target)],
+            value=updated_node.value,
         )
 
-
-def strip_annotations(text: str) -> tuple[str, list[Edit]]:
-    """Remove all type annotations from ``text`` (except runtime-API fields)."""
-    tree = cst.parse_module(text)
-    remover = _AnnotationRemover(tree)
-    new_tree = tree.visit(remover)
-    return new_tree.code, remover.edits
-
-
-# ---------------------------------------------------------------------------
-# Cache / resume support
-# ---------------------------------------------------------------------------
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    @override
+    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
+        del original_node
+        kept_stmts = []
+        for stmt in updated_node.body:
+            if isinstance(stmt, cst.SimpleStatementLine):
+                kept = [s for s in stmt.body if not isinstance(s, (cst.Import, cst.ImportFrom))]
+                if kept:
+                    kept_stmts.append(stmt.with_changes(body=kept))
+            else:
+                kept_stmts.append(stmt)
+        return updated_node.with_changes(body=kept_stmts)
 
 
-@dataclass(slots=True)
-class CacheEntry:
-    src_sha256: str
-    out_sha256: str
-    status: str
-    edits: list[str]
-    imports: list[str]
-    timestamp: float
-    elapsed: float
-    error: str = ""
-    diff: list[str] = field(default_factory=list)
-    added: int = 0
-    removed: int = 0
+def _cst_structure(node: object) -> object:
+    if isinstance(node, cst.CSTNode):
+        fields = filter_node_fields(node, show_defaults=False, show_syntax=False, show_whitespace=False)
+        return (
+            type(node).__name__,
+            tuple((f.name, _cst_structure(cast("object", getattr(node, f.name)))) for f in fields),
+        )
+    if isinstance(node, (list, tuple)):
+        return tuple(_cst_structure(item) for item in node)
+    return node
 
 
-class ResumeCache:
-    """Persistent per-file cache for resuming interrupted runs.
-
-    The cache file is JSON of the form::
-
-        {"version": 1, "updated": "...", "entries": {abs_path: {...}}}
-
-    A cache entry is considered valid on resume when the file's current
-    ``src_sha256`` matches the recorded one **and** the recorded status is not
-    an error. ``flush`` writes atomically (``tmp`` → ``replace``).
-    """
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.entries: dict[str, CacheEntry] = {}
-        self._dirty = False
-        self._lock = threading.Lock()
-        self._load()
-
-    def _load(self) -> None:
-        if not self.path.exists():
-            return
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if raw.get("version") != CACHE_VERSION:
-            return
-        for key, val in (raw.get("entries") or {}).items():
-            try:
-                self.entries[key] = CacheEntry(
-                    src_sha256=val["src_sha256"],
-                    out_sha256=val["out_sha256"],
-                    status=val["status"],
-                    edits=list(val.get("edits", [])),
-                    imports=list(val.get("imports", [])),
-                    timestamp=float(val.get("timestamp", 0.0)),
-                    elapsed=float(val.get("elapsed", 0.0)),
-                    error=val.get("error", ""),
-                    diff=list(val.get("diff", [])),
-                    added=int(val.get("added", 0)),
-                    removed=int(val.get("removed", 0)),
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-
-    def get(self, key: str) -> CacheEntry | None:
-        with self._lock:
-            return self.entries.get(key)
-
-    def put(self, key: str, entry: CacheEntry) -> None:
-        with self._lock:
-            self.entries[key] = entry
-            self._dirty = True
-
-    def __contains__(self, key: str) -> bool:
-        with self._lock:
-            return key in self.entries
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self.entries)
-
-    def flush(self, *, force: bool = False) -> None:
-        with self._lock:
-            if not self._dirty and not force:
-                return
-            snapshot = dict(self.entries)
-            self._dirty = False
-        payload = {
-            "version": CACHE_VERSION,
-            "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "entries": {k: asdict(v) for k, v in snapshot.items()},
-        }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        try:
-            tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError as exc:
-            logger.warning(f"Failed to flush cache to {self.path}: {exc}")
+def _normalize_cst(tree: cst.Module) -> object:
+    return _cst_structure(tree.visit(_AnnotationStripper()))
 
 
-# ---------------------------------------------------------------------------
-# File processing
-# ---------------------------------------------------------------------------
+def check_equivalence(old: cst.Module, new_text: str) -> tuple[bool, str]:
+    try:
+        new_tree = cst.parse_module(new_text)
+    except (cst.ParserSyntaxError, SyntaxError) as e:
+        return False, f"syntax error after edit: {e}"
+    if _normalize_cst(old) != _normalize_cst(new_tree):
+        return False, "CST changed beyond annotations"
+    return True, ""
 
 
-def _diff_lines(old: str, new: str, path: Path) -> Iterator[str]:
-    """Yield unified diff lines for ``old`` → ``new``."""
-    old_lines = old.splitlines(keepends=True)
-    new_lines = new.splitlines(keepends=True)
-    yield from difflib.unified_diff(
-        old_lines,
-        new_lines,
-        fromfile=str(path),
-        tofile=str(path),
-        n=3,
+class _TypeParamCollector(cst.CSTVisitor):
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    @override
+    def visit_TypeParameters(self, node: cst.TypeParameters) -> bool:
+        for tp in node.params:
+            self.names.add(tp.param.name.value)
+        return True
+
+
+def type_param_names(tree: cst.Module) -> set[str]:
+    collector = _TypeParamCollector()
+    tree.visit(collector)
+    return collector.names
+
+
+def introduced_annotation_names(old_tree: cst.Module, new_tree: cst.Module) -> set[str]:
+    before = annotations_in(old_tree)
+    after = annotations_in(new_tree)
+    defined = names_defined_in(new_tree) | type_param_names(new_tree)
+    return {name for name in after - before if name not in defined}
+
+
+def encoding_problem(encoding: str, text: str) -> str:
+    try:
+        raw = text.encode(encoding)
+    except (UnicodeEncodeError, LookupError) as e:
+        return f"cannot encode as {encoding}: {e}"
+    try:
+        decoded = raw.decode(encoding)
+    except UnicodeDecodeError as e:
+        return f"cannot round-trip {encoding}: {e}"
+    if decoded != text:
+        return f"encoding round-trip through {encoding} altered the text"
+    return ""
+
+
+def validate_result(ctx: FileCtx, path: Path, new_text: str, *, new_tree: cst.Module | None = None) -> tuple[str, str]:
+    try:
+        tree = cst.parse_module(new_text) if new_tree is None else new_tree
+    except (cst.ParserSyntaxError, SyntaxError) as e:
+        return "compile-error", f"syntax error after edit: {e}"
+    if _normalize_cst(ctx.tree) != _normalize_cst(tree):
+        return "rejected", "CST changed beyond annotations"
+    try:
+        compile(new_text, str(path), "exec")
+    except SyntaxError as e:
+        return "compile-error", f"result does not compile: {e}"
+    introduced = introduced_annotation_names(ctx.tree, tree)
+    if introduced:
+        names_list = ", ".join(sorted(introduced))
+        return "undefined-name", f"annotation(s) use undefined name(s): {names_list}"
+    problem = encoding_problem(ctx.encoding, new_text)
+    if problem:
+        return "encoding-error", problem
+    return "changed", ""
+
+
+def merge_edits(first: Sequence[Edit], second: Sequence[Edit]) -> list[Edit]:
+    seen = {(e.kind, e.detail) for e in first}
+    out = list(first)
+    for e in second:
+        if (e.kind, e.detail) not in seen:
+            seen.add((e.kind, e.detail))
+            out.append(e)
+    return out
+
+
+def load_for_run(
+    path: Path,
+    text: str | None = None,
+    encoding: str = "",
+    *,
+    style: str = "auto",
+    raw: bytes | None = None,
+    tree: cst.Module | None = None,
+) -> FileCtx:
+    if tree is not None and text is not None:
+        ctx = build_ctx(path, text, encoding or "utf-8", style_override=style, tree=tree)
+    elif text is not None:
+        ctx = build_ctx(path, text, encoding or "utf-8", style_override=style)
+    else:
+        ctx = load_ctx(path, style_override=style, raw=raw)
+    ctx.module_classes = collect_module_classes(ctx)
+    ctx.class_method_returns_all = collect_all_class_returns(ctx)
+    ctx.method_returns = collect_method_returns(ctx)
+    return ctx
+
+
+def run_pass(
+    ctx: FileCtx,
+    passes: int,
+    *,
+    style: str = "auto",
+    add_future: bool = True,
+) -> tuple[cst.Module, str, list[Edit], list[str]]:
+    tree, text, edits, imports = annotate_source(ctx, add_future=add_future)
+    if not edits:
+        return tree, text, [], []
+    all_edits, all_imports = list(edits), list(imports)
+    for _ in range(max(0, passes - 1)):
+        following = load_for_run(ctx.path, text, ctx.encoding, style=style, tree=tree)
+        next_tree, next_text, next_edits, next_imports = annotate_source(following, add_future=add_future)
+        if not next_edits or next_text == text:
+            break
+        tree = next_tree
+        text = next_text
+        all_edits = merge_edits(all_edits, next_edits)
+        all_imports.extend(i for i in next_imports if i not in all_imports)
+    return tree, text, all_edits, all_imports
+
+
+def infer_file_text(
+    ctx: FileCtx,
+    passes: int,
+    *,
+    style: str = "auto",
+    add_future: bool = True,
+) -> tuple[cst.Module, str, list[Edit], list[str]]:
+    merged_tree, merged_text, merged_edits, merged_imports = run_pass(ctx, passes, style=style, add_future=add_future)
+    if not merged_edits:
+        return merged_tree, merged_text, merged_edits, merged_imports
+    repaired_tree, repaired, extra = repair_imports(merged_text, tree=merged_tree)
+    if extra and repaired != merged_text:
+        return repaired_tree, repaired, merged_edits, merged_imports + extra
+    return merged_tree, merged_text, merged_edits, merged_imports
+
+
+def unified_diff(old_text: str, new_text: str, path: Path, context: int = 3) -> list[str]:
+    return list(
+        difflib.unified_diff(
+            old_text.splitlines(keepends=True),
+            new_text.splitlines(keepends=True),
+            fromfile=str(path),
+            tofile=f"{path} (annotated)",
+            n=context,
+        )
     )
 
 
-def _annotate_file(path: Path, opts: dict, started: float) -> dict:
-    """Run the annotation pipeline on one file and return a result dict."""
-    raw = path.read_bytes()
-    parsed = cst.parse_module(raw)
-    original_code = parsed.code
-    original_sha = _sha256_bytes(original_code.encode(parsed.encoding))
-    src_sha = _sha256_bytes(raw)
+def diff_stats(lines: Sequence[str]) -> tuple[int, int]:
+    added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
+    removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+    return added, removed
 
-    style = opts.get("style", "auto")
-    add_future = opts.get("add_future", True)
-    max_passes = max(1, int(opts.get("passes", DEFAULT_PASSES)))
-    check = opts.get("check", False)
-    in_place = opts.get("in_place", False) and not check
 
-    current_text = original_code
-    all_edits: list[str] = []
-    all_imports: list[str] = []
+def color_enabled(mode: str, stream: object) -> bool:
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
+    no_color = os.environ.get("NO_COLOR", "")
+    if bool(no_color) or os.environ.get("TERM") == "dumb":
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(isatty()) if callable(isatty) else False
 
-    for _pass in range(max_passes):
-        ctx = build_ctx(path, current_text, parsed.encoding, style_override=style)
-        new_text, edits, imports = annotate_source(ctx, add_future=add_future)
-        if not edits:
-            # Nothing to add: no need to keep iterating.
-            break
-        all_edits.extend(e.detail for e in edits)
-        all_imports.extend(imports)
-        if new_text == current_text:
-            # No textual change despite edits; stop to avoid infinite loop.
-            break
-        current_text = new_text
 
-    # Repair imports that annotations need but that the pass may have missed.
-    try:
-        current_text, more_imports = repair_imports(current_text)
-        all_imports.extend(more_imports)
-    except Exception:
-        pass
+def _paint(text: str, code: str, *, enabled: bool) -> str:
+    body = text.rstrip("\r\n")
+    ending = text[len(body) :]
+    if not enabled or not body:
+        return text
+    return f"{code}{body}{ANSI_RESET}{ending}"
 
-    out_sha = _sha256_bytes(current_text.encode(parsed.encoding))
-    changed = out_sha != original_sha
 
-    result: dict = {
+def _split_marker(line: str) -> tuple[str, str, str]:
+    body = line.rstrip("\r\n")
+    return body[:1], body[1:], line[len(body) :]
+
+
+def emphasize_pair(old_line: str, new_line: str, *, enabled: bool) -> tuple[str, str]:
+    if not enabled:
+        return old_line, new_line
+    old_marker, old_body, old_end = _split_marker(old_line)
+    new_marker, new_body, new_end = _split_marker(new_line)
+    matcher = difflib.SequenceMatcher(None, old_body, new_body, autojunk=False)
+    if matcher.ratio() < MIN_DIFF_MATCH_RATIO:
+        return (
+            _paint(old_line, DIFF_STYLES["del"], enabled=True),
+            _paint(new_line, DIFF_STYLES["add"], enabled=True),
+        )
+    old_parts: list[str] = []
+    new_parts: list[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        old_seg, new_seg = old_body[i1:i2], new_body[j1:j2]
+        if tag == "equal":
+            old_parts.append(old_seg)
+            new_parts.append(new_seg)
+            continue
+        if old_seg:
+            old_parts.append(f"{ANSI_BOLD}{old_seg}{ANSI_RESET}{DIFF_STYLES['del']}")
+        if new_seg:
+            new_parts.append(f"{ANSI_BOLD}{new_seg}{ANSI_RESET}{DIFF_STYLES['add']}")
+    old_out = f"{DIFF_STYLES['del']}{old_marker}{''.join(old_parts)}{ANSI_RESET}{old_end}"
+    new_out = f"{DIFF_STYLES['add']}{new_marker}{''.join(new_parts)}{ANSI_RESET}{new_end}"
+    return old_out, new_out
+
+
+def colorize_diff(lines: Sequence[str], *, enabled: bool) -> list[str]:
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        paired = (
+            line.startswith("-")
+            and not line.startswith("---")
+            and following.startswith("+")
+            and not following.startswith("+++")
+        )
+        if paired:
+            old_out, new_out = emphasize_pair(line, following, enabled=enabled)
+            out.extend((old_out, new_out))
+            index += 2
+            continue
+        if line.startswith(("---", "+++")):
+            out.append(_paint(line, DIFF_STYLES["file"], enabled=enabled))
+        elif line.startswith("@@"):
+            out.append(_paint(line, DIFF_STYLES["hunk"], enabled=enabled))
+        elif line.startswith("+"):
+            out.append(_paint(line, DIFF_STYLES["add"], enabled=enabled))
+        elif line.startswith("-"):
+            out.append(_paint(line, DIFF_STYLES["del"], enabled=enabled))
+        elif line.startswith("\\"):
+            out.append(_paint(line, DIFF_STYLES["meta"], enabled=enabled))
+        else:
+            out.append(_paint(line, DIFF_STYLES["ctx"], enabled=enabled))
+        index += 1
+    return out
+
+
+def emit_diff(result: FileResult, *, enabled: bool, stream: object = None) -> None:
+    diff = result.get("diff", [])
+    if not diff:
+        return
+    out = sys.stdout if stream is None else stream
+    heading = f"{result['file']}  (+{result.get('added', 0)}/-{result.get('removed', 0)})"
+    out.write(_paint(heading + "\n", f"{ANSI_BOLD}{DIFF_STYLES['file']}", enabled=enabled))  # type: ignore[attr-defined]
+    for line in colorize_diff(diff, enabled=enabled):
+        out.write(line if line.endswith("\n") else line + "\n")  # type: ignore[attr-defined]
+
+
+def emit_diffs(results: Sequence[FileResult], color: str, *, to_stderr: bool = False) -> None:
+    stream = sys.stderr if to_stderr else sys.stdout
+    enabled = color_enabled(color, stream)
+    for result in results:
+        emit_diff(result, enabled=enabled, stream=stream)
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.annot.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def finalize_report(
+    info: FileResult,
+    path: Path,
+    ctx: FileCtx,
+    new_text: str,
+    edits: list[Edit],
+    imports: list[str],
+    write: bool,
+    want_diff: bool = False,
+    *,
+    backup: bool = False,
+    diff_context: int = 3,
+    new_tree: cst.Module | None = None,
+) -> FileResult:
+    if not edits:
+        info["status"] = "no-change"
+        return info
+    status, reason = validate_result(ctx, path, new_text, new_tree=new_tree)
+    if status != "changed":
+        info["status"] = status
+        info["error"] = reason + " (file left untouched)"
+        info["edits"] = [f"{e.kind}:{e.detail}" for e in edits]
+        return info
+    info["status"] = "changed"
+    info["edits"] = [f"{e.kind}:{e.detail}" for e in edits]
+    info["imports"] = imports
+    if want_diff:
+        diff = unified_diff(ctx.text, new_text, path, context=diff_context)
+        added, removed = diff_stats(diff)
+        info["diff"] = diff
+        info["added"] = added
+        info["removed"] = removed
+    if write:
+        try:
+            if backup:
+                backup_path = path.with_name(f"{path.name}.bak")
+                shutil.copy2(path, backup_path)
+                info["backup"] = str(backup_path)
+            _atomic_write_bytes(path, new_text.encode(ctx.encoding))
+        except OSError as e:
+            info["status"] = "io-error"
+            info["error"] = f"failed writing file: {e}"
+    return info
+
+
+def process_file(
+    path: Path,
+    write: bool,
+    passes: int = DEFAULT_PASSES,
+    want_diff: bool = False,
+    *,
+    backup: bool = False,
+    style: str = "auto",
+    add_future: bool = True,
+    diff_context: int = 3,
+    raw_bytes: bytes | None = None,
+) -> tuple[FileResult, dict[str, object] | None]:
+    t0 = time.perf_counter()
+    info: FileResult = {
         "file": str(path),
-        "status": "changed" if changed else "unchanged",
-        "edits": all_edits,
-        "imports": all_imports,
-        "error": "",
-        "src_sha256": src_sha,
-        "out_sha256": out_sha,
-        "elapsed": time.monotonic() - started,
-    }
-
-    if changed:
-        if opts.get("diff"):
-            diff = list(_diff_lines(original_code, current_text, path))
-            result["diff"] = diff
-            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
-            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
-        if in_place:
-            if opts.get("backup"):
-                backup = path.with_suffix(path.suffix + ".bak")
-                backup.write_bytes(raw)
-                result["backup"] = str(backup)
-            path.write_bytes(current_text.encode(parsed.encoding))
-            result["status"] = "written"
-
-    return result
-
-
-def _strip_file(path: Path, opts: dict, started: float) -> dict:
-    """Run the strip pipeline on one file and return a result dict."""
-    raw = path.read_bytes()
-    parsed = cst.parse_module(raw)
-    original_code = parsed.code
-    original_sha = _sha256_bytes(original_code.encode(parsed.encoding))
-    src_sha = _sha256_bytes(raw)
-
-    new_text, edits = strip_annotations(original_code)
-    out_sha = _sha256_bytes(new_text.encode(parsed.encoding))
-    changed = out_sha != original_sha
-
-    result: dict = {
-        "file": str(path),
-        "status": "changed" if changed else "unchanged",
-        "edits": [e.detail for e in edits],
+        "status": "",
+        "edits": [],
         "imports": [],
         "error": "",
-        "src_sha256": src_sha,
-        "out_sha256": out_sha,
-        "elapsed": time.monotonic() - started,
     }
-
-    if changed:
-        if opts.get("diff"):
-            diff = list(_diff_lines(original_code, new_text, path))
-            result["diff"] = diff
-            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
-            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
-        if opts.get("in_place") and not opts.get("check"):
-            if opts.get("backup"):
-                backup = path.with_suffix(path.suffix + ".bak")
-                backup.write_bytes(raw)
-                result["backup"] = str(backup)
-            path.write_bytes(new_text.encode(parsed.encoding))
-            result["status"] = "written"
-
-    return result
-
-
-def _process_file_worker(path_str: str, opts: dict) -> dict:
-    """Worker entry point (must be importable for ``ProcessPoolExecutor``)."""
-    path = Path(path_str)
-    started = time.monotonic()
     try:
-        if opts.get("strip"):
-            return _strip_file(path, opts, started)
-        return _annotate_file(path, opts, started)
-    except cst.ParserSyntaxError as exc:
-        return {
-            "file": str(path),
-            "status": "parse-error",
-            "edits": [],
-            "imports": [],
-            "error": f"ParserSyntaxError: {exc}",
-            "src_sha256": "",
-            "out_sha256": "",
-            "elapsed": time.monotonic() - started,
-        }
-    except Exception as exc:
-        return {
-            "file": str(path),
-            "status": "error",
-            "edits": [],
-            "imports": [],
-            "error": f"{type(exc).__name__}: {exc}",
-            "src_sha256": "",
-            "out_sha256": "",
-            "elapsed": time.monotonic() - started,
-        }
+        raw = path.read_bytes() if raw_bytes is None else raw_bytes
+        st = path.stat()
+        ctx = load_for_run(path, style=style, raw=raw)
+    except OSError as e:
+        info["status"] = "io-error"
+        info["error"] = str(e)
+        info["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return info, None
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, UnicodeDecodeError) as e:
+        info["status"] = "parse-error"
+        info["error"] = str(e)
+        info["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return info, None
+    try:
+        new_tree, new_text, edits, imports = infer_file_text(ctx, passes, style=style, add_future=add_future)
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, RecursionError) as e:
+        info["status"] = "infer-error"
+        info["error"] = f"{type(e).__name__}: {e}"
+        info["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return info, None
+
+    res = finalize_report(
+        info,
+        path,
+        ctx,
+        new_text,
+        edits,
+        imports,
+        write,
+        want_diff,
+        backup=backup,
+        diff_context=diff_context,
+        new_tree=new_tree,
+    )
+    res["cached"] = False
+    res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    cache_meta: dict[str, object] = {
+        "abs_path": str(path.resolve()),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "content_hash": fast_hash(raw),
+        "encoding": ctx.encoding,
+        "new_text": new_text if res["status"] == "changed" else None,
+        "post_write_hash": fast_hash(new_text.encode(ctx.encoding)) if (write and res["status"] == "changed") else None,
+    }
+    return res, cache_meta
 
 
-# ---------------------------------------------------------------------------
-# Batch runner, interrupt handling, CLI
-# ---------------------------------------------------------------------------
+def _worker_init() -> None:
+    # Let main process handle Ctrl+C cleanly without noisy worker tracebacks
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-class _Interrupt:
-    def __init__(self) -> None:
-        self.requested = False
-
-
-def _install_sigint_handler(interrupt: _Interrupt, cache: ResumeCache | None) -> None:
-    """Install a SIGINT handler that flushes the cache before exiting.
-
-    First Ctrl+C: request graceful shutdown (finish current file, flush cache).
-    Second Ctrl+C: hard-exit with code 130.
-    """
-
-    def handler(signum: int, frame: object) -> None:  # noqa: ARG001
-        if interrupt.requested:
-            logger.warning("Second interrupt — forcing exit.")
-            raise SystemExit(130)
-        interrupt.requested = True
-        logger.warning("Interrupt received — finishing current file and saving cache…")
-        if cache is not None:
-            try:
-                cache.flush(force=True)
-            except Exception:
-                pass
-
-    signal.signal(signal.SIGINT, handler)
-
-
-def _entry_from_result(result: dict) -> CacheEntry:
-    return CacheEntry(
-        src_sha256=result.get("src_sha256", ""),
-        out_sha256=result.get("out_sha256", ""),
-        status=result["status"],
-        edits=list(result.get("edits", [])),
-        imports=list(result.get("imports", [])),
-        timestamp=time.time(),
-        elapsed=float(result.get("elapsed", 0.0)),
-        error=result.get("error", ""),
-        diff=list(result.get("diff", [])),
-        added=int(result.get("added", 0)),
-        removed=int(result.get("removed", 0)),
+def _worker_task(
+    args: tuple[str, bool, int, bool, bool, str, bool, int],
+) -> tuple[FileResult, dict[str, object] | None]:
+    path, write, passes, want_diff, backup, style, add_future, diff_context = args
+    return process_file(
+        Path(path),
+        write,
+        passes,
+        want_diff,
+        backup=backup,
+        style=style,
+        add_future=add_future,
+        diff_context=diff_context,
     )
 
 
-def _result_from_cache(path: Path, entry: CacheEntry) -> dict:
-    return {
-        "file": str(path),
-        "status": entry.status,
-        "edits": list(entry.edits),
-        "imports": list(entry.imports),
-        "error": entry.error,
-        "src_sha256": entry.src_sha256,
-        "out_sha256": entry.out_sha256,
-        "diff": list(entry.diff),
-        "added": entry.added,
-        "removed": entry.removed,
-        "cached": True,
-        "elapsed": 0.0,
-    }
-
-
-def _cache_hit(path: Path, cache: ResumeCache) -> bool:
-    entry = cache.get(str(path.resolve()))
-    if entry is None or entry.status in ERROR_STATUSES:
-        return False
+def probe_process_pool() -> bool:
+    """Test whether ProcessPoolExecutor semaphores work (Termux/Android can block /dev/shm)."""
     try:
-        current_sha = _sha256_bytes(path.read_bytes())
-    except OSError:
+        ctx = multiprocessing.get_context("spawn" if sys.platform == "win32" else "fork")
+        lock = ctx.Lock()
+        lock.acquire()
+        lock.release()
+        return True
+    except (OSError, PermissionError, NotImplementedError):
         return False
-    return current_sha == entry.src_sha256
 
 
-def _process_single(path: Path, opts: dict, cache: ResumeCache | None) -> dict:
-    if cache is not None and _cache_hit(path, cache):
-        entry = cache.get(str(path.resolve()))
-        assert entry is not None
-        return _result_from_cache(path, entry)
-    result = _process_file_worker(str(path.resolve()), opts)
-    if cache is not None and result.get("src_sha256"):
-        cache.put(str(path.resolve()), _entry_from_result(result))
-    return result
+def resolve_backend(backend: str, jobs: int, file_count: int) -> str:
+    if jobs <= 1 or file_count <= 1:
+        return "serial"
+    if backend == "auto":
+        return "process" if probe_process_pool() else "thread"
+    return backend
 
 
-def _log_result(result: dict, *, verbose: bool) -> None:
-    status = result["status"]
-    file = result["file"]
-    if status in ERROR_STATUSES:
-        logger.error(f"{file}: {result['error']}")
-    elif status in ("changed", "written"):
-        n = len(result.get("edits", []))
-        logger.info(f"{file}: {status} ({n} edits)")
-        if verbose:
-            for e in result.get("edits", []):
-                logger.debug(f"  {e}")
-    elif verbose:
-        logger.debug(f"{file}: {status}")
-
-    if result.get("diff"):
-        for line in result["diff"]:
-            if line.startswith("+++") or line.startswith("---"):
-                color = DIFF_STYLES["file"]
-            elif line.startswith("@@"):
-                color = DIFF_STYLES["hunk"]
-            elif line.startswith("+"):
-                color = DIFF_STYLES["add"]
-            elif line.startswith("-"):
-                color = DIFF_STYLES["del"]
-            else:
-                color = DIFF_STYLES["ctx"]
-            sys.stderr.write(f"{color}{line}{ANSI_RESET}")
-        sys.stderr.flush()
-
-
-def _collect_python_files(paths: Sequence[Path]) -> list[Path]:
-    """Expand ``paths`` into a deduplicated list of ``.py`` files."""
-    out: list[Path] = []
-    for p in paths:
-        p = p.resolve()
-        if p.is_file():
-            if p.suffix == ".py":
-                out.append(p)
-        elif p.is_dir():
-            for root, dirs, files in os.walk(p):
-                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-                for f in files:
-                    if f.endswith(".py"):
-                        out.append(Path(root) / f)
-    seen: set[Path] = set()
-    result: list[Path] = []
-    for p in out:
-        if p not in seen:
-            seen.add(p)
-            result.append(p)
-    return result
-
-
-def _run_batch(
-    files: Sequence[Path],
-    opts: dict,
-    cache: ResumeCache | None,
-    interrupt: _Interrupt,
+def _try_cache_hit(
+    path: Path,
+    cache: AnnotCache,
+    options_sig: str,
     *,
-    verbose: bool,
-) -> list[dict]:
-    results: list[dict] = []
-    jobs = int(opts.get("jobs", DEFAULT_JOBS))
-
-    if jobs <= 1 or len(files) <= 1:
-        for f in files:
-            if interrupt.requested:
-                break
-            result = _process_single(f, opts, cache)
-            results.append(result)
-            if cache is not None:
-                cache.flush()
-            if not opts.get("quiet"):
-                _log_result(result, verbose=verbose)
-        return results
-
-    pool = ProcessPoolExecutor(max_workers=jobs)
-    futures: dict[object, Path] = {}
-    skipped = 0
+    write: bool,
+    want_diff: bool,
+    backup: bool,
+    diff_context: int,
+) -> FileResult | None:
+    if not cache.enabled:
+        return None
+    t0 = time.perf_counter()
     try:
-        for f in files:
-            if interrupt.requested:
-                break
-            if cache is not None and _cache_hit(f, cache):
-                entry = cache.get(str(f.resolve()))
-                assert entry is not None
-                results.append(_result_from_cache(f, entry))
-                skipped += 1
-                if not opts.get("quiet"):
-                    _log_result(results[-1], verbose=verbose)
-                continue
-            futures[pool.submit(_process_file_worker, str(f.resolve()), opts)] = f
+        st = path.stat()
+    except OSError:
+        return None
+    abs_path = str(path.resolve())
+    hit = cache.lookup_stat(abs_path, st.st_size, st.st_mtime_ns, options_sig)
+    raw: bytes | None = None
+    content_hash = ""
+    if hit is not None:
+        content_hash, entry = hit
+    else:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        content_hash = fast_hash(raw)
+        entry = cache.get(cache.make_cache_key(content_hash, options_sig))
+        if entry is None:
+            return None
 
-        for fut in as_completed(futures):
-            if interrupt.requested:
-                fut.cancel()
-                continue
+    status = entry["status"]
+    res: FileResult = {
+        "file": str(path),
+        "status": status,
+        "edits": list(entry["edits"]),
+        "imports": list(entry["imports"]),
+        "error": entry["error"],
+        "cached": True,
+    }
+    if status == "changed" and entry["new_text"] is not None:
+        new_text = str(entry["new_text"])
+        encoding = str(entry["encoding"] or "utf-8")
+        if want_diff:
             try:
-                result = fut.result()
-            except Exception as exc:
-                result = {
-                    "file": str(futures[fut]),
-                    "status": "error",
-                    "edits": [],
-                    "imports": [],
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            results.append(result)
-            if cache is not None and result.get("src_sha256"):
-                cache.put(str(Path(result["file"]).resolve()), _entry_from_result(result))
-                cache.flush()
-            if not opts.get("quiet"):
-                _log_result(result, verbose=verbose)
+                old_bytes = path.read_bytes() if raw is None else raw
+                old_parsed = cst.parse_module(old_bytes)
+                diff = unified_diff(old_parsed.code, new_text, path, context=diff_context)
+                added, removed = diff_stats(diff)
+                res["diff"] = diff
+                res["added"] = added
+                res["removed"] = removed
+            except (OSError, cst.ParserSyntaxError, UnicodeDecodeError):
+                pass
+        if write:
+            try:
+                if backup:
+                    backup_path = path.with_name(f"{path.name}.bak")
+                    shutil.copy2(path, backup_path)
+                    res["backup"] = str(backup_path)
+                new_bytes = new_text.encode(encoding)
+                _atomic_write_bytes(path, new_bytes)
+                new_st = path.stat()
+                cache.put(
+                    abs_path=abs_path,
+                    size=new_st.st_size,
+                    mtime_ns=new_st.st_mtime_ns,
+                    content_hash=fast_hash(new_bytes),
+                    options_sig=options_sig,
+                    status="no-change",
+                    edits=[],
+                    imports=[],
+                    error="",
+                    new_text=None,
+                    encoding=encoding,
+                )
+            except OSError as e:
+                res["status"] = "io-error"
+                res["error"] = f"failed writing cached output: {e}"
+    res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    return res
+
+
+def _record_cache_entry(
+    path: Path,
+    res: FileResult,
+    cache_meta: dict[str, object] | None,
+    cache: AnnotCache,
+    options_sig: str,
+    *,
+    write: bool,
+) -> None:
+    if not cache.enabled or cache_meta is None:
+        return
+    if res["status"] not in ("changed", "no-change"):
+        return
+    encoding = str(cache_meta.get("encoding") or "utf-8")
+    new_text = cast("str | None", cache_meta.get("new_text"))
+    cache.put(
+        abs_path=str(cache_meta["abs_path"]),
+        size=int(cast("int", cache_meta["size"])),
+        mtime_ns=int(cast("int", cache_meta["mtime_ns"])),
+        content_hash=str(cache_meta["content_hash"]),
+        options_sig=options_sig,
+        status=res["status"],
+        edits=res["edits"],
+        imports=res["imports"],
+        error=res["error"],
+        new_text=new_text,
+        encoding=encoding,
+    )
+    if write and res["status"] == "changed" and cache_meta.get("post_write_hash"):
+        try:
+            new_st = path.stat()
+            cache.put(
+                abs_path=str(cache_meta["abs_path"]),
+                size=new_st.st_size,
+                mtime_ns=new_st.st_mtime_ns,
+                content_hash=str(cache_meta["post_write_hash"]),
+                options_sig=options_sig,
+                status="no-change",
+                edits=[],
+                imports=[],
+                error="",
+                new_text=None,
+                encoding=encoding,
+            )
+        except OSError:
+            pass
+
+
+def report_failure(result: FileResult) -> None:
+    if result["status"] in ERROR_STATUSES:
+        name = Path(result["file"]).name
+        sys.stderr.write(f"!! {name}: {result['status']}: {result['error']}\n")
+
+
+def summarize(results: Sequence[FileResult]) -> tuple[int, int, int]:
+    changed = sum(1 for r in results if r["status"] == "changed")
+    edits = sum(len(r["edits"]) for r in results)
+    failed = sum(1 for r in results if r["status"] in ERROR_STATUSES)
+    return changed, edits, failed
+
+
+def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
+    if not patterns:
+        return False
+    posix = path.as_posix()
+    name = path.name
+    parts = path.parts
+    return any(
+        fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(posix, pat) or any(fnmatch.fnmatch(part, pat) for part in parts)
+        for pat in patterns
+    )
+
+
+def _matches_includes(path: Path, includes: Sequence[str]) -> bool:
+    if not includes:
+        return True
+    posix = path.as_posix()
+    name = path.name
+    return any(fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(posix, pat) for pat in includes)
+
+
+def _walk_python_files(
+    root: Path,
+    excludes: Sequence[str],
+    includes: Sequence[str],
+    *,
+    use_default_excludes: bool,
+    max_file_bytes: int,
+) -> list[Path]:
+    """Fast recursive os.scandir traversal optimized for Termux/Android storage."""
+    collected: list[Path] = []
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as e:
+            log.warning("Skipping unreadable directory {}: {}", current, e)
+            continue
+        subdirs: list[Path] = []
+        for entry in entries:
+            name = entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if use_default_excludes and name in DEFAULT_EXCLUDES:
+                    continue
+                sub = current / name
+                if not _is_excluded(sub, excludes):
+                    subdirs.append(sub)
+                continue
+            if not name.endswith(".py"):
+                continue
+            candidate = current / name
+            if _is_excluded(candidate, excludes) or not _matches_includes(candidate, includes):
+                continue
+            if max_file_bytes > 0:
+                try:
+                    size = entry.stat(follow_symlinks=False).st_size
+                    if size > max_file_bytes:
+                        log.debug("Skipping {} ({} KB > max-file-size)", candidate, size // 1024)
+                        continue
+                except OSError:
+                    continue
+            collected.append(candidate)
+        for sub in reversed(subdirs):
+            stack.append(sub)
+    return collected
+
+
+def expand_paths(
+    paths: Sequence[str],
+    limit: int = 0,
+    excludes: Sequence[str] = (),
+    includes: Sequence[str] = (),
+    *,
+    use_default_excludes: bool = True,
+    max_file_kb: int = DEFAULT_MAX_FILE_KB,
+) -> list[Path]:
+    targets = paths or ["."]
+    files: list[Path] = []
+    seen: set[Path] = set()
+    max_file_bytes = max(0, max_file_kb) * 1024
+    for raw in targets:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = _walk_python_files(
+                path,
+                excludes,
+                includes,
+                use_default_excludes=use_default_excludes,
+                max_file_bytes=max_file_bytes,
+            )
+        elif path.is_file():
+            if _is_excluded(path, excludes) or not _matches_includes(path, includes):
+                candidates = []
+            elif max_file_bytes > 0 and path.stat().st_size > max_file_bytes:
+                log.debug("Skipping {} (> max-file-size)", path)
+                candidates = []
+            else:
+                candidates = [path]
+        else:
+            log.warning("Target path not found or skipped: {}", raw)
+            candidates = []
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                files.append(candidate)
+    if limit > 0:
+        files = files[:limit]
+    return files
+
+
+def resolve_workers(jobs: int, file_count: int) -> int:
+    if jobs <= 0:
+        cpu = os.cpu_count() or 1
+        jobs = min(DEFAULT_JOBS, cpu)
+    return max(1, min(jobs, file_count or 1))
+
+
+def _log_file_result(idx: int, total: int, res: FileResult) -> None:
+    status = res["status"]
+    src = "cache" if res.get("cached") else f"{res.get('elapsed_ms', 0.0):.1f}ms"
+    if status == "changed":
+        edits_cnt = len(res["edits"])
+        imps = f" | imports: {', '.join(res['imports'])}" if res["imports"] else ""
+        log.success("[{}/{}] CHANGED {} ({} edits, {}){}", idx, total, res["file"], edits_cnt, src, imps)
+        for ed in res["edits"]:
+            log.debug("  edit -> {}", ed)
+    elif status == "no-change":
+        log.debug("[{}/{}] OK {} (no changes, {})", idx, total, res["file"], src)
+    else:
+        log.error("[{}/{}] {} {}: {}", idx, total, status.upper(), res["file"], res["error"])
+
+
+def run_batch(
+    files: Sequence[Path],
+    *,
+    write: bool,
+    jobs: int,
+    passes: int,
+    want_diff: bool,
+    backup: bool,
+    style: str,
+    add_future: bool,
+    fail_fast: bool,
+    use_progress: bool,
+    verbose: bool,
+    backend: str,
+    diff_context: int,
+    cache: AnnotCache,
+    options_sig: str,
+    progress_store: JobProgressStore,
+    prior_results: list[FileResult],
+    total_job_files: int,
+    job_options: dict[str, object],
+) -> tuple[list[FileResult], bool]:
+    """Execute annotation with cache lookup, live verbose logging, and Ctrl+C progress saving."""
+    results: list[FileResult] = list(prior_results)
+    completed_set = {r["file"] for r in results}
+    pending = [f for f in files if str(f) not in completed_set]
+
+    interrupted = False
+    progress = _create_progress() if (use_progress and HAVE_RICH) else None
+    task_id = None
+    if progress is not None:
+        progress.start()
+        task_id = progress.add_task("annotating", total=total_job_files, completed=len(results))
+
+    def _checkpoint(is_interrupted: bool) -> None:
+        done_names = {r["file"] for r in results}
+        rem = [str(f) for f in files if str(f) not in done_names]
+        progress_store.save(
+            results=results,
+            total_files=total_job_files,
+            pending_files=rem,
+            options=job_options,
+            interrupted=is_interrupted,
+        )
+
+    def _on_result(file_path: Path, res: FileResult, cache_meta: dict[str, object] | None) -> bool:
+        if not res.get("cached"):
+            _record_cache_entry(file_path, res, cache_meta, cache, options_sig, write=write)
+        results.append(res)
+        if verbose:
+            _log_file_result(len(results), total_job_files, res)
+        report_failure(res)
+        if progress is not None and task_id is not None:
+            progress.update(task_id, advance=1, description=f"annotating {file_path.name}")
+        if len(results) % 25 == 0:
+            _checkpoint(False)
+        return bool(fail_fast and res["status"] in ERROR_STATUSES)
+
+    try:
+        miss_files: list[Path] = []
+        for idx, file_path in enumerate(pending, start=len(results) + 1):
+            if verbose:
+                log.info("[{}/{}] Processing: {}", idx, total_job_files, file_path)
+            cached_res = _try_cache_hit(
+                file_path,
+                cache,
+                options_sig,
+                write=write,
+                want_diff=want_diff,
+                backup=backup,
+                diff_context=diff_context,
+            )
+            if cached_res is not None:
+                cache.hits += 1
+                if _on_result(file_path, cached_res, None):
+                    return results, False
+            else:
+                cache.misses += 1
+                miss_files.append(file_path)
+
+        effective_backend = resolve_backend(backend, jobs, len(miss_files))
+        if verbose and miss_files:
+            log.debug(
+                "Dispatching {} uncached file(s) using '{}' backend (workers={})",
+                len(miss_files),
+                effective_backend,
+                1 if effective_backend == "serial" else jobs,
+            )
+
+        if effective_backend == "serial":
+            for file_path in miss_files:
+                if verbose:
+                    log.debug("Parsing & inferring: {}", file_path)
+                res, meta = process_file(
+                    file_path,
+                    write,
+                    passes,
+                    want_diff,
+                    backup=backup,
+                    style=style,
+                    add_future=add_future,
+                    diff_context=diff_context,
+                )
+                if _on_result(file_path, res, meta):
+                    break
+        else:
+            pool_cls = ProcessPoolExecutor if effective_backend == "process" else ThreadPoolExecutor
+            pool_kwargs: dict[str, object] = {"max_workers": jobs}
+            if pool_cls is ProcessPoolExecutor:
+                pool_kwargs["initializer"] = _worker_init
+            pool = pool_cls(**pool_kwargs)  # type: ignore[arg-type]
+            futures: dict[concurrent.futures.Future, Path] = {}
+            try:
+                for f in miss_files:
+                    if verbose:
+                        log.debug("Queued worker task: {}", f)
+                    fut = pool.submit(
+                        _worker_task,
+                        (str(f), write, passes, want_diff, backup, style, add_future, diff_context),
+                    )
+                    futures[fut] = f
+                for fut in as_completed(futures):
+                    fpath = futures[fut]
+                    res, meta = fut.result()
+                    if _on_result(fpath, res, meta):
+                        for pending_fut in futures:
+                            pending_fut.cancel()
+                        break
+            except KeyboardInterrupt:
+                interrupted = True
+                for pending_fut in futures:
+                    pending_fut.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+            else:
+                pool.shutdown(wait=True)
     except KeyboardInterrupt:
-        interrupt.requested = True
-        if cache is not None:
-            cache.flush(force=True)
-        raise
+        interrupted = True
+        _checkpoint(True)
+        done = len(results)
+        rem = max(0, total_job_files - done)
+        msg = (
+            f"\nInterrupted (Ctrl+C). Saved progress: {done}/{total_job_files} completed, "
+            f"{rem} remaining -> {progress_store.state_file}\n"
+            f"Run again with --resume to continue."
+        )
+        if verbose:
+            log.warning(msg.strip())
+        else:
+            sys.stderr.write(msg + "\n")
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+        if progress is not None:
+            progress.stop()
+        if not interrupted:
+            progress_store.clear()
 
-    if skipped and not opts.get("quiet"):
-        logger.info(f"Skipped {skipped} file(s) already processed (cache hit).")
-    return results
+    return results, interrupted
 
 
-def _summarize(results: Sequence[dict], *, check: bool) -> int:
-    by_status: dict[str, int] = {}
-    for r in results:
-        by_status[r["status"]] = by_status.get(r["status"], 0) + 1
-    logger.info("Done: " + ", ".join(f"{k}={v}" for k, v in sorted(by_status.items())))
-    if any(r["status"] in ERROR_STATUSES for r in results):
-        return 1
-    if check and any(r["status"] == "changed" for r in results):
-        return 1
-    return 0
+def build_parser() -> argparse.ArgumentParser:
+    desc = __doc__.splitlines()[0] if __doc__ else "annotate python files using LibCST"
+    ap = argparse.ArgumentParser(description=desc)
+    ap.add_argument(
+        "files",
+        nargs="*",
+        help=".py files or directories to annotate (default: recurse '.' in place)",
+    )
+    ap.add_argument(
+        "-w",
+        "--write",
+        action="store_true",
+        help="write changes in place (default unless --dry-run or --check is set)",
+    )
+    ap.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="run inference without writing any files to disk",
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="check if files would change without writing; exit 1 if needed",
+    )
+    ap.add_argument(
+        "--backup",
+        action="store_true",
+        help="write a .bak backup copy before overwriting a modified file",
+    )
+    ap.add_argument(
+        "--diff",
+        action="store_true",
+        help="print a colored unified diff of annotation changes",
+    )
+    ap.add_argument(
+        "--diff-context",
+        type=int,
+        default=3,
+        help="number of context lines in unified diff (default: 3)",
+    )
+    ap.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="colorize --diff and log output (default: auto)",
+    )
+    ap.add_argument(
+        "--style",
+        choices=("auto", "pep604", "optional"),
+        default="auto",
+        help="override union-with-None style (default: auto-detect per file)",
+    )
+    ap.add_argument(
+        "--no-future",
+        action="store_true",
+        help="do not insert 'from __future__ import annotations' for PEP 604 unions",
+    )
+    ap.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        help="only process files matching glob pattern (repeatable)",
+    )
+    ap.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="glob pattern or directory name to exclude (repeatable)",
+    )
+    ap.add_argument(
+        "--no-default-excludes",
+        action="store_true",
+        help="do not skip standard ignored directories (.git, .venv, __pycache__, ...)",
+    )
+    ap.add_argument(
+        "--max-file-size",
+        type=int,
+        default=DEFAULT_MAX_FILE_KB,
+        help=f"skip files larger than N KB (0 disables, default: {DEFAULT_MAX_FILE_KB})",
+    )
+    ap.add_argument(
+        "--json",
+        default="",
+        help="write JSON report to path (or '-' for stdout)",
+    )
+    ap.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="process only the first N discovered files",
+    )
+    ap.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=DEFAULT_JOBS,
+        help="parallel workers (0 for auto, default: 4)",
+    )
+    ap.add_argument(
+        "--backend",
+        choices=("auto", "process", "thread", "serial"),
+        default="auto",
+        help="parallel execution backend (auto handles Termux /dev/shm safely)",
+    )
+    ap.add_argument(
+        "-p",
+        "--progress",
+        action="store_true",
+        help="show a rich progress bar",
+    )
+    ap.add_argument(
+        "--passes",
+        type=int,
+        default=DEFAULT_PASSES,
+        help="max inference passes per file (default: 6)",
+    )
+    ap.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="stop processing on the first file error",
+    )
+    ap.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=default_cache_dir(),
+        help="cache & job state directory (default: ~/.cache/annot)",
+    )
+    ap.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="disable reading from and writing to the inference cache",
+    )
+    ap.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="clear stored cache before running",
+    )
+    ap.add_argument(
+        "--resume",
+        "--continue",
+        dest="resume",
+        action="store_true",
+        help="resume an interrupted job saved in the cache directory",
+    )
+    ap.add_argument(
+        "--fresh",
+        action="store_true",
+        help="discard any previous incomplete job state and start fresh",
+    )
+    ap.add_argument(
+        "--log-file",
+        default="",
+        help="write loguru debug logs to a file",
+    )
+    ap.add_argument(
+        "--stats",
+        action="store_true",
+        help="print timing and cache performance summary",
+    )
+    ap.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="enable detailed loguru logging for files being processed and internal steps",
+    )
+    ap.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="suppress non-error summary output",
+    )
+    return ap
+
+
+def _emit_verbose_summary(results: Sequence[FileResult]) -> None:
+    for res in results:
+        status = res["status"]
+        file_str = res["file"]
+        tag = " [cached]" if res.get("cached") else ""
+        if status == "changed":
+            count = len(res["edits"])
+            extra = f" (+imports: {', '.join(res['imports'])})" if res["imports"] else ""
+            log.info("summary changed: {} ({} edits){}{}", file_str, count, extra, tag)
+        elif status == "no-change":
+            log.debug("summary ok: {}{}", file_str, tag)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="annot",
-        description="Infer and insert type annotations into Python files.",
-    )
-    parser.add_argument("paths", nargs="+", type=Path, help="Files or directories to process.")
-    parser.add_argument(
-        "--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS})."
-    )
-    parser.add_argument(
-        "--passes",
-        "-p",
-        type=int,
-        default=DEFAULT_PASSES,
-        help=f"Max annotation passes per file (default {DEFAULT_PASSES}).",
-    )
-    parser.add_argument(
-        "-s", "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style."
-    )
-    parser.add_argument("--in-place", "-i", action="store_true", help="Write annotations back to the source files.")
-    parser.add_argument("-c", "--check", action="store_true", help="Don't write; exit 1 if any file would change.")
-    parser.add_argument("--diff", "-d", action="store_true", help="Print a unified diff of changes.")
-    parser.add_argument("-S", "--strip", action="store_true", help="Remove existing annotations instead of adding.")
-    parser.add_argument("-b", "--backup", action="store_true", help="Write ``.bak`` backups before modifying files.")
-    parser.add_argument(
-        "-n", "--no-future", action="store_true", help="Do not add ``from __future__ import annotations``."
-    )
-    parser.add_argument("-r", "--resume", action="store_true", help="Resume from a previous run using the cache.")
-    parser.add_argument("-N", "--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
-    parser.add_argument("-C", "--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
-    parser.add_argument("--verbose", "-v", action="store_true")
-    parser.add_argument("--quiet", "-q", action="store_true")
-    args = parser.parse_args(argv)
+    t_start = time.perf_counter()
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if args.write and (args.dry_run or args.check):
+        ap.error("--write cannot be combined with --dry-run or --check")
+    if args.resume and args.fresh:
+        ap.error("--resume cannot be combined with --fresh")
 
-    logger.remove()
-    if not args.quiet:
-        logger.add(sys.stderr, level="DEBUG" if args.verbose else "INFO")
+    setup_logging(verbose=args.verbose, quiet=args.quiet, log_file=args.log_file, color=args.color)
 
-    files = _collect_python_files(args.paths)
-    if not files:
-        logger.warning("No Python files matched.")
-        return 0
+    write = not args.dry_run and not args.check
+    backup = bool(args.backup and write)
+    add_future = not args.no_future
+    cache_dir = args.cache_dir.expanduser()
+    passes = max(1, args.passes)
+    want_diff = bool(args.diff)
 
-    cache: ResumeCache | None = None
-    if not args.no_cache:
-        cache_dir = args.cache_dir or Path.cwd()
-        cache = ResumeCache(cache_dir / CACHE_DEFAULT_NAME)
-        if args.resume:
-            logger.info(f"Resuming with {len(cache)} cached entries from {cache.path}")
+    if args.verbose:
+        log.info(
+            "Starting annot | termux={} | cache_dir={} | style={} | passes={}",
+            is_termux_env(),
+            cache_dir,
+            args.style,
+            passes,
+        )
 
-    interrupt = _Interrupt()
-    if cache is not None:
-        _install_sigint_handler(interrupt, cache)
+    cache = AnnotCache(cache_dir, enabled=not args.no_cache)
+    if args.clear_cache:
+        if args.verbose:
+            log.info("Clearing cache at {}", cache_dir)
+        cache.clear()
 
-    opts: dict = {
-        "jobs": args.jobs,
-        "passes": args.passes,
+    files = expand_paths(
+        args.files,
+        args.limit,
+        args.exclude,
+        args.include,
+        use_default_excludes=not args.no_default_excludes,
+        max_file_kb=args.max_file_size,
+    )
+    options_sig = AnnotCache.make_options_sig(passes, args.style, add_future)
+    job_id = compute_job_id(files, f"{options_sig}:w{int(write)}:d{int(want_diff)}")
+    progress_store = JobProgressStore(cache_dir, job_id)
+
+    prior_results: list[FileResult] = []
+    if args.fresh:
+        progress_store.clear()
+    elif args.resume:
+        saved = progress_store.load()
+        if saved is None and not args.files:
+            saved = JobProgressStore.load_latest(cache_dir)
+            if saved is not None:
+                job_id = saved.get("job_id", job_id)
+                progress_store = JobProgressStore(cache_dir, job_id)
+                files = [Path(p) for p in saved.get("completed_files", []) + saved.get("pending_files", [])]
+        if saved is not None:
+            prior_results = cast("list[FileResult]", saved.get("results", []))
+            if args.verbose:
+                log.info(
+                    "Resuming job {} ({} already completed, {} remaining)",
+                    job_id,
+                    len(prior_results),
+                    len(saved.get("pending_files", [])),
+                )
+        elif args.verbose:
+            log.info("No saved progress found for job {}; starting fresh", job_id)
+
+    jobs = 1 if args.fail_fast else resolve_workers(args.jobs, len(files))
+    if args.verbose:
+        log.info("Discovered {} Python file(s); worker limit={}", len(files), jobs)
+
+    job_options: dict[str, object] = {
         "style": args.style,
-        "in_place": args.in_place,
-        "check": args.check,
-        "diff": args.diff,
-        "strip": args.strip,
-        "backup": args.backup,
-        "add_future": not args.no_future,
-        "quiet": args.quiet,
+        "passes": passes,
+        "write": write,
+        "add_future": add_future,
     }
 
     try:
-        results = _run_batch(files, opts, cache, interrupt, verbose=args.verbose)
+        results, interrupted = run_batch(
+            files,
+            write=write,
+            jobs=jobs,
+            passes=passes,
+            want_diff=want_diff,
+            backup=backup,
+            style=args.style,
+            add_future=add_future,
+            fail_fast=args.fail_fast,
+            use_progress=args.progress,
+            verbose=args.verbose,
+            backend=args.backend,
+            diff_context=max(0, args.diff_context),
+            cache=cache,
+            options_sig=options_sig,
+            progress_store=progress_store,
+            prior_results=prior_results,
+            total_job_files=len(files),
+            job_options=job_options,
+        )
     finally:
-        if cache is not None:
-            cache.flush(force=True)
+        cache.close()
 
-    return _summarize(results, check=args.check)
+    results.sort(key=lambda r: r["file"])
+    if want_diff:
+        emit_diffs(results, args.color, to_stderr=(args.json == "-"))
+    if args.verbose and not args.quiet and args.json != "-":
+        _emit_verbose_summary(results)
+    if args.json == "-":
+        sys.stdout.write(json.dumps(results, indent=1) + "\n")
+    elif args.json:
+        Path(args.json).write_text(json.dumps(results, indent=1), encoding="utf-8")
+
+    changed, edits, failed = summarize(results)
+    elapsed = time.perf_counter() - t_start
+    if not args.quiet and args.json != "-":
+        added = sum(r.get("added", 0) for r in results)
+        removed = sum(r.get("removed", 0) for r in results)
+        tally = f", +{added}/-{removed}" if want_diff else ""
+        mode = " [check]" if args.check else (" [dry-run]" if args.dry_run else "")
+        cache_info = f", cache {cache.hits}h/{cache.misses}m" if cache.enabled else ""
+        print(
+            f"processed {len(results)} files, changed {changed}, edits {edits}, "
+            f"failed {failed}{tally}{cache_info}{mode}"
+        )
+        if args.stats or args.verbose:
+            rate = len(results) / elapsed if elapsed > 0 else 0.0
+            print(f"elapsed {elapsed:.2f}s ({rate:.1f} files/s)")
+    if interrupted:
+        return 130
+    if failed or (args.check and changed > 0):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
