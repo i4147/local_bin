@@ -219,7 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-s", "--separator", default=".", help="separator used in flattened column paths (default: .)")
     parser.add_argument(
-        "-h",
+        
         "--header",
         action="append",
         type=parse_header,

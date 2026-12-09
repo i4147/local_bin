@@ -331,7 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-e", "--help", action="help", help="show this help message and exit")
     parser.add_argument("-a", "--all", dest="all_fss", action="store_true", help="include filesystems having 0 blocks")
     parser.add_argument(
-        "-h",
+        
         "--human-readable",
         dest="human_readable",
         action="store_true",

@@ -611,7 +611,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Audit dotfiles for drift, then apply one selected target safely.",
     )
     parser.add_argument("-r", "--repo", help="dotfiles repo root (defaults to current/ancestor)")
-    parser.add_argument("-h", "--home", default=str(Path.home()), help="home directory (default: %(default)s)")
+    parser.add_argument( "--home", default=str(Path.home()), help="home directory (default: %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     scan = sub.add_parser("scan", help="classify managed files and optionally find candidates")

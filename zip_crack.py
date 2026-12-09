@@ -1,23 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Optimized Zip Brute-Forcer for Python 3.11+"
 
 from __future__ import annotations
 
 import argparse
-import multiprocessing
-import os
-import sys
-import time
-import zipfile
-import zlib
 from collections.abc import Generator
-from dataclasses import dataclass, field
-from itertools import islice
-from pathlib import Path
-from typing import Final
+from dataclasses import dataclass
 
 from loguru import logger
+import os
+from pathlib import Path
+import sys
+from typing import Final
 
 
 logger.remove()
@@ -33,7 +27,8 @@ DEFAULT_UPDATE_INTERVAL: Final[float] = 5.0
 
 @dataclass
 class CrackResult:
-    "Store success, password, tested_count, start_time, end_time."
+    import time
+    from dataclasses import field
 
     success: bool = False
     password: str | None = None
@@ -43,18 +38,17 @@ class CrackResult:
 
     @property
     def elapsed(self) -> float:
-        """Return the elapsed."""
+        import time
+
         end = self.end_time or time.time()
         return end - self.start_time
 
     @property
     def pps(self) -> float:
-        """Return the pps."""
         return self.tested_count / self.elapsed if self.elapsed > 0 else 0.0
 
 
 def format_duration(seconds: float) -> str:
-    "Format duration."
     hours, remainder = divmod(int(seconds), 3600)
     minutes, secs = divmod(remainder, 60)
     if hours > 0:
@@ -65,8 +59,10 @@ def format_duration(seconds: float) -> str:
 
 
 def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | None, int]:
-    "Check password batch."
-    tested = 0
+    import zipfile
+    import zlib
+
+    tested: int = 0
     try:
         with zipfile.ZipFile(zip_path) as zf:
             for pwd in passwords:
@@ -84,19 +80,18 @@ def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | No
 
 
 def get_wordlist_batches(path: Path, batch_size: int) -> Generator[list[str], None, None]:
-    "Return wordlist batches."
+    from itertools import islice
 
     with path.open("r", encoding="utf-8", errors="ignore") as f:
         while True:
-            batch = [line.strip() for line in islice(f, batch_size) if line.strip()]
+            batch: list[Any] = [line.strip() for line in islice(f, batch_size) if line.strip()]
             if not batch:
                 break
             yield batch
 
 
 def count_lines(path: Path) -> int:
-    "Count lines."
-    count = 0
+    count: int = 0
     with path.open("rb") as f:
         for _line in f:
             count += 1
@@ -110,6 +105,10 @@ def brute_force_zip(
     batch_size: int = DEFAULT_BATCH_SIZE,
     update_interval: float = DEFAULT_UPDATE_INTERVAL,
 ) -> CrackResult:
+    import multiprocessing
+    import time
+    import zipfile
+
     if not zip_path.exists():
         print(f"❌ Error: Zip file not found: {zip_path}")
         return CrackResult()
@@ -125,11 +124,11 @@ def brute_force_zip(
         return CrackResult()
     num_processes = num_processes or multiprocessing.cpu_count()
     print(f"🔍 Counting passwords in {wordlist_path.name}...")
-    total_passwords = count_lines(wordlist_path)
+    total_passwords: int = count_lines(wordlist_path)
     print(f"📊 Total passwords to test: {total_passwords:,}")
     print(f"🚀 Starting attack with {num_processes} processes...")
     print(f"{'=' * 40}")
-    result = CrackResult(start_time=time.time())
+    result: CrackResult = CrackResult(start_time=time.time())
     last_update = result.start_time
     try:
         with multiprocessing.Pool(processes=num_processes) as pool:
@@ -175,7 +174,6 @@ def brute_force_zip(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Optimized Zip Brute-Forcer for Python 3.11+")
     parser.add_argument("zip_file", type=Path, help="Path to the protected zip file")
     parser.add_argument(
@@ -210,10 +208,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    "Run the command-line interface."
     args = build_parser().parse_args(argv)
     try:
-        result = brute_force_zip(
+        result: CrackResult = brute_force_zip(
             args.zip_file,
             args.wordlist,
             num_processes=args.processes,

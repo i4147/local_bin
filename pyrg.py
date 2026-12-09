@@ -2199,7 +2199,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Suppress output; exit status indicates match.",
     )
     parser.add_argument(
-        "-h",
+        
         "--check",
         dest="check",
         action="store_true",

@@ -1155,7 +1155,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="color output control",
     )
-    p.add_argument("-h", "--theme", default=None, help="syntax theme (rich backend)")
+    p.add_argument( "--theme", default=None, help="syntax theme (rich backend)")
     p.add_argument("-S", "--syntax", action="store_true", help="enable syntax highlighting (rich)")
     p.add_argument("-P", "--panel", action="store_true", help="draw a box around each file (rich)")
     p.add_argument("-O", "--no-header", action="store_true", help="omit per-file headers")

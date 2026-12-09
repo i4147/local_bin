@@ -1257,7 +1257,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-default-skip-dirs",
         action="store_true",
-        help=f"Do not skip the built-in directory set ({', '.join(sorted(_DEFAULT_SKIP_DIRS)[:6])}, ...)",
+        help=f"Do not skip the built-in directory set ({', '.join(sorted(SKIP_DIRS)[:6])}, ...)",
     )
     p.add_argument(
         "-F",

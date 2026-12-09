@@ -585,7 +585,7 @@ fun usage() {
 fun main(args: Array<String>) {
     for (arg in args) {
         when (arg) {
-            "-h", "--help" -> { usage(); return }
+             "--help" -> { usage(); return }
             else -> {
                 System.err.println("Unknown argument: $arg")
                 usage()
@@ -630,7 +630,7 @@ require "optparse"
 
 OptionParser.new do |opts|
   opts.banner = "Usage: #{File.basename($PROGRAM_NAME)} [options]"
-  opts.on("-h", "--help", "Show this help") do
+  opts.on( "--help", "Show this help") do
     puts opts
     exit
   end
@@ -647,7 +647,7 @@ public class @@CLASSNAME@@ {
     public static void main(String[] args) {
         for (String arg : args) {
             switch (arg) {
-                case "-h", "--help" -> { printUsage(); return; }
+                case  "--help" -> { printUsage(); return; }
                 default -> {
                     System.err.println("Unknown argument: " + arg);
                     printUsage();

@@ -1568,7 +1568,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
-        "-h",
         "--help-optional",
         action="store_true",
         help="show optional 3rd-party library status",

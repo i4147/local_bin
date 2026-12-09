@@ -24,7 +24,7 @@ ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
     parser.add_argument(
-        "-h",
+        
         "--history-file",
         action="append",
         type=Path,

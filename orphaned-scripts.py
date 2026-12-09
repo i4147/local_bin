@@ -725,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="*", help="script directories/files to scan (default: scripts/)")
     parser.add_argument("-r", "--repo", default=".", help="repository root (default: .)")
     parser.add_argument("-R", "--root", action="append", default=[], help="additional script root; repeatable")
-    parser.add_argument("-h", "--history", action="append", default=[], help="runtime history/log file; repeatable")
+    parser.add_argument( "--history", action="append", default=[], help="runtime history/log file; repeatable")
     parser.add_argument("-d", "--dead-only", action="store_true", help="show only high-confidence dead scripts")
     parser.add_argument("-e", "--explain", metavar="PATH", help="show all evidence for one script")
     parser.add_argument("-E", "--export-candidates", action="store_true", help="emit a reviewable Markdown checklist")

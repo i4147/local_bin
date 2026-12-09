@@ -599,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Iterable[str] | None = None) -> int:
     "Run the command-line interface."
     argv_list: list[str] = list(sys.argv[1:] if argv is None else argv)
-    known: set[str] = {"scan", "sizes", "-h", "--help"}
+    known: set[str] = {"scan", "sizes",  "--help"}
     if not argv_list or argv_list[0] not in known:
         argv_list = ["scan", *argv_list]
     parser: argparse.ArgumentParser = build_parser()

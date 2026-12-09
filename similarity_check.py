@@ -1930,7 +1930,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
 
 app = typer.Typer(
     add_completion=False,
-    context_settings={"help_option_names": ["-h", "--help"]},
+    context_settings={"help_option_names": [ "--help"]},
     pretty_exceptions_show_locals=False,
 )
 

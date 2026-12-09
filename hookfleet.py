@@ -568,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pin_parser = subparsers.add_parser("pin", help="pin a hook revision across repositories")
     add_common_options(pin_parser)
-    pin_parser.add_argument("-h", "--hook", required=True, help="hook id to pin")
+    pin_parser.add_argument( "--hook", required=True, help="hook id to pin")
     pin_parser.add_argument("-R", "--rev", required=True, help="tag/revision to pin")
     pin_parser.add_argument("-Y", "--yes", action="store_true", help="write changes (default is dry-run)")
 

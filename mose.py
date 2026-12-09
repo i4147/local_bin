@@ -2326,7 +2326,7 @@ def build_argparser():
     )
     p.add_argument("-j", "--json", metavar="FILE", help="write a JSON report")
     p.add_argument(
-        "-h",
+        
         "--html",
         metavar="FILE",
         help="write a self-contained HTML report with side-by-side match regions",

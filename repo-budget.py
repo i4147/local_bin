@@ -732,7 +732,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="check the working tree or a base/head diff")
     check.add_argument("-b", "--base", help="base revision for PR mode")
-    check.add_argument("-h", "--head", default="HEAD", help="head revision (default: HEAD)")
+    check.add_argument( "--head", default="HEAD", help="head revision (default: HEAD)")
     check.add_argument("-s", "--strict", action="store_true", help="fail on existing budget debt in PR mode")
     check.add_argument("-f", "--format", choices=("table", "json", "markdown"), default="table")
     check.set_defaults(func=command_check)

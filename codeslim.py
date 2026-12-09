@@ -3873,7 +3873,6 @@ def _shared_options(sub: argparse.ArgumentParser) -> None:
         help="rename a generated module (repeatable)",
     )
     sub.add_argument(
-        "-h",
         "--header",
         default=CODEGEN_PREFIX,
         metavar="TEXT",

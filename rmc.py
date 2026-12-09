@@ -94,6 +94,7 @@ def looks_like_code(text: str) -> bool:
 
 def is_commented_code(comments: list[str]) -> bool:
     import textwrap
+
     parts = [c[1:].removeprefix(" ").rstrip() for c in comments]
     dedented = textwrap.dedent("\n".join(parts))
     if looks_like_code(dedented):
@@ -105,6 +106,7 @@ def is_commented_code(comments: list[str]) -> bool:
 def scan(source: str, lines: list[str], strip_all: bool) -> tuple[list[tuple[int, int]], set[int]]:
     import io
     import tokenize
+
     doomed: list[tuple[int, int]] = []
     inside: set[int] = set()
     block: list[tuple[int, int, str]] = []
@@ -207,6 +209,7 @@ def cut(lines: list[str], node: ast.stmt, need_pass: bool) -> bool:
 
 def rewrite(source: str, tree: ast.Module, strip_all: bool) -> str:
     import io
+
     lines = io.StringIO(source, newline="").readlines()
     doomed, inside = scan(source, lines, strip_all)
     for row, col in doomed:
@@ -249,6 +252,7 @@ def same_ast(a: object, b: object) -> bool:
 
 def encoding(data: bytes) -> str:
     import tokenize
+
     lines = (m.group() for m in PHYSICAL_LINE.finditer(data))
     return tokenize.detect_encoding(lambda: next(lines, b""))[0]
 
@@ -277,6 +281,7 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
     import errno
     import stat
     import tempfile
+
     if before.st_nlink > 1:
         raise OSError("Refusing to break hard links; edit this file separately")
     if not os.access(path, os.W_OK):
@@ -302,6 +307,7 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
 def patch(before: str, after: str, name: str) -> str:
     import io
     from difflib import unified_diff
+
     old, new = (io.StringIO(s, newline="").readlines() for s in (before, after))
     out: list[str] = []
     for i, line in enumerate(unified_diff(old, new, fromfile=name, tofile=name)):
@@ -328,6 +334,7 @@ COLOR_OUT = COLOR_ERR = False
 
 def process(index: int) -> Result:
     import codecs
+
     path = TARGETS[index].path
     try:
         with open(path, "rb") as f:
@@ -367,6 +374,7 @@ def paint(text: str, code: str, enabled: bool) -> str:
 
 def say(text: str, code: str = "") -> None:
     import sys
+
     sys.stderr.write(paint(text, code, COLOR_ERR) + "\n")
 
 
@@ -389,6 +397,7 @@ def results(workers: int) -> Iterator[Result]:
     import multiprocessing as mp
     import signal
     import sys
+
     total = len(TARGETS)
     count = min(total, workers)
     if total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():
@@ -400,13 +409,15 @@ def results(workers: int) -> Iterator[Result]:
     sys.stderr.flush()
     gc.freeze()
     with mp.get_context("fork").Pool(count, signal.signal, (signal.SIGINT, signal.SIG_IGN)) as pool:
-        yield from pool.imap_unordered(process, order, chunksize=chunk        pool.close()
+        yield from pool.imap_unordered(process, order, chunksize=chunk)
+        pool.close()
         pool.join()
 
 
 def run(roots: Sequence[str]) -> int:
     import sys
     import time
+
     started = time.perf_counter()
     TARGETS[:] = discover(roots)
     total = len(TARGETS)
@@ -478,6 +489,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     global OPTIONS, COLOR_OUT, COLOR_ERR
     import sys
     import warnings
+
     OPTIONS = build_parser().parse_args(argv)
     plain = "NO_COLOR" in os.environ
     COLOR_OUT = not plain and sys.stdout.isatty()

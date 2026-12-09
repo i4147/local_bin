@@ -2346,7 +2346,7 @@ def main(argv: list[str]) -> int:
             goto = (int(m.group(1)), int(m.group(2) or 1))
         elif a in ("-d", "--debug"):
             dbg = True
-        elif a in ("-h", "--help"):
+        elif a in ( "--help"):
             print(__doc__)
             return 0
         elif a != "--":

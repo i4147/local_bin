@@ -5499,7 +5499,7 @@ def _build_parser() -> _CommanderParser:
         ),
     )
     parser.add_argument(
-        "-h",
+        
         "--help",
         action="help",
         help="display help for command",

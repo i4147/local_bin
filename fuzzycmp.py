@@ -1165,7 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub_4.add_argument("-i", "--metric", choices=sorted(DEFAULT_METRICS), required=True)
     sub_4.add_argument("-f", "--file", required=True)
     sub_4.add_argument("-Q", "--query", required=True)
-    sub_4.add_argument("-h", "--threshold", type=float, default=0.7)
+    sub_4.add_argument( "--threshold", type=float, default=0.7)
     sub_4.add_argument("-C", "--encoding", default="utf-8")
     sub_4.add_argument("-l", "--normalize", action="store_true", default=False)
     sub_5 = subparsers.add_parser("phonetic", help="Show phonetic codes for a word")

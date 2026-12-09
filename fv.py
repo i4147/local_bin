@@ -204,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start display at LINE.",
     )
     selection.add_argument(
-        "-h",
+        
         "--head",
         type=positive_int,
         default=None,

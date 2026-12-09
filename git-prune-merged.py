@@ -536,7 +536,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --delete, print the commands without running them",
     )
     parser.add_argument(
-        "-h",
+        
         "--show-skipped",
         action="store_true",
         default=False,

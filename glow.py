@@ -2612,7 +2612,7 @@ def build_parser() -> GlowArgumentParser:
     convert.add_argument(
         "-T",
         "--to-markdown",
-        "-h",
+        
         "--html2md",
         dest="to_markdown",
         action="store_true",
