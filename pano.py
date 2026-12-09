@@ -1,21 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-"""
-nano-py - a GNU nano work-alike for editing Python scripts (made for Termux),
-with a built-in Thonny-style step debugger.
-
-Single file, standard library only (curses).  Written for Python 3.14 (works on 3.10+).
-
-Usage:   python nano.py [-d] [+LINE[,COL]] [FILE]
-         -d   start the debugger right after opening FILE
-
-Configuration: a built-in default nanorc (yours) is used; ~/.config/nano-py/nanorc
-or ~/.nanorc override it (set / unset / bind / unbind lines are understood).
-Press M-H (or ^G) inside the editor for the key list.
-"""
-
 from __future__ import annotations
-
 import builtins
 import contextlib
 import ctypes
@@ -40,11 +24,9 @@ import types
 import warnings
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 
-
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input
-
-DEFAULT_RC: str = """\
+DEFAULT_RC: str = """
 set backup
 set saveonexit
 set positionlog
@@ -70,11 +52,8 @@ bind M-H help all
 bind ^D findnext main
 bind ^T gotoline main
 # --- nano-py extras (safe to delete) ---
-set pyindent
+set pyindent8
 """
-
-# --------------------------------------------------------------------------- functions / keys
-
 FUNCS: dict[str, str] = {
     "exit": "Exit",
     "writeout": "Write Out",
@@ -120,7 +99,6 @@ FUNCS: dict[str, str] = {
 }
 ALIASES: dict[str, str] = {"uncut": "paste", "prevpage": "pageup", "nextpage": "pagedown", "curpos": "curpos"}
 MENUS: set[str] = {"all", "main", "default"}
-
 DEFAULT_BINDS: dict[str, str] = {
     "^X": "exit",
     "^O": "writeout",
@@ -180,7 +158,6 @@ FIXED: dict[str, str] = {
     "CTRL-END": "lastline",
 }
 VERTICAL: set[str] = {"up", "down", "pageup", "pagedown"}
-
 HINT_ORDER: list[str] = [
     "help",
     "writeout",
@@ -256,8 +233,6 @@ class Config:
 
 
 class State:
-    """Search history + cursor positions (historylog / positionlog)."""
-
     def __init__(self, cfg: Any) -> None:
         self.cfg = cfg
         base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
@@ -297,8 +272,6 @@ class State:
             pass
 
 
-# --------------------------------------------------------------------------- syntax highlighting
-
 KW = set(keyword.kwlist)
 BUILTINS: set[Any] = {n for n in dir(builtins) if not n.startswith("_")}
 TOK = re.compile(
@@ -308,7 +281,6 @@ TOK = re.compile(
     r"|(?P<num>(?<![\w.])(?:0[xXoObB][0-9a-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?[jJ]?))"
 )
 DECO = re.compile(r"\s*@[\w.]*")
-# attr ids: 0 plain, 1 keyword, 2 builtin, 3 string, 4 comment, 5 number, 6 def/class name, 7 decorator
 
 
 def find_end(s: str, i: int, q: str) -> int:
@@ -374,7 +346,7 @@ def lex_line(line: str, state: Any) -> tuple[list[int], Any]:
             elif w in BUILTINS and not (s > 0 and line[s - 1] == "."):
                 at[s:e] = [2] * (e - s)
             prev = w
-        else:  # num
+        else:
             at[s:e] = [5] * (e - s)
             prev = None
         i = e
@@ -411,16 +383,12 @@ KEYMAP: dict[Any, str] = {
 }
 KEYNAMES: dict[str, str] = {"kLFT5": "CTRL-LEFT", "kRIT5": "CTRL-RIGHT", "kHOM5": "CTRL-HOME", "kEND5": "CTRL-END"}
 
-# --------------------------------------------------------------------------- debugger engine
-
 
 class DebugStop(BaseException):
     pass
 
 
 class OutBuf:
-    """Captured program output.  lines: [text, kind]  kind 0 stdout, 1 stderr, 2 note."""
-
     def __init__(self) -> None:
         self.lines: list[list[Any]] = [["", 0]]
         self.lock = threading.Lock()
@@ -526,8 +494,6 @@ class InStream:
 
 
 class DebugEngine:
-    """Runs the buffer in a thread under sys.settrace and pauses on every step."""
-
     def __init__(self, source: str, fname: str, args: tuple[Any, ...] = ()) -> None:
         self.source, self.fname, self.args = source, fname, list(args)
         self.q_ui, self.q_cmd, self.q_in = queue.Queue(), queue.Queue(), queue.Queue()
@@ -548,7 +514,6 @@ class DebugEngine:
         self.RL.maxdict = 30
         self.RL.maxlevel = 5
 
-    # -- setup / teardown (called from the UI thread)
     def compile(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -567,8 +532,6 @@ class DebugEngine:
         sys.stdout = OutStream(self.out, 0)
         sys.stderr = OutStream(self.out, 1)
         sys.stdin = InStream(self)
-        # typeshed models `input` as a builtin function that Python-level
-        # callables can never structurally satisfy.
         builtins.input = cast(Any, self._input)
         sys.argv = [self.fname] + self.args
         sys.path.insert(0, self.pdir or os.getcwd())
@@ -627,7 +590,6 @@ class DebugEngine:
             except queue.Empty:
                 return evs
 
-    # -- target thread
     def ask_input(self):
         if self.stop_req:
             raise DebugStop
@@ -740,7 +702,7 @@ class DebugEngine:
         return out
 
     def snapshot(self, frame: Any, lineno: int | None):
-        if frame is None:  # final state: module globals only
+        if frame is None:
             return dict(line=None, func="<module>", stack=[], locals=None, globals=self._vars(self.mod.__dict__), fid=0)
         stack, f = [], frame
         while f is not None:
@@ -757,9 +719,6 @@ class DebugEngine:
             globals=self._vars(frame.f_globals),
             fid=id(frame),
         )
-
-
-# --------------------------------------------------------------------------- the editor
 
 
 class Editor:
@@ -848,7 +807,6 @@ class Editor:
         except curses.error:
             pass
 
-    # ---- low level screen helpers
     def put(self, y: int, x: int, s: Sequence[Any], attr: int = 0) -> None:
         if y < 0 or y >= self.H or x < 0 or x >= self.W or not s:
             return
@@ -939,7 +897,6 @@ class Editor:
                     break
         return "".join(buf).replace("\r\n", "\n").replace("\r", "\n")
 
-    # ---- geometry helpers
     def col_of(self, y: Any, x: Any):
         col, ts = 0, self.ts
         for ch in self.lines[y][:x]:
@@ -1223,7 +1180,6 @@ class Editor:
             elif name == "END":
                 top = len(wrapped)
 
-    # ---- undo machinery
     def begin_edit(self, kind: str | None = None) -> None:
         if kind is None or kind != self.last_kind:
             self.undo.append((tuple(self.lines), self.y, self.x))
@@ -1258,7 +1214,6 @@ class Editor:
         self._restore(self.redo.pop())
         self.msg = "Redid action"
 
-    # ---- text primitives
     def _insert(self, s: str) -> None:
         parts = s.split("\n")
         line = self.lines[self.y]
@@ -1324,7 +1279,6 @@ class Editor:
             return self.detect_unit()
         return "\t"
 
-    # ---- editing functions
     def insert_char(self, ch: Any) -> None:
         self.begin_edit("ins")
         line = self.lines[self.y]
@@ -1492,7 +1446,6 @@ class Editor:
 
     @classmethod
     def _quote_of(cls, line: str) -> str:
-        # QUOTE can match the empty string, so a match always exists.
         m = cls.QUOTE.match(line)
         assert m is not None
         return m.group()
@@ -1934,7 +1887,6 @@ class Editor:
     def f_help(self) -> None:
         self.show_text("nano-py help", self.help_text())
 
-    # ---- debugger entry
     def f_debug(self) -> None:
         if self.dbg:
             return
@@ -1970,7 +1922,6 @@ class Editor:
             self.kto = -1
             self.scr.timeout(-1)
 
-    # ---- main loop
     def handle(self, name: str, ch: Any) -> None:
         self.match = None
         if name == "PASTE":
@@ -2007,7 +1958,7 @@ class Editor:
                 self.msg = ""
                 try:
                     self.handle(name, ch)
-                except Exception as e:  # never lose the buffer because of a bug
+                except Exception as e:
                     self.msg = "Internal error: %r" % (e,)
                     self.log_crash()
         finally:
@@ -2030,9 +1981,6 @@ class Editor:
             while len(pos) > 200:
                 pos.pop(next(iter(pos)))
         self.state.save()
-
-
-# --------------------------------------------------------------------------- debugger UI
 
 
 class DebugUI:
@@ -2390,8 +2338,6 @@ class DebugUI:
 
 
 # --------------------------------------------------------------------------- main
-
-
 def main(argv: list[str]) -> int:
     goto, path, dbg = None, None, False
     for a in argv[1:]:

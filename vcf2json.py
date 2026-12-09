@@ -8,10 +8,7 @@ before writing the chosen format."""
 from __future__ import annotations
 
 import argparse
-import csv
-import json
 import os
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -50,6 +47,8 @@ def split_unquoted(value: str, separator: str) -> list[str]:
 
 def decode_text(value: str) -> str:
     """Decode text."""
+    import re
+
     replacements = {
         "n": "\n",
         "N": "\n",
@@ -129,6 +128,8 @@ def parse_vcards(text: str) -> list[dict[str, list[dict[str, Any]]]]:
 
 def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, compact: bool) -> None:
     """Write json."""
+    import json
+
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
         json.dump(
             cards,
@@ -142,6 +143,9 @@ def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, 
 
 def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -> None:
     """Write csv."""
+    import csv
+    import json
+
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
         writer = csv.writer(output_file)
         writer.writerow(["card", "property", "parameters", "value"])

@@ -1,12 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
-import shutil
-import subprocess
-import sys
 from pathlib import Path
-from typing import Any
-
+import libcst as cst
 
 TERMUX_SHEBANGS: dict[str, str] = {
     "python": "#!/data/data/com.termux/files/usr/bin/env python",
@@ -23,19 +18,120 @@ EXTENSION_MAP: dict[str, str] = {
     ".rs": "rust",
 }
 SCRIPT_EXTENSIONS: set[str] = {".py", ".sh", ".rs", ".zsh"}
-SCRIPT_DIRS: set[Any] = {
-    Path.home() / "bin",
-    Path.home() / "bashbin",
-    Path.home() / ".local" / "bin",
-    Path.home() / ".cargo" / "bin",
+SCRIPT_DIRS: set[Path] = {
+    (Path.home() / "bin").resolve(),
+    (Path.home() / "bashbin").resolve(),
+    (Path.home() / ".local" / "bin").resolve(),
+    (Path.home() / ".cargo" / "bin").resolve(),
 }
 ARCHIVE_DIR = Path.home() / "isaac" / "may" / "scripts"
 
 
+def _is_docstring_stmt(stmt: cst.BaseStatement) -> bool:
+    import libcst.matchers as m
+
+    return m.matches(
+        stmt,
+        m.SimpleStatementLine(body=[m.Expr(value=m.SimpleString() | m.ConcatenatedString())]),
+    )
+
+
+def _strip_leading_docstring(
+    body: list[cst.BaseStatement] | tuple[cst.BaseStatement, ...],
+) -> list[cst.BaseStatement]:
+    items = list(body)
+    if items and _is_docstring_stmt(items[0]):
+        return items[1:]
+    return items
+
+
+class _StripCommentsAndDocstrings(cst.CSTTransformer):
+    def leave_Comment(self, original_node: cst.Comment, updated_node: cst.Comment) -> cst.RemovalSentinel:
+        return cst.RemoveFromParent()
+
+    def leave_EmptyLine(self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine) -> cst.EmptyLine:
+        if updated_node.comment is not None:
+            return updated_node.with_changes(comment=None)
+        return updated_node
+
+    def leave_TrailingWhitespace(
+        self,
+        original_node: cst.TrailingWhitespace,
+        updated_node: cst.TrailingWhitespace,
+    ) -> cst.TrailingWhitespace:
+        if updated_node.comment is not None:
+            return updated_node.with_changes(comment=None)
+        return updated_node
+
+    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
+        cleaned_body = _strip_leading_docstring(updated_node.body)
+        return updated_node.with_changes(
+            header=[],
+            footer=[],
+            body=cleaned_body,
+        )
+
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
+        if isinstance(updated_node.body, cst.IndentedBlock):
+            cleaned_body = _strip_leading_docstring(updated_node.body.body)
+            return updated_node.with_changes(body=updated_node.body.with_changes(body=cleaned_body))
+        return updated_node
+
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
+        if isinstance(updated_node.body, cst.IndentedBlock):
+            cleaned_body = _strip_leading_docstring(updated_node.body.body)
+            return updated_node.with_changes(body=updated_node.body.with_changes(body=cleaned_body))
+        return updated_node
+
+
+def normalize_python_code(source: str) -> str:
+    tree = cst.parse_module(source)
+    stripped = tree.visit(_StripCommentsAndDocstrings())
+    code = stripped.code
+    lines = [line.rstrip() for line in code.splitlines()]
+    collapsed: list[str] = []
+    prev_blank = False
+    for line in lines:
+        is_blank = line == ""
+        if is_blank and prev_blank:
+            continue
+        collapsed.append(line)
+        prev_blank = is_blank
+    return "\n".join(collapsed).strip()
+
+
+def is_content_equivalent(old_content: str, new_content: str, filename: str) -> bool:
+    if Path(filename).suffix.lower() == ".py":
+        try:
+            return normalize_python_code(old_content) == normalize_python_code(new_content)
+        except cst.ParserSyntaxError:
+            pass
+
+    def strip_shell_or_generic(text: str) -> str:
+        lines = []
+        for idx, line in enumerate(text.splitlines()):
+            s = line.strip()
+            if idx == 0 and s.startswith("#!"):
+                continue
+            if s.startswith("#"):
+                continue
+            lines.append(s)
+        return "\n".join(lines).strip()
+
+    return strip_shell_or_generic(old_content) == strip_shell_or_generic(new_content)
+
+
 def get_clipboard_content() -> str:
+    import subprocess
+    import sys
 
     try:
-        result = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            ["termux-clipboard-get"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
         return result.stdout
     except subprocess.CalledProcessError as e:
         print(f"Failed to read clipboard: {e}", file=sys.stderr)
@@ -49,6 +145,52 @@ def get_language_from_extension(filename: str) -> str:
     return EXTENSION_MAP.get(Path(filename).suffix.lower(), "bash")
 
 
+def detect_language(content: str, filename: str) -> str:
+    import re
+
+    lines = content.splitlines()
+    first_line = lines[0].strip() if lines else ""
+    if first_line.startswith("#!"):
+        shebang_lower = first_line.lower()
+        if "python" in shebang_lower:
+            return "python"
+        if "zsh" in shebang_lower:
+            return "zsh"
+        if "bash" in shebang_lower:
+            return "bash"
+        if "rust" in shebang_lower or "rustc" in shebang_lower or "cargo" in shebang_lower:
+            return "rust"
+        if re.search(r"(?:^|[\s/])sh$", shebang_lower):
+            return "sh"
+    stripped = content.lstrip()
+    if stripped:
+        if re.search(
+            r"^\s*(?:fn\s+\w+|use\s+std::|pub\s+(?:fn|struct|enum|mod)\b|#\[(?:tokio::main|test)\])",
+            content,
+            re.MULTILINE,
+        ):
+            return "rust"
+        if re.search(
+            r"^\s*(?:def\s+\w+|async\s+def\s+\w+|class\s+\w+|from\s+\S+\s+import\b|import\s+\S+)",
+            content,
+            re.MULTILINE,
+        ):
+            return "python"
+        if re.search(
+            r"^\s*(?:autoload\b|zparseopts\b|compdef\b|emulate\s+-L\s+zsh\b|typeset\s+-[A-Za-z]*[A-Z])",
+            content,
+            re.MULTILINE,
+        ):
+            return "zsh"
+        if re.search(
+            r"^\s*(?:\[\[|\bdeclare\s+-[a-zA-Z]+|\breadarray\b|\bmapfile\b|\bshopt\b|function\s+\w+\s*\(\))",
+            content,
+            re.MULTILINE,
+        ):
+            return "bash"
+    return get_language_from_extension(filename)
+
+
 def replace_shebang(content: str, lang: str) -> str:
     lines = content.splitlines()
     if lines and lines[0].startswith("#!"):
@@ -59,6 +201,8 @@ def replace_shebang(content: str, lang: str) -> str:
 
 
 def archive_existing_file(path: Path) -> None:
+    import shutil
+    import sys
 
     if not path.exists():
         return
@@ -91,36 +235,50 @@ def create_symlink(script_path: Path) -> None:
             print(f"  ⚠️  Symlink failed: {e}", file=sys.stderr)
 
 
+def is_target_script(output_path: Path) -> bool:
+    target_dir = output_path.resolve().parent
+    in_script_dir = target_dir in SCRIPT_DIRS or target_dir.name == "bin"
+    return in_script_dir and output_path.suffix.lower() in SCRIPT_EXTENSIONS
+
+
 def main() -> None:
+    import sys
+    from dh import atomic_write
+
     archive = "-a" in sys.argv
     args = [arg for arg in sys.argv[1:] if arg != "-a"]
     if len(args) != 1:
         print(f"Usage: {sys.argv[0]} [-a] <filename>", file=sys.stderr)
         sys.exit(1)
     filename = args[0]
-    if "." not in filename.strip():
-        print("you didnt provide an extension,continue?")
-        ans = input("y/n")
-        if not ans == "y":
-            sys.exit(0)
     output_path = Path(filename)
-    is_script_dir = (
-        Path.cwd() in SCRIPT_DIRS or Path.cwd().name == "bin"
-    ) and output_path.suffix.lower() in SCRIPT_EXTENSIONS
+    script_mode = is_target_script(output_path)
+    existing_content: str | None = None
+    if output_path.exists():
+        try:
+            existing_content = output_path.read_text(encoding="utf-8")
+        except OSError as e:
+            print(f"Warning: could not read existing file: {e}", file=sys.stderr)
     if archive and output_path.exists():
         archive_existing_file(output_path)
     content = get_clipboard_content()
     if not content.strip():
-        content = (TERMUX_SHEBANGS[get_language_from_extension(filename)] + "\n\n") if is_script_dir else "\n"
-    elif is_script_dir:
         lang = get_language_from_extension(filename)
+        content = (TERMUX_SHEBANGS[lang] + "\n\n") if script_mode else "\n"
+    elif script_mode:
+        lang = detect_language(content, filename)
         content = replace_shebang(content, lang)
+    if existing_content is not None and is_content_equivalent(existing_content, content, filename):
+        print(
+            f"ℹ️ Target file '{output_path}' already exists and the new content is "
+            "identical (ignoring shebang, comments, and docstrings)."
+        )
     try:
-        output_path.write_text(content)
+        atomic_write(output_path, content)
     except OSError as e:
         print(f"Error writing file: {e}", file=sys.stderr)
         sys.exit(1)
-    if is_script_dir:
+    if script_mode:
         output_path.chmod(0o755)
         create_symlink(output_path)
 

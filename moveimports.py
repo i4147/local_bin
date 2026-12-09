@@ -2,18 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import difflib
-import io
 import os
-import stat
-import sys
-import tempfile
-import tokenize
-from collections import defaultdict
 from dataclasses import dataclass, field
-from functools import partial
-from itertools import chain
-from multiprocessing import Pool, get_context
+from multiprocessing import Pool
 from pathlib import Path
 from typing import (
     IO,
@@ -32,23 +23,19 @@ from typing import (
     Tuple,
     TypeGuard,
     Union,
-    cast,
 )
 
 import libcst as cst
-from libcst.metadata import MetadataWrapper, ScopeProvider
+from libcst.metadata import MetadataWrapper
 from libcst.metadata.scope_provider import (
     Access,
-    AnnotationScope,
     Assignment,
     ClassScope,
-    ComprehensionScope,
     FunctionScope,
     GlobalScope,
     ImportAssignment,
     Scope,
 )
-from loguru import logger
 
 __all__ = [
     "FileResult",
@@ -114,6 +101,8 @@ class InvalidPythonError(ValueError):
 
 
 def binding_name(alias: cst.ImportAlias) -> str:
+    from typing import cast
+
     if alias.asname is not None:
         return cast(cst.Name, alias.asname.name).value
     name: cst.BaseExpression = alias.name
@@ -136,6 +125,8 @@ def is_future_import(node: cst.CSTNode) -> bool:
 
 
 def owner_for_access(scope: Scope) -> Optional[Tuple[Owner, OwnerScope]]:
+    from libcst.metadata.scope_provider import AnnotationScope
+
     access_scope: Scope = scope
     while not isinstance(scope, GlobalScope):
         node: Optional[cst.CSTNode] = getattr(scope, "node", None)
@@ -159,6 +150,8 @@ def references_import(
     name: str,
     assignments: Sequence[ImportAssignment],
 ) -> bool:
+    from libcst.metadata.scope_provider import ComprehensionScope
+
     if not isinstance(ref.scope, (FunctionScope, ComprehensionScope)):
         return True
     if root_name(ref.node) != name:
@@ -240,6 +233,8 @@ def block_for_insertion(
 
 class GlobalDeclarations(cst.CSTVisitor):
     def __init__(self, scopes: Mapping[cst.CSTNode, Scope]) -> None:
+        from collections import defaultdict
+
         super().__init__()
         self.scopes: Mapping[cst.CSTNode, Scope] = scopes
         self.names: DefaultDict[Scope, Set[str]] = defaultdict(set)
@@ -254,6 +249,10 @@ def analyze(
     module: cst.Module,
     wrapper: MetadataWrapper,
 ) -> Tuple[Plan, Inserts]:
+    from collections import defaultdict
+    from typing import cast
+    from libcst.metadata import ScopeProvider
+
     scopes: Mapping[cst.CSTNode, Scope] = cast(Mapping[cst.CSTNode, Scope], wrapper.resolve(ScopeProvider))
     global_scope: GlobalScope = cast(GlobalScope, scopes[module])
     declarations = GlobalDeclarations(scopes)
@@ -495,6 +494,8 @@ def move_imports(
 
 
 def _make_diff(path: Path, before: str, after: str) -> str:
+    import difflib
+
     return "".join(
         line + "\n"
         for line in difflib.unified_diff(
@@ -551,6 +552,9 @@ def _stat_identity(info: os.stat_result) -> StatIdentity:
 
 
 def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
+    import stat
+    import tempfile
+
     target: Path = path.resolve(strict=True)
     if original.st_nlink > 1:
         raise RuntimeError(f"Cannot atomically replace hard-linked file: {path}")
@@ -575,6 +579,10 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
 
 
 def _read_source(path: Path) -> Tuple[os.stat_result, str, str]:
+    import io
+    import stat
+    import tokenize
+
     fd: int = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_BINARY", 0))
     try:
         try:
@@ -635,6 +643,8 @@ def _process_one(
 
 
 def process_file(path: Path) -> FileResult:
+    from loguru import logger
+
     result: FileResult = _process_one(path, dry_run=False, include_diff=False)
     if result.error is not None:
         logger.error("Failed {}: {}", path, result.error)
@@ -650,6 +660,8 @@ def discover_files(
     paths: Iterable[Path],
     state: DiscoveryState,
 ) -> Iterator[Path]:
+    from loguru import logger
+
     seen: Set[Path] = state.seen
 
     def unique(path: Path) -> Iterator[Path]:
@@ -695,6 +707,9 @@ def discover_files(
 
 
 def _configure_logging(mode: ColorMode) -> None:
+    import sys
+    from loguru import logger
+
     logger.remove()
     logger.add(
         sys.stderr,
@@ -707,6 +722,9 @@ def _configure_logging(mode: ColorMode) -> None:
 
 class LoggingArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
+        import sys
+        from loguru import logger
+
         logger.error("Argument error: {}", message)
         self.print_usage(sys.stderr)
         raise SystemExit(2)
@@ -767,6 +785,8 @@ def build_parser() -> LoggingArgumentParser:
 
 
 def _supports_processes(workers: int) -> bool:
+    from multiprocessing import get_context
+
     if workers <= 1:
         return False
     try:
@@ -783,6 +803,8 @@ def _run_parallel(
     files: Iterator[Path],
     chunksize: int,
 ) -> Iterator[FileResult]:
+    from multiprocessing import get_context
+
     with get_context("fork").Pool(processes=WORKERS) as pool:
         yield from pool.imap_unordered(worker, files, chunksize=chunksize)
 
@@ -792,12 +814,20 @@ def _run_sequential(
     files: Iterator[Path],
     chunksize: int = 1,
 ) -> Iterator[FileResult]:
+    from loguru import logger
+
     logger.warning("Process pool unavailable; falling back to sequential mode")
     for path in files:
         yield worker(path)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    import sys
+    from functools import partial
+    from itertools import chain
+    from typing import cast
+    from loguru import logger
+
     _configure_logging("auto")
     args: argparse.Namespace = build_parser().parse_intermixed_args(argv)
     paths: List[Path] = cast(List[Path], args.paths)

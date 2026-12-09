@@ -4,7 +4,7 @@ from __future__ import annotations
 from moviepy.editor import AudioFileClip
 import sys
 
-if __name__=='__main__':
+if __name__ == "__main__":
     file: str = sys.argv[1]
     output: str = "last_5_minutes.mp3"
 
@@ -19,4 +19,3 @@ if __name__=='__main__':
     print(f"Writing {output} ({duration / 60:.1f} min total → last 5 min)...")
     clip.write_audioclip(output, bitrate="320k", fps=44100)
     print("Done! 🎉")
-

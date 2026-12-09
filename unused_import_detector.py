@@ -1,21 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
-import argparse
-import difflib
 import multiprocessing as mp
-import os
-import shutil
-import sys
-import tempfile
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 import libcst as cst
 from libcst.metadata import PositionProvider, ScopeProvider
-from loguru import logger
 
 
 class ColorProtocol(Protocol):
@@ -433,6 +425,8 @@ def _is_bound_name_used(
 
 def analyze_file(file_path: Path) -> FileResult:
     """Analyze a single Python file for unused imports."""
+    from loguru import logger
+
     result = FileResult(path=file_path)
     try:
         source = file_path.read_text(encoding="utf-8")
@@ -498,6 +492,8 @@ def build_modified_source(source: str, unused: list[UnusedImportEntry]) -> tuple
 
 def apply_removal(file_path: Path, unused: list[UnusedImportEntry]) -> tuple[Path, bool, str | None]:
     """Apply import removal safely using atomic temp-file replacement."""
+    import tempfile
+
     try:
         source = file_path.read_text(encoding="utf-8")
         new_source, err = build_modified_source(source, unused)
@@ -531,6 +527,8 @@ def find_python_files(root: Path) -> list[Path]:
 
 def generate_diff(original: str, modified: str, file_path: Path) -> str:
     """Generate a unified diff between original and modified source."""
+    import difflib
+
     diff = difflib.unified_diff(
         original.splitlines(keepends=True),
         modified.splitlines(keepends=True),
@@ -560,6 +558,9 @@ def colorize_diff(diff: str, color: ColorProtocol | None) -> str:
 
 def backup_file(file_path: Path, root: Path, backup_dir: Path) -> Path | None:
     """Create a relative backup of a file preserving directory structure."""
+    import shutil
+    from loguru import logger
+
     try:
         rel_path = file_path.relative_to(root) if file_path.is_relative_to(root) else Path(file_path.name)
         backup_path = backup_dir / rel_path
@@ -573,6 +574,9 @@ def backup_file(file_path: Path, root: Path, backup_dir: Path) -> Path | None:
 
 def undo_changes(backup_dir: Path, target_dir: Path) -> int:
     """Restore files from backup directory."""
+    import shutil
+    from loguru import logger
+
     restored = 0
     if not backup_dir.exists():
         logger.warning(f"Backup directory {backup_dir} does not exist")
@@ -608,6 +612,13 @@ def process_file(args: tuple[Path, Path, Path | None, bool]) -> tuple[FileResult
 
 
 def main() -> None:
+    import argparse
+    import os
+    import sys
+    import tempfile
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from loguru import logger
+
     parser = argparse.ArgumentParser(
         description="Find and optionally remove unused imports in Python files",
         formatter_class=argparse.RawDescriptionHelpFormatter,

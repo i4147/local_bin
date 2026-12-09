@@ -8,14 +8,7 @@ table."""
 from __future__ import annotations
 
 import argparse
-import os
-import re
-import struct
-import subprocess
 import sys
-import unicodedata
-from math import log
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -80,6 +73,8 @@ class Bar:
 
 def get_terminal_width_termios() -> int | None:
     """Return terminal width termios."""
+    import struct
+
     try:
         import fcntl
         import termios
@@ -97,6 +92,8 @@ def get_terminal_width_termios() -> int | None:
 
 def get_terminal_width_resize() -> int | None:
     """Return terminal width resize."""
+    import subprocess
+
     status, output = subprocess.getstatusoutput("resize")
     if status != 0:
         return None
@@ -122,6 +119,8 @@ def get_terminal_width() -> int:
 
 def find_mountpoint(path: str) -> str | None:
     """Find mountpoint."""
+    from pathlib import Path
+
     p = Path(path)
     if not (p.exists() or p.is_symlink()):
         sys.stderr.write(f"pydf: {path!r}: No such file or directory\n")
@@ -136,6 +135,8 @@ def find_mountpoint(path: str) -> str | None:
 
 def sanitize_output(s: str) -> str:
     """Sanitize output."""
+    import unicodedata
+
     r = ""
     for c in s:
         code = ord(c)
@@ -168,6 +169,7 @@ class DumbStatus:
 
 
 def hfnum(size: int, base: int, inodes: bool) -> str:
+    from math import log
 
     if size == 0:
         return "0"
@@ -231,6 +233,9 @@ def get_all_mountpoints(
     mountfile: str | list[str],
 ) -> dict[str, tuple[str, str, list[str]]]:
     """Return all mountpoints."""
+    import subprocess
+    from pathlib import Path
+
     dummy_result = {"/": ("/", "", [])}
     f = None
     if isinstance(mountfile, str):
@@ -273,6 +278,8 @@ def get_all_mountpoints(
 
 
 def niceprint_fs(fs: str) -> str:
+    import re
+
     match_obj = re.search(r"^\/dev\/mapper\/(.*)-(.*)", str(fs))
     if match_obj:
         return f"/dev/{match_obj.group(1)}/{match_obj.group(2)}"
@@ -373,6 +380,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Run the command-line interface."""
+    from pathlib import Path
+
     ns = build_parser().parse_args(argv)
     all_fss: bool = ns.all_fss
     human_readable: bool = ns.human_readable
@@ -442,6 +451,8 @@ def main(argv: list[str] | None = None) -> None:
     }
 
     def get_row_mp(mp: str | None) -> list[list[Any]] | None:
+        import os
+
         if mp:
             if mp in mountpoints:
                 device, fstype, opts = mountpoints[mp]

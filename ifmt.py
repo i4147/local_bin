@@ -1,28 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Custom Python code formatter powered by LibCST.
-
-Formatting rules:
-1. Every function definition header appears on a single line (arguments are not broken across lines).
-2. Every list, dict, tuple, set, and frozenset appears on a single line (members are not broken across lines).
-3. Default indent width is 4 spaces; default max line length is 120 characters.
-4. Accepts one or more files/directories as input (defaults to recursing '.').
-5. Updates files in-place by default (or via -w/--write), using parallel processing for multiple files.
-6. Verifies syntax, AST equivalence, and formatting invariants before writing to disk.
-
-Target environment: Linux, Python 3.14.
-"""
 
 from __future__ import annotations
 
 import argparse
-import ast
-import concurrent.futures
 from dataclasses import dataclass
-import difflib
-import os
 from pathlib import Path
-import sys
-import time
 from typing import Literal, Sequence
 
 import libcst as cst
@@ -152,6 +134,8 @@ _ANSI_CYAN: str = "\033[36m"
 
 
 def _supports_color(stream: object, mode: ColorMode) -> bool:
+    import os
+
     if mode == "always":
         return True
     if mode == "never":
@@ -938,6 +922,8 @@ class _SingleLineRuleVerifier(cst.CSTVisitor):
 
 def verify_formatted_code(original_bytes: bytes, formatted_bytes: bytes) -> None:
     """Verify syntax, AST semantic equivalence, and formatting rules before writing."""
+    import ast
+
     try:
         formatted_ast = ast.parse(formatted_bytes)
     except SyntaxError as exc:
@@ -978,8 +964,12 @@ def _find_long_lines(formatted_bytes: bytes, encoding: str, max_line_length: int
 
 
 def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
+    import difflib
+    import time
+
     file_path_str, config = args
     file_path = Path(file_path_str)
+    print(f"processing {file_path.name}")
     started = time.perf_counter()
     try:
         raw_bytes = file_path.read_bytes()
@@ -1023,6 +1013,8 @@ def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
 
 def discover_python_files(inputs: Sequence[str]) -> list[Path]:
     """Resolve input files/directories into a sorted, deduplicated list of Python files."""
+    import os
+
     targets = [Path(p) for p in inputs] if inputs else [Path(".")]
     seen: set[Path] = set()
     files: list[Path] = []
@@ -1116,7 +1108,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "-j",
         "--jobs",
         type=int,
-        default=None,
+        default=4,
         help="Number of parallel worker processes (default: CPU count).",
     )
     parser.add_argument(
@@ -1129,6 +1121,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import concurrent.futures
+    import os
+    import sys
+
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 

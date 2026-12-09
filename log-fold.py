@@ -29,13 +29,10 @@ timeout 60 kubectl logs -f ... | python logfold.py --stream --json --exit-after 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
-import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -105,6 +102,8 @@ def tokenize_and_mask(line: str, keep: set[str]) -> list[str]:
 
 
 def try_parse_json(line: str) -> Optional[dict]:
+    import json
+
     line = line.strip()
     if not (line.startswith("{") and line.endswith("}")):
         return None
@@ -116,6 +115,8 @@ def try_parse_json(line: str) -> Optional[dict]:
 
 def extract_message_from_json(obj: dict) -> tuple[str, dict]:
     """Return (message, meta) where meta holds level/service etc."""
+    import json
+
     msg = None
     for key in ("message", "msg", "log", "text", "event"):
         if key in obj and isinstance(obj[key], str):
@@ -435,6 +436,8 @@ def process_line(
 
 
 def load_baseline(path: Path) -> set[str]:
+    import json
+
     data = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(data, list):
         return {item["template"] if isinstance(item, dict) else str(item) for item in data}
@@ -444,6 +447,9 @@ def load_baseline(path: Path) -> set[str]:
 
 
 def save_baseline(path: Path, templates: list[Template]) -> None:
+    import json
+    from datetime import datetime
+
     payload = {
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "templates": [t.to_dict() for t in templates],
@@ -466,6 +472,8 @@ def render_human(templates: list[Template], keep_examples: bool = True) -> str:
 
 
 def render_json(templates: list[Template]) -> str:
+    import json
+
     return json.dumps([t.to_dict() for t in templates if t.id != -1], indent=2)
 
 
@@ -525,6 +533,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    import time
+
     args = parse_args(argv)
 
     keep = {t.strip().upper() for t in args.keep_tokens.split(",") if t.strip()}

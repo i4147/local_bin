@@ -4,18 +4,13 @@
 
 from __future__ import annotations
 
-import argparse
-import concurrent.futures
-import json
 import re
-import sys
-import warnings
 from collections import Counter, deque
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 
 READ_BUFFER = 4 * 1024 * 1024
@@ -95,6 +90,8 @@ def _find_json_timestamp(obj: object) -> object | None:
 
 
 def _parse_json(line: bytes, tz: timezone | ZoneInfo, _: int) -> datetime | None:
+    import json
+
     try:
         obj = json.loads(line)
     except (ValueError, UnicodeDecodeError):
@@ -208,6 +205,8 @@ def parse_boundary(
     default_date: date | None = None,
 ) -> datetime:
     """Parse an ISO timestamp, a time of day, or a signed relative duration."""
+    from datetime import timedelta
+
     relative = re.fullmatch(r"([+-])(\d+(?:\.\d+)?)([smhd])", text.strip(), re.I)
     if relative:
         amount = float(relative.group(2))
@@ -412,6 +411,9 @@ def _scan_file(
 
 
 def _make_tz(value: str | None) -> timezone | ZoneInfo:
+    import argparse
+    from zoneinfo import ZoneInfoNotFoundError
+
     if not value:
         return UTC
     try:
@@ -434,6 +436,12 @@ def _print_stats(histogram: Counter) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import concurrent.futures
+    import json
+    import sys
+    import warnings
+
     parser = argparse.ArgumentParser(
         prog="logslice",
         description="Cut a time window out of timestamped log files.",

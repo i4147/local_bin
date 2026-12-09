@@ -49,18 +49,8 @@ The tool cannot verify that a listed backup exists or corresponds to the key.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import math
-import os
-import secrets
-import shutil
 import stat
-import struct
-import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +66,8 @@ class AppError(Exception):
 
 
 def sha256_file(path: Path) -> str:
+    import hashlib
+
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -85,6 +77,9 @@ def sha256_file(path: Path) -> str:
 
 def atomic_write(path: Path, data: bytes, *, force: bool = False, mode: int | None = None) -> None:
     """Write bytes atomically; refuse to replace an existing path unless forced."""
+    import os
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not force:
         raise AppError(f"Refusing to overwrite existing file: {path}")
@@ -143,6 +138,8 @@ def gf_div(a: int, b: int) -> int:
 
 def make_share_payload(secret: bytes, threshold: int, index: int) -> bytes:
     """Evaluate an independently sampled degree-(threshold-1) polynomial per byte."""
+    import secrets
+
     coefficients = secrets.token_bytes(len(secret) * (threshold - 1))
     output = bytearray(len(secret))
     offset = 0
@@ -160,6 +157,10 @@ def make_share_payload(secret: bytes, threshold: int, index: int) -> bytes:
 
 
 def encode_share(header: dict[str, Any], payload: bytes) -> bytes:
+    import hashlib
+    import json
+    import struct
+
     header_bytes = json.dumps(header, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if len(header_bytes) > MAX_HEADER_SIZE:
         raise AppError("Share header is unexpectedly large")
@@ -168,6 +169,11 @@ def encode_share(header: dict[str, Any], payload: bytes) -> bytes:
 
 
 def decode_share(path: Path) -> tuple[dict[str, Any], bytes]:
+    import hashlib
+    import json
+    import secrets
+    import struct
+
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -229,6 +235,8 @@ def decode_share(path: Path) -> tuple[dict[str, Any], bytes]:
 
 
 def command_secret_split(args: argparse.Namespace) -> None:
+    import hashlib
+
     source = Path(args.input)
     if not source.is_file():
         raise AppError(f"Input is not a regular file: {source}")
@@ -278,6 +286,8 @@ def command_secret_split(args: argparse.Namespace) -> None:
 
 
 def command_secret_recover(args: argparse.Namespace) -> None:
+    import hashlib
+
     if len(args.shares) < 2:
         raise AppError("Provide at least two share files")
 
@@ -329,6 +339,8 @@ def command_secret_recover(args: argparse.Namespace) -> None:
 
 
 def age_run(age_bin: str, arguments: list[str]) -> None:
+    import subprocess
+
     try:
         result = subprocess.run(
             [age_bin, *arguments],
@@ -369,6 +381,13 @@ def is_within(path: Path, root: Path) -> bool:
 
 
 def command_age_rotate(args: argparse.Namespace) -> None:
+    import json
+    import os
+    import secrets
+    import shutil
+    import tempfile
+    import time
+
     root = Path(args.directory).resolve()
     if not root.is_dir():
         raise AppError(f"Not a directory: {root}")
@@ -482,6 +501,10 @@ def command_age_rotate(args: argparse.Namespace) -> None:
 
 
 def command_age_rollback(args: argparse.Namespace) -> None:
+    import json
+    import os
+    import shutil
+
     manifest_path = Path(args.manifest).resolve()
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -556,6 +579,8 @@ MAGIC_PREFIXES: tuple[bytes, ...] = (
 
 
 def shannon_entropy(data: bytes) -> float:
+    import math
+
     if not data:
         return 0.0
     counts = [0] * 256
@@ -566,6 +591,9 @@ def shannon_entropy(data: bytes) -> float:
 
 
 def command_encfs_audit(args: argparse.Namespace) -> None:
+    import json
+    import os
+
     root = Path(args.directory).resolve()
     if not root.is_dir():
         raise AppError(f"Not a directory: {root}")

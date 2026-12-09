@@ -11,31 +11,18 @@ Exit codes: 0 ok, 1 --check failed, 2 error.
 from __future__ import annotations
 
 import ast
-import dataclasses
-import difflib
-import hashlib
-import json
-import os
 import re
-import shutil
 import subprocess
-import sys
-import tarfile
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 from loguru import logger
-from rich.console import Console
-from rich.markdown import Markdown
 from rich.table import Table
-from rich.text import Text
 
 __all__: list[str] = [
     "ApiChange",
@@ -228,6 +215,8 @@ class GitError(RuntimeError):
 
 
 def _git_env() -> dict[str, str]:
+    import os
+
     env = dict(os.environ)
     env["LC_ALL"] = "C"
     env["LANGUAGE"] = "C"
@@ -893,6 +882,8 @@ class PullRequestFetcher:
         timeout: float = 15.0,
         workers: int = 4,
     ) -> None:
+        import shutil
+
         self._repo = repo
         self._limit = limit
         self._timeout = timeout
@@ -912,6 +903,8 @@ class PullRequestFetcher:
         return not self.status and self.lookups < self._limit
 
     def _view(self, number: int) -> tuple[PullRequest | None, str]:
+        import json
+
         command = ["gh", "pr", "view", str(number), "--json", "number,title,body,url"]
         logger.debug("$ {}", " ".join(command))
         try:
@@ -957,6 +950,8 @@ class PullRequestFetcher:
             logger.debug("#{} is not a pull request", number)
 
     def fetch_many(self, numbers: Sequence[int]) -> dict[int, PullRequest]:
+        from concurrent.futures import ThreadPoolExecutor
+
         wanted = [number for number in dict.fromkeys(numbers) if number not in self._cache]
         wanted = wanted[: max(self._limit - self.lookups, 0)]
         if wanted and not self.status:
@@ -1209,6 +1204,8 @@ def _without_docstring(body: Sequence[ast.stmt]) -> Sequence[ast.stmt]:
 
 
 def _fingerprint(nodes: Iterable[ast.AST]) -> str:
+    import hashlib
+
     dump = "".join(ast.dump(node) for node in nodes)
     if len(dump) < 120:
         return ""
@@ -1500,6 +1497,8 @@ def is_public_module(module: str) -> bool:
 
 
 def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
+    import dataclasses
+
     snapshot = ApiSnapshot()
     for scan in scans.values():
         if not is_public_module(scan.name):
@@ -1542,6 +1541,8 @@ def extract_api(module: str, source: str, *, is_package: bool = False) -> dict[s
 
 
 def module_name(path: str) -> str | None:
+    from pathlib import PurePosixPath
+
     parts = list(PurePosixPath(path).with_suffix("").parts)
     if parts and parts[0] == "src":
         parts = parts[1:]
@@ -1558,6 +1559,9 @@ def module_name(path: str) -> str | None:
 
 
 def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
+    import tarfile
+    import tempfile
+
     repo = repository_root(repo)
     command = ["git", "archive", "--format=tar", resolve_commit(repo, ref), "--", "*.py"]
     logger.debug("$ {}", " ".join(command))
@@ -1681,6 +1685,8 @@ def _by_object(symbols: Iterable[Symbol]) -> dict[str, list[Symbol]]:
 
 
 def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict[str, str]:
+    import difflib
+
     old_groups = _by_object(removed.values())
     new_groups = _by_object(added.values())
     old_heads = {origin: group[0] for origin, group in old_groups.items()}
@@ -1738,6 +1744,8 @@ def _a(kind: str) -> str:
 
 
 def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
+    import dataclasses
+
     removed = {path: s for path, s in old.symbols.items() if path not in new.symbols}
     added = {path: s for path, s in new.symbols.items() if path not in old.symbols}
     still: dict[str, str] = {}
@@ -2282,6 +2290,8 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
 
 
 def render_json(notes: ReleaseNotes) -> str:
+    import json
+
     counts = notes.counts()
     payload = {
         "title": notes.range.title,
@@ -2327,6 +2337,8 @@ def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str
 
 
 def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table:
+    from rich.text import Text
+
     table = Table(
         title=Text(f"Public API changes: {old_ref}..{new_ref}"),
         title_justify="left",
@@ -2353,6 +2365,8 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
 
 
 def check_table(missing: Sequence[Change]) -> Table:
+    from rich.text import Text
+
     table = Table(
         title=Text("Breaking changes without a migration note"),
         title_justify="left",
@@ -2457,6 +2471,8 @@ app = typer.Typer(add_completion=False, help="Release notes for the people who u
 
 
 def _stderr_sink(message: str) -> None:
+    import sys
+
     sys.stderr.write(message)
 
 
@@ -2479,11 +2495,17 @@ def _version_callback(value: bool) -> None:
 
 
 def _fail(message: str) -> typer.Exit:
+    from rich.console import Console
+    from rich.text import Text
+
     Console(stderr=True).print(Text(f"error: {message}", style="bold red"), soft_wrap=True)
     return typer.Exit(EXIT_ERROR)
 
 
 def _emit(text: str, output_format: OutputFormat) -> None:
+    from rich.console import Console
+    from rich.markdown import Markdown
+
     if output_format is OutputFormat.TERM:
         Console().print(Markdown(text))
     else:
@@ -2491,6 +2513,9 @@ def _emit(text: str, output_format: OutputFormat) -> None:
 
 
 def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: OutputFormat) -> None:
+    import json
+    from rich.console import Console
+
     old_ref, separator, new_ref = spec.partition("..")
     new_ref = new_ref.lstrip(".")
     if not separator or not old_ref or not new_ref:
@@ -2514,6 +2539,10 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
 
 
 def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
+    import json
+    from rich.console import Console
+    from rich.text import Text
+
     missing = notes.missing_migrations
     breaking = [change for change in notes.active if change.breaking]
     undeclared = notes.breaking_api_changes if not breaking else []
@@ -2649,6 +2678,9 @@ def changelog(
         typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version."),
     ] = False,
 ) -> None:
+    from rich.console import Console
+    from rich.text import Text
+
     del version
     configure_logging(verbose)
     try:

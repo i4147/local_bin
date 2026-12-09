@@ -57,27 +57,13 @@ from __future__ import annotations
 
 import argparse
 import ast
-import base64
-import difflib
-import fnmatch
-import hashlib
-import io
-import json
-import os
-import re
-import shutil
 import sys
-import time
-import tokenize
-from dataclasses import asdict, dataclass, field, replace
-from multiprocessing import Pool
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
 import libcst as cst
-from dh import atomic_write
-from libcst.metadata import MetadataWrapper, PositionProvider
-from loguru import logger
+from libcst.metadata import PositionProvider
 
 
 VERSION: str = "1.0.0"
@@ -176,6 +162,8 @@ class Style:
 
 def color_enabled(mode: str) -> bool:
     """Resolve the --color setting against the environment and stdout."""
+    import os
+
     if mode == "always":
         return True
     if mode == "never":
@@ -187,6 +175,8 @@ def color_enabled(mode: str) -> bool:
 
 def setup_logging(level: str, log_file: str | None) -> None:
     """Configure loguru: colored stderr sink plus an optional file sink."""
+    from loguru import logger
+
     logger.remove()
     logger.add(
         sys.stderr,
@@ -222,6 +212,8 @@ def print_diff(diff: str, style: Style) -> None:
 
 def make_diff(display: str, old: str, new: str) -> str:
     """Unified diff of the proposed rewrite, keyed by the display path."""
+    import difflib
+
     return "".join(
         difflib.unified_diff(
             old.splitlines(keepends=True),
@@ -239,6 +231,8 @@ def make_diff(display: str, old: str, new: str) -> str:
 
 def sha256_file(path: Path) -> str:
     """SHA-256 of a file, read in chunks (used by the cache on slow paths)."""
+    import hashlib
+
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
@@ -248,6 +242,9 @@ def sha256_file(path: Path) -> str:
 
 def decode_source(data: bytes) -> tuple[str, str]:
     """Decode source bytes honoring BOM/PEP 263 encoding declarations."""
+    import io
+    import tokenize
+
     encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
     return data.decode(encoding), encoding
 
@@ -375,6 +372,8 @@ class _UsageVisitor(ast.NodeVisitor):
 
     def add_expression_text(self, text: str) -> None:
         """Parse *text* as an expression to collect names; regex fallback."""
+        import re
+
         try:
             parsed = ast.parse(text.strip(), mode="eval")
         except (SyntaxError, ValueError, RecursionError):
@@ -429,6 +428,8 @@ class _UsageVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
+        import re
+
         if self.scan_strings and isinstance(node.value, str):
             self.used.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.value))
         self.generic_visit(node)
@@ -527,6 +528,8 @@ def _alias_bound(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
 
 def _line_texts(source: str) -> list[str]:
     """Line table matching the tokenizer's notion of a line (\\r aware)."""
+    import io
+
     return io.StringIO(source, newline="").readlines()
 
 
@@ -720,6 +723,9 @@ class _ImportRemover(cst.CSTTransformer):
 
 def transform_source(source: str, plans: dict[tuple[int, int], Plan]) -> tuple[str | None, str | None]:
     """Apply *plans* losslessly; returns (new_source, error)."""
+    from libcst.metadata import MetadataWrapper
+    from loguru import logger
+
     try:
         module = cst.parse_module(source)
     except cst.ParserSyntaxError as exc:
@@ -765,6 +771,8 @@ def validate_result(new_source: str, *, is_init: bool, scan_strings: bool) -> st
 
 def _is_excluded(rel_posix: str, name: str, excludes: tuple[str, ...]) -> bool:
     """Match a path against excludes by component, name, and glob pattern."""
+    import fnmatch
+
     if name in excludes:
         return True
     parts = rel_posix.split("/")
@@ -784,6 +792,8 @@ def _is_excluded(rel_posix: str, name: str, excludes: tuple[str, ...]) -> bool:
 
 
 def _walk_error(exc: OSError) -> None:
+    from loguru import logger
+
     logger.warning("walk error: {}", exc)
 
 
@@ -795,9 +805,13 @@ def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
     exclude filtering and are accepted even without a ``.py`` suffix warning
     only. Files are deduplicated across overlapping targets.
     """
+    from loguru import logger
+
     seen: set[str] = set()
 
     def dedupe(path: Path) -> Path | None:
+        import os
+
         key = os.path.normpath(os.path.abspath(str(path)))
         if key in seen:
             return None
@@ -882,6 +896,9 @@ class AnalysisCache:
     VERSION = 1
 
     def __init__(self, path: Path | None) -> None:
+        import json
+        from loguru import logger
+
         self.path = path
         self.entries: dict[str, dict[str, Any]] = {}
         self.dirty = False
@@ -894,6 +911,8 @@ class AnalysisCache:
                 logger.warning("ignoring unreadable cache {}: {}", path, exc)
 
     def lookup(self, path_str: str) -> CacheEntry | None:
+        import os
+
         raw = self.entries.get(path_str)
         if raw is None:
             return None
@@ -935,6 +954,11 @@ class AnalysisCache:
             self.dirty = True
 
     def save(self) -> None:
+        import json
+        import os
+        from dh import atomic_write
+        from loguru import logger
+
         if self.path is None or not self.dirty:
             return
         self.entries = {key: value for key, value in self.entries.items() if os.path.exists(key)}
@@ -969,6 +993,9 @@ class UndoJournal:
 
     @classmethod
     def load(cls, path: Path) -> UndoJournal:
+        import json
+        from loguru import logger
+
         journal = cls(path)
         if path.is_file():
             try:
@@ -980,6 +1007,9 @@ class UndoJournal:
         return journal
 
     def record(self, applied: Sequence[AppliedFile]) -> None:
+        import time
+        from dataclasses import asdict
+
         self.sessions.append({
             "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "files": [asdict(item) for item in applied],
@@ -993,6 +1023,10 @@ class UndoJournal:
             self.save()
 
     def save(self) -> None:
+        import json
+        from dh import atomic_write
+        from loguru import logger
+
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if self.sessions:
@@ -1006,6 +1040,8 @@ class UndoJournal:
 
 def backup_file(path: Path, backup_root: Path) -> None:
     """Copy *path* under *backup_root* mirroring its absolute location."""
+    import shutil
+
     relative = path.resolve().as_posix().lstrip("/")
     destination = backup_root / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1032,6 +1068,8 @@ def _worker_cfg() -> Config:
 
 def worker_analyze(path_str: str) -> FileResult:
     """Pool entry point: analyze one file; never raises."""
+    from loguru import logger
+
     try:
         return _analyze_one(path_str)
     except Exception as exc:  # noqa: BLE001 - a worker crash must not kill the run
@@ -1040,6 +1078,10 @@ def worker_analyze(path_str: str) -> FileResult:
 
 
 def _analyze_one(path_str: str) -> FileResult:
+    import hashlib
+    import os
+    from loguru import logger
+
     cfg = _worker_cfg()
     result = FileResult(path=path_str)
     try:
@@ -1080,6 +1122,8 @@ def _analyze_one(path_str: str) -> FileResult:
 
 
 def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Analysis) -> FileResult:
+    from loguru import logger
+
     result.findings = analysis.findings
     if not analysis.plans:
         return result
@@ -1106,6 +1150,9 @@ def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Ana
 
 def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResult]:
     """Stream results via Pool.imap_unordered (4 workers by default)."""
+    from multiprocessing import Pool
+    from loguru import logger
+
     if cfg.workers <= 1:
         _worker_init(cfg)
         yield from map(worker_analyze, pending)
@@ -1119,6 +1166,8 @@ def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResul
 
 
 def _resolve_targets(raw_paths: Sequence[str]) -> tuple[list[Path], int]:
+    from loguru import logger
+
     targets: list[Path] = []
     missing = 0
     for raw in raw_paths:
@@ -1206,6 +1255,11 @@ def _print_summary(cfg: Config, totals: Totals, style: Style) -> None:
 
 def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, cache: AnalysisCache | None) -> None:
     """Write validated rewrites; journal originals for --undo; optional backup."""
+    import hashlib
+    import time
+    from dh import atomic_write
+    from loguru import logger
+
     candidates = [item for item in results if item.new_source is not None]
     if not candidates:
         logger.info("nothing to write")
@@ -1274,6 +1328,8 @@ def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, c
 
 
 def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
+    from loguru import logger
+
     files = list(iter_python_files(targets, cfg))
     if not files:
         logger.error("no Python files found under the given targets")
@@ -1335,6 +1391,10 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
 
 
 def _run_undo(cfg: Config) -> int:
+    import base64
+    from dh import atomic_write
+    from loguru import logger
+
     journal = UndoJournal.load(Path(cfg.state_dir) / UNDO_NAME)
     if not journal.sessions:
         logger.warning("nothing to undo: the journal is empty")
@@ -1529,6 +1589,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from dataclasses import replace
+    from loguru import logger
+
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.workers < 1:

@@ -9,26 +9,19 @@ argparse CLI version (no typer/rich dependency).
 from __future__ import annotations
 
 import argparse
-import asyncio
-import hashlib
-import json
-import keyword
 import os
 import re
 import sys
-import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import httpx
 from loguru import logger
-from rapidfuzz import process
-from rapidfuzz.distance import Levenshtein
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+from tenacity import retry_if_exception, stop_after_attempt, wait_exponential
 
 try:
     import msgpack  # type: ignore[import-not-found]
@@ -225,6 +218,8 @@ class CheckResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
+        from dataclasses import asdict
+
         return {
             "schema_version": self.schema_version,
             "query": self.query,
@@ -240,6 +235,8 @@ class CheckResult:
 
     def to_json(self) -> str:
         """Convert to json."""
+        import json
+
         return json.dumps(self.to_dict(), sort_keys=True, indent=2)
 
 
@@ -258,6 +255,8 @@ def normalize_name(name: str) -> str:
 
 def validate_name(name: str) -> list[str]:
     """Validate name."""
+    import keyword
+
     if not name:
         raise ValidationError("Package name must not be empty.")
     if len(name) > MAX_PROJECT_NAME_LENGTH:
@@ -288,6 +287,8 @@ def validate_name(name: str) -> list[str]:
 
 
 def _compute_file_sha256(path: Path) -> str:
+    import hashlib
+
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
@@ -296,6 +297,8 @@ def _compute_file_sha256(path: Path) -> str:
 
 
 def _parse_line_entry(line: str) -> str | None:
+    import json
+
     stripped = line.strip()
     if not stripped:
         return None
@@ -310,6 +313,8 @@ def _parse_line_entry(line: str) -> str | None:
 
 
 def _stream_parse_pip_json(path: Path) -> list[str]:
+    import json
+
     names: list[str] = []
     seen: set[str] = set()
     try:
@@ -381,6 +386,8 @@ def _cache_file_path(
     sha256: str,
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> Path:
+    import hashlib
+
     fingerprint = f"{source_path.resolve()}:{stat_result.st_mtime_ns}:{stat_result.st_size}:{sha256}"
     key = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
     ext = "msgpack" if msgpack is not None else "txt"
@@ -422,6 +429,8 @@ def load_local_index(
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> LocalIndex | None:
     """Load local index."""
+    import time
+
     start = time.perf_counter()
     resolved = resolve_index_path(index_path)
 
@@ -529,6 +538,8 @@ def evaluate_candidate_similarity(
     *,
     origin: str = "local_index",
 ) -> Match | None:
+    from rapidfuzz.distance import Levenshtein
+
     norm_q = normalize_name(query)
     norm_c = normalize_name(candidate)
     if not norm_c or norm_c == norm_q:
@@ -585,6 +596,9 @@ def scan_local_index_similarity(
     limit: int = 50,
 ) -> list[Match]:
     """Scan local index similarity."""
+    from rapidfuzz import process
+    from rapidfuzz.distance import Levenshtein
+
     norm_q = normalize_name(query)
     matches_by_norm: dict[str, Match] = {}
 
@@ -791,6 +805,8 @@ def _fails_phase_a_local(
     local_index: LocalIndex,
     config: SimilarityConfig,
 ) -> bool:
+    from rapidfuzz.distance import Levenshtein
+
     if cand_norm in local_index.names_set:
         return True
     dist = int(Levenshtein.distance(query_norm, cand_norm))
@@ -801,6 +817,8 @@ def _fails_phase_a_local(
 
 
 def _score_recommendation(query_norm: str, cand: _Candidate) -> float:
+    from rapidfuzz.distance import Levenshtein
+
     dist = int(Levenshtein.distance(query_norm, cand.normalized))
     prio = STRATEGY_PRIORITY.get(cand.strategy, 5)
     raw_score = 1.0 - min(dist * 0.12 + prio * 0.05 + len(cand.normalized) * 0.004, 0.85)
@@ -902,6 +920,8 @@ class PyPIClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """Initialize the instance state from the supplied arguments."""
+        import asyncio
+
         self.timeout = timeout
         self.concurrency = max(1, concurrency)
         self.max_attempts = max(1, max_attempts)
@@ -924,6 +944,8 @@ class PyPIClient:
             self._cache.popitem(last=False)
 
     async def _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
+        from tenacity import AsyncRetrying
+
         url = f"{self.base_url}/{norm_name}/json"
         async for attempt in AsyncRetrying(
             stop=stop_after_attempt(self.max_attempts),
@@ -1016,6 +1038,8 @@ async def _run_check(
     timeout: float,
     concurrency: int,
 ) -> CheckResult:
+    import asyncio
+
     norm_q = normalize_name(name)
     warnings = validate_name(name)
     sim_cfg = SimilarityConfig(max_edit_distance=distance)
@@ -1209,6 +1233,9 @@ def _configure_logging(verbose: bool) -> None:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
+    import asyncio
+    import json
+
     _configure_logging(args.verbose)
     recommend = None
     if args.recommend is not None:
@@ -1272,6 +1299,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_index(args: argparse.Namespace) -> int:
+    import json
+
     _configure_logging(args.verbose)
     try:
         loaded = load_local_index(index_path=args.index, force_rebuild=args.rebuild, strict=True)

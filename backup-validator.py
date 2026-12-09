@@ -4,25 +4,10 @@
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import io
-import json
-import os
-import random
-import shlex
-import shutil
-import signal
-import stat
 import subprocess
 import sys
-import tarfile
-import tempfile
-import time
-import tomllib
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TextIO
 
 
@@ -49,6 +34,8 @@ def norm_path(value: str) -> str:
 
 def disk_path(root: Path, source_path: str) -> Path:
     """Map a normalized source path into a destination without allowing escape."""
+    from pathlib import PurePosixPath
+
     rel = PurePosixPath(norm_path(source_path).lstrip("/"))
     out = root.joinpath(*rel.parts)
     if not out.resolve().is_relative_to(root.resolve()):
@@ -57,6 +44,8 @@ def disk_path(root: Path, source_path: str) -> Path:
 
 
 def sha256_stream(stream: Any) -> str:
+    import hashlib
+
     digest = hashlib.sha256()
     while chunk := stream.read(1024 * 1024):
         digest.update(chunk)
@@ -77,6 +66,10 @@ def run_process(
     stdout: Any = subprocess.PIPE,
 ) -> subprocess.CompletedProcess:
     """Run a command in its own process group and kill the group on timeout."""
+    import os
+    import shlex
+    import signal
+
     try:
         proc = subprocess.Popen(
             argv,
@@ -109,6 +102,8 @@ def run_process(
 
 def nice_prefix() -> list[str]:
     """Apply best-effort low-priority scheduling where the platform supports it."""
+    import shutil
+
     prefix: list[str] = []
     if shutil.which("nice"):
         prefix += ["nice", "-n", "10"]
@@ -118,6 +113,10 @@ def nice_prefix() -> list[str]:
 
 
 def source_env(source: dict[str, Any]) -> dict[str, str]:
+    import os
+    import shlex
+    import stat
+
     env = os.environ.copy()
     password_file = source.get("password_file")
     if password_file:
@@ -160,6 +159,8 @@ class Adapter:
 
 class DirAdapter(Adapter):
     def __init__(self, source: dict[str, Any], timeout: float) -> None:
+        import os
+
         super().__init__(source, timeout)
         self.root = Path(os.path.expanduser(str(source["root"]))).resolve()
 
@@ -175,12 +176,17 @@ class DirAdapter(Adapter):
         return result, None
 
     def hash_path(self, path: str) -> str:
+        from pathlib import PurePosixPath
+
         file = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
         if not file.is_file():
             raise DrillError(f"File missing from source: {path}")
         return sha256_file(file)
 
     def restore(self, paths: list[str], dest: Path) -> None:
+        import shutil
+        from pathlib import PurePosixPath
+
         for path in paths:
             src = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
             if not src.is_file():
@@ -192,10 +198,14 @@ class DirAdapter(Adapter):
 
 class TarAdapter(Adapter):
     def __init__(self, source: dict[str, Any], timeout: float) -> None:
+        import os
+
         super().__init__(source, timeout)
         self.archive = Path(os.path.expanduser(str(source["archive"]))).resolve()
 
     def inventory(self) -> tuple[list[Item], str | None]:
+        import tarfile
+
         result = []
         with tarfile.open(self.archive, "r:*") as archive:
             for member in archive.getmembers():
@@ -204,6 +214,8 @@ class TarAdapter(Adapter):
         return result, None
 
     def hash_path(self, path: str) -> str:
+        import tarfile
+
         wanted = norm_path(path)
         with tarfile.open(self.archive, "r:*") as archive:
             member = next(
@@ -219,6 +231,10 @@ class TarAdapter(Adapter):
                 return sha256_stream(stream)
 
     def restore(self, paths: list[str], dest: Path) -> None:
+        import os
+        import shutil
+        import tarfile
+
         wanted = {norm_path(p) for p in paths}
         with tarfile.open(self.archive, "r:*") as archive:
             found: set[str] = set()
@@ -256,6 +272,8 @@ class ResticAdapter(Adapter):
         )
 
     def _snapshot_id(self) -> str:
+        import json
+
         if self.snapshot != "latest":
             return self.snapshot
         result = self._run(["snapshots", "--json"])
@@ -268,6 +286,8 @@ class ResticAdapter(Adapter):
             raise DrillError("Could not determine latest restic snapshot") from e
 
     def inventory(self) -> tuple[list[Item], str | None]:
+        import json
+
         snapshot = self._snapshot_id()
         result = self._run(["ls", "--json", snapshot])
         nodes = []
@@ -303,6 +323,8 @@ class ResticAdapter(Adapter):
         return items, snapshot
 
     def hash_path(self, path: str) -> str:
+        import io
+
         result = self._run(["dump", self._snapshot_id(), norm_path(path)])
 
         return sha256_stream(io.BytesIO(result.stdout))
@@ -332,6 +354,8 @@ class BorgAdapter(Adapter):
         )
 
     def inventory(self) -> tuple[list[Item], str | None]:
+        import json
+
         result = self._run(["list", "--json-lines", self.archive_ref])
         items = []
         for line in result.stdout.decode(errors="replace").splitlines():
@@ -349,6 +373,8 @@ class BorgAdapter(Adapter):
         return items, self.archive
 
     def hash_path(self, path: str) -> str:
+        import io
+
         result = self._run(["extract", "--stdout", self.archive_ref, norm_path(path).lstrip("/")])
 
         return sha256_stream(io.BytesIO(result.stdout))
@@ -370,6 +396,8 @@ class RcloneAdapter(Adapter):
         return run_process(nice_prefix() + [self.rclone, *args], timeout=self.timeout, env=self.env, stdout=stdout)
 
     def inventory(self) -> tuple[list[Item], str | None]:
+        import json
+
         result = self._run(["lsjson", "-R", "--hash", self.remote])
         try:
             rows = json.loads(result.stdout)
@@ -383,6 +411,7 @@ class RcloneAdapter(Adapter):
         return items, None
 
     def hash_path(self, path: str) -> str:
+        import io
 
         result = self._run(["cat", self.remote.rstrip("/") + "/" + norm_path(path).lstrip("/")])
         return sha256_stream(io.BytesIO(result.stdout))
@@ -405,6 +434,9 @@ class CommandAdapter(Adapter):
     """
 
     def inventory(self) -> tuple[list[Item], str | None]:
+        import json
+        import os
+
         path = Path(os.path.expanduser(str(self.source["inventory_file"])))
         data = json.loads(path.read_text())
         rows = data.get("files", data) if isinstance(data, dict) else data
@@ -441,6 +473,8 @@ ADAPTERS: dict[str, Any] = {
 
 
 def _parse_time(value: Any) -> float | None:
+    from datetime import datetime
+
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -459,6 +493,8 @@ def make_adapter(source: dict[str, Any], timeout: float) -> Adapter:
 
 
 def read_config(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    import tomllib
+
     try:
         raw = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
@@ -480,6 +516,8 @@ def selected_by_prefix(path: str, prefixes: list[str]) -> bool:
 
 
 def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | None = None) -> list[Item]:
+    import random
+
     spec = spec or {}
     files = max(0, int(spec.get("files", 25)))
     strategy = str(spec.get("strategy", "largest+random")).lower()
@@ -518,6 +556,7 @@ def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | No
 
 def acquire_lock(key: str) -> TextIO:
     """Lock drills sharing the same repo/source for the life of this process."""
+    import hashlib
     import fcntl
 
     lock_dir = Path.home() / ".cache" / "backup-validator" / "locks"
@@ -537,6 +576,10 @@ def inventory_path(source_name: str, config: Path) -> Path:
 
 
 def write_inventory(adapter: Adapter, source_name: str, output: Path) -> dict[str, Any]:
+    import json
+    from dataclasses import asdict
+    from datetime import datetime, timezone
+
     items, snapshot = adapter.inventory()
     for item in items:
         item.sha256 = adapter.hash_path(item.path)
@@ -553,6 +596,9 @@ def write_inventory(adapter: Adapter, source_name: str, output: Path) -> dict[st
 
 
 def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
+    import hashlib
+    import json
+
     try:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -592,6 +638,11 @@ def do_drill(
     json_output: bool,
     sign_key: Path | None,
 ) -> dict[str, Any]:
+    import shutil
+    import tempfile
+    import time
+    from datetime import datetime, timezone
+
     limit = float(drill.get("max_minutes", 30)) * 60
     adapter = make_adapter(source, limit)
     source_key = str(source.get("repo") or source.get("archive") or source.get("root") or source["name"])
@@ -696,6 +747,9 @@ def do_drill(
 
 
 def main() -> int:
+    import argparse
+    import json
+
     parser = argparse.ArgumentParser(prog="backup-validator")
     sub = parser.add_subparsers(dest="command", required=True)
 

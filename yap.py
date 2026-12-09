@@ -8,30 +8,15 @@ pool."""
 from __future__ import annotations
 
 import argparse
-import contextlib
-import difflib
-import json
-import shutil
-import sys
-import tempfile
-import time
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
-from functools import partial
+from dataclasses import dataclass, field
 from multiprocessing import cpu_count
-from multiprocessing.dummy import Pool
 from pathlib import Path
-from subprocess import run
 from typing import TYPE_CHECKING, Any
 
-from autoflake import fix_code
-from black import DEFAULT_LINE_LENGTH, FileMode, NothingChanged, format_file_contents
-from dh import atomic_write
-from isort import code as isort_code
+from black import DEFAULT_LINE_LENGTH
 from loguru import logger
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
-from rich.table import Table
 
 try:
     from black import TargetVersion
@@ -176,6 +161,8 @@ class Stats:
 def setup_logging(verbose: bool, quiet: bool, no_color: Any) -> None:
     """Set up logging."""
     global console
+    import sys
+
     if no_color:
         console = Console(no_color=True)
     level = "DEBUG" if verbose else ("ERROR" if quiet else "INFO")
@@ -188,6 +175,8 @@ def _has_fmt_off(source: str) -> bool:
 
 
 def _build_file_mode(config: Config):
+    from black import FileMode
+
     tv = TARGET_VERSIONS.get(config.target_version) if config.target_version else None
     return FileMode(
         line_length=config.line_length,
@@ -238,6 +227,11 @@ def remove_magics(source: str) -> str:
 
 def clean_python_code(source: str, config: Config, is_notebook_cell: bool = False) -> str:
     """Clean python code."""
+    import contextlib
+    from autoflake import fix_code
+    from black import NothingChanged, format_file_contents
+    from isort import code as isort_code
+
     if config.respect_fmt_off and _has_fmt_off(source):
         return source
     formatted = source
@@ -270,6 +264,7 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
 
 
 def _print_diff(path: Path, old: str, new: str) -> None:
+    import difflib
 
     diff = difflib.unified_diff(
         old.splitlines(keepends=True),
@@ -305,6 +300,9 @@ def _finalize_newlines(source: str, config: Config) -> str:
 
 def create_file(file_path: Path, contents: Any, config: Config) -> bool:
     """Create file."""
+    import shutil
+    from dh import atomic_write
+
     try:
         existing = file_path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -334,6 +332,8 @@ def clean_py(py_file_path: Path, config: Config):
 
 def clear_ipynb_output(ipynb_file_path: Path) -> None:
     """Clear ipynb output."""
+    from subprocess import run
+
     run(
         (
             "jupyter",
@@ -376,6 +376,9 @@ def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
 
 def clean_ipynb(ipynb_file_path: Path, config: Config):
     """Clean ipynb."""
+    import json
+    from functools import partial
+    from multiprocessing.dummy import Pool
 
     if config.clear_output:
         try:
@@ -460,6 +463,8 @@ def _cache_key(path: Path) -> str:
 
 
 def _load_cache(cache_file: Path):
+    import json
+
     if not cache_file.exists():
         return set()
     try:
@@ -469,6 +474,9 @@ def _load_cache(cache_file: Path):
 
 
 def _save_cache(cache_file: Path, keys: Iterable[str]) -> None:
+    import json
+    from dh import atomic_write
+
     try:
         atomic_write(cache_file, json.dumps(sorted(keys)), encoding="utf-8")
     except Exception as e:
@@ -506,6 +514,8 @@ def find_config_file(start: Path) -> Path | None:
 
 
 def _git_changed_files(rev: str, root: Path) -> list[Path]:
+    from subprocess import run
+
     try:
         result = run(
             ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", rev],
@@ -526,6 +536,7 @@ def _emit_error_github(path: Path, message: str) -> None:
 
 def run_doctor() -> None:
     """Run doctor."""
+    from rich.table import Table
     import autoflake as _autoflake
     import black as _black
     import isort as _isort
@@ -546,6 +557,8 @@ def run_doctor() -> None:
 
 def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
     """Run linters."""
+    from subprocess import run
+
     rc = 0
     for path in paths:
         for linter in linters:
@@ -561,6 +574,8 @@ def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
 
 def clean_stdin(config: Config) -> None:
     """Clean stdin."""
+    import sys
+
     source = sys.stdin.read()
     result = clean_python_code(source, config)
     sys.stdout.write(result)
@@ -568,6 +583,8 @@ def clean_stdin(config: Config) -> None:
 
 def run_watch(paths: list[Path], runner: Any, config: Config) -> None:
     """Run watch."""
+    import time
+
     if not _HAS_WATCHDOG:
         console.print("[red]watchdog is required for --watch[/red]")
         raise SystemExit(1)
@@ -764,6 +781,12 @@ def main(
     doctor: Any = False,
 ) -> None:
     """Run the command-line interface."""
+    import json
+    import tempfile
+    from dataclasses import replace
+    from dh import atomic_write
+    from rich.table import Table
+
     if linters is None:
         linters = []
     if exclude is None:
@@ -905,6 +928,14 @@ def main(
                 raise
 
     def run_all() -> None:
+        from rich.progress import (
+            BarColumn,
+            Progress,
+            SpinnerColumn,
+            TaskProgressColumn,
+            TextColumn,
+        )
+
         stats.scanned = 0
         stats.changed = 0
         stats.unchanged = 0
@@ -984,6 +1015,8 @@ def main(
 
 def cli(argv: list[str] | None = None) -> int:
     """CLI entry point."""
+    import sys
+
     parser = build_parser()
     raw = sys.argv[1:] if argv is None else list(argv)
     ns = parser.parse_args(raw)

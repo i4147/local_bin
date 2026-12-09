@@ -7,17 +7,14 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
-import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final
 
-import astor
-from dh import MAX_WORKERS, atomic_write
+from dh import MAX_WORKERS
 from loguru import logger
 from rich.console import Console
-from rich.table import Table
 
 
 logger.remove()
@@ -163,6 +160,9 @@ def analyze_files(root: Path, min_files: int, exclude: list[str]) -> list[dict[s
 
 def write_repeated_json(repeated: list[dict[str, Any]], output: Path) -> None:
     "Write repeated json."
+    import json
+    from dh import atomic_write
+
     atomic_write(output, json.dumps(repeated, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -185,6 +185,8 @@ class ASTStripper(ast.NodeTransformer):
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef | None:
         """Visit FunctionDef nodes."""
+        from typing import cast
+
         if node.name in self.target_names:
             self.removed_something = True
             return None
@@ -192,6 +194,8 @@ class ASTStripper(ast.NodeTransformer):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AsyncFunctionDef | None:
         """Visit AsyncFunctionDef nodes."""
+        from typing import cast
+
         if node.name in self.target_names:
             self.removed_something = True
             return None
@@ -199,6 +203,8 @@ class ASTStripper(ast.NodeTransformer):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.ClassDef | None:
         """Visit ClassDef nodes."""
+        from typing import cast
+
         if node.name in self.target_names:
             self.removed_something = True
             return None
@@ -206,6 +212,8 @@ class ASTStripper(ast.NodeTransformer):
 
     def visit_Assign(self, node: ast.Assign) -> ast.Assign | None:
         """Visit Assign nodes."""
+        from typing import cast
+
         for target in node.targets:
             if isinstance(target, ast.Name) and target.id in self.target_names:
                 self.removed_something = True
@@ -215,6 +223,9 @@ class ASTStripper(ast.NodeTransformer):
 
 def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     """Return whether refactor single file."""
+    import astor
+    from dh import atomic_write
+
     try:
         source_code: str = file_path.read_text(encoding="utf-8")
         tree: ast.Module = ast.parse(source_code)
@@ -254,6 +265,8 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
 
 def print_report(repeated: list[dict[str, Any]]) -> None:
     "Print report."
+    from rich.table import Table
+
     table = Table(title="Duplicated Definitions")
     table.add_column("Type", style="cyan")
     table.add_column("Name", style="magenta")

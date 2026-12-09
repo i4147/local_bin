@@ -17,10 +17,7 @@ failure.
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from enum import IntEnum
@@ -216,6 +213,8 @@ def _read_file(path_text: str) -> Snapshot:
 
 def _interpreter_path(environment: Path) -> Path:
     """Locate the platform-specific Python executable in a virtual environment."""
+    import os
+
     candidates = (
         (environment / "Scripts" / "python.exe", environment / "bin" / "python")
         if os.name == "nt"
@@ -231,11 +230,16 @@ def _interpreter_path(environment: Path) -> Path:
 
 def _subprocess_environment() -> dict[str, str]:
     """Pass only a small platform-required environment allowlist to the child."""
+    import os
+
     allowed = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
     return {key: os.environ[key] for key in allowed if key in os.environ}
 
 
 def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
+    import json
+    import subprocess
+
     environment = Path(path_text)
     if not environment.is_dir():
         raise EnvDiffError(f"{environment}: virtual environment directory not found")
@@ -474,6 +478,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return a documented ExitCode value."""
+    import json
+
     parser = _build_parser()
     args = parser.parse_args(argv)
 

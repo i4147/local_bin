@@ -2,24 +2,15 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import io
-import math
-import os
-import re
-import shutil
 import sys
-import unicodedata
-import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 from loguru import logger
-from PIL import Image, ImageOps
+from PIL import Image
 
 
 logger.remove()
@@ -382,6 +373,8 @@ def _in_ranges(c: int, ranges: Iterable[Any]) -> bool:
 
 
 def _default_tags(c: int) -> int:
+    import unicodedata
+
     tags = 0
     ch = chr(c)
     if unicodedata.east_asian_width(ch) in ("W", "F"):
@@ -577,6 +570,9 @@ _SYMBOLS: dict[int, Symbol] | None = None
 
 def all_symbols() -> dict[int, Symbol]:
     global _SYMBOLS
+    import base64
+    import zlib
+
     if _SYMBOLS is not None:
         return _SYMBOLS
     syms: dict[int, Symbol] = {}
@@ -625,6 +621,8 @@ def _parse_code_point(s: str) -> tuple[int, int]:
 
 
 def _parse_selectors_new(spec: str) -> tuple[list[_Selector], bool]:
+    import re
+
     sels: list[_Selector] = []
     p = 0
     is_add = is_remove = False
@@ -701,6 +699,8 @@ def _parse_selectors_new(spec: str) -> tuple[list[_Selector], bool]:
 
 
 def char_is_selected(c: int, tags: int, selectors: list[_Selector]) -> bool:
+    import unicodedata
+
     ch = chr(c)
     if c == 0x09 or not ch.isprintable() or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
         return False
@@ -909,6 +909,9 @@ def gen_bayer_matrix(size: int, magnitude: float) -> np.ndarray:
 
 
 def _load_blue_noise() -> np.ndarray:
+    import base64
+    import zlib
+
     raw = zlib.decompress(base64.b64decode(BLUE_NOISE_B64))
     return np.frombuffer(raw, dtype=np.uint8).reshape(64, 64, 3).astype(np.int32)
 
@@ -1036,6 +1039,7 @@ def tuck_and_align(
     stretch: bool,
     align: str = "start",
 ) -> tuple[int, int, int, int]:
+    import math
 
     if stretch:
         return 0, 0, dest_w, dest_h
@@ -1904,6 +1908,8 @@ def render_sixel(img: Image.Image, cfg: Config) -> str:
 
 
 def render_kitty(img: Image.Image, cfg: Config) -> str:
+    import base64
+
     W = cfg.width * CELL_W
     H = cfg.height * CELL_H
     canvas = _scaled_placement(img, cfg, W, H)
@@ -1918,6 +1924,9 @@ def render_kitty(img: Image.Image, cfg: Config) -> str:
 
 
 def render_iterm(img: Image.Image, cfg: Config) -> str:
+    import base64
+    import io
+
     W = cfg.width * CELL_W
     H = cfg.height * CELL_H
     canvas = _scaled_placement(img, cfg, W, H)
@@ -1929,6 +1938,10 @@ def render_iterm(img: Image.Image, cfg: Config) -> str:
 
 
 def load_image(path: str) -> Image.Image:
+    import io
+    from pathlib import Path
+    from PIL import ImageOps
+
     if path == "-":
         data = sys.stdin.buffer.read()
     else:
@@ -1961,6 +1974,8 @@ With no FILE, or when FILE is -, read standard input."""
 
 
 def _parse_size(val: str, term_w: int, term_h: int) -> tuple[int, int]:
+    import re
+
     val = val.strip().lower()
     if val == "auto":
         return term_w, term_h
@@ -1974,6 +1989,8 @@ def _parse_size(val: str, term_w: int, term_h: int) -> tuple[int, int]:
 
 
 def _parse_color(val: str, what: str) -> tuple[int, int, int]:
+    import re
+
     v = val.strip()
     if re.match(r"^[0-9a-fA-F]{6}$", v):
         return int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16)
@@ -2075,6 +2092,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def _detect_format() -> str:
+    import os
+
     term = os.environ.get("TERM", "")
     if os.environ.get("KITTY_WINDOW_ID") or term == "kitty":
         return "kitty"
@@ -2088,6 +2107,8 @@ def _detect_format() -> str:
 
 
 def _detect_colors() -> Mode:
+    import os
+
     term = os.environ.get("TERM", "")
     if term in ("", "dumb", "unknown"):
         return Mode.FGBG
@@ -2095,6 +2116,9 @@ def _detect_colors() -> Mode:
 
 
 def run(argv: list[str] | None = None) -> int:
+    import re
+    import shutil
+
     args = build_arg_parser().parse_args(argv)
     files = list(args.files)
     if not files and not sys.stdin.isatty():

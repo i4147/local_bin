@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
-import difflib
 import multiprocessing as mp
-import shutil
-import sys
-import tempfile
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 import libcst as cst
-from loguru import logger
 
 
 class ColorProtocol(Protocol):
@@ -258,6 +251,8 @@ class ImportRemover(cst.CSTTransformer):
 
 def analyze_file(file_path: Path) -> FileResult:
     """Analyze a single Python file for unused imports with edge case handling."""
+    from loguru import logger
+
     result = FileResult(path=file_path)
     try:
         source = file_path.read_text(encoding="utf-8")
@@ -327,6 +322,8 @@ def analyze_file(file_path: Path) -> FileResult:
 
 def apply_removal(file_path: Path, unused: list[ImportInfo]) -> tuple[Path, bool, str | None]:
     """Apply import removal to a file."""
+    import tempfile
+
     try:
         source = file_path.read_text(encoding="utf-8")
         module = cst.parse_module(source)
@@ -368,6 +365,8 @@ def find_python_files(root: Path) -> list[Path]:
 
 def generate_diff(original: str, modified: str, file_path: Path) -> str:
     """Generate a unified diff between original and modified source."""
+    import difflib
+
     diff = difflib.unified_diff(
         original.splitlines(keepends=True),
         modified.splitlines(keepends=True),
@@ -397,6 +396,9 @@ def colorize_diff(diff: str, color: ColorProtocol | None) -> str:
 
 def backup_file(file_path: Path, backup_dir: Path) -> Path | None:
     """Create a backup of a file."""
+    import shutil
+    from loguru import logger
+
     try:
         backup_dir.mkdir(parents=True, exist_ok=True)
         backup_path = backup_dir / file_path.name
@@ -409,6 +411,9 @@ def backup_file(file_path: Path, backup_dir: Path) -> Path | None:
 
 def undo_changes(backup_dir: Path, target_dir: Path) -> int:
     """Restore files from backup directory."""
+    import shutil
+    from loguru import logger
+
     restored = 0
     if not backup_dir.exists():
         logger.warning(f"Backup directory {backup_dir} does not exist")
@@ -440,6 +445,12 @@ def process_file(args: tuple[Path, bool]) -> tuple[FileResult, str | None]:
 
 
 def main() -> None:
+    import argparse
+    import sys
+    import tempfile
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from loguru import logger
+
     parser = argparse.ArgumentParser(
         description="Find and optionally remove unused imports in Python files",
         formatter_class=argparse.RawDescriptionHelpFormatter,

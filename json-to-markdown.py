@@ -4,16 +4,7 @@
 
 from __future__ import annotations
 
-import argparse
-import datetime as dt
-import json
-import math
-import sys
-import tempfile
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from typing import Any, TextIO
 
 try:
@@ -24,6 +15,8 @@ except ImportError:
 
 def _width(text: str) -> int:
     """Return terminal-style display width, accounting for CJK and emoji."""
+    import unicodedata
+
     if _wcswidth is not None:
         measured = _wcswidth(text)
         if measured >= 0:
@@ -38,6 +31,9 @@ def _width(text: str) -> int:
 
 
 def _stringify(value: Any) -> str:
+    import datetime as dt
+    import json
+
     if value is None:
         return ""
     if isinstance(value, (dt.datetime, dt.date, dt.time)):
@@ -56,6 +52,8 @@ def _escape_cell(text: str) -> str:
 
 def _tokens(text: str) -> Iterable[str]:
     """Yield truncation-safe tokens, preserving Markdown escapes and breaks."""
+    import unicodedata
+
     index = 0
     while index < len(text):
         if text.startswith("<br>", index):
@@ -130,6 +128,9 @@ def _cell(value: Any, *, escape: bool, max_width: int | None, marker: str) -> st
 
 
 def _is_number(value: Any) -> bool:
+    import math
+    from decimal import Decimal, InvalidOperation
+
     if isinstance(value, bool) or value is None:
         return False
     if isinstance(value, (int, float, Decimal)):
@@ -144,6 +145,8 @@ def _is_number(value: Any) -> bool:
 
 
 def _is_date(value: Any) -> bool:
+    import datetime as dt
+
     if isinstance(value, (dt.date, dt.datetime)):
         return True
     if not isinstance(value, str) or not value.strip():
@@ -299,6 +302,8 @@ def _parse_alignments(items: list[str]) -> dict[str, str]:
 
 
 def _jsonl_rows(stream: TextIO) -> Iterable[dict[str, Any]]:
+    import json
+
     for line_number, line in enumerate(stream, start=1):
         if not line.strip():
             continue
@@ -312,6 +317,8 @@ def _jsonl_rows(stream: TextIO) -> Iterable[dict[str, Any]]:
 
 
 def _json_rows(stream: TextIO) -> Iterable[dict[str, Any]]:
+    import json
+
     value = json.load(stream)
     if not isinstance(value, list):
         raise ValueError("JSON input must be an array of objects")
@@ -347,6 +354,9 @@ def _write_streaming_table(
     sample: int | None,
     show_schema: bool,
 ) -> None:
+    import json
+    import tempfile
+
     schema: dict[str, set[str]] = {}
     columns = requested_columns
     width_values: list[int] = []
@@ -411,6 +421,11 @@ def _write_streaming_table(
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import json
+    import sys
+    from pathlib import Path
+
     parser = argparse.ArgumentParser(
         prog="mdtable",
         description="Render a JSON array or JSONL stream as a Markdown table.",

@@ -2,34 +2,19 @@
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import html
 import os
 import re
 import sys
-import tempfile
-import time
 import urllib.request
 import urllib.robotparser
-import webbrowser
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from pprint import pprint
 from typing import Any
-from urllib.parse import urljoin
 
 import diskcache
-import just
 import justext
-import langdetect
-import lxml.html
 import requests
-import ujson as json
 from loguru import logger
-from lxml.html import fromstring
-from metadate import parse_date
-from tldextract import tldextract
 
 
 logger.remove()
@@ -84,6 +69,8 @@ def get_full_text(tree: Any) -> str:
 
 def extract_domain(url: str) -> tuple[str, str]:
     "Extract domain."
+    from tldextract import tldextract
+
     tld = tldextract.extract(url)
     name = ".".join([x for x in (tld.subdomain, tld.domain, tld.suffix) if x])
     protocol = url.split("//", 1)[0]
@@ -92,6 +79,8 @@ def extract_domain(url: str) -> tuple[str, str]:
 
 def extract_links(tree: Any, domain: str, only_this_domain: bool = True) -> list[str]:
     "Extract links."
+    from urllib.parse import urljoin
+
     links = tree.xpath("//a/@href")
     links = [urljoin(domain, x) for x in links]
     if only_this_domain:
@@ -110,6 +99,9 @@ def extract_headings(tree: Any) -> list[str]:
 
 def get_language(tree: Any, domain: str | None = None, lang_default: str = "en") -> str:
     "Return language."
+    import contextlib
+    import langdetect
+
     lang = None
     if lang is None and "lang" in tree.attrib:
         lang = tree.attrib["lang"]
@@ -243,6 +235,8 @@ def get_title_index(tree: Any, title: str) -> int | None:
 
 def general_ok_img(img_candidate: Any, original_url: str, wrong_imgs: list[str]) -> bool:
     """Return whether general ok img."""
+    from urllib.parse import urljoin
+
     link = None
     if img_candidate.tag == "img":
         if "src" not in img_candidate.attrib:
@@ -282,6 +276,8 @@ def get_images(
     wrong_atts: list[str] | None = None,
 ) -> list[str] | None:
     "Return images."
+    from urllib.parse import urljoin
+
     if title_index is None:
         return None
     if wrong_atts is None:
@@ -334,6 +330,9 @@ HTML_OR_JS_COMMENTLINE = re.compile(r"^\s*(//.*|<!--.*-->)")
 
 def extract_jsonld(tree: Any) -> list[Any]:
     "Extract jsonld."
+    import html
+    import ujson as json
+
     results = []
     for script in tree.xpath('//script[@type="application/ld+json"]/text()'):
         try:
@@ -376,6 +375,9 @@ def different(text: str, title: str, date_str: str, simple: bool = True) -> bool
 
 def get_content(response_body: bytes, title: str, language: str, url: str) -> tuple[Any, str | None]:
     "Return content."
+    import lxml.html
+    from metadate import parse_date
+
     language = language if language in lang_to_stoplist else "en"
     stoplist = lang_to_stoplist[language]
     good_inds = []
@@ -428,6 +430,8 @@ CACHE = diskcache.Cache(Path("~/.auto_extract").expanduser())
 class Article:
     def __init__(self, response_body: bytes, response_url: str) -> None:
         "Initialize the instance state from the supplied arguments."
+        from lxml.html import fromstring
+
         self.response_body = response_body
         self.tree = fromstring(response_body)
         self.url = response_url
@@ -501,6 +505,8 @@ class Article:
 
     @lazy_property
     def response_hash(self) -> str:
+        import hashlib
+
         body: bytes | str = self.response_body
         raw = body if isinstance(body, bytes) else body.encode("utf-8")
         return hashlib.md5(raw).hexdigest()
@@ -713,6 +719,8 @@ class Storage:
 
     def add_articles(self, articles: list[Article]) -> int:
         "Add articles."
+        import just
+
         if articles:
             print(f"{len(articles)} new articles in {self.project_name}")
             if self.notify:
@@ -729,6 +737,8 @@ class Storage:
     @property
     def seen(self) -> set:
         """Return the seen."""
+        import just
+
         if self._seen is None:
             self._seen = set(just.iread(self.index_path, no_exist=[]))
         return self._seen
@@ -736,11 +746,15 @@ class Storage:
     @property
     def articles(self) -> list:
         """Return the articles."""
+        import just
+
         if self._articles is None:
             self._articles = list(just.iread(self.articles_path, no_exist=[]))
         return self._articles
 
     def clear(self) -> None:
+        import just
+
         just.remove(self.path, allow_recursive=True)
         self._seen = None
         self._articles = None
@@ -829,6 +843,8 @@ class Crawler:
 
     def get_robo_parser_domain(self, domain: str) -> Any:
         "Return robo parser domain."
+        from urllib.parse import urljoin
+
         rp = UpfrontRobotFileParser()
         robot_url = urljoin(domain, "robots.txt")
         rp.set_url(robot_url)
@@ -875,6 +891,7 @@ class Crawler:
         return url
 
     def view_tree(self) -> None:
+        import lxml.html
         from requests_viewer import view_tree
 
         for seed_url in self.seed_urls:
@@ -883,12 +900,16 @@ class Crawler:
                 view_tree(lxml.html.fromstring(content))
 
     def return_seed_url_with_query_nonce(self, seed_url: str) -> str:
+        import time
+
         semi_random_nonce = str(int(time.time()))
         separator = "&" if "?" in seed_url else "?"
         return seed_url + separator + "additionals_param=" + semi_random_nonce
 
     def get_links(self) -> dict[str, str]:
         "Return links."
+        import lxml.html
+
         links: dict[str, str] = {}
         self.seed_error = 0
         for seed_url, domain in zip(self.seed_urls, self.domains):
@@ -1003,6 +1024,10 @@ def article(title: str, date: str, image: str, body: str, url: str) -> str:
 
 
 def view_html(x: str) -> None:
+    import tempfile
+    import time
+    import webbrowser
+
     with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False) as f:
         f.write(x)
         f.flush()
@@ -1012,6 +1037,7 @@ def view_html(x: str) -> None:
 
 def main() -> None:
     "Run the command-line interface."
+    from pprint import pprint
 
     pprint(test_url(sys.argv[1]))
 

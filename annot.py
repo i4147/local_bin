@@ -1604,7 +1604,6 @@ class FileCtx:
         return name in self.defined_names
 
     def request(self, typ: str) -> str:
-        # Fast path for plain built-in primitives (avoids 27 regex checks)
         if typ in BUILTIN_TYPES:
             return typ
         if typ == "Any":

@@ -1,17 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
-import argparse
 import os
 import sys
-from multiprocessing import Pool
 from pathlib import Path
 from typing import Any, Iterator
 
-import tree_sitter_c
-import tree_sitter_cpp
 from loguru import logger
-from tree_sitter import Language, Parser
 
 
 logger.remove()
@@ -39,6 +34,10 @@ _PARSERS: dict[str, Any] = {}
 
 
 def get_parser(ext: str):
+    import tree_sitter_c
+    import tree_sitter_cpp
+    from tree_sitter import Language, Parser
+
     if ext not in _PARSERS:
         if ext in C_EXTS:
             lang = Language(tree_sitter_c.language())
@@ -210,6 +209,8 @@ def iter_cc_files(paths: list[Path]) -> Iterator[Path]:
 
 
 def _run_batch(files: list[Path], base: Path) -> tuple[int, int, int]:
+    from multiprocessing import Pool
+
     total_comments = 0
     files_changed = 0
     errors = 0
@@ -249,6 +250,8 @@ def _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]:
 
 
 def main() -> int:
+    import argparse
+
     ap = argparse.ArgumentParser(description="Remove comments from C/C++ files in place (tree-sitter powered).")
     ap.add_argument(
         "paths",

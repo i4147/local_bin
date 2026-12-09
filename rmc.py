@@ -1,1478 +1,497 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-from __future__ import annotations
-
 import argparse
 import ast
-import concurrent.futures as cf
-import difflib
-import fnmatch
-import importlib
-import importlib.util
-import io
-import json
-import multiprocessing as mp
 import os
 import re
-import shlex
-import stat
-import sys
-import tempfile
-import threading
-import tokenize
-import traceback
-from collections.abc import Iterable, Iterator
-from contextlib import nullcontext
-from dataclasses import asdict, dataclass
-from multiprocessing.pool import Pool as MpPool
-from multiprocessing.pool import ThreadPool
-from pathlib import Path
-from time import perf_counter
-from typing import TYPE_CHECKING, Any, Protocol, cast
-
-from loguru import logger
-
-if TYPE_CHECKING:
-    from libcst import CSTTransformer
+import token
+from collections.abc import Iterator, Sequence
+from typing import NamedTuple
 
 
-__version__ = "2.0.0"
-
-_Edit = tuple[int, int, bytes]
-
-
-@dataclass(slots=True)
-class StripFileResult:
-    path: Path
-    saved: int = 0
-    modified: bool = False
-    error: str | None = None
-    elapsed: float = 0.0
-    diff: str = ""
-    backup: Path | None = None
-    traceback: str = ""
+SKIP_DIRS = frozenset({"__pycache__"})
+SUFFIXES: tuple[str, str] = (".py", ".pyi")
+COOKIE = re.compile(r"^#.*?coding[:=][ \t]*[-\w.]+", re.ASCII)
+KEEP = re.compile(r"^#\s*(?:editor |fmt\s*:)", re.IGNORECASE)
+PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")
+_STARTS = frozenset(getattr(token, n) for n in ("FSTRING_START", "TSTRING_START") if hasattr(token, n))
+_ENDS = frozenset(getattr(token, n) for n in ("FSTRING_END", "TSTRING_END") if hasattr(token, n))
 
 
-class ASTStripper:
-    _DIRECTIVE_RE = re.compile(
-        r"^#\s*(?:type|fmt|ruff|editor)\b",
-        re.IGNORECASE,
-    )
-    _COOKIE_RE = re.compile(rb"coding[:=]\s*[-\w.]+")
-
-    def __init__(
-        self,
-        strip_comments: bool,
-        strip_docstrings: bool,
-        remove_blank_lines: bool = False,
-        strip_all: bool = False,
-    ) -> None:
-        self.strip_comments = strip_comments or strip_all
-        self.strip_docstrings = strip_docstrings or strip_all
-        self.strip_all = strip_all
-        self.remove_blank_lines = remove_blank_lines
-
-    @staticmethod
-    def _line_start(src: bytes, pos: int) -> int:
-        return src.rfind(b"\n", 0, pos) + 1
-
-    @staticmethod
-    def _line_end(src: bytes, pos: int) -> int:
-        end = src.find(b"\n", pos)
-        return len(src) if end < 0 else end + 1
-
-    def _keep_comment(self, text: str, row: int) -> bool:
-        if self.strip_all:
-            return False
-        return bool(
-            (row == 0 and text.startswith("#!"))
-            or (row < 2 and self._COOKIE_RE.search(text.encode("utf-8")))
-            or self._DIRECTIVE_RE.match(text)
-        )
-
-    def _collect_comments(self, src: bytes) -> list[_Edit]:
-        source = src.decode("utf-8")
-        lines = io.StringIO(source).readlines()
-        offsets: list[int] = [0]
-        for line in lines:
-            offsets.append(offsets[-1] + len(line.encode("utf-8")))
-        edits: list[_Edit] = []
-        for token in tokenize.generate_tokens(io.StringIO(source).readline):
-            if token.type != tokenize.COMMENT:
-                continue
-            row, column = token.start
-            if self._keep_comment(token.string, row - 1):
-                continue
-            line = lines[row - 1]
-            line_start = offsets[row - 1]
-            start = line_start + len(line[:column].encode("utf-8"))
-            end = line_start + len(line[: token.end[1]].encode("utf-8"))
-            if not src[line_start:start].strip(b" \t"):
-                edits.append((line_start, self._line_end(src, end), b""))
-            else:
-                while start > line_start and src[start - 1 : start] in (b" ", b"\t"):
-                    start -= 1
-                edits.append((start, end, b""))
-        return edits
-
-    def _collect_docstrings(self, src: bytes, tree: ast.AST) -> list[_Edit]:
-        lines = io.BytesIO(src).readlines()
-        offsets = [0]
-        for line in lines:
-            offsets.append(offsets[-1] + len(line))
-        edits: list[_Edit] = []
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(node, ast.Module) and not self.strip_all:
-                continue
-            if not node.body:
-                continue
-            first = node.body[0]
-            if not (
-                isinstance(first, ast.Expr)
-                and isinstance(first.value, ast.Constant)
-                and isinstance(first.value.value, str)
-            ):
-                continue
-            start = offsets[first.lineno - 1] + first.col_offset
-            assert first.end_lineno is not None and first.end_col_offset is not None
-            end = offsets[first.end_lineno - 1] + first.end_col_offset
-            line_start = self._line_start(src, start)
-            line_end = self._line_end(src, end)
-            alone_on_lines = not src[line_start:start].strip() and not src[end:line_end].strip()
-            next_is_string = (
-                len(node.body) > 1
-                and isinstance(node.body[1], ast.Expr)
-                and isinstance(node.body[1].value, ast.Constant)
-                and isinstance(node.body[1].value.value, str)
-            )
-            if alone_on_lines and not next_is_string and (isinstance(node, ast.Module) or len(node.body) > 1):
-                edits.append((line_start, line_end, b""))
-            elif isinstance(node, ast.Module) and not next_is_string:
-                tail = end
-                while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
-                    tail += 1
-                if src[tail : tail + 1] == b";":
-                    tail += 1
-                    while tail < len(src) and src[tail : tail + 1] in (b" ", b"\t"):
-                        tail += 1
-                    end = tail
-                edits.append((start, end, b""))
-            else:
-                edits.append((start, end, b"pass"))
-        return edits
-
-    def strip(self, source: str) -> str:
-        tree = ast.parse(source)
-        src = source.encode("utf-8")
-        if self.strip_docstrings:
-            src = self._apply(src, self._collect_docstrings(src, tree))
-        if self.strip_comments and b"#" in src:
-            src = self._apply(src, self._collect_comments(src))
-        result = src.decode("utf-8")
-        if self.remove_blank_lines:
-            result = remove_blank_lines(result)
-        if result != source and not self.remove_blank_lines:
-            ast.parse(result)
-        return result
-
-    @staticmethod
-    def _apply(src: bytes, edits: list[_Edit]) -> bytes:
-        out = bytearray()
-        cursor = 0
-        for start, end, replacement in sorted(edits):
-            if start < cursor:
-                raise ValueError("Overlapping source edits")
-            out.extend(src[cursor:start])
-            out.extend(replacement)
-            cursor = end
-        out.extend(src[cursor:])
-        return bytes(out)
-
-    @staticmethod
-    def _atomic_write(
-        path: Path,
-        data: bytes,
-        original: bytes,
-        *,
-        no_fsync: bool = False,
-    ) -> None:
-        mode = stat.S_IMODE(path.stat().st_mode)
-        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        temp = Path(name)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                if not no_fsync:
-                    try:
-                        os.fsync(stream.fileno())
-                    except OSError:
-                        pass
-            try:
-                temp.chmod(mode)
-            except OSError:
-                pass
-            if path.is_symlink() or path.read_bytes() != original:
-                raise RuntimeError("File changed while processing; not replaced")
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
-
-    def strip_file(
-        self,
-        path: Path,
-        *,
-        dryrun: bool = False,
-        backup: bool = False,
-        show_diff: bool = False,
-        preserve_mtime: bool = False,
-        no_fsync: bool = False,
-    ) -> StripFileResult:
-        started = perf_counter()
-        result = StripFileResult(path)
-        try:
-            if path.is_symlink():
-                raise ValueError("Refusing to replace a symbolic link")
-            original_mtime = 0.0
-            original_atime = 0.0
-            if preserve_mtime:
-                st = path.stat()
-                original_mtime = st.st_mtime
-                original_atime = st.st_atime
-            original = path.read_bytes()
-            encoding, _ = tokenize.detect_encoding(io.BytesIO(original).readline)
-            source = original.decode(encoding)
-            stripped = self.strip(source)
-            if stripped != source:
-                output_encoding = "utf-8" if self.strip_all else encoding
-                data = stripped.encode(output_encoding)
-                actual_encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
-                if data.decode(actual_encoding) != stripped:
-                    raise ValueError("Output encoding declaration does not match serialized source")
-                result.saved = len(original) - len(data)
-                result.modified = True
-                if show_diff:
-                    result.diff = make_diff(source, stripped, path.name)
-                if not dryrun:
-                    if backup:
-                        if path.is_symlink() or path.read_bytes() != original:
-                            raise RuntimeError("File changed while processing; not replaced")
-                        result.backup = create_backup(path, original, no_fsync=no_fsync)
-                    self._atomic_write(path, data, original, no_fsync=no_fsync)
-                    if preserve_mtime:
-                        try:
-                            os.utime(path, (original_atime, original_mtime))
-                        except OSError:
-                            pass
-        except Exception as exc:
-            result.error = f"{type(exc).__name__}: {exc}"
-            result.traceback = traceback.format_exc()
-            result.saved = 0
-            result.modified = False
-        result.elapsed = perf_counter() - started
-        return result
+def default_workers() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cpus = os.cpu_count() or 4
+    return max(1, min(8, cpus))
 
 
-def make_diff(before: str, after: str, name: str) -> str:
-    output: list[str] = []
-    for line in difflib.unified_diff(
-        before.splitlines(keepends=True),
-        after.splitlines(keepends=True),
-        fromfile=f"a/{name}",
-        tofile=f"b/{name}",
-    ):
-        output.append(line)
-        if not line.endswith("\n"):
-            output.append("\n\\ No newline at end of file\n")
-    return "".join(output)
+def display(path: str) -> str:
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in os.path.basename(path))
 
 
-def create_backup(path: Path, original: bytes, *, no_fsync: bool = False) -> Path:
-    backup = path.with_name(path.name + ".bak")
-    with backup.open("xb") as stream:
-        try:
-            stream.write(original)
-            stream.flush()
-            if not no_fsync:
-                try:
-                    os.fsync(stream.fileno())
-                except OSError:
-                    pass
-            try:
-                backup.chmod(stat.S_IMODE(path.stat().st_mode))
-            except OSError:
-                pass
-        except BaseException:
-            backup.unlink(missing_ok=True)
-            raise
-    return backup
+class Target(NamedTuple):
+    path: str
+    size: int
 
 
-def remove_blank_lines(source: str) -> str:
-    protected: set[int] = set()
-    tokens = tokenize.generate_tokens(io.StringIO(source).readline)
-    for token in tokens:
-        if token.start[0] != token.end[0]:
-            protected.update(range(token.start[0], token.end[0] + 1))
-    lines = io.StringIO(source).readlines()
-    for row, line in enumerate(lines, 1):
-        if line.rstrip("\r\n").endswith("\\"):
-            protected.add(row + 1)
-        if row <= 2 and ASTStripper._COOKIE_RE.search(line.encode("utf-8")):
-            protected.update(range(1, row + 1))
-    result = "".join(line for row, line in enumerate(lines, 1) if row in protected or line.strip(" \t\f\r\n"))
-    before = ast.dump(ast.parse(source), include_attributes=False)
-    after = ast.dump(ast.parse(result), include_attributes=False)
-    if before != after:
-        raise ValueError("Blank-line removal would change the AST; not written")
-    return result
-
-
-class TSStripper(ASTStripper):
-    def __init__(
-        self,
-        strip_comments: bool,
-        strip_docstrings: bool,
-        remove_blank_lines: bool = False,
-        strip_all: bool = False,
-    ) -> None:
-        super().__init__(strip_comments, strip_docstrings, remove_blank_lines, strip_all)
-        import tree_sitter
-        import tree_sitter_python
-
-        self._parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_python.language()))
-
-    def _collect_comments(self, src: bytes) -> list[_Edit]:
-        edits: list[_Edit] = []
-        stack = [self._parser.parse(src).root_node]
-        while stack:
-            node = stack.pop()
-            if node.type != "comment":
-                stack.extend(reversed(node.children))
-                continue
-            text = src[node.start_byte : node.end_byte]
-            row = node.start_point.row
-            if self._keep_comment(text.decode("utf-8"), row):
-                continue
-            start = self._line_start(src, node.start_byte)
-            if not src[start : node.start_byte].strip(b" \t"):
-                edits.append((start, self._line_end(src, node.end_byte), b""))
-            else:
-                start = node.start_byte
-                while start and src[start - 1 : start] in (b" ", b"\t"):
-                    start -= 1
-                edits.append((start, node.end_byte, b""))
-        return edits
-
-
-def _cst_transformer_types(
-    strip_all: bool,
-) -> tuple[type[CSTTransformer], type[CSTTransformer]]:
-    import libcst as cst
-
-    thread = threading.current_thread()
-    cache = getattr(thread, "_strip_python_cst_types_v1", None)
-    if cache is None:
-        cache = {}
-        setattr(thread, "_strip_python_cst_types_v1", cache)
-    if strip_all in cache:
-        return cast("tuple[type[CSTTransformer], type[CSTTransformer]]", cache[strip_all])
-
-    class _CommentRemover(cst.CSTTransformer):
-        def __init__(self) -> None:
-            self._header_comments: set[int] = set()
-
-        def visit_Module(self, node: cst.Module) -> bool:
-            if not strip_all:
-                for row, line in enumerate(node.header[:2]):
-                    comment = line.comment
-                    if comment is not None and (
-                        (row == 0 and comment.value.startswith("#!"))
-                        or ASTStripper._COOKIE_RE.search(comment.value.encode("utf-8"))
-                    ):
-                        self._header_comments.add(id(comment))
-            return True
-
-        def _keep(self, comment: cst.Comment) -> bool:
-            return not strip_all and bool(
-                id(comment) in self._header_comments or ASTStripper._DIRECTIVE_RE.match(comment.value)
-            )
-
-        def leave_EmptyLine(
-            self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
-        ) -> cst.EmptyLine | cst.RemovalSentinel:
-            if original_node.comment is not None and not self._keep(original_node.comment):
-                return cst.RemoveFromParent()
-            return updated_node
-
-        def leave_TrailingWhitespace(
-            self,
-            original_node: cst.TrailingWhitespace,
-            updated_node: cst.TrailingWhitespace,
-        ) -> cst.TrailingWhitespace:
-            if original_node.comment is not None and not self._keep(original_node.comment):
-                return updated_node.with_changes(comment=None, whitespace=cst.SimpleWhitespace(""))
-            return updated_node
-
-    class _DocstringRemover(cst.CSTTransformer):
-        @staticmethod
-        def _is_docstring(expr: cst.CSTNode) -> bool:
-            if not isinstance(expr, cst.Expr):
+def has_python_shebang(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            if f.read(2) != b"#!":
                 return False
-            if not isinstance(expr.value, (cst.SimpleString, cst.ConcatenatedString)):
-                return False
-            try:
-                value = ast.literal_eval(cst.Module([]).code_for_node(expr.value))
-            except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-                return False
-            return isinstance(value, str)
-
-        def _strip_suite(self, suite: cst.BaseSuite) -> cst.BaseSuite:
-            if isinstance(suite, cst.SimpleStatementSuite):
-                if suite.body and self._is_docstring(suite.body[0]):
-                    first = suite.body[0]
-                    return suite.with_changes(body=[cst.Pass(semicolon=first.semicolon), *suite.body[1:]])
-                return suite
-            if not isinstance(suite, cst.IndentedBlock) or not suite.body:
-                return suite
-            first = suite.body[0]
-            if not isinstance(first, cst.SimpleStatementLine) or not first.body:
-                return suite
-            if not self._is_docstring(first.body[0]):
-                return suite
-            if (
-                len(first.body) == 1
-                and len(suite.body) > 1
-                and first.trailing_whitespace.comment is None
-                and not (
-                    isinstance(suite.body[1], cst.SimpleStatementLine) and self._is_docstring(suite.body[1].body[0])
-                )
-            ):
-                rest = list(suite.body[1:])
-                next_stmt = rest[0]
-                assert isinstance(next_stmt, (cst.SimpleStatementLine, cst.BaseCompoundStatement))
-                rest[0] = next_stmt.with_changes(leading_lines=(*first.leading_lines, *next_stmt.leading_lines))
-                return suite.with_changes(body=rest)
-            replacement = first.with_changes(body=[cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]])
-            return suite.with_changes(body=[replacement, *suite.body[1:]])
-
-        def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
-            if not strip_all or not updated_node.body:
-                return updated_node
-            first = updated_node.body[0]
-            if not isinstance(first, cst.SimpleStatementLine) or not first.body:
-                return updated_node
-            if not self._is_docstring(first.body[0]):
-                return updated_node
-            if len(first.body) > 1:
-                remaining = (
-                    [cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]]
-                    if self._is_docstring(first.body[1])
-                    else list(first.body[1:])
-                )
-                replacement = first.with_changes(body=remaining)
-                return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
-            next_is_string = (
-                len(updated_node.body) > 1
-                and isinstance(updated_node.body[1], cst.SimpleStatementLine)
-                and self._is_docstring(updated_node.body[1].body[0])
-            )
-            if next_is_string:
-                replacement = first.with_changes(body=[cst.Pass()])
-                return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
-            return updated_node.with_changes(body=updated_node.body[1:])
-
-        def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-            return updated_node.with_changes(body=self._strip_suite(updated_node.body))
-
-        def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
-            return updated_node.with_changes(body=self._strip_suite(updated_node.body))
-
-    result = (_CommentRemover, _DocstringRemover)
-    cache[strip_all] = result
-    return result
-
-
-def _libcst_strip(source: str, comments: bool, docstrings: bool, strip_all: bool = False) -> str:
-    import libcst as cst
-
-    comment_remover, docstring_remover = _cst_transformer_types(strip_all)
-    ast.parse(source)
-    module = cst.parse_module(source)
-    if docstrings:
-        module = cast(cst.Module, module.visit(docstring_remover()))
-    if comments:
-        module = cast(cst.Module, module.visit(comment_remover()))
-    result = module.code
-    ast.parse(result)
-    return result
-
-
-class CSTStripper(ASTStripper):
-    def strip(self, source: str) -> str:
-        result = _libcst_strip(source, self.strip_comments, self.strip_docstrings, self.strip_all)
-        return remove_blank_lines(result) if self.remove_blank_lines else result
-
-
-@dataclass(frozen=True, slots=True)
-class FileOptions:
-    comments: bool = False
-    docstrings: bool = False
-    backend: str = "tree-sitter"
-    blank_lines: bool = False
-    strip_all: bool = False
-    dryrun: bool = False
-    backup: bool = False
-    diff: bool = False
-    preserve_mtime: bool = False
-    no_fsync: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class Task:
-    path: Path
-    options: FileOptions
-
-
-class _WorkerState:
-    def __init__(self) -> None:
-        self.strippers: dict[tuple[str, bool, bool, bool, bool], ASTStripper] = {}
-
-
-def get_worker_stripper(options: FileOptions) -> ASTStripper:
-    thread = threading.current_thread()
-    state = getattr(thread, "_strip_python_worker_state_v1", None)
-    if state is None:
-        state = _WorkerState()
-        setattr(thread, "_strip_python_worker_state_v1", state)
-    key = (
-        options.backend,
-        options.comments,
-        options.docstrings,
-        options.blank_lines,
-        options.strip_all,
-    )
-    cached = state.strippers.get(key)
-    if cached is None:
-        stripper_type = {
-            "tree-sitter": TSStripper,
-            "libcst": CSTStripper,
-            "ast": ASTStripper,
-        }[options.backend]
-        cached = stripper_type(options.comments, options.docstrings, options.blank_lines, options.strip_all)
-        state.strippers[key] = cached
-    return cast(ASTStripper, cached)
-
-
-def process_file(task: Task) -> StripFileResult:
-    started = perf_counter()
-    path, options = task.path, task.options
-    try:
-        stripper = get_worker_stripper(options)
-        result = stripper.strip_file(
-            path,
-            dryrun=options.dryrun,
-            backup=options.backup,
-            show_diff=options.diff,
-            preserve_mtime=options.preserve_mtime,
-            no_fsync=options.no_fsync,
-        )
-    except Exception as exc:
-        result = StripFileResult(path, error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc())
-    result.elapsed = perf_counter() - started
-    return result
-
-
-def check_interpreter_backend(backend: str) -> str:
-    try:
-        get_worker_stripper(FileOptions(backend=backend, comments=True)).strip("x = 1 # probe\n")
-    except Exception as exc:
-        return f"{type(exc).__name__}: {exc}"
-    return ""
-
-
-def process_file_wire(payload: bytes) -> bytes:
-    data = json.loads(payload)
-    result = process_file(Task(Path(data["path"]), FileOptions(**data["options"])))
-    output = asdict(result)
-    output["path"] = str(result.path)
-    output["backup"] = str(result.backup) if result.backup else None
-    return json.dumps(output, ensure_ascii=False).encode("utf-8")
-
-
-def result_from_wire(payload: bytes) -> StripFileResult:
-    data = json.loads(payload)
-    data["path"] = Path(data["path"])
-    data["backup"] = Path(data["backup"]) if data["backup"] else None
-    return StripFileResult(**data)
-
-
-SKIP_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    ".bzr",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
-    "node_modules",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".cache",
-    ".tox",
-    ".nox",
-    ".ipynb_checkpoints",
-    "build",
-    "dist",
-    "out",
-    "target",
-    ".eggs",
-    "site-packages",
-    ".idea",
-    ".vscode",
-    "htmlcov",
-    "coverage",
-})
-
-
-class WalkFiles(Protocol):
-    def __call__(self, root: str | Path, /) -> list[Path]: ...
-
-
-def should_skip(path: Path, root_dir: Path) -> bool:
-    root = root_dir.absolute()
-    candidate = path if path.is_absolute() else path.absolute()
-    try:
-        relative = candidate.relative_to(root)
-    except ValueError:
-        return True
-    if ".." in relative.parts or is_skip_dir(root):
-        return True
-    if any(part in SKIP_DIRS or part.endswith(".egg-info") for part in relative.parts[:-1]):
-        return True
-    current = candidate
-    while current != root:
-        if current.is_symlink():
-            return True
-        current = current.parent
-    return has_symlink_component(root) or not candidate.is_file()
-
-
-def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bool:
-    if path.suffix.lower() == ".py":
-        return True
-    if path.suffix:
+            return b"python" in f.readline(254).lower()
+    except OSError:
         return False
-    try:
-        with path.open("rb") as stream:
-            first_line = stream.readline(4096).decode("utf-8", errors="replace")
-    except OSError as exc:
-        record_discovery_error(path, exc, issues)
-        return False
-    if not first_line.startswith("#!"):
-        return False
-    try:
-        words = shlex.split(first_line[2:].strip())
-    except ValueError:
-        return False
-    if not words:
-        return False
-    interpreter = Path(words[0]).name
-    if interpreter == "env":
-        candidates: list[str] = []
-        try:
-            for word in words[1:]:
-                candidates.extend(shlex.split(word))
-        except ValueError:
-            return False
-        interpreter = next(
-            (word for word in candidates if not word.startswith("-") and "=" not in word),
-            "",
-        )
-        interpreter = Path(interpreter).name
-    return re.fullmatch(r"(?:python|pypy)(?:[23](?:\.\d+)*)?", interpreter) is not None
 
 
-def is_skip_dir(path: Path) -> bool:
-    return path.name in SKIP_DIRS or path.name.endswith(".egg-info")
-
-
-def has_symlink_component(path: Path) -> bool:
-    return path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
-
-
-@dataclass(frozen=True, slots=True)
-class DiscoveryIssue:
-    path: Path
-    error: str
-
-
-def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIssue] | None) -> None:
-    error = f"{type(exc).__name__}: {exc}"
-    if issues is not None:
-        issues.append(DiscoveryIssue(path, error))
-    logger.bind(traceback=traceback.format_exc(), file_path=str(path)).error("Discovery {}: {}", path.name, error)
-
-
-def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
-    if not patterns:
-        return False
-    try:
-        relative = path.relative_to(root).as_posix()
-    except ValueError:
-        return True
-    return any(
-        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns
-    )
-
-
-def pathlib_walk_files(
-    root_dir: Path,
-    *,
-    exclude_dirs: frozenset[str] = frozenset(),
-    excludes: tuple[str, ...] = (),
-    issues: list[DiscoveryIssue] | None = None,
-) -> Iterator[Path]:
-    if has_symlink_component(root_dir) or is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
-        return
-    pending = [root_dir]
-    while pending:
-        directory = pending.pop()
-        try:
-            if stat.S_ISLNK(directory.lstat().st_mode):
-                continue
-            for path in directory.rglob("*"):
-                if is_excluded(path, root_dir, excludes):
-                    continue
-                try:
-                    info = getattr(path, "info", None)
-                    if info is not None:
-                        if info.is_symlink():
-                            continue
-                        is_directory = info.is_dir(follow_symlinks=False)
-                        is_regular = not is_directory and info.is_file(follow_symlinks=False)
-                    else:
-                        mode = path.lstat().st_mode
-                        is_directory = stat.S_ISDIR(mode)
-                        is_regular = stat.S_ISREG(mode)
-                    if is_directory:
-                        if not is_skip_dir(path) and path.name not in exclude_dirs:
-                            pending.append(path)
-                    elif is_regular:
-                        yield path
-                except OSError as exc:
-                    record_discovery_error(path, exc, issues)
-        except OSError as exc:
-            record_discovery_error(directory, exc, issues)
-
-
-def iter_python_files(
-    root_dir: Path,
-    *,
-    use_fastwalk: bool = False,
-    exclude_dirs: frozenset[str] = frozenset(),
-    excludes: tuple[str, ...] = (),
-    issues: list[DiscoveryIssue] | None = None,
-) -> Iterator[Path]:
-    root_dir = root_dir.expanduser().absolute()
-    if has_symlink_component(root_dir):
-        return
-    mode = root_dir.stat().st_mode
-    if stat.S_ISREG(mode):
-        if (
-            not should_skip(root_dir, root_dir.parent)
-            and root_dir.parent.name not in exclude_dirs
-            and not is_excluded(root_dir, root_dir.parent, excludes)
-            and is_python_file(root_dir, issues)
-        ):
-            yield root_dir
-        return
-    if not stat.S_ISDIR(mode):
-        raise ValueError(f"Input is not a regular file or directory: {root_dir}")
-    if is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
-        return
-    if use_fastwalk:
-        walk_files = cast(WalkFiles, importlib.import_module("fastwalk").walk_files)
-        safe_parents: dict[Path, bool] = {root_dir: True}
-        for path in walk_files(root_dir):
-            path = path if path.is_absolute() else root_dir / path
-            try:
-                relative = path.relative_to(root_dir)
-                if ".." in relative.parts or is_excluded(path, root_dir, excludes):
-                    continue
-                parent_ok = safe_parents.get(path.parent)
-                if parent_ok is None:
-                    parent_ok = (
-                        not any(
-                            part in SKIP_DIRS or part in exclude_dirs or part.endswith(".egg-info")
-                            for part in relative.parts[:-1]
-                        )
-                        and not any(
-                            is_excluded(parent, root_dir, excludes)
-                            for parent in path.parents
-                            if parent != root_dir and root_dir in parent.parents
-                        )
-                        and not has_symlink_component(path.parent)
-                    )
-                    safe_parents[path.parent] = parent_ok
-                if parent_ok and stat.S_ISREG(path.lstat().st_mode) and is_python_file(path, issues):
-                    yield path
-            except (OSError, ValueError) as exc:
-                record_discovery_error(path, exc, issues)
-    else:
-        for path in pathlib_walk_files(root_dir, exclude_dirs=exclude_dirs, excludes=excludes, issues=issues):
-            if is_python_file(path, issues):
-                yield path
-
-
-def iter_input_files(
-    inputs: Iterable[Path],
-    *,
-    use_fastwalk: bool = False,
-    exclude_dirs: frozenset[str] = frozenset(),
-    excludes: tuple[str, ...] = (),
-    issues: list[DiscoveryIssue] | None = None,
-) -> Iterator[Path]:
-    seen: set[Path] = set()
-    for input_path in inputs:
-        try:
-            for path in iter_python_files(
-                input_path,
-                use_fastwalk=use_fastwalk,
-                exclude_dirs=exclude_dirs,
-                excludes=excludes,
-                issues=issues,
-            ):
-                if path not in seen:
-                    seen.add(path)
-                    yield path
-        except (OSError, ValueError) as exc:
-            record_discovery_error(input_path, exc, issues)
-
-
-METHODS: tuple[str, ...] = (
-    "mp.map",
-    "mp.imap",
-    "mp.imap_unordered",
-    "mp.map_async",
-    "mp.starmap",
-    "mp.starmap_async",
-    "mp.apply",
-    "mp.apply_async",
-    "threadpool.map",
-    "threadpool.imap",
-    "threadpool.imap_unordered",
-    "threadpool.map_async",
-    "threadpool.starmap",
-    "threadpool.starmap_async",
-    "threadpool.apply",
-    "threadpool.apply_async",
-    "cf.process",
-    "cf.thread",
-    "cf.interpreter",
-    "joblib",
-)
-
-
-def _run_pool_operation(pool: MpPool, operation: str, tasks: list[Task], chunk: int) -> Iterator[StripFileResult]:
-    if operation == "apply":
-        for task in tasks:
-            yield cast(StripFileResult, pool.apply(process_file, (task,)))
-    elif operation == "apply_async":
-        pending = [pool.apply_async(process_file, (task,)) for task in tasks]
-        for result in pending:
-            yield result.get()
-    elif operation == "starmap":
-        yield from pool.starmap(process_file, [(task,) for task in tasks], chunksize=chunk)
-    elif operation == "starmap_async":
-        yield from pool.starmap_async(process_file, [(task,) for task in tasks], chunksize=chunk).get()
-    elif operation == "map":
-        yield from pool.map(process_file, tasks, chunksize=chunk)
-    elif operation == "map_async":
-        yield from pool.map_async(process_file, tasks, chunksize=chunk).get()
-    elif operation == "imap":
-        yield from pool.imap(process_file, tasks, chunksize=chunk)
-    elif operation == "imap_unordered":
-        yield from pool.imap_unordered(process_file, tasks, chunksize=chunk)
-    else:
-        raise ValueError(f"Unknown pool operation: {operation}")
-
-
-def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | None = None) -> Iterator[StripFileResult]:
-    if not tasks:
-        return
-    workers = min(workers, len(tasks))
-    chunk = chunksize or max(1, min(64, (len(tasks) + 4 * workers - 1) // (4 * workers)))
-    if chunk < 1:
-        raise ValueError("chunksize must be at least 1")
-    if method.startswith(("mp.", "threadpool.")):
-        pool_type: type[MpPool]
-        if method.startswith("mp."):
-            pool_type = MpPool
+def discover(roots: Sequence[str]) -> list[Target]:
+    found: dict[str, int] = {}
+    seen: set[str] = set()
+    stack: list[str] = []
+    for path in roots:
+        if os.path.isdir(path):
+            stack.append(path)
+        elif os.path.isfile(path) and (path.lower().endswith(SUFFIXES) or not os.path.splitext(path)[1]):
+            found[path] = os.path.getsize(path)
         else:
-            pool_type = ThreadPool
-        operation = method.split(".", 1)[1]
-        with pool_type(workers) as pool:
-            yield from _run_pool_operation(pool, operation, tasks, chunk)
-    elif method.startswith("cf."):
-        name = {
-            "cf.process": "ProcessPoolExecutor",
-            "cf.thread": "ThreadPoolExecutor",
-            "cf.interpreter": "InterpreterPoolExecutor",
-        }[method]
-        executor_type = getattr(cf, name, None)
-        if executor_type is None:
-            raise RuntimeError(f"{name} requires Python 3.14+")
-        with executor_type(max_workers=workers) as executor:
-            if method == "cf.interpreter":
-                for backend in {task.options.backend for task in tasks}:
-                    problem = executor.submit(check_interpreter_backend, backend).result()
-                    if problem:
-                        raise RuntimeError(
-                            f"{backend} cannot run in InterpreterPoolExecutor: {problem}. "
-                            "Use -b ast or --pool-method cf.process instead."
-                        )
-                payloads = (
-                    json.dumps({"path": str(task.path), "options": asdict(task.options)}).encode("utf-8")
-                    for task in tasks
-                )
-                for payload in executor.map(process_file_wire, payloads):
-                    yield result_from_wire(payload)
-            else:
-                yield from executor.map(process_file, tasks, chunksize=chunk)
-    else:
+            raise ValueError(f"Not a Python source file or directory: {display(path)}")
+    while stack:
+        directory = stack.pop()
+        if directory in seen:
+            continue
+        seen.add(directory)
         try:
-            from joblib import Parallel, delayed
-        except ImportError as exc:
-            raise RuntimeError("Install joblib: python -m pip install joblib") from exc
-        yield from Parallel(n_jobs=workers, backend="loky", return_as="generator")(
-            delayed(process_file)(task) for task in tasks
-        )
+            with os.scandir(directory) as entries:
+                for e in entries:
+                    name = e.name
+                    if e.is_dir(follow_symlinks=False):
+                        if name[0] != "." and name not in SKIP_DIRS:
+                            stack.append(e.path)
+                        continue
+                    dot = name.rfind(".")
+                    if dot > 0 and not name.lower().endswith(SUFFIXES):
+                        continue
+                    if e.is_file(follow_symlinks=False) and (dot > 0 or has_python_shebang(e.path)):
+                        found[e.path] = e.stat(follow_symlinks=False).st_size
+        except OSError as exc:
+            print(f"skipped directory {display(directory)}: {exc.strerror}", file=sys.stderr)
+    return [Target(p, found[p]) for p in sorted(found)]
 
 
-def write_json_report(path: Path, report: dict[str, object]) -> None:
-    data = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    temporary = Path(name)
+def looks_like_code(text: str) -> bool:
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            try:
-                os.fsync(stream.fileno())
-            except OSError:
-                pass
-        temporary.replace(path)
+        body = ast.parse(text).body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    for stmt in body:
+        if isinstance(stmt, ast.Expr):
+            value = stmt.value
+            if isinstance(value, ast.Name) or (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                continue
+        return True
+    return False
+
+
+def is_commented_code(comments: list[str]) -> bool:
+    import textwrap
+    parts = [c[1:].removeprefix(" ").rstrip() for c in comments]
+    dedented = textwrap.dedent("\n".join(parts))
+    if looks_like_code(dedented):
+        return True
+    stripped = "\n".join(p.lstrip() for p in parts)
+    return stripped != dedented and looks_like_code(stripped)
+
+
+def scan(source: str, lines: list[str], strip_all: bool) -> tuple[list[tuple[int, int]], set[int]]:
+    import io
+    import tokenize
+    doomed: list[tuple[int, int]] = []
+    inside: set[int] = set()
+    block: list[tuple[int, int, str]] = []
+    starts: list[int] = []
+
+    def flush() -> None:
+        if block:
+            if not is_commented_code([text for _, _, text in block]):
+                doomed.extend((row, col) for row, col, _ in block)
+            block.clear()
+
+    for tok in tokenize.generate_tokens(io.StringIO(source, newline=None).readline):
+        kind = tok.type
+        if kind == tokenize.COMMENT:
+            row, col = tok.start
+            if strip_all:
+                doomed.append((row, col))
+                continue
+            text = tok.string
+            standalone = not lines[row - 1][:col].strip()
+            if (
+                (row == 1 and col == 0 and text.startswith("#!"))
+                or (row <= 2 and standalone and COOKIE.match(text))
+                or KEEP.match(text)
+            ):
+                flush()
+            elif not standalone:
+                flush()
+                doomed.append((row, col))
+            else:
+                if block and row != block[-1][0] + 1:
+                    flush()
+                block.append((row, col, text))
+            continue
+        row, end = tok.start[0], tok.end[0]
+        if kind in _STARTS:
+            starts.append(row)
+        elif kind in _ENDS:
+            row = starts.pop()
+        if row < end:
+            inside.update(range(row, end + 1))
+    flush()
+    return doomed, inside
+
+
+def continued(lines: list[str], index: int) -> bool:
+    return index > 0 and lines[index - 1].rstrip("\r\n").endswith("\\")
+
+
+def string_statements(tree: ast.Module) -> list[tuple[list[ast.stmt], bool]]:
+    hits: list[tuple[list[ast.stmt], bool]] = []
+    stack: list[ast.AST] = [tree]
+    while stack:
+        node = stack.pop()
+        for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+            children = getattr(node, field, None)
+            if not children:
+                continue
+            stack.extend(children)
+            if field not in ("handlers", "cases") and any(map(is_string, children)):
+                hits.append((children, node is tree))
+    return hits
+
+
+def is_string(node: ast.AST) -> bool:
+    return type(node) is ast.Expr and type(node.value) is ast.Constant and type(node.value.value) is str
+
+
+def char_col(line: str, byte_col: int) -> int:
+    return byte_col if line.isascii() else len(line.encode()[:byte_col].decode())
+
+
+def cut(lines: list[str], node: ast.stmt, need_pass: bool) -> bool:
+    first, last = node.lineno - 1, node.end_lineno - 1
+    head = lines[first][: char_col(lines[first], node.col_offset)]
+    tail = lines[last][char_col(lines[last], node.end_col_offset) :]
+    rest = tail.lstrip(" \t\f")
+    semicolon = rest.startswith(";")
+    if semicolon:
+        rest = rest[1:].lstrip(" \t\f")
+    line_done = not rest.rstrip("\r\n") or rest.startswith("#")
+    starts_line = not head.strip(" \t\f")
+    if need_pass or rest.startswith("\\") or (starts_line and continued(lines, first)):
+        merged = head + "pass" + tail
+        need_pass = True
+    elif not line_done:
+        merged = head + rest
+    elif not starts_line:
+        before = head.rstrip(" \t\f").removesuffix(";").rstrip(" \t\f")
+        merged = before + ("  " if rest.startswith("#") else "") + rest
+    elif rest.startswith("#"):
+        merged = head + rest
+    else:
+        merged = ""
+    lines[first] = merged
+    for i in range(first + 1, last + 1):
+        lines[i] = ""
+    return need_pass
+
+
+def rewrite(source: str, tree: ast.Module, strip_all: bool) -> str:
+    import io
+    lines = io.StringIO(source, newline="").readlines()
+    doomed, inside = scan(source, lines, strip_all)
+    for row, col in doomed:
+        i = row - 1
+        line = lines[i]
+        ending = line[len(line.rstrip("\r\n")) :]
+        head = line[:col].rstrip(" \t\f")
+        lines[i] = head + ending if head or continued(lines, i) else ""
+    hits = string_statements(tree)
+    work: list[tuple[ast.stmt, bool]] = []
+    for body, is_module in hits:
+        hollow = not is_module and all(map(is_string, body))
+        work.extend((n, hollow and i == 0) for i, n in enumerate(body) if is_string(n))
+    work.sort(key=lambda item: (item[0].lineno, item[0].col_offset), reverse=True)
+    passes = {id(node) for node, need_pass in work if cut(lines, node, need_pass)}
+    for body, _ in hits:
+        body[:] = [ast.Pass() if id(n) in passes else n for n in body if id(n) in passes or not is_string(n)]
+    kept: list[str] = []
+    for number, line in enumerate(lines, 1):
+        if not line:
+            continue
+        if not line.strip(" \t\f\r\n") and number not in inside and not (kept and continued(kept, len(kept))):
+            continue
+        kept.append(line)
+    result = "".join(kept)
+    if not source.endswith(("\n", "\r")):
+        result = result.rstrip("\r\n")
+    return result
+
+
+def same_ast(a: object, b: object) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, ast.AST):
+        return all(same_ast(getattr(a, f, None), getattr(b, f, None)) for f in a._fields)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(same_ast, a, b))
+    return a == b
+
+
+def encoding(data: bytes) -> str:
+    import tokenize
+    lines = (m.group() for m in PHYSICAL_LINE.finditer(data))
+    return tokenize.detect_encoding(lambda: next(lines, b""))[0]
+
+
+class InvalidPython(ValueError):
+    pass
+
+
+def parse(code: str | bytes, name: str, stage: str) -> ast.Module:
+    try:
+        tree = compile(code, name, "exec", ast.PyCF_ONLY_AST, dont_inherit=True)
+        compile(tree, name, "exec", dont_inherit=True, optimize=0)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        raise InvalidPython(f"Invalid {stage}{where}: {exc.msg}") from exc
+    except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
+        raise InvalidPython(f"Cannot validate {stage}: {type(exc).__name__}: {exc}") from exc
+    return tree
+
+
+def signature(s: os.stat_result) -> tuple[int, ...]:
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
+    import errno
+    import stat
+    import tempfile
+    if before.st_nlink > 1:
+        raise OSError("Refusing to break hard links; edit this file separately")
+    if not os.access(path, os.W_OK):
+        raise PermissionError("File is not writable")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pystrip-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        try:
+            os.chmod(tmp, stat.S_IMODE(before.st_mode))
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.ENOTSUP):
+                raise
+        if signature(os.lstat(path)) != signature(before):
+            raise OSError("File changed during processing; refusing to overwrite it")
+        os.replace(tmp, path)
+        tmp = ""
     finally:
-        temporary.unlink(missing_ok=True)
+        if tmp:
+            os.unlink(tmp)
 
 
-def colorize_diff(diff: str, color: bool) -> str:
-    if not color:
-        return diff
-    output: list[str] = []
-    for line in diff.splitlines(keepends=True):
-        code = (
-            "1"
-            if line.startswith(("---", "+++"))
-            else "32"
-            if line.startswith("+")
-            else "31"
-            if line.startswith("-")
-            else "36"
-            if line.startswith("@@")
-            else ""
-        )
-        output.append(f"\033[{code}m{line}\033[0m" if code else line)
-    return "".join(output)
+def patch(before: str, after: str, name: str) -> str:
+    import io
+    from difflib import unified_diff
+    old, new = (io.StringIO(s, newline="").readlines() for s in (before, after))
+    out: list[str] = []
+    for i, line in enumerate(unified_diff(old, new, fromfile=name, tofile=name)):
+        body = line.rstrip("\r\n")
+        color = "1" if i < 2 else {"@": "1;36", "+": "32", "-": "31"}.get(body[:1], "")
+        out.append(paint(body, color, COLOR_OUT) + "\n")
+        if body == line:
+            out.append("\\ No newline at end of file\n")
+    return "".join(out)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "inputs",
-        nargs="*",
-        type=Path,
-        metavar="PATH",
-        help="Files/directories to process (default: current directory recursively)",
+class Result(NamedTuple):
+    index: int
+    changed: bool = False
+    removed: int = 0
+    diff: str = ""
+    error: str = ""
+
+
+TARGETS: list[Target] = []
+OPTIONS = argparse.Namespace()
+COLOR_OUT = COLOR_ERR = False
+
+
+def process(index: int) -> Result:
+    import codecs
+    path = TARGETS[index].path
+    try:
+        with open(path, "rb") as f:
+            before = os.fstat(f.fileno())
+            raw = f.read()
+        if not raw:
+            return Result(index)
+        name = display(path)
+        enc = encoding(raw)
+        source = raw.decode(enc)
+        parse(raw, name, "input")
+        tree = parse(source.removeprefix("\ufeff"), name, "input")
+        new = rewrite(source, tree, OPTIONS.strip_all)
+        if new == source:
+            return Result(index)
+        if OPTIONS.strip_all:
+            enc = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
+        data = new.encode(enc)
+        if data.decode(encoding(data)) != new:
+            raise ValueError("Rewrite would change the meaning of the encoding declaration")
+        if not same_ast(tree, parse(data, name, "rewritten output")):
+            raise ValueError("Rewrite would change the code")
+        diff = patch(source, new, name) if OPTIONS.diff else ""
+        if not OPTIONS.dry_run:
+            replace_file(path, data, before)
+        return Result(index, True, len(raw) - len(data), diff)
+    except InvalidPython as exc:
+        return Result(index, error=str(exc))
+    except Exception as exc:
+        message = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        return Result(index, error=f"{type(exc).__name__}: {message}")
+
+
+def paint(text: str, code: str, enabled: bool) -> str:
+    return f"\x1b[{code}m{text}\x1b[0m" if enabled and code else text
+
+
+def say(text: str, code: str = "") -> None:
+    import sys
+    sys.stderr.write(paint(text, code, COLOR_ERR) + "\n")
+
+
+def row(done: int, total: int, result: Result, width: int) -> None:
+    digits = len(str(total))
+    counter = f"[{done:>{digits}}/{total}]"
+    value = f"{result.removed:,}"
+    room = max(8, width - len(counter) - 13)
+    name = display(TARGETS[result.index].path)
+    if len(name) > room:
+        name = name[: room - 1] + "…"
+    say(
+        f"{paint(counter, '2', COLOR_ERR)} {name:<{room}} "
+        f"{paint(f'{value:>10}', '32' if result.removed else '2', COLOR_ERR)}"
     )
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
+
+
+def results(workers: int) -> Iterator[Result]:
+    import gc
+    import multiprocessing as mp
+    import signal
+    import sys
+    total = len(TARGETS)
+    count = min(total, workers)
+    if total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():
+        yield from map(process, range(total))
+        return
+    order = sorted(range(total), key=lambda i: TARGETS[i].size, reverse=True)
+    chunk = max(1, min(16, total // (count * 8)))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    gc.freeze()
+    with mp.get_context("fork").Pool(count, signal.signal, (signal.SIGINT, signal.SIG_IGN)) as pool:
+        yield from pool.imap_unordered(process, order, chunksize=chunk        pool.close()
+        pool.join()
+
+
+def run(roots: Sequence[str]) -> int:
+    import sys
+    import time
+    started = time.perf_counter()
+    TARGETS[:] = discover(roots)
+    total = len(TARGETS)
+    if not total:
+        say("No Python files found.", "33")
+        return 0
+    size = sum(t.size for t in TARGETS)
+    say(f"Marked {total:,} targets ({size:,} bytes) in {time.perf_counter() - started:.2f}s", "1")
+    changed = saved = 0
+    failures: list[Result] = []
+    try:
+        width = os.get_terminal_size(sys.stderr.fileno()).columns
+    except OSError:
+        width = 80
+    for done, result in enumerate(results(OPTIONS.workers), 1):
+        row(done, total, result, width)
+        if result.error:
+            failures.append(result)
+            continue
+        changed += result.changed
+        saved += result.removed
+        if result.diff:
+            sys.stdout.write(result.diff)
+            sys.stdout.flush()
+    if failures:
+        say(f"\n{len(failures)} not written:", "1;31")
+        for result in sorted(failures):
+            say(f"  {os.path.relpath(TARGETS[result.index].path)!r}: {result.error}", "31")
+    verb = "Would free" if OPTIONS.dry_run else "Freed"
+    summary = (
+        f"{verb} {saved:,} net bytes ({saved / size if size else 0:.1%}) across "
+        f"{changed:,}/{total:,} files, {len(failures)} failed, {time.perf_counter() - started:.2f}s."
     )
-    parser.add_argument(
-        "--fastwalk",
-        action="store_true",
-        help="Use your optional Rust fastwalk walker instead of pathlib",
-    )
-    parser.add_argument("-c", action="store_true", help="Strip comments; keep directives and headers")
-    parser.add_argument(
-        "-d",
-        action="store_true",
-        help="Strip function/class docstrings; keep module docstrings",
-    )
+    if OPTIONS.dry_run:
+        summary += "  [dry run: nothing written]"
+    say(summary, "1")
+    return int(bool(failures))
+
+
+def positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return n
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Remove comments, docstrings, bare strings and blank lines.")
+    parser.add_argument("paths", nargs="*", metavar="PATH", help="Python files or directories; default: .")
     parser.add_argument(
         "-a",
         "--all",
+        dest="strip_all",
         action="store_true",
-        help="Strip ALL comments and docstrings, including module docs, headers and directives",
+        help="Also strip protected comments, shebangs, and coding cookies.",
     )
+    parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff.")
     parser.add_argument(
-        "-b",
-        "--backend",
-        choices=("tree-sitter", "libcst", "ast"),
-        default="tree-sitter",
-        help="Stripping backend (default: tree-sitter)",
+        "-n", "--dry-run", action="store_true", help="Validate without writing; combine with -d to preview."
     )
+    workers = default_workers()
     parser.add_argument(
-        "--remove-blank-lines",
-        action="store_true",
-        help="Remove blank lines outside strings (usable alone)",
+        "-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers})."
     )
-    parser.add_argument(
-        "--pool-method",
-        choices=METHODS,
-        default="mp.map",
-        help="Execution backend (default: mp.map)",
-    )
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        "--workers",
-        dest="workers",
-        type=int,
-        default=4,
-        help="Worker count (default: 4)",
-    )
-    parser.add_argument("--chunksize", type=int, help="Pool batch size (default: adaptive, up to 64)")
-    parser.add_argument(
-        "--exclude-dir",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="Additional directory basename to prune (repeatable)",
-    )
-    parser.add_argument(
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="Exclude a basename or path relative to each input directory (repeatable)",
-    )
-    parser.add_argument(
-        "--exclude-ext",
-        action="append",
-        default=[],
-        metavar="EXT",
-        help="Exclude files with the given extension (repeatable, dot optional)",
-    )
-    parser.add_argument(
-        "--max-size",
-        type=int,
-        metavar="BYTES",
-        help="Skip files larger than BYTES bytes",
-    )
-    parser.add_argument(
-        "--report-json",
-        type=Path,
-        metavar="PATH",
-        help="Write an atomic machine-readable run report",
-    )
-    parser.add_argument(
-        "--error-log",
-        type=Path,
-        default=Path("strip_python.errors.log"),
-        help="Error log with tracebacks (default: strip_python.errors.log; created only on error)",
-    )
-    parser.add_argument(
-        "--diff",
-        action="store_true",
-        help="Show unified diffs; combine with --dryrun to preview only",
-    )
-    parser.add_argument(
-        "--backup",
-        action="store_true",
-        help="Save originals as NAME.bak; refuse to overwrite existing backups",
-    )
-    parser.add_argument(
-        "--dryrun",
-        "--dry-run",
-        action="store_true",
-        help="Preview changes without writing files or backups",
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Like --dryrun, but exit status is 1 if any file would change",
-    )
-    parser.add_argument(
-        "--preserve-mtime",
-        action="store_true",
-        help="Restore original modification time after writing",
-    )
-    parser.add_argument(
-        "--no-fsync",
-        action="store_true",
-        help="Skip fsync (useful on Termux / FUSE / network filesystems)",
-    )
-    parser.add_argument(
-        "--follow-symlinks",
-        action="store_true",
-        help="Resolve top-level input symlinks (nested symlinks are still refused)",
-    )
-    parser.add_argument("-t", "--time", action="store_true", help="Show processing time for every file")
-    parser.add_argument(
-        "--rich",
-        action="store_true",
-        help="Rich progress instead of per-file byte reports",
-    )
-    parser.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="Color output (default: auto)",
-    )
-    parser.add_argument("--log-file", type=Path, help="Also append DEBUG-level Loguru logs to this file")
-    parser.add_argument(
-        "--log-level",
-        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
-        default="WARNING",
-        help="Console log level (default: WARNING)",
-    )
-    args = parser.parse_intermixed_args()
+    return parser
 
-    if args.check:
-        args.dryrun = True
-    if not (args.c or args.d or args.all or args.remove_blank_lines):
-        args.c = args.d = True
-    if args.workers < 1:
-        parser.error("--workers must be at least 1")
-    if args.chunksize is not None and args.chunksize < 1:
-        parser.error("--chunksize must be at least 1")
-    if args.max_size is not None and args.max_size < 0:
-        parser.error("--max-size must be non-negative")
-    if any(not name or "/" in name or "\\" in name for name in args.exclude_dir):
-        parser.error("--exclude-dir accepts a directory basename, not a path; use --exclude for patterns")
-    if args.pool_method == "cf.interpreter" and not hasattr(cf, "InterpreterPoolExecutor"):
-        parser.error("cf.interpreter requires Python 3.14+")
 
-    dependencies: dict[str, str] = {}
-    if args.backend == "tree-sitter":
-        dependencies.update(tree_sitter="tree-sitter", tree_sitter_python="tree-sitter-python")
-    elif args.backend == "libcst":
-        dependencies["libcst"] = "libcst"
-    if args.pool_method == "joblib":
-        dependencies["joblib"] = "joblib"
-    if args.rich:
-        dependencies["rich"] = "rich"
-    missing = [package for module, package in dependencies.items() if importlib.util.find_spec(module) is None]
-    if missing:
-        parser.error("install dependencies: python -m pip install " + " ".join(missing))
-
-    color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
-
-    progress = None
-    progress_id = None
-    if args.rich:
-        from rich.console import Console
-        from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn
-        from rich.text import Text
-
-        force_terminal = True if args.color == "always" else False if args.color == "never" else None
-        console = Console(stderr=True, force_terminal=force_terminal, no_color=args.color == "never")
-        progress = Progress(
-            TextColumn("{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            TextColumn("{task.completed:.0f}/{task.total:.0f}"),
-            TimeElapsedColumn(),
-            console=console,
-        )
-
-    logger.remove()
-    logger.configure(extra={"traceback": "", "file_path": ""})
-    log_format = "<level>{level: <7}</level> | {message}"
-
-    if progress is not None:
-
-        def rich_log(message: str) -> None:
-            progress.console.print(Text.from_ansi(message.rstrip()))
-
-        logger.add(rich_log, level=args.log_level, format=log_format, colorize=False)
-    else:
-        logger.add(
-            sys.stderr,
-            level=args.log_level,
-            format=log_format,
-            colorize=args.color == "always"
-            or (args.color == "auto" and sys.stderr.isatty() and "NO_COLOR" not in os.environ),
-        )
-
+def main(argv: Sequence[str] | None = None) -> int:
+    global OPTIONS, COLOR_OUT, COLOR_ERR
+    import sys
+    import warnings
+    OPTIONS = build_parser().parse_args(argv)
+    plain = "NO_COLOR" in os.environ
+    COLOR_OUT = not plain and sys.stdout.isatty()
+    COLOR_ERR = not plain and sys.stderr.isatty()
+    warnings.simplefilter("ignore", SyntaxWarning)
     try:
-        logger.add(
-            args.error_log,
-            level="ERROR",
-            encoding="utf-8",
-            delay=True,
-            rotation="5 MB",
-            retention=3,
-            diagnose=False,
-            format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}",
-        )
-        if args.log_file is not None:
-            logger.add(
-                args.log_file,
-                level="DEBUG",
-                encoding="utf-8",
-                diagnose=False,
-                format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}",
-            )
-    except (OSError, ValueError) as exc:
-        logger.exception("Cannot configure log output: {}", exc)
-        return 1
-
-    started = perf_counter()
-    discovery_issues: list[DiscoveryIssue] = []
-
-    try:
-        inputs: list[Path] = args.inputs or [Path.cwd()]
-        if args.follow_symlinks:
-            resolved: list[Path] = []
-            for p in inputs:
-                try:
-                    resolved.append(p.expanduser().resolve())
-                except (OSError, RuntimeError):
-                    resolved.append(p.expanduser())
-            inputs = resolved
-        for input_path in inputs:
-            expanded = input_path.expanduser()
-            if not has_symlink_component(expanded.absolute()) and not expanded.exists():
-                raise FileNotFoundError(f"Input does not exist: {input_path}")
-        if args.fastwalk:
-            if not callable(getattr(importlib.import_module("fastwalk"), "walk_files", None)):
-                raise AttributeError("fastwalk.walk_files is missing or is not callable")
-
-        excludes_list = list(args.exclude)
-        for ext in args.exclude_ext:
-            ext = ext.strip().lstrip(".")
-            if ext:
-                excludes_list.append(f"*.{ext}")
-        excludes = tuple(excludes_list)
-
-        paths = sorted(
-            iter_input_files(
-                inputs,
-                use_fastwalk=args.fastwalk,
-                exclude_dirs=frozenset(args.exclude_dir),
-                excludes=excludes,
-                issues=discovery_issues,
-            )
-        )
-        outputs = {
-            Path(output).absolute()
-            for output in (args.error_log, args.log_file, args.report_json)
-            if output is not None
-        }
-        paths = [path for path in paths if path not in outputs]
-
-        if args.max_size is not None:
-            filtered: list[Path] = []
-            for path in paths:
-                try:
-                    size = path.stat().st_size
-                except OSError:
-                    filtered.append(path)
-                    continue
-                if size > args.max_size:
-                    logger.debug("Skipping {} (size {} > --max-size {})", path, size, args.max_size)
-                    continue
-                filtered.append(path)
-            paths = filtered
-    except (ImportError, AttributeError) as exc:
-        logger.exception(
-            "Cannot load your fastwalk.walk_files API: {}. Install your custom fastwalk package.",
-            exc,
-        )
-        return 1
-    except Exception as exc:
-        logger.exception("File discovery failed: {}", exc)
-        return 1
-
-    options = FileOptions(
-        comments=args.c,
-        docstrings=args.d,
-        backend=args.backend,
-        blank_lines=args.remove_blank_lines,
-        strip_all=args.all,
-        dryrun=args.dryrun,
-        backup=args.backup,
-        diff=args.diff,
-        preserve_mtime=args.preserve_mtime,
-        no_fsync=args.no_fsync,
-    )
-    tasks = [Task(path, options) for path in paths]
-
-    logger.info(
-        "Found {} Python files; backend={}, pool={}, workers={}, dryrun={}",
-        len(paths),
-        args.backend,
-        args.pool_method,
-        args.workers,
-        args.dryrun,
-    )
-    if args.all:
-        logger.warning("--all removes executable shebangs, encoding comments and tool directives too.")
-
-    def green(number: int) -> str:
-        text = f"{number:,}"
-        return f"\033[32m{text}\033[0m" if color else text
-
-    total = changed = processed = 0
-    errors = len(discovery_issues)
-    report_rows: list[dict[str, object]] = []
-    width = max((len(path.name) for path in paths), default=0)
-
-    with progress if progress is not None else nullcontext():
-        if progress is not None:
-            progress_id = progress.add_task("Processing", total=len(paths))
-        try:
-            for result in run_tasks(tasks, args.pool_method, args.workers, args.chunksize):
-                processed += 1
-                if args.report_json is not None:
-                    report_rows.append({
-                        "path": str(result.path),
-                        "modified": result.modified,
-                        "bytes_reduced": result.saved,
-                        "elapsed_seconds": result.elapsed,
-                        "error": result.error,
-                        "backup": str(result.backup) if result.backup else None,
-                    })
-                if result.error:
-                    errors += 1
-                    logger.bind(traceback=result.traceback, file_path=str(result.path)).error(
-                        "{}: {}", result.path.name, result.error
-                    )
-                else:
-                    total += result.saved
-                    changed += result.modified
-                    logger.debug(
-                        "{}: modified={}, bytes_reduced={}, seconds={:.6f}, backup={}",
-                        result.path.name,
-                        result.modified,
-                        result.saved,
-                        result.elapsed,
-                        result.backup.name if result.backup else None,
-                    )
-                    if result.diff:
-                        diff = colorize_diff(result.diff, color)
-                        if progress is not None:
-                            progress.console.print(Text.from_ansi(diff), end="")
-                        else:
-                            print(diff, end="", flush=True)
-                    if progress is None:
-                        timing = f"  {result.elapsed:.4f}s" if args.time else ""
-                        print(
-                            f"{result.path.name:<{width}}  {green(result.saved)}{timing}",
-                            flush=True,
-                        )
-                if progress is not None and progress_id is not None:
-                    progress.update(progress_id, advance=1, description=result.path.name)
-                    if args.time:
-                        progress.console.print(Text(f"{result.path.name}  {result.elapsed:.4f}s"))
-                elif result.error and args.time:
-                    print(
-                        f"{result.path.name:<{width}}  {result.elapsed:.4f}s",
-                        flush=True,
-                    )
-        except Exception as exc:
-            errors += 1
-            logger.exception("Execution backend failed: {}", exc)
-
-    if args.report_json is not None:
-        try:
-            write_json_report(
-                args.report_json,
-                {
-                    "version": __version__,
-                    "dryrun": options.dryrun,
-                    "check": args.check,
-                    "backend": options.backend,
-                    "pool_method": args.pool_method,
-                    "walker": "fastwalk" if args.fastwalk else "pathlib",
-                    "discovered": len(paths),
-                    "processed": processed,
-                    "complete": processed == len(paths),
-                    "unreported_files": len(paths) - processed,
-                    "changed": changed,
-                    "errors": errors,
-                    "source_bytes_reduced": total,
-                    "elapsed_seconds": perf_counter() - started,
-                    "discovery_errors": [{"path": str(issue.path), "error": issue.error} for issue in discovery_issues],
-                    "files": report_rows,
-                },
-            )
-        except Exception as exc:
-            errors += 1
-            logger.exception("Cannot write JSON report {}: {}", args.report_json, exc)
-
-    label = (
-        "Would reduce source bytes"
-        if args.dryrun
-        else "Total source bytes reduced"
-        if args.backup
-        else "Total space freed"
-    )
-    print(f"\n{label}: {green(total)} bytes")
-    if args.check:
-        if changed:
-            print(f"Would modify {changed} file(s).")
-        else:
-            print("No files would be modified.")
-    elif args.dryrun:
-        print(f"Dry run: {changed} file(s) would change; no source files or backups written.")
-    if args.backup and not args.dryrun:
-        print("Backup copies consume additional space; byte totals count source files only.")
-    if errors:
-        print(
-            f"Errors: {errors}; details logged to {args.error_log.name}",
-            file=sys.stderr,
-        )
-    if args.time:
-        print(f"Total elapsed: {perf_counter() - started:.4f}s")
-
-    logger.info(
-        "Finished: {} changed, {} errors, {} source bytes reduced, {:.4f}s",
-        changed,
-        errors,
-        total,
-        perf_counter() - started,
-    )
-
-    if errors:
-        return 1
-    if args.check and changed:
-        return 1
-    return 0
-
-
-def entrypoint() -> int:
-    try:
-        return main()
+        return run(sorted({os.path.realpath(p, strict=True) for p in OPTIONS.paths or ["."]}))
     except KeyboardInterrupt:
-        logger.error("Interrupted; already committed source updates are not rolled back.")
+        say("Interrupted.", "1;33")
         return 130
-    except Exception:
-        logger.exception("Fatal unhandled error")
+    except (OSError, ValueError) as exc:
+        say(str(exc), "1;31")
         return 1
 
 
 if __name__ == "__main__":
-    mp.freeze_support()
-    raise SystemExit(entrypoint())
+    raise SystemExit(main())

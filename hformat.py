@@ -1,14 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
-import argparse
-import sys
 from pathlib import Path
 
 import tree_sitter_html
 import tree_sitter_xml
-from loguru import logger
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node
 
 
 HTML_LANGUAGE = Language(tree_sitter_html.language())
@@ -49,6 +46,8 @@ class Formatter:
         self.indent = " " * indent_size
 
     def format(self, source: str, language: Language) -> str:
+        from tree_sitter import Parser
+
         parser = Parser(language)
         tree = parser.parse(source.encode())
         root = tree.root_node
@@ -131,6 +130,8 @@ def _squash(text: str) -> str:
 
 
 def process_file(path: Path) -> None:
+    from loguru import logger
+
     try:
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -165,6 +166,10 @@ def collect_files(paths: list[Path]) -> list[Path]:
 
 
 def main() -> None:
+    import argparse
+    import sys
+    from loguru import logger
+
     parser = argparse.ArgumentParser(description="Format HTML/XML/SVG in-place with tree-sitter; one tag per line")
     parser.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: current directory)")
     args = parser.parse_args()

@@ -9,25 +9,16 @@ Requires: libcst>=1.0.  Optional: zstandard (for .zst archives).
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import os
 import re
-import sqlite3
-import sys
 import tarfile
 import textwrap
-import zipfile
-from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import libcst as cst
-from dh import SKIP_DIRS, atomic_write
-from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
+from libcst.metadata import CodeRange, PositionProvider
 
 try:
     import zstandard as zstd
@@ -388,6 +379,8 @@ class EntityCollector(cst.CSTVisitor):
 
 
 def extract_entities(source: str, path: str, scope: str = "all", infer: bool = True) -> ParseResult:
+    from libcst.metadata import MetadataWrapper
+
     try:
         module = cst.parse_module(source)
         wrapper = MetadataWrapper(module, unsafe_skip_copy=True)
@@ -415,6 +408,9 @@ def find_python_files(
     include_archives: bool = False,
     skip_dirs: set[str] | None = None,
 ) -> tuple[list[Path], list[Path]]:
+    import os
+    from dh import SKIP_DIRS
+
     skip = skip_dirs if skip_dirs is not None else set(SKIP_DIRS)
     pys: list[Path] = []
     archives: list[Path] = []
@@ -437,6 +433,8 @@ def find_python_files(
 
 
 def read_zip_members(path: Path) -> Iterator[tuple[str, str]]:
+    import zipfile
+
     try:
         with zipfile.ZipFile(path, "r") as zf:
             for info in zf.infolist():
@@ -510,6 +508,8 @@ def write_py_entity(
     layout: str,
     include_imports: bool = True,
 ) -> Path:
+    from dh import atomic_write
+
     if layout == "by-type":
         target_dir = out_dir / entity.type
     elif layout == "by-folder":
@@ -532,6 +532,9 @@ def write_py_entity(
 
 
 def write_json_metadata(entity: Entity, py_path: Path) -> Path:
+    import json
+    from dh import atomic_write
+
     meta_path = py_path.with_name(py_path.stem + "_metadata.json")
     payload = {
         "name": entity.name,
@@ -550,6 +553,8 @@ def write_json_metadata(entity: Entity, py_path: Path) -> Path:
 
 
 def write_txt_entities(entities: list[Entity], out_dir: Path) -> None:
+    from collections import defaultdict
+
     by_kind: dict[str, dict[str, list[Entity]]] = {
         k: defaultdict(list) for k in ("function", "method", "class", "constant")
     }
@@ -573,6 +578,9 @@ def write_txt_entities(entities: list[Entity], out_dir: Path) -> None:
 
 
 def write_db(entities: list[Entity], db_path: Path, reset: bool = False) -> None:
+    import sqlite3
+    from contextlib import closing
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as conn, conn:
         if reset:
@@ -608,6 +616,8 @@ def write_db(entities: list[Entity], db_path: Path, reset: bool = False) -> None
 
 
 def write_global_imports(imports: Iterable[str], out_dir: Path) -> Path:
+    from dh import atomic_write
+
     out = out_dir / "global_imports.py"
     header = "# Global imports collected from all processed files\n\n"
     atomic_write(out, header + "\n".join(sorted(set(imports))) + "\n", encoding="utf-8")
@@ -618,6 +628,8 @@ def write_global_imports(imports: Iterable[str], out_dir: Path) -> Path:
 # Commands
 # --------------------------------------------------------------------------- #
 def _skip_dirs(args: argparse.Namespace) -> set[str]:
+    from dh import SKIP_DIRS
+
     return set(SKIP_DIRS) | set(getattr(args, "skip_dir", None) or [])
 
 
@@ -640,6 +652,13 @@ def _filter_entities(
 
 
 def cmd_extract(args: argparse.Namespace) -> int:
+    import json
+    import os
+    from collections import defaultdict
+    from concurrent.futures import ProcessPoolExecutor
+    from dataclasses import asdict
+    from dh import atomic_write
+
     if args.backend not in (None, "libcst"):
         log.warning("[warn] --backend is deprecated; libcst is always used")
     roots = [p.resolve() for p in (args.paths or [Path.cwd()])]
@@ -780,6 +799,9 @@ def extract_nodes(source: str, kind: str) -> list[str]:
 
 
 def cmd_nodes(args: argparse.Namespace) -> int:
+    from collections import defaultdict
+    from dh import atomic_write
+
     roots = [p.resolve() for p in (args.paths or [Path.cwd()])]
     pys, _ = find_python_files(roots, skip_dirs=_skip_dirs(args))
     out_dir: Path = args.output.resolve()
@@ -816,6 +838,8 @@ def render_sexpr(
     pretty: bool,
     level: int = 0,
 ) -> str:
+    import json
+
     kind = type(node).__name__
     kids = [c for c in node.children if with_trivia or not isinstance(c, _TRIVIA)]
     if not kids:
@@ -833,6 +857,8 @@ def render_sexpr(
 
 
 def cmd_sexpr(args: argparse.Namespace) -> int:
+    import sys
+
     try:
         module = cst.parse_module(args.file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
@@ -861,6 +887,8 @@ class _FuncNameCollector(cst.CSTVisitor):
 
 
 def cmd_funcnames(args: argparse.Namespace) -> int:
+    from libcst.metadata import MetadataWrapper
+
     try:
         module = cst.parse_module(args.file.read_text(encoding="utf-8"))
     except FileNotFoundError:

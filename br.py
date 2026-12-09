@@ -5,22 +5,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import multiprocessing as mp
-import os
-import shutil
-import struct
 import sys
-import tarfile
-import tempfile
-import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from multiprocessing import Pool, cpu_count
 from pathlib import Path
 
 import brotli
-from dh import MAX_WORKERS, SKIP_DIRS
 from loguru import logger
 
 
@@ -138,6 +129,8 @@ class ParallelBrotliCompressor:
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> None:
         "Initialize the instance state from the supplied arguments."
+        from multiprocessing import cpu_count
+
         if not 0 <= quality <= 11:
             msg = "quality must be between 0 and 11"
             raise ValueError(msg)
@@ -152,6 +145,9 @@ class ParallelBrotliCompressor:
 
     def compress_file(self, input_path: str, output_path: str) -> None:
         """Compress file."""
+        import struct
+        from multiprocessing import Pool
+
         in_path: Path = Path(input_path)
         out_path: Path = Path(output_path)
         total_size: int = in_path.stat().st_size
@@ -182,6 +178,8 @@ class ParallelBrotliCompressor:
 
     @staticmethod
     def decompress_file(input_path: str, output_path: str) -> None:
+        import struct
+
         with open(input_path, "rb") as f_in, open(output_path, "wb") as f_out:
             magic: bytes = f_in.read(len(ParallelBrotliCompressor.MAGIC))
             if magic != ParallelBrotliCompressor.MAGIC:
@@ -199,6 +197,9 @@ class ParallelBrotliCompressor:
 
     def compress_bytes(self, data: bytes) -> bytes:
         """Compress bytes."""
+        import os
+        import tempfile
+
         with tempfile.NamedTemporaryFile(delete=False) as tmp_in:
             tmp_in.write(data)
             tmp_in_path: str = tmp_in.name
@@ -281,6 +282,8 @@ def relative_display(path: Path, directory: Path) -> str:
 
 
 def _hash_file(path: Path) -> str:
+    import hashlib
+
     hasher = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
@@ -316,6 +319,9 @@ def decompress_with_parallel(
     hash_output: bool,
     allow_truncated: bool = False,
 ) -> tuple[int, str | None]:
+    import os
+    import tempfile
+
     tmp_path: Path | None = None
     target: Path
     if output_path is None:
@@ -342,6 +348,9 @@ def decompress_with_parallel(
 
 
 def tar_directory(directory: Path, output_path: Path, delete_original: bool = False) -> tuple[int, bool]:
+    import shutil
+    import tarfile
+
     try:
         with tarfile.open(output_path, "w") as tar:
             tar.add(directory, arcname=directory.name)
@@ -366,6 +375,8 @@ def compress_file_streaming(
     workers: int = 1,
 ) -> CompressionResult:
     """Compress file streaming."""
+    import time
+
     start_time: float = time.time()
     try:
         original_size: int = input_path.stat().st_size
@@ -426,6 +437,8 @@ def decompress_file_streaming(
     allow_truncated: bool = False,
     workers: int = 1,
 ) -> CompressionResult:
+    import time
+
     start_time: float = time.time()
     try:
         original_size: int = input_path.stat().st_size
@@ -469,6 +482,8 @@ def decompress_file_streaming(
 
 def untar_file(tar_path: Path, extract_dir: Path, delete_tar: bool = False) -> bool:
     """Return whether untar file."""
+    import tarfile
+
     try:
         with tarfile.open(tar_path, "r") as tar:
             try:
@@ -485,6 +500,8 @@ def untar_file(tar_path: Path, extract_dir: Path, delete_tar: bool = False) -> b
 
 def find_subdirs_to_tar(directories: Sequence[Path], exclude_patterns: list[str] | None = None) -> list[Path]:
     "Find subdirs to tar."
+    from dh import SKIP_DIRS
+
     patterns: list[str] = exclude_patterns or []
     subdirs: list[Path] = []
     for directory in directories:
@@ -1215,6 +1232,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     "Run the command-line interface."
+    import time
+    from dh import MAX_WORKERS
+
     parser = _build_parser()
     args = parser.parse_args()
     stolen: str | None = swallowed_directory(args)

@@ -2,17 +2,7 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import hashlib
-import json
-import os
-import py_compile
 import re
-import shutil
-import subprocess
-import sys
-import sysconfig
-import tempfile
 import zipfile
 from typing import Any, Iterable, Optional
 
@@ -50,11 +40,17 @@ def norm(name: str) -> str:
 
 
 def pylibs_dir() -> str:
+    import os
+
     d = os.environ.get("PYPKG_PYLIBS") or os.path.expanduser("~/pylibs")
     return os.path.abspath(d)
 
 
 def site_dir() -> str:
+    import os
+    import sys
+    import sysconfig
+
     d = os.environ.get("PYPKG_SITE_DIR")
     if d:
         return os.path.abspath(d)
@@ -85,6 +81,8 @@ def is_binary(fname: str) -> bool:
 
 
 def iter_files(path: str) -> Iterable[tuple[str, str]]:
+    import os
+
     for root, dirs, files in os.walk(path):
         dirs[:] = [d for d in sorted(dirs) if d != "__pycache__"]
         for f in sorted(files):
@@ -95,6 +93,8 @@ def iter_files(path: str) -> Iterable[tuple[str, str]]:
 
 
 def analyze(path: str) -> tuple[int, int]:
+    import os
+
     if os.path.isfile(path):
         return (1 if path.endswith(".py") else 0, 0)
     npy = nbin = 0
@@ -111,6 +111,8 @@ CACHE_VERSION: int = 3
 
 
 def cache_path() -> str:
+    import os
+
     p = os.environ.get("PYPKG_CACHE")
     if p:
         return os.path.abspath(p)
@@ -119,6 +121,8 @@ def cache_path() -> str:
 
 
 def load_cache(path: str) -> dict[str, Any]:
+    import json
+
     empty: dict[str, Any] = {"version": CACHE_VERSION, "sites": {}}
     try:
         with open(path, encoding="utf-8") as fh:
@@ -131,6 +135,9 @@ def load_cache(path: str) -> dict[str, Any]:
 
 
 def save_cache(path: str, data: dict[str, Any], *, dry_run: bool = False) -> None:
+    import json
+    import os
+
     if dry_run:
         return
     try:
@@ -147,6 +154,8 @@ _NS_RE = re.compile(r"declare_namespace|extend_path")
 
 
 def is_namespace(path: str, is_module: bool) -> bool:
+    import os
+
     if is_module:
         return False
     init = os.path.join(path, "__init__.py")
@@ -177,6 +186,9 @@ def skip_reason(p: dict[str, Any]) -> Optional[str]:
 
 def _is_dist_editable(dist_dir: str) -> bool:
     """Detect PEP 660 editable installs via direct_url.json."""
+    import json
+    import os
+
     direct_url = os.path.join(dist_dir, "direct_url.json")
     if not os.path.isfile(direct_url):
         return False
@@ -193,6 +205,8 @@ def _is_dist_editable(dist_dir: str) -> bool:
 
 def _scan_editable_markers(sd: str) -> set[str]:
     """Detect legacy .egg-link and __editable__*.pth / external-path .pth files."""
+    import os
+
     editable_norms: set[str] = set()
     try:
         entries = os.listdir(sd)
@@ -230,6 +244,8 @@ def _scan_editable_markers(sd: str) -> set[str]:
 
 
 def read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, dict[str, Any]]:
+    import os
+
     cached = cached or {}
     out: dict[str, dict[str, Any]] = {}
     try:
@@ -286,6 +302,8 @@ def read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, di
 
 
 def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+    import os
+
     old_pkgs = (cache or {}).get("pkgs", {})
     old_failed = (cache or {}).get("failed", {})
     dists = read_dists(sd, (cache or {}).get("dists"))
@@ -385,6 +403,8 @@ def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict
 
 
 def list_packed(pl: str) -> list[dict[str, Any]]:
+    import os
+
     packed: list[dict[str, Any]] = []
     if not os.path.isdir(pl):
         return packed
@@ -565,6 +585,8 @@ def select_from_file(path: str, allp: list[dict[str, Any]], reverse: bool = Fals
 
 def _write_dist_info_into_zip(sd: str, pkg: dict[str, Any], zf: zipfile.ZipFile) -> None:
     """Embed matching .dist-info/.egg-info metadata into the zip so --revert can restore it cleanly."""
+    import os
+
     for d in pkg.get("dists", []):
         dist_path = os.path.join(sd, d)
         if not os.path.isdir(dist_path):
@@ -574,6 +596,9 @@ def _write_dist_info_into_zip(sd: str, pkg: dict[str, Any], zf: zipfile.ZipFile)
 
 
 def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> tuple[bool, int]:
+    import os
+    import tempfile
+
     name, path = pkg["name"], pkg["path"]
     n = 0
     ok = True
@@ -584,6 +609,8 @@ def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> 
         with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
 
             def add_py(src: str, arc: str) -> bool:
+                import py_compile
+
                 try:
                     py_compile.compile(src, cfile=tmp_pyc, doraise=True, optimize=optimize)
                 except Exception as e:
@@ -616,6 +643,9 @@ def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> 
 
 
 def build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool, int]:
+    import os
+    import tempfile
+
     name, path = pkg["name"], pkg["path"]
     n = 0
     out_dir = os.path.dirname(out_zip)
@@ -637,6 +667,10 @@ def build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool,
 
 
 def test_zip_import(zip_path: str, name: str) -> Optional[str]:
+    import os
+    import subprocess
+    import sys
+
     zip_path = os.path.abspath(zip_path)
     code = (
         "import sys, importlib\n"
@@ -667,6 +701,9 @@ def test_zip_import(zip_path: str, name: str) -> Optional[str]:
 
 
 def _rm(path: str) -> bool:
+    import os
+    import shutil
+
     try:
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path)
@@ -681,6 +718,8 @@ def _rm(path: str) -> bool:
 
 
 def uninstall_pkg(sd: str, pkg: dict[str, Any]) -> list[str]:
+    import os
+
     removed: list[str] = []
     name = pkg["name"]
     if _rm(pkg["path"]):
@@ -705,6 +744,10 @@ def uninstall_pkg(sd: str, pkg: dict[str, Any]) -> list[str]:
 
 def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files: list[str]) -> str:
     """Create minimal PEP 376 .dist-info metadata if the zip lacked embedded .dist-info."""
+    import base64
+    import hashlib
+    import os
+
     dist_name = pkg_name.replace("-", "_")
     ver = version or "0.0.0"
     dist_dir_name = f"{dist_name}-{ver}.dist-info"
@@ -759,6 +802,10 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
 
 
 def revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_run: bool = False) -> bool:
+    import os
+    import shutil
+    import tempfile
+
     name = pkg["name"]
     zip_path = pkg["path"]
     if pkg.get("pyc_only") and not force_pyc:
@@ -822,6 +869,8 @@ def revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_ru
 
 
 def ensure_sitecustomize(sd: str, pl: str, *, dry_run: bool = False) -> bool:
+    import os
+
     path = os.path.join(sd, "sitecustomize.py")
     marker = SITECUSTOMIZE_START.format(pylibs=pl)
     try:
@@ -847,6 +896,8 @@ def ensure_sitecustomize(sd: str, pl: str, *, dry_run: bool = False) -> bool:
 
 def cleanup_sitecustomize_if_empty(sd: str, pl: str, *, dry_run: bool = False) -> None:
     """Remove pypkg's sitecustomize hook if no archives remain in pylibs."""
+    import os
+
     if os.path.isdir(pl) and any(f.endswith((".zip", ".whl", ".egg")) for f in os.listdir(pl)):
         return
     path = os.path.join(sd, "sitecustomize.py")
@@ -897,6 +948,8 @@ def process_package(
     *,
     dry_run: bool = False,
 ) -> bool:
+    import os
+
     name = pkg["name"]
     stem = f"{name}-{pkg['version']}" if pkg["version"] else name
     out_zip = os.path.join(pl, stem + ".zip")
@@ -1000,6 +1053,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def _main() -> int:
+    import os
+    import sys
+
     args = parse_args()
     dry_run: bool = bool(args.dry_run)
     list_only: bool = bool(args.list)

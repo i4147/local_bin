@@ -5,20 +5,13 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
-import glob
 import html
 import html.parser
 import importlib.metadata
 import importlib.util
-import io
 import os
-import platform
 import re
-import select
-import shutil
 import sys
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,7 +22,6 @@ from pathlib import Path
 from string import Template
 from typing import Any, Final, Literal, NoReturn, TypeAlias
 
-from dh import atomic_write
 
 try:
     from loguru import logger
@@ -253,6 +245,8 @@ def has_module(name: str) -> bool:
 
 
 def module_version(distribution: str) -> str:
+    import contextlib
+
     with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         return importlib.metadata.version(distribution)
     return "-"
@@ -270,6 +264,8 @@ def resolve_backend(opts: Options) -> Literal["rich", "builtin"]:
 
 
 def char_width(ch: str) -> int:
+    import unicodedata
+
     if unicodedata.combining(ch):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1
@@ -399,6 +395,8 @@ def resolve_color(opts: Options) -> bool:
 
 def resolve_width(opts: Options, text: str | None = None) -> int:
     "Resolve width."
+    import shutil
+
     if opts.width:
         return max(MIN_WIDTH, min(MAX_WIDTH, opts.width))
     terminal = shutil.get_terminal_size((DEFAULT_WIDTH, 24)).columns
@@ -425,6 +423,8 @@ def bootstrap_logging() -> None:
 
 def configure_logging(opts: Options) -> None:
     "Configure logging."
+    import platform
+
     logger.remove()
     level = "DEBUG" if opts.verbose else "WARNING"
     logger.add(
@@ -1529,6 +1529,8 @@ def _taskify_html(fragment: str) -> str:
 
 
 def markdown_to_html(text: str, opts: Options) -> str:
+    import contextlib
+
     if opts.allow_html:
         logger.warning(
             "--allow-html is on: raw HTML (including scripts) is passed through "
@@ -1947,6 +1949,7 @@ def preprocess_for_rich(text: str) -> str:
 
 def render_with_rich(text: str, opts: Options) -> str:
     "Render with rich."
+    import io
     from rich.console import Console
     from rich.markdown import Markdown
     from rich.theme import Theme
@@ -2022,6 +2025,8 @@ class Document:
 
 def expand_sources(patterns: Sequence[str]) -> list[Source]:
     """Expand sources."""
+    import glob
+
     if not patterns:
         return [Source("<stdin>", "stdin")]
     found: list[Source] = []
@@ -2301,6 +2306,9 @@ class Pager:
         self._old_attrs: Any = None
 
     def run(self) -> None:
+        import contextlib
+        import shutil
+
         if termios is None or tty is None or not sys.stdin.isatty() or not sys.stdout.isatty():
             self._dump()
             return
@@ -2321,11 +2329,15 @@ class Pager:
             self._emit("\x1b[?25h" + RESET + "\x1b[?1049l")
 
     def _emit(self, text: str) -> None:
+        import contextlib
+
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write(text)
             sys.stdout.flush()
 
     def _dump(self) -> None:
+        import contextlib
+
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write("\n".join(self.lines))
             if not self.lines[-1].endswith("\n"):
@@ -2333,6 +2345,8 @@ class Pager:
             sys.stdout.flush()
 
     def _read_key(self) -> str:
+        import select
+
         assert self._fd is not None
         first = os.read(self._fd, 1)
         if not first:
@@ -2488,6 +2502,8 @@ class Pager:
 
 def write_output(text: str, opts: Options) -> None:
     "Write output."
+    from dh import atomic_write
+
     payload = text if text.endswith("\n") else text + "\n"
     if opts.output is None or str(opts.output) == "-":
         if opts.pager and not opts.writes_to_file:
@@ -2511,6 +2527,9 @@ def write_output(text: str, opts: Options) -> None:
 
 def print_doctor(opts: Options) -> None:
     "Print doctor."
+    import platform
+    import shutil
+
     rows: list[tuple[str, str, str]] = [
         ("glow.py", VERSION, ""),
         ("Python", platform.python_version(), ">=3.12 required"),
@@ -2789,6 +2808,8 @@ def run(opts: Options) -> ExitCode:
 
 
 def _silence_broken_pipe() -> None:
+    import contextlib
+
     with contextlib.suppress(Exception):
         sys.stdout.close()
     with contextlib.suppress(Exception):

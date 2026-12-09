@@ -59,13 +59,8 @@ available, otherwise the current directory (override with ``--root``).
 
 from __future__ import annotations
 
-import argparse
 import ast
-import difflib
-import io
-import os
 import sys
-import tokenize
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -1097,6 +1092,8 @@ class Rewriter:
 
 
 def iter_repo_py_files(root: Path):
+    import os
+
     if not root.exists():
         return
     for dirpath, dirnames, filenames in os.walk(root):
@@ -1158,6 +1155,8 @@ def constraints_for(path: Path) -> tuple[Any, bool]:
 
 def read_source(path: Path) -> tuple[str,]:
     """Read the file honouring PEP 263 encoding declarations; return (text, enc)."""
+    import io
+    import tokenize
 
     with open(path, "rb") as fh:
         raw = fh.read()
@@ -1187,6 +1186,7 @@ def apply_edits(source: str, edits: Iterable[Any]) -> str:
 
 
 def diff_text(path: Path, old: str, new: str) -> str:
+    import difflib
 
     return "".join(
         difflib.unified_diff(
@@ -1288,6 +1288,8 @@ def default_files(root: Path):
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     parser = argparse.ArgumentParser(description="Lazy-load imports for the standalone scripts in the repo root.")
     parser.add_argument("files", nargs="*", type=Path, help="specific .py files (default: every root-level *.py)")
     parser.add_argument("-r", "--root", type=Path, default=None, help="repo root (default: git toplevel or cwd)")

@@ -11,17 +11,13 @@ Requires:
 
 from __future__ import annotations
 
-import multiprocessing as mp
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 from loguru import logger
-from rich.console import Console
-from rich.text import Text
 
 
 logger.remove()
@@ -46,6 +42,8 @@ def walk_so_files(root: Path) -> Iterator[Path]:
 
 def strip_one(path_str: str):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
+    import subprocess
+
     p = Path(path_str)
     try:
         orig = p.stat().st_size
@@ -82,6 +80,10 @@ def fmt_bytes(n: int) -> str:
 
 def main() -> None:
     """Run the command-line interface."""
+    import multiprocessing as mp
+    from rich.console import Console
+    from rich.text import Text
+
     console = Console()
     term_width = console.size.width
     root = Path()

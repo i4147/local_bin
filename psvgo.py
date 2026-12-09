@@ -1,18 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
-import base64
 import functools
-import json
-import math
-import os
 import re
 import sys
-import urllib.parse
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
-from html.entities import html5 as _HTML5_ENTITIES
+from decimal import ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 from xml.parsers import expat
@@ -82,10 +76,14 @@ class SvgoConfigError(SvgoError):
 
 
 def _js_round(value: float) -> float:
+    import math
+
     return math.floor(value + 0.5)
 
 
 def js_to_fixed_str(value: float, precision: int) -> str:
+    from decimal import Decimal
+
     quantum = Decimal(1).scaleb(-precision)
     decimal_value = Decimal(value).quantize(quantum, rounding=ROUND_HALF_UP)
     if decimal_value == 0:
@@ -103,6 +101,9 @@ def tools_to_fixed(value: float, precision: int) -> float:
 
 
 def js_number_string(value: float | int) -> str:
+    import math
+    from decimal import Decimal
+
     if isinstance(value, int):
         return str(value)
     if value != value:
@@ -2056,6 +2057,8 @@ def _round_and_stringify(number: float, precision: int | None) -> tuple[str, flo
 
 
 def _stringify_args(command: str, args: Sequence[float], precision: int | None, disable_space_after_flags: bool) -> str:
+    import math
+
     result = ""
     previous: float | None = None
     for i, raw in enumerate(args):
@@ -2178,6 +2181,8 @@ def a2c(
     y2: float,
     recursive: list[float] | None = None,
 ) -> list[float]:
+    import math
+
     _120 = math.pi * 120 / 180
     rad = math.pi / 180 * (angle or 0)
     res: list[float] = []
@@ -2342,6 +2347,8 @@ class _Points:
 
 
 def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
+    import math
+
     sets: list[_SubPathPoints] = []
     global_min_x = global_min_y = math.inf
     global_max_x = global_max_y = -math.inf
@@ -2516,6 +2523,8 @@ def _orth(v: Sequence[float], from_point: Sequence[float]) -> list[float]:
 
 
 def _support_point(sub: _SubPathPoints, direction: Sequence[float]) -> list[float]:
+    import math
+
     if direction[1] >= 0:
         index = sub.max_y if direction[0] < 0 else sub.max_x
     else:
@@ -2647,34 +2656,50 @@ def transform2js(transform_string: str) -> list[TransformItem]:
 
 
 def _mth_rad(deg: float) -> float:
+    import math
+
     return deg * math.pi / 180
 
 
 def _mth_deg(rad: float) -> float:
+    import math
+
     return rad * 180 / math.pi
 
 
 def _mth_cos(deg: float) -> float:
+    import math
+
     return math.cos(_mth_rad(deg))
 
 
 def _mth_sin(deg: float) -> float:
+    import math
+
     return math.sin(_mth_rad(deg))
 
 
 def _mth_tan(deg: float) -> float:
+    import math
+
     return math.tan(_mth_rad(deg))
 
 
 def _mth_acos(value: float, float_precision: int) -> float:
+    import math
+
     return tools_to_fixed(_mth_deg(math.acos(value)), float_precision)
 
 
 def _mth_asin(value: float, float_precision: int) -> float:
+    import math
+
     return tools_to_fixed(_mth_deg(math.asin(value)), float_precision)
 
 
 def _mth_atan(value: float, float_precision: int) -> float:
+    import math
+
     return tools_to_fixed(_mth_deg(math.atan(value)), float_precision)
 
 
@@ -2722,6 +2747,8 @@ def transforms_multiply(transforms: Sequence[TransformItem]) -> TransformItem:
 
 
 def transform_arc(cursor: Sequence[float], arc: list[float], transform_matrix: Sequence[float]) -> list[float]:
+    import math
+
     x = arc[5] - cursor[0]
     y = arc[6] - cursor[1]
     a = arc[0]
@@ -2844,6 +2871,8 @@ def _create_scale_transform(data: Sequence[float]) -> TransformItem:
 
 
 def _merge_translate_and_rotate(tx: float, ty: float, angle: float) -> TransformItem:
+    import math
+
     rotation_angle_rads = _mth_rad(angle)
     d = 1 - math.cos(rotation_angle_rads)
     e = math.sin(rotation_angle_rads)
@@ -2903,6 +2932,8 @@ def _optimize(rounded: list[TransformItem], raw: list[TransformItem]) -> list[Tr
 
 
 def _decompose_qrab(matrix: TransformItem) -> list[TransformItem] | None:
+    import math
+
     data = matrix.data
     a, b, c, d, e, f = data
     delta = a * d - b * c
@@ -2939,6 +2970,8 @@ def _decompose_qrab(matrix: TransformItem) -> list[TransformItem] | None:
 
 
 def _decompose_qrcd(matrix: TransformItem) -> list[TransformItem] | None:
+    import math
+
     data = matrix.data
     a, b, c, d, e, f = data
     delta = a * d - b * c
@@ -2968,6 +3001,8 @@ def _decompose_qrcd(matrix: TransformItem) -> list[TransformItem] | None:
 
 
 def matrix_to_transform(orig_matrix: TransformItem, params: _TransformParams) -> list[TransformItem]:
+    import math
+
     decompositions: list[list[TransformItem]] = []
     qrab = _decompose_qrab(orig_matrix)
     qrcd = _decompose_qrcd(orig_matrix)
@@ -3332,6 +3367,8 @@ def parse_svg(data: str, from_file: str | None = None) -> Document:
         in_doctype = False
 
     def on_default(text: str) -> None:
+        from html.entities import html5 as _HTML5_ENTITIES
+
         if in_cdata:
             _cdata_buffer.append(text)
             return
@@ -3417,6 +3454,8 @@ def _encode_value_entities(value: str) -> str:
 
 
 def stringify_svg(root: Document, user_options: Mapping[str, Any] | None = None) -> str:
+    import math
+
     options = StringifyOptions()
     if user_options:
         key_map = {"finalNewline": "final_newline", "useShortTags": "use_short_tags"}
@@ -4120,6 +4159,8 @@ _REG_REFERENCES_BEGIN = re.compile(r"(\w+)\.[a-zA-Z]")
 
 
 def _decode_uri(value: str) -> str:
+    import urllib.parse
+
     try:
         return urllib.parse.unquote(
             value,
@@ -4131,6 +4172,8 @@ def _decode_uri(value: str) -> str:
 
 
 def encode_svg_datauri(data: str, kind: str | None) -> str:
+    import base64
+
     prefix = "data:image/svg+xml"
     if not kind or kind == "base64":
         return prefix + ";base64," + base64.b64encode(data.encode("utf-8")).decode("ascii")
@@ -4142,6 +4185,8 @@ def encode_svg_datauri(data: str, kind: str | None) -> str:
 
 
 def decode_svg_datauri(data: str) -> str:
+    import base64
+
     match = re.match(r"data:image/svg\+xml(;charset=[^;,]*)?(;base64)?,(.*)", data, re.S)
     if match is None:
         return data
@@ -5177,6 +5222,8 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
     stylesheet = collect_stylesheet(root)
 
     def enter(node: Node, parent: Node) -> None:
+        import math
+
         if node.type != "element":
             return
         element = node
@@ -5252,6 +5299,8 @@ def _scale_numeric_attr(value: str, scale: float) -> str:
 
 
 def _get_intersection(coords: Sequence[float]) -> list[float] | None:
+    import math
+
     a1 = coords[1] - coords[3]
     b1 = coords[2] - coords[0]
     c1 = coords[0] * coords[3] - coords[2] * coords[1]
@@ -5300,6 +5349,8 @@ def _get_cubic_bezier_point(curve: Sequence[float], t: float) -> list[float]:
 
 
 def _get_distance(point1: Sequence[float], point2: Sequence[float]) -> float:
+    import math
+
     return math.hypot(point1[0] - point2[0], point1[1] - point2[1])
 
 
@@ -5347,6 +5398,8 @@ def _is_arc(
 
 
 def _find_arc_angle(curve: Sequence[float], rel_center: Sequence[float]) -> float:
+    import math
+
     x1 = -rel_center[0]
     y1 = -rel_center[1]
     x2 = curve[4] - rel_center[0]
@@ -5355,6 +5408,8 @@ def _find_arc_angle(curve: Sequence[float], rel_center: Sequence[float]) -> floa
 
 
 def _is_curve_straight_line(data: Sequence[float], error: float) -> bool:
+    import math
+
     i = len(data) - 2
     a = -data[i + 1]
     b = data[i]
@@ -5370,6 +5425,8 @@ def _is_curve_straight_line(data: Sequence[float], error: float) -> bool:
 
 
 def _calculate_sagitta(data: Sequence[float], error: float) -> float | None:
+    import math
+
     if data[3] == 1:
         return None
     rx, ry = data[0], data[1]
@@ -5555,6 +5612,8 @@ def _filters(
     is_safe_to_remove: Callable[[bool, bool], bool],
     has_marker_mid: bool,
 ) -> list[PathDataItem]:
+    import math
+
     stringify = _data2path(state, params)
     make_arcs = params.get("makeArcs")
     arc_threshold = params.get("makeArcs", {}).get("threshold", 2.5)
@@ -5909,6 +5968,8 @@ def _arc_prev_fits(
 
 
 def _convert_to_mixed(path: list[PathDataItem], state: _ConvertPathState, params: dict[str, Any]) -> list[PathDataItem]:
+    import math
+
     if not path:
         return path
     prev = path[0]
@@ -8512,6 +8573,8 @@ def _resolve_plugin_config(plugin: Any) -> PluginConfig | None:
 
 
 def _import_config(config_file: str) -> dict[str, Any]:
+    import json
+
     resolved = Path(config_file)
     if not resolved.is_file():
         raise SvgoConfigError(f"Cannot find module '{resolved.resolve()}'")
@@ -8549,6 +8612,8 @@ def load_config(config_file: str | None = None, cwd: str | None = None) -> dict[
 
 
 def optimize(input_svg: str, config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    import math
+
     if config is None:
         config = {}
     if not isinstance(config, Mapping):
@@ -8635,8 +8700,6 @@ HELP_TEXT: str = (
     "  -h, --help                 display help for command\n"
 )
 VERSION_TEXT: str = "4.1.0\n"
-import errno
-import time
 
 
 _WORKERS: int = 4
@@ -8884,6 +8947,8 @@ def parse_cli_args(argv: Sequence[str]) -> _CliOptions:
 
 
 def _colors_enabled(options: _CliOptions) -> bool:
+    import os
+
     if not options.color:
         return False
     if "NO_COLOR" in os.environ:
@@ -8934,6 +8999,8 @@ def _show_available_plugins(color: bool) -> None:
 
 
 def _check_is_dir(path: str) -> bool:
+    import os
+
     try:
         return Path(path).lstat().is_dir()
     except OSError:
@@ -8945,6 +9012,8 @@ def _iter_svg_file_descriptions(
     directory: Path,
     output: Path,
 ) -> Iterator[tuple[Path, Path]]:
+    import os
+
     exclude: list[re.Pattern[str]] = list(config.get("exclude") or [])
     entries = list(os.scandir(directory))
     for entry in entries:
@@ -8962,6 +9031,8 @@ def _iter_svg_file_descriptions(
 
 
 def _format_os_error(path: str, exc: OSError) -> str:
+    import errno
+
     if exc.errno == errno.ENOENT:
         return f"Error: Error: no such file or directory '{path}'."
     code_name = errno.errorcode.get(exc.errno, "EIO")
@@ -8971,6 +9042,9 @@ def _format_os_error(path: str, exc: OSError) -> str:
 def _optimize_file_task(
     payload: tuple[str, str, str],
 ) -> tuple[str, str, int, int, str | None, int, str | None]:
+    import json
+    import time
+
     input_path, output_path, config_json = payload
     start_time = time.monotonic()
     try:
@@ -9045,6 +9119,8 @@ def _handle_task_result(
     config: Mapping[str, Any],
     state: _RunState,
 ) -> None:
+    import os
+
     (input_path, output_path, input_size, output_size, error, elapsed_ms, stdout_data) = task
     if error is not None:
         if error == "EISDIR":
@@ -9084,6 +9160,8 @@ def _process_file_descriptions(
     descriptions: Iterator[tuple[Path, Path]],
     state: _RunState,
 ) -> None:
+    import json
+
     pool_config = {key: value for key, value in config.items() if key not in ("quiet", "recursive", "exclude")}
     config_json = json.dumps(pool_config)
 
@@ -9146,6 +9224,9 @@ def _process_svg_data(
     state: _RunState,
     input_name: str | None = None,
 ) -> None:
+    import os
+    import time
+
     start_time = time.monotonic()
     prev_file_size = len(data.encode("utf-8"))
     run_config = dict(config)
@@ -9171,6 +9252,8 @@ def _process_svg_data(
 
 
 def _write_output(input_name: str | None, output: str, data: str, state: _RunState) -> None:
+    import os
+
     if output == "-":
         _write_stdout(data)
         return
@@ -9193,6 +9276,8 @@ def _write_output(input_name: str | None, output: str, data: str, state: _RunSta
 
 
 def _run_cli(argv: Sequence[str]) -> int:
+    import os
+
     options = parse_cli_args(list(argv))
     input_list = list(options.inputs) if options.inputs else list(options.positionals)
     output = list(options.outputs)
@@ -9309,6 +9394,8 @@ def _flush_stdout_safe() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import os
+
     if argv is None:
         argv = sys.argv[1:]
     try:
