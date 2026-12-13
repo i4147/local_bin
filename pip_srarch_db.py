@@ -16,6 +16,9 @@ Placate-style minimal SQLite DB (stdlib only):
 
 from __future__ import annotations
 
+import argparse
+import json
+
 import os
 import re
 import sqlite3
@@ -25,7 +28,6 @@ import urllib.request
 from pathlib import Path
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -167,7 +169,6 @@ def resolve_json_path() -> Path:
 
 def load_json_records(json_path: Path) -> list[tuple[str, int, int]]:
     """Load [[name, monthly, all_time], ...], normalized + deduped (max all_time wins)."""
-    import json
 
     try:
         with json_path.open("r", encoding="utf-8") as f:
@@ -199,7 +200,6 @@ def load_json_records(json_path: Path) -> list[tuple[str, int, int]]:
 
 def fetch_online_names(timeout: int = 30) -> list[str]:
     """Fetch all package names from the PyPI Simple API (JSON). Counts unavailable."""
-    import json
 
     req = urllib.request.Request(
         SIMPLE_API_URL,
@@ -395,7 +395,6 @@ def optimize_database(con: sqlite3.Connection, db_path: Path) -> None:
 
 def emit_count(count: int, *, json_output: bool) -> None:
     """Emit count."""
-    import json
 
     if json_output:
         print(json.dumps({"count": count}))
@@ -405,7 +404,6 @@ def emit_count(count: int, *, json_output: bool) -> None:
 
 def emit_rows(rows: list[tuple[str, int, int]], keyword: str, *, json_output: bool) -> None:
     """Emit rows."""
-    import json
 
     if json_output:
         print(json.dumps([{"name": n, "monthly": m, "all_time": a} for n, m, a in rows], indent=2))
@@ -419,7 +417,6 @@ def emit_rows(rows: list[tuple[str, int, int]], keyword: str, *, json_output: bo
 
 def main() -> int:
     """Run the command-line interface."""
-    import argparse
 
     ap = argparse.ArgumentParser(
         description="Search PyPI packages by substring (compact SQLite, placate-style).",

@@ -20,7 +20,6 @@ from typing import Any, Iterable
 
 from dh import SKIP_DIRS
 
-
 MAX_FILE_BYTES: int = 1_000_000
 SECRET_NAME = re.compile(r"(?i)(key|secret|token|pass(?:word)?|cred(?:ential)?|sig|hmac|auth)")
 PLACEHOLDER = re.compile(

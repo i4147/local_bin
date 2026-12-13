@@ -23,7 +23,6 @@ from pathlib import Path
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

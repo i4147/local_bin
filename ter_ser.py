@@ -27,7 +27,6 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-
 logger.remove()
 logger.add(
     sys.stderr,

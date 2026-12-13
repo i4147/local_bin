@@ -14,13 +14,14 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 try:
     import curses
 except ImportError as exc:
     raise SystemExit("This script requires curses.") from exc
 
-DEFAULT_NANORC = r"""#set backup
+DEFAULT_NANORC: str = r"""#set backup
 set saveonexit
 set positionlog
 set linenumbers
@@ -174,7 +175,7 @@ class PythonDebugger(bdb.Bdb):
             return "<repr failed>"
         return text if len(text) <= 500 else text[:497] + "..."
 
-    def snapshot(self, frame) -> dict[str, str]:
+    def snapshot(self, frame: Any) -> dict[str, str]:
         result: dict[str, str] = {}
         if frame is None:
             return result
@@ -188,7 +189,7 @@ class PythonDebugger(bdb.Bdb):
             pass
         return result
 
-    def emit_stop(self, frame, event: str) -> None:
+    def emit_stop(self, frame: Any, event: str) -> None:
         if not frame or not getattr(frame, "f_code", None):
             return
         filename = frame.f_code.co_filename
@@ -211,13 +212,13 @@ class PythonDebugger(bdb.Bdb):
         self.continue_requested.clear()
         self.paused.clear()
 
-    def user_line(self, frame) -> None:
+    def user_line(self, frame: Any) -> None:
         self.emit_stop(frame, "line")
 
-    def user_call(self, frame, args) -> None:
+    def user_call(self, frame: Any, args: list[Any]) -> None:
         self.emit_stop(frame, "call")
 
-    def user_return(self, frame, return_value) -> None:
+    def user_return(self, frame: Any, return_value: Any) -> None:
         values = self.snapshot(frame)
         values["<return>"] = self.safe_repr(return_value)
         stop = PythonStop(
@@ -235,7 +236,7 @@ class PythonDebugger(bdb.Bdb):
         self.continue_requested.clear()
         self.paused.clear()
 
-    def user_exception(self, frame, exc_info) -> None:
+    def user_exception(self, frame: Any, exc_info: Any) -> None:
         typ, value, tb = exc_info
         values = self.snapshot(frame)
         values["<exception>"] = f"{typ.__name__}: {value}"
@@ -537,7 +538,7 @@ class NanoPythonEditor:
     def prompt(self, label: str, initial: str = "") -> str:
         return f"{initial}"
 
-    def prompt_curses(self, stdscr, label: str, initial: str = "") -> str:
+    def prompt_curses(self, stdscr: Any, label: str, initial: str = "") -> str:
         curses.curs_set(1)
         h, w = stdscr.getmaxyx()
         stdscr.move(h - 2, 0)
@@ -570,7 +571,7 @@ class NanoPythonEditor:
             stdscr.move(h - 2, len(label) + 2 + pos)
             stdscr.refresh()
 
-    def find(self, stdscr, direction: int = 1) -> None:
+    def find(self, stdscr: Any, direction: int = 1) -> None:
         text = self.prompt_curses(stdscr, "Find")
         if not text:
             return
@@ -584,7 +585,7 @@ class NanoPythonEditor:
         else:
             self.status = "Not found"
 
-    def replace(self, stdscr) -> None:
+    def replace(self, stdscr: Any) -> None:
         needle = self.prompt_curses(stdscr, "Replace")
         if not needle:
             return
@@ -604,7 +605,7 @@ class NanoPythonEditor:
         self.modified = True
         self.status = "Replace complete"
 
-    def goto_line(self, stdscr) -> None:
+    def goto_line(self, stdscr: Any) -> None:
         value = self.prompt_curses(stdscr, "Go to line")
         if not value:
             return
@@ -672,7 +673,7 @@ class NanoPythonEditor:
             "This editor includes live local-variable reporting.",
         ]
 
-    def render(self, stdscr) -> None:
+    def render(self, stdscr: Any) -> None:
         h, w = stdscr.getmaxyx()
         editor_h = max(1, h - 3)
         text = self.buffer.text()
@@ -747,7 +748,7 @@ class NanoPythonEditor:
             pass
         stdscr.refresh()
 
-    def event_loop(self, stdscr) -> None:
+    def event_loop(self, stdscr: Any) -> None:
         curses.use_default_colors()
         curses.curs_set(1)
         stdscr.keypad(True)
@@ -862,4 +863,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -8,6 +8,14 @@ Optional dependency for journal loading and validation:
 
 from __future__ import annotations
 
+import csv
+import json
+import tomllib
+from collections import defaultdict
+from datetime import datetime
+from decimal import InvalidOperation
+from difflib import SequenceMatcher
+
 import argparse
 import re
 import sys
@@ -75,7 +83,6 @@ def header_key(value: str) -> str:
 
 
 def parse_date(value: str, formats: Iterable[str] = DATE_FORMATS) -> date:
-    from datetime import datetime
 
     value = value.strip()
     for fmt in formats:
@@ -92,7 +99,6 @@ def parse_date(value: str, formats: Iterable[str] = DATE_FORMATS) -> date:
 
 def parse_money(value: str) -> Decimal:
     """Parse common money forms, including (12.34), -12.34, and 12.34-."""
-    from decimal import InvalidOperation
 
     raw = value.strip()
     if not raw or raw in {"-", "—", "–"}:
@@ -113,7 +119,6 @@ def parse_money(value: str) -> Decimal:
 
 
 def read_csv(path: Path) -> tuple[list[str], list[dict[str, str]], str]:
-    import csv
 
     # utf-8-sig strips a UTF-8 BOM; replacement keeps a malformed byte from
     # making an otherwise readable statement unusable.
@@ -148,7 +153,6 @@ def find_column(headers: list[str], aliases: Iterable[str]) -> str | None:
 
 
 def infer_date_format(rows: list[dict[str, str]], column: str) -> str:
-    from datetime import datetime
 
     for row in rows:
         value = row.get(column, "").strip()
@@ -207,7 +211,6 @@ def fingerprint(path: Path) -> tuple[Fingerprint, list[dict[str, str]]]:
 
 
 def load_rules(path: Path | None) -> list[tuple[re.Pattern[str], str]]:
-    import tomllib
 
     if path is None:
         return []
@@ -275,7 +278,6 @@ def amount_text(amount: Decimal) -> str:
 
 
 def quote(value: str) -> str:
-    import json
 
     return json.dumps(value, ensure_ascii=False)
 
@@ -308,7 +310,6 @@ def render_transaction(tx: Transaction, rules: list[tuple[re.Pattern[str], str]]
 
 def journal_transactions(path: Path) -> list[Transaction]:
     """Read Beancount transactions, preferring Beancount's own loader."""
-    import json
 
     try:
         from beancount import loader
@@ -393,7 +394,6 @@ def journal_transactions(path: Path) -> list[Transaction]:
 
 
 def escape_beancount_string(value: str) -> str:
-    import json
 
     return json.dumps(value, ensure_ascii=False)
 
@@ -478,8 +478,6 @@ def scan(paths: list[str]) -> int:
 
 
 def reconcile(args: argparse.Namespace) -> int:
-    import json
-    from difflib import SequenceMatcher
 
     transactions = journal_transactions(Path(args.journal))
     since = date.fromisoformat(args.since) if args.since else date.min
@@ -593,8 +591,6 @@ def reconcile(args: argparse.Namespace) -> int:
 
 
 def learn(args: argparse.Namespace) -> int:
-    import json
-    from collections import defaultdict
 
     transactions = journal_transactions(Path(args.journal))
     source = Path(args.from_path)
@@ -683,7 +679,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    import csv
 
     parser = build_parser()
     args = parser.parse_args()

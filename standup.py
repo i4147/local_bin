@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-
 SKIP_DIRS: set[str] = {
     ".git",
     ".hg",

@@ -24,8 +24,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-
-VERSION = "0.2.0"
+VERSION: str = "0.2.0"
 
 # ---------------------------------------------------------------------------
 # Data model

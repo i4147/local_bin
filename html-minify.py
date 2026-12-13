@@ -16,7 +16,6 @@ from typing import NamedTuple
 from dh import get_files, runcmd
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

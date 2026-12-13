@@ -16,7 +16,7 @@ import argparse
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Iterable, Iterator, List, Optional, Tuple
+from typing import Iterable, Iterator, Optional
 
 
 def process_file(path: Path) -> tuple[Path, int, Optional[str]]:

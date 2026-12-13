@@ -27,7 +27,6 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn
 from rich.table import Table
 from rich.text import Text
 
-
 DEFAULT_WORKERS: int = 4
 
 DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({

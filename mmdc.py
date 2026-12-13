@@ -51,7 +51,6 @@ from typing import Any, NoReturn, TypeAlias
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -5499,7 +5498,6 @@ def _build_parser() -> _CommanderParser:
         ),
     )
     parser.add_argument(
-        
         "--help",
         action="help",
         help="display help for command",

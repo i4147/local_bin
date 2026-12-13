@@ -22,7 +22,6 @@ from dh import atomic_write
 from dotenv import load_dotenv
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -1369,7 +1368,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-x", "--executable", action="store_true", default=False)
     parser.add_argument("-m", "--module-vars", action="store_true", default=False)
     parser.add_argument("-Y", "--cython-annotate", action="store_true", default=False)
-    parser.add_argument( "--cython-directives", default=None)
+    parser.add_argument("--cython-directives", default=None)
     parser.add_argument("-H", "--cython-include-dirs", default=None)
     parser.add_argument("-U", "--cython-pure-python", action="store_true", default=False)
     parser.add_argument("-M", "--repo-templates", action="store_true", default=False)

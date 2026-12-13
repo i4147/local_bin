@@ -25,7 +25,6 @@ import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 
-
 __version__: str = "1.1.0"
 
 RESERVED_PREFIX: str = "_PKG_"
@@ -151,12 +150,7 @@ def discover_package(
             die(f"{target} is not a python file or directory")
         name = package_name or target.stem
         pkg = Package(root=target.parent, name=name)
-        pkg.modules[name] = SourceFile(
-            module_name=name,
-            path=target,
-            relpath=target.name,
-            is_package=False,
-        )
+        pkg.modules[name] = SourceFile(module_name=name, path=target, relpath=target.name, is_package=False)
         pkg.modules[name].source = read_source(target)
         return pkg
 
@@ -262,12 +256,7 @@ def _walk_package(
                 has_py = any(p.suffix in PYTHON_SUFFIXES for p in sub_files)
                 if has_py:
                     pkg.modules[child_name] = SourceFile(
-                        module_name=child_name,
-                        path=path,
-                        relpath=rel,
-                        is_package=True,
-                        is_data=False,
-                        source="",
+                        module_name=child_name, path=path, relpath=rel, is_package=True, is_data=False, source=""
                     )
                     _walk_package(pkg, path, child_name, exclude_packages, include_data, data_exclude)
                 elif include_data and not _is_excluded(rel, data_exclude):
@@ -278,11 +267,7 @@ def _walk_package(
                         if _is_excluded(prel, data_exclude):
                             continue
                         pkg.data[prel] = SourceFile(
-                            module_name=module_name,
-                            path=p,
-                            relpath=prel,
-                            is_package=False,
-                            is_data=True,
+                            module_name=module_name, path=p, relpath=prel, is_package=False, is_data=True
                         )
         elif path.suffix in PYTHON_SUFFIXES:
             if path.name == "__init__.py":
@@ -291,22 +276,12 @@ def _walk_package(
             if child_name in exclude_packages or path.stem in exclude_packages:
                 continue
             pkg.modules[child_name] = SourceFile(
-                module_name=child_name,
-                path=path,
-                relpath=rel,
-                is_package=False,
-                source=read_source(path),
+                module_name=child_name, path=path, relpath=rel, is_package=False, source=read_source(path)
             )
         elif include_data and not _is_excluded(rel, data_exclude):
             if path.suffix in SKIP_SUFFIXES:
                 continue
-            pkg.data[rel] = SourceFile(
-                module_name=module_name,
-                path=path,
-                relpath=rel,
-                is_package=False,
-                is_data=True,
-            )
+            pkg.data[rel] = SourceFile(module_name=module_name, path=path, relpath=rel, is_package=False, is_data=True)
     _ = is_pkg
 
 
@@ -315,7 +290,6 @@ def _is_excluded(relpath: str, patterns: Sequence[str]) -> bool:
 
 
 def fnmatch_any(name: str, pattern: str) -> bool:
-
     return fnmatch.fnmatch(name, pattern)
 
 
@@ -1920,12 +1894,7 @@ def import_assignments(
             continue
         lines.append(
             cst.SimpleStatementLine(
-                body=[
-                    cst.Assign(
-                        targets=[cst.AssignTarget(cst.Name(local))],
-                        value=expr_for_ref(ref, ext),
-                    )
-                ]
+                body=[cst.Assign(targets=[cst.AssignTarget(cst.Name(local))], value=expr_for_ref(ref, ext))]
             )
         )
     if not lines:
@@ -2278,11 +2247,7 @@ def topological_statements(
         for position in positions:
             binds |= statements[position][1]
             loads |= statements[position][2]
-        units.append({
-            "positions": sorted(positions),
-            "binds": binds,
-            "loads": loads - binds,
-        })
+        units.append({"positions": sorted(positions), "binds": binds, "loads": loads - binds})
     units.sort(key=lambda unit: unit["positions"][0])
     provided_by: dict[str, int] = {}
     for index, unit in enumerate(units):
@@ -2316,13 +2281,7 @@ ENTRY_POINT_RE = re.compile(r"""^\s*(?P<name>[A-Za-z0-9_.\-]+)\s*=\s*['"]?(?P<ta
 
 
 def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any]:
-    meta: dict[str, Any] = {
-        "name": pkg_name,
-        "version": "0.0.0",
-        "summary": "",
-        "scripts": dict(),
-        "requires": [],
-    }
+    meta: dict[str, Any] = {"name": pkg_name, "version": "0.0.0", "summary": "", "scripts": dict(), "requires": []}
     paths = [root, root.parent]
     for directory in paths:
         pyproject = directory / "pyproject.toml"

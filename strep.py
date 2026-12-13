@@ -11,6 +11,9 @@ Requires:
 
 from __future__ import annotations
 
+import multiprocessing as mp
+import subprocess
+
 import os
 import re
 import sys
@@ -18,7 +21,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -42,7 +44,6 @@ def walk_so_files(root: Path) -> Iterator[Path]:
 
 def strip_one(path_str: str):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
-    import subprocess
 
     p = Path(path_str)
     try:
@@ -80,7 +81,7 @@ def fmt_bytes(n: int) -> str:
 
 def main() -> None:
     """Run the command-line interface."""
-    import multiprocessing as mp
+
     from rich.console import Console
     from rich.text import Text
 
@@ -151,4 +152,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

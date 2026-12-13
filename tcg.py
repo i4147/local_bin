@@ -1,6 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+
 from pathlib import Path
+
 import libcst as cst
 
 TERMUX_SHEBANGS: dict[str, str] = {
@@ -122,8 +129,6 @@ def is_content_equivalent(old_content: str, new_content: str, filename: str) -> 
 
 
 def get_clipboard_content() -> str:
-    import subprocess
-    import sys
 
     try:
         result = subprocess.run(
@@ -146,7 +151,6 @@ def get_language_from_extension(filename: str) -> str:
 
 
 def detect_language(content: str, filename: str) -> str:
-    import re
 
     lines = content.splitlines()
     first_line = lines[0].strip() if lines else ""
@@ -201,8 +205,6 @@ def replace_shebang(content: str, lang: str) -> str:
 
 
 def archive_existing_file(path: Path) -> None:
-    import shutil
-    import sys
 
     if not path.exists():
         return
@@ -242,7 +244,7 @@ def is_target_script(output_path: Path) -> bool:
 
 
 def main() -> None:
-    import sys
+
     from dh import atomic_write
 
     archive = "-a" in sys.argv

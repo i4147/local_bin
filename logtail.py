@@ -69,7 +69,7 @@ def tokenize(expression: str) -> list[Token]:
 
 
 class PredicateParser:
-    def __init__(self, expression: str):
+    def __init__(self, expression: str) -> None:
         self.tokens = tokenize(expression)
         self.position = 0
 
@@ -320,7 +320,7 @@ def parse_rate(value: str) -> float:
     return amount / period
 
 
-_TIMESTAMP_FIELDS = ("@timestamp", "timestamp", "time", "datetime", "ts")
+_TIMESTAMP_FIELDS: tuple[str, ...] = ("@timestamp", "timestamp", "time", "datetime", "ts")
 
 
 def parse_timestamp(record: dict[str, Any]) -> datetime | None:
@@ -358,7 +358,7 @@ def parse_timestamp(record: dict[str, Any]) -> datetime | None:
 class Deduplicator:
     """Bounded set of recently observed values."""
 
-    def __init__(self, field: str, capacity: int = 100_000):
+    def __init__(self, field: str, capacity: int = 100_000) -> None:
         self.field = field
         self.capacity = capacity
         self.seen: OrderedDict[str, None] = OrderedDict()
@@ -382,7 +382,7 @@ class Deduplicator:
 class TokenBucket:
     """Shared token bucket; permits a burst equal to one second of rate."""
 
-    def __init__(self, rate_per_second: float):
+    def __init__(self, rate_per_second: float) -> None:
         self.rate = rate_per_second
         self.capacity = max(1.0, rate_per_second)
         self.tokens = self.capacity

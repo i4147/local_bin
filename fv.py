@@ -27,7 +27,6 @@ from pygments.lexers import TextLexer, get_lexer_for_filename
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
 
-
 __version__: str = "2.1.0"
 
 DEFAULT_CONFIG: Path = Path.home() / ".config" / "pager" / "config.toml"
@@ -204,7 +203,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start display at LINE.",
     )
     selection.add_argument(
-        
         "--head",
         type=positive_int,
         default=None,

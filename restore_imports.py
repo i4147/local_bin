@@ -1,31 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-"""Move lazy stdlib imports back to top level.
-
-Refactored for live feedback: each file's result (log lines and diff) is
-printed the moment it is processed, instead of everything at the end.
-
-New in this version:
-
-* ``--progress``  live rich progress bar (files done, speed, ETA, last file);
-  it needs the ``rich`` package and quietly falls back to plain output when
-  rich is missing or stderr is not a terminal.  With the bar active, diffs
-  are printed above the bar on stderr so the bar is never corrupted.
-* ``--ordered``   report results in path order (still live) instead of
-  completion order.
-* ``-v / --verbose``  also report unchanged files.
-* ``-q / --quiet``    only warnings, errors and the final summary.
-* ``--color {auto,always,never}``  override diff color detection.
-* ``--exclude GLOB``  skip matching files (repeatable).
-* ``--version``.
-* Ctrl-C stops the run gracefully: the pool is terminated, results gathered
-  so far and a summary are shown, exit status 130.
-
-The transformation logic, the meaning of --check/--diff/--apply/--backup/-j
-/--log, the log messages and the exit codes (0 ok, 1 check found changes,
-2 errors) are unchanged from the original.
-"""
-
 import argparse
 import ast
 import builtins
@@ -64,7 +37,7 @@ try:  # optional: only needed for --progress
 except ImportError:
     RICH = False
 
-__version__ = "2.0.0"
+__version__: str = "2.1.0"
 
 SKIP_DIRS: set[str] = {
     ".git",
@@ -135,13 +108,19 @@ def ast_keys(node: ast.AST) -> list[Key]:
     return []
 
 
-def is_hoistable_module(key: Key, local: frozenset) -> bool:
+def _key_in_keep_lazy(key: Key) -> bool:
+    module, name, _ = key
+    root = module.split(".")[0]
+    full = f"{module}.{name}" if name else module
+    return root in KEEP_LAZY or module in KEEP_LAZY or full in KEEP_LAZY
+
+
+def is_hoistable_module(key: Key, local: frozenset, force: bool = False) -> bool:
     module, name, _ = key
     if module.startswith(".") or name == "*":
         return False
     root = module.split(".")[0]
-    full = f"{module}.{name}" if name else module
-    if root in KEEP_LAZY or module in KEEP_LAZY or full in KEEP_LAZY:
+    if not force and _key_in_keep_lazy(key):
         return False
     return root in sys.stdlib_module_names and root not in local
 
@@ -161,12 +140,21 @@ def other_bindings(node: ast.AST) -> list[str]:
     return []
 
 
-def analyze(tree: ast.Module, local: frozenset) -> tuple[set, dict]:
-    """Return (approved keys, {blocked name: reason})."""
+def analyze(tree: ast.Module, local: frozenset, force: bool = False) -> tuple[set, dict, set]:
+    """Return (approved keys, {blocked name: reason}, {forced names}).
+
+    With ``force=True`` imports that would otherwise be kept lazy for
+    safety reasons are hoisted anyway: ``KEEP_LAZY`` modules, imports
+    that would shadow a builtin, and class-level imports that appear to
+    be accessed as class attributes.  Genuine name conflicts (same name
+    bound differently, rebinding in an enclosing scope, duplicate
+    module-level definition) are still blocked.
+    """
     candidates: dict[Key, list] = {}
     targets: dict[str, set] = {}
     binds: dict[int, set] = {}
     blocked: dict[str, str] = {}
+    forced: set[str] = set()
     class_imports: set = set()
     attributes: set = set()
 
@@ -189,8 +177,10 @@ def analyze(tree: ast.Module, local: frozenset) -> tuple[set, dict]:
             if not isinstance(node, ast.Lambda):
                 for stmt in node.body:
                     for key in ast_keys(stmt):
-                        if is_hoistable_module(key, local):
+                        if is_hoistable_module(key, local, force):
                             candidates.setdefault(key, []).append(chain)
+                            if force and _key_in_keep_lazy(key):
+                                forced.add(bound_name(key))
                             if isinstance(node, ast.ClassDef):
                                 class_imports.add(bound_name(key))
         for child in ast.iter_child_nodes(node):
@@ -203,16 +193,22 @@ def analyze(tree: ast.Module, local: frozenset) -> tuple[set, dict]:
         if len(targets[name]) > 1:
             blocked[name] = "same name imported from different sources"
         elif hasattr(builtins, name):
-            blocked[name] = "would shadow a builtin module-wide"
+            if force:
+                forced.add(name)
+            else:
+                blocked[name] = "would shadow a builtin module-wide"
         elif name in binds.get(id(tree), ()):
             blocked[name] = "also defined at module level"
         elif any(name in binds.get(id(s), ()) for c in chains for s in c[1:]):
             blocked[name] = "rebound in an enclosing scope"
         elif name in class_imports and name in attributes:
-            blocked[name] = "class-level import may be used as an attribute"
+            if force:
+                forced.add(name)
+            else:
+                blocked[name] = "class-level import may be used as an attribute"
     approved = {k for k in candidates if bound_name(k) not in blocked}
     names = {bound_name(k) for k in candidates}
-    return approved, {n: r for n, r in blocked.items() if n in names}
+    return approved, {n: r for n, r in blocked.items() if n in names}, forced
 
 
 def dotted(node: cst.BaseExpression | None) -> str:
@@ -439,20 +435,22 @@ def verify(old: bytes, new: bytes, filename: str) -> None:
         raise ValueError("non-import code changed")
 
 
-def transform(data: bytes, filename: str, local: frozenset) -> tuple[bytes, list, dict]:
-    approved, blocked = analyze(ast.parse(data, filename), local)
+def transform(data: bytes, filename: str, local: frozenset, force: bool = False) -> tuple[bytes, list, dict, list]:
+    approved, blocked, forced = analyze(ast.parse(data, filename), local, force)
     if not approved:
-        return data, [], blocked
+        return data, [], blocked, []
     module = cst.parse_module(data)
     hoister = Hoister(approved)
     stripped = module.visit(hoister)
     if not hoister.found:
-        return data, [], blocked
+        return data, [], blocked, []
     stripped = prune_type_checking(stripped, set(hoister.found))
     new = add_top(stripped, list(hoister.found)).bytes
     verify(data, new, filename)
     cst.parse_module(new)
-    return new, [bound_name(k) for k in hoister.found], blocked
+    hoisted_names = {bound_name(k) for k in hoister.found}
+    forced_names = sorted(n for n in forced if n in hoisted_names)
+    return new, [bound_name(k) for k in hoister.found], blocked, forced_names
 
 
 @dataclass
@@ -461,6 +459,7 @@ class Result:
     changed: bool = False
     names: tuple = ()
     blocked: tuple = ()
+    forced: tuple = ()
     diff: str = ""
     error: str = ""
 
@@ -486,12 +485,16 @@ def make_backup(path: Path) -> Path:
 
 
 def process(job: tuple) -> Result:
-    path, want_diff, apply, backup = job
+    if len(job) == 5:
+        path, want_diff, apply, backup, force = job
+    else:  # backwards compatibility with 4-tuples
+        path, want_diff, apply, backup = job
+        force = False
     try:
         data = path.read_bytes()
         local = frozenset(p.stem for p in path.parent.iterdir() if p.suffix == ".py" or (p / "__init__.py").is_file())
-        new, names, blocked = transform(data, str(path), local)
-        res = Result(path, new != data, tuple(names), tuple(blocked.items()))
+        new, names, blocked, forced = transform(data, str(path), local, force)
+        res = Result(path, new != data, tuple(names), tuple(blocked.items()), tuple(forced))
         if res.changed and want_diff:
             res.diff = "".join(
                 line if line.endswith("\n") else line + "\n"
@@ -574,10 +577,10 @@ def _ignore_sigint() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-LOG_FORMAT = "<level>{level: <8}</level> {message}"
+LOG_FORMAT: str = "<level>{level: <8}</level> {message}"
 
 # rich styles used for loguru levels when the progress bar is active.
-LEVEL_STYLES = {
+LEVEL_STYLES: dict[str, str] = {
     "DEBUG": "magenta",
     "INFO": "cyan",
     "SUCCESS": "green",
@@ -598,18 +601,18 @@ class Reporter:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.total = 0
-        self.done = self.changed = self.errors = 0
+        self.done = self.changed = self.errors = self.forced = 0
         self.interrupted = False
         self.progress: Any = None
         self.task: Any = None
         self.diff_colored = should_color(args.color, sys.stdout.isatty())
 
-    def _allow(self, record) -> bool:
+    def _allow(self, record: dict[str, Any]) -> bool:
         if self.args.quiet:
             return record["level"].no >= 30 or record["extra"].get("final")
         return True
 
-    def _rich_sink(self, message) -> None:
+    def _rich_sink(self, message: str) -> None:
         """loguru sink that prints above the progress bar."""
         rec = message.record
         level, body = rec["level"].name, str(rec["message"])
@@ -676,6 +679,13 @@ class Reporter:
             return
         for name, reason in r.blocked:
             logger.warning("{}: kept '{}' lazy: {}", r.path, name, reason)
+        if r.forced:
+            self.forced += 1
+            logger.warning(
+                "{}: force-hoisted {} (verify on every target platform)",
+                r.path,
+                ", ".join(r.forced),
+            )
         if r.changed:
             self.changed += 1
             verb = "fixed" if self.args.apply else "would fix"
@@ -697,13 +707,17 @@ class Reporter:
     def summary(self) -> None:
         if self.interrupted:
             logger.warning("interrupted after {} of {} files", self.done, self.total)
-        logger.bind(final=True).info(
-            "{} files, {} {}, {} errors",
+        msg = "{} files, {} {}, {} errors"
+        args: list = [
             self.done,
             self.changed,
             "changed" if self.args.apply else "to change",
             self.errors,
-        )
+        ]
+        if self.forced:
+            msg += ", {} file(s) with force-hoisted imports"
+            args.append(self.forced)
+        logger.bind(final=True).info(msg, *args)
 
 
 def run(jobs: list, workers: int, reporter: Reporter) -> None:
@@ -736,8 +750,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Move lazy stdlib imports back to top level.")
     ap.add_argument("paths", nargs="*", type=Path, default=[Path(".")])
     ap.add_argument("--check", action="store_true", help="exit 1 if any file would change")
-    ap.add_argument("--diff", action="store_true", help="show colored diff")
-    ap.add_argument("--apply", action="store_true", help="write verified changes")
+    ap.add_argument("-d", "--diff", action="store_true", help="show colored diff")
+    ap.add_argument("-a", "--apply", action="store_true", help="write verified changes")
     ap.add_argument("--backup", action="store_true", help="keep .bak copies (with --apply)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes (default: cpus)")
     ap.add_argument("--log", type=Path, default=Path("restore_imports.log"), help="error log file")
@@ -750,6 +764,18 @@ def main() -> int:
         "--ordered",
         action="store_true",
         help="report results in path order instead of completion order (still live)",
+    )
+    ap.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help=(
+            "force-hoist imports normally kept lazy for safety: KEEP_LAZY modules "
+            "(platform-specific / side-effecting), would-be builtin shadows, and "
+            "class-level imports used as attributes. Genuine name conflicts and "
+            "enclosing-scope rebinds are still blocked. Use with care: forced "
+            "platform-specific imports can break on other platforms."
+        ),
     )
     group = ap.add_mutually_exclusive_group()
     group.add_argument("-v", "--verbose", action="store_true", help="also report unchanged files")
@@ -773,7 +799,7 @@ def main() -> int:
 
     with Reporter(args) as reporter:
         files = collect(args.paths, args.exclude)
-        jobs = [(f, args.diff, args.apply, args.backup) for f in files]
+        jobs = [(f, args.diff, args.apply, args.backup, args.force) for f in files]
         workers = max(1, min(args.jobs, len(jobs)))
         run(jobs, workers, reporter)
         reporter.summary()

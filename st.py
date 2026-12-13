@@ -18,12 +18,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+__version__: str = "0.1.0"
 
-__version__ = "0.1.0"
+__all__: list[str] = ["tape", "main", "BuildError", "__version__"]
 
-__all__ = ["tape", "main", "BuildError", "__version__"]
-
-VFS_PREFIX = "/st_vfs"
+VFS_PREFIX: str = "/st_vfs"
 
 
 class BuildError(Exception):
@@ -69,7 +68,7 @@ def _any_match(patterns: tuple[str, ...], segments: list[str]) -> bool:
     return any(_matches(p, segments) for p in patterns)
 
 
-_DENIED_DIR_PATTERNS = (
+_DENIED_DIR_PATTERNS: tuple[str, ...] = (
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
@@ -87,7 +86,7 @@ _DENIED_DIR_PATTERNS = (
     "venv",
 )
 
-_DENIED_FILE_PATTERNS = (
+_DENIED_FILE_PATTERNS: tuple[str, ...] = (
     "*.pyc",
     "*.pyo",
     "*.so",
@@ -98,7 +97,7 @@ _DENIED_FILE_PATTERNS = (
     "Thumbs.db",
 )
 
-_NATIVE_SUFFIXES = (".so", ".pyd")
+_NATIVE_SUFFIXES: tuple[str, str] = (".so", ".pyd")
 
 
 def _denied(parts: tuple[str, ...]) -> bool:
@@ -193,7 +192,7 @@ def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
     raise BuildError(f"could not find module or package named {name!r} (searched --search-path entries and sys.path)")
 
 
-_SYNTH_INIT = "# synthesized by st: namespace package without __init__.py\n"
+_SYNTH_INIT: str = "# synthesized by st: namespace package without __init__.py\n"
 
 
 @dataclass
@@ -391,7 +390,7 @@ def _banner(bundle: _Bundle, entry: str | None, compress: bool, header_lines: li
     return "\n".join("# " + ln for ln in lines)
 
 
-_RUNTIME_TEMPLATE = r'''# ---------------------------------------------------------------------------
+_RUNTIME_TEMPLATE: str = r'''# ---------------------------------------------------------------------------
 # st runtime shim (standard library only, zero dependencies)
 # ---------------------------------------------------------------------------
 import base64 as _st_b64

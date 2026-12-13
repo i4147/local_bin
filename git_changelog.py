@@ -10,6 +10,18 @@ Exit codes: 0 ok, 1 --check failed, 2 error.
 
 from __future__ import annotations
 
+import dataclasses
+import difflib
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import PurePosixPath
+
 import ast
 import re
 import subprocess
@@ -215,7 +227,6 @@ class GitError(RuntimeError):
 
 
 def _git_env() -> dict[str, str]:
-    import os
 
     env = dict(os.environ)
     env["LC_ALL"] = "C"
@@ -882,7 +893,6 @@ class PullRequestFetcher:
         timeout: float = 15.0,
         workers: int = 4,
     ) -> None:
-        import shutil
 
         self._repo = repo
         self._limit = limit
@@ -903,7 +913,6 @@ class PullRequestFetcher:
         return not self.status and self.lookups < self._limit
 
     def _view(self, number: int) -> tuple[PullRequest | None, str]:
-        import json
 
         command = ["gh", "pr", "view", str(number), "--json", "number,title,body,url"]
         logger.debug("$ {}", " ".join(command))
@@ -950,7 +959,6 @@ class PullRequestFetcher:
             logger.debug("#{} is not a pull request", number)
 
     def fetch_many(self, numbers: Sequence[int]) -> dict[int, PullRequest]:
-        from concurrent.futures import ThreadPoolExecutor
 
         wanted = [number for number in dict.fromkeys(numbers) if number not in self._cache]
         wanted = wanted[: max(self._limit - self.lookups, 0)]
@@ -1204,7 +1212,6 @@ def _without_docstring(body: Sequence[ast.stmt]) -> Sequence[ast.stmt]:
 
 
 def _fingerprint(nodes: Iterable[ast.AST]) -> str:
-    import hashlib
 
     dump = "".join(ast.dump(node) for node in nodes)
     if len(dump) < 120:
@@ -1497,7 +1504,6 @@ def is_public_module(module: str) -> bool:
 
 
 def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
-    import dataclasses
 
     snapshot = ApiSnapshot()
     for scan in scans.values():
@@ -1541,7 +1547,6 @@ def extract_api(module: str, source: str, *, is_package: bool = False) -> dict[s
 
 
 def module_name(path: str) -> str | None:
-    from pathlib import PurePosixPath
 
     parts = list(PurePosixPath(path).with_suffix("").parts)
     if parts and parts[0] == "src":
@@ -1559,8 +1564,6 @@ def module_name(path: str) -> str | None:
 
 
 def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
-    import tarfile
-    import tempfile
 
     repo = repository_root(repo)
     command = ["git", "archive", "--format=tar", resolve_commit(repo, ref), "--", "*.py"]
@@ -1685,7 +1688,6 @@ def _by_object(symbols: Iterable[Symbol]) -> dict[str, list[Symbol]]:
 
 
 def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict[str, str]:
-    import difflib
 
     old_groups = _by_object(removed.values())
     new_groups = _by_object(added.values())
@@ -1744,7 +1746,6 @@ def _a(kind: str) -> str:
 
 
 def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
-    import dataclasses
 
     removed = {path: s for path, s in old.symbols.items() if path not in new.symbols}
     added = {path: s for path, s in new.symbols.items() if path not in old.symbols}
@@ -2290,7 +2291,6 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
 
 
 def render_json(notes: ReleaseNotes) -> str:
-    import json
 
     counts = notes.counts()
     payload = {
@@ -2471,7 +2471,6 @@ app = typer.Typer(add_completion=False, help="Release notes for the people who u
 
 
 def _stderr_sink(message: str) -> None:
-    import sys
 
     sys.stderr.write(message)
 
@@ -2513,7 +2512,7 @@ def _emit(text: str, output_format: OutputFormat) -> None:
 
 
 def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: OutputFormat) -> None:
-    import json
+
     from rich.console import Console
 
     old_ref, separator, new_ref = spec.partition("..")
@@ -2539,7 +2538,7 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
 
 
 def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
-    import json
+
     from rich.console import Console
     from rich.text import Text
 
@@ -2719,4 +2718,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

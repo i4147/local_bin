@@ -29,7 +29,6 @@ from guessit import guessit
 from loguru import logger
 from requests import exceptions
 
-
 logger.remove()
 logger.add(
     sys.stderr,

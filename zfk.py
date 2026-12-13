@@ -1,66 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-"""unused-imports - find and remove unused imports from Python source files.
-
-A from-scratch, dependency-free rewrite (v2). The earlier versions leaned on
-``libcst`` for rewrites and ``loguru`` for logging; this one implements the
-whole pipeline on the standard library alone and does the code surgery
-itself, which makes it faster to start and trivial to install.
-
-How it works
-------------
-1.  Discovery: ``Path.walk`` (generator style) collects ``*.py`` files,
-    pruning excluded directories in flight. One or more files/dirs are
-    accepted; with no arguments the current directory is scanned.
-2.  Analysis: each file is parsed once with ``ast``. Bound names are matched
-    against every load of a name, string annotations (``x: "Path"``),
-    typing helpers (``cast("T", v)``, ``TypeVar("T", bound="U")`` ...),
-    ``__all__`` entries, ``global``/``nonlocal``/``del`` statements, and -
-    in ``--scan-strings`` mode - identifiers inside any string literal.
-3.  Surgery: instead of re-rendering a CST, the engine computes exact
-    character spans to cut from the original text. ``ast`` gives statement
-    and alias positions, ``tokenize`` supplies semicolon and comment
-    boundaries, and a small line index converts the parser's UTF-8 byte
-    columns into character offsets. Nothing outside a cut moves, so
-    comments, formatting, line endings and encodings survive byte-exact.
-4.  Validation: every rewrite must ``compile()`` and must re-analyze as
-    "nothing removable left" (idempotency) before it may touch the disk.
-    Writes are atomic and preserve the file mode.
-5.  Parallelism: analysis streams through
-    ``multiprocessing.Pool.imap_unordered`` with 4 workers by default.
-
-Safety rules (never removed)
-----------------------------
-* ``from __future__ import ...`` and ``import *`` statements.
-* imports inside ``try``/``except`` (optional-dependency pattern).
-* statements marked with ``# noqa``.
-* relative re-exports in ``__init__.py`` (file skipped unless
-  ``--include-init``).
-* a name exported via ``__all__`` or referenced from a string annotation.
-
-Removing the last statement of an indented block inserts ``pass`` (keeping
-any trailing comment), so ``if``/``def``/``with``/``match`` bodies never
-become syntax errors.
-
-Modes
------
-default   dry-run: verbose report plus colored diff preview, writes nothing.
---apply   validated in-place edits; records an undo journal; ``--backup``
-          also copies originals aside first.
---check   CI gate: report only; exit 1 when removable imports exist.
---undo    revert the most recent ``--apply`` session.
-
-State files (``--no-cache`` disables, ``--state-dir`` relocates)
-----------------------------------------------------------------
-``.unused-imports/cache.json``   analysis cache (sha256 + mtime keyed).
-``.unused-imports/undo.json``    undo journal (original file contents).
-
-Exit codes: 0 ok, 1 ``--check`` found imports / nothing to undo, 2 errors,
-130 interrupted.
-"""
-
 from __future__ import annotations
-
 import argparse
 import ast
 import base64
@@ -82,8 +21,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any
-
+from typing import Iterable, Any
 
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".afk_cache"
@@ -92,8 +30,6 @@ UNDO_NAME: str = ".undo.json"
 JOURNAL_KEEP_SESSIONS: int = 10
 DEFAULT_WORKERS: int = 4
 DEFAULT_MAX_FILE_BYTES: int = 8 * 1024 * 1024
-
-#: Directory names skipped during walks unless --no-default-excludes.
 DEFAULT_EXCLUDES: tuple[str, ...] = (
     ".git",
     ".hg",
@@ -116,9 +52,7 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     ".vscode",
     STATE_DIR_NAME,
 )
-
-#: Calls whose string arguments may name types.
-STR_TYPING_CALLS: frozenset[str] = frozenset({
+STR_TYPING_CALLS = frozenset({
     "cast",
     "TypeVar",
     "ParamSpec",
@@ -128,9 +62,7 @@ STR_TYPING_CALLS: frozenset[str] = frozenset({
     "TypedDict",
     "TypeAliasType",
 })
-
-TRY_NODES: tuple[type[ast.stmt], ...] = (ast.Try, ast.TryStar)
-
+TRY_NODES: tuple[Any, ...] = (ast.Try, ast.TryStar)
 _EPILOG: str = """
 examples:
   %(prog)s                        dry-run on the current directory (preview + diff)
@@ -147,22 +79,10 @@ exit status:
   130  aborted with Ctrl-C
 """
 
-# --------------------------------------------------------------------------- #
-# Logging (built in - no third-party dependency)
-# --------------------------------------------------------------------------- #
-
 
 class Log:
-    """Minimal leveled logger: colored stderr plus an optional file sink.
-
-    Messages use ``{}`` slots filled from the call arguments, mirroring the
-    brace style the earlier loguru-based versions used. Workers configure
-    their own instance after pool start-up, so no state is shared across
-    processes.
-    """
-
-    LEVELS: dict[str, int] = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
-    _COLORS: dict[str, str] = {
+    LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
+    _COLORS = {
         "DEBUG": "2",
         "INFO": "36",
         "WARNING": "33",
@@ -170,12 +90,12 @@ class Log:
     }
 
     def __init__(self) -> None:
-        self.level: int = 20
-        self.color: bool = True
-        self.file_path: str | None = None
-        self._file: io.TextIOWrapper | None = None
+        self.level = 20
+        self.color = True
+        self.file_path = None
+        self._file = None
 
-    def configure(self, level: str, file_path: str | None, color: bool) -> None:
+    def configure(self, level: int, file_path: Path, color: Any) -> None:
         self.level = self.LEVELS.get(level.upper(), 20)
         self.color = color
         if self._file is not None:
@@ -202,7 +122,7 @@ class Log:
                 print(line, file=sys.stderr)
 
     @staticmethod
-    def _fmt(message: str, args: tuple[object, ...]) -> str:
+    def _fmt(message: str, args: list[Any]):
         if not args:
             return message
         parts = message.split("{}")
@@ -216,29 +136,23 @@ class Log:
             pass
         return message
 
-    def debug(self, message: str, *args: object) -> None:
+    def debug(self, message: str, *args: Any) -> None:
         self._write("DEBUG", self._fmt(message, args))
 
-    def info(self, message: str, *args: object) -> None:
+    def info(self, message: str, *args: Any) -> None:
         self._write("INFO", self._fmt(message, args))
 
-    def warning(self, message: str, *args: object) -> None:
+    def warning(self, message: str, *args: Any) -> None:
         self._write("WARNING", self._fmt(message, args))
 
-    def error(self, message: str, *args: object) -> None:
+    def error(self, message: str, *args: Any) -> None:
         self._write("ERROR", self._fmt(message, args))
 
 
 log = Log()
 
-# --------------------------------------------------------------------------- #
-# Output helpers
-# --------------------------------------------------------------------------- #
-
 
 class Style:
-    """ANSI styling that degrades to plain text when disabled."""
-
     __slots__ = ("enabled",)
 
     def __init__(self, enabled: bool) -> None:
@@ -268,8 +182,7 @@ class Style:
         return self._wrap("36", text)
 
 
-def color_enabled(mode: str) -> bool:
-    """Resolve the --color setting against the environment and stdout."""
+def color_enabled(mode: str):
     if mode == "always":
         return True
     if mode == "never":
@@ -279,20 +192,18 @@ def color_enabled(mode: str) -> bool:
     return sys.stdout.isatty()
 
 
-def setup_logging(level: str, log_file: str | None) -> None:
+def setup_logging(level: int, log_file: Path) -> None:
     log.configure(level, log_file, color=sys.stderr.isatty())
 
 
-def display_path(path: str | Path) -> str:
-    """Show paths relative to the CWD when possible for compact output."""
+def display_path(path: Path) -> str:
     try:
         return str(Path(path).relative_to(Path.cwd()))
     except ValueError:
         return str(path)
 
 
-def print_diff(diff: str, style: Style) -> None:
-    """Print a unified diff with colored +/-/@ lines."""
+def print_diff(diff: str, style: Any) -> None:
     for line in diff.splitlines():
         if line.startswith(("--- ", "+++ ")):
             print(style.bold(line))
@@ -307,7 +218,6 @@ def print_diff(diff: str, style: Style) -> None:
 
 
 def make_diff(display: str, old: str, new: str) -> str:
-    """Unified diff of the proposed rewrite, keyed by the display path."""
     return "".join(
         difflib.unified_diff(
             old.splitlines(keepends=True),
@@ -318,13 +228,7 @@ def make_diff(display: str, old: str, new: str) -> str:
     )
 
 
-# --------------------------------------------------------------------------- #
-# Small utilities
-# --------------------------------------------------------------------------- #
-
-
-def atomic_write(path: Path, data: bytes) -> None:
-    """Write *data* to *path* atomically, preserving the original mode."""
+def atomic_write(path: Path, data: Any) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as tmp:
@@ -344,7 +248,6 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 def sha256_file(path: Path) -> str:
-    """SHA-256 of a file, read in chunks."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
@@ -352,132 +255,85 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def decode_source(data: bytes) -> tuple[str, str]:
-    """Decode source bytes honoring BOM/PEP 263 encoding declarations."""
+def decode_source(data: bytes) -> tuple[str,]:
     encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
     return data.decode(encoding), encoding
 
 
-# --------------------------------------------------------------------------- #
-# Data model
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True, slots=True)
 class Finding:
-    """One unused (or deliberately skipped) import binding."""
-
-    lineno: int
-    display: str
-    bound: str
-    fixable: bool
-    reason: str | None = None
+    reason = None
 
 
 @dataclass(frozen=True, slots=True)
 class StmtEdit:
-    """Rewrite instruction for one import statement.
-
-    ``drop_all`` removes the statement; otherwise ``drop_names`` prunes the
-    aliases bound to those names. ``sole`` marks statements whose removal
-    would empty an indented block (a ``pass`` goes in instead). Positions
-    are the ast node's (line, byte-column) corners; ``alias_bounds`` lists
-    every alias's bound name in source order.
-    """
-
-    start: tuple[int, int]
-    end: tuple[int, int]
-    aliases: tuple[tuple[tuple[int, int], tuple[int, int]], ...]
-    alias_bounds: tuple[str, ...]
-    drop_all: bool
-    drop_names: frozenset[str]
-    sole: bool
+    pass
 
 
 @dataclass(slots=True)
 class Analysis:
-    findings: list[Finding] = field(default_factory=list)
-    edits: list[StmtEdit] = field(default_factory=list)
+    findings = field(default_factory=list)
+    edits = field(default_factory=list)
 
     @property
-    def removable(self) -> int:
+    def removable(self):
         return sum(1 for item in self.findings if item.fixable)
 
 
 @dataclass(slots=True)
 class FileResult:
-    """Per-file outcome produced by a worker (picklable)."""
-
-    path: str
-    error: str | None = None
-    findings: list[Finding] = field(default_factory=list)
-    new_source: str | None = None
-    diff: str | None = None
-    encoding: str = "utf-8"
-    sha: str = ""
-    mtime_ns: int = 0
-    size: int = 0
-    is_init: bool = False
-    skipped_init: bool = False
+    error = None
+    findings = field(default_factory=list)
+    new_source = None
+    diff = None
+    encoding = "utf-8"
+    sha = ""
+    mtime_ns = 0
+    size = 0
+    is_init = False
+    skipped_init = False
 
 
 @dataclass(slots=True)
 class Totals:
-    scanned: int = 0
-    clean: int = 0
-    with_issues: int = 0
-    found: int = 0
-    removable: int = 0
-    skipped: int = 0
-    modified: int = 0
-    errors: int = 0
-    init_skipped: int = 0
-    to_modify: int = 0
+    scanned = 0
+    clean = 0
+    with_issues = 0
+    found = 0
+    removable = 0
+    skipped = 0
+    modified = 0
+    errors = 0
+    init_skipped = 0
+    to_modify = 0
 
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    """Immutable run configuration shared with worker processes."""
-
-    mode: str = "dry"  # dry | apply | check | undo
-    excludes: tuple[str, ...] = ()
-    include_init: bool = False
-    scan_strings: bool = False
-    show_diff: bool = False
-    quiet: bool = False
-    color: str = "auto"
-    workers: int = DEFAULT_WORKERS
-    max_file_size: int = DEFAULT_MAX_FILE_BYTES
-    state_dir: str = STATE_DIR_NAME
-    cache_enabled: bool = True
-    backup: str | None = None
-    log_file: str | None = None
-    log_level: str = "INFO"
-
-
-# --------------------------------------------------------------------------- #
-# Analysis (stdlib ast)
-# --------------------------------------------------------------------------- #
+    mode = "dry"
+    excludes = ()
+    include_init = False
+    scan_strings = False
+    show_diff = False
+    quiet = False
+    color = "auto"
+    workers = DEFAULT_WORKERS
+    max_file_size = DEFAULT_MAX_FILE_BYTES
+    state_dir = STATE_DIR_NAME
+    cache_enabled = True
+    backup = None
+    log_file = None
+    log_level = "INFO"
 
 
 class _UsageVisitor(ast.NodeVisitor):
-    """Collect every identifier that a human (or mypy) could consider used.
-
-    Covers plain ``Load``/``Del`` name loads, ``global``/``nonlocal``
-    declarations, string annotations in annotation slots (``x: "T"``,
-    ``-> "R"``, ``Annotated[...]``), typing helpers accepting string type
-    names (``cast``, ``TypeVar``, ``TypedDict``, ...), and - with
-    ``scan_strings`` - identifiers inside any string literal.
-    """
-
     __slots__ = ("scan_strings", "used")
 
-    def __init__(self, scan_strings: bool) -> None:
+    def __init__(self, scan_strings: Any) -> None:
         self.scan_strings = scan_strings
-        self.used: set[str] = set()
+        self.used = set()
 
-    def add_string_annotation(self, node: ast.AST | None) -> None:
-        """Extract identifiers from every string constant inside *node*."""
+    def add_string_annotation(self, node: ast.AST) -> None:
         if node is None:
             return
         for child in ast.walk(node):
@@ -485,7 +341,6 @@ class _UsageVisitor(ast.NodeVisitor):
                 self.add_expression_text(child.value)
 
     def add_expression_text(self, text: str) -> None:
-        """Parse *text* as an expression to collect names; regex fallback."""
         try:
             parsed = ast.parse(text.strip(), mode="eval")
         except (SyntaxError, ValueError, RecursionError):
@@ -505,7 +360,7 @@ class _UsageVisitor(ast.NodeVisitor):
     def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
         self.used.update(node.names)
 
-    def visit_arg(self, node: ast.arg) -> None:
+    def visit_arg(self, node: ast.AST) -> None:
         self.add_string_annotation(node.annotation)
         self.generic_visit(node)
 
@@ -545,12 +400,11 @@ class _UsageVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def _collect_exports(tree: ast.AST) -> set[str]:
-    """Names re-exported via ``__all__`` (assignment, augmented, or methods)."""
-    exports: set[str] = set()
+def _collect_exports(tree: ast.AST):
+    exports = set()
     for node in ast.walk(tree):
-        targets: tuple[ast.expr, ...] | None = None
-        value: ast.expr | None = None
+        targets = None
+        value = None
         if isinstance(node, ast.Assign):
             targets, value = tuple(node.targets), node.value
         elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
@@ -571,15 +425,15 @@ def _collect_exports(tree: ast.AST) -> set[str]:
     return exports
 
 
-def _build_parents(tree: ast.AST) -> dict[int, ast.AST]:
-    parents: dict[int, ast.AST] = {}
+def _build_parents(tree: ast.AST):
+    parents = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
             parents[id(child)] = parent
     return parents
 
 
-def _inside_try(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
+def _inside_try(node: ast.AST, parents: dict[str, Any]) -> bool:
     current = parents.get(id(node))
     while current is not None:
         if isinstance(current, TRY_NODES):
@@ -588,8 +442,7 @@ def _inside_try(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     return False
 
 
-def _containing_body(node: ast.AST, parents: dict[int, ast.AST]) -> list[ast.stmt] | None:
-    """The statement list (body/orelse/finalbody/handlers...) holding *node*."""
+def _containing_body(node: ast.AST, parents: dict[str, Any]):
     parent = parents.get(id(node))
     if parent is None:
         return None
@@ -599,8 +452,7 @@ def _containing_body(node: ast.AST, parents: dict[int, ast.AST]) -> list[ast.stm
     return None
 
 
-def _is_sole_statement(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
-    """True when removing *node* would leave its (non-module) block empty."""
+def _is_sole_statement(node: ast.AST, parents: dict[str, Any]) -> bool:
     parent = parents.get(id(node))
     if parent is None or isinstance(parent, ast.Module):
         return False
@@ -608,9 +460,8 @@ def _is_sole_statement(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     return body is not None and len(body) == 1
 
 
-def _import_display(node: ast.Import | ast.ImportFrom) -> str:
-    """Canonical single-line rendering used in reports."""
-    parts: list[str] = []
+def _import_display(node: ast.AST) -> str:
+    parts = []
     if isinstance(node, ast.Import):
         for alias in node.names:
             parts.append(alias.name if not alias.asname else f"{alias.name} as {alias.asname}")
@@ -622,8 +473,7 @@ def _import_display(node: ast.Import | ast.ImportFrom) -> str:
     return f"from {prefix} import {', '.join(parts)}"
 
 
-def _alias_bound(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
-    """The name an import alias binds in the current namespace."""
+def _alias_bound(node: ast.AST, alias: Any):
     if alias.asname:
         return alias.asname
     if isinstance(node, ast.Import):
@@ -632,20 +482,15 @@ def _alias_bound(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
 
 
 def _line_texts(source: str) -> list[str]:
-    """Line table matching the tokenizer's notion of a line (\\r aware)."""
     return io.StringIO(source, newline="").readlines()
 
 
-def _has_noqa(line_texts: list[str], node: ast.Import | ast.ImportFrom) -> bool:
+def _has_noqa(line_texts: Sequence[Any], node: ast.AST) -> bool:
     end = node.end_lineno or node.lineno
     return any("noqa" in line.lower() for line in line_texts[node.lineno - 1 : end])
 
 
-def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysis:
-    """Analyze *source*; returns findings plus span-based rewrite edits.
-
-    Raises SyntaxError/ValueError/RecursionError on unparsable input.
-    """
+def analyze_source(source: str, *, is_init: bool, scan_strings: Any) -> Analysis:
     tree = ast.parse(source)
     parents = _build_parents(tree)
     visitor = _UsageVisitor(scan_strings)
@@ -657,7 +502,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            continue  # never report or remove __future__ imports
+            continue
         display = _import_display(node)
         if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
             analysis.findings.append(Finding(node.lineno, display, "*", False, "star import (never removed)"))
@@ -680,8 +525,8 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
         drop_all = len(unused) == len(node.names)
         sole = _is_sole_statement(node, parents)
         if node.end_lineno is None or node.end_col_offset is None:
-            continue  # parser quirk: positions incomplete; leave untouched
-        aliases: list[tuple[tuple[int, int], tuple[int, int]]] = []
+            continue
+        aliases = []
         for alias in node.names:
             if alias.end_lineno is None or alias.end_col_offset is None:
                 continue
@@ -703,25 +548,13 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
     return analysis
 
 
-# --------------------------------------------------------------------------- #
-# Edit engine (hand-built span surgery - no libcst)
-# --------------------------------------------------------------------------- #
-
-
 class LineIndex:
-    """Maps ``(line, byte-col)`` positions to absolute character offsets.
-
-    ast reports columns as UTF-8 byte offsets; the source string indexes by
-    codepoints. One cumulative byte-offset table per line converts in O(1)
-    per lookup instead of re-encoding at every cut.
-    """
-
     __slots__ = ("starts", "text", "line_count")
 
     def __init__(self, source: str) -> None:
         self.text = source
         lines = io.StringIO(source, newline="").readlines()
-        starts: list[int] = []
+        starts = []
         offset = 0
         for line in lines:
             starts.append(offset)
@@ -729,8 +562,7 @@ class LineIndex:
         self.starts = starts
         self.line_count = len(lines)
 
-    def offset(self, line: int, byte_col: int) -> int:
-        """Character offset of an ast (line, byte-column) position."""
+    def offset(self, line: str, byte_col: int):
         index = line - 1
         if index < 0 or index >= self.line_count:
             return len(self.text)
@@ -741,15 +573,13 @@ class LineIndex:
         line_bytes = self.text[base:line_end].encode("utf-8")
         return base + len(line_bytes[:byte_col].decode("utf-8", errors="ignore"))
 
-    def line_start(self, line: int) -> int:
-        """Offset of the first character of *line* (or end of text)."""
+    def line_start(self, line: str):
         index = line - 1
         if index < 0 or index >= self.line_count:
             return len(self.text)
         return self.starts[index]
 
-    def line_end(self, line: int) -> int:
-        """Offset just past a line's terminator (or end of text)."""
+    def line_end(self, line: str):
         index = line - 1
         if index < 0 or index >= self.line_count:
             return len(self.text)
@@ -758,38 +588,27 @@ class LineIndex:
         return len(self.text)
 
 
-def _absorb_backward_semicolon(source: str, cut_start: int) -> int:
-    """Pull a preceding ``;`` separator into the cut.
-
-    ``import sys; import os`` - dropping the tail statement must also remove
-    the ``;`` before it, leaving ``import sys`` rather than ``import sys;``.
-    """
+def _absorb_backward_semicolon(source: str, cut_start: Any) -> int:
     stripped = source[:cut_start].rstrip()
     if stripped.endswith(";"):
-        return len(stripped) - 1  # include the semicolon itself
+        return len(stripped) - 1
     return cut_start
 
 
-def _absorb_forward_semicolon(source: str, cut_end: int, line_end: int) -> int:
-    """Push a following ``; sibling`` separator into the cut.
-
-    ``import os; import sys`` - dropping the head statement must also remove
-    the ``; `` after it, but only when real code follows on the same line.
-    """
+def _absorb_forward_semicolon(source: str, cut_end: Any, line_end: Any):
     rest = source[cut_end:line_end]
     stripped = rest.lstrip()
     if not stripped.startswith(";"):
         return cut_end
     after = stripped[1:].lstrip()
     if not after or after.startswith("#"):
-        return cut_end  # decorative trailing semicolon; line collapse handles it
+        return cut_end
     lead = len(rest) - len(stripped)
     inner = len(stripped) - 1 - len(after)
     return cut_end + lead + 1 + inner
 
 
-def _line_of_offset(li: LineIndex, offset: int) -> int:
-    """1-based line number containing *offset* (binary search)."""
+def _line_of_offset(li: Any, offset: int) -> int:
     lo, hi = 0, li.line_count - 1
     while lo <= hi:
         mid = (lo + hi) // 2
@@ -800,78 +619,43 @@ def _line_of_offset(li: LineIndex, offset: int) -> int:
     return hi + 1 if hi >= 0 else 1
 
 
-def _is_continuation_gap(gap: str) -> bool:
-    """True when every newline in *gap* is backslash-escaped.
-
-    ``import os, \\\\\n    sys`` - the gap between the aliases crosses a
-    line continuation, so a cut may span it and the kept alias simply moves
-    up. A real newline (parenthesized import) must block the cut instead.
-    """
+def _is_continuation_gap(gap: Any) -> bool:
     return "\n" not in re.sub(r"\\\r?\n", "", gap)
 
 
-def _cut_spans(source: str, edit: StmtEdit, li: LineIndex) -> list[tuple[int, int, str | None]]:
-    """Cut spans for one statement edit as ``(start, end, replacement)``.
-
-    * sole statements (last member of an indented block): the statement
-      text is replaced by ``pass``; indent, trailing comment and newline
-      stay untouched.
-    * whole-statement drops: cut exactly the statement's own span, pulling
-      in a preceding ``;`` separator when one exists.
-    * partial prunes on one physical line: cut ``alias + separator`` up to
-      the next alias when one follows, else ``separator + alias`` back to
-      the previous one (which also strips the dangling trailing comma).
-    * aliases alone on a physical line (parenthesized imports): remove the
-      whole line, comment and terminator included.
-    """
+def _cut_spans(source: str, edit: Any, li: Any):
     stmt_start = li.offset(*edit.start)
     stmt_end = li.offset(*edit.end)
-
     if edit.drop_all:
         if edit.sole:
             return [(stmt_start, stmt_end, "pass")]
         cut_start = _absorb_backward_semicolon(source, stmt_start)
         cut_end = _absorb_forward_semicolon(source, stmt_end, li.line_end(edit.end[0]))
         return [(cut_start, cut_end, None)]
-
-    spans: list[tuple[int, int, str | None]] = []
+    spans = []
     positions = [(li.offset(*start), li.offset(*end)) for start, end in edit.aliases]
     drop_flags = [bound in edit.drop_names for bound in edit.alias_bounds]
     for index, ((a_start, a_end), drop) in enumerate(zip(positions, drop_flags)):
         if not drop:
             continue
         next_start = positions[index + 1][0] if index + 1 < len(positions) else None
-        # Anchor on the nearest KEPT alias (not merely the previous one,
-        # which may itself be dropped and already covered by its own cut).
-        prev_end: int | None = None
+        prev_end = None
         for back in range(index - 1, -1, -1):
             if not drop_flags[back]:
                 prev_end = positions[back][1]
                 break
         if next_start is not None and _is_continuation_gap(source[a_end:next_start]):
-            # A sibling alias follows on the same line: eat the separator
-            # after the alias (", b" disappears with the dropped alias).
             spans.append((a_start, next_start, None))
         elif prev_end is not None and _is_continuation_gap(source[prev_end:a_start]):
-            # Last alias on its line with a kept sibling before it: eat the
-            # separator before the alias (strips the dangling comma too).
             spans.append((prev_end, a_end, None))
         else:
-            # Alone on a physical line (multiline parenthesized import):
-            # remove the entire line, comment and terminator included.
             line = edit.aliases[index][0][0]
             spans.append((li.line_start(line), li.line_end(line), None))
     return spans
 
 
-def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Union of overlapping or touching cut spans, sorted ascending.
-
-    Adjacent dropped aliases yield overlapping cuts (``b`` + separator and
-    separator + ``c``); applying them one by one against shifting offsets
-    would corrupt the text, so they are merged first.
-    """
-    merged: list[tuple[int, int]] = []
+def _merge_spans(spans: Iterable[Any]):
+    merged = []
     for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
@@ -880,17 +664,8 @@ def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def _collapse_whole_lines(source: str, spans: list[tuple[int, int]], li: LineIndex) -> list[tuple[int, int]]:
-    """Grow spans that empty a physical line to swallow that line entirely.
-
-    When nothing but whitespace remains before the cut on its line, the cut
-    moves back to the line start; when nothing but whitespace, a comment or
-    a decorative ``;`` remains after it, the cut moves forward past the
-    terminator. Together this removes the full physical line (indent,
-    trailing comment, newline) exactly when the line holds no other code -
-    the same result a CST line-removal would produce.
-    """
-    result: list[tuple[int, int]] = []
+def _collapse_whole_lines(source: str, spans: Iterable[Any], li: Any):
+    result = []
     for start, end in spans:
         first_line = _line_of_offset(li, start)
         line_start = li.line_start(first_line)
@@ -904,13 +679,12 @@ def _collapse_whole_lines(source: str, spans: list[tuple[int, int]], li: LineInd
     return _merge_spans(result)
 
 
-def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None, str | None]:
-    """Apply *edits* via span surgery; returns (new_source, error)."""
+def transform_source(source: str, edits: Iterable[Any]):
     if not edits:
         return None, "no edits to apply"
     li = LineIndex(source)
-    plain: list[tuple[int, int]] = []
-    replacements: list[tuple[int, int, str]] = []
+    plain = []
+    replacements = []
     for edit in sorted(edits, key=lambda item: (item.start[0], item.start[1])):
         for start, end, replacement in _cut_spans(source, edit, li):
             if replacement is None:
@@ -933,12 +707,7 @@ def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None, st
     return result, None
 
 
-def validate_result(new_source: str, *, is_init: bool, scan_strings: bool) -> str | None:
-    """Validate transformed code before it may touch the disk.
-
-    The new source must compile, and re-running the analyzer must report
-    zero removable imports (idempotency).
-    """
+def validate_result(new_source: Any, *, is_init: bool, scan_strings: Any) -> str | None:
     try:
         compile(new_source, "<unused-imports-transformed>", "exec")
     except (SyntaxError, ValueError) as exc:
@@ -953,13 +722,7 @@ def validate_result(new_source: str, *, is_init: bool, scan_strings: bool) -> st
     return None
 
 
-# --------------------------------------------------------------------------- #
-# Filesystem discovery (pathlib, generator style)
-# --------------------------------------------------------------------------- #
-
-
-def _is_excluded(rel_posix: str, name: str, excludes: tuple[str, ...]) -> bool:
-    """Match a path against excludes by component, name, and glob pattern."""
+def _is_excluded(rel_posix: str, name: str, excludes: Iterable[Any]) -> bool:
     if name in excludes:
         return True
     parts = rel_posix.split("/")
@@ -978,19 +741,12 @@ def _is_excluded(rel_posix: str, name: str, excludes: tuple[str, ...]) -> bool:
     return False
 
 
-def _walk_error(exc: OSError) -> None:
+def _walk_error(exc: Any) -> None:
     log.warning("walk error: {}", exc)
 
 
-def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
-    """Yield candidate ``*.py`` files for the given targets.
-
-    Directories are walked with ``Path.walk`` (generator, symlink-safe,
-    pruning excluded directories in flight). Explicitly passed files bypass
-    exclude filtering (a warning is logged for non-``.py`` files). Files
-    are deduplicated across overlapping targets.
-    """
-    seen: set[str] = set()
+def iter_python_files(targets: list[Any], cfg: Any):
+    seen = set()
 
     def dedupe(path: Path) -> Path | None:
         key = os.path.normpath(os.path.abspath(str(path)))
@@ -1032,12 +788,7 @@ def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
             log.error("cannot access {}: {}", target, exc)
 
 
-# --------------------------------------------------------------------------- #
-# Analysis cache
-# --------------------------------------------------------------------------- #
-
-
-def _finding_from_json(raw: dict[str, Any]) -> Finding:
+def _finding_from_json(raw: str) -> Finding:
     return Finding(
         lineno=raw["lineno"],
         display=raw["display"],
@@ -1047,7 +798,7 @@ def _finding_from_json(raw: dict[str, Any]) -> Finding:
     )
 
 
-def _finding_to_json(item: Finding) -> dict[str, Any]:
+def _finding_to_json(item: Any):
     return {
         "lineno": item.lineno,
         "display": item.display,
@@ -1059,26 +810,15 @@ def _finding_to_json(item: Finding) -> dict[str, Any]:
 
 @dataclass(slots=True)
 class CacheEntry:
-    sha: str
-    mtime_ns: int
-    size: int
-    findings: list[Finding]
+    pass
 
 
 class AnalysisCache:
-    """JSON cache keyed by absolute path, validated by sha256/mtime/size.
-
-    A matching ``mtime_ns``+``size`` short-circuits without reading the
-    file; otherwise the file is hashed and the cached sha compared, so
-    touched-but-unmodified files stay cached. Entries are persisted only
-    for files that still exist.
-    """
-
     VERSION = 2
 
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.entries: dict[str, dict[str, Any]] = {}
+        self.entries = {}
         self.dirty = False
         if path is not None and path.is_file():
             try:
@@ -1107,7 +847,7 @@ class AnalysisCache:
         return None
 
     @staticmethod
-    def _to_entry(raw: dict[str, Any]) -> CacheEntry:
+    def _to_entry(raw: str) -> CacheEntry:
         return CacheEntry(
             sha=raw["sha"],
             mtime_ns=raw["mtime_ns"],
@@ -1115,7 +855,7 @@ class AnalysisCache:
             findings=[_finding_from_json(item) for item in raw.get("findings", [])],
         )
 
-    def store(self, path_str: str, sha: str, mtime_ns: int, size: int, findings: Sequence[Finding]) -> None:
+    def store(self, path_str: str, sha: str, mtime_ns: Any, size: int, findings: Iterable[Any]) -> None:
         self.entries[path_str] = {
             "sha": sha,
             "mtime_ns": mtime_ns,
@@ -1142,28 +882,18 @@ class AnalysisCache:
             log.warning("could not save cache {}: {}", self.path, exc)
 
 
-# --------------------------------------------------------------------------- #
-# Undo journal and backups
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(slots=True)
 class AppliedFile:
-    path: str
-    original_b64: str
-    original_sha: str
-    new_sha: str
+    pass
 
 
 class UndoJournal:
-    """Session history letting ``--undo`` restore pre-apply contents."""
-
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.sessions: list[dict[str, Any]] = []
+        self.sessions = []
 
     @classmethod
-    def load(cls, path: Path) -> UndoJournal:
+    def load(cls, path: Path):
         journal = cls(path)
         if path.is_file():
             try:
@@ -1174,7 +904,7 @@ class UndoJournal:
                 log.warning("ignoring unreadable undo journal {}: {}", path, exc)
         return journal
 
-    def record(self, applied: Sequence[AppliedFile]) -> None:
+    def record(self, applied: Iterable[Any]) -> None:
         self.sessions.append({
             "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "files": [asdict(item) for item in applied],
@@ -1199,42 +929,36 @@ class UndoJournal:
             log.warning("could not save undo journal {}: {}", self.path, exc)
 
 
-def backup_file(path: Path, backup_root: Path) -> None:
-    """Copy *path* under *backup_root* mirroring its absolute location."""
+def backup_file(path: Path, backup_root: Any) -> None:
     relative = path.resolve().as_posix().lstrip("/")
     destination = backup_root / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, destination)
 
 
-# --------------------------------------------------------------------------- #
-# Worker (runs inside pool processes)
-# --------------------------------------------------------------------------- #
-
-_CFG: Config | None = None
+_CFG = None
 
 
-def _worker_init(cfg: Config) -> None:
+def _worker_init(cfg: Any) -> None:
     global _CFG
     _CFG = cfg
     setup_logging(cfg.log_level, cfg.log_file)
 
 
-def _worker_cfg() -> Config:
+def _worker_cfg() -> None:
     assert _CFG is not None, "worker was not initialised"
     return _CFG
 
 
-def worker_analyze(path_str: str) -> FileResult:
-    """Pool entry point: analyze one file; never raises."""
+def worker_analyze(path_str: str):
     try:
         return _analyze_one(path_str)
-    except Exception as exc:  # a worker crash must not kill the run
+    except Exception as exc:
         log.error("internal error while analyzing {}: {!r}", path_str, exc)
         return FileResult(path=path_str, error=f"internal error: {exc!r}")
 
 
-def _analyze_one(path_str: str) -> FileResult:
+def _analyze_one(path_str: str):
     cfg = _worker_cfg()
     result = FileResult(path=path_str)
     try:
@@ -1274,7 +998,7 @@ def _analyze_one(path_str: str) -> FileResult:
     return result
 
 
-def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Analysis) -> FileResult:
+def _finish_analysis(cfg: Any, result: Any, source: str, analysis: Any):
     result.findings = analysis.findings
     if not analysis.edits:
         return result
@@ -1294,13 +1018,7 @@ def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Ana
     return result
 
 
-# --------------------------------------------------------------------------- #
-# Orchestration
-# --------------------------------------------------------------------------- #
-
-
-def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResult]:
-    """Stream results via Pool.imap_unordered (4 workers by default)."""
+def _run_pool(cfg: Any, pending: Any, chunk: Any):
     if cfg.workers <= 1:
         _worker_init(cfg)
         yield from map(worker_analyze, pending)
@@ -1313,8 +1031,8 @@ def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResul
         raise
 
 
-def _resolve_targets(raw_paths: Sequence[str]) -> tuple[list[Path], int]:
-    targets: list[Path] = []
+def _resolve_targets(raw_paths: Iterable[Any]) -> tuple[list[Any], int]:
+    targets = []
     missing = 0
     for raw in raw_paths:
         path = Path(raw)
@@ -1331,7 +1049,7 @@ def _resolve_targets(raw_paths: Sequence[str]) -> tuple[list[Path], int]:
     return targets, missing
 
 
-def _report_result(cfg: Config, result: FileResult, totals: Totals, style: Style) -> None:
+def _report_result(cfg: Any, result: Any, totals: Any, style: Any) -> None:
     totals.scanned += 1
     display = display_path(result.path)
     if result.error is not None:
@@ -1357,7 +1075,7 @@ def _report_result(cfg: Config, result: FileResult, totals: Totals, style: Style
     if result.new_source is not None or fixable:
         totals.to_modify += 1
     if cfg.quiet:
-        return  # quiet mode: errors and the summary only
+        return
     header = style.bold(display) + style.dim(f"  ({len(fixable)} removable, {len(skipped)} skipped)")
     print(header)
     for item in result.findings:
@@ -1372,8 +1090,8 @@ def _report_result(cfg: Config, result: FileResult, totals: Totals, style: Style
         print()
 
 
-def _print_summary(cfg: Config, totals: Totals, style: Style) -> None:
-    rows: list[tuple[str, int, bool]] = [
+def _print_summary(cfg: Any, totals: Any, style: Any) -> None:
+    rows = [
         ("files scanned", totals.scanned, False),
         ("clean files", totals.clean, False),
         ("__init__.py skipped", totals.init_skipped, False),
@@ -1399,18 +1117,17 @@ def _print_summary(cfg: Config, totals: Totals, style: Style) -> None:
         print(f"  {label:<{width}}  {number}")
 
 
-def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, cache: AnalysisCache | None) -> None:
-    """Write validated rewrites; journal originals for --undo; optional backup."""
+def _apply_results(cfg: Any, results: list[Any], totals: Any, cache: dict[str, Any]) -> None:
     candidates = [item for item in results if item.new_source is not None]
     if not candidates:
         log.info("nothing to write")
         return
-    backup_root: Path | None = None
+    backup_root = None
     if cfg.backup is not None:
         base = Path(cfg.backup) if cfg.backup else Path(cfg.state_dir) / "backup"
         backup_root = base / time.strftime("%Y%m%d-%H%M%S")
     journal = UndoJournal(Path(cfg.state_dir) / UNDO_NAME)
-    applied: list[AppliedFile] = []
+    applied = []
     for item in candidates:
         path = Path(item.path)
         assert item.new_source is not None
@@ -1463,7 +1180,7 @@ def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, c
         log.info("originals backed up under {}", backup_root)
 
 
-def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
+def _scan(cfg: Any, targets: list[Any], missing: Any) -> int:
     files = list(iter_python_files(targets, cfg))
     if not files:
         log.error("no Python files found under the given targets")
@@ -1471,8 +1188,8 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
     cache = AnalysisCache(Path(cfg.state_dir) / CACHE_NAME if cfg.cache_enabled else None)
     style = Style(color_enabled(cfg.color))
     totals = Totals()
-    results: list[FileResult] = []
-    pending: list[str] = []
+    results = []
+    pending = []
     for path in files:
         key = str(path)
         entry = cache.lookup(key) if cache is not None else None
@@ -1480,7 +1197,7 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
             pending.append(key)
             continue
         if entry.findings and (cfg.mode == "apply" or cfg.show_diff):
-            pending.append(key)  # a diff/apply needs a fresh parse, findings alone are not enough
+            pending.append(key)
         else:
             results.append(
                 FileResult(
@@ -1519,21 +1236,16 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- #
-# Undo
-# --------------------------------------------------------------------------- #
-
-
-def _run_undo(cfg: Config) -> int:
+def _run_undo(cfg: Any) -> int:
     journal = UndoJournal.load(Path(cfg.state_dir) / UNDO_NAME)
     if not journal.sessions:
         log.warning("nothing to undo: the journal is empty")
         return 1
     session = journal.sessions[-1]
-    records: list[dict[str, Any]] = list(session.get("files", []))
+    records = list(session.get("files", []))
     cache = AnalysisCache(Path(cfg.state_dir) / CACHE_NAME if cfg.cache_enabled else None)
     restored = unchanged = changed = failed = 0
-    remaining: list[dict[str, Any]] = []
+    remaining = []
     for record in records:
         path = Path(record["path"])
         if not path.exists():
@@ -1574,12 +1286,7 @@ def _run_undo(cfg: Config) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- #
-# CLI
-# --------------------------------------------------------------------------- #
-
-
-def build_parser() -> argparse.ArgumentParser:
+def build_parser():
     parser = argparse.ArgumentParser(
         prog="unused-imports",
         description=(
@@ -1706,7 +1413,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: list[str] | None = None):
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.workers < 1:

@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
 import fnmatch
 import json
@@ -14,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
+
 from dh import atomic_write
 from loguru import logger
 
@@ -536,7 +538,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --delete, print the commands without running them",
     )
     parser.add_argument(
-        
         "--show-skipped",
         action="store_true",
         default=False,

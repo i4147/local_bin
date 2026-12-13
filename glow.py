@@ -4,6 +4,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import glob
+import io
+import platform
+import select
+import shutil
+import unicodedata
+
 import argparse
 import html
 import html.parser
@@ -21,7 +29,6 @@ from enum import IntEnum
 from pathlib import Path
 from string import Template
 from typing import Any, Final, Literal, NoReturn, TypeAlias
-
 
 try:
     from loguru import logger
@@ -245,7 +252,6 @@ def has_module(name: str) -> bool:
 
 
 def module_version(distribution: str) -> str:
-    import contextlib
 
     with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         return importlib.metadata.version(distribution)
@@ -264,7 +270,6 @@ def resolve_backend(opts: Options) -> Literal["rich", "builtin"]:
 
 
 def char_width(ch: str) -> int:
-    import unicodedata
 
     if unicodedata.combining(ch):
         return 0
@@ -395,7 +400,6 @@ def resolve_color(opts: Options) -> bool:
 
 def resolve_width(opts: Options, text: str | None = None) -> int:
     "Resolve width."
-    import shutil
 
     if opts.width:
         return max(MIN_WIDTH, min(MAX_WIDTH, opts.width))
@@ -423,7 +427,6 @@ def bootstrap_logging() -> None:
 
 def configure_logging(opts: Options) -> None:
     "Configure logging."
-    import platform
 
     logger.remove()
     level = "DEBUG" if opts.verbose else "WARNING"
@@ -1529,7 +1532,6 @@ def _taskify_html(fragment: str) -> str:
 
 
 def markdown_to_html(text: str, opts: Options) -> str:
-    import contextlib
 
     if opts.allow_html:
         logger.warning(
@@ -1949,7 +1951,7 @@ def preprocess_for_rich(text: str) -> str:
 
 def render_with_rich(text: str, opts: Options) -> str:
     "Render with rich."
-    import io
+
     from rich.console import Console
     from rich.markdown import Markdown
     from rich.theme import Theme
@@ -2025,7 +2027,6 @@ class Document:
 
 def expand_sources(patterns: Sequence[str]) -> list[Source]:
     """Expand sources."""
-    import glob
 
     if not patterns:
         return [Source("<stdin>", "stdin")]
@@ -2306,8 +2307,6 @@ class Pager:
         self._old_attrs: Any = None
 
     def run(self) -> None:
-        import contextlib
-        import shutil
 
         if termios is None or tty is None or not sys.stdin.isatty() or not sys.stdout.isatty():
             self._dump()
@@ -2329,14 +2328,12 @@ class Pager:
             self._emit("\x1b[?25h" + RESET + "\x1b[?1049l")
 
     def _emit(self, text: str) -> None:
-        import contextlib
 
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write(text)
             sys.stdout.flush()
 
     def _dump(self) -> None:
-        import contextlib
 
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write("\n".join(self.lines))
@@ -2345,7 +2342,6 @@ class Pager:
             sys.stdout.flush()
 
     def _read_key(self) -> str:
-        import select
 
         assert self._fd is not None
         first = os.read(self._fd, 1)
@@ -2527,8 +2523,6 @@ def write_output(text: str, opts: Options) -> None:
 
 def print_doctor(opts: Options) -> None:
     "Print doctor."
-    import platform
-    import shutil
 
     rows: list[tuple[str, str, str]] = [
         ("glow.py", VERSION, ""),
@@ -2612,7 +2606,6 @@ def build_parser() -> GlowArgumentParser:
     convert.add_argument(
         "-T",
         "--to-markdown",
-        
         "--html2md",
         dest="to_markdown",
         action="store_true",
@@ -2808,7 +2801,6 @@ def run(opts: Options) -> ExitCode:
 
 
 def _silence_broken_pipe() -> None:
-    import contextlib
 
     with contextlib.suppress(Exception):
         sys.stdout.close()

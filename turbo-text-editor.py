@@ -124,19 +124,22 @@ Notes
 
 from __future__ import annotations
 
+import select as _select
+from textwrap import dedent
+
 import argparse
 import curses
 import os
 import re
 import sys
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-__version__ = "1.0.0"
-__all__ = ["Buffer", "main", "char_width", "line_width", "visual_col"]
+__version__: str = "1.0.0"
+__all__: list[str] = ["Buffer", "main", "char_width", "line_width", "visual_col"]
 
-APP_NAME = "turbo-text-editor"
+APP_NAME: str = "turbo-text-editor"
 
 
 def _F(n: int) -> int:
@@ -150,7 +153,7 @@ _CURSES_KEYS = frozenset(v for k, v in vars(curses).items() if k.startswith("KEY
 
 # ------------------------------------------------------------------ widths
 
-TAB_SIZE = 8
+TAB_SIZE: int = 8
 
 
 def char_width(ch: str) -> int:
@@ -216,7 +219,7 @@ class Buffer:
     line's ``str``, not a screen column.
     """
 
-    def __init__(self, filename: Optional[str] = None, lines: Optional[List[str]] = None):
+    def __init__(self, filename: Optional[str] = None, lines: Optional[List[str]] = None) -> None:
         self.filename = filename
         self.name = os.path.basename(filename) if filename else "UNTITLED"
         self.lines: List[str] = list(lines) if lines is not None else [""]
@@ -690,20 +693,20 @@ def _replace_line(line: str, old: str, new: str, caseless: bool, whole: bool) ->
 # ------------------------------------------------------------------ editor UI
 
 # Color pairs (Turbo palette)
-C_MENU = 1  # menu bar: black on cyan
-C_MENUTXT = 2  # normal text: white on blue
-C_STATUS = 3  # status line: black on cyan
-C_BLOCK = 4  # block highlight: white on red  (actually yellow on blue)
-C_BLOCKBG = 5  # block: yellow on blue
-C_SHADOW = 6  # drop shadow: dark gray on black
-C_DIALOG = 7  # dialog frame: white on blue
-C_INPUT = 8  # input field: black on white
-C_SEL = 9  # menu selection: black on green  -> yellow on blue
-C_TITLE = 10  # title: yellow on blue
-C_ERROR = 11  # error msg: yellow on red
-C_SCROLL = 12  # scrollbar: black on cyan
-C_HOT = 13  # hotkey letter: red on cyan
-C_HOT2 = 14  # hotkey in dropdown: red on white
+C_MENU: int = 1  # menu bar: black on cyan
+C_MENUTXT: int = 2  # normal text: white on blue
+C_STATUS: int = 3  # status line: black on cyan
+C_BLOCK: int = 4  # block highlight: white on red  (actually yellow on blue)
+C_BLOCKBG: int = 5  # block: yellow on blue
+C_SHADOW: int = 6  # drop shadow: dark gray on black
+C_DIALOG: int = 7  # dialog frame: white on blue
+C_INPUT: int = 8  # input field: black on white
+C_SEL: int = 9  # menu selection: black on green  -> yellow on blue
+C_TITLE: int = 10  # title: yellow on blue
+C_ERROR: int = 11  # error msg: yellow on red
+C_SCROLL: int = 12  # scrollbar: black on cyan
+C_HOT: int = 13  # hotkey letter: red on cyan
+C_HOT2: int = 14  # hotkey in dropdown: red on white
 
 
 class Editor:
@@ -795,7 +798,7 @@ class Editor:
 
     STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu  Alt+X Quit"
 
-    def __init__(self, stdscr: "curses.window", filenames: List[str]):
+    def __init__(self, stdscr: "curses.window", filenames: List[str]) -> None:
         self.stdscr = stdscr
         self.buffers: List[Buffer] = []
         self.cur = 0
@@ -1227,7 +1230,6 @@ class Editor:
 
     def help_screen(self) -> None:
         """Full-screen help (paged)."""
-        from textwrap import dedent
 
         text = (
             dedent("""
@@ -1327,7 +1329,6 @@ OTHER
 
     def _read_more(self, timeout_ms: int) -> int:
         """Read one more byte with a short timeout; -1 if nothing arrives."""
-        import select as _select
 
         try:
             r, _, _ = _select.select([sys.stdin], [], [], timeout_ms / 1000)

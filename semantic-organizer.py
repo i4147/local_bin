@@ -37,7 +37,6 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-
 VERSION: int = 1
 TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 RECENT_SECONDS: int = 24 * 60 * 60

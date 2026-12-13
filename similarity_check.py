@@ -31,7 +31,6 @@ from typing import Annotated, Any
 import typer
 from dh import atomic_write, should_skip
 
-
 ROOT = Path.cwd().resolve()
 MAX_FILE_BYTES: int = 2 * 1024 * 1024
 MAX_LEX_TOKENS: int = 30000
@@ -1930,7 +1929,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
 
 app = typer.Typer(
     add_completion=False,
-    context_settings={"help_option_names": [ "--help"]},
+    context_settings={"help_option_names": ["--help"]},
     pretty_exceptions_show_locals=False,
 )
 

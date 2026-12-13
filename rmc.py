@@ -1,4 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/env python
+import codecs
+import errno
+import gc
+import io
+import multiprocessing as mp
+import signal
+import stat
+import sys
+import tempfile
+import textwrap
+import time
+import tokenize
+import warnings
+from difflib import unified_diff
 import argparse
 import ast
 import os
@@ -6,7 +20,6 @@ import re
 import token
 from collections.abc import Iterator, Sequence
 from typing import NamedTuple
-
 
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")
@@ -93,7 +106,6 @@ def looks_like_code(text: str) -> bool:
 
 
 def is_commented_code(comments: list[str]) -> bool:
-    import textwrap
 
     parts = [c[1:].removeprefix(" ").rstrip() for c in comments]
     dedented = textwrap.dedent("\n".join(parts))
@@ -104,8 +116,6 @@ def is_commented_code(comments: list[str]) -> bool:
 
 
 def scan(source: str, lines: list[str], strip_all: bool) -> tuple[list[tuple[int, int]], set[int]]:
-    import io
-    import tokenize
 
     doomed: list[tuple[int, int]] = []
     inside: set[int] = set()
@@ -208,7 +218,6 @@ def cut(lines: list[str], node: ast.stmt, need_pass: bool) -> bool:
 
 
 def rewrite(source: str, tree: ast.Module, strip_all: bool) -> str:
-    import io
 
     lines = io.StringIO(source, newline="").readlines()
     doomed, inside = scan(source, lines, strip_all)
@@ -251,7 +260,6 @@ def same_ast(a: object, b: object) -> bool:
 
 
 def encoding(data: bytes) -> str:
-    import tokenize
 
     lines = (m.group() for m in PHYSICAL_LINE.finditer(data))
     return tokenize.detect_encoding(lambda: next(lines, b""))[0]
@@ -278,9 +286,6 @@ def signature(s: os.stat_result) -> tuple[int, ...]:
 
 
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
-    import errno
-    import stat
-    import tempfile
 
     if before.st_nlink > 1:
         raise OSError("Refusing to break hard links; edit this file separately")
@@ -305,8 +310,6 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
 
 
 def patch(before: str, after: str, name: str) -> str:
-    import io
-    from difflib import unified_diff
 
     old, new = (io.StringIO(s, newline="").readlines() for s in (before, after))
     out: list[str] = []
@@ -333,7 +336,6 @@ COLOR_OUT = COLOR_ERR = False
 
 
 def process(index: int) -> Result:
-    import codecs
 
     path = TARGETS[index].path
     try:
@@ -373,7 +375,6 @@ def paint(text: str, code: str, enabled: bool) -> str:
 
 
 def say(text: str, code: str = "") -> None:
-    import sys
 
     sys.stderr.write(paint(text, code, COLOR_ERR) + "\n")
 
@@ -393,10 +394,6 @@ def row(done: int, total: int, result: Result, width: int) -> None:
 
 
 def results(workers: int) -> Iterator[Result]:
-    import gc
-    import multiprocessing as mp
-    import signal
-    import sys
 
     total = len(TARGETS)
     count = min(total, workers)
@@ -415,8 +412,6 @@ def results(workers: int) -> Iterator[Result]:
 
 
 def run(roots: Sequence[str]) -> int:
-    import sys
-    import time
 
     started = time.perf_counter()
     TARGETS[:] = discover(roots)
@@ -487,8 +482,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     global OPTIONS, COLOR_OUT, COLOR_ERR
-    import sys
-    import warnings
 
     OPTIONS = build_parser().parse_args(argv)
     plain = "NO_COLOR" in os.environ

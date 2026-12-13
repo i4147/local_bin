@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-
 TCP_STATES: dict[str, str] = {
     "01": "ESTABLISHED",
     "02": "SYN_SENT",

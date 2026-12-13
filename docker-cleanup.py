@@ -24,7 +24,6 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-
 PROJECT_LABEL: str = "com.docker.compose.project"
 CONFIG_PATH = Path.home() / ".config" / "docker-cleanup" / "keep.toml"
 

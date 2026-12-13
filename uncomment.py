@@ -1,5 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
+import fnmatch
+import glob
+import importlib
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import argparse
 import ast
 import sys
@@ -7,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
 from tree_sitter import Node, Tree
 
 version: str
@@ -18,7 +27,7 @@ __commit_id__: str | None
 __version__ = version = "2026.9.9"
 __version_tuple__ = version_tuple = (2026, 9, 9)
 __commit_id__ = commit_id = "ga22946a14"
-DEFAULT_WORKERS = 4
+DEFAULT_WORKERS: int = 4
 
 
 @dataclass(frozen=True)
@@ -45,7 +54,6 @@ def format_plain(files: list[FileResult]) -> str:
 
 
 def format_json(files: list[FileResult]) -> str:
-    import json
 
     data: list[dict[str, Any]] = [
         {
@@ -147,7 +155,6 @@ _EXTENSION_TO_MODULE: dict[str, tuple[str, str, str]] = {
 
 
 def load_language(ext: str) -> Any:
-    import importlib
 
     if ext not in _EXTENSION_TO_MODULE:
         raise UnsupportedExtensionError(ext)
@@ -267,7 +274,6 @@ def strip_comments(tree: Tree, config: LanguageConfig, source: str) -> str:
 
 
 def _verify_result(ext: str, original: str, result: str, lang: Any, original_tree: Any) -> bool:
-    import json
 
     if ext == ".py":
         try:
@@ -299,7 +305,7 @@ def _verify_result(ext: str, original: str, result: str, lang: Any, original_tre
     return True
 
 
-DEFAULT_EXCLUDES = [
+DEFAULT_EXCLUDES: list[str] = [
     ".git",
     "node_modules",
     "__pycache__",
@@ -319,7 +325,6 @@ DEFAULT_EXCLUDES = [
 
 
 def _is_default_excluded(path_obj: Path) -> bool:
-    import fnmatch
 
     for part in path_obj.parts[:-1]:
         for pattern in DEFAULT_EXCLUDES:
@@ -331,8 +336,6 @@ def _is_default_excluded(path_obj: Path) -> bool:
 def _collect_files(
     directory: str, include: list[str] | None, exclude: list[str] | None, no_default_excludes: bool = False
 ) -> list[str]:
-    import fnmatch
-    import os
 
     dir_path = Path(directory)
     has_recursive = False
@@ -397,7 +400,6 @@ def _normalize_lang(lang: str) -> str:
 
 
 def process_file(path: str, args: argparse.Namespace) -> FileResult:
-    import os
 
     _, ext = os.path.splitext(path)
     if ext == "".py:
@@ -455,7 +457,6 @@ def process_file(path: str, args: argparse.Namespace) -> FileResult:
 def _process_files_parallel(
     files: list[str], args: argparse.Namespace, max_workers: int = DEFAULT_WORKERS
 ) -> list[FileResult]:
-    from concurrent.futures import ThreadPoolExecutor
 
     unique_files = list(dict.fromkeys(files))
     if not unique_files:
@@ -522,8 +523,6 @@ def process_stdin(args: argparse.Namespace) -> FileResult:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import glob
-    import os
 
     parser = argparse.ArgumentParser(description="Strip comments and documentation from source files in-place.")
     parser.add_argument("path", nargs="*", help="File(s) or directory/ies to process (default: '.')")

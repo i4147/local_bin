@@ -30,12 +30,13 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import libcst as cst
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Directory traversal
 # ---------------------------------------------------------------------------
 
-EXCLUDE_DIRS = {
+EXCLUDE_DIRS: set[str] = {
     "__pycache__",
     ".git",
     ".hg",
@@ -59,7 +60,7 @@ def _is_excluded(path: Path) -> bool:
     return any(part in EXCLUDE_DIRS for part in path.parts)
 
 
-def discover_files(paths):
+def discover_files(paths: list[Path]) -> list[Path]:
     """Return a de-duplicated list of ``.py`` files under *paths*."""
     files: list[Path] = []
     seen: set[Path] = set()
@@ -89,7 +90,7 @@ def discover_files(paths):
     return files
 
 
-def discover_undo_targets(paths):
+def discover_undo_targets(paths: list[Path]):
     """Return files under *paths* that have a sibling ``.bak`` file."""
     return [f for f in discover_files(paths) if Path(str(f) + ".bak").exists()]
 
@@ -128,7 +129,7 @@ def _is_future_import(stmt: cst.CSTNode) -> bool:
     return isinstance(imp, cst.ImportFrom) and isinstance(imp.module, cst.Name) and imp.module.value == "__future__"
 
 
-def _extract_from_if(stmt: cst.If, collected: list[cst.SimpleStatementLine]):
+def _extract_from_if(stmt: cst.If, collected: list[cst.SimpleStatementLine]) -> list[cst.If]:
     """Pull import lines out of a ``TYPE_CHECKING`` ``if`` block.
 
     Returns the list of statements to replace the original ``if`` with
@@ -208,7 +209,7 @@ def transform_source(source: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def process_file(task):
+def process_file(task: Any):
     path_str, mode, backup = task
     path = Path(path_str)
 
@@ -324,7 +325,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     paths = args.paths or ["."]
 

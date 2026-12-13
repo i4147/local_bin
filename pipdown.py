@@ -26,7 +26,6 @@ from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, int
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
 
-
 PYPI: str = "https://pypi.org/simple/"
 TSINGHUA: str = "https://pypi.tuna.tsinghua.edu.cn/simple/"
 YANDEX: str = "https://mirror-pypi.runflare.com/simple/"

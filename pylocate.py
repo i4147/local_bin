@@ -1,12 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-"""Build and search a compressed file-name database, mlocate-style.
-
-CLI entry point with separate build and search parsers; indexing stores paths in
-SQLite for later pattern queries."""
-
-from __future__ import annotations
-
 import argparse
 import contextlib
 import os
@@ -23,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

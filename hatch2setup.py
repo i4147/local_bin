@@ -50,7 +50,6 @@ import tomlkit
 from loguru import logger
 from tomlkit.items import Table
 
-
 logger.remove()
 logger.add(
     sys.stderr,

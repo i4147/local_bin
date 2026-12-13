@@ -18,7 +18,6 @@ import pycld2 as cld2
 from dh import is_binary
 from langdetect import DetectorFactory, detect_langs
 
-
 DetectorFactory.seed = 0
 
 ENCODINGS: tuple[str, ...] = ("utf-8", "latin-1")

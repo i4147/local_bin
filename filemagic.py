@@ -39,7 +39,6 @@ from typing import Any, Literal
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

@@ -4,6 +4,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import locale
+import shutil
+import subprocess
+import tempfile
+import xml.dom.minidom
+from io import BytesIO
+
 import argparse
 import ctypes
 import os
@@ -16,7 +24,6 @@ from types import SimpleNamespace
 from typing import Any, TextIO
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -79,7 +86,6 @@ class Box:
 
     def get_xml_tag(self, parent_doc: Any):
         "Return xml tag."
-        import xml.dom.minidom
 
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocrx_word")
@@ -168,7 +174,6 @@ class LineBox:
 
     def get_xml_tag(self, parent_doc: Any):
         "Return xml tag."
-        import xml.dom.minidom
 
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocr_line")
@@ -556,7 +561,6 @@ class WordBoxBuilder(BaseBuilder):
     @staticmethod
     def write_file(file_descriptor: TextIO, boxes: Iterable[Any]) -> None:
         "Write file."
-        import xml.dom.minidom
 
         impl = xml.dom.minidom.getDOMImplementation()
         newdoc = impl.createDocument(None, "root", None)
@@ -613,7 +617,6 @@ class LineBoxBuilder(BaseBuilder):
     @staticmethod
     def write_file(file_descriptor: TextIO, boxes: Iterable[Any]) -> None:
         "Write file."
-        import xml.dom.minidom
 
         impl = xml.dom.minidom.getDOMImplementation()
         newdoc = impl.createDocument(None, "root", None)
@@ -698,7 +701,6 @@ g_version = None
 def _set_environment() -> None:
     global g_subprocess_startup_info
     global g_creation_flags
-    import subprocess
 
     if os.name == "nt":
         g_subprocess_startup_info = subprocess.STARTUPINFO()
@@ -746,8 +748,6 @@ def tess_can_detect_orientation() -> bool:
 
 
 def tess_detect_orientation(image: Any, lang: str | None = None) -> dict:
-    import subprocess
-    import tempfile
 
     _set_environment()
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -817,7 +817,6 @@ def tess_run_tesseract(
     flags: list[str] | None = None,
     configs: list[str] | None = None,
 ) -> tuple:
-    import subprocess
 
     _set_environment()
     command = [TESSERACT_CMD, input_filename, output_filename_base]
@@ -843,7 +842,6 @@ def tess_run_tesseract(
 
 
 def tess_cleanup(filename: str) -> None:
-    import contextlib
 
     with contextlib.suppress(OSError):
         os.remove(filename)
@@ -852,7 +850,6 @@ def tess_cleanup(filename: str) -> None:
 class ReOpenableTempfile:
     def __init__(self, suffix: str) -> None:
         "Initialize the instance state from the supplied arguments."
-        import tempfile
 
         self.name = None
         with tempfile.NamedTemporaryFile(prefix="tess_", suffix=suffix, delete=False) as fp:
@@ -873,7 +870,6 @@ class ReOpenableTempfile:
 
 
 def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
-    import tempfile
 
     if builder is None:
         builder = TextBuilder()
@@ -910,14 +906,12 @@ def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuild
 
 def tess_is_available() -> bool:
     """Return whether tess is available."""
-    import shutil
 
     _set_environment()
     return shutil.which(TESSERACT_CMD) is not None
 
 
 def tess_get_available_languages() -> list:
-    import subprocess
 
     _set_environment()
     proc = subprocess.Popen(
@@ -938,7 +932,6 @@ def tess_get_available_languages() -> list:
 
 def tess_get_version(set_env: bool = True) -> tuple[int, int, int]:
     global g_version
-    import subprocess
 
     if g_version is not None:
         return g_version
@@ -1231,7 +1224,6 @@ if g_libtesseract:
 
 
 def raw_init(lang: str | None = None):
-    import locale
 
     assert g_libtesseract
     if raw_get_version() == "4.0.0":
@@ -1696,14 +1688,11 @@ def cun_get_available_builders() -> list:
 
 
 def _cun_temp_file(suffix: str):
-    import tempfile
 
     return tempfile.NamedTemporaryFile(prefix="cuneiform_", suffix=suffix)
 
 
 def cun_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
-    import subprocess
-    from io import BytesIO
 
     if builder is None:
         builder = TextBuilder()
@@ -1736,13 +1725,11 @@ def cun_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilde
 
 def cun_is_available() -> bool:
     """Return whether cun is available."""
-    import shutil
 
     return shutil.which(CUNEIFORM_CMD) is not None
 
 
 def cun_get_available_languages():
-    import subprocess
 
     proc = subprocess.Popen([CUNEIFORM_CMD, "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert proc.stdout is not None
@@ -1761,7 +1748,6 @@ def cun_get_available_languages():
 
 
 def cun_get_version() -> tuple[int, int, int] | None:
-    import subprocess
 
     proc = subprocess.Popen([CUNEIFORM_CMD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert proc.stdout is not None

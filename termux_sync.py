@@ -29,7 +29,6 @@ from typing import Any, Literal
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -2064,4 +2063,4 @@ def _abort() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

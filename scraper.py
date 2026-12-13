@@ -34,7 +34,6 @@ from bs4 import BeautifulSoup, Tag
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 
-
 DEFAULT_UA: str = "Mozilla/5.0 (compatible; MergedTools/1.0)"
 _COLORS: dict[str, str] = {
     "red": "\033[31m",

@@ -1,12 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
+import argparse
+import sys
+
 from pathlib import Path
 
 import tree_sitter_html
 import tree_sitter_xml
 from tree_sitter import Language, Node
-
 
 HTML_LANGUAGE = Language(tree_sitter_html.language())
 XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
@@ -166,8 +168,7 @@ def collect_files(paths: list[Path]) -> list[Path]:
 
 
 def main() -> None:
-    import argparse
-    import sys
+
     from loguru import logger
 
     parser = argparse.ArgumentParser(description="Format HTML/XML/SVG in-place with tree-sitter; one tag per line")
@@ -183,4 +184,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

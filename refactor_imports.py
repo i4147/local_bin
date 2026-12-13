@@ -30,7 +30,6 @@ from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

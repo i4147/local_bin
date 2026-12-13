@@ -22,10 +22,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Iterable
 
-DEFAULT_EXCLUDES = {".git", ".venv", "venv", "__pycache__", ".tox", "node_modules", ".mypy_cache"}
-MAX_TEXT_BYTES = 2_000_000
+DEFAULT_EXCLUDES: set[str] = {".git", ".venv", "venv", "__pycache__", ".tox", "node_modules", ".mypy_cache"}
+MAX_TEXT_BYTES: int = 2_000_000
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-IMPORT_TO_DIST = {
+IMPORT_TO_DIST: dict[str, str] = {
     "PIL": "Pillow",
     "cv2": "opencv-python",
     "bs4": "beautifulsoup4",

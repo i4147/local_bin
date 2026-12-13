@@ -1,6 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
+import multiprocessing as mp
+import os
+import textwrap
+import time
+
 import argparse
 from collections import defaultdict
 from collections.abc import Iterator
@@ -8,7 +13,6 @@ from pathlib import Path
 
 import libcst as cst
 from rich.console import Console
-
 
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)
@@ -80,7 +84,7 @@ class _ImportTryVisitor(cst.CSTVisitor):
 
 
 def _extract_libcst(src: str, want: set[str]) -> list[tuple[str, str]]:
-    import textwrap
+
     from libcst.metadata import MetadataWrapper, PositionProvider
 
     module = cst.parse_module(src)
@@ -125,7 +129,7 @@ def _is_python_file(path: Path) -> bool:
 
 
 def _walk_dir(root: Path) -> Iterator[Path]:
-    import os
+
     from dh import SKIP_DIRS
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -249,8 +253,7 @@ def _rel_folder(py: Path) -> Path:
 
 
 def main() -> None:
-    import multiprocessing as mp
-    import time
+
     from dh import atomic_write
     from rich.console import Console
 

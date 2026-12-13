@@ -1,35 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
-# -*- coding: utf-8 -*-
-"""
-consolidate.py -- collapse a small/medium Python package into a single file.
-
-The generated file imports like the original package, keeps the package's
-data files available, exports the same public API, and (optionally) provides a
-``__main__`` entry point for the package's console scripts::
-
-    python3 consolidate.py path/to/mypkg -o mypkg_single.py
-    python3 consolidate.py path/to/mypkg -o mypkg_single.py --verify
-
-Layout of the generated module::
-
-    # imports          one merged, de-duplicated stdlib / 3rd party block
-    # data files       inlined as text or base64
-    # constants        name collisions resolved
-    # classes          name collisions resolved
-    # functions        name collisions resolved
-    # entry points     console_scripts of the package
-    # __main__         runs the first entry point
-
-Everything is parsed with libcst, never with string surgery on source code.
-"""
 
 from __future__ import annotations
+
+import configparser
+import fnmatch
 
 import argparse
 import ast
 import base64
-import importlib.util
 import builtins
+import importlib.util
 import json
 import keyword
 import os
@@ -38,23 +18,13 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
-try:
-    import libcst as cst
-    from libcst import metadata as md
-    from libcst.metadata import (
-        ExpressionContext,
-        ExpressionContextProvider,
-        ParentNodeProvider,
-        PositionProvider,
-    )
-except ImportError:  # pragma: no cover - dependency check
-    sys.stderr.write("consolidate.py needs libcst:\n\n    python3 -m pip install libcst\n\n")
-    raise SystemExit(2)
+import libcst as cst
+from libcst import metadata as md
+from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 
 
 __version__: str = "1.0.0"
@@ -202,12 +172,7 @@ def discover_package(
             die(f"{target} is not a python file or directory")
         name = package_name or target.stem
         pkg = Package(root=target.parent, name=name)
-        pkg.modules[name] = SourceFile(
-            module_name=name,
-            path=target,
-            relpath=target.name,
-            is_package=False,
-        )
+        pkg.modules[name] = SourceFile(module_name=name, path=target, relpath=target.name, is_package=False)
         pkg.modules[name].source = read_source(target)
         return pkg
 
@@ -331,11 +296,7 @@ def _walk_package(
                         if _is_excluded(prel, data_exclude):
                             continue
                         pkg.data[prel] = SourceFile(
-                            module_name=module_name,
-                            path=p,
-                            relpath=prel,
-                            is_package=False,
-                            is_data=True,
+                            module_name=module_name, path=p, relpath=prel, is_package=False, is_data=True
                         )
         elif path.suffix in PYTHON_SUFFIXES:
             if path.name == "__init__.py":
@@ -344,22 +305,12 @@ def _walk_package(
             if child_name in exclude_packages or path.stem in exclude_packages:
                 continue
             pkg.modules[child_name] = SourceFile(
-                module_name=child_name,
-                path=path,
-                relpath=rel,
-                is_package=False,
-                source=read_source(path),
+                module_name=child_name, path=path, relpath=rel, is_package=False, source=read_source(path)
             )
         elif include_data and not _is_excluded(rel, data_exclude):
             if path.suffix in SKIP_SUFFIXES:
                 continue
-            pkg.data[rel] = SourceFile(
-                module_name=module_name,
-                path=path,
-                relpath=rel,
-                is_package=False,
-                is_data=True,
-            )
+            pkg.data[rel] = SourceFile(module_name=module_name, path=path, relpath=rel, is_package=False, is_data=True)
     _ = is_pkg
 
 
@@ -368,7 +319,6 @@ def _is_excluded(relpath: str, patterns: Sequence[str]) -> bool:
 
 
 def fnmatch_any(name: str, pattern: str) -> bool:
-    import fnmatch
 
     return fnmatch.fnmatch(name, pattern)
 
@@ -510,7 +460,7 @@ class Scope:
             parent = parent.parent
         return None
 
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+    def __repr__(self) -> str:
         return f"<Scope {self.kind} {self.module} {sorted(self.bindings)}>"
 
 
@@ -1875,12 +1825,7 @@ def import_assignments(
             continue
         lines.append(
             cst.SimpleStatementLine(
-                body=[
-                    cst.Assign(
-                        targets=[cst.AssignTarget(cst.Name(local))],
-                        value=expr_for_ref(ref, ext),
-                    )
-                ]
+                body=[cst.Assign(targets=[cst.AssignTarget(cst.Name(local))], value=expr_for_ref(ref, ext))]
             )
         )
     if not lines:
@@ -2209,11 +2154,7 @@ def topological_statements(
         for position in positions:
             binds |= statements[position][1]
             loads |= statements[position][2]
-        units.append({
-            "positions": sorted(positions),
-            "binds": binds,
-            "loads": loads - binds,
-        })
+        units.append({"positions": sorted(positions), "binds": binds, "loads": loads - binds})
     units.sort(key=lambda unit: unit["positions"][0])
     provided_by: dict[str, int] = {}
     for index, unit in enumerate(units):
@@ -2252,13 +2193,7 @@ ENTRY_POINT_RE = re.compile(r"""^\s*(?P<name>[A-Za-z0-9_.\-]+)\s*=\s*['"]?(?P<ta
 
 def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any]:
     """Read name/version/entry points from pyproject.toml, setup.cfg or setup.py."""
-    meta: dict[str, Any] = {
-        "name": pkg_name,
-        "version": "0.0.0",
-        "summary": "",
-        "scripts": dict(),
-        "requires": [],
-    }
+    meta: dict[str, Any] = {"name": pkg_name, "version": "0.0.0", "summary": "", "scripts": dict(), "requires": []}
     paths = [root, root.parent]
     for directory in paths:
         pyproject = directory / "pyproject.toml"
@@ -2307,7 +2242,6 @@ def _read_pyproject(path: Path, meta: dict[str, Any]) -> None:
 
 
 def _read_setup_cfg(path: Path, meta: dict[str, Any]) -> None:
-    import configparser
 
     parser = configparser.ConfigParser()
     try:
@@ -3603,7 +3537,7 @@ def _section(title: str, chunks: Iterable[str]) -> str:
 
 
 class _NotLiteral:
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+    def __repr__(self) -> str:
         return "<not a literal>"
 
 
@@ -4061,7 +3995,7 @@ class _ModuleBindings(ast.NodeVisitor):
     visit_AsyncFor = visit_For
 
     def visit_comprehension(self, node: ast.comprehension) -> None:
-        pass  # the loop variable of a comprehension is not module level
+        pass
 
 
 def module_bindings(text: str) -> set[str]:

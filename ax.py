@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import html
+import tempfile
+import time
+import webbrowser
+from pprint import pprint
+from urllib.parse import urljoin
+
 import os
 import re
 import sys
@@ -15,7 +24,6 @@ import diskcache
 import justext
 import requests
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -79,7 +87,6 @@ def extract_domain(url: str) -> tuple[str, str]:
 
 def extract_links(tree: Any, domain: str, only_this_domain: bool = True) -> list[str]:
     "Extract links."
-    from urllib.parse import urljoin
 
     links = tree.xpath("//a/@href")
     links = [urljoin(domain, x) for x in links]
@@ -99,7 +106,7 @@ def extract_headings(tree: Any) -> list[str]:
 
 def get_language(tree: Any, domain: str | None = None, lang_default: str = "en") -> str:
     "Return language."
-    import contextlib
+
     import langdetect
 
     lang = None
@@ -235,7 +242,6 @@ def get_title_index(tree: Any, title: str) -> int | None:
 
 def general_ok_img(img_candidate: Any, original_url: str, wrong_imgs: list[str]) -> bool:
     """Return whether general ok img."""
-    from urllib.parse import urljoin
 
     link = None
     if img_candidate.tag == "img":
@@ -276,7 +282,6 @@ def get_images(
     wrong_atts: list[str] | None = None,
 ) -> list[str] | None:
     "Return images."
-    from urllib.parse import urljoin
 
     if title_index is None:
         return None
@@ -330,7 +335,7 @@ HTML_OR_JS_COMMENTLINE = re.compile(r"^\s*(//.*|<!--.*-->)")
 
 def extract_jsonld(tree: Any) -> list[Any]:
     "Extract jsonld."
-    import html
+
     import ujson as json
 
     results = []
@@ -505,7 +510,6 @@ class Article:
 
     @lazy_property
     def response_hash(self) -> str:
-        import hashlib
 
         body: bytes | str = self.response_body
         raw = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -843,7 +847,6 @@ class Crawler:
 
     def get_robo_parser_domain(self, domain: str) -> Any:
         "Return robo parser domain."
-        from urllib.parse import urljoin
 
         rp = UpfrontRobotFileParser()
         robot_url = urljoin(domain, "robots.txt")
@@ -900,7 +903,6 @@ class Crawler:
                 view_tree(lxml.html.fromstring(content))
 
     def return_seed_url_with_query_nonce(self, seed_url: str) -> str:
-        import time
 
         semi_random_nonce = str(int(time.time()))
         separator = "&" if "?" in seed_url else "?"
@@ -1024,9 +1026,6 @@ def article(title: str, date: str, image: str, body: str, url: str) -> str:
 
 
 def view_html(x: str) -> None:
-    import tempfile
-    import time
-    import webbrowser
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False) as f:
         f.write(x)
@@ -1037,7 +1036,6 @@ def view_html(x: str) -> None:
 
 def main() -> None:
     "Run the command-line interface."
-    from pprint import pprint
 
     pprint(test_url(sys.argv[1]))
 

@@ -24,7 +24,6 @@ from typing import Any
 
 from loguru import logger
 
-
 __version__: str = "1.4.7"
 __all__: list[str] = [
     "BundledModule",

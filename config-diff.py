@@ -22,7 +22,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SNAPSHOT_VERSION: int = 1
 EFFECTS_VERSION: str = "v1"
 MAX_REPORT_LINES: int = 30
@@ -675,7 +674,7 @@ def main() -> int:
     cap.add_argument("-o", "--output", help="write JSON snapshot to this path")
     cap.add_argument("-j", "--json", action="store_true", help="write snapshot JSON to stdout")
     cap.add_argument("-t", "--tool", help="comma-separated tools to capture")
-    cap.add_argument( "--home", help="HOME directory to inspect (useful for fixtures)")
+    cap.add_argument("--home", help="HOME directory to inspect (useful for fixtures)")
     cap.add_argument("-r", "--repo", help="repository directory; defaults to current directory")
 
     cmp = sub.add_parser("compare", help="compare two snapshots or a local snapshot to SSH")

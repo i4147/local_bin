@@ -1,13 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
+import argparse
+from multiprocessing import Pool
+
 import os
 import sys
 from pathlib import Path
 from typing import Any, Iterator
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -209,7 +211,6 @@ def iter_cc_files(paths: list[Path]) -> Iterator[Path]:
 
 
 def _run_batch(files: list[Path], base: Path) -> tuple[int, int, int]:
-    from multiprocessing import Pool
 
     total_comments = 0
     files_changed = 0
@@ -250,7 +251,6 @@ def _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]:
 
 
 def main() -> int:
-    import argparse
 
     ap = argparse.ArgumentParser(description="Remove comments from C/C++ files in place (tree-sitter powered).")
     ap.add_argument(

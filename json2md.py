@@ -17,7 +17,6 @@ from typing import Any, TextIO
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -219,7 +218,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-s", "--separator", default=".", help="separator used in flattened column paths (default: .)")
     parser.add_argument(
-        
         "--header",
         action="append",
         type=parse_header,

@@ -50,6 +50,8 @@ CLI examples (state defaults to ~/.sortplan):
 
 from __future__ import annotations
 
+import fcntl
+
 import argparse
 import contextlib
 import datetime as dt
@@ -74,7 +76,6 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -1092,7 +1093,6 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
 @contextlib.contextmanager
 def operation_lock(state: Path, plan_id: str) -> Generator[None]:
     """Prevent simultaneous apply/undo of one plan on POSIX/Termux."""
-    import fcntl
 
     folder = state / "locks"
     folder.mkdir(parents=True, exist_ok=True)

@@ -32,7 +32,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
 
-
 SCHEMA: int = 1
 DENY_NAME = re.compile(r"(?i)(key|token|secret|pass|cred|auth|dsn|url)")
 CREDENTIAL_URL = re.compile(r"://[^/\s:@]+:[^@\s]+@")

@@ -48,7 +48,6 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
-
 logger.remove()
 logger.add(
     sys.stderr,

@@ -11,7 +11,6 @@ from os.path import relpath
 from pathlib import Path
 from typing import Any
 
-
 ROOT: Path = Path(".")
 ASSETS = ROOT / "assets"
 CSS_DIR = ASSETS / "css"
@@ -86,4 +85,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

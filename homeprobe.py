@@ -4,6 +4,20 @@
 
 from __future__ import annotations
 
+import argparse
+import asyncio
+import datetime as dt
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import time
+import tomllib
+from dataclasses import asdict
+from pathlib import Path
+
 import sys
 import urllib.error
 import urllib.parse
@@ -28,7 +42,6 @@ _STATUS_ORDER: dict[str, int] = {"ok": 0, "warn": 1, "unknown": 2, "fail": 3, "c
 
 def parse_duration(value: Any, *, default: float | None = None) -> float:
     """Parse durations such as 2s, 26h, 500ms, or a numeric number of seconds."""
-    import re
 
     if value is None:
         if default is not None:
@@ -74,8 +87,6 @@ def _expect(check: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_tcp(check: dict[str, Any]) -> Result:
-    import socket
-    import time
 
     name = str(_required(check, "name"))
     host = str(_required(check, "host"))
@@ -99,9 +110,6 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
     Python versions, so this checks chain validity via the handshake and reads
     the leaf certificate's expiry.
     """
-    import socket
-    import ssl
-    import time
 
     parsed = urllib.parse.urlsplit(url)
     host = parsed.hostname
@@ -130,8 +138,6 @@ def _http_request(
     headers: dict[str, str],
     insecure: bool,
 ) -> tuple[int, bytes, float]:
-    import ssl
-    import time
 
     context = ssl.create_default_context()
     if insecure:
@@ -157,8 +163,6 @@ def _http_request(
 
 
 def _resolve_headers(raw_headers: Any) -> dict[str, str]:
-    import os
-    import re
 
     if raw_headers is None:
         return {}
@@ -182,10 +186,6 @@ def _resolve_headers(raw_headers: Any) -> dict[str, str]:
 
 
 def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
-    import re
-    import socket
-    import ssl
-    import time
 
     name = str(_required(check, "name"))
     url = str(_required(check, "url"))
@@ -292,7 +292,6 @@ def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
 
 
 def _run_cron(check: dict[str, Any], now: float) -> Result:
-    from pathlib import Path
 
     name = str(_required(check, "name"))
     success_file = Path(str(_required(check, "success_file")))
@@ -320,9 +319,6 @@ def _run_cron(check: dict[str, Any], now: float) -> Result:
 
 
 def _run_command(check: dict[str, Any]) -> Result:
-    import re
-    import subprocess
-    import time
 
     name = str(_required(check, "name"))
     command = str(_required(check, "command"))
@@ -380,9 +376,6 @@ def _run_command(check: dict[str, Any]) -> Result:
 
 
 def _run_ping(check: dict[str, Any]) -> Result:
-    import re
-    import subprocess
-    import time
 
     name = str(_required(check, "name"))
     host = str(_required(check, "host"))
@@ -459,7 +452,6 @@ def _run_check(check: dict[str, Any], index: int, insecure: bool, sni: str | Non
 
 
 async def _run_one(check: dict[str, Any], index: int, insecure: bool, sni: str | None, now: float) -> Result:
-    import asyncio
 
     try:
         return await asyncio.to_thread(_run_check, check, index, insecure, sni, now)
@@ -475,8 +467,6 @@ async def run_checks(
     sni: str | None,
     deadline: float,
 ) -> list[Result]:
-    import asyncio
-    import time
 
     now = time.time()
     tasks = [asyncio.create_task(_run_one(check, i, insecure, sni, now)) for i, check in enumerate(checks)]
@@ -567,12 +557,6 @@ def _prometheus(results: list[Result]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-    import asyncio
-    import datetime as dt
-    import json
-    import tomllib
-    from dataclasses import asdict
 
     parser = argparse.ArgumentParser(description="One dashboard for the services you run.")
     parser.add_argument("-c", "--config", default="homeprobe.toml", help="TOML config file")

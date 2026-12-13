@@ -3,7 +3,6 @@
 "Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics; uses mmap and external merge sort for large files."
 
 from __future__ import annotations
-
 import argparse
 import contextlib
 import csv
@@ -26,7 +25,6 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -1564,7 +1562,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    "Run the command-line interface."
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.analyze:
@@ -1649,4 +1646,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import contextlib
+
+    with contextlib.suppress(SystemExit):
+        raise SystemExit(main())

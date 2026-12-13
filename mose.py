@@ -87,7 +87,6 @@ from typing import Any
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -2326,7 +2325,6 @@ def build_argparser():
     )
     p.add_argument("-j", "--json", metavar="FILE", help="write a JSON report")
     p.add_argument(
-        
         "--html",
         metavar="FILE",
         help="write a self-contained HTML report with side-by-side match regions",

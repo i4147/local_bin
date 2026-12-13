@@ -36,7 +36,6 @@ from typing import IO, Any, Literal, cast
 
 from loguru import logger
 
-
 CHUNK: int = 1 << 20
 """Read/write chunk size in bytes."""
 ZSTD_NATIVE: bool = sys.version_info >= (3, 14)

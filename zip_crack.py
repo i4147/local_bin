@@ -3,16 +3,22 @@
 
 from __future__ import annotations
 
+import multiprocessing
+import zipfile
+import zlib
+from dataclasses import field
+from itertools import islice
+import time
+
 import argparse
+import os
+import sys
 from collections.abc import Generator
 from dataclasses import dataclass
-
-from loguru import logger
-import os
 from pathlib import Path
-import sys
 from typing import Final
 
+from loguru import logger
 
 logger.remove()
 logger.add(
@@ -27,9 +33,6 @@ DEFAULT_UPDATE_INTERVAL: Final[float] = 5.0
 
 @dataclass
 class CrackResult:
-    import time
-    from dataclasses import field
-
     success: bool = False
     password: str | None = None
     tested_count: int = 0
@@ -38,7 +41,6 @@ class CrackResult:
 
     @property
     def elapsed(self) -> float:
-        import time
 
         end = self.end_time or time.time()
         return end - self.start_time
@@ -59,8 +61,6 @@ def format_duration(seconds: float) -> str:
 
 
 def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | None, int]:
-    import zipfile
-    import zlib
 
     tested: int = 0
     try:
@@ -80,7 +80,6 @@ def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | No
 
 
 def get_wordlist_batches(path: Path, batch_size: int) -> Generator[list[str], None, None]:
-    from itertools import islice
 
     with path.open("r", encoding="utf-8", errors="ignore") as f:
         while True:
@@ -105,9 +104,6 @@ def brute_force_zip(
     batch_size: int = DEFAULT_BATCH_SIZE,
     update_interval: float = DEFAULT_UPDATE_INTERVAL,
 ) -> CrackResult:
-    import multiprocessing
-    import time
-    import zipfile
 
     if not zip_path.exists():
         print(f"❌ Error: Zip file not found: {zip_path}")

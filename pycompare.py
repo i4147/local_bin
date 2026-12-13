@@ -20,13 +20,12 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-
-CATEGORIES = ("functions", "classes", "constants")
-SKIP_DIRS = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}
+CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")
+SKIP_DIRS: set[str] = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}
 console = Console(stderr=True)
 
 
-def to_rel(p):
+def to_rel(p: Path) -> str:
     base_dir = Path(p).parent.resolve()
     return os.path.relpath(p, base_dir)
 

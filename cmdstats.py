@@ -17,14 +17,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
-
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
     parser.add_argument(
-        
         "--history-file",
         action="append",
         type=Path,
@@ -241,4 +239,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

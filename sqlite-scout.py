@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
 COUNT_LIMIT: int = 5_000_000
 SAMPLE_LIMIT: int = 50_000

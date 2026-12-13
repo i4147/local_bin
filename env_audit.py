@@ -17,7 +17,6 @@ from typing import Any
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

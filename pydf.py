@@ -7,12 +7,19 @@ table."""
 
 from __future__ import annotations
 
+import os
+import re
+import struct
+import subprocess
+import unicodedata
+from math import log
+from pathlib import Path
+
 import argparse
 import sys
 from typing import Any
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -73,7 +80,6 @@ class Bar:
 
 def get_terminal_width_termios() -> int | None:
     """Return terminal width termios."""
-    import struct
 
     try:
         import fcntl
@@ -92,7 +98,6 @@ def get_terminal_width_termios() -> int | None:
 
 def get_terminal_width_resize() -> int | None:
     """Return terminal width resize."""
-    import subprocess
 
     status, output = subprocess.getstatusoutput("resize")
     if status != 0:
@@ -119,7 +124,6 @@ def get_terminal_width() -> int:
 
 def find_mountpoint(path: str) -> str | None:
     """Find mountpoint."""
-    from pathlib import Path
 
     p = Path(path)
     if not (p.exists() or p.is_symlink()):
@@ -135,7 +139,6 @@ def find_mountpoint(path: str) -> str | None:
 
 def sanitize_output(s: str) -> str:
     """Sanitize output."""
-    import unicodedata
 
     r = ""
     for c in s:
@@ -169,7 +172,6 @@ class DumbStatus:
 
 
 def hfnum(size: int, base: int, inodes: bool) -> str:
-    from math import log
 
     if size == 0:
         return "0"
@@ -233,8 +235,6 @@ def get_all_mountpoints(
     mountfile: str | list[str],
 ) -> dict[str, tuple[str, str, list[str]]]:
     """Return all mountpoints."""
-    import subprocess
-    from pathlib import Path
 
     dummy_result = {"/": ("/", "", [])}
     f = None
@@ -278,7 +278,6 @@ def get_all_mountpoints(
 
 
 def niceprint_fs(fs: str) -> str:
-    import re
 
     match_obj = re.search(r"^\/dev\/mapper\/(.*)-(.*)", str(fs))
     if match_obj:
@@ -331,7 +330,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-e", "--help", action="help", help="show this help message and exit")
     parser.add_argument("-a", "--all", dest="all_fss", action="store_true", help="include filesystems having 0 blocks")
     parser.add_argument(
-        
         "--human-readable",
         dest="human_readable",
         action="store_true",
@@ -380,7 +378,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Run the command-line interface."""
-    from pathlib import Path
 
     ns = build_parser().parse_args(argv)
     all_fss: bool = ns.all_fss
@@ -451,7 +448,6 @@ def main(argv: list[str] | None = None) -> None:
     }
 
     def get_row_mp(mp: str | None) -> list[list[Any]] | None:
-        import os
 
         if mp:
             if mp in mountpoints:
@@ -629,4 +625,4 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

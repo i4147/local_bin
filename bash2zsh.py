@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, TypeAlias, cast
 
-
 Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
 Subs: TypeAlias = tuple[tuple["re.Pattern[str]", str], ...]

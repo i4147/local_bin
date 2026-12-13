@@ -11,6 +11,14 @@ Examples:
 
 from __future__ import annotations
 
+import argparse
+import difflib
+import hashlib
+import json
+import subprocess
+from dataclasses import asdict
+from pathlib import Path
+
 import re
 import sys
 from dataclasses import dataclass, field
@@ -108,7 +116,6 @@ def flatten_steps(doc: Document) -> list[Step]:
 
 
 def parse_markdown(text: str) -> Document:
-    import hashlib
 
     md = MarkdownIt("commonmark", {"html": True})
     tokens = md.parse(text)
@@ -259,7 +266,6 @@ def normalize(text: str, ignored_words: Iterable[str] = ()) -> str:
 
 
 def similarity(a: str, b: str, ignored_words: Iterable[str] = ()) -> float:
-    import difflib
 
     left = normalize(a, ignored_words)
     right = normalize(b, ignored_words)
@@ -347,7 +353,7 @@ def match_steps(
     )
 
 
-ACTION_VERBS = {
+ACTION_VERBS: set[str] = {
     "add",
     "allow",
     "click",
@@ -519,7 +525,6 @@ def compare_documents(
 
 
 def word_diff(before: str | None, after: str | None) -> str:
-    import difflib
 
     if before is None:
         return f"+ {after}"
@@ -597,7 +602,6 @@ def render_markdown(changes: list[Change]) -> str:
 
 
 def git(*args: str) -> str:
-    import subprocess
 
     result = subprocess.run(
         ["git", *args],
@@ -619,7 +623,6 @@ def git_file(ref: str, path: str) -> str:
 
 
 def read_working_file(path: str) -> str:
-    from pathlib import Path
 
     return Path(path).read_text(encoding="utf-8")
 
@@ -641,7 +644,6 @@ def compare_file_pair(
 
 def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
     """Best-effort check of changed shell commands against CLI help output."""
-    import subprocess
 
     try:
         result = subprocess.run(
@@ -681,11 +683,6 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-    import json
-    import subprocess
-    from dataclasses import asdict
-    from pathlib import Path
 
     parser = argparse.ArgumentParser(
         prog="doc-diff",

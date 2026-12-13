@@ -13,12 +13,18 @@ Examples:
 
 from __future__ import annotations
 
+import argparse
+import json
+import re
+import shlex
+import subprocess
+from zoneinfo import ZoneInfoNotFoundError
+
 import datetime as dt
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo
-
 
 UTC = dt.timezone.utc
 
@@ -337,7 +343,6 @@ def explain(spec: CronSpec) -> str:
 
 
 def parse_duration(text: str) -> dt.timedelta:
-    import re
 
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d)?\s*", text, re.I)
     if not match:
@@ -349,8 +354,6 @@ def parse_duration(text: str) -> dt.timedelta:
 
 
 def _parse_cron_line(raw: str, source: str, line_number: int, env: dict[str, str]) -> CronSpec | None:
-    import re
-    import shlex
 
     text = raw.strip()
     if not text or text.startswith("#"):
@@ -405,7 +408,6 @@ def _parse_cron_line(raw: str, source: str, line_number: int, env: dict[str, str
 
 
 def parse_cron_file(path: Path) -> tuple[list[CronSpec], list[str]]:
-    import re
 
     specs: list[CronSpec] = []
     warnings: list[str] = []
@@ -447,7 +449,6 @@ def parse_cron_file(path: Path) -> tuple[list[CronSpec], list[str]]:
 
 
 def discover_sources() -> tuple[list[Path], list[str]]:
-    import subprocess
 
     paths: list[Path] = []
     warnings: list[str] = []
@@ -477,7 +478,6 @@ def discover_sources() -> tuple[list[Path], list[str]]:
 
 
 def _idempotency_warning(command: str) -> bool:
-    import re
 
     return bool(re.search(r">>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST", command, re.I))
 
@@ -555,9 +555,6 @@ def _parse_window(text: str) -> tuple[dt.date, dt.date]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-    import json
-    from zoneinfo import ZoneInfoNotFoundError
 
     parser = argparse.ArgumentParser(
         prog="cron-explain",

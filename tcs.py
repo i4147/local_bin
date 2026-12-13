@@ -1,16 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
+import string
+import subprocess
+from itertools import count, product
+
 import argparse
 import ast
 import builtins
 import keyword
-import os
 import sys
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
-from loguru import logger
+from typing import Any, NoReturn, TypeVar
+
 import libcst as cst
 
 HAS_LIBCST: bool = True
@@ -42,7 +46,6 @@ def die(msg: str, code: int = 1) -> NoReturn:
 
 
 def send_to_clipboard(text: str) -> bool:
-    import subprocess
 
     try:
         proc = subprocess.run(
@@ -133,8 +136,6 @@ def _name_stats(tree: ast.AST) -> tuple[set[str], Counter]:
 
 
 def _short_names(taken: set[str]) -> Iterator[str]:
-    import string
-    from itertools import count, product
 
     for size in count(1):
         for chars in product(string.ascii_letters, repeat=size):

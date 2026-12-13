@@ -7,6 +7,23 @@ filesystem."""
 
 from __future__ import annotations
 
+import grp
+import pwd
+import termios
+
+import datetime
+import fnmatch
+import hashlib
+import json
+import locale
+import shlex
+import shutil
+import stat
+import subprocess
+import time
+import unicodedata
+import zipfile
+
 import argparse
 import curses
 import functools
@@ -21,7 +38,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -64,7 +80,6 @@ def safe_str(value: str | bytes) -> str:
 
 
 def char_width(ch: str) -> int:
-    import unicodedata
 
     if not ch:
         return 0
@@ -181,7 +196,6 @@ def format_human_bytes(num: int) -> str:
 
 def format_mtime(ts: float) -> str:
     """Format mtime."""
-    import datetime
 
     if ts <= 0:
         return "            "
@@ -197,7 +211,6 @@ def format_mtime(ts: float) -> str:
 
 @functools.lru_cache(maxsize=256)
 def lookup_user(uid: int) -> str:
-    import pwd
 
     if uid < 0:
         return "-"
@@ -209,7 +222,6 @@ def lookup_user(uid: int) -> str:
 
 @functools.lru_cache(maxsize=256)
 def lookup_group(gid: int) -> str:
-    import grp
 
     if gid < 0:
         return "-"
@@ -392,7 +404,6 @@ class AppConfig:
 
     def load_hotlist(self) -> list[dict[str, str]]:
         """Load hotlist."""
-        import json
 
         try:
             if self.hotlist_file.exists():
@@ -410,7 +421,7 @@ class AppConfig:
 
     def save_hotlist(self, items: list[dict[str, str]]) -> None:
         """Save hotlist."""
-        import json
+
         from dh import atomic_write
 
         try:
@@ -433,7 +444,6 @@ def open_tar_archive(path: Path) -> tarfile.TarFile:
 
 def classify_local_entry(entry: os.DirEntry[str]) -> FileEntry:
     """Classify local entry."""
-    import stat
 
     name = safe_str(entry.name)
     full_path = Path(entry.path)
@@ -522,8 +532,6 @@ def sort_entries(entries: list[FileEntry], field_name: SortField, reverse: bool)
 
 def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
     """Scan local directory."""
-    import fnmatch
-    import stat
 
     entries: list[FileEntry] = []
     cwd = panel.cwd
@@ -567,9 +575,6 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
 
 def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
     """Scan vfs directory."""
-    import fnmatch
-    import stat
-    import zipfile
 
     vfs = panel.vfs
     assert vfs is not None
@@ -697,7 +702,6 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
 
 def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = None) -> bytes:
     """Read vfs bytes."""
-    import zipfile
 
     if vfs.archive_kind == "zip":
         with zipfile.ZipFile(vfs.archive_path, "r") as zf:
@@ -716,8 +720,7 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
 
 def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> None:
     """Extract vfs member."""
-    import shutil
-    import zipfile
+
     from dh import atomic_write
 
     if entry.vfs_member is None:
@@ -1020,7 +1023,6 @@ def read_key(win: curses.window) -> int | tuple[str, str]:
 
 def configure_termios_no_ixon() -> list[Any] | None:
     """Configure termios no ixon."""
-    import termios
 
     if not sys.stdin.isatty():
         return None
@@ -1037,7 +1039,6 @@ def configure_termios_no_ixon() -> list[Any] | None:
 
 def restore_termios(old: list[Any] | None) -> None:
     """Restore termios."""
-    import termios
 
     if old is None or not sys.stdin.isatty():
         return
@@ -2113,7 +2114,6 @@ class MidnightCommander:
                 self.canvas.draw(0, x, f" {label} ", bar_attr)
 
     def _draw_panel(self, panel: PanelState, top: int, x: int, h: int, w: int) -> None:
-        import stat
 
         if w < 12 or h < 6:
             return
@@ -2278,8 +2278,6 @@ class MidnightCommander:
             self.canvas.draw(top + h - 1, x + 2, truncate_right(qs, w - 4), hdr_attr)
 
     def _draw_info_panel(self, panel: PanelState, top: int, x: int, h: int, w: int) -> None:
-        import datetime
-        import stat
 
         other = self.right if panel.side == "left" else self.left
         bg = self.theme.attr(Palette.PANEL_BG)
@@ -2459,7 +2457,6 @@ class MidnightCommander:
             self.status_message = f"Cannot enter directory: {exc}"
 
     def enter_item(self) -> None:
-        import shlex
 
         p = self.active
         entry = p.current_entry()
@@ -2534,7 +2531,6 @@ class MidnightCommander:
 
     def select_group(self, select: bool) -> None:
         """Select group."""
-        import fnmatch
 
         title = "Select" if select else "Unselect"
         pat, _ = modal_input(self.canvas, title, "Enter glob pattern:", initial="*")
@@ -2561,7 +2557,6 @@ class MidnightCommander:
 
     def run_shell_command(self, cmd: str, pause: bool = True) -> None:
         """Run shell command."""
-        import subprocess
 
         stripped = cmd.strip()
         if not stripped:
@@ -2604,7 +2599,6 @@ class MidnightCommander:
 
     def open_subshell(self) -> None:
         """Open subshell."""
-        import subprocess
 
         if self.config.nosubshell:
             lines = self.last_command_output.splitlines() if self.last_command_output else ["Subshell disabled (-u)."]
@@ -2724,7 +2718,6 @@ TOOLS & SHELL
         self.canvas.win.refresh()
 
     def _copy_or_move(self, is_move: bool) -> None:
-        import shutil
 
         targets = self.active.target_entries()
         if not targets:
@@ -2864,7 +2857,6 @@ TOOLS & SHELL
             modal_message(self.canvas, "Mkdir Error", [str(exc)], is_error=True)
 
     def action_delete(self) -> None:
-        import shutil
 
         if self.active.vfs is not None:
             modal_message(
@@ -2960,7 +2952,6 @@ TOOLS & SHELL
                 self.config.save_hotlist(items)
 
     def action_find_file(self) -> None:
-        import fnmatch
 
         start_dir, _ = modal_input(self.canvas, "Find File", "Start directory:", initial=str(self.active.cwd))
         if not start_dir:
@@ -3070,7 +3061,6 @@ TOOLS & SHELL
                 TextEditor(self.canvas, results[sel]).run()
 
     def action_chmod(self) -> None:
-        import stat
 
         if self.active.vfs is not None:
             modal_message(
@@ -3198,7 +3188,6 @@ TOOLS & SHELL
         self.status_message = f"Compared: {len(self.left.selected)} left, {len(self.right.selected)} right"
 
     def action_user_menu(self) -> None:
-        import hashlib
 
         options = [
             "1  Create .tar.gz archive from tagged/current item",
@@ -3509,7 +3498,6 @@ TOOLS & SHELL
 
     def handle_mouse(self) -> None:
         """Handle mouse."""
-        import time
 
         try:
             _, mx, my, _, bstate = curses.getmouse()
@@ -3821,7 +3809,7 @@ def _curses_main(stdscr: curses.window, args: argparse.Namespace) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command-line interface."""
-    import locale
+
     from dh import atomic_write
 
     args = parse_args(argv)

@@ -83,7 +83,6 @@ from typing import Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

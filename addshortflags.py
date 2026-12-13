@@ -1,8 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
-import contextlib
 import dataclasses
 import difflib
 import fnmatch
@@ -11,37 +10,17 @@ import os
 import shutil
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Any, Iterator
 
-try:
-    import libcst as cst
-except ImportError:
-    sys.stderr.write("error: libcst is required. Install with: pip install libcst\n")
-    raise SystemExit(2)
-__version__ = "0.1.0"
-DEFAULT_EXCLUDES: tuple[str, ...] = (
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "venv",
-    ".venv",
-    "env",
-    ".env",
-    "node_modules",
-    "build",
-    "dist",
-    ".tox",
-    ".nox",
-    ".eggs",
-    "*.egg-info",
-)
+import libcst as cst
+from dh import SKIP_DIRS
+
+__version__: str = "0.2.0"
 DEFAULT_INCLUDES: tuple[str, ...] = ("*.py",)
-DEFAULT_BACKUP_SUFFIX = ".bak"
-DEFAULT_FILE_TIMEOUT = 30.0
+DEFAULT_BACKUP_SUFFIX: str = ".bak"
+DEFAULT_FILE_TIMEOUT: float = 30.0
+DEFAULT_DIFF_CONTEXT: int = 3
 SUPPORTED_FRAMEWORKS: frozenset[str] = frozenset({"argparse", "click", "typer"})
 OPTION_CALL_NAMES: frozenset[str] = frozenset({"add_argument", "option", "Option"})
 ALIAS_STRATEGIES: tuple[str, ...] = ("first-letter", "sequential", "alphabetical")
@@ -60,6 +39,7 @@ class ScanOptions:
     backup: bool = False
     backup_suffix: str = DEFAULT_BACKUP_SUFFIX
     diff: bool = False
+    diff_context: int = DEFAULT_DIFF_CONTEXT
     list_only: bool = False
     check: bool = False
     quiet: bool = False
@@ -70,6 +50,7 @@ class ScanOptions:
     require_short: bool = False
     color: bool = True
     file_timeout: float = DEFAULT_FILE_TIMEOUT
+    no_verify: bool = False
 
 
 @dataclasses.dataclass
@@ -81,6 +62,7 @@ class FileResult:
     error: str = ""
     elapsed: float = 0.0
     new_aliases: list[str] = dataclasses.field(default_factory=list)
+    output_source: str = ""
 
 
 @dataclasses.dataclass
@@ -381,18 +363,16 @@ def _verify_transform(original_src: str, transformed_src: str) -> None:
             raise ValueError(f"unexpected new flag: {flag!r}")
 
 
-def process_file(path: str, opts: ScanOptions) -> FileResult:
-    start = time.monotonic()
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            source = fh.read()
-    except (OSError, UnicodeDecodeError) as exc:
-        return FileResult(
-            path=path,
-            status="error",
-            error=str(exc),
-            elapsed=time.monotonic() - start,
-        )
+def process_source(
+    source: str,
+    path: str,
+    opts: ScanOptions,
+    *,
+    capture_output: bool = False,
+    start: float | None = None,
+) -> FileResult:
+    if start is None:
+        start = time.monotonic()
     if not _uses_supported_cli(source):
         return FileResult(path=path, status="unchanged", elapsed=time.monotonic() - start)
     try:
@@ -423,15 +403,16 @@ def process_file(path: str, opts: ScanOptions) -> FileResult:
     if transformer.added == 0:
         return FileResult(path=path, status="unchanged", elapsed=time.monotonic() - start)
     updated_source = updated_tree.code
-    try:
-        _verify_transform(source, updated_source)
-    except Exception as exc:
-        return FileResult(
-            path=path,
-            status="error",
-            error=f"verify: {exc}",
-            elapsed=time.monotonic() - start,
-        )
+    if not opts.no_verify:
+        try:
+            _verify_transform(source, updated_source)
+        except Exception as exc:
+            return FileResult(
+                path=path,
+                status="error",
+                error=f"verify: {exc}",
+                elapsed=time.monotonic() - start,
+            )
     diff_text = ""
     if opts.diff:
         diff_text = "".join(
@@ -440,8 +421,10 @@ def process_file(path: str, opts: ScanOptions) -> FileResult:
                 updated_source.splitlines(keepends=True),
                 fromfile=f"a/{path}",
                 tofile=f"b/{path}",
+                n=opts.diff_context,
             )
         )
+    captured = updated_source if capture_output else ""
     if not opts.write:
         return FileResult(
             path=path,
@@ -450,6 +433,7 @@ def process_file(path: str, opts: ScanOptions) -> FileResult:
             diff_text=diff_text,
             elapsed=time.monotonic() - start,
             new_aliases=list(transformer.new_aliases),
+            output_source=captured,
         )
     try:
         if opts.backup:
@@ -470,7 +454,23 @@ def process_file(path: str, opts: ScanOptions) -> FileResult:
         diff_text=diff_text,
         elapsed=time.monotonic() - start,
         new_aliases=list(transformer.new_aliases),
+        output_source=captured,
     )
+
+
+def process_file(path: str, opts: ScanOptions) -> FileResult:
+    start = time.monotonic()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            source = fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        return FileResult(
+            path=path,
+            status="error",
+            error=str(exc),
+            elapsed=time.monotonic() - start,
+        )
+    return process_source(source, path, opts, start=start)
 
 
 def _matches_any(name: str, patterns: list[str] | tuple[str, ...]) -> bool:
@@ -482,17 +482,27 @@ def iter_python_files(
     includes: list[str] | tuple[str, ...],
     excludes: list[str] | tuple[str, ...],
     *,
+    exclude_dirs: list[str] | tuple[str, ...] = (),
     self_path: str | None = None,
     use_default_excludes: bool = True,
     follow_symlinks: bool = False,
+    max_depth: int | None = None,
 ) -> Iterator[str]:
     abs_self = os.path.abspath(self_path) if self_path else None
-    default_ex = DEFAULT_EXCLUDES if use_default_excludes else ()
+    default_ex = SKIP_DIRS if use_default_excludes else ()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
+        if max_depth is not None:
+            rel = os.path.relpath(dirpath, root)
+            depth = 0 if rel == "." else rel.count(os.sep) + 1
+            if depth > max_depth:
+                dirnames[:] = []
+                continue
         kept_dirs: list[str] = []
         for d in sorted(dirnames):
             full_d = os.path.join(dirpath, d)
             if _matches_any(d, default_ex):
+                continue
+            if _matches_any(d, exclude_dirs) or _matches_any(full_d, exclude_dirs):
                 continue
             if _matches_any(d, excludes) or _matches_any(full_d, excludes):
                 continue
@@ -507,6 +517,52 @@ def iter_python_files(
             if _matches_any(fname, excludes) or _matches_any(full_path, excludes):
                 continue
             yield full_path
+
+
+def iter_input_paths(
+    paths: list[str],
+    includes: list[str] | tuple[str, ...],
+    excludes: list[str] | tuple[str, ...],
+    *,
+    exclude_dirs: list[str] | tuple[str, ...] = (),
+    self_path: str | None = None,
+    use_default_excludes: bool = True,
+    follow_symlinks: bool = False,
+    max_depth: int | None = None,
+    warn: bool = True,
+) -> Iterator[str]:
+    seen: set[str] = set()
+    abs_self = os.path.abspath(self_path) if self_path else None
+    for path in paths:
+        if os.path.isfile(path):
+            abs_path = os.path.abspath(path)
+            if abs_self and abs_path == abs_self:
+                continue
+            fname = os.path.basename(path)
+            if not _matches_any(fname, includes):
+                continue
+            if _matches_any(fname, excludes) or _matches_any(path, excludes):
+                continue
+            if abs_path not in seen:
+                seen.add(abs_path)
+                yield path
+        elif os.path.isdir(path):
+            for found in iter_python_files(
+                path,
+                includes,
+                excludes,
+                exclude_dirs=exclude_dirs,
+                self_path=self_path,
+                use_default_excludes=use_default_excludes,
+                follow_symlinks=follow_symlinks,
+                max_depth=max_depth,
+            ):
+                abs_f = os.path.abspath(found)
+                if abs_f not in seen:
+                    seen.add(abs_f)
+                    yield found
+        elif warn:
+            print(f"[warning] path does not exist: {path}", file=sys.stderr)
 
 
 def _colorize(text: str, color: str, *, enabled: bool, stream: Any = sys.stderr) -> str:
@@ -553,10 +609,26 @@ def report_result(result: FileResult, opts: ScanOptions) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="add_short_flags.py",
-        description="Add one-letter short flag aliases to argparse, click, and typer CLI definitions in place.",
+        description=(
+            "Add one-letter short flag aliases to argparse, click, and typer CLI definitions in place. "
+            "Accepts one or more file or directory paths; if none are given, the current directory is scanned."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--path", "-p", default=".", metavar="DIR", help="root directory to scan (default: .)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="files or directories to scan (default: current directory when no paths are given)",
+    )
+    parser.add_argument(
+        "--path",
+        "-p",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="additional path to scan (repeatable; combined with positional PATHs)",
+    )
     parser.add_argument("--backup", "-b", action="store_true", help="write a backup copy before modifying each file")
     parser.add_argument(
         "--backup-suffix",
@@ -566,6 +638,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"suffix for backups (default: {DEFAULT_BACKUP_SUFFIX})",
     )
     parser.add_argument("--diff", "-d", action="store_true", help="print a unified diff for each proposed change")
+    parser.add_argument(
+        "--diff-context",
+        "-C",
+        type=int,
+        default=DEFAULT_DIFF_CONTEXT,
+        metavar="N",
+        help=f"lines of context in unified diffs (default: {DEFAULT_DIFF_CONTEXT})",
+    )
     parser.add_argument("--write", "-w", action="store_true", help="modify files in place (default is dry-run)")
     parser.add_argument("--dry-run", "-r", action="store_true", help="never modify anything (overrides --write)")
     parser.add_argument(
@@ -581,6 +661,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="exclude files/dirs matching GLOB (repeatable)",
     )
     parser.add_argument(
+        "--exclude-dir",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="exclude only directories matching GLOB (repeatable)",
+    )
+    parser.add_argument(
         "--include",
         "-I",
         action="append",
@@ -589,7 +676,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="include only file names matching GLOB (default: *.py)",
     )
     parser.add_argument(
+        "--ext",
+        "-E",
+        action="append",
+        default=[],
+        metavar="EXT",
+        help="include file extensions, comma-separated (e.g. py,pyi or .py,.pyi); combined with --include",
+    )
+    parser.add_argument(
         "--jobs", "-j", type=int, default=0, metavar="N", help="number of parallel workers (default: CPU count)"
+    )
+    parser.add_argument(
+        "--max-files",
+        type=int,
+        default=0,
+        metavar="N",
+        help="process at most N files (0 = no limit)",
+    )
+    parser.add_argument(
+        "--depth",
+        type=int,
+        default=None,
+        metavar="N",
+        help="maximum directory recursion depth (default: unlimited)",
     )
     parser.add_argument("--quiet", "-q", action="store_true", help="suppress non-error output")
     parser.add_argument("--verbose", "-v", action="store_true", help="also report unchanged and skipped files")
@@ -604,6 +713,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="how to pick aliases: first-letter (default), sequential, or alphabetical",
     )
     parser.add_argument("--require-short", action="store_true", help="only process option calls that lack a short flag")
+    parser.add_argument("--no-verify", action="store_true", help="skip post-transform verification")
     parser.add_argument("--no-default-excludes", action="store_true", help="do not apply built-in exclude patterns")
     parser.add_argument("--follow-symlinks", action="store_true", help="follow symlinked directories during the scan")
     parser.add_argument(
@@ -612,6 +722,17 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         metavar="WHEN",
         help="colorize output (auto|always|never; default: auto)",
+    )
+    parser.add_argument("--no-color", action="store_true", help="shortcut for --color=never")
+    parser.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read a single source from stdin and print the transformed result to stdout",
+    )
+    parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="with exactly one matching input file, print the transformed result to stdout instead of writing",
     )
     parser.add_argument(
         "--report-json", metavar="FILE", default=None, help="write machine-readable JSON results to FILE"
@@ -714,29 +835,55 @@ def _write_json_report(report_path: str, results: list[FileResult], stats: Aggre
         fh.write("\n")
 
 
+def _expand_exts(ext_args: list[str]) -> list[str]:
+    out: list[str] = []
+    for chunk in ext_args:
+        for piece in chunk.split(","):
+            piece = piece.strip()
+            if not piece:
+                continue
+            if not piece.startswith("."):
+                piece = "." + piece
+            out.append("*" + piece)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
     if args.quiet and args.verbose:
         parser.error("--quiet and --verbose are mutually exclusive")
     if args.jobs < 0:
         parser.error("--jobs must be >= 0")
     if args.file_timeout <= 0:
         parser.error("--file-timeout must be > 0")
+    if args.diff_context < 0:
+        parser.error("--diff-context must be >= 0")
+    if args.max_files < 0:
+        parser.error("--max-files must be >= 0")
+    if args.depth is not None and args.depth < 0:
+        parser.error("--depth must be >= 0")
     if args.backup_suffix == "":
         parser.error("--backup-suffix must not be empty")
-    if args.color == "always":
+
+    if args.no_color:
+        color_enabled = False
+    elif args.color == "always":
         color_enabled = True
     elif args.color == "never":
         color_enabled = False
     else:
         color_enabled = True
+
     effective_write = bool(args.write and not args.dry_run and not args.check)
+
     opts = ScanOptions(
         write=effective_write,
         backup=args.backup,
         backup_suffix=args.backup_suffix,
         diff=args.diff,
+        diff_context=args.diff_context,
         list_only=args.list,
         check=args.check,
         quiet=args.quiet,
@@ -747,23 +894,127 @@ def main(argv: list[str] | None = None) -> int:
         require_short=args.require_short,
         color=color_enabled,
         file_timeout=args.file_timeout,
+        no_verify=args.no_verify,
     )
-    includes = args.include or list(DEFAULT_INCLUDES)
+
+    # ---------------------------------------------------------------
+    # --stdin mode: read source from stdin, write transformed to stdout
+    # ---------------------------------------------------------------
+    if args.stdin:
+        if args.paths or args.path:
+            parser.error("--stdin cannot be combined with positional PATHs or --path")
+        if args.stdout:
+            # --stdin already implies stdout-style output.
+            pass
+        if args.backup:
+            parser.error("--stdin cannot be combined with --backup")
+        if args.write:
+            parser.error("--stdin cannot be combined with --write")
+        if args.list:
+            parser.error("--stdin cannot be combined with --list")
+        if args.report_json:
+            parser.error("--stdin cannot be combined with --report-json")
+        if args.stats:
+            parser.error("--stdin cannot be combined with --stats")
+        if sys.stdin.isatty():
+            parser.error("--stdin requires piped input (stdin is a tty)")
+
+        source = sys.stdin.read()
+        stdin_opts = dataclasses.replace(opts, write=False)
+        res = process_source(source, "<stdin>", stdin_opts, capture_output=True)
+        if res.status == "error":
+            print(f"[error] {res.error}", file=sys.stderr)
+            return 2
+        if res.status == "would_change":
+            if opts.diff and res.diff_text:
+                sys.stderr.write(res.diff_text)
+            sys.stdout.write(res.output_source)
+            if opts.check:
+                return 1
+        else:
+            sys.stdout.write(source)
+        return 0
+
+    # ---------------------------------------------------------------
+    # Combine positional paths and --path (both optional, default ".")
+    # ---------------------------------------------------------------
+    input_paths: list[str] = []
+    if args.path:
+        input_paths.extend(args.path)
+    if args.paths:
+        input_paths.extend(args.paths)
+    if not input_paths:
+        input_paths = ["."]
+
+    includes: list[str] = list(args.include) if args.include else []
+    if args.ext:
+        includes.extend(_expand_exts(args.ext))
+    if not includes:
+        includes = list(DEFAULT_INCLUDES)
+
     t0 = time.monotonic()
     files = list(
-        iter_python_files(
-            args.path,
+        iter_input_paths(
+            input_paths,
             includes=includes,
             excludes=args.exclude,
+            exclude_dirs=args.exclude_dir,
             self_path=os.path.abspath(__file__),
             use_default_excludes=not args.no_default_excludes,
             follow_symlinks=args.follow_symlinks,
+            max_depth=args.depth,
         )
     )
+
+    if args.max_files > 0 and len(files) > args.max_files:
+        if not args.quiet:
+            print(
+                f"[info] limiting to {args.max_files} of {len(files)} matching file(s)",
+                file=sys.stderr,
+            )
+        files = files[: args.max_files]
+
     if not files:
         if not args.quiet:
             print("No matching Python files found.", file=sys.stderr)
         return 0
+
+    # ---------------------------------------------------------------
+    # --stdout mode: exactly one file, write transformed source to stdout
+    # ---------------------------------------------------------------
+    if args.stdout:
+        if args.write:
+            parser.error("--stdout cannot be combined with --write")
+        if args.backup:
+            parser.error("--stdout cannot be combined with --backup")
+        if args.list:
+            parser.error("--stdout cannot be combined with --list")
+        if args.report_json:
+            parser.error("--stdout cannot be combined with --report-json")
+        if len(files) != 1:
+            parser.error(f"--stdout requires exactly one matching file; found {len(files)}")
+        file_path = files[0]
+        try:
+            with open(file_path, "r", encoding="utf-8") as fh:
+                source = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"[error] {file_path}: {exc}", file=sys.stderr)
+            return 2
+        stdout_opts = dataclasses.replace(opts, write=False)
+        res = process_source(source, file_path, stdout_opts, capture_output=True)
+        if res.status == "error":
+            print(f"[error] {file_path}: {res.error}", file=sys.stderr)
+            return 2
+        if res.status == "would_change":
+            if opts.diff and res.diff_text:
+                sys.stderr.write(res.diff_text)
+            sys.stdout.write(res.output_source)
+            if opts.check:
+                return 1
+        else:
+            sys.stdout.write(source)
+        return 0
+
     workers = args.jobs if args.jobs > 0 else (os.cpu_count() or 1)
     try:
         if workers <= 1 or len(files) == 1:
@@ -773,10 +1024,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
+
     elapsed = time.monotonic() - t0
     stats = _aggregate(results, elapsed)
     modified_count = stats.changed + stats.would_change
     error_count = stats.errors
+
     if args.report_json:
         try:
             _write_json_report(args.report_json, results, stats, opts)
@@ -784,6 +1037,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[error] could not write JSON report: {exc}", file=sys.stderr)
             if not opts.ignore_errors:
                 return 2
+
     if not args.quiet and not args.no_summary:
         verb = "modified" if effective_write else "would modify"
         print(
@@ -797,6 +1051,7 @@ def main(argv: list[str] | None = None) -> int:
             f"Scanned {stats.total} file(s) in {elapsed:.2f}s ({stats.total / max(elapsed, 1e-6):.1f} files/s)",
             file=sys.stderr,
         )
+
     if error_count and not opts.ignore_errors:
         return 2
     if opts.check and modified_count > 0:
@@ -805,5 +1060,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    with contextlib.suppress(SystemExit):
-        raise SystemExit(main())
+    raise SystemExit(main())

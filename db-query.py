@@ -8,6 +8,17 @@ Optional: duckdb for file queries; SQLAlchemy plus a driver for server databases
 
 from __future__ import annotations
 
+import csv
+import decimal
+import json
+import os
+import sqlite3
+import sys
+import time
+import tomllib
+import unicodedata
+from urllib.parse import urlsplit, urlunsplit
+
 import argparse
 import datetime as dt
 import re
@@ -94,7 +105,6 @@ def discover_queries(directory: Path) -> dict[str, QuerySpec]:
 
 
 def coerce_value(value: str, type_name: str) -> Any:
-    import decimal
 
     kind = type_name.lower()
     if kind in {"str", "string", "text"}:
@@ -128,7 +138,6 @@ def normalize_datetime(value: dt.datetime) -> dt.datetime:
 
 def evaluate_default(default: str, type_name: str) -> Any:
     """Evaluate common literal defaults and the sample previous-month expression."""
-    import decimal
 
     raw = default.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
@@ -424,8 +433,6 @@ class Database:
         self._timer: threading.Timer | None = None
 
     def __enter__(self) -> "Database":
-        import sqlite3
-        import time
 
         if self.kind == "sqlite":
             self.connection = sqlite3.connect(sqlite_path(self.url or ""), timeout=self.timeout or 5)
@@ -509,7 +516,6 @@ class Database:
 
 
 def display_value(value: Any, tz: dt.tzinfo | None = None) -> str:
-    import decimal
 
     if value is None:
         return "∅"
@@ -532,7 +538,6 @@ def display_value(value: Any, tz: dt.tzinfo | None = None) -> str:
 
 
 def json_value(value: Any, tz: dt.tzinfo | None = None) -> Any:
-    import decimal
 
     if isinstance(value, dt.datetime):
         value = normalize_datetime(value)
@@ -549,7 +554,6 @@ def json_value(value: Any, tz: dt.tzinfo | None = None) -> Any:
 
 
 def char_width(text: str) -> int:
-    import unicodedata
 
     return sum(
         0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text
@@ -562,8 +566,6 @@ def render_table(
     spec: QuerySpec,
     tz: dt.tzinfo | None = None,
 ) -> str:
-    import decimal
-    import sys
 
     labels = [spec.columns.get(col, {}).get("label", col) for col in columns]
     rendered = [[display_value(v, tz) for v in row] for row in rows]
@@ -600,8 +602,6 @@ def render_result(
     spec: QuerySpec,
     tz: dt.tzinfo | None = None,
 ) -> str:
-    import csv
-    import json
 
     if output_format == "json":
         return json.dumps(
@@ -666,7 +666,6 @@ def init_project() -> None:
 
 
 def load_config(path: Path) -> dict[str, Any]:
-    import tomllib
 
     if not path.exists():
         return {}
@@ -677,7 +676,6 @@ def load_config(path: Path) -> dict[str, Any]:
 def expand_env(value: str) -> str:
 
     def replace(match: re.Match[str]) -> str:
-        import os
 
         name = match.group(1)
         if name not in os.environ:
@@ -688,7 +686,6 @@ def expand_env(value: str) -> str:
 
 
 def mask_url(url: str) -> str:
-    from urllib.parse import urlsplit, urlunsplit
 
     parts = urlsplit(url)
     if parts.password is None:
@@ -735,7 +732,6 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import json
 
     parser = make_parser()
     args = parser.parse_args(argv)

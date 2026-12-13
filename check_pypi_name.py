@@ -8,6 +8,13 @@ argparse CLI version (no typer/rich dependency).
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import keyword
+import time
+from dataclasses import asdict
+
 import argparse
 import os
 import re
@@ -218,7 +225,6 @@ class CheckResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
-        from dataclasses import asdict
 
         return {
             "schema_version": self.schema_version,
@@ -235,7 +241,6 @@ class CheckResult:
 
     def to_json(self) -> str:
         """Convert to json."""
-        import json
 
         return json.dumps(self.to_dict(), sort_keys=True, indent=2)
 
@@ -255,7 +260,6 @@ def normalize_name(name: str) -> str:
 
 def validate_name(name: str) -> list[str]:
     """Validate name."""
-    import keyword
 
     if not name:
         raise ValidationError("Package name must not be empty.")
@@ -287,7 +291,6 @@ def validate_name(name: str) -> list[str]:
 
 
 def _compute_file_sha256(path: Path) -> str:
-    import hashlib
 
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -297,7 +300,6 @@ def _compute_file_sha256(path: Path) -> str:
 
 
 def _parse_line_entry(line: str) -> str | None:
-    import json
 
     stripped = line.strip()
     if not stripped:
@@ -313,7 +315,6 @@ def _parse_line_entry(line: str) -> str | None:
 
 
 def _stream_parse_pip_json(path: Path) -> list[str]:
-    import json
 
     names: list[str] = []
     seen: set[str] = set()
@@ -386,7 +387,6 @@ def _cache_file_path(
     sha256: str,
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> Path:
-    import hashlib
 
     fingerprint = f"{source_path.resolve()}:{stat_result.st_mtime_ns}:{stat_result.st_size}:{sha256}"
     key = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
@@ -429,7 +429,6 @@ def load_local_index(
     cache_dir: Path = DEFAULT_CACHE_DIR,
 ) -> LocalIndex | None:
     """Load local index."""
-    import time
 
     start = time.perf_counter()
     resolved = resolve_index_path(index_path)
@@ -920,7 +919,6 @@ class PyPIClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """Initialize the instance state from the supplied arguments."""
-        import asyncio
 
         self.timeout = timeout
         self.concurrency = max(1, concurrency)
@@ -1038,7 +1036,6 @@ async def _run_check(
     timeout: float,
     concurrency: int,
 ) -> CheckResult:
-    import asyncio
 
     norm_q = normalize_name(name)
     warnings = validate_name(name)
@@ -1233,8 +1230,6 @@ def _configure_logging(verbose: bool) -> None:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    import asyncio
-    import json
 
     _configure_logging(args.verbose)
     recommend = None
@@ -1299,7 +1294,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_index(args: argparse.Namespace) -> int:
-    import json
 
     _configure_logging(args.verbose)
     try:

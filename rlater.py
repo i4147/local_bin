@@ -55,7 +55,6 @@ from urllib.request import Request, urlopen
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

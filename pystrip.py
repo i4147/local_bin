@@ -28,7 +28,7 @@ from multiprocessing.pool import Pool as MpPool
 from multiprocessing.pool import ThreadPool
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from loguru import logger
 
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from libcst import CSTTransformer
 
 
-__version__ = "2.0.0"
+__version__: str = "2.0.0"
 
 _Edit = tuple[int, int, bytes]
 

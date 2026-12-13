@@ -27,7 +27,6 @@ from pathlib import Path
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -188,4 +187,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

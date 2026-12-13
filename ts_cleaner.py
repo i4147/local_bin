@@ -19,7 +19,6 @@ from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser
 
-
 logger.remove()
 logger.add(
     sys.stderr,

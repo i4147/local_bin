@@ -28,6 +28,10 @@ timeout 60 kubectl logs -f ... | python logfold.py --stream --json --exit-after 
 
 from __future__ import annotations
 
+import json
+import time
+from datetime import datetime
+
 import argparse
 import re
 import sys
@@ -40,12 +44,12 @@ from typing import Any, Iterator, Optional
 # Constants / defaults
 # ---------------------------------------------------------------------------
 
-DEFAULT_DEPTH = 4
-DEFAULT_SIM_TH = 0.5
-DEFAULT_MAX_CHILDREN = 100
-DEFAULT_MAX_TEMPLATES = 10_000
-DEFAULT_TRUNCATE = 4096
-KEEP_TOKENS = {"ERROR", "WARN", "WARNING", "FATAL", "CRITICAL", "INFO", "DEBUG", "TRACE"}
+DEFAULT_DEPTH: int = 4
+DEFAULT_SIM_TH: float = 0.5
+DEFAULT_MAX_CHILDREN: int = 100
+DEFAULT_MAX_TEMPLATES: int = 10_000
+DEFAULT_TRUNCATE: int = 4096
+KEEP_TOKENS: set[str] = {"ERROR", "WARN", "WARNING", "FATAL", "CRITICAL", "INFO", "DEBUG", "TRACE"}
 
 # ---------------------------------------------------------------------------
 # Masking
@@ -102,7 +106,6 @@ def tokenize_and_mask(line: str, keep: set[str]) -> list[str]:
 
 
 def try_parse_json(line: str) -> Optional[dict]:
-    import json
 
     line = line.strip()
     if not (line.startswith("{") and line.endswith("}")):
@@ -115,7 +118,6 @@ def try_parse_json(line: str) -> Optional[dict]:
 
 def extract_message_from_json(obj: dict) -> tuple[str, dict]:
     """Return (message, meta) where meta holds level/service etc."""
-    import json
 
     msg = None
     for key in ("message", "msg", "log", "text", "event"):
@@ -214,7 +216,7 @@ class Template:
 class Node:
     __slots__ = ("depth", "digit", "children", "templates")
 
-    def __init__(self, depth: int = 0, digit: Optional[int] = None):
+    def __init__(self, depth: int = 0, digit: Optional[int] = None) -> None:
         self.depth = depth
         self.digit = digit  # length group at root level
         self.children: dict[Any, Node] = {}
@@ -229,7 +231,7 @@ class Drain:
         max_children: int = DEFAULT_MAX_CHILDREN,
         max_templates: int = DEFAULT_MAX_TEMPLATES,
         keep_tokens: Optional[set[str]] = None,
-    ):
+    ) -> None:
         self.depth = depth
         self.sim_th = sim_th
         self.max_children = max_children
@@ -436,7 +438,6 @@ def process_line(
 
 
 def load_baseline(path: Path) -> set[str]:
-    import json
 
     data = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(data, list):
@@ -447,8 +448,6 @@ def load_baseline(path: Path) -> set[str]:
 
 
 def save_baseline(path: Path, templates: list[Template]) -> None:
-    import json
-    from datetime import datetime
 
     payload = {
         "generated_at": datetime.utcnow().isoformat() + "Z",
@@ -472,7 +471,6 @@ def render_human(templates: list[Template], keep_examples: bool = True) -> str:
 
 
 def render_json(templates: list[Template]) -> str:
-    import json
 
     return json.dumps([t.to_dict() for t in templates if t.id != -1], indent=2)
 
@@ -533,7 +531,6 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    import time
 
     args = parse_args(argv)
 

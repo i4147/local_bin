@@ -17,6 +17,7 @@ import ast
 import sys
 import sysconfig
 from pathlib import Path
+from typing import Iterator
 
 # Modules that are always available (built into the interpreter, not on disk).
 BUILTIN_MODULES = set(sys.builtin_module_names)
@@ -72,7 +73,7 @@ def is_stdlib_only(file_path: Path) -> tuple[bool, list[str]]:
     return (not offending), offending
 
 
-def iter_python_files(paths: list[Path]):
+def iter_python_files(paths: list[Path]) -> Iterator[Path]:
     """Yield .py files from the given paths (files or directories)."""
     for path in paths:
         if path.is_file():

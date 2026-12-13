@@ -21,7 +21,6 @@ from typing import Any, Iterator
 import libcst as cst
 from loguru import logger
 
-
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4
 GREEN, RED, CYAN, BOLD, RESET = "\033[32m", "\033[31m", "\033[36m", "\033[1m", "\033[0m"

@@ -18,7 +18,6 @@ from typing import Any, NoReturn
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

@@ -4,6 +4,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
+import struct
+import tarfile
+import tempfile
+import time
+from multiprocessing import Pool, cpu_count
+
 import argparse
 import multiprocessing as mp
 import sys
@@ -13,7 +22,6 @@ from pathlib import Path
 
 import brotli
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -129,7 +137,6 @@ class ParallelBrotliCompressor:
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> None:
         "Initialize the instance state from the supplied arguments."
-        from multiprocessing import cpu_count
 
         if not 0 <= quality <= 11:
             msg = "quality must be between 0 and 11"
@@ -145,8 +152,6 @@ class ParallelBrotliCompressor:
 
     def compress_file(self, input_path: str, output_path: str) -> None:
         """Compress file."""
-        import struct
-        from multiprocessing import Pool
 
         in_path: Path = Path(input_path)
         out_path: Path = Path(output_path)
@@ -178,7 +183,6 @@ class ParallelBrotliCompressor:
 
     @staticmethod
     def decompress_file(input_path: str, output_path: str) -> None:
-        import struct
 
         with open(input_path, "rb") as f_in, open(output_path, "wb") as f_out:
             magic: bytes = f_in.read(len(ParallelBrotliCompressor.MAGIC))
@@ -197,8 +201,6 @@ class ParallelBrotliCompressor:
 
     def compress_bytes(self, data: bytes) -> bytes:
         """Compress bytes."""
-        import os
-        import tempfile
 
         with tempfile.NamedTemporaryFile(delete=False) as tmp_in:
             tmp_in.write(data)
@@ -282,7 +284,6 @@ def relative_display(path: Path, directory: Path) -> str:
 
 
 def _hash_file(path: Path) -> str:
-    import hashlib
 
     hasher = hashlib.sha256()
     with open(path, "rb") as f:
@@ -319,8 +320,6 @@ def decompress_with_parallel(
     hash_output: bool,
     allow_truncated: bool = False,
 ) -> tuple[int, str | None]:
-    import os
-    import tempfile
 
     tmp_path: Path | None = None
     target: Path
@@ -348,8 +347,6 @@ def decompress_with_parallel(
 
 
 def tar_directory(directory: Path, output_path: Path, delete_original: bool = False) -> tuple[int, bool]:
-    import shutil
-    import tarfile
 
     try:
         with tarfile.open(output_path, "w") as tar:
@@ -375,7 +372,6 @@ def compress_file_streaming(
     workers: int = 1,
 ) -> CompressionResult:
     """Compress file streaming."""
-    import time
 
     start_time: float = time.time()
     try:
@@ -437,7 +433,6 @@ def decompress_file_streaming(
     allow_truncated: bool = False,
     workers: int = 1,
 ) -> CompressionResult:
-    import time
 
     start_time: float = time.time()
     try:
@@ -482,7 +477,6 @@ def decompress_file_streaming(
 
 def untar_file(tar_path: Path, extract_dir: Path, delete_tar: bool = False) -> bool:
     """Return whether untar file."""
-    import tarfile
 
     try:
         with tarfile.open(tar_path, "r") as tar:
@@ -1232,7 +1226,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     "Run the command-line interface."
-    import time
+
     from dh import MAX_WORKERS
 
     parser = _build_parser()

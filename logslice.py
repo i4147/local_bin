@@ -4,17 +4,24 @@
 
 from __future__ import annotations
 
+import argparse
+import concurrent.futures
+import json
+import sys
+import warnings
+from datetime import timedelta
+from zoneinfo import ZoneInfoNotFoundError
+
 import re
 from collections import Counter, deque
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Iterable, Callable
 from zoneinfo import ZoneInfo
 
-
-READ_BUFFER = 4 * 1024 * 1024
-SAMPLE_LINES = 200
+READ_BUFFER: int = 4 * 1024 * 1024
+SAMPLE_LINES: int = 200
 UTC = timezone.utc
 
 # Timestamp patterns are anchored at the start of a line so that timestamps
@@ -90,7 +97,6 @@ def _find_json_timestamp(obj: object) -> object | None:
 
 
 def _parse_json(line: bytes, tz: timezone | ZoneInfo, _: int) -> datetime | None:
-    import json
 
     try:
         obj = json.loads(line)
@@ -134,7 +140,7 @@ def _make_pattern(name: str, regex: bytes, parser: Callable, specificity: int) -
     return Pattern(name, compiled, lambda line, tz, year: parser(compiled.match(line), tz, year), specificity)
 
 
-PATTERNS = [
+PATTERNS: list[Pattern] = [
     _make_pattern("RFC 5424", rb"^<\d{1,3}>\d+\s+([0-9T:.,+\-Z]+)", _parse_iso, 110),
     _make_pattern("Common Log Format", rb"^\d{1,2}/[A-Za-z]{3}/\d{4}:\d\d:\d\d:\d\d\s+[+-]\d{4}", _parse_clf, 100),
     _make_pattern(
@@ -205,7 +211,6 @@ def parse_boundary(
     default_date: date | None = None,
 ) -> datetime:
     """Parse an ISO timestamp, a time of day, or a signed relative duration."""
-    from datetime import timedelta
 
     relative = re.fullmatch(r"([+-])(\d+(?:\.\d+)?)([smhd])", text.strip(), re.I)
     if relative:
@@ -297,7 +302,7 @@ def _sorted_seek_offset(
 
 
 def _iter_records(
-    stream,
+    stream: Iterable[Any],
     path: str,
     pattern: Pattern,
     tz: timezone | ZoneInfo,
@@ -411,8 +416,6 @@ def _scan_file(
 
 
 def _make_tz(value: str | None) -> timezone | ZoneInfo:
-    import argparse
-    from zoneinfo import ZoneInfoNotFoundError
 
     if not value:
         return UTC
@@ -436,11 +439,6 @@ def _print_stats(histogram: Counter) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-    import concurrent.futures
-    import json
-    import sys
-    import warnings
 
     parser = argparse.ArgumentParser(
         prog="logslice",

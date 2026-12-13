@@ -46,7 +46,6 @@ from typing import Any, Literal, TypeAlias
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

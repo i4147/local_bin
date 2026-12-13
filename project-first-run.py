@@ -22,8 +22,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-
-SKIP_DIRS = {
+SKIP_DIRS: set[str] = {
     ".git",
     ".hg",
     ".svn",
@@ -38,10 +37,10 @@ SKIP_DIRS = {
     "dist",
     "build",
 }
-MAX_READ_BYTES = 1_000_000
-MAX_SCAN_FILES = 5_000
+MAX_READ_BYTES: int = 1_000_000
+MAX_SCAN_FILES: int = 5_000
 
-LOCKFILES = {
+LOCKFILES: dict[str, str] = {
     "uv.lock": "uv",
     "poetry.lock": "poetry",
     "Pipfile.lock": "pipenv",

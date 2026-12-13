@@ -30,7 +30,6 @@ from libcst.metadata.scope_provider import (
 )
 from loguru import logger
 
-
 OwnerNode = cst.FunctionDef | cst.ClassDef
 OwnerScope = FunctionScope | ClassScope
 SmallImport = cst.Import | cst.ImportFrom

@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Iterable, Optional, Sequence
 
-
 __version__: str = "1.0.0"
 
 PROG: str = "cclean"

@@ -49,7 +49,6 @@ from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
-
 _msgpack: Any
 try:
     import msgpack as _msgpack

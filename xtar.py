@@ -25,7 +25,6 @@ import py7zr
 import zstandard
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,

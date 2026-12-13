@@ -22,7 +22,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-
 APP_DIR: str = ".download-sort"
 CHUNK_SIZE: int = 1024 * 1024
 

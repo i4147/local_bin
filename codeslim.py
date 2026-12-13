@@ -27,7 +27,6 @@ import libcst as cst
 from libcst.metadata import MetadataWrapper, ParentNodeProvider, PositionProvider
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -3687,7 +3686,7 @@ DEMO_PACKAGE: OrderedDict[str, str] = OrderedDict([
 
 
         if __name__ == "__main__":
-            main()
+            sys.exit(main())
     """,
     ),
 ])

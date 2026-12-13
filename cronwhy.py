@@ -17,7 +17,6 @@ from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -371,7 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-d", "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions"
     )
     parser.add_argument("-j", "--json", action="store_true", default=False, help="Emit JSON output")
-    parser.add_argument( "--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
+    parser.add_argument("--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
     return parser
 
 

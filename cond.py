@@ -20,12 +20,18 @@ Python processes. See --help for limitations.
 
 from __future__ import annotations
 
+import argparse
+import base64
+import os
+import subprocess
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+
 import sys
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -79,8 +85,6 @@ def process_module(task: Any) -> tuple[dict[str, str],]:
 
 
 def collect(root: Path, output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    import base64
-    from concurrent.futures import ProcessPoolExecutor
 
     if not (root / "__init__.py").is_file():
         msg = "Input must be a regular package directory containing __init__.py"
@@ -251,9 +255,6 @@ def render(name: str, modules: dict[str, Any], data: str) -> str:
 
 
 def verify(root: Path, output: Path) -> None:
-    import os
-    import subprocess
-    import tempfile
 
     # A differential smoke test, not proof of full behavioral equivalence.
     probe = r"""import importlib, json, sys
@@ -295,8 +296,6 @@ print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in d
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-    import subprocess
 
     parser = argparse.ArgumentParser(
         description=__doc__,

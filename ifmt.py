@@ -1,6 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
 from __future__ import annotations
+
+import ast
+import concurrent.futures
+import difflib
+import os
+import sys
+import time
 
 import argparse
 from dataclasses import dataclass
@@ -8,30 +14,10 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 import libcst as cst
-
+from dh import SKIP_DIRS
 
 DEFAULT_INDENT_WIDTH: int = 4
 DEFAULT_MAX_LINE_LENGTH: int = 120
-
-IGNORED_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".env",
-    "env",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".tox",
-    ".nox",
-    ".eggs",
-    "node_modules",
-    "build",
-    "dist",
-})
 
 
 class VerificationError(RuntimeError):
@@ -134,7 +120,6 @@ _ANSI_CYAN: str = "\033[36m"
 
 
 def _supports_color(stream: object, mode: ColorMode) -> bool:
-    import os
 
     if mode == "always":
         return True
@@ -531,7 +516,12 @@ class _SingleLineFlattener(cst.CSTTransformer):
 
 
 class CustomFormatterTransformer(cst.CSTTransformer):
-    """Module-level LibCST transformer enforcing single-line functions and collections."""
+    """Module-level LibCST transformer enforcing horizontal (single-line) constructs.
+
+    Flattens every expression, statement, call, subscript, comprehension,
+    collection literal, decorator, function header, and compound-statement header
+    onto a single line. Block structure (indentation) is preserved.
+    """
 
     def __init__(self, config: FormatterConfig) -> None:
         super().__init__()
@@ -558,7 +548,9 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         self._record_comments(flattener.extracted_comments)
         return flattened
 
-    # Statement scopes for hoisted comments ---------------------------------
+    # ------------------------------------------------------------------
+    # Statement scopes for hoisted comments
+    # ------------------------------------------------------------------
 
     def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
         self._push_comment_scope()
@@ -569,7 +561,8 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.SimpleStatementLine,
         updated_node: cst.SimpleStatementLine,
     ) -> cst.SimpleStatementLine:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattened = self._flatten_subtree(updated_node)
+        return self._pop_and_attach_leading_lines(flattened)  # type: ignore[return-value]
 
     def visit_Decorator(self, node: cst.Decorator) -> bool | None:
         self._push_comment_scope()
@@ -580,7 +573,8 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.Decorator,
         updated_node: cst.Decorator,
     ) -> cst.Decorator:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattened = self._flatten_subtree(updated_node)
+        return self._pop_and_attach_leading_lines(flattened)  # type: ignore[return-value]
 
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
         self._push_comment_scope()
@@ -654,7 +648,20 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.ClassDef,
         updated_node: cst.ClassDef,
     ) -> cst.ClassDef:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_decorators = tuple(d.visit(flattener) for d in updated_node.decorators)
+        new_bases = tuple(b.visit(flattener) for b in updated_node.bases)
+        new_keywords = tuple(k.visit(flattener) for k in updated_node.keywords)
+        type_params = getattr(updated_node, "type_parameters", None)
+        new_type_params = type_params.visit(flattener) if type_params is not None else type_params
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(
+            decorators=new_decorators,
+            bases=new_bases,
+            keywords=new_keywords,
+            type_parameters=new_type_params,
+        )
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_If(self, node: cst.If) -> bool | None:
         self._push_comment_scope()
@@ -665,7 +672,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.If,
         updated_node: cst.If,
     ) -> cst.If:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_test = updated_node.test.visit(flattener)
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(test=new_test)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_Else(self, node: cst.Else) -> bool | None:
         self._push_comment_scope()
@@ -687,7 +698,12 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.For,
         updated_node: cst.For,
     ) -> cst.For:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_target = updated_node.target.visit(flattener)
+        new_iter = updated_node.iter.visit(flattener)
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(target=new_target, iter=new_iter)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_While(self, node: cst.While) -> bool | None:
         self._push_comment_scope()
@@ -698,7 +714,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.While,
         updated_node: cst.While,
     ) -> cst.While:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_test = updated_node.test.visit(flattener)
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(test=new_test)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_With(self, node: cst.With) -> bool | None:
         self._push_comment_scope()
@@ -709,7 +729,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.With,
         updated_node: cst.With,
     ) -> cst.With:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_items = tuple(item.visit(flattener) for item in updated_node.items)
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(items=new_items)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_Try(self, node: cst.Try) -> bool | None:
         self._push_comment_scope()
@@ -742,7 +766,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.ExceptHandler,
         updated_node: cst.ExceptHandler,
     ) -> cst.ExceptHandler:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_type = updated_node.type.visit(flattener) if updated_node.type is not None else None
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(type=new_type)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_ExceptStarHandler(self, node: cst.ExceptStarHandler) -> bool | None:
         self._push_comment_scope()
@@ -753,7 +781,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.ExceptStarHandler,
         updated_node: cst.ExceptStarHandler,
     ) -> cst.ExceptStarHandler:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_type = updated_node.type.visit(flattener) if updated_node.type is not None else None
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(type=new_type)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_Finally(self, node: cst.Finally) -> bool | None:
         self._push_comment_scope()
@@ -775,7 +807,11 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.Match,
         updated_node: cst.Match,
     ) -> cst.Match:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_subject = updated_node.subject.visit(flattener)
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(subject=new_subject)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
     def visit_MatchCase(self, node: cst.MatchCase) -> bool | None:
         self._push_comment_scope()
@@ -786,9 +822,88 @@ class CustomFormatterTransformer(cst.CSTTransformer):
         original_node: cst.MatchCase,
         updated_node: cst.MatchCase,
     ) -> cst.MatchCase:
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
+        flattener = _SingleLineFlattener()
+        new_pattern = updated_node.pattern.visit(flattener)
+        new_guard = updated_node.guard.visit(flattener) if updated_node.guard is not None else None
+        self._record_comments(flattener.extracted_comments)
+        result = updated_node.with_changes(pattern=new_pattern, guard=new_guard)
+        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
 
-    # Collection literal rules ----------------------------------------------
+    # ------------------------------------------------------------------
+    # Expression-level flattening (covers calls / subscripts / comprehensions
+    # in positions not wrapped by a SimpleStatementLine)
+    # ------------------------------------------------------------------
+
+    def leave_Call(
+        self,
+        original_node: cst.Call,
+        updated_node: cst.Call,
+    ) -> cst.Call:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_Subscript(
+        self,
+        original_node: cst.Subscript,
+        updated_node: cst.Subscript,
+    ) -> cst.Subscript:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_ListComp(
+        self,
+        original_node: cst.ListComp,
+        updated_node: cst.ListComp,
+    ) -> cst.ListComp:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_SetComp(
+        self,
+        original_node: cst.SetComp,
+        updated_node: cst.SetComp,
+    ) -> cst.SetComp:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_DictComp(
+        self,
+        original_node: cst.DictComp,
+        updated_node: cst.DictComp,
+    ) -> cst.DictComp:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_GeneratorExp(
+        self,
+        original_node: cst.GeneratorExp,
+        updated_node: cst.GeneratorExp,
+    ) -> cst.GeneratorExp:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    def leave_Lambda(
+        self,
+        original_node: cst.Lambda,
+        updated_node: cst.Lambda,
+    ) -> cst.Lambda:
+        flattened = self._flatten_subtree(updated_node)
+        params = flattened.params
+        has_params = bool(
+            params.posonly_params
+            or not isinstance(params.posonly_ind, cst.MaybeSentinel)
+            or params.params
+            or not isinstance(params.star_arg, cst.MaybeSentinel)
+            or params.kwonly_params
+            or not isinstance(params.star_kwarg, cst.MaybeSentinel)
+        )
+        changes: dict[str, object] = {
+            "colon": flattened.colon.with_changes(
+                whitespace_before=_no_space(),
+                whitespace_after=_single_space(),
+            )
+        }
+        if hasattr(flattened, "whitespace_after_lambda"):
+            changes["whitespace_after_lambda"] = _single_space() if has_params else _no_space()
+        return flattened.with_changes(**changes)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Collection literals (delegate to the generic flattener)
+    # ------------------------------------------------------------------
 
     def leave_List(
         self,
@@ -818,16 +933,20 @@ class CustomFormatterTransformer(cst.CSTTransformer):
     ) -> cst.Set:
         return self._flatten_subtree(updated_node)  # type: ignore[return-value]
 
-    def leave_Call(
-        self,
-        original_node: cst.Call,
-        updated_node: cst.Call,
-    ) -> cst.Call:
-        if _is_set_or_frozenset_call(updated_node):
-            return self._flatten_subtree(updated_node)  # type: ignore[return-value]
-        return updated_node
+    # ------------------------------------------------------------------
+    # One-line compound suites (e.g. ``if x: pass``)
+    # ------------------------------------------------------------------
 
-    # Indentation normalization ---------------------------------------------
+    def leave_SimpleStatementSuite(
+        self,
+        original_node: cst.SimpleStatementSuite,
+        updated_node: cst.SimpleStatementSuite,
+    ) -> cst.SimpleStatementSuite:
+        return self._flatten_subtree(updated_node)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Indentation normalization
+    # ------------------------------------------------------------------
 
     def leave_IndentedBlock(
         self,
@@ -845,12 +964,23 @@ class CustomFormatterTransformer(cst.CSTTransformer):
 
 
 class _SingleLineRuleVerifier(cst.CSTVisitor):
-    """Verifies that no FunctionDef header, List, Dict, or Tuple spans multiple lines."""
+    """Verifies that every flattened construct actually occupies one line.
+
+    In addition to expression-level checks (calls, subscripts, comprehensions,
+    collections) it also verifies that every ``SimpleStatementLine`` and every
+    compound-statement *header* is free of newline whitespace.
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self._single_line_depth = 0
         self.violations: list[str] = []
+
+    def _enter(self) -> None:
+        self._single_line_depth += 1
+
+    def _exit(self) -> None:
+        self._single_line_depth -= 1
 
     def visit_ParenthesizedWhitespace(self, node: cst.ParenthesizedWhitespace) -> bool | None:
         if self._single_line_depth > 0:
@@ -862,45 +992,119 @@ class _SingleLineRuleVerifier(cst.CSTVisitor):
             self.violations.append("Found newline inside SimpleWhitespace within single-line construct.")
         return True
 
-    def visit_List(self, node: cst.List) -> bool | None:
-        self._single_line_depth += 1
+    # -- simple statements -------------------------------------------------
+
+    def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
+        self._enter()
         return True
 
-    def leave_List(self, node: cst.List) -> None:
-        self._single_line_depth -= 1
+    def leave_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> None:
+        self._exit()
 
-    def visit_Dict(self, node: cst.Dict) -> bool | None:
-        self._single_line_depth += 1
+    def visit_SimpleStatementSuite(self, node: cst.SimpleStatementSuite) -> bool | None:
+        self._enter()
         return True
 
-    def leave_Dict(self, node: cst.Dict) -> None:
-        self._single_line_depth -= 1
+    def leave_SimpleStatementSuite(self, node: cst.SimpleStatementSuite) -> None:
+        self._exit()
 
-    def visit_Tuple(self, node: cst.Tuple) -> bool | None:
-        self._single_line_depth += 1
-        return True
-
-    def leave_Tuple(self, node: cst.Tuple) -> None:
-        self._single_line_depth -= 1
-
-    def visit_Set(self, node: cst.Set) -> bool | None:
-        self._single_line_depth += 1
-        return True
-
-    def leave_Set(self, node: cst.Set) -> None:
-        self._single_line_depth -= 1
+    # -- expressions -------------------------------------------------------
 
     def visit_Call(self, node: cst.Call) -> bool | None:
-        if _is_set_or_frozenset_call(node):
-            self._single_line_depth += 1
+        self._enter()
         return True
 
     def leave_Call(self, node: cst.Call) -> None:
-        if _is_set_or_frozenset_call(node):
-            self._single_line_depth -= 1
+        self._exit()
+
+    def visit_Subscript(self, node: cst.Subscript) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_Subscript(self, node: cst.Subscript) -> None:
+        self._exit()
+
+    def visit_List(self, node: cst.List) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_List(self, node: cst.List) -> None:
+        self._exit()
+
+    def visit_Dict(self, node: cst.Dict) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_Dict(self, node: cst.Dict) -> None:
+        self._exit()
+
+    def visit_Tuple(self, node: cst.Tuple) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_Tuple(self, node: cst.Tuple) -> None:
+        self._exit()
+
+    def visit_Set(self, node: cst.Set) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_Set(self, node: cst.Set) -> None:
+        self._exit()
+
+    def visit_ListComp(self, node: cst.ListComp) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_ListComp(self, node: cst.ListComp) -> None:
+        self._exit()
+
+    def visit_SetComp(self, node: cst.SetComp) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_SetComp(self, node: cst.SetComp) -> None:
+        self._exit()
+
+    def visit_DictComp(self, node: cst.DictComp) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_DictComp(self, node: cst.DictComp) -> None:
+        self._exit()
+
+    def visit_GeneratorExp(self, node: cst.GeneratorExp) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_GeneratorExp(self, node: cst.GeneratorExp) -> None:
+        self._exit()
+
+    def visit_Lambda(self, node: cst.Lambda) -> bool | None:
+        self._enter()
+        return True
+
+    def leave_Lambda(self, node: cst.Lambda) -> None:
+        self._exit()
+
+    # -- compound-statement headers ----------------------------------------
+
+    def _check_header_fields(self, node: cst.CSTNode, field_names: Sequence[str]) -> None:
+        sub = _SingleLineRuleVerifier()
+        sub._single_line_depth = 1
+        for name in field_names:
+            val = getattr(node, name, None)
+            if val is None or isinstance(val, cst.MaybeSentinel):
+                continue
+            if isinstance(val, cst.CSTNode):
+                val.visit(sub)
+            elif isinstance(val, (list, tuple)):
+                for item in val:
+                    if isinstance(item, cst.CSTNode):
+                        item.visit(sub)
+        self.violations.extend(sub.violations)
 
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
-        # Check FunctionDef header fields explicitly without entering decorators/body.
         header_verifier = _SingleLineRuleVerifier()
         header_verifier._single_line_depth = 1
         if _ws_has_newline(node.whitespace_after_def) or _ws_has_newline(node.whitespace_after_name):
@@ -919,10 +1123,48 @@ class _SingleLineRuleVerifier(cst.CSTVisitor):
         self.violations.extend(header_verifier.violations)
         return True
 
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
+        fields: list[str] = ["decorators", "bases", "keywords"]
+        if hasattr(node, "type_parameters"):
+            fields.append("type_parameters")
+        self._check_header_fields(node, fields)
+        return True
+
+    def visit_If(self, node: cst.If) -> bool | None:
+        self._check_header_fields(node, ["test"])
+        return True
+
+    def visit_For(self, node: cst.For) -> bool | None:
+        self._check_header_fields(node, ["target", "iter"])
+        return True
+
+    def visit_While(self, node: cst.While) -> bool | None:
+        self._check_header_fields(node, ["test"])
+        return True
+
+    def visit_With(self, node: cst.With) -> bool | None:
+        self._check_header_fields(node, ["items"])
+        return True
+
+    def visit_ExceptHandler(self, node: cst.ExceptHandler) -> bool | None:
+        self._check_header_fields(node, ["type"])
+        return True
+
+    def visit_ExceptStarHandler(self, node: cst.ExceptStarHandler) -> bool | None:
+        self._check_header_fields(node, ["type"])
+        return True
+
+    def visit_Match(self, node: cst.Match) -> bool | None:
+        self._check_header_fields(node, ["subject"])
+        return True
+
+    def visit_MatchCase(self, node: cst.MatchCase) -> bool | None:
+        self._check_header_fields(node, ["pattern", "guard"])
+        return True
+
 
 def verify_formatted_code(original_bytes: bytes, formatted_bytes: bytes) -> None:
     """Verify syntax, AST semantic equivalence, and formatting rules before writing."""
-    import ast
 
     try:
         formatted_ast = ast.parse(formatted_bytes)
@@ -964,8 +1206,6 @@ def _find_long_lines(formatted_bytes: bytes, encoding: str, max_line_length: int
 
 
 def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
-    import difflib
-    import time
 
     file_path_str, config = args
     file_path = Path(file_path_str)
@@ -1013,7 +1253,6 @@ def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
 
 def discover_python_files(inputs: Sequence[str]) -> list[Path]:
     """Resolve input files/directories into a sorted, deduplicated list of Python files."""
-    import os
 
     targets = [Path(p) for p in inputs] if inputs else [Path(".")]
     seen: set[Path] = set()
@@ -1029,7 +1268,7 @@ def discover_python_files(inputs: Sequence[str]) -> list[Path]:
                 files.append(target)
         elif target.is_dir():
             for root, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS and not d.endswith(".egg-info"))
+                dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".dist-info"))
                 for filename in sorted(filenames):
                     if filename.endswith(".py"):
                         candidate = Path(root) / filename
@@ -1044,8 +1283,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="custom_formatter.py",
         description=(
-            "Format Python files using LibCST with single-line function definitions, "
-            "single-line lists/dicts/tuples/sets/frozensets, indent width 4, and max line length 120."
+            "Format Python files using LibCST with horizontal (single-line) constructs: "
+            "function defs, calls, subscripts, comprehensions, collections, and all compound "
+            "statement headers are collapsed onto one line. Indent width 4, max line length 120."
         ),
     )
     parser.add_argument(
@@ -1121,9 +1361,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    import concurrent.futures
-    import os
-    import sys
 
     parser = build_arg_parser()
     args = parser.parse_args(argv)

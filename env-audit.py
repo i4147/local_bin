@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 DEFAULT_IGNORES: set[str] = {
     "CI",
     "PATH",
@@ -755,7 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("-s", "--source")
     check.add_argument("-S", "--strict", action="store_true")
     check.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
-    check.add_argument( "--show-values", action="store_true")
+    check.add_argument("--show-values", action="store_true")
     check.add_argument("-y", "--yes", action="store_true")
     check.set_defaults(func=_check_command)
 

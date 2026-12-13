@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+
 import builtins
 import contextlib
 import ctypes
@@ -2346,7 +2347,7 @@ def main(argv: list[str]) -> int:
             goto = (int(m.group(1)), int(m.group(2) or 1))
         elif a in ("-d", "--debug"):
             dbg = True
-        elif a in ( "--help"):
+        elif a in ("--help"):
             print(__doc__)
             return 0
         elif a != "--":

@@ -23,6 +23,14 @@ Examples:
 
 from __future__ import annotations
 
+import copy
+import json
+import os
+import shutil
+import subprocess
+import tomllib
+from dataclasses import asdict
+
 import argparse
 import sys
 import urllib.error
@@ -105,7 +113,6 @@ def discover(root: Path, depth_limit: int = 8, follow: bool = False) -> list[Pat
     found: list[Path] = []
 
     def walk(directory: Path, depth: int) -> None:
-        import os
 
         try:
             entries = list(os.scandir(directory))
@@ -191,7 +198,6 @@ def load_baseline(value: str | None, cwd: Path) -> tuple[Any, str]:
 
 
 def load_policy(root: Path) -> dict[str, Any]:
-    import tomllib
 
     path = root / "hookfleet.toml"
     if not path.is_file():
@@ -281,7 +287,6 @@ def compare(
 
 
 def _copy_yaml_value(value: Any) -> Any:
-    import copy
 
     return copy.deepcopy(value)
 
@@ -418,7 +423,6 @@ def write_config(path: Path, document: dict[str, Any]) -> None:
 
 def verify_tag(remote: str, rev: str) -> tuple[bool, str]:
     """Check that the requested revision exists as a remote Git tag."""
-    import subprocess
 
     command = [
         "git",
@@ -455,8 +459,6 @@ def pin_config(document: dict[str, Any], hook_id: str, rev: str) -> int:
 
 def run_precommit(path: Path, autoupdate: bool) -> list[str]:
     """Run post-write maintenance; return human-readable problems or skip notes."""
-    import shutil
-    import subprocess
 
     executable = shutil.which("pre-commit")
     if executable is None:
@@ -492,8 +494,6 @@ def run_precommit(path: Path, autoupdate: bool) -> list[str]:
 
 
 def format_findings(findings: list[Finding], output_format: str) -> str:
-    import json
-    from dataclasses import asdict
 
     if output_format == "json":
         return json.dumps([asdict(item) for item in findings], indent=2)
@@ -568,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pin_parser = subparsers.add_parser("pin", help="pin a hook revision across repositories")
     add_common_options(pin_parser)
-    pin_parser.add_argument( "--hook", required=True, help="hook id to pin")
+    pin_parser.add_argument("--hook", required=True, help="hook id to pin")
     pin_parser.add_argument("-R", "--rev", required=True, help="tag/revision to pin")
     pin_parser.add_argument("-Y", "--yes", action="store_true", help="write changes (default is dry-run)")
 

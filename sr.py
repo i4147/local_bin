@@ -34,7 +34,6 @@ from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
 
-
 logger.remove()
 logger.add(
     sys.stderr,

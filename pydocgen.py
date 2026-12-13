@@ -19,7 +19,6 @@ import libcst as cst
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
