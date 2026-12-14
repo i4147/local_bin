@@ -23,24 +23,24 @@ Examples
 """
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date as date_cls
 import difflib
 import json as json_mod
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date as date_cls
-from pathlib import Path
 from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -101,38 +101,39 @@ Created on: @@DATE@@
 
 from __future__ import annotations
 
-import argparse
-import logging
 import sys
 from pathlib import Path
+from contextlib import suppress
+
+from loguru import logger
+from dh import get_files,mpf
 
 
-def setup_logging(verbose: bool = False) -> None:
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "-v", "--verbose", action="store_true", help="Enable debug logging"
-    )
-    return parser.parse_args(argv)
-
+def process_file(path:Path):
+    # insert your code here
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    setup_logging(args.verbose)
-    logging.info("Script started successfully.")
-    # TODO: add your logic here
+    args = sys.argv[1:]
+    cwd = Path.cwd()
+    files = []
+    if args:
+        for p in args:
+            path=Path(p)
+            if path.is_file():
+                files.append(path)
+            elif path.is_dir():
+                files.extend(get_files(path)
+    else:
+        files = get_files(cwd)
+
+    mpf(process_file, files)
+    
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with suppress(SystemExit):
+        raise SystemExit(main())
 '''
 
 PYTHON_TYPER: str = r'''#!/data/data/com.termux/files/usr/bin/env python
@@ -187,7 +188,6 @@ def setup_logging(verbose: bool = False) -> None:
         lambda msg: console.print(msg, end=""),
         level=level,
         colorize=True,
-        format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{message}</cyan>",
     )
 
 

@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
+import sys
 import os
 from multiprocessing import Pool
 from pathlib import Path
@@ -20,8 +20,6 @@ SKIP_DIRS = frozenset({
     ".ruff_cache",
     ".idea",
     ".vscode",
-    "build",
-    "dist",
     ".cache",
 })
 
@@ -74,7 +72,7 @@ def split_top_level(start: Path) -> tuple[list[Path], list[tuple[Path, int]]]:
 
 
 def main() -> None:
-    start = Path(".").resolve()
+    start = Path.cwd().resolve()
     subtrees, candidates = split_top_level(start)
 
     with Pool(4) as pool:
@@ -88,4 +86,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

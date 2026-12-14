@@ -35,6 +35,9 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
         if line.startswith("+"):
             out.append(line[1:])
             changed += 1
+        if line.startswith("-"):
+            changed += 1
+            continue
         else:
             out.append(line)
 

@@ -1,0 +1,64 @@
+#!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
+from secrets import randbelow
+import argparse
+import sys
+from dh import cprint
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Iterable, Iterator, Optional
+
+SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
+
+
+def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError) as exc:
+        return path, 0, f"{type(exc).__name__}: {exc}"
+
+    changed = 0
+    out = []
+    minus = []
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if not (SHEBANG in line):
+            continue
+        if not line.startswith("-"):
+            out.append(line)
+        else:
+            minus.append(line)
+
+    if not out:
+        return
+    r = randbelow(255)
+    g = randbelow(255)
+    b = randbelow(255)
+    for line in lines:
+        if line not in minus:
+            print(line)
+        else:
+            cprint(line, color=(r, g, b))
+    r = randbelow(255)
+    g = randbelow(255)
+    b = randbelow(255)
+    cprint("".join(out), color=(r, g, b))
+    ans = input()
+    if ans != "y":
+        return
+    try:
+        path.write_text("".join(out), encoding="utf-8")
+    except OSError as exc:
+        return
+
+    return
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    cwd = Path.cwd()
+    for f in cwd.rglob("*.py"):
+        process_file(f)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

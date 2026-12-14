@@ -25,7 +25,7 @@ from typing import Any, Iterable, Iterator, Sequence
 import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
-
+from loguru import logger
 
 __version__: str = "1.0.0"
 
@@ -2296,10 +2296,7 @@ def _read_setup_py(path: Path, meta: dict[str, Any]) -> None:
 # the runtime that the generated file carries
 ###############################################################################
 
-RUNTIME_HELPERS: str = r'''
-# ---------------------------------------------------------------------------
-# runtime helpers (used by the merged definitions below)
-# ---------------------------------------------------------------------------
+RUNTIME_HELPERS: str = r"""
 _PKG_SEP = "__"
 
 _PKG_FILES = [_PKG_SELF]
@@ -2317,7 +2314,6 @@ if not isinstance(_PKG_BUILTINS, dict):  # pragma: no cover
 
 
 class _PackageMissing:
-    """Sentinel for attributes that do not exist."""
 
     __slots__ = ()
 
@@ -2332,22 +2328,18 @@ _PKG_MISSING = _PackageMissing()
 
 
 def __pkg_name__():
-    """``__name__`` of the module currently being initialised."""
     return _PKG_CURRENT[0]
 
 
 def __pkg_file__():
-    """``__file__`` as seen from the module being initialised."""
     return _PKG_FILES[0]
 
 
 def __pkg_package__():
-    """``__package__`` as seen from the module being initialised."""
     return _PKG_PACKAGES[0]
 
 
 def __pkg_spec__():
-    """``__spec__`` as seen from the module being initialised."""
     module = _PKG_MODULES.get(_PKG_CURRENT[0])
     if module is None:
         return None
@@ -2355,7 +2347,6 @@ def __pkg_spec__():
 
 
 def __pkg_loader__():
-    """``__loader__`` as seen from the module being initialised."""
     module = _PKG_MODULES.get(_PKG_CURRENT[0])
     if module is None:
         return None
@@ -2363,7 +2354,6 @@ def __pkg_loader__():
 
 
 def __pkg_b64(text):
-    """Decode a base64 blob that may be wrapped over several lines."""
     if isinstance(text, str):
         text = "".join(text.split())
     import base64 as _b64
@@ -2372,7 +2362,6 @@ def __pkg_b64(text):
 
 
 def __pkg_module__(module_name, alias=None):
-    """The module object for one of the package's own modules."""
     module = _PKG_MODULES.get(module_name)
     if module is not None:
         return module
@@ -2380,7 +2369,6 @@ def __pkg_module__(module_name, alias=None):
 
 
 class _PkgModule:
-    """Fallback object for a module whose real object is not created yet."""
 
     def __init__(self, module_name, alias):
         self._pkg_mod_name = module_name
@@ -2437,7 +2425,6 @@ class _PkgModule:
 
 
 def __pkg_resolve(module_name, attr, description):
-    """Materialise one entry of ``_PKG_PUBLIC``."""
     if isinstance(description, str):
         return globals().get(description, _PKG_MISSING)
     if isinstance(description, tuple) and description:
@@ -2453,12 +2440,10 @@ def __pkg_resolve(module_name, attr, description):
 
 
 def _pkg_prefix(module_name):
-    """``a.b.c`` -> ``a__b__c__`` (the merged global prefix)."""
     return module_name.replace(".", _PKG_SEP) + _PKG_SEP
 
 
 def __pkg_dynamic__(module_name):
-    """Build the ``__getattr__`` installed on every merged module."""
     prefix = _pkg_prefix(module_name)
 
     def __getattr__(attr):
@@ -2486,7 +2471,6 @@ def __pkg_dynamic__(module_name):
 
 
 def __pkg_new_module(module_name, package=None, is_package=False):
-    """Create a module object backed by the merged namespace."""
     import types as _types
 
     module = _types.ModuleType(module_name)
@@ -2518,7 +2502,6 @@ def __pkg_new_module(module_name, package=None, is_package=False):
 
 
 def __pkg_register(module_name, module):
-    """Install a module object in sys.modules and update its parent."""
     import sys as _sys
 
     _PKG_MODULES[module_name] = module
@@ -2536,7 +2519,6 @@ def __pkg_register(module_name, module):
 
 
 def __pkg_fix_identities(identities):
-    """Restore ``__name__``/``__qualname__``/``__module__`` of merged objects."""
     import types as _types
 
     def fix(obj, name, module_name, qualname):
@@ -2568,13 +2550,6 @@ def __pkg_fix_identities(identities):
 
 
 def __pkg_all__(module_name, values):
-    """Compute a module's ``__all__`` in its own spelling.
-
-    The merged file cannot keep one ``__all__`` per module (the names would
-    collide), so each module's list is recomputed for the module object: a name
-    the module itself defines maps to the merged global that carries it, and
-    anything else stays as written.
-    """
     module = _PKG_MODULES.get(module_name)
     if module is None:
         return
@@ -2595,7 +2570,6 @@ def __pkg_all__(module_name, values):
 
 
 def __pkg_finalize():
-    """Populate every merged module object from the merged namespace."""
     import sys as _sys
 
     for module_name, table in _PKG_PUBLIC.items():
@@ -2631,7 +2605,6 @@ def __pkg_finalize():
 
 
 class _PkgLoader:
-    """Loader that lets pkgutil/importlib resource APIs see the inlined data."""
 
     def __init__(self, module_name):
         self._pkg_loader_name = module_name
@@ -2663,7 +2636,6 @@ _PKG_LOADER = _PkgLoader(_PKG_SELF)
 
 
 def _pkg_data_key(path):
-    """Map a filesystem-ish path onto an inlined data key."""
     if path in _PKG_DATA:
         return path
     text = str(path).replace("\\", "/")
@@ -2683,7 +2655,6 @@ def _pkg_data_bytes(key):
 
 
 class _PkgTraversable:
-    """``importlib.resources.abc.Traversable`` over the inlined data files."""
 
     def __init__(self, key=""):
         self._pkg_key = key
@@ -2769,7 +2740,6 @@ class _PkgTraversable:
 
 
 def __pkg_files(package=None):
-    """Replacement for ``importlib.resources.files``."""
     if package is None or package in (_PKG_SELF, __name__):
         return _PkgTraversable("")
     name = package if isinstance(package, str) else getattr(package, "__name__", "")
@@ -2802,7 +2772,6 @@ def __pkg_resource_path(package, resource):
 
 
 def __pkg_as_file(traversable):
-    """Context manager materialising inlined data as a real temporary file."""
     from contextlib import contextmanager
     import os as _os
     import tempfile as _tempfile
@@ -2826,7 +2795,6 @@ def __pkg_as_file(traversable):
 
 
 def __pkg_install_data():
-    """Point the importlib resource APIs at the inlined data files."""
     import importlib.resources as _resources
     import importlib.util as _util
     import pkgutil as _pkgutil
@@ -2852,7 +2820,6 @@ def __pkg_install_data():
 
 
 def _pkgutil_get_data(package, resource):
-    """Replacement for ``pkgutil.get_data``."""
     try:
         return __pkg_files(package).joinpath(resource).read_bytes()
     except (ModuleNotFoundError, FileNotFoundError):
@@ -2860,7 +2827,6 @@ def _pkgutil_get_data(package, resource):
 
 
 def _pkg_find_spec(name, package=None, target=None):
-    """``importlib.util.find_spec`` that knows about the merged modules."""
     import importlib.util as _util
 
     if name in _PKG_MODULE_NAMES:
@@ -2873,22 +2839,19 @@ def _pkg_find_spec(name, package=None, target=None):
             return _util.spec_from_loader(full, _PkgLoader(full),
                                          is_package=full in _PKG_PACKAGES)
     return _util.__pkg_original_find_spec(name, package, target)
-'''
+"""
 
 
-#: `_PKG_FUTURE_FEATURES` is filled in by the emitter
-RUNTIME_EXTRA: str = '''
+RUNTIME_EXTRA: str = """
 
 def __pkg_future(feature):
-    """The ``__future__`` feature object a module imported."""
     import __future__ as _future
 
     return getattr(_future, feature)
-'''
+"""
 
 
 def render_runtime(meta: dict[str, Any], pkg: Package) -> str:
-    """The bootstrap constants plus the shared runtime helpers."""
     header = "\n".join([
         "# " + "-" * 75,
         "# merged package bootstrap",
@@ -2905,8 +2868,6 @@ def render_runtime(meta: dict[str, Any], pkg: Package) -> str:
 
 
 class Emitter:
-    """Assembles the single file from the rewritten modules."""
-
     def __init__(
         self,
         pkg: Package,
@@ -2947,7 +2908,6 @@ class Emitter:
         self.late_definitions: list[Any] = []
         self.exported: set[str] = set()
 
-    # -- entry point -------------------------------------------------------
     def build(self) -> str:
         self.index.prepare()
         self.function_names = self._function_names()
@@ -2961,7 +2921,6 @@ class Emitter:
         self._emit_public_tables()
         return self._assemble()
 
-    # -- one module --------------------------------------------------------
     def _emit_module(self, module_name: str, mod: SourceFile) -> None:
         tree = mod.tree
         assert tree is not None
@@ -3021,7 +2980,6 @@ class Emitter:
                 self.buckets.setdefault(key, []).extend(values)
 
     def _bind_future_names(self, module_name: str, node: "cst.ImportFrom") -> None:
-        """``from __future__ import annotations`` binds ``annotations``."""
         if not isinstance(node.names, Sequence):
             return
         for alias in node.names:
@@ -3033,7 +2991,6 @@ class Emitter:
             self.future_bindings.setdefault(module_name, {})[local] = feature
 
     def _rebinding(self, module_name: str, node: "cst.Import | cst.ImportFrom") -> list[str]:
-        """Legacy names of module level imports, for dynamic lookups."""
         lines: list[str] = []
         for assignment in import_assignments(module_name, node, self.index, self.ext):
             if not isinstance(assignment.body[0], cst.Assign):
@@ -3072,6 +3029,7 @@ class Emitter:
                 bindings = scopes.module_scope.get(attr)
                 if any(binding.kind == "def" for binding in bindings):
                     names.add(ref.global_name)
+        logger.info(f"function names : {names}")
         return names
 
     def _render_into(
@@ -3584,7 +3542,7 @@ def _module_header(module_name: str, mod: SourceFile, doc: str) -> str:
     title = f"# ===== {module_name}  (from {mod.relpath}) "
     lines = [title + "=" * max(3, 76 - len(title))]
     if doc:
-        lines.append('"""' + doc.strip().replace('"""', "'''") + '"""')
+        lines.append('"""' + doc.strip().replace('"""', "'''") + '"""')  # editor ''' """
     return "\n".join(lines)
 
 
@@ -3627,12 +3585,13 @@ def register_import(
 # verification: compare the single file against the real package
 ###############################################################################
 
-VERIFY_SOURCE: str = """\
+VERIFY_SOURCE: str = """
 import importlib
 import json
 import os
 import sys
 import traceback
+from loguru import logger
 
 PKG = {package!r}
 EXTRA = {extra!r}
@@ -3712,7 +3671,7 @@ def main():
         importlib.import_module(PKG)
     except Exception:
         report["import_error"] = traceback.format_exc(limit=4)
-        print(json.dumps(report, sort_keys=True, default=str))
+        logger.info(json.dumps(report, sort_keys=True, default=str))
         return 1
     for name in [PKG] + [PKG + "." + extra for extra in EXTRA]:
         entry = {{}}
@@ -3737,7 +3696,7 @@ def main():
             entry["import"] = "error"
             entry["traceback"] = traceback.format_exc(limit=4)
         report["modules"][name] = entry
-    print(json.dumps(report, sort_keys=True, default=str))
+    logger.info(json.dumps(report, sort_keys=True, default=str))
     return 0
 
 
@@ -4731,7 +4690,11 @@ def consolidate(options: "Options") -> Path:
     if not any(mod.tree is not None for mod in pkg.modules.values()):
         die("none of the modules could be parsed")
     scopes = analyze_scopes(pkg)
+    logger.info("scopes")
+    logger.info(scopes)
     externals = ExternalRegistry()
+    logger.info("externals")
+    logger.info(externals)
     externals.check_availability = True
     externals.package_modules = pkg.modules
     index = PackageIndex(pkg, scopes, externals)

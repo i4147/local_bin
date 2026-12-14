@@ -272,8 +272,8 @@ class StmtEdit:
 
 @dataclass(slots=True)
 class Analysis:
-    findings = field(default_factory=list)
-    edits = field(default_factory=list)
+    findings: list = field(default_factory=list)
+    edits: list = field(default_factory=list)
 
     @property
     def removable(self):
