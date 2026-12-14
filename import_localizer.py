@@ -29,21 +29,17 @@ from pathlib import Path
 from typing import Any
 from dh import SKIP_DIRS, MAX_WORKERS
 
-try:
-    import libcst as cst
-    from libcst.metadata import MetadataWrapper, ScopeProvider
-    from libcst.metadata.scope_provider import (
-        AnnotationScope,
-        BuiltinAssignment,
-        ClassScope,
-        ComprehensionScope,
-        FunctionScope,
-        GlobalScope,
-        ImportAssignment,
-    )
-except ImportError as exc:
-    raise SystemExit("Missing dependency: libcst\nInstall it with: python -m pip install libcst") from exc
-
+import libcst as cst
+from libcst.metadata import MetadataWrapper, ScopeProvider
+from libcst.metadata.scope_provider import (
+    AnnotationScope,
+    BuiltinAssignment,
+    ClassScope,
+    ComprehensionScope,
+    FunctionScope,
+    GlobalScope,
+    ImportAssignment,
+)
 
 LOG = logging.getLogger("import-localizer")
 EXIT_OK = 0

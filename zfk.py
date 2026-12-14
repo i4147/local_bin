@@ -22,36 +22,14 @@ from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
 from pathlib import Path
 from typing import Iterable, Any
-
+from dh import SKIP_DIRS
 VERSION: str = "2.0.0"
-STATE_DIR_NAME: str = ".afk_cache"
+STATE_DIR_NAME: str = ".cache"
 CACHE_NAME: str = ".cache.json"
 UNDO_NAME: str = ".undo.json"
 JOURNAL_KEEP_SESSIONS: int = 10
 DEFAULT_WORKERS: int = 4
 DEFAULT_MAX_FILE_BYTES: int = 8 * 1024 * 1024
-DEFAULT_EXCLUDES: tuple[str, ...] = (
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".afk_cache",
-    ".nox",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "build",
-    "dist",
-    ".eggs",
-    "site-packages",
-    ".idea",
-    ".vscode",
-    STATE_DIR_NAME,
-)
 STR_TYPING_CALLS = frozenset({
     "cast",
     "TypeVar",
@@ -1424,7 +1402,7 @@ def main(argv: list[str] | None = None):
         show_diff = args.mode == "dry" and not args.quiet
     else:
         show_diff = args.diff
-    excludes = tuple(args.exclude) if args.no_default_excludes else tuple(DEFAULT_EXCLUDES) + tuple(args.exclude)
+    excludes = tuple(args.exclude) if args.no_default_excludes else tuple(SKIP_DIRS) + tuple(args.exclude)
     cfg = Config(
         mode=args.mode,
         excludes=excludes,
