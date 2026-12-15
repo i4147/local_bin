@@ -57,7 +57,7 @@ class SysUsageVisitor(cst.CSTVisitor):
 class MainGuardTransformer(cst.CSTTransformer):
     """
     1. Under `if __name__ == "__main__":` replace
-         sys.exit(main())
+         raise SystemExit(main())
        with
          raise SystemExit(main())
     2. Remove `sys` from imports when it is no longer referenced.

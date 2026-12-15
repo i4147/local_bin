@@ -28,28 +28,9 @@ from pathlib import Path
 from loguru import logger
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-BLACKLIST: set[str] = {
-    "antigravity",
-    "this",
-    "__hello__",
-    "__phello__",
-    "idlelib",
-    "turtle",
-    "turtledemo",
-    "tkinter",
-    "test",
-    "test.support",
-    "unittest.test",
-    "ensurepip",
-    "venv",
-    "lib2to3",
-}
+BLACKLIST: set[str] = {"antigravity", "this", "__hello__", "__phello__", "idlelib", "turtle", "turtledemo", "tkinter", "test", "test.support", "unittest.test", "ensurepip", "venv", "lib2to3"}
 
 
 def get_module_names():
@@ -67,7 +48,7 @@ def get_module_names():
     return sorted({n for n in names if not n.startswith("_") and n not in BLACKLIST})
 
 
-def render_module(name: str) -> str | None:
+def render_module(name: str, ) -> str | None:
     """Import a module and return its pydoc HTML body, or None on failure."""
     try:
         module = importlib.import_module(name)
@@ -80,7 +61,7 @@ def render_module(name: str) -> str | None:
     return body or None
 
 
-def build_html(sections: Sequence[tuple[str, str]]) -> str:
+def build_html(sections: Sequence[tuple[str, str]], ) -> str:
     """Build html."""
     version = sys.version.split()[0]
     generated = datetime.now().isoformat(timespec="seconds")
@@ -88,20 +69,7 @@ def build_html(sections: Sequence[tuple[str, str]]) -> str:
     out.append("<!DOCTYPE html>")
     out.append('<html lang="en"><head><meta charset="utf-8">')
     out.append(f"<title>Python {version} Standard Library</title>")
-    out.append(
-        "<style>"
-        "body{font-family:system-ui,sans-serif;max-width:1000px;"
-        "margin:2em auto;padding:0 1em;line-height:1.4;}"
-        "h1{border-bottom:2px solid #333;}"
-        ".module{margin-top:2.5em;border-top:1px solid #ccc;padding-top:1em;}"
-        "pre{background:#f4f4f4;padding:.6em;overflow-x:auto;}"
-        ".toc{columns:3;column-gap:2em;}"
-        ".toc ul{padding-left:1.2em;margin:.3em 0;}"
-        ".toc a{text-decoration:none;color:#0b5fbf;}"
-        "a{color:#0b5fbf;}"
-        "dt{font-family:monospace;}"
-        "</style>"
-    )
+    out.append("<style>" "body{font-family:system-ui,sans-serif;max-width:1000px;" "margin:2em auto;padding:0 1em;line-height:1.4;}" "h1{border-bottom:2px solid #333;}" ".module{margin-top:2.5em;border-top:1px solid #ccc;padding-top:1em;}" "pre{background:#f4f4f4;padding:.6em;overflow-x:auto;}" ".toc{columns:3;column-gap:2em;}" ".toc ul{padding-left:1.2em;margin:.3em 0;}" ".toc a{text-decoration:none;color:#0b5fbf;}" "a{color:#0b5fbf;}" "dt{font-family:monospace;}" "</style>")
     out.append("</head><body>")
     out.append(f"<h1>Python {version} Standard Library</h1>")
     out.append(f"<p>Generated {generated} on {sys.platform} &mdash; {len(sections)} modules.</p>")
@@ -115,7 +83,7 @@ def build_html(sections: Sequence[tuple[str, str]]) -> str:
     return "\n".join(out)
 
 
-def html_to_pdf(html_path: Path, pdf_path: Path) -> str | None:
+def html_to_pdf(html_path: Path, pdf_path: Path, ) -> str | None:
     """Try several backends; return the backend name on success, else None."""
     try:
         from weasyprint import HTML
@@ -148,12 +116,7 @@ def main() -> None:
     """Run the command-line interface."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-p", "--pdf", action="store_true", help="Also generate a PDF version.")
-    parser.add_argument(
-        "-o",
-        "--output",
-        default="stdlib.html",
-        help="Output HTML path (default: stdlib.html).",
-    )
+    parser.add_argument("-o", "--output", default="stdlib.html", help="Output HTML path (default: stdlib.html).")
     args = parser.parse_args()
     version = sys.version.split()[0]
     names = get_module_names()
@@ -177,14 +140,9 @@ def main() -> None:
         if backend:
             print(f"Wrote {pdf_path} ({pdf_path.stat().st_size / 1024:.1f} KB) via {backend}")
         else:
-            print(
-                "PDF generation requires one of: weasyprint, xhtml2pdf, or "
-                "pdfkit(+wkhtmltopdf).\n"
-                "Install with e.g.:  pip install weasyprint",
-                file=sys.stderr,
-            )
+            print("PDF generation requires one of: weasyprint, xhtml2pdf, or " "pdfkit(+wkhtmltopdf).\n" "Install with e.g.:  pip install weasyprint", file=sys.stderr)
             sys.exit(1)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

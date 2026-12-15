@@ -60,7 +60,7 @@ class Codec(Enum):
     LZ4 = "lz4"
 
     @property
-    def suffix(self) -> str:
+    def suffix(self, ) -> str:
         """Return the conventional file suffix for this codec."""
         return "." + self.value
 
@@ -83,12 +83,12 @@ class Fmt:
     wheel: bool = False
 
     @property
-    def key(self) -> tuple[Container, Codec | None]:
+    def key(self, ) -> tuple[Container, Codec | None]:
         """Return the container/codec identity used for detection comparisons."""
         return self.container, self.codec
 
     @property
-    def suffix(self) -> str:
+    def suffix(self, ) -> str:
         """Return the file suffix for this format."""
         match self.container:
             case Container.ZIP:
@@ -101,7 +101,7 @@ class Fmt:
                 return self.codec.suffix if self.codec else ""
 
     @property
-    def label(self) -> str:
+    def label(self, ) -> str:
         """Return a human-readable label without the leading dot."""
         return self.suffix.lstrip(".")
 
@@ -131,47 +131,15 @@ class Result:
     message: str = ""
 
 
-CODEC_ALIASES: dict[str, Codec] = {
-    "gz": Codec.GZ,
-    "gzip": Codec.GZ,
-    "bz2": Codec.BZ2,
-    "bzip2": Codec.BZ2,
-    "xz": Codec.XZ,
-    "zst": Codec.ZST,
-    "zstd": Codec.ZST,
-    "br": Codec.BR,
-    "brotli": Codec.BR,
-    "lz4": Codec.LZ4,
-}
-TAR_SHORT: dict[str, Codec] = {
-    "tgz": Codec.GZ,
-    "tbz": Codec.BZ2,
-    "tbz2": Codec.BZ2,
-    "txz": Codec.XZ,
-    "tzst": Codec.ZST,
-    "tzstd": Codec.ZST,
-    "tlz4": Codec.LZ4,
-    "tbr": Codec.BR,
-}
-CODEC_LEVELS: dict[Codec, tuple[int, int, int]] = {
-    Codec.GZ: (0, 9, 6),
-    Codec.BZ2: (1, 9, 9),
-    Codec.XZ: (0, 9, 6),
-    Codec.ZST: (1, 22, 3),
-    Codec.BR: (0, 11, 6),
-    Codec.LZ4: (0, 16, 0),
-}
-MAGIC: tuple[tuple[bytes, Codec], ...] = (
-    (b"\x1f\x8b", Codec.GZ),
-    (b"\xfd7zXZ\x00", Codec.XZ),
-    (b"\x28\xb5\x2f\xfd", Codec.ZST),
-    (b"\x04\x22\x4d\x18", Codec.LZ4),
-)
+CODEC_ALIASES: dict[str, Codec] = {"gz": Codec.GZ, "gzip": Codec.GZ, "bz2": Codec.BZ2, "bzip2": Codec.BZ2, "xz": Codec.XZ, "zst": Codec.ZST, "zstd": Codec.ZST, "br": Codec.BR, "brotli": Codec.BR, "lz4": Codec.LZ4}
+TAR_SHORT: dict[str, Codec] = {"tgz": Codec.GZ, "tbz": Codec.BZ2, "tbz2": Codec.BZ2, "txz": Codec.XZ, "tzst": Codec.ZST, "tzstd": Codec.ZST, "tlz4": Codec.LZ4, "tbr": Codec.BR}
+CODEC_LEVELS: dict[Codec, tuple[int, int, int]] = {Codec.GZ: (0, 9, 6), Codec.BZ2: (1, 9, 9), Codec.XZ: (0, 9, 6), Codec.ZST: (1, 22, 3), Codec.BR: (0, 11, 6), Codec.LZ4: (0, 16, 0)}
+MAGIC: tuple[tuple[bytes, Codec], ...] = ((b"\x1f\x8b", Codec.GZ), (b"\xfd7zXZ\x00", Codec.XZ), (b"\x28\xb5\x2f\xfd", Codec.ZST), (b"\x04\x22\x4d\x18", Codec.LZ4))
 ZIP_MAGICS: tuple[bytes, ...] = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 SEVENZ_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"
 
 
-def require(module: str, pip: str) -> ModuleType:
+def require(module: str, pip: str, ) -> ModuleType:
     """Import *module* or raise :class:`ToolError` with an install hint."""
     try:
         return importlib.import_module(module)
@@ -187,7 +155,7 @@ def zstd_backend() -> ModuleType:
     return require("zstandard", "zstandard")
 
 
-def human(size: float) -> str:
+def human(size: float, ) -> str:
     """Format a byte count using binary units."""
     value = float(size)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -200,7 +168,7 @@ def human(size: float) -> str:
 class BrotliReader(io.RawIOBase):
     """Streaming brotli decompressor backed by a file path."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, ) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__()
         self._decoder = require("brotli", "brotli").Decompressor()
@@ -209,11 +177,11 @@ class BrotliReader(io.RawIOBase):
         self._pos = 0
         self._eof = False
 
-    def readable(self) -> bool:
+    def readable(self, ) -> bool:
         """Return whether this stream is readable."""
         return True
 
-    def readinto(self, buffer: Any) -> int:
+    def readinto(self, buffer: Any, ) -> int:
         """Read decompressed bytes into *buffer*."""
         while self._pos >= len(self._pending) and not self._eof:
             chunk = self._raw.read(CHUNK)
@@ -230,7 +198,7 @@ class BrotliReader(io.RawIOBase):
         self._pos += size
         return size
 
-    def close(self) -> None:
+    def close(self, ) -> None:
         """Close the underlying file handle."""
         if not self.closed:
             self._raw.close()
@@ -240,17 +208,17 @@ class BrotliReader(io.RawIOBase):
 class BrotliWriter(io.RawIOBase):
     """Streaming brotli compressor backed by a file path."""
 
-    def __init__(self, path: Path, quality: int) -> None:
+    def __init__(self, path: Path, quality: int, ) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__()
         self._encoder = require("brotli", "brotli").Compressor(quality=quality, lgwin=24)
         self._raw = path.open("wb")
 
-    def writable(self) -> bool:
+    def writable(self, ) -> bool:
         """Return whether this stream is writable."""
         return True
 
-    def write(self, data: Any) -> int:
+    def write(self, data: Any, ) -> int:
         """Compress and write *data*, returning the input byte count."""
         payload = bytes(data)
         produced = self._encoder.process(payload)
@@ -258,7 +226,7 @@ class BrotliWriter(io.RawIOBase):
             self._raw.write(produced)
         return len(payload)
 
-    def close(self) -> None:
+    def close(self, ) -> None:
         """Finish the brotli stream and close the underlying file handle."""
         if self.closed:
             return
@@ -269,7 +237,7 @@ class BrotliWriter(io.RawIOBase):
             super().close()
 
 
-def open_reader(path: Path, codec: Codec | None) -> IO[bytes]:
+def open_reader(path: Path, codec: Codec | None, ) -> IO[bytes]:
     """Open *path* for binary reading, optionally decompressing *codec*."""
     match codec:
         case None:
@@ -285,11 +253,7 @@ def open_reader(path: Path, codec: Codec | None) -> IO[bytes]:
             if ZSTD_NATIVE:
                 stream = zstd.open(path, "rb")
             else:
-                stream = zstd.ZstdDecompressor().stream_reader(
-                    path.open("rb"),
-                    read_across_frames=True,
-                    closefd=True,
-                )
+                stream = zstd.ZstdDecompressor().stream_reader(path.open("rb"), read_across_frames=True, closefd=True)
         case Codec.LZ4:
             stream = require("lz4.frame", "lz4").open(path, "rb")
         case Codec.BR:
@@ -300,7 +264,7 @@ def open_reader(path: Path, codec: Codec | None) -> IO[bytes]:
     return cast("IO[bytes]", stream)
 
 
-def open_writer(path: Path, codec: Codec | None, level: int) -> IO[bytes]:
+def open_writer(path: Path, codec: Codec | None, level: int, ) -> IO[bytes]:
     """Open *path* for binary writing, optionally compressing with *codec*."""
     match codec:
         case None:
@@ -314,24 +278,11 @@ def open_writer(path: Path, codec: Codec | None, level: int) -> IO[bytes]:
         case Codec.ZST:
             zstd = zstd_backend()
             if ZSTD_NATIVE:
-                stream = zstd.open(
-                    path,
-                    "wb",
-                    level=level,
-                    options={zstd.CompressionParameter.checksum_flag: 1},
-                )
+                stream = zstd.open(path, "wb", level=level, options={zstd.CompressionParameter.checksum_flag: 1})
             else:
-                stream = zstd.ZstdCompressor(
-                    level=level,
-                    write_checksum=True,
-                ).stream_writer(path.open("wb"), closefd=True)
+                stream = zstd.ZstdCompressor(level=level, write_checksum=True).stream_writer(path.open("wb"), closefd=True)
         case Codec.LZ4:
-            stream = require("lz4.frame", "lz4").open(
-                path,
-                "wb",
-                compression_level=level,
-                content_checksum=True,
-            )
+            stream = require("lz4.frame", "lz4").open(path, "wb", compression_level=level, content_checksum=True)
         case Codec.BR:
             stream = io.BufferedWriter(BrotliWriter(path, level), buffer_size=CHUNK)
         case _:
@@ -340,7 +291,7 @@ def open_writer(path: Path, codec: Codec | None, level: int) -> IO[bytes]:
     return cast("IO[bytes]", stream)
 
 
-def read_full(stream: IO[bytes], size: int) -> bytes:
+def read_full(stream: IO[bytes], size: int, ) -> bytes:
     """Read up to *size* bytes, tolerating short reads."""
     parts: list[bytes] = []
     got = 0
@@ -353,28 +304,24 @@ def read_full(stream: IO[bytes], size: int) -> bytes:
     return b"".join(parts)
 
 
-def peek(path: Path, codec: Codec | None, size: int = 512) -> bytes:
+def peek(path: Path, codec: Codec | None, size: int = 512, ) -> bytes:
     """Read and decompress the first *size* bytes of *path*."""
     with open_reader(path, codec) as stream:
         return read_full(stream, size)
 
 
-def is_tar_block(block: bytes) -> bool:
+def is_tar_block(block: bytes, ) -> bool:
     """Return whether *block* starts with a plausible tar header."""
     if len(block) < 512:
         return False
     try:
-        info = tarfile.TarInfo.frombuf(
-            block[:512],
-            tarfile.ENCODING,
-            "surrogateescape",
-        )
+        info = tarfile.TarInfo.frombuf(block[:512], tarfile.ENCODING, "surrogateescape")
     except tarfile.TarError:
         return False
     return bool(info.name)
 
 
-def codec_from_magic(head: bytes) -> Codec | None:
+def codec_from_magic(head: bytes, ) -> Codec | None:
     """Detect a compression codec from magic bytes."""
     for magic, codec in MAGIC:
         if head.startswith(magic):
@@ -386,15 +333,10 @@ def codec_from_magic(head: bytes) -> Codec | None:
     return None
 
 
-def fmt_from_name(name: str) -> tuple[Fmt, str] | None:
+def fmt_from_name(name: str, ) -> tuple[Fmt, str] | None:
     """Infer a format and output stem from a filename."""
     low = name.lower()
-    for suffix, container, wheel in (
-        (".zip", Container.ZIP, False),
-        (".whl", Container.ZIP, True),
-        (".7z", Container.SEVENZ, False),
-        (".tar", Container.TAR, False),
-    ):
+    for suffix, container, wheel in ((".zip", Container.ZIP, False), (".whl", Container.ZIP, True), (".7z", Container.SEVENZ, False), (".tar", Container.TAR, False)):
         if low.endswith(suffix):
             return Fmt(container, None, wheel), name[: -len(suffix)]
     dot = low.rfind(".")
@@ -412,7 +354,7 @@ def fmt_from_name(name: str) -> tuple[Fmt, str] | None:
     return Fmt(Container.RAW, codec), stem
 
 
-def sniff(path: Path, hint: Codec | None) -> tuple[Container, Codec | None] | None:
+def sniff(path: Path, hint: Codec | None, ) -> tuple[Container, Codec | None] | None:
     """Detect container/codec from file content, using *hint* for ambiguous data."""
     with path.open("rb") as handle:
         head = read_full(handle, 512)
@@ -438,7 +380,7 @@ def sniff(path: Path, hint: Codec | None) -> tuple[Container, Codec | None] | No
     return (Container.TAR if is_tar_block(inner) else Container.RAW), codec
 
 
-def detect(path: Path, strict: bool) -> tuple[Fmt, str]:
+def detect(path: Path, strict: bool, ) -> tuple[Fmt, str]:
     """Detect the format of *path* and return it with the output stem."""
     named = fmt_from_name(path.name)
     hint = named[0].codec if named else None
@@ -462,15 +404,10 @@ def detect(path: Path, strict: bool) -> tuple[Fmt, str]:
     return actual, stem
 
 
-def parse_target(token: str, src: Fmt) -> Fmt:
+def parse_target(token: str, src: Fmt, ) -> Fmt:
     """Parse a user-supplied target format token."""
     value = token.strip().lower().lstrip(".")
-    fixed: dict[str, Fmt] = {
-        "zip": Fmt(Container.ZIP),
-        "whl": Fmt(Container.ZIP, None, True),
-        "7z": Fmt(Container.SEVENZ),
-        "tar": Fmt(Container.TAR),
-    }
+    fixed: dict[str, Fmt] = {"zip": Fmt(Container.ZIP), "whl": Fmt(Container.ZIP, None, True), "7z": Fmt(Container.SEVENZ), "tar": Fmt(Container.TAR)}
     if value in fixed:
         return fixed[value]
     if value in TAR_SHORT:
@@ -486,7 +423,7 @@ def parse_target(token: str, src: Fmt) -> Fmt:
     raise ToolError(msg)
 
 
-def level_spec(dst: Fmt) -> tuple[int, int, int] | None:
+def level_spec(dst: Fmt, ) -> tuple[int, int, int] | None:
     """Return (minimum, maximum, default) compression level for *dst*."""
     if dst.codec is not None:
         return CODEC_LEVELS[dst.codec]
@@ -495,7 +432,7 @@ def level_spec(dst: Fmt) -> tuple[int, int, int] | None:
     return None
 
 
-def resolve_level(spec: tuple[int, int, int] | None, requested: int | None) -> int:
+def resolve_level(spec: tuple[int, int, int] | None, requested: int | None, ) -> int:
     """Validate and resolve a requested compression level."""
     if spec is None:
         return 0
@@ -508,7 +445,7 @@ def resolve_level(spec: tuple[int, int, int] | None, requested: int | None) -> i
     return requested
 
 
-def check_name(name: str) -> PurePosixPath:
+def check_name(name: str, ) -> PurePosixPath:
     """Validate an archive member name and return its POSIX path form."""
     pure = PurePosixPath(name.replace("\\", "/"))
     if pure.is_absolute() or PureWindowsPath(name).drive or ".." in pure.parts:
@@ -517,7 +454,7 @@ def check_name(name: str) -> PurePosixPath:
     return pure
 
 
-def safe_path(root: Path, pure: PurePosixPath) -> Path:
+def safe_path(root: Path, pure: PurePosixPath, ) -> Path:
     """Create parent directories and return a path guaranteed under *root*."""
     target = root.joinpath(*pure.parts)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -527,7 +464,7 @@ def safe_path(root: Path, pure: PurePosixPath) -> Path:
     return target
 
 
-def extract_zip(src: Path, root: Path) -> None:
+def extract_zip(src: Path, root: Path, ) -> None:
     """Extract a ZIP archive, rejecting traversal and unsafe symlinks."""
     with zipfile.ZipFile(src) as archive:
         for info in archive.infolist():
@@ -554,19 +491,18 @@ def extract_zip(src: Path, root: Path) -> None:
             os.utime(target, (stamp, stamp))
 
 
-def extract_tar(src: Path, codec: Codec | None, root: Path) -> None:
+def extract_tar(src: Path, codec: Codec | None, root: Path, ) -> None:
     """Extract a tar stream using Python's safe data filter."""
     if not hasattr(tarfile, "data_filter"):
         msg = "this Python lacks safe tar extraction filters; update Python"
         raise ToolError(msg)
     with (
-        open_reader(src, codec) as stream,
-        tarfile.open(fileobj=stream, mode="r|") as archive,
+        open_reader(src, codec) as stream, tarfile.open(fileobj=stream, mode="r|") as archive,
     ):
         archive.extractall(root, filter="data")
 
 
-def extract_7z(src: Path, root: Path) -> None:
+def extract_7z(src: Path, root: Path, ) -> None:
     """Extract a 7z archive after validating member names."""
     py7zr = require("py7zr", "py7zr")
     with py7zr.SevenZipFile(src, "r") as archive:
@@ -575,16 +511,15 @@ def extract_7z(src: Path, root: Path) -> None:
         archive.extractall(path=root)
 
 
-def extract_raw(src: Path, codec: Codec | None, root: Path, stem: str) -> None:
+def extract_raw(src: Path, codec: Codec | None, root: Path, stem: str, ) -> None:
     """Decompress a bare compressed stream into a single output file."""
     with (
-        open_reader(src, codec) as source,
-        (root / (stem or "data")).open("wb") as sink,
+        open_reader(src, codec) as source, (root / (stem or "data")).open("wb") as sink,
     ):
         shutil.copyfileobj(source, sink, CHUNK)
 
 
-def extract(src: Path, fmt: Fmt, stem: str, root: Path) -> None:
+def extract(src: Path, fmt: Fmt, stem: str, root: Path, ) -> None:
     """Extract/decompress *src* into *root* according to *fmt*."""
     match fmt.container:
         case Container.ZIP:
@@ -597,7 +532,7 @@ def extract(src: Path, fmt: Fmt, stem: str, root: Path) -> None:
             extract_raw(src, fmt.codec, root, stem)
 
 
-def entries(root: Path) -> list[Path]:
+def entries(root: Path, ) -> list[Path]:
     """Return archive entries under *root* in deterministic order."""
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -608,58 +543,32 @@ def entries(root: Path) -> list[Path]:
     return found
 
 
-def scrub(info: tarfile.TarInfo) -> tarfile.TarInfo:
+def scrub(info: tarfile.TarInfo, ) -> tarfile.TarInfo:
     """Normalize tar metadata for reproducible output."""
     info.uid = info.gid = 0
     info.uname = info.gname = ""
     return info
 
 
-def zip_time(stamp: float) -> tuple[int, int, int, int, int, int]:
+def zip_time(stamp: float, ) -> tuple[int, int, int, int, int, int]:
     """Convert a timestamp into the tuple expected by ``ZipInfo``."""
     moment = time.localtime(max(stamp, 315532800))
-    return (
-        moment.tm_year,
-        moment.tm_mon,
-        moment.tm_mday,
-        moment.tm_hour,
-        moment.tm_min,
-        moment.tm_sec,
-    )
+    return (moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec)
 
 
-def pack_tar(
-    root: Path,
-    items: list[Path],
-    part: Path,
-    codec: Codec | None,
-    level: int,
-) -> None:
+def pack_tar(root: Path, items: list[Path], part: Path, codec: Codec | None, level: int, ) -> None:
     """Pack *items* into a tar stream, optionally compressed by *codec*."""
     with (
-        open_writer(part, codec, level) as stream,
-        tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive,
+        open_writer(part, codec, level) as stream, tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive,
     ):
         for item in items:
-            archive.add(
-                item,
-                arcname=item.relative_to(root).as_posix(),
-                recursive=False,
-                filter=scrub,
-            )
+            archive.add(item, arcname=item.relative_to(root).as_posix(), recursive=False, filter=scrub)
 
 
-def pack_zip(root: Path, items: list[Path], part: Path, level: int) -> None:
+def pack_zip(root: Path, items: list[Path], part: Path, level: int, ) -> None:
     """Pack *items* into a ZIP archive, preserving symlinks."""
     method = zipfile.ZIP_DEFLATED if level > 0 else zipfile.ZIP_STORED
-    with zipfile.ZipFile(
-        part,
-        "w",
-        compression=method,
-        compresslevel=level,
-        allowZip64=True,
-        strict_timestamps=False,
-    ) as archive:
+    with zipfile.ZipFile(part, "w", compression=method, compresslevel=level, allowZip64=True, strict_timestamps=False) as archive:
         for item in items:
             arcname = item.relative_to(root).as_posix()
             if item.is_symlink():
@@ -671,7 +580,7 @@ def pack_zip(root: Path, items: list[Path], part: Path, level: int) -> None:
                 archive.write(item, arcname)
 
 
-def pack_7z(root: Path, items: list[Path], part: Path, level: int) -> None:
+def pack_7z(root: Path, items: list[Path], part: Path, level: int, ) -> None:
     """Pack *items* into a 7z archive."""
     py7zr = require("py7zr", "py7zr")
     filters = [{"id": lzma.FILTER_LZMA2, "preset": level}]
@@ -680,7 +589,7 @@ def pack_7z(root: Path, items: list[Path], part: Path, level: int) -> None:
             archive.write(item, arcname=item.relative_to(root).as_posix())
 
 
-def pack(root: Path, items: list[Path], dst: Fmt, part: Path, level: int) -> None:
+def pack(root: Path, items: list[Path], dst: Fmt, part: Path, level: int, ) -> None:
     """Pack *items* into the target container/codec *dst*."""
     match dst.container:
         case Container.TAR:
@@ -694,18 +603,11 @@ def pack(root: Path, items: list[Path], dst: Fmt, part: Path, level: int) -> Non
             raise ToolError(msg)
 
 
-def recode(
-    src: Path,
-    src_codec: Codec | None,
-    part: Path,
-    dst_codec: Codec | None,
-    level: int,
-) -> str:
+def recode(src: Path, src_codec: Codec | None, part: Path, dst_codec: Codec | None, level: int, ) -> str:
     """Stream-recompress *src* and return the SHA-256 of the decoded payload."""
     digest = hashlib.sha256()
     with (
-        open_reader(src, src_codec) as reader,
-        open_writer(part, dst_codec, level) as writer,
+        open_reader(src, src_codec) as reader, open_writer(part, dst_codec, level) as writer,
     ):
         while chunk := reader.read(CHUNK):
             digest.update(chunk)
@@ -713,15 +615,7 @@ def recode(
     return digest.hexdigest()
 
 
-def staged(
-    src: Path,
-    fmt: Fmt,
-    stem: str,
-    dst: Fmt,
-    part: Path,
-    level: int,
-    base: Path,
-) -> None:
+def staged(src: Path, fmt: Fmt, stem: str, dst: Fmt, part: Path, level: int, base: Path, ) -> None:
     """Extract *src* to a temporary directory, then pack into *dst*."""
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".archconv-", dir=base) as workdir:
@@ -730,7 +624,7 @@ def staged(
         pack(root, entries(root), dst, part, level)
 
 
-def verify_output(out: Path, dst: Fmt, digest: str | None) -> None:
+def verify_output(out: Path, dst: Fmt, digest: str | None, ) -> None:
     """Verify that *out* is readable and, when possible, matches *digest*."""
     if digest is not None:
         check = hashlib.sha256()
@@ -756,8 +650,7 @@ def verify_output(out: Path, dst: Fmt, digest: str | None) -> None:
                 raise ToolError(msg)
         case Container.TAR:
             with (
-                open_reader(out, dst.codec) as reader,
-                tarfile.open(fileobj=reader, mode="r|") as archive,
+                open_reader(out, dst.codec) as reader, tarfile.open(fileobj=reader, mode="r|") as archive,
             ):
                 for member in archive:
                     if member.isreg():
@@ -769,15 +662,12 @@ def verify_output(out: Path, dst: Fmt, digest: str | None) -> None:
             pass
 
 
-def streamable(src: Fmt, dst: Fmt) -> bool:
+def streamable(src: Fmt, dst: Fmt, ) -> bool:
     """Return whether *src* can be converted by streaming without staging."""
-    return src.container is dst.container and src.container in (
-        Container.RAW,
-        Container.TAR,
-    )
+    return src.container is dst.container and src.container in (Container.RAW, Container.TAR)
 
 
-def convert_one(src: Path, opts: Options) -> Result:
+def convert_one(src: Path, opts: Options, ) -> Result:
     """Convert a single file according to *opts*."""
     if not src.is_file():
         msg = "not a regular file"
@@ -818,7 +708,7 @@ def convert_one(src: Path, opts: Options) -> Result:
     return Result(src, "ok", out, message)
 
 
-def convert(src: Path, opts: Options) -> Result:
+def convert(src: Path, opts: Options, ) -> Result:
     """Convert *src*, capturing expected and unexpected failures as a result."""
     try:
         return convert_one(src, opts)
@@ -828,7 +718,7 @@ def convert(src: Path, opts: Options) -> Result:
         return Result(src, "failed", None, text)
 
 
-def report(result: Result) -> Result:
+def report(result: Result, ) -> Result:
     """Log a conversion result and return it unchanged."""
     match result.status:
         case "ok":
@@ -842,7 +732,7 @@ def report(result: Result) -> Result:
     return result
 
 
-def module_available(name: str) -> bool:
+def module_available(name: str, ) -> bool:
     """Return whether an importable module named *name* exists."""
     try:
         return importlib.util.find_spec(name) is not None
@@ -852,18 +742,7 @@ def module_available(name: str) -> bool:
 
 def print_formats() -> None:
     """Print supported target formats and dependency availability."""
-    rows: list[tuple[str, str | None]] = [
-        ("zip", None),
-        ("whl", None),
-        ("tar", None),
-        ("gz", None),
-        ("bz2", None),
-        ("xz", None),
-        ("zst", "compression.zstd" if ZSTD_NATIVE else "zstandard"),
-        ("br", "brotli"),
-        ("lz4", "lz4.frame"),
-        ("7z", "py7zr"),
-    ]
+    rows: list[tuple[str, str | None]] = [("zip", None), ("whl", None), ("tar", None), ("gz", None), ("bz2", None), ("xz", None), ("zst", "compression.zstd" if ZSTD_NATIVE else "zstandard"), ("br", "brotli"), ("lz4", "lz4.frame"), ("7z", "py7zr")]
     for name, module in rows:
         ok = module is None or module_available(module)
         note = "" if module is None else f"  ({module})"
@@ -871,23 +750,7 @@ def print_formats() -> None:
     print("tar variants: tar.<codec>, tgz, tbz2, txz, tzst, tlz4, tbr")
 
 
-def main(
-    *,
-    inputs: list[Path],
-    to: str | None,
-    remove: bool = False,
-    output_dir: Path | None = None,
-    force: bool = False,
-    level: int | None = None,
-    dry_run: bool = False,
-    jobs: int = 1,
-    verify: bool = False,
-    strict: bool = False,
-    tmpdir: Path | None = None,
-    list_formats: bool = False,
-    verbose: bool = False,
-    quiet: bool = False,
-) -> int:
+def main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir: Path | None = None, force: bool = False, level: int | None = None, dry_run: bool = False, jobs: int = 1, verify: bool = False, strict: bool = False, tmpdir: Path | None = None, list_formats: bool = False, verbose: bool = False, quiet: bool = False, ) -> int:
     """Run conversions and return a process exit code."""
     if list_formats:
         print_formats()
@@ -901,17 +764,7 @@ def main(
     logger.remove()
     log_level = "ERROR" if quiet else ("DEBUG" if verbose else "INFO")
     logger.add(sys.stderr, level=log_level, format="{message}")
-    opts = Options(
-        to=to,
-        remove=remove,
-        output_dir=output_dir,
-        force=force,
-        level=level,
-        dry_run=dry_run,
-        verify=verify,
-        strict=strict,
-        tmpdir=tmpdir,
-    )
+    opts = Options(to=to, remove=remove, output_dir=output_dir, force=force, level=level, dry_run=dry_run, verify=verify, strict=strict, tmpdir=tmpdir)
     seen: set[Path] = set()
     sources: list[Path] = []
     for path in inputs:
@@ -920,7 +773,7 @@ def main(
             seen.add(key)
             sources.append(path)
 
-    def run(path: Path) -> Result:
+    def run(path: Path, ) -> Result:
         return report(convert(path, opts))
 
     job_count = max(1, min(jobs or os.cpu_count() or 1, len(sources)))
@@ -932,21 +785,13 @@ def main(
     states: tuple[Status, ...] = ("ok", "skipped", "dry-run", "failed")
     counts: dict[Status, int] = {state: sum(1 for item in results if item.status == state) for state in states}
     if len(results) > 1:
-        log.info(
-            "done: %d converted, %d skipped, %d planned, %d failed",
-            counts["ok"],
-            counts["skipped"],
-            counts["dry-run"],
-            counts["failed"],
-        )
+        log.info("done: %d converted, %d skipped, %d planned, %d failed", counts["ok"], counts["skipped"], counts["dry-run"], counts["failed"])
     return 1 if counts["failed"] else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        description="Convert archives and compressed files between formats with auto-detected input."
-    )
+    parser = argparse.ArgumentParser(description="Convert archives and compressed files between formats with auto-detected input.")
     parser.add_argument("inputs", nargs="*", type=Path, help="Input archive or compressed files.")
     parser.add_argument("-t", "--to", default=None, help="Target format, e.g. zip, tar.gz, zst.")
     parser.add_argument("-r", "--remove", action="store_true", help="Remove source after successful conversion.")
@@ -964,28 +809,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def cli(argv: list[str] | None = None) -> int:
+def cli(argv: list[str] | None = None, ) -> int:
     """CLI entry point. Delegates to :func:`main`."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.verbose and args.quiet:
         parser.error("-v and -q are mutually exclusive")
-    return main(
-        inputs=list(args.inputs or []),
-        to=args.to,
-        remove=args.remove,
-        output_dir=args.output_dir,
-        force=args.force,
-        level=args.level,
-        dry_run=args.dry_run,
-        jobs=args.jobs,
-        verify=args.verify,
-        strict=args.strict,
-        tmpdir=args.tmpdir,
-        list_formats=args.list_formats,
-        verbose=args.verbose,
-        quiet=args.quiet,
-    )
+    return main(inputs=list(args.inputs or []), to=args.to, remove=args.remove, output_dir=args.output_dir, force=args.force, level=args.level, dry_run=args.dry_run, jobs=args.jobs, verify=args.verify, strict=args.strict, tmpdir=args.tmpdir, list_formats=args.list_formats, verbose=args.verbose, quiet=args.quiet)
 
 
 if __name__ == "__main__":

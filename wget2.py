@@ -1,49 +1,35 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-"""Python port of the wget2 download CLI with multi-connection transfers.
-
-CLI entry point built on pycurl; reads URL lists (plain/JSON/CSV), resumes
-partial downloads and writes .wget2.json manifests."""
-
-from __future__ import annotations
-
-import argparse
 import csv
 import hashlib
-import io
 import json
 import os
 import random
-import re
 import shutil
 import signal
 import string
-import sys
-import threading
 import time
 import unicodedata
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from contextlib import suppress
+from dataclasses import replace
 from email.utils import parsedate_to_datetime
 from fnmatch import fnmatch
-from pathlib import Path
-from queue import Empty, Queue
-from typing import Any
+from queue import Empty
 from urllib.parse import unquote, urljoin, urlparse
+import io
+import re
+import sys
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from queue import Queue
+from typing import Any, Optional
 
 import pycurl
-from dh import atomic_write
-from loguru import logger
+import typer
 from rich.console import Console
-from rich.progress import BarColumn, Progress, TaskID, TextColumn, TimeElapsedColumn, TransferSpeedColumn
-
-logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+from rich.progress import Progress, TaskID
 
 __version__: str = "2.0.0-onefile"
 
@@ -95,14 +81,11 @@ _WINDOWS_RESERVED = frozenset(
 
 
 class Wget2Error(Exception):
-    "Signal an error raised by this module."
-
     kind: str = "error"
     exit_code: int = EXIT_INTERNAL
     retryable: bool = False
 
     def __init__(self, message: str, *, url: str | None = None, retryable: bool | None = None) -> None:
-        "Initialize the instance state from the supplied arguments."
         super().__init__(message)
         self.url = url
         if retryable is not None:
@@ -110,49 +93,35 @@ class Wget2Error(Exception):
 
 
 class UsageError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "usage"
     exit_code = EXIT_USAGE
 
 
 class ConfigError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "config"
     exit_code = EXIT_USAGE
 
 
 class PolicyError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "policy"
     exit_code = EXIT_USAGE
 
 
 class NetworkError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "network"
     exit_code = EXIT_NETWORK
     retryable = True
 
 
 class TransportError(NetworkError):
-    """Signal an error raised by this module."""
-
     kind = "transport"
 
 
 class RequestTimeout(NetworkError):
-    """Signal an error raised by this module."""
-
     kind = "timeout"
 
 
 class HTTPStatusError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "http"
     exit_code = EXIT_HTTP
 
@@ -164,7 +133,6 @@ class HTTPStatusError(Wget2Error):
         url: str | None = None,
         retryable: bool | None = None,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         super().__init__(message, url=url, retryable=retryable)
         self.status_code = status_code
         if retryable is None:
@@ -172,41 +140,31 @@ class HTTPStatusError(Wget2Error):
 
 
 class IntegrityError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "integrity"
     exit_code = EXIT_INTEGRITY
 
 
 class ChecksumError(IntegrityError):
-    """Signal an error raised by this module."""
-
     kind = "checksum"
 
 
 class FilesystemError(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "filesystem"
     exit_code = EXIT_FILESYSTEM
 
 
 class Interrupted(Wget2Error):
-    """Signal an error raised by this module."""
-
     kind = "interrupted"
     exit_code = EXIT_INTERRUPTED
 
 
 class RangeNotSupportedError(NetworkError):
-    """Signal an error raised by this module."""
-
     kind = "range-unsupported"
     retryable = False
 
 
 class StopStream(Exception):
-    "Signal an error raised by this module."
+    pass
 
 
 def exit_code_for(exc: BaseException) -> int:
@@ -219,7 +177,6 @@ def exit_code_for(exc: BaseException) -> int:
 
 class InterruptFlag:
     def __init__(self) -> None:
-        "Initialize the instance state from the supplied arguments."
         self._event = threading.Event()
         self._lock = threading.Lock()
         self._count = 0
@@ -237,17 +194,14 @@ class InterruptFlag:
         self._event.clear()
 
     def is_set(self) -> bool:
-        "Return whether set."
         return self._event.is_set()
 
     def check(self) -> None:
         if self._event.is_set():
-            msg = "interrupted by user"
-            raise Interrupted(msg)
+            raise Interrupted("interrupted by user")
 
 
 def redact_url(url: str) -> str:
-
     def _replace(match: re.Match[str]) -> str:
         return f"{match.group(1)}***@{'' if match.group(3) is None else ''}"
 
@@ -261,20 +215,8 @@ def redact_text(text: str) -> str:
     return _SECRET_KV_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
 
 
-_LEVELS: dict[str, int] = {
-    "debug": 10,
-    "info": 20,
-    "warning": 30,
-    "error": 40,
-    "critical": 50,
-}
-_LEVEL_LABEL: dict[int, str] = {
-    10: "debug",
-    20: "info",
-    30: "warning",
-    40: "error",
-    50: "critical",
-}
+_LEVELS: dict[str, int] = {"debug": 10, "info": 20, "warning": 30, "error": 40, "critical": 50}
+_LEVEL_LABEL: dict[int, str] = {10: "debug", 20: "info", 30: "warning", 40: "error", 50: "critical"}
 
 
 class Logger:
@@ -286,7 +228,6 @@ class Logger:
         quiet: bool = False,
         json_logs: bool = False,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.threshold = _LEVELS.get(level.lower(), 20)
         self.quiet = quiet
         self.json_logs = json_logs
@@ -298,16 +239,17 @@ class Logger:
             try:
                 self._handle = path.open("a", encoding="utf-8")
             except OSError as exc:
-                msg = f"cannot open log file {path}: {exc}"
-                raise FilesystemError(msg) from exc
+                raise FilesystemError(f"cannot open log file {path}: {exc}") from exc
 
     def close(self) -> None:
+
         if self._handle is not None:
             with suppress(OSError):
                 self._handle.close()
             self._handle = None
 
     def _format(self, level: int, message: str, fields: Mapping[str, Any]) -> str:
+
         if self.json_logs:
             payload: dict[str, Any] = {
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()),
@@ -319,11 +261,7 @@ class Logger:
                 for key, value in fields.items()
             })
             return json.dumps(payload, default=str)
-        parts = [
-            time.strftime("%H:%M:%S"),
-            _LEVEL_LABEL.get(level, "info").ljust(7),
-            message,
-        ]
+        parts = [time.strftime("%H:%M:%S"), _LEVEL_LABEL.get(level, "info").ljust(7), message]
         parts.extend(f"{key}={redact_text(str(value))}" for key, value in fields.items())
         return " ".join(parts)
 
@@ -353,7 +291,7 @@ class Logger:
         self.emit(40, message, **fields)
 
 
-def human_size(value: float | None) -> str:
+def human_size(value: float | int | None) -> str:
     if value is None:
         return "unknown"
     size = float(value)
@@ -365,36 +303,31 @@ def human_size(value: float | None) -> str:
 
 
 def parse_size(value: str | int | None) -> int | None:
-    "Parse size."
     if value is None:
         return None
     if isinstance(value, int):
         return value
     match = _SIZE_RE.match(str(value))
     if not match:
-        msg = f"invalid size: {value!r}"
-        raise UsageError(msg)
+        raise UsageError(f"invalid size: {value!r}")
     number, unit, _ = match.groups()
     return int(float(number) * (1024 ** _UNITS[unit.lower()]))
 
 
-def parse_rate(value: str | float | None) -> float | None:
-    "Parse rate."
+def parse_rate(value: str | float | int | None) -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
         return float(value) or None
     match = _RATE_RE.match(str(value))
     if not match:
-        msg = f"invalid rate: {value!r}"
-        raise UsageError(msg)
+        raise UsageError(f"invalid rate: {value!r}")
     number, unit, _ = match.groups()
     rate = float(number) * (1024 ** _UNITS[(unit or "").lower()])
     return rate or None
 
 
 def parse_int_list(value: str | Sequence[int] | None) -> frozenset[int]:
-    "Parse int list."
     if value is None:
         return frozenset()
     if isinstance(value, str):
@@ -404,7 +337,7 @@ def parse_int_list(value: str | Sequence[int] | None) -> frozenset[int]:
 
 
 def parse_http_date(value: str | None) -> float | None:
-    "Parse http date."
+
     if not value:
         return None
     try:
@@ -415,7 +348,6 @@ def parse_http_date(value: str | None) -> float | None:
 
 
 def parse_content_range(value: str | None) -> tuple[int, int, int | None] | None:
-    "Parse content range."
     if not value:
         return None
     match = _CONTENT_RANGE_RE.search(value)
@@ -426,7 +358,6 @@ def parse_content_range(value: str | None) -> tuple[int, int, int | None] | None
 
 
 def format_duration(seconds: float) -> str:
-    "Format duration."
     if seconds < 1:
         return f"{seconds * 1000:.0f}ms"
     if seconds < 60:
@@ -436,6 +367,7 @@ def format_duration(seconds: float) -> str:
 
 
 def url_host(url: str) -> str | None:
+
     try:
         return urlparse(url).hostname
     except ValueError:
@@ -443,12 +375,13 @@ def url_host(url: str) -> str | None:
 
 
 def url_basename(url: str) -> str:
+
     path = urlparse(url).path
     return unquote(path.rsplit("/", 1)[-1])
 
 
 def sanitize_filename(name: str, *, fallback: str = "download", max_length: int = MAX_FILENAME) -> str:
-    """Sanitize filename."""
+
     if not name:
         return fallback
     name = unquote(str(name))
@@ -472,6 +405,7 @@ def sanitize_filename(name: str, *, fallback: str = "download", max_length: int 
 
 
 def filename_from_url(url: str, *, fallback: str = "download") -> str:
+
     base = url_basename(url)
     if not base:
         host = url_host(url) or "download"
@@ -482,6 +416,7 @@ def filename_from_url(url: str, *, fallback: str = "download") -> str:
 
 
 def content_disposition_filename(header: str | None) -> str | None:
+
     if not header:
         return None
     match = re.search(r"filename\*\s*=\s*([^;]+)", header, re.IGNORECASE)
@@ -502,48 +437,43 @@ def content_disposition_filename(header: str | None) -> str | None:
 
 
 def validate_url(url: str, *, allow_extra_schemes: bool = False) -> str:
-    "Validate url."
+
     text = (url or "").strip()
     if not text:
-        msg = "empty URL"
-        raise UsageError(msg)
+        raise UsageError("empty URL")
     try:
         parsed = urlparse(text)
     except ValueError as exc:
-        msg = f"invalid URL {text!r}: {exc}"
-        raise UsageError(msg) from exc
+        raise UsageError(f"invalid URL {text!r}: {exc}") from exc
     scheme = (parsed.scheme or "").lower()
     if not scheme:
-        msg = f"URL without a scheme: {text!r}"
-        raise UsageError(msg)
+        raise UsageError(f"URL without a scheme: {text!r}")
     allowed = ALLOWED_SCHEMES | (OPT_IN_SCHEMES if allow_extra_schemes else frozenset())
     if scheme not in allowed:
-        msg = f"scheme '{scheme}://' is not allowed (allowed: {', '.join(sorted(allowed))})"
         raise PolicyError(
-            msg,
+            f"scheme '{scheme}://' is not allowed (allowed: {', '.join(sorted(allowed))})",
             url=redact_url(text),
         )
     if not parsed.netloc:
-        msg = f"URL without a host: {text!r}"
-        raise UsageError(msg)
+        raise UsageError(f"URL without a host: {text!r}")
     return text
 
 
 def safe_unlink(path: Path) -> None:
+
     with suppress(OSError):
         path.unlink()
 
 
 def ensure_directory(path: Path) -> None:
-    "Ensure directory."
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        msg = f"cannot create directory {path}: {exc}"
-        raise FilesystemError(msg) from exc
+        raise FilesystemError(f"cannot create directory {path}: {exc}") from exc
 
 
 def fsync_dir(path: Path) -> None:
+
     try:
         fd = os.open(str(path), os.O_RDONLY)
     except OSError:
@@ -562,8 +492,7 @@ def preallocate(path: Path, size: int) -> None:
             if size > 0:
                 handle.truncate(size)
     except OSError as exc:
-        msg = f"cannot allocate {path}: {exc}"
-        raise FilesystemError(msg) from exc
+        raise FilesystemError(f"cannot allocate {path}: {exc}") from exc
 
 
 def atomic_finalize(part_path: Path, final_path: Path) -> None:
@@ -571,13 +500,12 @@ def atomic_finalize(part_path: Path, final_path: Path) -> None:
     try:
         part_path.replace(final_path)
     except OSError as exc:
-        msg = f"cannot finalise {final_path}: {exc}"
-        raise FilesystemError(msg) from exc
+        raise FilesystemError(f"cannot finalise {final_path}: {exc}") from exc
     fsync_dir(final_path.parent)
 
 
 def apply_mtime(path: Path, timestamp: float | None) -> None:
-    "Apply mtime."
+
     if timestamp is None:
         return
     with suppress(OSError):
@@ -592,12 +520,11 @@ def unique_path(path: Path) -> Path:
         candidate = path.with_name(f"{stem}.{counter}{suffix}")
         if not candidate.exists():
             return candidate
-    msg = f"cannot find a free filename for {path}"
-    raise FilesystemError(msg)
+    raise FilesystemError(f"cannot find a free filename for {path}")
 
 
 def ensure_free_space(directory: Path, needed: int, *, factor: float = 1.05) -> None:
-    "Ensure free space."
+
     with suppress(OSError):
         directory.mkdir(parents=True, exist_ok=True)
     try:
@@ -606,18 +533,17 @@ def ensure_free_space(directory: Path, needed: int, *, factor: float = 1.05) -> 
         return
     required = int(needed * factor)
     if usage.free < required:
-        msg = f"not enough free space in {directory}: {human_size(usage.free)} available, {human_size(required)} needed"
-        raise FilesystemError(msg)
+        raise FilesystemError(
+            f"not enough free space in {directory}: {human_size(usage.free)} available, {human_size(required)} needed"
+        )
 
 
 def parse_netrc(path: Path | None = None) -> dict[str, tuple[str, str]]:
-    "Parse netrc."
     candidate = path or (Path.home() / ".netrc")
     try:
         text = candidate.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        msg = f"cannot read netrc file {candidate}: {exc}"
-        raise ConfigError(msg) from exc
+        raise ConfigError(f"cannot read netrc file {candidate}: {exc}") from exc
     entries: dict[str, tuple[str, str]] = {}
     tokens = text.split()
     index = 0
@@ -663,7 +589,6 @@ def plan_ranges(size: int, connections: int, *, min_range: int = MIN_RANGE_SIZE)
 
 
 def merge_intervals(intervals: Iterable[Interval]) -> list[Interval]:
-    """Merge intervals."""
     ordered = sorted((int(start), int(end)) for start, end in intervals if end > start)
     merged: list[Interval] = []
     for start, end in ordered:
@@ -698,7 +623,6 @@ def subtract_interval(interval: Interval, covered: Iterable[Interval]) -> list[I
 
 
 def split_segments(gaps: Sequence[Interval], target: int) -> list[Interval]:
-    "Split segments."
     total = sum(end - start for start, end in gaps)
     if not gaps or target <= 1 or total <= 0:
         return list(gaps)
@@ -715,8 +639,6 @@ def split_segments(gaps: Sequence[Interval], target: int) -> list[Interval]:
 
 @dataclass
 class PartState:
-    "Store part_path, url, size, etag, last_modified and related state."
-
     part_path: Path
     url: str
     size: int | None
@@ -732,11 +654,11 @@ class PartState:
 
     @property
     def state_path(self) -> Path:
-        """Return the state path."""
         return self.part_path.with_name(self.part_path.name + ".json")
 
     @classmethod
     def load(cls, part_path: Path) -> PartState | None:
+
         state_path = part_path.with_name(part_path.name + ".json")
         if not state_path.exists():
             return None
@@ -764,7 +686,6 @@ class PartState:
             return None
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dict."""
         return {
             "version": STATE_VERSION,
             "url": redact_url(self.url),
@@ -778,6 +699,7 @@ class PartState:
         }
 
     def save(self, *, force: bool = True) -> None:
+
         with self._lock:
             if not force and not self._dirty:
                 return
@@ -789,15 +711,15 @@ class PartState:
         tmp = state_path.with_name(f"{state_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             state_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(tmp, payload, encoding="utf-8")
+            tmp.write_text(payload, encoding="utf-8")
             tmp.replace(state_path)
         except OSError as exc:
-            msg = f"cannot write resume state {state_path}: {exc}"
-            raise FilesystemError(msg) from exc
+            raise FilesystemError(f"cannot write resume state {state_path}: {exc}") from exc
         finally:
             safe_unlink(tmp)
 
     def maybe_save(self, interval: float = 2.0) -> None:
+
         with self._lock:
             due = self._dirty and (time.monotonic() - self._last_save) >= interval
         if due:
@@ -879,7 +801,6 @@ def open_part_state(
     allow_unvalidated: bool,
     log: Logger,
 ) -> tuple[PartState, bool]:
-    "Open part state."
     existing = PartState.load(part_path) if resume else None
     if existing is not None and not part_path.exists():
         existing.discard()
@@ -890,10 +811,7 @@ def open_part_state(
         existing = None
     if existing is not None:
         ok, reason = existing.matches_remote(
-            size=size,
-            etag=etag,
-            last_modified=last_modified,
-            allow_unvalidated=allow_unvalidated,
+            size=size, etag=etag, last_modified=last_modified, allow_unvalidated=allow_unvalidated
         )
         if ok:
             log.info(
@@ -923,10 +841,9 @@ def open_part_state(
 
 class TokenBucket:
     def __init__(self, rate: float, burst: float | None = None) -> None:
-        "Initialize the instance state from the supplied arguments."
+
         if rate <= 0:
-            msg = "rate limit must be positive"
-            raise UsageError(msg)
+            raise UsageError("rate limit must be positive")
         self.rate = float(rate)
         self.capacity = float(burst if burst is not None else max(rate, 1.0))
         self._tokens = self.capacity
@@ -934,6 +851,7 @@ class TokenBucket:
         self._lock = threading.Lock()
 
     def _refill(self) -> None:
+
         rate = self.rate
         now = time.monotonic()
         elapsed = now - self._updated
@@ -942,6 +860,7 @@ class TokenBucket:
             self._updated = now
 
     def consume(self, amount: int) -> None:
+
         if amount <= 0:
             return
         remaining = float(amount)
@@ -962,12 +881,10 @@ class TokenBucket:
 
 class MultiLimiter:
     def __init__(self, limiters: Sequence[TokenBucket] = ()) -> None:
-        "Initialize the instance state from the supplied arguments."
         self._limiters = [limiter for limiter in limiters if limiter is not None]
 
     @property
     def enabled(self) -> bool:
-        """Return the enabled."""
         return bool(self._limiters)
 
     def consume(self, amount: int) -> None:
@@ -977,8 +894,6 @@ class MultiLimiter:
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    "Store max_retries, delay, backoff, max_delay, jitter and related state."
-
     max_retries: int = 5
     delay: float = 1.0
     backoff: float = 2.0
@@ -988,10 +903,10 @@ class RetryPolicy:
 
     @property
     def attempts(self) -> int:
-        """Return the attempts."""
         return max(0, self.max_retries) + 1
 
     def delay_for(self, attempt: int) -> float:
+
         base = min(self.max_delay, max(0.0, self.delay) * (self.backoff ** max(0, attempt - 1)))
         if self.jitter > 0 and base > 0:
             spread = base * self.jitter
@@ -1010,23 +925,19 @@ class RetryPolicy:
 
 @dataclass(frozen=True)
 class ChecksumSpec:
-    "Store algorithm, expected, source."
-
     algorithm: str
     expected: str
     source: str = "cli"
 
     def __str__(self) -> str:
-        "Return the object's display string."
         return f"{self.algorithm}:{self.expected}"
 
 
 def parse_checksum(value: str, *, source: str = "cli") -> ChecksumSpec:
-    "Parse checksum."
+
     text = (value or "").strip()
     if not text:
-        msg = "empty checksum value"
-        raise UsageError(msg)
+        raise UsageError("empty checksum value")
     algorithm = "sha256"
     digest = text
     for separator in (":", "="):
@@ -1037,27 +948,22 @@ def parse_checksum(value: str, *, source: str = "cli") -> ChecksumSpec:
                 break
     digest = digest.strip().lower()
     if not _HEX_RE.match(digest):
-        msg = f"invalid checksum digest (expected hex): {value!r}"
-        raise UsageError(msg)
+        raise UsageError(f"invalid checksum digest (expected hex): {value!r}")
     expected_length = hashlib.new(algorithm).digest_size * 2
     if len(digest) != expected_length:
-        msg = f"{algorithm} digest must be {expected_length} hex chars, got {len(digest)}"
-        raise UsageError(msg)
+        raise UsageError(f"{algorithm} digest must be {expected_length} hex chars, got {len(digest)}")
     return ChecksumSpec(algorithm=algorithm, expected=digest, source=source)
 
 
 def parse_checksums(values: Sequence[str] | None) -> list[ChecksumSpec]:
-    "Parse checksums."
     return [parse_checksum(value) for value in (values or ()) if value and value.strip()]
 
 
 def load_checksum_file(path: Path) -> dict[str, list[ChecksumSpec]]:
-    "Load checksum file."
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        msg = f"cannot read checksum file {path}: {exc}"
-        raise ConfigError(msg) from exc
+        raise ConfigError(f"cannot read checksum file {path}: {exc}") from exc
     table: dict[str, list[ChecksumSpec]] = {}
     for line in text.splitlines():
         stripped = line.strip()
@@ -1084,33 +990,29 @@ def load_checksum_file(path: Path) -> dict[str, list[ChecksumSpec]]:
 
 
 def digest_file(path: Path, algorithm: str) -> str:
+
     digest = hashlib.new(algorithm)
     try:
         with path.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
     except OSError as exc:
-        msg = f"cannot read {path} for checksumming: {exc}"
-        raise FilesystemError(msg) from exc
+        raise FilesystemError(f"cannot read {path} for checksumming: {exc}") from exc
     return digest.hexdigest()
 
 
 def verify_file(path: Path, specs: Sequence[ChecksumSpec]) -> dict[str, str]:
-    "Verify file."
     results: dict[str, str] = {}
     for spec in specs:
         actual = digest_file(path, spec.algorithm)
         results[spec.algorithm] = actual
         if actual != spec.expected:
-            msg = f"{spec.algorithm} mismatch for {path.name}: expected {spec.expected}, got {actual}"
-            raise ChecksumError(msg)
+            raise ChecksumError(f"{spec.algorithm} mismatch for {path.name}: expected {spec.expected}, got {actual}")
     return results
 
 
 @dataclass(frozen=True)
 class Response:
-    "Store status, url, headers."
-
     status: int
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
@@ -1130,8 +1032,6 @@ class Response:
 
 @dataclass(frozen=True)
 class ProbeResult:
-    "Store url, final_url, status, size, etag and related state."
-
     url: str
     final_url: str
     status: int
@@ -1147,13 +1047,11 @@ class ProbeResult:
 
     @property
     def last_modified_ts(self) -> float | None:
-        """Return the last modified ts."""
         return parse_http_date(self.last_modified)
 
 
 class CookieJar:
     def __init__(self) -> None:
-        "Initialize the instance state from the supplied arguments."
         self._cookies: dict[str, dict[str, str]] = {}
         self._lock = threading.Lock()
 
@@ -1181,17 +1079,15 @@ class CookieJar:
             entries = dict(self._cookies)
         values: list[str] = []
         for domain, cookies in entries.items():
-            if host == domain or host.endswith(("." + domain, domain)):
+            if host == domain or host.endswith("." + domain) or host.endswith(domain):
                 values.extend(f"{name}={value}" for name, value in cookies.items())
         return "; ".join(values) if values else None
 
     def load_file(self, path: Path) -> None:
-        "Load file."
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            msg = f"cannot read cookie file {path}: {exc}"
-            raise ConfigError(msg) from exc
+            raise ConfigError(f"cannot read cookie file {path}: {exc}") from exc
         for line in text.splitlines():
             if not line.strip() or line.startswith("#"):
                 continue
@@ -1211,16 +1107,13 @@ class CookieJar:
             for name, value in cookies.items():
                 lines.append(f"{domain}\tTRUE\t/\tFALSE\t0\t{name}\t{value}")
         try:
-            atomic_write(path, "\n".join(lines) + "\n", encoding="utf-8")
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         except OSError as exc:
-            msg = f"cannot write cookie jar {path}: {exc}"
-            raise FilesystemError(msg) from exc
+            raise FilesystemError(f"cannot write cookie jar {path}: {exc}") from exc
 
 
 @dataclass(frozen=True)
 class RequestOptions:
-    "Store timeout, connect_timeout, max_redirects, insecure, ca_cert and related state."
-
     timeout: float = 30.0
     connect_timeout: float = 10.0
     max_redirects: int = 10
@@ -1243,6 +1136,7 @@ class RequestOptions:
     max_filesize: int | None = None
 
     def with_credentials(self) -> RequestOptions:
+
         if self.user or not self.netrc:
             return self
         entries = parse_netrc(self.netrc)
@@ -1291,7 +1185,6 @@ class HttpClient:
         cookies: CookieJar | None = None,
         retry_status: frozenset[int] = DEFAULT_RETRY_STATUS,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.request_options = request
         self.log = log
         self.cookies = cookies
@@ -1325,6 +1218,7 @@ class HttpClient:
         byte_range: tuple[int, int | None] | None = None,
         enforce_max_filesize: bool = False,
     ) -> Response:
+
         options = self.request_options
         effective_method = (method or options.method or "GET").upper()
         collected: list[tuple[str, str]] = []
@@ -1437,9 +1331,8 @@ class HttpClient:
             if self.cookies is not None and set_cookies:
                 self.cookies.update(final_url, set_cookies)
             if status >= 400 and status not in allow_status:
-                msg = f"HTTP {status} for {response.header('content-type', 'unknown content type')}"
                 raise HTTPStatusError(
-                    msg,
+                    f"HTTP {status} for {response.header('content-type', 'unknown content type')}",
                     status_code=status,
                     url=redact_url(final_url),
                     retryable=status in self.retry_status,
@@ -1507,7 +1400,6 @@ class DiskSink:
         limiters: MultiLimiter,
         interrupt: InterruptFlag,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.fd = fd
         self.offset = offset
         self.start = offset
@@ -1520,6 +1412,7 @@ class DiskSink:
         self._unsynced = 0
 
     def feed(self, chunk: bytes) -> None:
+
         self._interrupt.check()
         if not chunk:
             return
@@ -1531,8 +1424,7 @@ class DiskSink:
             while sent < len(view):
                 sent += os.pwrite(self.fd, view[sent:], self.offset + sent)
         except OSError as exc:
-            msg = f"write failed at offset {self.offset}: {exc}"
-            raise FilesystemError(msg) from exc
+            raise FilesystemError(f"write failed at offset {self.offset}: {exc}") from exc
         self.offset += len(view)
         self.written += len(view)
         self._state.mark(self.start, self.offset)
@@ -1542,6 +1434,7 @@ class DiskSink:
             self.checkpoint()
 
     def checkpoint(self) -> None:
+
         with suppress(OSError):
             os.fsync(self.fd)
         self._state.save()
@@ -1557,7 +1450,6 @@ class MemorySink:
         limiters: MultiLimiter,
         interrupt: InterruptFlag,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.buffer = bytearray()
         self.written = 0
         self._progress = progress
@@ -1582,7 +1474,13 @@ class MemorySink:
 
 class ProgressReporter:
     def __init__(self, mode: str = "rich", *, quiet: bool = False, overall: bool = False) -> None:
-        "Initialize the instance state from the supplied arguments."
+        from rich.progress import (
+            BarColumn,
+            TextColumn,
+            TimeElapsedColumn,
+            TransferSpeedColumn,
+        )
+
         self.mode = "none" if quiet else mode
         self._lock = threading.Lock()
         self._names: dict[int, str] = {}
@@ -1609,7 +1507,6 @@ class ProgressReporter:
                 self._rich_overall = self._rich.add_task("total", total=None, status="")
 
     def add_file(self, name: str, size: int | None, already: int = 0) -> int:
-        "Add file."
         with self._lock:
             handle = self._counter
             self._counter += 1
@@ -1640,6 +1537,7 @@ class ProgressReporter:
         self._print_plain(handle, done)
 
     def _print_plain(self, handle: int, done: int) -> None:
+
         now = time.monotonic()
         size = self._sizes.get(handle)
         with self._lock:
@@ -1668,14 +1566,13 @@ class ProgressReporter:
                     self._rich.update(task, status=status, completed=size or done)
             return
         if not sys.stderr.isatty():
-            print(file=sys.stderr)
+            print("", file=sys.stderr)
         label = f"{name}: {status}"
         if size:
             label += f" {human_size(size)}"
         print(f"\r{label}", file=sys.stderr, flush=True)
 
     def clear_line(self) -> None:
-        "Clear line."
         if self.mode == "plain":
             print("\r" + " " * 78 + "\r", end="", file=sys.stderr, flush=True)
 
@@ -1697,8 +1594,6 @@ class ProgressReporter:
 
 @dataclass(frozen=True)
 class OutputOptions:
-    "Store directory, output, template, no_clobber, overwrite and related state."
-
     directory: Path = field(default_factory=Path)
     output: Path | None = None
     template: str | None = None
@@ -1712,8 +1607,6 @@ class OutputOptions:
 
 @dataclass(frozen=True)
 class Settings:
-    "Store connections, max_per_host, jobs, max_active, retry and related state."
-
     connections: int = 8
     max_per_host: int = 6
     jobs: int = 1
@@ -1749,7 +1642,6 @@ class Settings:
     allow_unsafe_schemes: bool = False
 
     def retry_policy(self) -> RetryPolicy:
-        """Retry policy."""
         return RetryPolicy(
             max_retries=self.retry,
             delay=self.retry_delay,
@@ -1779,15 +1671,12 @@ class Settings:
 
 @dataclass(frozen=True)
 class Resolution:
-    "Store path, skip_reason, detail."
-
     path: Path
     skip_reason: str | None = None
     detail: str | None = None
 
     @property
     def skipped(self) -> bool:
-        """Return the skipped."""
         return self.skip_reason is not None
 
 
@@ -1797,26 +1686,27 @@ class _SafeDict(dict[str, Any]):
 
 
 def validate_template(template: str) -> None:
-    "Validate template."
+
     for _, field_name, _, _ in string.Formatter().parse(template):
         if not field_name:
             continue
         base = re.split(r"[.\[{]", field_name, maxsplit=1)[0]
         if base and base not in TEMPLATE_FIELDS:
-            msg = f"unknown field '{base}' in --output-template (available: {', '.join(sorted(TEMPLATE_FIELDS))})"
-            raise UsageError(msg)
+            raise UsageError(
+                f"unknown field '{base}' in --output-template (available: {', '.join(sorted(TEMPLATE_FIELDS))})"
+            )
 
 
 def render_template(template: str, values: Mapping[str, Any]) -> str:
-    "Render template."
+
     try:
         return string.Formatter().vformat(template, (), _SafeDict(values))
     except (ValueError, IndexError) as exc:
-        msg = f"invalid --output-template {template!r}: {exc}"
-        raise UsageError(msg) from exc
+        raise UsageError(f"invalid --output-template {template!r}: {exc}") from exc
 
 
 def template_values(url: str, filename: str, index: int, size: int | None) -> dict[str, Any]:
+
     stem, dot, ext = filename.rpartition(".")
     if not dot:
         stem, ext = filename, ""
@@ -1836,7 +1726,6 @@ def template_values(url: str, filename: str, index: int, size: int | None) -> di
 
 
 def resolve_output(options: OutputOptions, probe: ProbeResult, url: str, *, index: int = 0) -> Resolution:
-    "Resolve output."
     filename = filename_from_url(url)
     if options.content_disposition:
         from_header = content_disposition_filename(probe.header("content-disposition"))
@@ -1850,12 +1739,10 @@ def resolve_output(options: OutputOptions, probe: ProbeResult, url: str, *, inde
         rendered = rendered.replace("\\", "/").lstrip("/")
         raw_parts = [part for part in rendered.split("/") if part not in {"", "."}]
         if any(part == ".." for part in raw_parts):
-            msg = f"--output-template must not contain '..': {options.template!r}"
-            raise UsageError(msg)
+            raise UsageError(f"--output-template must not contain '..': {options.template!r}")
         parts = [sanitize_filename(part) for part in raw_parts]
         if not parts:
-            msg = f"--output-template produced an empty path: {options.template!r}"
-            raise UsageError(msg)
+            raise UsageError(f"--output-template produced an empty path: {options.template!r}")
         candidate = options.directory.joinpath(*parts)
     elif options.output is not None:
         candidate = options.output
@@ -1888,7 +1775,7 @@ def write_manifest(
     size: int | None = None,
     digests: Mapping[str, str] | None = None,
 ) -> Path:
-    "Write manifest."
+
     payload: dict[str, Any] = {
         "manifest_version": 1,
         "tool": f"wget2-single {__version__}",
@@ -1905,16 +1792,14 @@ def write_manifest(
     }
     manifest_path = final_path.with_name(final_path.name + MANIFEST_SUFFIX)
     try:
-        atomic_write(manifest_path, json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        manifest_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     except OSError as exc:
-        msg = f"cannot write manifest {manifest_path}: {exc}"
-        raise FilesystemError(msg) from exc
+        raise FilesystemError(f"cannot write manifest {manifest_path}: {exc}") from exc
     return manifest_path
 
 
 class HostLimiter:
     def __init__(self, limit: int) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.limit = max(1, limit)
         self._semaphores: dict[str, threading.Semaphore] = {}
         self._lock = threading.Lock()
@@ -1929,8 +1814,7 @@ class HostLimiter:
             return semaphore
 
     @contextmanager
-    def slot(self, url: str) -> Generator[None]:
-        """Yield slot from the supplied input."""
+    def slot(self, url: str) -> Iterator[None]:
         semaphore = self._semaphore(url)
         semaphore.acquire()
         try:
@@ -1941,7 +1825,6 @@ class HostLimiter:
 
 class PathLocks:
     def __init__(self) -> None:
-        "Initialize the instance state from the supplied arguments."
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
 
@@ -1958,8 +1841,7 @@ class PathLocks:
             return lock
 
     @contextmanager
-    def hold(self, path: Path) -> Generator[None]:
-        """Yield hold from the supplied input."""
+    def hold(self, path: Path) -> Iterator[None]:
         lock = self._lock_for(path)
         lock.acquire()
         try:
@@ -1970,8 +1852,6 @@ class PathLocks:
 
 @dataclass
 class Result:
-    "Store url, path, status, error, error_kind and related state."
-
     url: str
     path: Path | None = None
     status: str = "pending"
@@ -1990,17 +1870,9 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        """Return the ok."""
-        return self.status in {
-            "downloaded",
-            "skipped",
-            "up-to-date",
-            "spidered",
-            "dry-run",
-        }
+        return self.status in {"downloaded", "skipped", "up-to-date", "spidered", "dry-run"}
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dict."""
         return {
             "url": redact_url(self.url),
             "path": str(self.path) if self.path else None,
@@ -2032,7 +1904,6 @@ class Downloader:
         path_locks: PathLocks,
         global_limiter: TokenBucket | None,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.settings = settings
         self.log = log
         self.progress = progress
@@ -2051,12 +1922,14 @@ class Downloader:
         return MultiLimiter(limiters)
 
     def _sleep(self, delay: float) -> None:
+
         deadline = time.monotonic() + max(0.0, delay)
         while time.monotonic() < deadline:
             self.interrupt.check()
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def run(self, url: str, index: int = 0) -> Result:
+
         started = time.monotonic()
         mirrors = [item for item in self.settings.mirrors if item and item != url]
         candidates = [url, *mirrors]
@@ -2078,6 +1951,7 @@ class Downloader:
         return result
 
     def _attempt(self, candidate: str, name_url: str, index: int, result: Result) -> None:
+
         started = time.monotonic()
         try:
             url = validate_url(candidate, allow_extra_schemes=self.settings.allow_unsafe_schemes)
@@ -2137,26 +2011,16 @@ class Downloader:
             result.error_kind = "internal"
             result.exit_code = EXIT_INTERNAL
 
-    def _execute(
-        self,
-        url: str,
-        index: int,
-        probe: ProbeResult,
-        result: Result,
-        started: float,
-        name_url: str,
-    ) -> None:
+    def _execute(self, url: str, index: int, probe: ProbeResult, result: Result, started: float, name_url: str) -> None:
         settings = self.settings
         size = probe.size
         if settings.max_filesize and size is not None and size > settings.max_filesize:
-            msg = f"resource is {human_size(size)}, above --max-filesize ({human_size(settings.max_filesize)})"
             raise PolicyError(
-                msg,
+                f"resource is {human_size(size)}, above --max-filesize ({human_size(settings.max_filesize)})",
                 url=redact_url(url),
             )
         if size == 0:
-            msg = f"refusing to download empty resource: {redact_url(url)}"
-            raise PolicyError(msg)
+            raise PolicyError(f"refusing to download empty resource: {redact_url(url)}")
         if settings.spider or settings.dry_run:
             planned = resolve_output(settings.output, probe, name_url, index=index)
             result.path = planned.path
@@ -2176,10 +2040,7 @@ class Downloader:
             self.progress.log(result.detail)
             return
         if settings.check_disk and size:
-            ensure_free_space(
-                resolve_output(settings.output, probe, name_url, index=index).path.parent,
-                size,
-            )
+            ensure_free_space(resolve_output(settings.output, probe, name_url, index=index).path.parent, size)
         initial = resolve_output(settings.output, probe, name_url, index=index)
         with self.path_locks.hold(initial.path):
             resolution = resolve_output(settings.output, probe, name_url, index=index)
@@ -2206,6 +2067,7 @@ class Downloader:
         final_path: Path,
         size: int | None,
     ) -> None:
+
         settings = self.settings
         client = self.client_factory()
         ensure_directory(final_path.parent)
@@ -2241,10 +2103,7 @@ class Downloader:
         )
         result.resumed = resumed
         if resumed and not probe.accept_ranges and state.done_bytes():
-            self.log.warning(
-                "server no longer supports ranges; restarting download",
-                url=redact_url(url),
-            )
+            self.log.warning("server no longer supports ranges; restarting download", url=redact_url(url))
             state.covered = []
             state.plan = [(0, size)] if size else []
             resumed = False
@@ -2275,8 +2134,7 @@ class Downloader:
             try:
                 fd = os.open(str(part_path), os.O_WRONLY)
             except OSError as exc:
-                msg = f"cannot open {part_path} for writing: {exc}"
-                raise FilesystemError(msg) from exc
+                raise FilesystemError(f"cannot open {part_path} for writing: {exc}") from exc
             bytes_before = state.done_bytes()
             if size is None:
                 self._download_single(client, url, state, size, fd, handle)
@@ -2287,17 +2145,7 @@ class Downloader:
                     self.log.info("partial file already complete", path=str(part_path))
                 elif use_ranges and len(missing) > 1:
                     try:
-                        self._download_segments(
-                            client,
-                            url,
-                            state,
-                            missing,
-                            size,
-                            fd,
-                            handle,
-                            buffered,
-                            connections,
-                        )
+                        self._download_segments(client, url, state, missing, size, fd, handle, buffered, connections)
                     except RangeNotSupportedError as exc:
                         self.log.warning(
                             "range requests unsupported, falling back to a single stream",
@@ -2356,6 +2204,7 @@ class Downloader:
             self.progress.finish(handle, status=status)
 
     def _cleanup_failure(self, state: PartState, part_path: Path, failure: BaseException | None) -> None:
+
         if isinstance(failure, (ChecksumError, IntegrityError)):
             safe_unlink(part_path)
             state.discard()
@@ -2394,6 +2243,7 @@ class Downloader:
         workers = max(1, min(connections, len(segments)))
 
         def worker() -> None:
+
             limiter = self.settings.connection_limiter()
             while not stop.is_set():
                 try:
@@ -2470,9 +2320,8 @@ class Downloader:
                 self._check_ranged_response(info, offset, end, size)
                 expected = end - offset
                 if sink.written < expected:
-                    msg = f"short read for bytes {offset}-{end - 1}: expected {expected} bytes, got {sink.written}"
                     raise IntegrityError(
-                        msg,
+                        f"short read for bytes {offset}-{end - 1}: expected {expected} bytes, got {sink.written}",
                         url=redact_url(url),
                     )
                 if buffered:
@@ -2500,6 +2349,7 @@ class Downloader:
                 attempt += 1
 
     def _commit_memory(self, fd: int, state: PartState, sink: MemorySink, offset: int) -> None:
+
         data = bytes(sink.buffer)
         try:
             written = 0
@@ -2507,8 +2357,7 @@ class Downloader:
                 written += os.pwrite(fd, data[written:], offset + written)
             os.fsync(fd)
         except OSError as exc:
-            msg = f"write failed at offset {offset}: {exc}"
-            raise FilesystemError(msg) from exc
+            raise FilesystemError(f"write failed at offset {offset}: {exc}") from exc
         state.mark(offset, offset + len(data))
         state.save()
 
@@ -2521,6 +2370,7 @@ class Downloader:
         fd: int,
         handle: int,
     ) -> None:
+
         policy = self.settings.retry_policy()
         attempt = 1
         restarted = False
@@ -2554,9 +2404,8 @@ class Downloader:
                         state.size = size
                         state.plan = [(0, size)]
                     if size is not None and sink.written < size - offset:
-                        msg = f"incomplete body: expected {size - offset} bytes, got {sink.written}"
                         raise IntegrityError(
-                            msg,
+                            f"incomplete body: expected {size - offset} bytes, got {sink.written}",
                             url=redact_url(url),
                         )
                 return
@@ -2591,26 +2440,22 @@ class Downloader:
     def _check_ranged_response(self, info: Response, start: int, end: int, size: int | None) -> None:
         if info.status == 200:
             if start > 0 or (size is not None and end < size):
-                msg = "server ignored the Range header (answered 200)"
-                raise RangeNotSupportedError(msg, url=redact_url(info.url))
+                raise RangeNotSupportedError("server ignored the Range header (answered 200)", url=redact_url(info.url))
             return
         if info.status != 206:
             return
         parsed = parse_content_range(info.header("content-range"))
         if not parsed:
-            msg = "206 response without a valid Content-Range header"
-            raise IntegrityError(msg, url=redact_url(info.url))
+            raise IntegrityError("206 response without a valid Content-Range header", url=redact_url(info.url))
         range_start, _range_end, total = parsed
         if range_start != start:
-            msg = f"server returned range starting at {range_start}, expected {start}"
             raise IntegrityError(
-                msg,
+                f"server returned range starting at {range_start}, expected {start}",
                 url=redact_url(info.url),
             )
         if total is not None and size is not None and total != size:
-            msg = f"resource size changed during download ({size} -> {total})"
             raise IntegrityError(
-                msg,
+                f"resource size changed during download ({size} -> {total})",
                 url=redact_url(info.url),
             )
 
@@ -2619,17 +2464,14 @@ class Downloader:
             return
         done = state.done_bytes()
         if done < size:
-            msg = f"incomplete download: {done} of {size} bytes"
-            raise IntegrityError(msg, url=redact_url(state.url))
+            raise IntegrityError(f"incomplete download: {done} of {size} bytes", url=redact_url(state.url))
         try:
             actual = part_path.stat().st_size
         except OSError as exc:
-            msg = f"cannot stat {part_path}: {exc}"
-            raise FilesystemError(msg) from exc
+            raise FilesystemError(f"cannot stat {part_path}: {exc}") from exc
         if actual != size:
-            msg = f"size mismatch for {part_path.name}: expected {size}, got {actual}"
             raise IntegrityError(
-                msg,
+                f"size mismatch for {part_path.name}: expected {size}, got {actual}",
                 url=redact_url(state.url),
             )
 
@@ -2642,18 +2484,19 @@ class Crawler:
         client_factory: Callable[[], HttpClient],
         level: int,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.settings = settings
         self.log = log
         self.client_factory = client_factory
         self.level = level
 
     def _allowed(self, url: str, root_host: str | None) -> bool:
+
         if (urlparse(url).scheme or "").lower() not in ALLOWED_SCHEMES:
             return False
         return not (root_host and (url_host(url) or "") != root_host)
 
     def _selected(self, url: str) -> bool:
+
         name = filename_from_url(url)
         if self.settings.accept and not any(fnmatch(name, pattern) for pattern in self.settings.accept):
             return False
@@ -2664,6 +2507,7 @@ class Crawler:
         return not (self.settings.exclude and any(fnmatch(url, pattern) for pattern in self.settings.exclude))
 
     def discover(self, seeds: Sequence[str]) -> list[str]:
+
         if self.settings.mirror:
             self.level = max(self.level, 5)
 
@@ -2723,7 +2567,6 @@ class Runner:
         progress: ProgressReporter,
         interrupt: InterruptFlag,
     ) -> None:
-        "Initialize the instance state from the supplied arguments."
         self.settings = settings
         self.log = log
         self.progress = progress
@@ -2766,6 +2609,7 @@ class Runner:
                 queue.put((index, url))
 
             def worker() -> None:
+
                 while True:
                     try:
                         index, url = queue.get_nowait()
@@ -2787,10 +2631,7 @@ class Runner:
         return [item for item in results if item is not None]
 
 
-_CONFIG_PATHS: tuple[Path, ...] = (
-    Path("wget2.toml"),
-    Path.home() / ".config" / "wget2" / "wget2.toml",
-)
+_CONFIG_PATHS: tuple[Path, ...] = (Path("wget2.toml"), Path.home() / ".config" / "wget2" / "wget2.toml")
 _CLI_LISTS = frozenset({"header", "checksum", "accept", "reject", "include", "exclude", "mirror_list"})
 
 
@@ -2809,6 +2650,7 @@ def _config_from_argv(argv: Sequence[str]) -> Path | None:
 
 
 def _load_config(argv: Sequence[str]) -> dict[str, Any]:
+
     path = _config_from_argv(argv)
     data: dict[str, Any] = {}
     if path is not None:
@@ -2833,24 +2675,9 @@ def _load_config(argv: Sequence[str]) -> dict[str, Any]:
         if not key.startswith("WGET2_"):
             continue
         name = key[len("WGET2_") :].lower()
-        if name in {
-            "checksum",
-            "header",
-            "accept",
-            "reject",
-            "include",
-            "exclude",
-            "mirror_list",
-        }:
+        if name in {"checksum", "header", "accept", "reject", "include", "exclude", "mirror_list"}:
             data[name] = [item for item in value.split(",") if item]
-        elif name in {
-            "jobs",
-            "retry",
-            "connections",
-            "max_active",
-            "max_per_host",
-            "level",
-        }:
+        elif name in {"jobs", "retry", "connections", "max_active", "max_per_host", "level"}:
             with suppress(ValueError):
                 data[name] = int(value)
         else:
@@ -2887,6 +2714,7 @@ def _install_interrupt(flag: InterruptFlag) -> Callable[[], None]:
 
 
 def _read_input(sources: Sequence[str], input_format: str, base_url: str | None) -> list[str]:
+
     urls: list[str] = []
     for source in sources:
         if source == "-":
@@ -2896,8 +2724,7 @@ def _read_input(sources: Sequence[str], input_format: str, base_url: str | None)
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError as exc:
-                msg = f"cannot read input file {source}: {exc}"
-                raise ConfigError(msg) from exc
+                raise ConfigError(f"cannot read input file {source}: {exc}") from exc
         fmt = input_format
         if fmt == "auto":
             stripped = text.lstrip()
@@ -2911,8 +2738,7 @@ def _read_input(sources: Sequence[str], input_format: str, base_url: str | None)
             try:
                 payload = json.loads(text)
             except ValueError as exc:
-                msg = f"invalid JSON input: {exc}"
-                raise ConfigError(msg) from exc
+                raise ConfigError(f"invalid JSON input: {exc}") from exc
             items: Any = payload.get("urls") or payload.get("files") or [] if isinstance(payload, dict) else payload
             for item in items or ():
                 if isinstance(item, str):
@@ -2954,8 +2780,7 @@ def _parse_method_data(method: str | None, data: str | None) -> tuple[str, bytes
             try:
                 payload = path.read_bytes()
             except OSError as exc:
-                msg = f"cannot read data file {path}: {exc}"
-                raise ConfigError(msg) from exc
+                raise ConfigError(f"cannot read data file {path}: {exc}") from exc
         else:
             payload = data.encode()
     effective = (method or ("POST" if payload is not None else "GET")).upper()
@@ -3112,7 +2937,7 @@ def _report(results: Sequence[Result], elapsed: float, exit_code: int) -> dict[s
 
 
 def run_check(settings: Settings, log: Logger) -> int:
-    "Run check."
+
     console = Console()
     console.print(f"wget2-single {__version__}")
     console.print(f"python {sys.version.split()[0]} on {sys.platform}")
@@ -3123,7 +2948,7 @@ def run_check(settings: Settings, log: Logger) -> int:
     try:
         ensure_directory(directory)
         probe_file = directory / ".wget2-write-test"
-        atomic_write(probe_file, "ok", encoding="utf-8")
+        probe_file.write_text("ok", encoding="utf-8")
         probe_file.unlink()
         console.print(f"  ✔ output directory writable: {directory}")
     except (OSError, Wget2Error) as exc:
@@ -3137,481 +2962,167 @@ def run_check(settings: Settings, log: Logger) -> int:
     return EXIT_OK
 
 
-def _min_int(minimum: int) -> Callable[..., Any]:
-
-    def _parse(value: str) -> int:
-        num = int(value)
-        if num < minimum:
-            raise argparse.ArgumentTypeError(f"must be >= {minimum}")
-        return num
-
-    return _parse
+app = typer.Typer(
+    add_completion=False,
+    context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 130},
+)
 
 
-def _min_float(minimum: float) -> Callable[..., Any]:
-
-    def _parse(value: str) -> float:
-        num = float(value)
-        if num < minimum:
-            raise argparse.ArgumentTypeError(f"must be >= {minimum}")
-        return num
-
-    return _parse
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(description="Run the command-line interface.")
-    parser.add_argument("urls", nargs="*", default=None, help="URLs to download")
-    parser.add_argument(
-        "-f",
-        "--input",
-        "--input-file",
-        dest="input_file",
-        action="append",
-        default=None,
-        help="Read URLs from a file ('-' for stdin).",
-    )
-    parser.add_argument(
-        "--input-format", dest="input_format", default=_d("input_format", "auto"), help="plain|json|csv|auto"
-    )
-    parser.add_argument(
-        "--base-url", dest="base_url", default=_d("base_url", None), help="Resolve relative URLs against this base."
-    )
-    parser.add_argument(
-        "-c",
-        "--connections",
-        dest="connections",
-        default=_d("connections", 8),
-        type=_min_int(1),
-        help="Connections per file.",
-    )
-    parser.add_argument("-j", "--jobs", dest="jobs", default=_d("jobs", 1), type=_min_int(1), help="Files in parallel.")
-    parser.add_argument(
-        "--max-active",
-        dest="max_active",
-        default=_d("max_active", 1),
-        type=_min_int(1),
-        help="Hard cap on concurrent files.",
-    )
-    parser.add_argument(
-        "--max-per-host",
-        dest="max_per_host",
-        default=_d("max_per_host", 6),
-        type=_min_int(1),
-        help="Connections per host.",
-    )
-    parser.add_argument("--retry", dest="retry", default=_d("retry", 5), type=_min_int(0), help="Retries per request.")
-    parser.add_argument(
-        "--retry-delay",
-        dest="retry_delay",
-        default=_d("retry_delay", 1.0),
-        type=_min_float(0.0),
-        help="Base retry delay in seconds.",
-    )
-    parser.add_argument(
-        "--retry-backoff",
-        dest="retry_backoff",
-        default=_d("retry_backoff", 2.0),
-        type=_min_float(1.0),
-        help="Exponential backoff factor.",
-    )
-    parser.add_argument(
-        "--retry-max-delay",
-        dest="retry_max_delay",
-        default=_d("retry_max_delay", 60.0),
-        type=_min_float(0.0),
-        help="Delay ceiling.",
-    )
-    parser.add_argument(
-        "--retry-jitter",
-        dest="retry_jitter",
-        default=_d("retry_jitter", 0.25),
-        type=_min_float(0.0),
-        help="Random jitter fraction.",
-    )
-    parser.add_argument(
-        "--retry-http", dest="retry_http", default=_d("retry_http", None), help="HTTP statuses to retry (comma list)."
-    )
-    parser.add_argument(
-        "--timeout", dest="timeout", default=_d("timeout", 30.0), type=_min_float(0.0), help="Stall timeout in seconds."
-    )
-    parser.add_argument(
-        "--connect-timeout",
-        dest="connect_timeout",
-        default=_d("connect_timeout", 10.0),
-        type=_min_float(0.0),
-        help="Connect timeout.",
-    )
-    parser.add_argument(
-        "--max-redirects",
-        dest="max_redirects",
-        default=_d("max_redirects", 10),
-        type=_min_int(0),
-        help="Redirect limit.",
-    )
-    parser.add_argument(
-        "-C",
-        "--continue",
-        dest="continue_",
-        action="store_true",
-        default=_d("continue", False),
-        help="Resume from an existing .part file.",
-    )
-    parser.add_argument(
-        "--allow-unvalidated-resume",
-        dest="allow_unvalidated_resume",
-        action="store_true",
-        default=_d("allow_unvalidated_resume", False),
-        help="Resume even without ETag/Last-Modified.",
-    )
-    parser.add_argument(
-        "--keep-partial",
-        dest="keep_partial",
-        action=argparse.BooleanOptionalAction,
-        default=_d("keep_partial", True),
-        help="Keep .part on error.",
-    )
-    parser.add_argument(
-        "--remove-on-error",
-        dest="remove_on_error",
-        action="store_true",
-        default=_d("remove_on_error", False),
-        help="Delete partial data on error.",
-    )
-    parser.add_argument(
-        "--check-disk",
-        dest="check_disk",
-        action=argparse.BooleanOptionalAction,
-        default=_d("check_disk", True),
-        help="Verify free space first.",
-    )
-    parser.add_argument(
-        "--checksum",
-        dest="checksum",
-        action="append",
-        default=_d("checksum", None),
-        help="Expected digest (sha256:hex or hex).",
-    )
-    parser.add_argument(
-        "--checksum-file",
-        dest="checksum_file",
-        default=_d("checksum_file", None),
-        help="sha256sum-style checksum file.",
-    )
-    parser.add_argument(
-        "-k",
-        "--insecure",
-        dest="insecure",
-        action="store_true",
-        default=_d("insecure", False),
-        help="Skip TLS verification.",
-    )
-    parser.add_argument("--ca-cert", dest="ca_cert", default=_d("ca_cert", None), help="CA bundle.")
-    parser.add_argument(
-        "--client-cert", dest="client_cert", default=_d("client_cert", None), help="Client certificate (PEM)."
-    )
-    parser.add_argument(
-        "--client-key", dest="client_key", default=_d("client_key", None), help="Client private key (PEM)."
-    )
-    parser.add_argument("--user", dest="user", default=_d("user", None), help="HTTP basic user.")
-    parser.add_argument("--password", dest="password", default=_d("password", None), help="HTTP basic password.")
-    parser.add_argument(
-        "--bearer-token", dest="bearer_token", default=_d("bearer_token", None), help="Authorization: Bearer token."
-    )
-    parser.add_argument("--netrc", dest="netrc", default=_d("netrc", None), help="Read credentials from a netrc file.")
-    parser.add_argument(
-        "-H",
-        "--header",
-        dest="header",
-        action="append",
-        default=_d("header", None),
-        help="Extra request header (repeatable).",
-    )
-    parser.add_argument("--user-agent", dest="user_agent", default=_d("user_agent", None), help="UA.")
-    parser.add_argument("--referer", dest="referer", default=_d("referer", None), help="Referer.")
-    parser.add_argument(
-        "--cookie", dest="cookie", action="append", default=_d("cookie", None), help="Cookie 'name=value' (repeatable)."
-    )
-    parser.add_argument(
-        "--cookie-jar", dest="cookie_jar", default=_d("cookie_jar", None), help="Load/save cookies from this file."
-    )
-    parser.add_argument("--method", dest="method", default=_d("method", None), help="HTTP method.")
-    parser.add_argument(
-        "--data", "--data-binary", dest="data", default=_d("data", None), help="Request body ('@file' allowed)."
-    )
-    parser.add_argument("--proxy", dest="proxy", default=_d("proxy", None), help="Proxy URL.")
-    parser.add_argument(
-        "--no-proxy", dest="no_proxy", action="store_true", default=_d("no_proxy", False), help="Ignore proxies."
-    )
-    parser.add_argument(
-        "--http1", dest="http1", action="store_true", default=_d("http1", False), help="Disable HTTP/2."
-    )
-    parser.add_argument(
-        "-O", "--output", dest="output", default=_d("output", None), help="Exact output path (single URL)."
-    )
-    parser.add_argument(
-        "--output-template",
-        dest="output_template",
-        default=_d("output_template", None),
-        help="Per-file path template, e.g. {host}/{filename}.",
-    )
-    parser.add_argument(
-        "-P", "--output-dir", dest="output_dir", default=_d("output_dir", "."), help="Destination directory."
-    )
-    parser.add_argument(
-        "-nc",
-        "--no-clobber",
-        dest="no_clobber",
-        action="store_true",
-        default=_d("no_clobber", False),
-        help="Skip existing files.",
-    )
-    parser.add_argument(
-        "--overwrite",
-        dest="overwrite",
-        action=argparse.BooleanOptionalAction,
-        default=_d("overwrite", True),
-        help="Replace existing files.",
-    )
-    parser.add_argument(
-        "-N",
-        "--timestamping",
-        dest="timestamping",
-        action="store_true",
-        default=_d("timestamping", False),
-        help="Skip up-to-date files.",
-    )
-    parser.add_argument(
-        "--unique",
-        dest="unique",
-        action="store_true",
-        default=_d("unique", False),
-        help="Never overwrite; add a numeric suffix.",
-    )
-    parser.add_argument(
-        "--content-disposition",
-        dest="content_disposition",
-        action=argparse.BooleanOptionalAction,
-        default=_d("content_disposition", True),
-        help="Honour Content-Disposition filenames.",
-    )
-    parser.add_argument(
-        "--manifest",
-        dest="manifest",
-        action="store_true",
-        default=_d("manifest", False),
-        help="Write a .wget2.json sidecar per file.",
-    )
-    parser.add_argument(
-        "--max-filesize",
-        dest="max_filesize",
-        default=_d("max_filesize", None),
-        help="Reject resources larger than this.",
-    )
-    parser.add_argument(
-        "--rate-limit", dest="rate_limit", default=_d("rate_limit", None), help="Global rate limit, e.g. 5M."
-    )
-    parser.add_argument(
-        "--rate-limit-per-connection",
-        dest="rate_limit_per_connection",
-        default=_d("rate_limit_per_connection", None),
-        help="Per-connection rate limit.",
-    )
-    parser.add_argument(
-        "--buffer-threshold",
-        dest="buffer_threshold",
-        default=_d("buffer_threshold", None),
-        help="Buffer files up to this size.",
-    )
-    parser.add_argument(
-        "--mirror-list",
-        dest="mirror_list",
-        action="append",
-        default=_d("mirror_list", None),
-        help="Fallback URL(s) tried in order on failure.",
-    )
-    parser.add_argument(
-        "-r",
-        "--recursive",
-        dest="recursive",
-        action="store_true",
-        default=_d("recursive", False),
-        help="Follow links on HTML pages.",
-    )
-    parser.add_argument(
-        "-m",
-        "--mirror",
-        dest="mirror",
-        action="store_true",
-        default=_d("mirror", False),
-        help="Recursive mirroring (implies -r -N).",
-    )
-    parser.add_argument("-l", "--level", dest="level", default=_d("level", 5), type=_min_int(0), help="Crawl depth.")
-    parser.add_argument(
-        "--spider",
-        dest="spider",
-        action="store_true",
-        default=_d("spider", False),
-        help="Only check URLs, write nothing.",
-    )
-    parser.add_argument(
-        "-A", "--accept", dest="accept", action="append", default=_d("accept", None), help="Filename globs to accept."
-    )
-    parser.add_argument(
-        "-R", "--reject", dest="reject", action="append", default=_d("reject", None), help="Filename globs to reject."
-    )
-    parser.add_argument(
-        "-I", "--include", dest="include", action="append", default=_d("include", None), help="URL globs to include."
-    )
-    parser.add_argument(
-        "-X", "--exclude", dest="exclude", action="append", default=_d("exclude", None), help="URL globs to exclude."
-    )
-    parser.add_argument(
-        "--dry-run",
-        dest="dry_run",
-        action="store_true",
-        default=_d("dry_run", False),
-        help="Probe only (HEAD), download nothing.",
-    )
-    parser.add_argument(
-        "--json",
-        dest="json_report",
-        action="store_true",
-        default=_d("json", False),
-        help="Emit a JSON report on stdout.",
-    )
-    parser.add_argument(
-        "-q", "--quiet", dest="quiet", action="store_true", default=_d("quiet", False), help="Only errors."
-    )
-    parser.add_argument(
-        "-v", "--verbose", dest="verbose", action="store_true", default=_d("verbose", False), help="Debug logging."
-    )
-    parser.add_argument("--progress", dest="progress", default=_d("progress", "rich"), help="rich|plain|none")
-    parser.add_argument(
-        "--no-progress",
-        dest="no_progress",
-        action="store_true",
-        default=_d("no_progress", False),
-        help="Disable the progress display.",
-    )
-    parser.add_argument("--log-file", dest="log_file", default=_d("log_file", None), help="Log file.")
-    parser.add_argument(
-        "--log-level", dest="log_level", default=_d("log_level", "info"), help="debug|info|warning|error"
-    )
-    parser.add_argument(
-        "--json-logs",
-        dest="json_logs",
-        action="store_true",
-        default=_d("json_logs", False),
-        help="Emit log lines as JSON.",
-    )
-    parser.add_argument(
-        "--allow-unsafe-schemes",
-        dest="allow_unsafe_schemes",
-        action="store_true",
-        default=_d("allow_unsafe_schemes", False),
-        help="Permit file://, ftp:// and ftps://.",
-    )
-    parser.add_argument(
-        "--config", dest="config", default=None, help="TOML config file (defaults are auto-discovered)."
-    )
-    parser.add_argument(
-        "--no-config", dest="no_config", action="store_true", default=False, help="Ignore config files and WGET2_*."
-    )
-    parser.add_argument(
-        "--check", dest="check", action="store_true", default=False, help="Verify the environment and exit."
-    )
-    parser.add_argument(
-        "--version", dest="version", action="store_true", default=False, help="Print the version and exit."
-    )
-    return parser
-
-
+@app.command()
 def main(
-    urls: list[str] | None = None,
-    input_file: list[str] | None = None,
-    input_format: str = _d("input_format", "auto"),
-    base_url: str | None = _d("base_url", None),
-    connections: int = _d("connections", 8),
-    jobs: int = _d("jobs", 1),
-    max_active: int = _d("max_active", 1),
-    max_per_host: int = _d("max_per_host", 6),
-    retry: int = _d("retry", 5),
-    retry_delay: float = _d("retry_delay", 1.0),
-    retry_backoff: float = _d("retry_backoff", 2.0),
-    retry_max_delay: float = _d("retry_max_delay", 60.0),
-    retry_jitter: float = _d("retry_jitter", 0.25),
-    retry_http: str | None = _d("retry_http", None),
-    timeout: float = _d("timeout", 30.0),
-    connect_timeout: float = _d("connect_timeout", 10.0),
-    max_redirects: int = _d("max_redirects", 10),
-    continue_: bool = _d("continue", False),
-    allow_unvalidated_resume: bool = _d("allow_unvalidated_resume", False),
-    keep_partial: bool = _d("keep_partial", True),
-    remove_on_error: bool = _d("remove_on_error", False),
-    check_disk: bool = _d("check_disk", True),
-    checksum: list[str] | None = _d("checksum", None),
-    checksum_file: str | None = _d("checksum_file", None),
-    insecure: bool = _d("insecure", False),
-    ca_cert: str | None = _d("ca_cert", None),
-    client_cert: str | None = _d("client_cert", None),
-    client_key: str | None = _d("client_key", None),
-    user: str | None = _d("user", None),
-    password: str | None = _d("password", None),
-    bearer_token: str | None = _d("bearer_token", None),
-    netrc: str | None = _d("netrc", None),
-    header: list[str] | None = _d("header", None),
-    user_agent: str | None = _d("user_agent", None),
-    referer: str | None = _d("referer", None),
-    cookie: list[str] | None = _d("cookie", None),
-    cookie_jar: str | None = _d("cookie_jar", None),
-    method: str | None = _d("method", None),
-    data: str | None = _d("data", None),
-    proxy: str | None = _d("proxy", None),
-    no_proxy: bool = _d("no_proxy", False),
-    http1: bool = _d("http1", False),
-    output: str | None = _d("output", None),
-    output_template: str | None = _d("output_template", None),
-    output_dir: str = _d("output_dir", "."),
-    no_clobber: bool = _d("no_clobber", False),
-    overwrite: bool = _d("overwrite", True),
-    timestamping: bool = _d("timestamping", False),
-    unique: bool = _d("unique", False),
-    content_disposition: bool = _d("content_disposition", True),
-    manifest: bool = _d("manifest", False),
-    max_filesize: str | None = _d("max_filesize", None),
-    rate_limit: str | None = _d("rate_limit", None),
-    rate_limit_per_connection: str | None = _d("rate_limit_per_connection", None),
-    buffer_threshold: str | None = _d("buffer_threshold", None),
-    mirror_list: list[str] | None = _d("mirror_list", None),
-    recursive: bool = _d("recursive", False),
-    mirror: bool = _d("mirror", False),
-    level: int = _d("level", 5),
-    spider: bool = _d("spider", False),
-    accept: list[str] | None = _d("accept", None),
-    reject: list[str] | None = _d("reject", None),
-    include: list[str] | None = _d("include", None),
-    exclude: list[str] | None = _d("exclude", None),
-    dry_run: bool = _d("dry_run", False),
-    json_report: bool = _d("json", False),
-    quiet: bool = _d("quiet", False),
-    verbose: bool = _d("verbose", False),
-    progress: str = _d("progress", "rich"),
-    no_progress: bool = _d("no_progress", False),
-    log_file: str | None = _d("log_file", None),
-    log_level: str = _d("log_level", "info"),
-    json_logs: bool = _d("json_logs", False),
-    allow_unsafe_schemes: bool = _d("allow_unsafe_schemes", False),
-    config: str | None = None,
-    no_config: bool = False,
-    check: bool = False,
-    version: bool = False,
+    urls: Optional[list[str]] = typer.Argument(None, help="URLs to download"),
+    input_file: Optional[list[str]] = typer.Option(
+        None, "--input-file", "-f", "--input", help="Read URLs from a file ('-' for stdin)."
+    ),
+    input_format: str = typer.Option(_d("input_format", "auto"), "--input-format", help="plain|json|csv|auto"),
+    base_url: Optional[str] = typer.Option(
+        _d("base_url", None), "--base-url", help="Resolve relative URLs against this base."
+    ),
+    connections: int = typer.Option(_d("connections", 8), "--connections", "-c", min=1, help="Connections per file."),
+    jobs: int = typer.Option(_d("jobs", 1), "--jobs", "-j", min=1, help="Files in parallel."),
+    max_active: int = typer.Option(_d("max_active", 1), "--max-active", min=1, help="Hard cap on concurrent files."),
+    max_per_host: int = typer.Option(_d("max_per_host", 6), "--max-per-host", min=1, help="Connections per host."),
+    retry: int = typer.Option(_d("retry", 5), "--retry", min=0, help="Retries per request."),
+    retry_delay: float = typer.Option(
+        _d("retry_delay", 1.0), "--retry-delay", min=0.0, help="Base retry delay in seconds."
+    ),
+    retry_backoff: float = typer.Option(
+        _d("retry_backoff", 2.0), "--retry-backoff", min=1.0, help="Exponential backoff factor."
+    ),
+    retry_max_delay: float = typer.Option(
+        _d("retry_max_delay", 60.0), "--retry-max-delay", min=0.0, help="Delay ceiling."
+    ),
+    retry_jitter: float = typer.Option(
+        _d("retry_jitter", 0.25), "--retry-jitter", min=0.0, help="Random jitter fraction."
+    ),
+    retry_http: Optional[str] = typer.Option(
+        _d("retry_http", None), "--retry-http", help="HTTP statuses to retry (comma list)."
+    ),
+    timeout: float = typer.Option(_d("timeout", 30.0), "--timeout", min=0.0, help="Stall timeout in seconds."),
+    connect_timeout: float = typer.Option(
+        _d("connect_timeout", 10.0), "--connect-timeout", min=0.0, help="Connect timeout."
+    ),
+    max_redirects: int = typer.Option(_d("max_redirects", 10), "--max-redirects", min=0, help="Redirect limit."),
+    continue_: bool = typer.Option(
+        _d("continue", False), "--continue", "-C", help="Resume from an existing .part file."
+    ),
+    allow_unvalidated_resume: bool = typer.Option(
+        _d("allow_unvalidated_resume", False),
+        "--allow-unvalidated-resume",
+        help="Resume even without ETag/Last-Modified.",
+    ),
+    keep_partial: bool = typer.Option(
+        _d("keep_partial", True), "--keep-partial/--no-keep-partial", help="Keep .part on error."
+    ),
+    remove_on_error: bool = typer.Option(
+        _d("remove_on_error", False), "--remove-on-error", help="Delete partial data on error."
+    ),
+    check_disk: bool = typer.Option(
+        _d("check_disk", True), "--check-disk/--no-check-disk", help="Verify free space first."
+    ),
+    checksum: Optional[list[str]] = typer.Option(
+        _d("checksum", None), "--checksum", help="Expected digest (sha256:hex or hex)."
+    ),
+    checksum_file: Optional[str] = typer.Option(
+        _d("checksum_file", None), "--checksum-file", help="sha256sum-style checksum file."
+    ),
+    insecure: bool = typer.Option(_d("insecure", False), "--insecure", "-k", help="Skip TLS verification."),
+    ca_cert: Optional[str] = typer.Option(_d("ca_cert", None), "--ca-cert", help="CA bundle."),
+    client_cert: Optional[str] = typer.Option(
+        _d("client_cert", None), "--client-cert", help="Client certificate (PEM)."
+    ),
+    client_key: Optional[str] = typer.Option(_d("client_key", None), "--client-key", help="Client private key (PEM)."),
+    user: Optional[str] = typer.Option(_d("user", None), "--user", help="HTTP basic user."),
+    password: Optional[str] = typer.Option(_d("password", None), "--password", help="HTTP basic password."),
+    bearer_token: Optional[str] = typer.Option(
+        _d("bearer_token", None), "--bearer-token", help="Authorization: Bearer token."
+    ),
+    netrc: Optional[str] = typer.Option(_d("netrc", None), "--netrc", help="Read credentials from a netrc file."),
+    header: Optional[list[str]] = typer.Option(
+        _d("header", None), "--header", "-H", help="Extra request header (repeatable)."
+    ),
+    user_agent: Optional[str] = typer.Option(_d("user_agent", None), "--user-agent", help="UA."),
+    referer: Optional[str] = typer.Option(_d("referer", None), "--referer", help="Referer."),
+    cookie: Optional[list[str]] = typer.Option(
+        _d("cookie", None), "--cookie", help="Cookie 'name=value' (repeatable)."
+    ),
+    cookie_jar: Optional[str] = typer.Option(
+        _d("cookie_jar", None), "--cookie-jar", help="Load/save cookies from this file."
+    ),
+    method: Optional[str] = typer.Option(_d("method", None), "--method", help="HTTP method."),
+    data: Optional[str] = typer.Option(
+        _d("data", None), "--data", "--data-binary", help="Request body ('@file' allowed)."
+    ),
+    proxy: Optional[str] = typer.Option(_d("proxy", None), "--proxy", help="Proxy URL."),
+    no_proxy: bool = typer.Option(_d("no_proxy", False), "--no-proxy", help="Ignore proxies."),
+    http1: bool = typer.Option(_d("http1", False), "--http1", help="Disable HTTP/2."),
+    output: Optional[str] = typer.Option(_d("output", None), "--output", "-O", help="Exact output path (single URL)."),
+    output_template: Optional[str] = typer.Option(
+        _d("output_template", None),
+        "--output-template",
+        help="Per-file path template, e.g. {host}/{filename}.",
+    ),
+    output_dir: str = typer.Option(_d("output_dir", "."), "--output-dir", "-P", help="Destination directory."),
+    no_clobber: bool = typer.Option(_d("no_clobber", False), "--no-clobber", "-nc", help="Skip existing files."),
+    overwrite: bool = typer.Option(_d("overwrite", True), "--overwrite/--no-overwrite", help="Replace existing files."),
+    timestamping: bool = typer.Option(_d("timestamping", False), "--timestamping", "-N", help="Skip up-to-date files."),
+    unique: bool = typer.Option(_d("unique", False), "--unique", help="Never overwrite; add a numeric suffix."),
+    content_disposition: bool = typer.Option(
+        _d("content_disposition", True),
+        "--content-disposition/--no-content-disposition",
+        help="Honour Content-Disposition filenames.",
+    ),
+    manifest: bool = typer.Option(_d("manifest", False), "--manifest", help="Write a .wget2.json sidecar per file."),
+    max_filesize: Optional[str] = typer.Option(
+        _d("max_filesize", None), "--max-filesize", help="Reject resources larger than this."
+    ),
+    rate_limit: Optional[str] = typer.Option(
+        _d("rate_limit", None), "--rate-limit", help="Global rate limit, e.g. 5M."
+    ),
+    rate_limit_per_connection: Optional[str] = typer.Option(
+        _d("rate_limit_per_connection", None),
+        "--rate-limit-per-connection",
+        help="Per-connection rate limit.",
+    ),
+    buffer_threshold: Optional[str] = typer.Option(
+        _d("buffer_threshold", None), "--buffer-threshold", help="Buffer files up to this size."
+    ),
+    mirror_list: Optional[list[str]] = typer.Option(
+        _d("mirror_list", None),
+        "--mirror-list",
+        help="Fallback URL(s) tried in order on failure.",
+    ),
+    recursive: bool = typer.Option(_d("recursive", False), "--recursive", "-r", help="Follow links on HTML pages."),
+    mirror: bool = typer.Option(_d("mirror", False), "--mirror", "-m", help="Recursive mirroring (implies -r -N)."),
+    level: int = typer.Option(_d("level", 5), "--level", "-l", min=0, help="Crawl depth."),
+    spider: bool = typer.Option(_d("spider", False), "--spider", help="Only check URLs, write nothing."),
+    accept: Optional[list[str]] = typer.Option(_d("accept", None), "--accept", "-A", help="Filename globs to accept."),
+    reject: Optional[list[str]] = typer.Option(_d("reject", None), "--reject", "-R", help="Filename globs to reject."),
+    include: Optional[list[str]] = typer.Option(_d("include", None), "--include", "-I", help="URL globs to include."),
+    exclude: Optional[list[str]] = typer.Option(_d("exclude", None), "--exclude", "-X", help="URL globs to exclude."),
+    dry_run: bool = typer.Option(_d("dry_run", False), "--dry-run", help="Probe only (HEAD), download nothing."),
+    json_report: bool = typer.Option(_d("json", False), "--json", help="Emit a JSON report on stdout."),
+    quiet: bool = typer.Option(_d("quiet", False), "--quiet", "-q", help="Only errors."),
+    verbose: bool = typer.Option(_d("verbose", False), "--verbose", "-v", help="Debug logging."),
+    progress: str = typer.Option(_d("progress", "rich"), "--progress", help="rich|plain|none"),
+    no_progress: bool = typer.Option(_d("no_progress", False), "--no-progress", help="Disable the progress display."),
+    log_file: Optional[str] = typer.Option(_d("log_file", None), "--log-file", help="Log file."),
+    log_level: str = typer.Option(_d("log_level", "info"), "--log-level", help="debug|info|warning|error"),
+    json_logs: bool = typer.Option(_d("json_logs", False), "--json-logs", help="Emit log lines as JSON."),
+    allow_unsafe_schemes: bool = typer.Option(
+        _d("allow_unsafe_schemes", False),
+        "--allow-unsafe-schemes",
+        help="Permit file://, ftp:// and ftps://.",
+    ),
+    config: Optional[str] = typer.Option(None, "--config", help="TOML config file (defaults are auto-discovered)."),
+    no_config: bool = typer.Option(False, "--no-config", help="Ignore config files and WGET2_*."),
+    check: bool = typer.Option(False, "--check", help="Verify the environment and exit."),
+    version: bool = typer.Option(False, "--version", help="Print the version and exit."),
 ) -> None:
-    "Run the command-line interface."
+
     if version:
-        print(f"wget2-single {__version__}")
-        raise SystemExit(EXIT_OK)
+        typer.echo(f"wget2-single {__version__}")
+        raise typer.Exit(EXIT_OK)
     del config, no_config
     effective_level = "debug" if verbose else log_level
     log = Logger(
@@ -3704,44 +3215,44 @@ def main(
             log.debug("loaded checksum file", entries=len(settings.checksum_table))
     except (UsageError, ConfigError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from exc
+        raise typer.Exit(EXIT_USAGE) from exc
     if check:
-        raise SystemExit(run_check(settings, log))
+        raise typer.Exit(run_check(settings, log))
     mode = "none" if (no_progress or json_report or quiet) else progress
     if mode not in {"rich", "plain", "none"}:
         print(f"error: invalid --progress value {mode!r}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE)
+        raise typer.Exit(EXIT_USAGE)
     target_urls = list(urls or ())
     if input_file:
         try:
             target_urls.extend(_read_input(input_file, input_format, base_url))
         except (ConfigError, UsageError) as exc:
             print(f"error: {exc}", file=sys.stderr)
-            raise SystemExit(EXIT_USAGE) from exc
+            raise typer.Exit(EXIT_USAGE) from exc
     if base_url:
         target_urls = [item if urlparse(item).scheme else urljoin(base_url, item) for item in target_urls]
     if not target_urls:
         print("error: no URLs given", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE)
+        raise typer.Exit(EXIT_USAGE)
     try:
         for item in target_urls:
             validate_url(item, allow_extra_schemes=allow_unsafe_schemes)
     except Wget2Error as exc:
         print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(exc.exit_code) from exc
+        raise typer.Exit(exc.exit_code) from exc
     if output and len(target_urls) > 1 and not output_template:
         print(
             "error: --output/-O can only be used with a single URL; use --output-template",
             file=sys.stderr,
         )
-        raise SystemExit(EXIT_USAGE)
+        raise typer.Exit(EXIT_USAGE)
     jar = CookieJar()
     if cookie_jar and Path(cookie_jar).exists():
         try:
             jar.load_file(Path(cookie_jar))
         except ConfigError as exc:
             print(f"error: {exc}", file=sys.stderr)
-            raise SystemExit(EXIT_USAGE) from exc
+            raise typer.Exit(EXIT_USAGE) from exc
     progress_reporter = ProgressReporter(mode, quiet=quiet, overall=len(target_urls) > 1 and mode == "rich")
     log.line_hook = progress_reporter.clear_line
     restore = _install_interrupt(interrupt)
@@ -3778,7 +3289,7 @@ def main(
         with suppress(Wget2Error):
             jar.save(Path(cookie_jar))
     if json_report:
-        print(json.dumps(_report(results, elapsed, exit_code), indent=2))
+        typer.echo(json.dumps(_report(results, elapsed, exit_code), indent=2))
     elif not quiet:
         console = Console(stderr=True)
         _print_summary(results, elapsed, console)
@@ -3789,17 +3300,8 @@ def main(
         failed=sum(1 for item in results if item.status == "failed"),
         exit_code=exit_code,
     )
-    raise SystemExit(exit_code)
-
-
-def cli(argv: list[str] | None = None) -> int:
-    """CLI entry point."""
-    parser = build_parser()
-    raw = sys.argv[1:] if argv is None else list(argv)
-    ns = parser.parse_args(raw)
-    main(**vars(ns))
-    return 0
+    raise typer.Exit(exit_code)
 
 
 if __name__ == "__main__":
-    raise SystemExit(cli())
+    app()

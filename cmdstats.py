@@ -22,75 +22,25 @@ ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
-    parser.add_argument(
-        "--history-file",
-        action="append",
-        type=Path,
-        metavar="PATH",
-        help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."),
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=Path("cmdstats.csv"),
-        metavar="PATH",
-        help="CSV output path (default: ./cmdstats.csv).",
-    )
-    parser.add_argument(
-        "-u",
-        "--update",
-        action="store_true",
-        help="Add this run's counts to counts already in the output CSV.",
-    )
-    parser.add_argument(
-        "-t",
-        "--top",
-        type=int,
-        metavar="N",
-        help="Write only the N most-used commands.",
-    )
-    parser.add_argument(
-        "-m",
-        "--min-count",
-        type=int,
-        default=1,
-        metavar="N",
-        help="Omit commands used fewer than N times (default: 1).",
-    )
-    parser.add_argument(
-        "-s",
-        "--sort",
-        choices=("count", "name"),
-        default="count",
-        help="Sort by usage count or command name (default: count).",
-    )
-    parser.add_argument(
-        "-a",
-        "--ascending",
-        action="store_true",
-        help="Sort counts from lowest to highest; applies with --sort count.",
-    )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Suppress the completion message.",
-    )
+    parser.add_argument("--history-file", action="append", type=Path, metavar="PATH", help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."))
+    parser.add_argument("-o", "--output", type=Path, default=Path("cmdstats.csv"), metavar="PATH", help="CSV output path (default: ./cmdstats.csv).")
+    parser.add_argument("-u", "--update", action="store_true", help="Add this run's counts to counts already in the output CSV.")
+    parser.add_argument("-t", "--top", type=int, metavar="N", help="Write only the N most-used commands.")
+    parser.add_argument("-m", "--min-count", type=int, default=1, metavar="N", help="Omit commands used fewer than N times (default: 1).")
+    parser.add_argument("-s", "--sort", choices=("count", "name"), default="count", help="Sort by usage count or command name (default: count).")
+    parser.add_argument("-a", "--ascending", action="store_true", help="Sort counts from lowest to highest; applies with --sort count.")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress the completion message.")
     return parser.parse_args()
 
 
-def history_paths(requested: Sequence[Path] | None) -> list[Path]:
+def history_paths(requested: Sequence[Path] | None, ) -> list[Path]:
     if requested:
         return list(requested)
 
-    return [
-        Path.home() / ".bash_history",
-        Path.home() / ".zsh_history",
-    ]
+    return [Path.home() / ".bash_history", Path.home() / ".zsh_history"]
 
 
-def command_from_history_line(line: str) -> str | None:
+def command_from_history_line(line: str, ) -> str | None:
     """Return the first token, stripping Zsh extended-history timestamps."""
     line = ZSH_EXTENDED_HISTORY_PREFIX.sub("", line.strip(), count=1).strip()
 
@@ -106,7 +56,7 @@ def command_from_history_line(line: str) -> str | None:
     return tokens[0] if tokens else None
 
 
-def count_commands(paths: Sequence[Path]) -> Counter[str]:
+def count_commands(paths: Sequence[Path], ) -> Counter[str]:
     counts: Counter[str] = Counter()
 
     for path in paths:
@@ -126,7 +76,7 @@ def count_commands(paths: Sequence[Path]) -> Counter[str]:
     return counts
 
 
-def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
+def merge_existing_csv(output: Path, new_counts: Counter[str], ) -> Counter[str]:
     """Add counts from an existing CSV to the counts collected this run."""
     combined = Counter(new_counts)
 
@@ -137,14 +87,8 @@ def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
         with output.open("r", newline="", encoding="utf-8") as csv_file:
             reader = csv.DictReader(csv_file)
 
-            if not reader.fieldnames or not {
-                "cmd",
-                "invocations",
-            }.issubset(reader.fieldnames):
-                print(
-                    f"Warning: {output} does not have the expected 'cmd' and 'invocations' columns; replacing it.",
-                    file=sys.stderr,
-                )
+            if not reader.fieldnames or not {"cmd", "invocations"}.issubset(reader.fieldnames):
+                print(f"Warning: {output} does not have the expected 'cmd' and 'invocations' columns; replacing it.", file=sys.stderr)
                 return combined
 
             for row in reader:
@@ -157,40 +101,25 @@ def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
                 try:
                     count = int(invocations)
                 except ValueError:
-                    print(
-                        f"Warning: ignoring invalid count for {command!r} in {output}.",
-                        file=sys.stderr,
-                    )
+                    print(f"Warning: ignoring invalid count for {command!r} in {output}.", file=sys.stderr)
                     continue
 
                 if count > 0:
                     combined[command] += count
 
     except OSError as error:
-        print(
-            f"Warning: could not read existing {output}: {error}; writing counts from this run only.",
-            file=sys.stderr,
-        )
+        print(f"Warning: could not read existing {output}: {error}; writing counts from this run only.", file=sys.stderr)
 
     return combined
 
 
-def make_rows(
-    counts: Counter[str],
-    sort_by: str,
-    ascending: bool,
-    min_count: int,
-    top: int | None,
-) -> list[tuple[str, int]]:
+def make_rows(counts: Counter[str], sort_by: str, ascending: bool, min_count: int, top: int | None, ) -> list[tuple[str, int]]:
     rows = [(command, count) for command, count in counts.items() if count >= min_count]
 
     if sort_by == "name":
-        rows.sort(key=lambda row: row[0].casefold())
+        rows.sort(key=lambda row, : row[0].casefold())
     else:
-        rows.sort(
-            key=lambda row: (row[1], row[0].casefold()),
-            reverse=not ascending,
-        )
+        rows.sort(key=lambda row, : (row[1], row[0].casefold()), reverse=not ascending)
 
     if top is not None:
         rows = rows[:top]
@@ -198,7 +127,7 @@ def make_rows(
     return rows
 
 
-def write_csv(output: Path, rows: Sequence[tuple[str, int]]) -> None:
+def write_csv(output: Path, rows: Sequence[tuple[str, int]], ) -> None:
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", newline="", encoding="utf-8") as csv_file:
@@ -224,13 +153,7 @@ def main() -> None:
     if args.update:
         counts = merge_existing_csv(args.output, counts)
 
-    rows = make_rows(
-        counts=counts,
-        sort_by=args.sort,
-        ascending=args.ascending,
-        min_count=args.min_count,
-        top=args.top,
-    )
+    rows = make_rows(counts=counts, sort_by=args.sort, ascending=args.ascending, min_count=args.min_count, top=args.top)
     write_csv(args.output, rows)
 
     if not args.quiet:
@@ -239,4 +162,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
