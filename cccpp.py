@@ -12,7 +12,11 @@ from typing import Any, Iterator
 from loguru import logger
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 CPP_EXTS = frozenset({".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".inl"})
 C_EXTS = frozenset({".c", ".h"})
@@ -21,7 +25,9 @@ WORKERS: int = 8
 _PARSERS: dict[str, Any] = {}
 
 
-def get_parser(ext: str, ):
+def get_parser(
+    ext: str,
+):
     import tree_sitter_c
     import tree_sitter_cpp
     from tree_sitter import Language, Parser
@@ -40,7 +46,9 @@ def get_parser(ext: str, ):
     return _PARSERS[ext]
 
 
-def collect_comment_ranges(root: Path, ):
+def collect_comment_ranges(
+    root: Path,
+):
     ranges = []
     stack = [root]
     while stack:
@@ -53,12 +61,15 @@ def collect_comment_ranges(root: Path, ):
     return ranges
 
 
-def get_comment_info(content: str, ext: str, ):
+def get_comment_info(
+    content: str,
+    ext: str,
+):
     parser = get_parser(ext)
     tree = parser.parse(content)
     ranges = collect_comment_ranges(tree.root_node)
     comment_info = []
-    for start, end in sorted(ranges, key=lambda r, : r[0]):
+    for start, end in sorted(ranges, key=lambda r,: r[0]):
         start_line = content[:start].count(b"\n") + 1
         end_line = content[:end].count(b"\n") + 1
         comment_text = content[start:end].decode("utf-8", errors="replace")
@@ -74,11 +85,22 @@ def get_comment_info(content: str, ext: str, ):
             if next_newline != -1:
                 context_end = next_newline + 1
         context = content[context_start:context_end].decode("utf-8", errors="replace")
-        comment_info.append({"start": start, "end": end, "start_line": start_line, "end_line": end_line, "text": comment_text, "context": context})
+        comment_info.append({
+            "start": start,
+            "end": end,
+            "start_line": start_line,
+            "end_line": end_line,
+            "text": comment_text,
+            "context": context,
+        })
     return comment_info
 
 
-def strip_comments(content: str, ext: str, selected_ranges: None | None = None, ):
+def strip_comments(
+    content: str,
+    ext: str,
+    selected_ranges: None | None = None,
+):
     if selected_ranges is None:
         parser = get_parser(ext)
         tree = parser.parse(content)
@@ -87,7 +109,7 @@ def strip_comments(content: str, ext: str, selected_ranges: None | None = None, 
         ranges = selected_ranges
     if not ranges:
         return content, 0
-    ranges.sort(key=lambda r, : r[0])
+    ranges.sort(key=lambda r,: r[0])
     out = bytearray()
     last = 0
     for start, end in ranges:
@@ -97,7 +119,10 @@ def strip_comments(content: str, ext: str, selected_ranges: None | None = None, 
     return bytes(out), len(ranges)
 
 
-def process_file_interactive(path: Path, base: Path, ):
+def process_file_interactive(
+    path: Path,
+    base: Path,
+):
     try:
         path = Path(path).resolve()
         base = Path(base).resolve()
@@ -152,7 +177,10 @@ def process_file_interactive(path: Path, base: Path, ):
         return str(path), 0, str(exc)
 
 
-def process_file(path: Path, base: Path, ):
+def process_file(
+    path: Path,
+    base: Path,
+):
     try:
         content = path.read_bytes()
         ext = path.suffix.lower()
@@ -168,7 +196,9 @@ def process_file(path: Path, base: Path, ):
         return str(path), 0, str(exc)
 
 
-def iter_cc_files(paths: list[Path], ) -> Iterator[Path]:
+def iter_cc_files(
+    paths: list[Path],
+) -> Iterator[Path]:
     seen = set()
     for p in paths:
         if p.is_file() and p.suffix.lower() in ALL_EXTS:
@@ -185,7 +215,10 @@ def iter_cc_files(paths: list[Path], ) -> Iterator[Path]:
                         yield f
 
 
-def _run_batch(files: list[Path], base: Path, ) -> tuple[int, int, int]:
+def _run_batch(
+    files: list[Path],
+    base: Path,
+) -> tuple[int, int, int]:
 
     total_comments = 0
     files_changed = 0
@@ -205,7 +238,10 @@ def _run_batch(files: list[Path], base: Path, ) -> tuple[int, int, int]:
     return total_comments, files_changed, errors
 
 
-def _run_interactive(files: list[Path], base: Path, ) -> tuple[int, int, int]:
+def _run_interactive(
+    files: list[Path],
+    base: Path,
+) -> tuple[int, int, int]:
     total_comments = 0
     files_changed = 0
     errors = 0
@@ -228,8 +264,15 @@ def _run_interactive(files: list[Path], base: Path, ) -> tuple[int, int, int]:
 def main() -> int:
 
     ap = argparse.ArgumentParser(description="Remove comments from C/C++ files in place (tree-sitter powered).")
-    ap.add_argument("paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively.")
-    ap.add_argument("-i", "--interactive", action="store_true", help="Interactive mode: show each comment and ask for confirmation before removal.")
+    ap.add_argument(
+        "paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively."
+    )
+    ap.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="Interactive mode: show each comment and ask for confirmation before removal.",
+    )
     args = ap.parse_args()
     inputs = list(args.paths) if args.paths else [Path()]
     files = list(iter_cc_files(inputs))
@@ -241,7 +284,10 @@ def main() -> int:
         total_comments, files_changed, errors = _run_interactive(files, base)
     else:
         total_comments, files_changed, errors = _run_batch(files, base)
-    print(f"\nSummary: {files_changed}/{len(files)} file(s) changed, " f"{total_comments} comment(s) removed, {errors} error(s).")
+    print(
+        f"\nSummary: {files_changed}/{len(files)} file(s) changed, "
+        f"{total_comments} comment(s) removed, {errors} error(s)."
+    )
     return 1 if errors else 0
 
 

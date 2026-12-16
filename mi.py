@@ -69,17 +69,23 @@ class ImportAliasSpec:
     is_star: bool
 
     @property
-    def canonical_key(self) -> tuple[str | None, str, str | None, int]:
+    def canonical_key(
+        self,
+    ) -> tuple[str | None, str, str | None, int]:
         return (self.module, self.name, self.asname, self.level)
 
     @property
-    def top_module(self) -> str:
+    def top_module(
+        self,
+    ) -> str:
         """Top-level package name, or "" for relative imports."""
         if self.level:
             return ""
         return (self.module if self.module is not None else self.name).split(".", 1)[0]
 
-    def format_single(self) -> str:
+    def format_single(
+        self,
+    ) -> str:
         suffix = f" as {self.asname}" if self.asname else ""
         if self.module is None and self.level == 0:
             return f"import {self.name}{suffix}"
@@ -90,7 +96,9 @@ class ImportAliasSpec:
 Selector = Callable[[ImportAliasSpec], bool]
 
 
-def _select_all(spec: ImportAliasSpec) -> bool:
+def _select_all(
+    spec: ImportAliasSpec,
+) -> bool:
     return True
 
 
@@ -133,24 +141,27 @@ class Scope:
     nonlocals_declared: set[str] = field(default_factory=set)
     refs: list[NameRef] = field(default_factory=list)
 
-    def bind(self, name: str) -> None:
+    def bind(
+        self,
+        name: str,
+    ) -> None:
         self.bound_names.add(name)
         self.non_import_bound_names.add(name)
 
-    def nearest_def_scope(self) -> Scope:
+    def nearest_def_scope(
+        self,
+    ) -> Scope:
         cur: Scope | None = self
         while cur is not None:
-            if cur.kind in (
-                ScopeKind.MODULE,
-                ScopeKind.FUNCTION,
-                ScopeKind.ASYNC_FUNCTION,
-                ScopeKind.CLASS,
-            ):
+            if cur.kind in (ScopeKind.MODULE, ScopeKind.FUNCTION, ScopeKind.ASYNC_FUNCTION, ScopeKind.CLASS):
                 return cur
             cur = cur.parent
         raise RuntimeError("Scope chain missing MODULE root")
 
-    def is_descendant_of(self, ancestor: Scope) -> bool:
+    def is_descendant_of(
+        self,
+        ancestor: Scope,
+    ) -> bool:
         cur = self.parent
         while cur is not None:
             if cur is ancestor:
@@ -166,7 +177,10 @@ class RefactorDiagnostic:
     deduplicated: list[str] = field(default_factory=list)
 
 
-def _bound_name_for_alias(stmt: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
+def _bound_name_for_alias(
+    stmt: ast.Import | ast.ImportFrom,
+    alias: ast.alias,
+) -> str:
     if alias.asname:
         return alias.asname
     if isinstance(stmt, ast.Import):
@@ -174,7 +188,9 @@ def _bound_name_for_alias(stmt: ast.Import | ast.ImportFrom, alias: ast.alias) -
     return alias.name
 
 
-def _extract_import_aliases(stmt: ast.Import | ast.ImportFrom) -> list[ImportAliasSpec]:
+def _extract_import_aliases(
+    stmt: ast.Import | ast.ImportFrom,
+) -> list[ImportAliasSpec]:
     module = stmt.module if isinstance(stmt, ast.ImportFrom) else None
     level = stmt.level if isinstance(stmt, ast.ImportFrom) else 0
     return [
@@ -190,21 +206,29 @@ def _extract_import_aliases(stmt: ast.Import | ast.ImportFrom) -> list[ImportAli
     ]
 
 
-def _is_type_checking_test(test: ast.expr) -> bool:
+def _is_type_checking_test(
+    test: ast.expr,
+) -> bool:
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return True
     return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
 
 
-def _is_docstring_stmt(stmt: ast.stmt) -> bool:
+def _is_docstring_stmt(
+    stmt: ast.stmt,
+) -> bool:
     return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
 
 
-def _is_future_import(stmt: ast.stmt) -> bool:
+def _is_future_import(
+    stmt: ast.stmt,
+) -> bool:
     return isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__"
 
 
-def _conditional_import_names(tree: ast.Module) -> set[str]:
+def _conditional_import_names(
+    tree: ast.Module,
+) -> set[str]:
     """Names imported inside module-level if/try/with/match blocks."""
     defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     names: set[str] = set()
@@ -243,15 +267,14 @@ def _format_alias_group(
     if len(line) <= max_line_len or len(parts) == 1:
         return [line]
     sub_indent = indent + ("\t" if "\t" in indent else "    ")
-    return [
-        f"{indent}from {target} import ({comment}",
-        *(f"{sub_indent}{p}," for p in parts),
-        f"{indent})",
-    ]
+    return [f"{indent}from {target} import ({comment}", *(f"{sub_indent}{p}," for p in parts), f"{indent})"]
 
 
 class ScopeAnalyzer:
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(
+        self,
+        tree: ast.Module,
+    ) -> None:
         self.tree = tree
         self.root = Scope(kind=ScopeKind.MODULE, node=tree, parent=None, depth=0)
         self.all_refs: list[NameRef] = []
@@ -260,7 +283,11 @@ class ScopeAnalyzer:
         self.node_to_scope: dict[ast.AST, Scope] = {tree: self.root}
         self._analyze_module()
 
-    def resolve_name(self, scope: Scope, name: str) -> Scope | None:
+    def resolve_name(
+        self,
+        scope: Scope,
+        name: str,
+    ) -> Scope | None:
         if name in scope.globals_declared:
             return self.root if name in self.root.bound_names else None
         if name in scope.nonlocals_declared:
@@ -289,21 +316,36 @@ class ScopeAnalyzer:
             cur = cur.parent
         return None
 
-    def _new_scope(self, kind: ScopeKind, node: ast.AST, parent: Scope) -> Scope:
+    def _new_scope(
+        self,
+        kind: ScopeKind,
+        node: ast.AST,
+        parent: Scope,
+    ) -> Scope:
         scope = Scope(kind=kind, node=node, parent=parent, depth=parent.depth + 1)
         parent.children.append(scope)
         self.node_to_scope[node] = scope
         return scope
 
-    def _analyze_module(self) -> None:
+    def _analyze_module(
+        self,
+    ) -> None:
         self._precollect_bindings(self.tree.body, self.root)
         self._visit_stmts(self.tree.body, self.root, RefContext.RUNTIME)
 
-    def _precollect_bindings(self, stmts: list[ast.stmt], scope: Scope) -> None:
+    def _precollect_bindings(
+        self,
+        stmts: list[ast.stmt],
+        scope: Scope,
+    ) -> None:
         for stmt in stmts:
             self._precollect_stmt(stmt, scope)
 
-    def _precollect_stmt(self, stmt: ast.stmt, scope: Scope) -> None:
+    def _precollect_stmt(
+        self,
+        stmt: ast.stmt,
+        scope: Scope,
+    ) -> None:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope.bind(stmt.name)
             for dec in stmt.decorator_list:
@@ -400,7 +442,11 @@ class ScopeAnalyzer:
             if isinstance(child, ast.expr):
                 self._precollect_walrus(child, scope)
 
-    def _precollect_walrus(self, expr: ast.expr, scope: Scope) -> None:
+    def _precollect_walrus(
+        self,
+        expr: ast.expr,
+        scope: Scope,
+    ) -> None:
         if isinstance(expr, ast.Lambda):
             return
         if isinstance(expr, ast.NamedExpr):
@@ -417,7 +463,11 @@ class ScopeAnalyzer:
                 for if_expr in child.ifs:
                     self._precollect_walrus(if_expr, scope)
 
-    def _collect_target_names(self, target: ast.expr, scope: Scope) -> None:
+    def _collect_target_names(
+        self,
+        target: ast.expr,
+        scope: Scope,
+    ) -> None:
         if isinstance(target, ast.Name):
             scope.bind(target.id)
         elif isinstance(target, (ast.Tuple, ast.List)):
@@ -426,7 +476,11 @@ class ScopeAnalyzer:
         elif isinstance(target, ast.Starred):
             self._collect_target_names(target.value, scope)
 
-    def _collect_pattern_names(self, pattern: ast.AST, scope: Scope) -> None:
+    def _collect_pattern_names(
+        self,
+        pattern: ast.AST,
+        scope: Scope,
+    ) -> None:
         if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) and pattern.name:
             scope.bind(pattern.name)
         elif isinstance(pattern, ast.MatchMapping) and pattern.rest:
@@ -434,13 +488,22 @@ class ScopeAnalyzer:
         for child in ast.iter_child_nodes(pattern):
             self._collect_pattern_names(child, scope)
 
-    def _extract_dunder_all(self, expr: ast.expr) -> None:
+    def _extract_dunder_all(
+        self,
+        expr: ast.expr,
+    ) -> None:
         if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
             for elt in expr.elts:
                 if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
                     self.dunder_all_names.add(elt.value)
 
-    def _record_ref(self, name: str, scope: Scope, ctx: RefContext, node: ast.AST) -> None:
+    def _record_ref(
+        self,
+        name: str,
+        scope: Scope,
+        ctx: RefContext,
+        node: ast.AST,
+    ) -> None:
         ref = NameRef(
             name=name,
             scope=scope,
@@ -451,7 +514,13 @@ class ScopeAnalyzer:
         scope.refs.append(ref)
         self.all_refs.append(ref)
 
-    def _record_tree_refs(self, tree: ast.AST, scope: Scope, ctx: RefContext, origin: ast.AST) -> None:
+    def _record_tree_refs(
+        self,
+        tree: ast.AST,
+        scope: Scope,
+        ctx: RefContext,
+        origin: ast.AST,
+    ) -> None:
         """Record names in a parsed type string, including nested strings."""
         for sub in ast.walk(tree):
             if isinstance(sub, ast.Name):
@@ -473,17 +542,32 @@ class ScopeAnalyzer:
             return
         self._record_tree_refs(parsed, scope, ctx, origin)
 
-    def _visit_annotation(self, expr: ast.expr, scope: Scope, ctx: RefContext) -> None:
+    def _visit_annotation(
+        self,
+        expr: ast.expr,
+        scope: Scope,
+        ctx: RefContext,
+    ) -> None:
         self._visit_expr(expr, scope, ctx)
         for sub in ast.walk(expr):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 self._record_type_text(sub.value, scope, ctx, sub)
 
-    def _visit_stmts(self, stmts: list[ast.stmt], scope: Scope, ctx: RefContext) -> None:
+    def _visit_stmts(
+        self,
+        stmts: list[ast.stmt],
+        scope: Scope,
+        ctx: RefContext,
+    ) -> None:
         for stmt in stmts:
             self._visit_stmt(stmt, scope, ctx)
 
-    def _visit_stmt(self, stmt: ast.stmt, scope: Scope, ctx: RefContext) -> None:
+    def _visit_stmt(
+        self,
+        stmt: ast.stmt,
+        scope: Scope,
+        ctx: RefContext,
+    ) -> None:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             self._visit_function(stmt, scope, ctx)
             return
@@ -493,18 +577,7 @@ class ScopeAnalyzer:
         if _TYPE_ALIAS_NODE is not None and isinstance(stmt, _TYPE_ALIAS_NODE):
             self._visit_type_alias(stmt, scope)
             return
-        if isinstance(
-            stmt,
-            (
-                ast.Import,
-                ast.ImportFrom,
-                ast.Global,
-                ast.Nonlocal,
-                ast.Pass,
-                ast.Break,
-                ast.Continue,
-            ),
-        ):
+        if isinstance(stmt, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.Pass, ast.Break, ast.Continue)):
             return
         if isinstance(stmt, ast.If):
             self._visit_expr(stmt.test, scope, ctx)
@@ -574,7 +647,12 @@ class ScopeAnalyzer:
             elif isinstance(child, ast.stmt):
                 self._visit_stmt(child, scope, ctx)
 
-    def _visit_pattern(self, pattern: ast.AST, scope: Scope, ctx: RefContext) -> None:
+    def _visit_pattern(
+        self,
+        pattern: ast.AST,
+        scope: Scope,
+        ctx: RefContext,
+    ) -> None:
         if isinstance(pattern, ast.MatchClass):
             self._visit_expr(pattern.cls, scope, ctx)
         elif isinstance(pattern, ast.MatchValue):
@@ -586,7 +664,11 @@ class ScopeAnalyzer:
             if isinstance(child, ast.pattern):
                 self._visit_pattern(child, scope, ctx)
 
-    def _visit_type_params(self, type_params: list[ast.AST], parent_scope: Scope) -> Scope:
+    def _visit_type_params(
+        self,
+        type_params: list[ast.AST],
+        parent_scope: Scope,
+    ) -> Scope:
         if not type_params:
             return parent_scope
         tp_scope = self._new_scope(ScopeKind.TYPE_PARAMS, type_params[0], parent_scope)
@@ -601,7 +683,11 @@ class ScopeAnalyzer:
                     self._visit_annotation(value, tp_scope, RefContext.TYPE_PARAM)
         return tp_scope
 
-    def _visit_type_alias(self, stmt: ast.AST, parent_scope: Scope) -> None:
+    def _visit_type_alias(
+        self,
+        stmt: ast.AST,
+        parent_scope: Scope,
+    ) -> None:
         val_scope = self._visit_type_params(getattr(stmt, "type_params", []), parent_scope)
         value = getattr(stmt, "value", None)
         if isinstance(value, ast.expr):
@@ -646,7 +732,12 @@ class ScopeAnalyzer:
         self._precollect_bindings(stmt.body, fn_scope)
         self._visit_stmts(stmt.body, fn_scope, body_ctx)
 
-    def _visit_class(self, stmt: ast.ClassDef, parent_scope: Scope, outer_ctx: RefContext) -> None:
+    def _visit_class(
+        self,
+        stmt: ast.ClassDef,
+        parent_scope: Scope,
+        outer_ctx: RefContext,
+    ) -> None:
         checking = outer_ctx == RefContext.TYPE_CHECKING
         eager_ctx = RefContext.TYPE_CHECKING if checking else RefContext.EAGER_DEF
         body_ctx = RefContext.TYPE_CHECKING if checking else RefContext.RUNTIME
@@ -661,7 +752,12 @@ class ScopeAnalyzer:
         self._precollect_bindings(stmt.body, cls_scope)
         self._visit_stmts(stmt.body, cls_scope, body_ctx)
 
-    def _visit_expr(self, expr: ast.expr, scope: Scope, ctx: RefContext) -> None:
+    def _visit_expr(
+        self,
+        expr: ast.expr,
+        scope: Scope,
+        ctx: RefContext,
+    ) -> None:
         if isinstance(expr, ast.Name):
             if isinstance(expr.ctx, ast.Load):
                 self._record_ref(expr.id, scope, ctx, expr)
@@ -713,11 +809,15 @@ class ScopeAnalyzer:
                 self._visit_expr(child.value, scope, ctx)
 
 
-def _detect_newline(source: str) -> str:
+def _detect_newline(
+    source: str,
+) -> str:
     return "\r\n" if "\r\n" in source else "\n"
 
 
-def _split_lines(source: str) -> list[str]:
+def _split_lines(
+    source: str,
+) -> list[str]:
     """Split only where Python's parser does (not on form feeds etc.)."""
     lines = re.split(r"\r\n|\r|\n", source)
     if lines and lines[-1] == "":
@@ -725,7 +825,9 @@ def _split_lines(source: str) -> list[str]:
     return lines
 
 
-def _detect_indent_unit(source: str) -> str:
+def _detect_indent_unit(
+    source: str,
+) -> str:
     widths: list[int] = []
     indent_stack: list[str] = [""]
     try:
@@ -745,11 +847,17 @@ def _detect_indent_unit(source: str) -> str:
     return " " * min(widths) if widths else "    "
 
 
-def _line_indent(line: str) -> str:
+def _line_indent(
+    line: str,
+) -> str:
     return line[: len(line) - len(line.lstrip(" \t"))]
 
 
-def _build_import_info(stmt: ast.Import | ast.ImportFrom, scope: Scope, lines: list[str]) -> ImportStmtInfo:
+def _build_import_info(
+    stmt: ast.Import | ast.ImportFrom,
+    scope: Scope,
+    lines: list[str],
+) -> ImportStmtInfo:
     start_line = stmt.lineno
     end_line = stmt.end_lineno or stmt.lineno
     col_offset = stmt.col_offset
@@ -778,7 +886,8 @@ def _build_import_info(stmt: ast.Import | ast.ImportFrom, scope: Scope, lines: l
 
 
 def _find_suite_colon(
-    source: str, def_node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    source: str,
+    def_node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
 ) -> tuple[int, int] | None:
     start_line = def_node.lineno
     body_start = (def_node.body[0].lineno, def_node.body[0].col_offset)
@@ -823,8 +932,10 @@ def _get_block_insertion_point(
     return insert_after, body_indent, False
 
 
-def _minimal_covering_fn_scopes(scopes: set[Scope]) -> list[Scope]:
-    ordered = sorted(scopes, key=lambda s: (s.depth, getattr(s.node, "lineno", 0)))
+def _minimal_covering_fn_scopes(
+    scopes: set[Scope],
+) -> list[Scope]:
+    ordered = sorted(scopes, key=lambda s,: (s.depth, getattr(s.node, "lineno", 0)))
     chosen: list[Scope] = []
     for s in ordered:
         if not any(s.is_descendant_of(c) for c in chosen):
@@ -832,7 +943,9 @@ def _minimal_covering_fn_scopes(scopes: set[Scope]) -> list[Scope]:
     return chosen
 
 
-def _nearest_enclosing_function(scope: Scope) -> Scope | None:
+def _nearest_enclosing_function(
+    scope: Scope,
+) -> Scope | None:
     cur = scope.parent
     while cur is not None:
         if cur.kind in (ScopeKind.FUNCTION, ScopeKind.ASYNC_FUNCTION):
@@ -841,7 +954,9 @@ def _nearest_enclosing_function(scope: Scope) -> Scope | None:
     return None
 
 
-def _string_interior_lines(lines: list[str]) -> set[int]:
+def _string_interior_lines(
+    lines: list[str],
+) -> set[int]:
     """Line numbers that continue a multi-line string literal."""
     try:
         tree = ast.parse("\n".join(lines))
@@ -854,7 +969,9 @@ def _string_interior_lines(lines: list[str]) -> set[int]:
     return protected
 
 
-def _collapse_excess_blank_lines(lines: list[str]) -> list[str]:
+def _collapse_excess_blank_lines(
+    lines: list[str],
+) -> list[str]:
     protected = _string_interior_lines(lines)
     out: list[str] = []
     blank_run = 0
@@ -871,7 +988,10 @@ def _collapse_excess_blank_lines(lines: list[str]) -> list[str]:
     return out
 
 
-def _assemble(source: str, out_lines: list[str]) -> str:
+def _assemble(
+    source: str,
+    out_lines: list[str],
+) -> str:
     newline = _detect_newline(source)
     result = newline.join(_collapse_excess_blank_lines(out_lines))
     if source.endswith(("\n", "\r")):
@@ -983,10 +1103,7 @@ def lazify_imports(
     for info, kept, moved in decisions:
         if moved:
             indent = _line_indent(lines[info.start_line - 1])
-            replacements[info.start_line] = (
-                info.end_line,
-                _format_alias_group(kept, indent, info.trailing_comment),
-            )
+            replacements[info.start_line] = (info.end_line, _format_alias_group(kept, indent, info.trailing_comment))
     inline_expansions: dict[int, list[str]] = {}
     insert_after_map: dict[int, list[str]] = {}
     for fn_scope, items in insertions.items():
@@ -1044,7 +1161,10 @@ def lazify_imports(
     return _assemble(source, out_lines), diag
 
 
-def _preceding_path_or_env_mutation(stmts: list[ast.stmt], target_idx: int) -> bool:
+def _preceding_path_or_env_mutation(
+    stmts: list[ast.stmt],
+    target_idx: int,
+) -> bool:
     for stmt in stmts[:target_idx]:
         for node in ast.walk(stmt):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
@@ -1056,7 +1176,9 @@ def _preceding_path_or_env_mutation(stmts: list[ast.stmt], target_idx: int) -> b
     return False
 
 
-def _find_top_level_insertion_line(tree: ast.Module) -> int:
+def _find_top_level_insertion_line(
+    tree: ast.Module,
+) -> int:
     insert_after = 0
     idx = 0
     if tree.body and _is_docstring_stmt(tree.body[0]):
@@ -1071,7 +1193,10 @@ def _find_top_level_insertion_line(tree: ast.Module) -> int:
     return insert_after
 
 
-def _shadowed_in_enclosing_scope(scope: Scope, name: str) -> bool:
+def _shadowed_in_enclosing_scope(
+    scope: Scope,
+    name: str,
+) -> bool:
     cur = scope.parent
     while cur is not None:
         if cur.kind == ScopeKind.MODULE:
@@ -1082,7 +1207,10 @@ def _shadowed_in_enclosing_scope(scope: Scope, name: str) -> bool:
     return False
 
 
-def hoist_imports(source: str, select: Selector = _select_all) -> tuple[str, RefactorDiagnostic]:
+def hoist_imports(
+    source: str,
+    select: Selector = _select_all,
+) -> tuple[str, RefactorDiagnostic]:
     tree = ast.parse(source, type_comments=True)
     analyzer = ScopeAnalyzer(tree)
     diag = RefactorDiagnostic()
@@ -1097,12 +1225,10 @@ def hoist_imports(source: str, select: Selector = _select_all) -> tuple[str, Ref
                     top_bound.setdefault(a.bound_name, set()).add(a.canonical_key)
     candidates: list[tuple[ImportStmtInfo, list[ast.stmt], int]] = []
 
-    def walk_scopes(scope: Scope) -> None:
-        if scope.kind in (
-            ScopeKind.FUNCTION,
-            ScopeKind.ASYNC_FUNCTION,
-            ScopeKind.CLASS,
-        ):
+    def walk_scopes(
+        scope: Scope,
+    ) -> None:
+        if scope.kind in (ScopeKind.FUNCTION, ScopeKind.ASYNC_FUNCTION, ScopeKind.CLASS):
             body: list[ast.stmt] = scope.node.body
             for idx, stmt in enumerate(body):
                 if isinstance(stmt, (ast.Import, ast.ImportFrom)):
@@ -1125,10 +1251,9 @@ def hoist_imports(source: str, select: Selector = _select_all) -> tuple[str, Ref
             whole_reason = "shares line with another statement"
         elif info.skip_directive:
             whole_reason = "directive comment"
-        elif scope.kind in (
-            ScopeKind.FUNCTION,
-            ScopeKind.ASYNC_FUNCTION,
-        ) and _preceding_path_or_env_mutation(parent_body, stmt_idx):
+        elif scope.kind in (ScopeKind.FUNCTION, ScopeKind.ASYNC_FUNCTION) and _preceding_path_or_env_mutation(
+            parent_body, stmt_idx
+        ):
             whole_reason = "preceded by sys.path / os.environ / importlib mutation"
         if whole_reason:
             for a in info.aliases:
@@ -1163,14 +1288,7 @@ def hoist_imports(source: str, select: Selector = _select_all) -> tuple[str, Ref
             if reason is not None:
                 unsafe[(id(info), bname)] = reason
     conflicting = {name for name, keys in keys_by_name.items() if len(keys) > 1}
-    decisions: list[
-        tuple[
-            ImportStmtInfo,
-            list[ast.stmt],
-            list[ImportAliasSpec],
-            list[ImportAliasSpec],
-        ]
-    ] = []
+    decisions: list[tuple[ImportStmtInfo, list[ast.stmt], list[ImportAliasSpec], list[ImportAliasSpec]]] = []
     new_aliases: list[ImportAliasSpec] = []
     seen_keys = set(existing_keys)
     for info, parent_body, _ in candidates:
@@ -1205,10 +1323,7 @@ def hoist_imports(source: str, select: Selector = _select_all) -> tuple[str, Ref
         indent = _line_indent(lines[info.start_line - 1])
         if not kept:
             removed.setdefault(id(parent_body), set()).add(id(info.node))
-        replacements[info.start_line] = (
-            info.end_line,
-            _format_alias_group(kept, indent, info.trailing_comment),
-        )
+        replacements[info.start_line] = (info.end_line, _format_alias_group(kept, indent, info.trailing_comment))
     for info, parent_body, kept, hoisted in decisions:
         if hoisted and not kept and len(removed[id(parent_body)]) == len(parent_body) and info.node is parent_body[0]:
             indent = _line_indent(lines[info.start_line - 1])
@@ -1283,18 +1398,26 @@ class Result:
     diff: list[str] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
-    def fail(self, message: str) -> Result:
+    def fail(
+        self,
+        message: str,
+    ) -> Result:
         self.code = 1
         self.messages.append(message)
         return self
 
 
-def _read_source(path: Path) -> tuple[bytes, str]:
+def _read_source(
+    path: Path,
+) -> tuple[bytes, str]:
     data = path.read_bytes()
     return data, data.decode("utf-8-sig")
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
+def _atomic_write(
+    path: Path,
+    data: bytes,
+) -> None:
     """Replace a file safely, even if Android kills Termux mid-write."""
 
     real = path.resolve()
@@ -1314,12 +1437,16 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
-def _digest(data: bytes) -> str:
+def _digest(
+    data: bytes,
+) -> str:
 
     return hashlib.sha256(data).hexdigest()
 
 
-def _list_backups(path: Path) -> list[tuple[int, Path]]:
+def _list_backups(
+    path: Path,
+) -> list[tuple[int, Path]]:
     prefix = f"{path.name}.bak."
     found: list[tuple[int, Path]] = []
     for item in path.parent.iterdir():
@@ -1329,11 +1456,17 @@ def _list_backups(path: Path) -> list[tuple[int, Path]]:
     return sorted(found)
 
 
-def _hash_path(backup: Path) -> Path:
+def _hash_path(
+    backup: Path,
+) -> Path:
     return backup.with_name(f"{backup.name}.sha256")
 
 
-def _make_backup(path: Path, old: bytes, new: bytes) -> Path:
+def _make_backup(
+    path: Path,
+    old: bytes,
+    new: bytes,
+) -> Path:
     existing = _list_backups(path)
     number = existing[-1][0] + 1 if existing else 1
     backup = path.with_name(f"{path.name}.bak.{number}")
@@ -1342,27 +1475,28 @@ def _make_backup(path: Path, old: bytes, new: bytes) -> Path:
     return backup
 
 
-def _diff_lines(old: str, new: str, path: Path) -> list[str]:
+def _diff_lines(
+    old: str,
+    new: str,
+    path: Path,
+) -> list[str]:
 
-    return list(
-        difflib.unified_diff(
-            _split_lines(old),
-            _split_lines(new),
-            f"a/{path}",
-            f"b/{path}",
-            lineterm="",
-        )
-    )
+    return list(difflib.unified_diff(_split_lines(old), _split_lines(new), f"a/{path}", f"b/{path}", lineterm=""))
 
 
-def _print_diff(diff: list[str], color: bool) -> None:
+def _print_diff(
+    diff: list[str],
+    color: bool,
+) -> None:
     styles = {"+": "32", "-": "31", "@": "36"}
     for index, line in enumerate(diff):
         code = "1" if index < 2 else styles.get(line[:1])
         print(f"\033[{code}m{line}\033[0m" if color and code else line)
 
 
-def _project_dirs(target: Path) -> list[Path]:
+def _project_dirs(
+    target: Path,
+) -> list[Path]:
     start = target.resolve().parent
     dirs = [start]
     for parent in (start, *start.parents):
@@ -1372,12 +1506,17 @@ def _project_dirs(target: Path) -> list[Path]:
     return dirs
 
 
-def _make_selector(target: Path, only: str | None) -> Selector:
+def _make_selector(
+    target: Path,
+    only: str | None,
+) -> Selector:
     if only is None:
         return _select_all
     search = _project_dirs(target)
 
-    def classify(spec: ImportAliasSpec) -> str:
+    def classify(
+        spec: ImportAliasSpec,
+    ) -> str:
         top = spec.top_module
         if not top:
             return "local"
@@ -1390,10 +1529,14 @@ def _make_selector(target: Path, only: str | None) -> Selector:
                 return "local"
         return "third_party"
 
-    return lambda spec: classify(spec) == only
+    return lambda spec,: classify(spec) == only
 
 
-def _undo_one(target: Path, opts: Options, explicit: bool) -> Result:
+def _undo_one(
+    target: Path,
+    opts: Options,
+    explicit: bool,
+) -> Result:
     result = Result(target)
     try:
         backups = _list_backups(target)
@@ -1420,7 +1563,10 @@ def _undo_one(target: Path, opts: Options, explicit: bool) -> Result:
     return result
 
 
-def _process_one_file(target: Path, opts: Options) -> Result:
+def _process_one_file(
+    target: Path,
+    opts: Options,
+) -> Result:
     result = Result(target)
     if target.suffix != ".py":
         return result.fail(f"Error: target file must have a .py extension: {target}")
@@ -1461,11 +1607,17 @@ def _process_one_file(target: Path, opts: Options) -> Result:
     return result
 
 
-def _excluded(relative: Path, patterns: list[str]) -> bool:
+def _excluded(
+    relative: Path,
+    patterns: list[str],
+) -> bool:
     return any(fnmatch.fnmatch(relative.as_posix(), p) or fnmatch.fnmatch(relative.name, p) for p in patterns)
 
 
-def _iter_py_files(root: Path, exclude: list[str]) -> list[Path]:
+def _iter_py_files(
+    root: Path,
+    exclude: list[str],
+) -> list[Path]:
     """Walk with pruning, so skipped trees are never read from slow storage."""
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -1484,12 +1636,12 @@ def _iter_py_files(root: Path, exclude: list[str]) -> list[Path]:
     return sorted(out)
 
 
-def _collect_py_files(targets: list[str], exclude: list[str]) -> list[Path]:
+def _collect_py_files(
+    targets: list[str],
+    exclude: list[str],
+) -> list[Path]:
     if not targets:
-        print(
-            "No input paths given; recursing the current directory ('.')",
-            file=sys.stderr,
-        )
+        print("No input paths given; recursing the current directory ('.')", file=sys.stderr)
     seen: set[Path] = set()
     files: list[Path] = []
     for raw in targets or ["."]:
@@ -1509,30 +1661,28 @@ def _collect_py_files(targets: list[str], exclude: list[str]) -> list[Path]:
     return files
 
 
-def _copy_to_clipboard(text: str) -> bool:
+def _copy_to_clipboard(
+    text: str,
+) -> bool:
 
     if not shutil.which(_CLIPBOARD_CMD):
         print("Error: run 'pkg install termux-api' first", file=sys.stderr)
         return False
     data = text.encode("utf-8")
     if len(data) > _CLIPBOARD_WARN_BYTES:
-        print(
-            f"Warning: {len(data) // 1024} KiB may exceed Android's clipboard limit",
-            file=sys.stderr,
-        )
+        print(f"Warning: {len(data) // 1024} KiB may exceed Android's clipboard limit", file=sys.stderr)
     try:
         subprocess.run([_CLIPBOARD_CMD], input=data, check=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
-        print(
-            f"Error: clipboard failed ({exc}); is the Termux:API app installed?",
-            file=sys.stderr,
-        )
+        print(f"Error: clipboard failed ({exc}); is the Termux:API app installed?", file=sys.stderr)
         return False
     print(f"Copied {len(data)} bytes to clipboard", file=sys.stderr)
     return True
 
 
-def _positive_int(text: str) -> int:
+def _positive_int(
+    text: str,
+) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
@@ -1569,11 +1719,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="move only third-party imports",
     )
     only.add_argument(
-        "--stdlib",
-        dest="only",
-        action="store_const",
-        const="stdlib",
-        help="move only standard library imports",
+        "--stdlib", dest="only", action="store_const", const="stdlib", help="move only standard library imports"
     )
     add("--keep", action="append", default=[], metavar="MODULE", help="never lazify")
     add("--exclude", action="append", default=[], metavar="GLOB", help="skip paths")
@@ -1583,7 +1729,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+def _validate(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+) -> None:
     if args.backup and not args.in_place:
         parser.error("--backup requires --in-place")
     if args.force and not args.undo:
@@ -1592,19 +1741,16 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         parser.error("--in-place and --output cannot be combined")
     if args.check and (args.in_place or args.output or args.copy):
         parser.error("--check cannot be combined with -i, -o or --copy")
-    if args.undo and any((
-        args.reverse,
-        args.in_place,
-        args.output,
-        args.check,
-        args.copy,
-        args.only,
-        args.keep,
-    )):
+    if args.undo and any((args.reverse, args.in_place, args.output, args.check, args.copy, args.only, args.keep)):
         parser.error("--undo only accepts --diff, --force and file selection options")
 
 
-def _run(files: list[Path], opts: Options, jobs: int, targets: list[str]) -> list[Result]:
+def _run(
+    files: list[Path],
+    opts: Options,
+    jobs: int,
+    targets: list[str],
+) -> list[Result]:
     if opts.undo:
         explicit = {Path(t).expanduser().resolve() for t in targets}
         return [_undo_one(f, opts, f.resolve() in explicit) for f in files]
@@ -1612,10 +1758,12 @@ def _run(files: list[Path], opts: Options, jobs: int, targets: list[str]) -> lis
         return [_process_one_file(f, opts) for f in files]
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(lambda f: _process_one_file(f, opts), files))
+        return list(pool.map(lambda f,: _process_one_file(f, opts), files))
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     parser = _build_arg_parser()
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     _validate(parser, args)
@@ -1624,10 +1772,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: no .py files found to process.", file=sys.stderr)
         return 2 if args.check else 1
     if args.output is not None and len(files) > 1:
-        print(
-            f"Error: --output expects exactly one input file, got {len(files)}.",
-            file=sys.stderr,
-        )
+        print(f"Error: --output expects exactly one input file, got {len(files)}.", file=sys.stderr)
         return 2
     opts = Options(
         reverse=args.reverse,

@@ -1,1186 +1,1104 @@
 #!/data/data/com.termux/files/usr/bin/env python
+
 from __future__ import annotations
 
+import argparse
 import ast
-import concurrent.futures
-import dataclasses
-import difflib
+import errno
 import fnmatch
+import gc
 import io
-import json
+import multiprocessing as mp
 import os
+import re
 import shutil
+import signal
+import stat
 import sys
 import tempfile
 import time
+import token
+import tokenize
+import types
+import warnings
+from collections.abc import Iterator, Sequence
+from difflib import unified_diff
+from typing import NamedTuple
 
-import argparse
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal, Sequence
+__version__ = "2.0.0"
 
-import libcst as cst
-from dh import SKIP_DIRS
+SKIP_DIRS = frozenset({
+    "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    ".tox",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".eggs",
+    "build",
+    "dist",
+    "node_modules",
+})
+SUFFIXES: tuple[str, ...] = (".py", ".pyi")
+PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")
 
-__version__ = "1.1.0"
+FSTRING_STARTS = frozenset(getattr(token, name) for name in ("FSTRING_START", "TSTRING_START") if hasattr(token, name))
+FSTRING_ENDS = frozenset(getattr(token, name) for name in ("FSTRING_END", "TSTRING_END") if hasattr(token, name))
 
-DEFAULT_INDENT_WIDTH: int = 4
-DEFAULT_MAX_LINE_LENGTH: int = 120
-DEFAULT_EXTENSIONS: tuple[str, ...] = (".py",)
+OPEN = "([{"
+CLOSE = ")]}"
+_PAIRS = {")": "(", "]": "[", "}": "{"}
+_TIGHT_BEFORE = frozenset(")]},;")
+
+# Operators that make a following star or sign unary.
+OPERATORS = frozenset({
+    "+",
+    "-",
+    "*",
+    "/",
+    "//",
+    "%",
+    "**",
+    "@",
+    "<<",
+    ">>",
+    "&",
+    "|",
+    "^",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "==",
+    "!=",
+    "~",
+    "->",
+    ":=",
+})
+
+# Hard keywords that may show up inside a bracket group.  ``None`` and friends
+# are included only so that they are surrounded by spaces, which is always
+# safe.
+KEYWORDS = frozenset({
+    "and",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "break",
+    "class",
+    "continue",
+    "def",
+    "del",
+    "elif",
+    "else",
+    "except",
+    "finally",
+    "for",
+    "from",
+    "global",
+    "if",
+    "import",
+    "in",
+    "is",
+    "lambda",
+    "nonlocal",
+    "not",
+    "or",
+    "pass",
+    "raise",
+    "return",
+    "try",
+    "while",
+    "with",
+    "yield",
+    "None",
+    "True",
+    "False",
+})
+
+_SKIP_RENDER = frozenset({token.COMMENT, token.NL, token.NEWLINE, token.INDENT, token.DEDENT})
+
+
+class InvalidPython(ValueError):
+    """The input is not valid Python."""
 
 
 class VerificationError(RuntimeError):
-    """Raised when formatted code fails syntax, AST equivalence, or CST invariant checks."""
+    """The formatted result does not preserve the input."""
 
 
-ColorMode = Literal["auto", "always", "never"]
+class Token(NamedTuple):
+    type: int
+    string: str
+    start: int
+    end: int
+    row: int
+    end_row: int
 
 
-# ---------------------------------------------------------------------------
-# Config & results
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class FormatterConfig:
-    indent_width: int = DEFAULT_INDENT_WIDTH
-    max_line_length: int = DEFAULT_MAX_LINE_LENGTH
-    write_inplace: bool = True
-    check_only: bool = False
-    show_diff: bool = False
-    warn_line_length: bool = False
-    color_mode: ColorMode = "auto"
-    use_color: bool = False
-    quiet: bool = False
-    # --- new (all default to "safe, no behavior change") ---
-    verify: bool = True
-    backup: bool = False
-    atomic: bool = False
-    exclude: tuple[str, ...] = ()
-    extensions: tuple[str, ...] = DEFAULT_EXTENSIONS
-    fail_fast: bool = False
-    collect_timing: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class FileResult:
+class Target(NamedTuple):
     path: str
-    changed: bool
+    size: int
+
+
+class Result(NamedTuple):
+    index: int
+    changed: bool = False
+    saved: int = 0
+    diff: str = ""
+    error: str = ""
+    long_lines: tuple[int, ...] = ()
     elapsed_ms: float = 0.0
-    error: str | None = None
-    diff_text: str = ""
-    long_line_numbers: tuple[int, ...] = ()
-    backup_path: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# CST helpers
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
 
 
-def _extract_comments_from_ws(ws: cst.CSTNode | cst.MaybeSentinel | None, ) -> list[cst.Comment]:
-    comments: list[cst.Comment] = []
-    if isinstance(ws, cst.ParenthesizedWhitespace):
-        if ws.first_line.comment is not None:
-            comments.append(ws.first_line.comment)
-        for empty_line in ws.empty_lines:
-            if empty_line.comment is not None:
-                comments.append(empty_line.comment)
-    return comments
+def display(path: str) -> str:
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in os.path.basename(path))
 
 
-def _ws_has_newline(ws: cst.CSTNode | cst.MaybeSentinel | None, ) -> bool:
-    if isinstance(ws, cst.ParenthesizedWhitespace):
-        return True
-    if isinstance(ws, cst.SimpleWhitespace):
-        return "\n" in ws.value or "\r" in ws.value
-    return False
+def default_workers() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cpus = os.cpu_count() or 4
+    return max(1, min(8, cpus))
 
 
-def _make_comment_empty_lines(comments: Sequence[cst.Comment], ) -> tuple[cst.EmptyLine, ...]:
-    return tuple(cst.EmptyLine(indent=True, whitespace=cst.SimpleWhitespace(""), comment=comment, newline=cst.Newline()) for comment in comments)
-
-
-def _single_space() -> cst.SimpleWhitespace:
-    return cst.SimpleWhitespace(" ")
-
-
-def _no_space() -> cst.SimpleWhitespace:
-    return cst.SimpleWhitespace("")
-
-
-def _comma_with_space() -> cst.Comma:
-    return cst.Comma(whitespace_before=_no_space(), whitespace_after=_single_space())
-
-
-def _comma_no_space() -> cst.Comma:
-    return cst.Comma(whitespace_before=_no_space(), whitespace_after=_no_space())
-
-
-def _is_set_or_frozenset_call(node: cst.Call, ) -> bool:
-    if isinstance(node.func, cst.Name) and node.func.value in ("set", "frozenset"):
-        return True
-    if (isinstance(node.func, cst.Attribute) and isinstance(node.func.value, cst.Name) and node.func.value.value == "builtins" and node.func.attr.value in ("set", "frozenset")):
-        return True
-    return False
-
-
-# ---------------------------------------------------------------------------
-# ANSI color
-# ---------------------------------------------------------------------------
-
-_ANSI_RESET: str = "\033[0m"
-_ANSI_BOLD: str = "\033[1m"
-_ANSI_DIM: str = "\033[90m"
-_ANSI_RED: str = "\033[31m"
-_ANSI_GREEN: str = "\033[32m"
-_ANSI_YELLOW: str = "\033[33m"
-_ANSI_CYAN: str = "\033[36m"
-
-
-def _supports_color(stream: object, mode: ColorMode, ) -> bool:
-    if mode == "always":
-        return True
-    if mode == "never":
+def has_python_shebang(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            if f.read(2) != b"#!":
+                return False
+            return b"python" in f.readline(254).lower()
+    except OSError:
         return False
-    if os.environ.get("NO_COLOR"):
-        return False
-    isatty = getattr(stream, "isatty", None)
-    return bool(callable(isatty) and isatty())
 
 
-def _style(text: str, ansi: str, use_color: bool, ) -> str:
-    if not use_color:
-        return text
-    return f"{ansi}{text}{_ANSI_RESET}"
+def detect_encoding(data: bytes) -> str:
+    lines = (m.group() for m in PHYSICAL_LINE.finditer(data))
+    return tokenize.detect_encoding(lambda: next(lines, b""))[0]
 
 
-def _colorize_diff_line(line: str, use_color: bool, ) -> str:
-    if not use_color:
-        return line
-    if line.startswith(("---", "+++")):
-        return f"{_ANSI_BOLD}{line}{_ANSI_RESET}"
-    if line.startswith("@@"):
-        return f"{_ANSI_CYAN}{line}{_ANSI_RESET}"
-    if line.startswith("-"):
-        return f"{_ANSI_RED}{line}{_ANSI_RESET}"
-    if line.startswith("+"):
-        return f"{_ANSI_GREEN}{line}{_ANSI_RESET}"
-    return line
+def human(value: int) -> str:
+    size = float(value)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{size:.1f} GB"
 
 
-# ---------------------------------------------------------------------------
-# Single-line flattener (expression subtree → one line)
-# ---------------------------------------------------------------------------
-
-
-class _SingleLineFlattener(cst.CSTTransformer):
-    """Flattens all line breaks inside a CST subtree onto a single line.
-
-    Any inline or standalone comments inside collapsed ParenthesizedWhitespace nodes
-    are collected into ``self.extracted_comments`` so the enclosing statement can
-    preserve them immediately above the statement.
-    """
-
-    def __init__(self, ) -> None:
-        super().__init__()
-        self.extracted_comments: list[cst.Comment] = []
-
-    def flatten_ws(self, ws: cst.BaseParenthesizableWhitespace, replacement: str = "", ) -> cst.SimpleWhitespace:
-        self.extracted_comments.extend(_extract_comments_from_ws(ws))
-        return cst.SimpleWhitespace(replacement)
-
-    def leave_ParenthesizedWhitespace(self, original_node: cst.ParenthesizedWhitespace, updated_node: cst.ParenthesizedWhitespace, ) -> cst.SimpleWhitespace:
-        self.extracted_comments.extend(_extract_comments_from_ws(updated_node))
-        return _single_space()
-
-    def leave_SimpleWhitespace(self, original_node: cst.SimpleWhitespace, updated_node: cst.SimpleWhitespace, ) -> cst.SimpleWhitespace:
-        if "\n" in updated_node.value or "\r" in updated_node.value or "\\" in updated_node.value:
-            return _single_space()
-        return updated_node
-
-    def leave_LeftParen(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_after=_no_space())
-
-    def leave_RightParen(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before=_no_space())
-
-    def leave_LeftSquareBracket(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_after=_no_space())
-
-    def leave_RightSquareBracket(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before=_no_space())
-
-    def leave_LeftCurlyBrace(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_after=_no_space())
-
-    def leave_RightCurlyBrace(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before=_no_space())
-
-    def leave_Dot(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before=_no_space(), whitespace_after=_no_space())
-
-    def leave_StarredElement(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before_value=_no_space())
-
-    def leave_StarredDictElement(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before_value=_no_space())
-
-    def leave_DictElement(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_before_colon=_no_space(), whitespace_after_colon=_single_space())
-
-    def leave_UnaryOperation(self, original_node, updated_node, ):
-        op = updated_node.operator
-        if isinstance(op, cst.Not):
-            op = op.with_changes(whitespace_after=_single_space())
-        return updated_node.with_changes(operator=op)
-
-    def leave_ConcatenatedString(self, original_node, updated_node, ):
-        return updated_node.with_changes(whitespace_between=_single_space())
-
-    def leave_Slice(self, original_node, updated_node, ):
-        changes: dict[str, cst.CSTNode | cst.MaybeSentinel] = {}
-        for field in ("whitespace_before_first_colon", "whitespace_after_first_colon", "whitespace_before_second_colon", "whitespace_after_second_colon"):
-            val = getattr(updated_node, field, None)
-            if val is not None and not isinstance(val, cst.MaybeSentinel):
-                changes[field] = _no_space()
-        return updated_node.with_changes(**changes) if changes else updated_node
-
-    def _normalize_sequence_elements(self, elements: Sequence[cst.BaseElement], *, keep_single_trailing_comma: bool = False, ) -> tuple[cst.BaseElement, ...]:
-        total = len(elements)
-        if total == 0:
-            return ()
-        if total == 1 and keep_single_trailing_comma:
-            return (elements[0].with_changes(comma=_comma_no_space()),)
-        normalized: list[cst.BaseElement] = []
-        for idx, elem in enumerate(elements):
-            comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if idx < total - 1 else cst.MaybeSentinel.DEFAULT
-            normalized.append(elem.with_changes(comma=comma))
-        return tuple(normalized)
-
-    def leave_List(self, original_node, updated_node, ):
-        return updated_node.with_changes(elements=self._normalize_sequence_elements(updated_node.elements))
-
-    def leave_Set(self, original_node, updated_node, ):
-        return updated_node.with_changes(elements=self._normalize_sequence_elements(updated_node.elements))
-
-    def leave_Tuple(self, original_node, updated_node, ):
-        return updated_node.with_changes(elements=self._normalize_sequence_elements(updated_node.elements, keep_single_trailing_comma=True))
-
-    def leave_Dict(self, original_node, updated_node, ):
-        elements = updated_node.elements
-        total = len(elements)
-        normalized: list[cst.BaseDictElement] = []
-        for idx, elem in enumerate(elements):
-            comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if idx < total - 1 else cst.MaybeSentinel.DEFAULT
-            normalized.append(elem.with_changes(comma=comma))
-        return updated_node.with_changes(elements=tuple(normalized))
-
-    def leave_Call(self, original_node, updated_node, ):
-        total = len(updated_node.args)
-        normalized_args: list[cst.Arg] = []
-        for idx, arg in enumerate(updated_node.args):
-            comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if idx < total - 1 else cst.MaybeSentinel.DEFAULT
-            equal = (cst.AssignEqual(whitespace_before=_no_space(), whitespace_after=_no_space()) if arg.keyword is not None else arg.equal)
-            normalized_args.append(arg.with_changes(whitespace_after_star=_no_space(), whitespace_after_arg=_no_space(), equal=equal, comma=comma))
-        return updated_node.with_changes(whitespace_after_func=_no_space(), whitespace_before_args=_no_space(), args=tuple(normalized_args))
-
-    def leave_Subscript(self, original_node, updated_node, ):
-        total = len(updated_node.slice)
-        normalized_slice: list[cst.SubscriptElement] = []
-        for idx, item in enumerate(updated_node.slice):
-            comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if idx < total - 1 else cst.MaybeSentinel.DEFAULT
-            normalized_slice.append(item.with_changes(comma=comma))
-        return updated_node.with_changes(whitespace_after_value=_no_space(), slice=tuple(normalized_slice))
-
-    def leave_TypeParameters(self, original_node, updated_node, ):
-        total = len(updated_node.params)
-        normalized: list[cst.TypeParam] = []
-        for idx, tparam in enumerate(updated_node.params):
-            comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if idx < total - 1 else cst.MaybeSentinel.DEFAULT
-            normalized.append(tparam.with_changes(comma=comma))
-        return updated_node.with_changes(params=tuple(normalized))
-
-    def leave_Lambda(self, original_node, updated_node, ):
-        params = updated_node.params
-        has_params = bool(params.posonly_params or not isinstance(params.posonly_ind, cst.MaybeSentinel) or params.params or not isinstance(params.star_arg, cst.MaybeSentinel) or params.kwonly_params or not isinstance(params.star_kwarg, cst.MaybeSentinel))
-        changes: dict[str, object] = {"colon": updated_node.colon.with_changes(whitespace_before=_no_space(), whitespace_after=_single_space())}
-        if hasattr(updated_node, "whitespace_after_lambda"):
-            changes["whitespace_after_lambda"] = _single_space() if has_params else _no_space()
-        return updated_node.with_changes(**changes)
-
-    def _normalize_param(self, param: cst.Param, has_next: bool, ) -> cst.Param:
-        annotation = param.annotation
-        if annotation is not None:
-            annotation = annotation.with_changes(whitespace_before_indicator=_no_space(), whitespace_after_indicator=_single_space())
-
-        equal = param.equal
-        if param.default is not None:
-            if annotation is not None:
-                equal = cst.AssignEqual(whitespace_before=_single_space(), whitespace_after=_single_space())
-            else:
-                equal = cst.AssignEqual(whitespace_before=_no_space(), whitespace_after=_no_space())
-
-        comma: cst.Comma | cst.MaybeSentinel = _comma_with_space() if has_next else cst.MaybeSentinel.DEFAULT
-        return param.with_changes(whitespace_after_star=_no_space(), annotation=annotation, equal=equal, whitespace_after_param=_no_space(), comma=comma)
-
-    def leave_Parameters(self, original_node, updated_node, ):
-        has_posonly_ind = not isinstance(updated_node.posonly_ind, cst.MaybeSentinel)
-        has_params = len(updated_node.params) > 0
-        has_star_arg = not isinstance(updated_node.star_arg, cst.MaybeSentinel)
-        has_kwonly = len(updated_node.kwonly_params) > 0
-        has_star_kwarg = not isinstance(updated_node.star_kwarg, cst.MaybeSentinel)
-
-        after_posonly = has_params or has_star_arg or has_kwonly or has_star_kwarg
-        after_star_arg = has_kwonly or has_star_kwarg
-
-        posonly_params = tuple(self._normalize_param(p, has_next=True) for p in updated_node.posonly_params)
-
-        posonly_ind = updated_node.posonly_ind
-        if isinstance(posonly_ind, cst.ParamSlash):
-            posonly_ind = posonly_ind.with_changes(whitespace_after=_no_space(), comma=(_comma_with_space() if after_posonly else cst.MaybeSentinel.DEFAULT))
-
-        params_list: list[cst.Param] = []
-        for idx, p in enumerate(updated_node.params):
-            has_next = (idx < len(updated_node.params) - 1) or has_star_arg or has_kwonly or has_star_kwarg
-            params_list.append(self._normalize_param(p, has_next=has_next))
-
-        star_arg = updated_node.star_arg
-        if isinstance(star_arg, cst.ParamStar):
-            star_arg = star_arg.with_changes(comma=_comma_with_space())
-        elif isinstance(star_arg, cst.Param):
-            star_arg = self._normalize_param(star_arg, has_next=after_star_arg)
-
-        kwonly_list: list[cst.Param] = []
-        for idx, p in enumerate(updated_node.kwonly_params):
-            has_next = (idx < len(updated_node.kwonly_params) - 1) or has_star_kwarg
-            kwonly_list.append(self._normalize_param(p, has_next=has_next))
-
-        star_kwarg = updated_node.star_kwarg
-        if isinstance(star_kwarg, cst.Param):
-            star_kwarg = self._normalize_param(star_kwarg, has_next=False)
-
-        return updated_node.with_changes(posonly_params=posonly_params, posonly_ind=posonly_ind, params=tuple(params_list), star_arg=star_arg, kwonly_params=tuple(kwonly_list), star_kwarg=star_kwarg)
-
-
-# ---------------------------------------------------------------------------
-# Module-level transformer
-# ---------------------------------------------------------------------------
-
-
-class CustomFormatterTransformer(cst.CSTTransformer):
-    """Module-level LibCST transformer enforcing horizontal (single-line) constructs.
-
-    Flattens every expression, statement, call, subscript, comprehension,
-    collection literal, decorator, function header, and compound-statement header
-    onto a single line. Block structure (indentation) is preserved.
-
-    Note on performance: expression-level flattening is intentionally NOT done in
-    ``leave_Call``/``leave_List``/etc. — every expression is reachable from a
-    statement (``SimpleStatementLine``/``SimpleStatementSuite``) or a compound
-    statement *header* (decorator, def params/returns, class bases, if/for/while/
-    with/match/except test), all of which are flattened here. Doing it again at
-    expression level would be O(n²) over nested constructs.
-    """
-
-    def __init__(self, config: FormatterConfig, ) -> None:
-        super().__init__()
-        self.config = config
-        self._comment_stack: list[list[cst.Comment]] = []
-
-        # Hoisted version probes (avoid per-node hasattr lookups).
-        def _has_field(cls: type, name: str, ) -> bool:
-            return name in getattr(cls, "__dataclass_fields__", {})
-
-        self._fn_has_type_params = _has_field(cst.FunctionDef, "type_parameters")
-        self._fn_has_ws_after_type_params = _has_field(cst.FunctionDef, "whitespace_after_type_parameters")
-        self._fn_has_ws_before_colon = _has_field(cst.FunctionDef, "whitespace_before_colon")
-        self._class_has_type_params = _has_field(cst.ClassDef, "type_parameters")
-        self._lambda_has_ws_after_lambda = _has_field(cst.Lambda, "whitespace_after_lambda")
-
-    # --- comment scopes ---------------------------------------------------
-
-    def _push_comment_scope(self, ) -> None:
-        self._comment_stack.append([])
-
-    def _pop_and_attach_leading_lines(self, node: cst.CSTNode, ) -> cst.CSTNode:
-        comments = self._comment_stack.pop()
-        if not comments or not hasattr(node, "leading_lines"):
-            return node
-        new_lines = _make_comment_empty_lines(comments) + tuple(getattr(node, "leading_lines"))
-        return node.with_changes(leading_lines=new_lines)
-
-    def _record_comments(self, comments: Sequence[cst.Comment], ) -> None:
-        if comments and self._comment_stack:
-            self._comment_stack[-1].extend(comments)
-
-    def _flatten_subtree(self, node: cst.CSTNode, ) -> cst.CSTNode:
-        flattener = _SingleLineFlattener()
-        flattened = node.visit(flattener)
-        self._record_comments(flattener.extracted_comments)
-        return flattened
-
-    # --- statements -------------------------------------------------------
-
-    def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_SimpleStatementLine(self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine, ) -> cst.SimpleStatementLine:
-        flattened = self._flatten_subtree(updated_node)
-        return self._pop_and_attach_leading_lines(flattened)  # type: ignore[return-value]
-
-    def visit_SimpleStatementSuite(self, node: cst.SimpleStatementSuite, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_SimpleStatementSuite(self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite, ) -> cst.SimpleStatementSuite:
-        flattened = self._flatten_subtree(updated_node)
-        return self._pop_and_attach_leading_lines(flattened)  # type: ignore[return-value]
-
-    def visit_Decorator(self, node: cst.Decorator, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_Decorator(self, original_node: cst.Decorator, updated_node: cst.Decorator, ) -> cst.Decorator:
-        flattened = self._flatten_subtree(updated_node)
-        return self._pop_and_attach_leading_lines(flattened)  # type: ignore[return-value]
-
-    def visit_FunctionDef(self, node: cst.FunctionDef, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef, ) -> cst.FunctionDef:
-        flattener = _SingleLineFlattener()
-
-        params = updated_node.params.visit(flattener)
-
-        returns = updated_node.returns
-        if returns is not None:
-            returns = returns.visit(flattener).with_changes(whitespace_before_indicator=_single_space(), whitespace_after_indicator=_single_space())
-
-        asynchronous = updated_node.asynchronous
-        if asynchronous is not None:
-            asynchronous = asynchronous.with_changes(whitespace_after=_single_space())
-
-        whitespace_before_params = flattener.flatten_ws(updated_node.whitespace_before_params, replacement="")
-
-        changes: dict[str, object] = {"asynchronous": asynchronous, "whitespace_after_def": _single_space(), "whitespace_after_name": _no_space(), "whitespace_before_params": whitespace_before_params, "params": params, "returns": returns}
-
-        if self._fn_has_type_params:
-            type_params = getattr(updated_node, "type_parameters", None)
-            if type_params is not None:
-                changes["type_parameters"] = type_params.visit(flattener)
-
-        if self._fn_has_ws_after_type_params:
-            changes["whitespace_after_type_parameters"] = _no_space()
-
-        if self._fn_has_ws_before_colon:
-            changes["whitespace_before_colon"] = _no_space()
-
-        result = updated_node.with_changes(**changes)
-
-        self._record_comments(flattener.extracted_comments)
-        comments = self._comment_stack.pop()
-        if comments:
-            comment_lines = _make_comment_empty_lines(comments)
-            if result.decorators:
-                result = result.with_changes(lines_after_decorators=comment_lines + tuple(result.lines_after_decorators))
-            else:
-                result = result.with_changes(leading_lines=comment_lines + tuple(result.leading_lines))
-        return result
-
-    def visit_ClassDef(self, node: cst.ClassDef, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef, ) -> cst.ClassDef:
-        flattener = _SingleLineFlattener()
-        new_decorators = tuple(d.visit(flattener) for d in updated_node.decorators)
-        new_bases = tuple(b.visit(flattener) for b in updated_node.bases)
-        new_keywords = tuple(k.visit(flattener) for k in updated_node.keywords)
-        if self._class_has_type_params:
-            type_params = getattr(updated_node, "type_parameters", None)
-            new_type_params = type_params.visit(flattener) if type_params is not None else type_params
-            self._record_comments(flattener.extracted_comments)
-            result = updated_node.with_changes(decorators=new_decorators, bases=new_bases, keywords=new_keywords, type_parameters=new_type_params)
-        else:
-            self._record_comments(flattener.extracted_comments)
-            result = updated_node.with_changes(decorators=new_decorators, bases=new_bases, keywords=new_keywords)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_If(self, node: cst.If, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_If(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_test = updated_node.test.visit(flattener)
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(test=new_test)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_Else(self, node: cst.Else, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_Else(self, original_node, updated_node, ):
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
-
-    def visit_For(self, node: cst.For, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_For(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_target = updated_node.target.visit(flattener)
-        new_iter = updated_node.iter.visit(flattener)
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(target=new_target, iter=new_iter)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_While(self, node: cst.While, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_While(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_test = updated_node.test.visit(flattener)
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(test=new_test)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_With(self, node: cst.With, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_With(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_items = tuple(item.visit(flattener) for item in updated_node.items)
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(items=new_items)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_Try(self, node: cst.Try, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_Try(self, original_node, updated_node, ):
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
-
-    def visit_TryStar(self, node: cst.TryStar, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_TryStar(self, original_node, updated_node, ):
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
-
-    def visit_ExceptHandler(self, node: cst.ExceptHandler, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_ExceptHandler(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_type = updated_node.type.visit(flattener) if updated_node.type is not None else None
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(type=new_type)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_ExceptStarHandler(self, node: cst.ExceptStarHandler, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_ExceptStarHandler(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_type = updated_node.type.visit(flattener) if updated_node.type is not None else None
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(type=new_type)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_Finally(self, node: cst.Finally, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_Finally(self, original_node, updated_node, ):
-        return self._pop_and_attach_leading_lines(updated_node)  # type: ignore[return-value]
-
-    def visit_Match(self, node: cst.Match, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_Match(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_subject = updated_node.subject.visit(flattener)
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(subject=new_subject)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    def visit_MatchCase(self, node: cst.MatchCase, ) -> bool | None:
-        self._push_comment_scope()
-        return True
-
-    def leave_MatchCase(self, original_node, updated_node, ):
-        flattener = _SingleLineFlattener()
-        new_pattern = updated_node.pattern.visit(flattener)
-        new_guard = updated_node.guard.visit(flattener) if updated_node.guard is not None else None
-        self._record_comments(flattener.extracted_comments)
-        result = updated_node.with_changes(pattern=new_pattern, guard=new_guard)
-        return self._pop_and_attach_leading_lines(result)  # type: ignore[return-value]
-
-    # --- lambda normalization (expression-level; cheap, no full subtree) --
-
-    def leave_Lambda(self, original_node, updated_node, ):
-        flattened = self._flatten_subtree(updated_node)
-        params = flattened.params
-        has_params = bool(params.posonly_params or not isinstance(params.posonly_ind, cst.MaybeSentinel) or params.params or not isinstance(params.star_arg, cst.MaybeSentinel) or params.kwonly_params or not isinstance(params.star_kwarg, cst.MaybeSentinel))
-        changes: dict[str, object] = {"colon": flattened.colon.with_changes(whitespace_before=_no_space(), whitespace_after=_single_space())}
-        if self._lambda_has_ws_after_lambda:
-            changes["whitespace_after_lambda"] = _single_space() if has_params else _no_space()
-        return flattened.with_changes(**changes)  # type: ignore[return-value]
-
-    # --- indentation ------------------------------------------------------
-
-    def leave_IndentedBlock(self, original_node, updated_node, ):
-        return updated_node.with_changes(indent=None)
-
-    def leave_Module(self, original_node, updated_node, ):
-        return updated_node.with_changes(default_indent=" " * self.config.indent_width)
-
-
-# ---------------------------------------------------------------------------
-# Verification
-# ---------------------------------------------------------------------------
-
-
-class _SingleLineRuleVerifier(cst.CSTVisitor):
-    """Verifies that every flattened construct actually occupies one line."""
-
-    def __init__(self, ) -> None:
-        super().__init__()
-        self._single_line_depth = 0
-        self.violations: list[str] = []
-
-    def _enter(self, ) -> None:
-        self._single_line_depth += 1
-
-    def _exit(self, ) -> None:
-        self._single_line_depth -= 1
-
-    def visit_ParenthesizedWhitespace(self, node: cst.ParenthesizedWhitespace, ) -> bool | None:
-        if self._single_line_depth > 0:
-            self.violations.append("Found multi-line ParenthesizedWhitespace inside single-line construct.")
-        return True
-
-    def visit_SimpleWhitespace(self, node: cst.SimpleWhitespace, ) -> bool | None:
-        if self._single_line_depth > 0 and ("\n" in node.value or "\r" in node.value):
-            self.violations.append("Found newline inside SimpleWhitespace within single-line construct.")
-        return True
-
-    def visit_SimpleStatementLine(self, node, ):
-        self._enter()
-        return True
-
-    def leave_SimpleStatementLine(self, node, ):
-        self._exit()
-
-    def visit_SimpleStatementSuite(self, node, ):
-        self._enter()
-        return True
-
-    def leave_SimpleStatementSuite(self, node, ):
-        self._exit()
-
-    def visit_Call(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Call(self, node, ):
-        self._exit()
-
-    def visit_Subscript(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Subscript(self, node, ):
-        self._exit()
-
-    def visit_List(self, node, ):
-        self._enter()
-        return True
-
-    def leave_List(self, node, ):
-        self._exit()
-
-    def visit_Dict(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Dict(self, node, ):
-        self._exit()
-
-    def visit_Tuple(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Tuple(self, node, ):
-        self._exit()
-
-    def visit_Set(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Set(self, node, ):
-        self._exit()
-
-    def visit_ListComp(self, node, ):
-        self._enter()
-        return True
-
-    def leave_ListComp(self, node, ):
-        self._exit()
-
-    def visit_SetComp(self, node, ):
-        self._enter()
-        return True
-
-    def leave_SetComp(self, node, ):
-        self._exit()
-
-    def visit_DictComp(self, node, ):
-        self._enter()
-        return True
-
-    def leave_DictComp(self, node, ):
-        self._exit()
-
-    def visit_GeneratorExp(self, node, ):
-        self._enter()
-        return True
-
-    def leave_GeneratorExp(self, node, ):
-        self._exit()
-
-    def visit_Lambda(self, node, ):
-        self._enter()
-        return True
-
-    def leave_Lambda(self, node, ):
-        self._exit()
-
-    def _check_header_fields(self, node: cst.CSTNode, field_names: Sequence[str], ) -> None:
-        sub = _SingleLineRuleVerifier()
-        sub._single_line_depth = 1
-        for name in field_names:
-            val = getattr(node, name, None)
-            if val is None or isinstance(val, cst.MaybeSentinel):
-                continue
-            if isinstance(val, cst.CSTNode):
-                val.visit(sub)
-            elif isinstance(val, (list, tuple)):
-                for item in val:
-                    if isinstance(item, cst.CSTNode):
-                        item.visit(sub)
-        self.violations.extend(sub.violations)
-
-    def visit_FunctionDef(self, node: cst.FunctionDef, ) -> bool | None:
-        header_verifier = _SingleLineRuleVerifier()
-        header_verifier._single_line_depth = 1
-        if _ws_has_newline(node.whitespace_after_def) or _ws_has_newline(node.whitespace_after_name):
-            self.violations.append(f"FunctionDef {node.name.value!r} header whitespace contains newline.")
-        if _ws_has_newline(node.whitespace_before_params):
-            self.violations.append(f"FunctionDef {node.name.value!r} whitespace_before_params contains newline.")
-        if hasattr(node, "whitespace_before_colon") and _ws_has_newline(getattr(node, "whitespace_before_colon")):
-            self.violations.append(f"FunctionDef {node.name.value!r} whitespace_before_colon contains newline.")
-        if node.asynchronous is not None:
-            node.asynchronous.visit(header_verifier)
-        if hasattr(node, "type_parameters") and getattr(node, "type_parameters") is not None:
-            getattr(node, "type_parameters").visit(header_verifier)
-        node.params.visit(header_verifier)
-        if node.returns is not None:
-            node.returns.visit(header_verifier)
-        self.violations.extend(header_verifier.violations)
-        return True
-
-    def visit_ClassDef(self, node: cst.ClassDef, ) -> bool | None:
-        fields: list[str] = ["decorators", "bases", "keywords"]
-        if hasattr(node, "type_parameters"):
-            fields.append("type_parameters")
-        self._check_header_fields(node, fields)
-        return True
-
-    def visit_If(self, node, ):
-        self._check_header_fields(node, ["test"])
-        return True
-
-    def visit_For(self, node, ):
-        self._check_header_fields(node, ["target", "iter"])
-        return True
-
-    def visit_While(self, node, ):
-        self._check_header_fields(node, ["test"])
-        return True
-
-    def visit_With(self, node, ):
-        self._check_header_fields(node, ["items"])
-        return True
-
-    def visit_ExceptHandler(self, node, ):
-        self._check_header_fields(node, ["type"])
-        return True
-
-    def visit_ExceptStarHandler(self, node, ):
-        self._check_header_fields(node, ["type"])
-        return True
-
-    def visit_Match(self, node, ):
-        self._check_header_fields(node, ["subject"])
-        return True
-
-    def visit_MatchCase(self, node, ):
-        self._check_header_fields(node, ["pattern", "guard"])
-        return True
-
-
-def verify_formatted_code(original_bytes: bytes, formatted_bytes: bytes, ) -> None:
-    """Verify syntax, AST semantic equivalence, and formatting rules before writing."""
-
-    try:
-        formatted_ast = ast.parse(formatted_bytes)
-    except SyntaxError as exc:
-        raise VerificationError(f"Formatted code failed Python AST parsing: {exc}") from exc
-
-    try:
-        original_ast = ast.parse(original_bytes)
-    except SyntaxError as exc:
-        raise VerificationError(f"Original code failed Python AST parsing: {exc}") from exc
-
-    if ast.dump(original_ast) != ast.dump(formatted_ast):
-        raise VerificationError("AST mismatch detected between original and formatted code.")
-
-    try:
-        verified_module = cst.parse_module(formatted_bytes)
-    except cst.ParserSyntaxError as exc:
-        raise VerificationError(f"Formatted code failed LibCST round-trip parsing: {exc}") from exc
-
-    verifier = _SingleLineRuleVerifier()
-    verified_module.visit(verifier)
-    if verifier.violations:
-        raise VerificationError("; ".join(verifier.violations))
-
-
-def format_source_bytes(raw_bytes: bytes, config: FormatterConfig, ) -> bytes:
-    """Format Python source bytes using LibCST and return verified formatted bytes."""
-    module = cst.parse_module(raw_bytes)
-    transformer = CustomFormatterTransformer(config)
-    formatted_module = module.visit(transformer)
-    formatted_bytes = formatted_module.bytes
-    if config.verify:
-        verify_formatted_code(raw_bytes, formatted_bytes)
-    return formatted_bytes
-
-
-# ---------------------------------------------------------------------------
-# File I/O + worker
-# ---------------------------------------------------------------------------
-
-
-def _find_long_lines(formatted_bytes: bytes, encoding: str, max_line_length: int, ) -> tuple[int, ...]:
-    text = formatted_bytes.decode(encoding, errors="replace")
-    return tuple(idx for idx, line in enumerate(text.splitlines(), start=1) if len(line) > max_line_length)
-
-
-def _atomic_write(path: Path, data: bytes, ) -> None:
-    """Write atomically: temp file in same dir, fsync, replace."""
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def _write_output(path: Path, data: bytes, config: FormatterConfig, ) -> str | None:
-    """Write the formatted bytes; return backup path if one was created."""
-    backup_path: str | None = None
-    if config.backup:
-        bak = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, bak)
-        backup_path = str(bak)
-    if config.atomic:
-        _atomic_write(path, data)
-    else:
-        path.write_bytes(data)
-    return backup_path
-
-
-def _process_file_worker(args: tuple[str, FormatterConfig], ) -> FileResult:
-    file_path_str, config = args
-    file_path = Path(file_path_str)
-    started = time.perf_counter()
-    try:
-        raw_bytes = file_path.read_bytes()
-        parsed = cst.parse_module(raw_bytes)
-        encoding = parsed.encoding or "utf-8"
-
-        formatted_bytes = format_source_bytes(raw_bytes, config)
-        changed = formatted_bytes != raw_bytes
-
-        diff_text = ""
-        if changed and config.show_diff:
-            orig_lines = raw_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
-            new_lines = formatted_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
-            diff_lines = difflib.unified_diff(orig_lines, new_lines, fromfile=f"a/{file_path_str}", tofile=f"b/{file_path_str}")
-            diff_text = "".join(_colorize_diff_line(line, config.use_color) for line in diff_lines)
-
-        long_lines = (_find_long_lines(formatted_bytes, encoding, config.max_line_length) if config.warn_line_length else ())
-
-        backup_path: str | None = None
-        if changed and config.write_inplace and not config.check_only and not config.show_diff:
-            backup_path = _write_output(file_path, formatted_bytes, config)
-
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        return FileResult(path=file_path_str, changed=changed, elapsed_ms=elapsed_ms, diff_text=diff_text, long_line_numbers=long_lines, backup_path=backup_path)
-    except Exception as exc:  # noqa: BLE001
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        return FileResult(path=file_path_str, changed=False, elapsed_ms=elapsed_ms, error=str(exc))
-
-
-# ---------------------------------------------------------------------------
-# Discovery
-# ---------------------------------------------------------------------------
-
-
-def _is_excluded(path: Path, patterns: Sequence[str], ) -> bool:
+def _excluded(path: str, patterns: Sequence[str]) -> bool:
     if not patterns:
         return False
-    text = str(path)
-    name = path.name
-    for pat in patterns:
-        if fnmatch.fnmatch(text, pat) or fnmatch.fnmatch(name, pat):
+    name = os.path.basename(path)
+    for pattern in patterns:
+        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(name, pattern):
             return True
     return False
 
 
-def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = DEFAULT_EXTENSIONS, exclude: Sequence[str] = (), ) -> list[Path]:
-    """Resolve input files/directories into a sorted, deduplicated list of Python files."""
-
+def discover(
+    roots: Sequence[str], *, exclude: Sequence[str] = (), extensions: Sequence[str] = SUFFIXES
+) -> list[Target]:
     exts = tuple(e if e.startswith(".") else f".{e}" for e in extensions)
-    targets = [Path(p) for p in inputs] if inputs else [Path(".")]
-    seen: set[Path] = set()
-    files: list[Path] = []
+    found: dict[str, int] = {}
+    seen: set[str] = set()
+    stack: list[str] = []
+    for path in roots:
+        if os.path.isdir(path):
+            stack.append(path)
+        elif os.path.isfile(path) and (path.lower().endswith(exts) or not os.path.splitext(path)[1]):
+            if not _excluded(path, exclude):
+                found[path] = os.path.getsize(path)
+        else:
+            raise ValueError(f"Not a Python source file or directory: {display(path)}")
+    while stack:
+        directory = stack.pop()
+        if directory in seen:
+            continue
+        seen.add(directory)
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if name[0] != "." and name not in SKIP_DIRS and not _excluded(entry.path, exclude):
+                            stack.append(entry.path)
+                        continue
+                    dot = name.rfind(".")
+                    if dot > 0 and not name.lower().endswith(exts):
+                        continue
+                    if _excluded(entry.path, exclude):
+                        continue
+                    if entry.is_file(follow_symlinks=False) and (dot > 0 or has_python_shebang(entry.path)):
+                        found[entry.path] = entry.stat(follow_symlinks=False).st_size
+        except OSError as exc:
+            print(f"skipped directory {display(directory)}: {exc.strerror}", file=sys.stderr)
+    return [Target(path, found[path]) for path in sorted(found)]
 
-    for target in targets:
-        if not target.exists():
-            raise FileNotFoundError(f"Input path does not exist: {target}")
-        if target.is_file():
-            if _is_excluded(target, exclude):
+
+# --------------------------------------------------------------------------
+# tokenizing
+# --------------------------------------------------------------------------
+
+
+def _tokenize(source: str) -> tuple[list[Token], list[int]]:
+    """Return tokens with absolute character offsets plus the line start table."""
+    buffer = io.StringIO(source, newline="")
+    lines = buffer.readlines()
+    buffer.seek(0)
+    starts: list[int] = []
+    position = 0
+    for line in lines:
+        starts.append(position)
+        position += len(line)
+    # One sentinel entry keeps ``starts[row - 1]`` valid for ENDMARKER rows.
+    starts.append(len(source))
+    tokens: list[Token] = []
+    append = tokens.append
+    try:
+        for info in tokenize.generate_tokens(buffer.readline):
+            row, col = info.start
+            end_row, end_col = info.end
+            append(Token(info.type, info.string, starts[row - 1] + col, starts[end_row - 1] + end_col, row, end_row))
+    except (tokenize.TokenError, IndentationError, SyntaxError) as exc:
+        raise InvalidPython(f"Cannot tokenize input: {exc}") from exc
+    # ``starts`` has one extra sentinel entry, so the last statement line is
+    # still addressable.
+    return tokens, starts
+
+
+def _fstring_end(tokens: Sequence[Token], index: int) -> int:
+    """Index of the FSTRING_END matching the FSTRING_START at ``index``."""
+    depth = 0
+    total = len(tokens)
+    i = index
+    while i < total:
+        kind = tokens[i].type
+        if kind in FSTRING_STARTS:
+            depth += 1
+        elif kind in FSTRING_ENDS:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return total - 1
+
+
+def _fstring_indices(tokens: Sequence[Token], lo: int, hi: int) -> set[int]:
+    indices: set[int] = set()
+    i = lo
+    while i <= hi:
+        if tokens[i].type in FSTRING_STARTS:
+            end = _fstring_end(tokens, i)
+            indices.update(range(i, end + 1))
+            i = end + 1
+        else:
+            i += 1
+    return indices
+
+
+def _unary_context(prev: Token | None) -> bool:
+    """True when a star/sign after ``prev`` must be unary."""
+    if prev is None:
+        return True
+    text = prev.string
+    return text in OPEN or text in (",", "=", ":") or text in OPERATORS or text in KEYWORDS
+
+
+def _annotation_defaults(tokens: Sequence[Token], lo: int, hi: int) -> set[int]:
+    """Offsets of ``=`` tokens that assign a default to an annotated parameter.
+
+    ``def f(x: int = 1)`` keeps spaces around ``=`` while ``f(x=1)`` does not.
+    The scan walks back to the previous comma or opening bracket at the same
+    nesting level looking for a parameter annotation colon.
+    """
+    result: set[int] = set()
+    fstrings = _fstring_indices(tokens, lo, hi)
+    for i in range(lo, hi + 1):
+        tok = tokens[i]
+        if tok.type != token.OP or tok.string != "=" or i in fstrings:
+            continue
+        depth = 0
+        j = i - 1
+        while j >= lo:
+            if j in fstrings:
+                j -= 1
                 continue
-            resolved = target.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                files.append(target)
-        elif target.is_dir():
-            for root, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".dist-info") and not _is_excluded(Path(root) / d, exclude))
-                for filename in sorted(filenames):
-                    if not filename.endswith(exts):
-                        continue
-                    candidate = Path(root) / filename
-                    if _is_excluded(candidate, exclude):
-                        continue
-                    resolved = candidate.resolve()
-                    if resolved not in seen:
-                        seen.add(resolved)
-                        files.append(candidate)
-    return sorted(files, key=lambda p, : str(p))
+            text = tokens[j].string
+            if text in CLOSE:
+                depth += 1
+            elif text in OPEN:
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0:
+                if text == ",":
+                    break
+                if text == ":":
+                    result.add(tok.start)
+                    break
+            j -= 1
+    return result
 
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# rendering
+# --------------------------------------------------------------------------
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ifmt", description=("Format Python files using LibCST with horizontal (single-line) constructs: " "function defs, calls, subscripts, comprehensions, collections, and all compound " "statement headers are collapsed onto one line. Indent width 4, max line length 120."))
-    parser.add_argument("paths", nargs="*", default=[], help="Files or directories to format (defaults to '.' recursively).")
-    parser.add_argument("--indent-width", type=int, default=DEFAULT_INDENT_WIDTH, help=f"Indentation width in spaces (default: {DEFAULT_INDENT_WIDTH}).")
-    parser.add_argument("--max-line-length", type=int, default=DEFAULT_MAX_LINE_LENGTH, help=f"Maximum line length threshold (default: {DEFAULT_MAX_LINE_LENGTH}).")
-    parser.add_argument("-w", "--write", action="store_true", default=True, help="Edit files in-place (enabled by default).")
-    parser.add_argument("-c", "--check", action="store_true", help="Check if files are formatted without modifying them.")
-    parser.add_argument("--diff", action="store_true", help="Print unified diffs for files that would change without modifying them.")
-    parser.add_argument("--color", nargs="?", choices=("auto", "always", "never"), const="always", default="auto", help="Colorize diff and status output: auto, always, or never (default: auto).")
-    parser.add_argument("--no-color", action="store_const", const="never", dest="color", help="Disable colored output (equivalent to --color=never).")
-    parser.add_argument("--warn-line-length", action="store_true", help="Warn about lines exceeding --max-line-length.")
-    parser.add_argument("-j", "--jobs", "--max-workers", dest="jobs", type=int, default=0, help="Number of parallel worker processes (default: CPU count).")
-    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress non-error status output.")
-    # --- new flags ---
-    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Skip files/dirs matching this glob (repeatable).")
-    parser.add_argument("--extensions", default=",".join(DEFAULT_EXTENSIONS), help="Comma-separated file extensions to consider (default: .py).")
-    parser.add_argument("--stdin", action="store_true", help="Read source from stdin and write formatted result to stdout.")
-    parser.add_argument("--backup", action="store_true", help="Write <file>.bak before overwriting in place.")
-    parser.add_argument("--atomic", action="store_true", help="Write in-place atomically (temp file + rename).")
-    parser.add_argument("--fail-fast", action="store_true", help="Stop on the first verification error.")
-    parser.add_argument("--json", action="store_true", help="Emit a machine-readable JSON summary on stdout.")
-    parser.add_argument("--no-verify", action="store_true", help="Skip AST/CST verification (faster, less safe).")
-    parser.add_argument("--time", dest="collect_timing", action="store_true", help="Report per-file timings in the summary.")
-    parser.add_argument("--list-files", action="store_true", help="Print the resolved file list and exit.")
+def _separator(prev: Token | None, tok: Token, prev_unary: bool, annotations: set[int]) -> str:
+    """Whitespace to place between ``prev`` and ``tok``.
+
+    Extra spaces between tokens are always valid Python, so the default is a
+    single space; the rules below only remove spaces where they would look
+    wrong (after ``(``, around ``.``, in keyword arguments, ...).
+    """
+    text = tok.string
+    if prev is None:
+        return ""
+    before = prev.string
+    if before in OPEN:
+        return ""
+    if before == ",":
+        return " "
+    if before == ".":
+        return ""
+    if text == ".":
+        # ``1 .real`` must keep its space, ``a.b`` must not have one.
+        return " " if prev.type == token.NUMBER else ""
+    if text == ":":
+        return ""
+    if text == "=":
+        return " " if tok.start in annotations else ""
+    if before == "=":
+        return " " if prev.start in annotations else ""
+    if text in ("*", "**"):
+        return "" if _unary_context(prev) else " "
+    if before in ("*", "**") and prev_unary:
+        return ""
+    if before == "~":
+        return ""
+    if text in ("(", "["):
+        if before in CLOSE:
+            return ""
+        if prev.type == token.NAME:
+            return " " if before in KEYWORDS else ""
+        if prev.type in (token.NUMBER, token.STRING) or prev.type in FSTRING_ENDS:
+            return ""
+        return " "
+    if text in KEYWORDS or before in KEYWORDS:
+        return " "
+    return " "
+
+
+def _call_like(before: Token | None) -> bool:
+    """True when the token before a ``(`` region makes it a call, not a tuple."""
+    if before is None:
+        return False
+    if before.string in CLOSE:
+        return True
+    if before.type == token.NAME:
+        return before.string not in KEYWORDS
+    return before.type in (token.NUMBER, token.STRING) or before.type in FSTRING_ENDS
+
+
+def _type_params(tokens: Sequence[Token], open_index: int) -> bool:
+    """True when the bracket at ``open_index`` opens a PEP 695 type parameter list."""
+    if open_index < 2 or tokens[open_index - 1].type != token.NAME:
+        return False
+    keyword = tokens[open_index - 2]
+    if keyword.string in ("def", "class"):
+        return True
+    return keyword.string == "async" and open_index >= 3 and tokens[open_index - 3].string == "def"
+
+
+def _keep_trailing_comma(frame: list, tokens: Sequence[Token]) -> bool:
+    """Whether a trailing comma right before ``frame``'s bracket must stay.
+
+    A trailing comma only changes meaning when it is the sole reason the
+    value is a tuple: ``(1,)`` and ``x[1,]``.  Calls, lists, sets and dicts can
+    always lose it, and so can tuples with more than one element.
+    """
+    open_char, open_index, commas = frame
+    before_open = tokens[open_index - 1] if open_index > 0 else None
+    call_like = _call_like(before_open)
+    if open_char == "{":
+        return False
+    if open_char == "[":
+        if _type_params(tokens, open_index):
+            return False
+        # Subscripts keep a one-element tuple key; list literals do not need it.
+        return call_like and commas == 1
+    if before_open is not None and before_open.string in ("import", "with"):
+        # ``from x import (a,)`` and ``with (open(f) as g,)`` are grouping
+        # parentheses, not tuples.
+        return False
+    return commas == 1 and not call_like
+
+
+def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
+    """Re-emit tokens ``lo..hi`` on one line, preserving every token's text."""
+    parts: list[str] = []
+    # Each frame is [open_char, open_index, comma_count].
+    stack: list[list] = []
+    lambdas: list[int] = []
+    annotations = _annotation_defaults(tokens, lo, hi)
+    comma_depth: dict[int, int] = {}
+    prev: Token | None = None
+    prev_unary = False
+    pending: str | None = None
+    last_emitted: int | None = None
+    i = lo
+    while i <= hi:
+        tok = tokens[i]
+        kind = tok.type
+        if kind in FSTRING_STARTS:
+            end = _fstring_end(tokens, i)
+            if i == lo:
+                separator = ""
+            elif pending is not None:
+                separator = pending
+            else:
+                separator = _separator(prev, tok, prev_unary, annotations)
+            # F-strings are copied verbatim: their braces are not ours to space.
+            parts.append(separator)
+            parts.append(source[tok.start : tokens[end].end])
+            prev = tokens[end]
+            prev_unary = False
+            pending = None
+            last_emitted = end
+            i = end + 1
+            continue
+        if kind in _SKIP_RENDER:
+            i += 1
+            continue
+        text = tok.string
+        closing = text in CLOSE and stack and stack[-1][0] == _PAIRS[text]
+        if closing:
+            frame = stack[-1]
+            if (
+                last_emitted is not None
+                and tokens[last_emitted].string == ","
+                and comma_depth.get(last_emitted) == len(stack)
+                and not _keep_trailing_comma(frame, tokens)
+            ):
+                # Drop the comma and the (always empty) separator before it.
+                del parts[-2:]
+        if i == lo:
+            separator = ""
+        elif pending is not None:
+            separator = pending
+        else:
+            separator = _separator(prev, tok, prev_unary, annotations)
+        if text in _TIGHT_BEFORE:
+            separator = ""
+        parts.append(separator)
+        parts.append(text)
+
+        if text in OPEN:
+            stack.append([text, i, 0])
+        elif closing:
+            stack.pop()
+        elif text == "," and stack:
+            stack[-1][2] += 1
+            comma_depth[i] = len(stack)
+
+        if text == "lambda":
+            lambdas.append(len(stack))
+            pending = None
+        elif text == ",":
+            pending = " "
+        elif text in OPEN:
+            pending = ""
+        elif text == ".":
+            pending = ""
+        elif text == "=":
+            pending = " " if tok.start in annotations else ""
+        elif text == "~":
+            pending = ""
+        elif text in ("*", "**", "+", "-"):
+            pending = "" if _unary_context(prev) else " "
+        elif text == ":":
+            if lambdas and lambdas[-1] == len(stack):
+                lambdas.pop()
+                pending = " "
+            elif stack and stack[-1][0] == "[" and not _type_params(tokens, stack[-1][1]):
+                pending = ""
+            else:
+                pending = " "
+        else:
+            pending = None
+
+        if text in ("*", "**"):
+            prev_unary = _unary_context(prev)
+        elif text == "~":
+            prev_unary = True
+        else:
+            prev_unary = False
+        prev = tok
+        last_emitted = i
+        i += 1
+    return "".join(parts)
+
+
+# --------------------------------------------------------------------------
+# edit planning
+# --------------------------------------------------------------------------
+
+
+def _statement_first(tokens: Sequence[Token], index: int) -> Token:
+    """First token of the logical line that owns the token at ``index``."""
+    j = index - 1
+    while j >= 0 and tokens[j].type not in (token.NEWLINE, token.NL, token.INDENT, token.DEDENT, token.ENDMARKER):
+        j -= 1
+    return tokens[j + 1]
+
+
+def _emit_region(
+    source: str,
+    tokens: Sequence[Token],
+    starts: Sequence[int],
+    open_index: int,
+    close_index: int,
+    newline: str,
+    edits: list[tuple[int, int, str, int]],
+    inserts: dict[int, str],
+) -> None:
+    comments = [tok.string for tok in tokens[open_index + 1 : close_index] if tok.type == token.COMMENT]
+    if comments:
+        first = _statement_first(tokens, open_index)
+        line_start = starts[first.row - 1]
+        indent = source[line_start : first.start]
+        inserts[line_start] = inserts.get(line_start, "") + "".join(
+            indent + comment.rstrip() + newline for comment in comments
+        )
+    rendered = _render(tokens, open_index, close_index, source)
+    edits.append((tokens[open_index].start, tokens[close_index].end, rendered, 0))
+
+
+def _plan(source: str, tokens: Sequence[Token], starts: Sequence[int]) -> list[tuple[int, int, str, int]]:
+    """Collect the replacements (and comment insertions) for one source."""
+    edits: list[tuple[int, int, str, int]] = []
+    inserts: dict[int, str] = {}
+    stack: list[tuple[str, int]] = []
+    newline = "\r\n" if "\r\n" in source else "\n"
+    prev: Token | None = None
+    i = 0
+    total = len(tokens)
+    while i < total:
+        tok = tokens[i]
+        kind = tok.type
+        if kind in FSTRING_STARTS:
+            end = _fstring_end(tokens, i)
+            if not stack:
+                if prev is not None and tokens[end].row > prev.end_row:
+                    edits.append((prev.end, tok.start, " ", 0))
+                prev = tokens[end]
+            i = end + 1
+            continue
+        text = tok.string
+        if kind == token.OP:
+            if text in OPEN:
+                if not stack:
+                    open_index = i
+                stack.append((text, i))
+                i += 1
+                continue
+            if text in CLOSE and stack and stack[-1][0] == _PAIRS[text]:
+                _, open_index = stack.pop()
+                if not stack:
+                    if tok.row > tokens[open_index].row:
+                        _emit_region(source, tokens, starts, open_index, i, newline, edits, inserts)
+                    prev = tok
+                i += 1
+                continue
+        if not stack:
+            if kind in (token.NEWLINE, token.NL, token.INDENT, token.DEDENT, token.ENDMARKER):
+                prev = None
+            elif kind == token.COMMENT:
+                # A comment ends its logical line; the following NL resets.
+                pass
+            else:
+                if prev is not None and tok.row > prev.end_row:
+                    # Backslash continuation: join the physical lines.
+                    edits.append((prev.end, tok.start, " ", 0))
+                prev = tok
+        i += 1
+    for offset, text in inserts.items():
+        edits.append((offset, offset, text, 1))
+    return edits
+
+
+def _apply(source: str, edits: Sequence[tuple[int, int, str, int]]) -> str:
+    ordered = sorted(edits, key=lambda edit: (edit[0], 0 if edit[3] else 1))
+    parts: list[str] = []
+    position = 0
+    for start, end, text, is_insert in ordered:
+        if start < position:
+            if not is_insert:
+                raise VerificationError("internal error: overlapping edits")
+            start = position
+        parts.append(source[position:start])
+        parts.append(text)
+        if end > position:
+            position = end
+    parts.append(source[position:])
+    return "".join(parts)
+
+
+# --------------------------------------------------------------------------
+# verification
+# --------------------------------------------------------------------------
+
+
+def same_ast(a: object, b: object) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, ast.AST):
+        return all(same_ast(getattr(a, field, None), getattr(b, field, None)) for field in a._fields)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(same_ast, a, b))
+    return a == b
+
+
+def _code_equal(a: object, b: object) -> bool:
+    """Structural code object comparison, ignoring line numbers.
+
+    Two modules with the same bytecode behave identically, which is exactly
+    the invariant a formatter must preserve.  ``co_code`` excludes line
+    tables, so moving code between lines does not affect the comparison.
+    """
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, types.CodeType):
+        return (
+            a.co_code == b.co_code
+            and a.co_names == b.co_names
+            and a.co_varnames == b.co_varnames
+            and a.co_freevars == b.co_freevars
+            and a.co_cellvars == b.co_cellvars
+            and a.co_argcount == b.co_argcount
+            and a.co_posonlyargcount == b.co_posonlyargcount
+            and a.co_kwonlyargcount == b.co_kwonlyargcount
+            and a.co_flags == b.co_flags
+            and len(a.co_consts) == len(b.co_consts)
+            and all(map(_code_equal, a.co_consts, b.co_consts))
+        )
+    if isinstance(a, tuple):
+        return len(a) == len(b) and all(map(_code_equal, a, b))
+    return a == b
+
+
+def _compile(source: str, name: str, stage: str) -> types.CodeType:
+    try:
+        return compile(source, name, "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        raise InvalidPython(f"Invalid {stage}{where}: {exc.msg}") from exc
+    except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
+        raise InvalidPython(f"Cannot validate {stage}: {type(exc).__name__}: {exc}") from exc
+
+
+def _verify(source: str, original: types.CodeType, formatted: str, name: str) -> None:
+    try:
+        new_code = compile(formatted, name, "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        raise VerificationError(f"Formatted code is invalid{where}: {exc.msg}") from exc
+    except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
+        raise VerificationError(f"Cannot validate formatted code: {type(exc).__name__}: {exc}") from exc
+    if _code_equal(original, new_code):
+        return
+    # Identical ASTs can compile differently when code moves between lines:
+    # the compiler pads multi-line definitions with NOPs and jump offsets
+    # shift.  Fall back to an AST comparison before rejecting the rewrite.
+    new_tree = ast.parse(formatted, filename=name)
+    if not same_ast(ast.parse(source, filename=name), new_tree):
+        raise VerificationError("Formatted code does not match the original AST")
+
+
+# --------------------------------------------------------------------------
+# public formatting API
+# --------------------------------------------------------------------------
+
+
+def format_source(source: str, *, verify: bool = True, name: str = "<source>") -> str:
+    """Flatten ``source`` and return the result.
+
+    When ``verify`` is true the input must compile, and the result must compile
+    to the same bytecode (or, when the compiler pads line changes, to the same
+    AST).  Otherwise ``VerificationError`` is raised and nothing is written.
+    """
+    original = _compile(source, name, "input") if verify else None
+    tokens, starts = _tokenize(source)
+    edits = _plan(source, tokens, starts)
+    if not edits:
+        return source
+    formatted = _apply(source, edits)
+    if formatted == source:
+        return source
+    if verify:
+        _verify(source, original, formatted, name)
+    return formatted
+
+
+def format_bytes(raw: bytes, *, verify: bool = True, name: str = "<file>") -> bytes:
+    """Byte level entry point: honours the PEP 263 encoding and any BOM."""
+    if not raw:
+        return raw
+    encoding = detect_encoding(raw)
+    source = raw.decode(encoding)
+    formatted = format_source(source, verify=verify, name=name)
+    if formatted == source:
+        return raw
+    data = formatted.encode(encoding)
+    if data.decode(encoding) != formatted:
+        raise VerificationError("Rewrite would change the encoding declaration")
+    return data
+
+
+# --------------------------------------------------------------------------
+# file processing
+# --------------------------------------------------------------------------
+
+
+def signature(stat_result: os.stat_result) -> tuple[int, ...]:
+    return (
+        stat_result.st_dev,
+        stat_result.st_ino,
+        stat_result.st_size,
+        stat_result.st_mtime_ns,
+        stat_result.st_ctime_ns,
+    )
+
+
+def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
+    if before.st_nlink > 1:
+        raise OSError("Refusing to break hard links; edit this file separately")
+    if not os.access(path, os.W_OK):
+        raise PermissionError("File is not writable")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ifmt-")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        try:
+            os.chmod(tmp, stat.S_IMODE(before.st_mode))
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.ENOTSUP):
+                raise
+        if signature(os.lstat(path)) != signature(before):
+            raise OSError("File changed during processing; refusing to overwrite it")
+        os.replace(tmp, path)
+        tmp = ""
+    finally:
+        if tmp:
+            os.unlink(tmp)
+
+
+def paint(text: str, code: str, enabled: bool) -> str:
+    return f"\x1b[{code}m{text}\x1b[0m" if enabled and code else text
+
+
+TARGETS: list[Target] = []
+OPTIONS = argparse.Namespace()
+COLOR_OUT = COLOR_ERR = False
+
+
+def _long_lines(data: bytes, limit: int) -> tuple[int, ...]:
+    text = data.decode("utf-8", "replace")
+    return tuple(number for number, line in enumerate(text.splitlines(), 1) if len(line) > limit)
+
+
+def _diff_text(old: bytes, new: bytes, name: str) -> str:
+    old_lines = io.StringIO(old.decode(detect_encoding(old), "replace"), newline="").readlines()
+    new_lines = io.StringIO(new.decode(detect_encoding(new), "replace"), newline="").readlines()
+    out: list[str] = []
+    for index, line in enumerate(unified_diff(old_lines, new_lines, fromfile=name, tofile=name)):
+        body = line.rstrip("\r\n")
+        code = "1" if index < 2 else {"@": "1;36", "+": "32", "-": "31"}.get(body[:1], "")
+        out.append(paint(body, code, COLOR_OUT) + "\n")
+        if body == line:
+            out.append("\\ No newline at end of file\n")
+    return "".join(out)
+
+
+def process(index: int) -> Result:
+    target = TARGETS[index]
+    path = target.path
+    started = time.perf_counter()
+    try:
+        with open(path, "rb") as handle:
+            before = os.fstat(handle.fileno())
+            raw = handle.read()
+        if not raw:
+            return Result(index, elapsed_ms=(time.perf_counter() - started) * 1000.0)
+        name = display(path)
+        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name=name)
+        elapsed = (time.perf_counter() - started) * 1000.0
+        long_lines = _long_lines(formatted, OPTIONS.max_line_length) if OPTIONS.warn_line_length else ()
+        if formatted == raw:
+            return Result(index, elapsed_ms=elapsed, long_lines=long_lines)
+        diff = _diff_text(raw, formatted, name) if OPTIONS.diff else ""
+        if not OPTIONS.check and not OPTIONS.diff:
+            replace_file(path, formatted, before)
+        return Result(
+            index, changed=True, saved=len(raw) - len(formatted), diff=diff, long_lines=long_lines, elapsed_ms=elapsed
+        )
+    except InvalidPython as exc:
+        return Result(index, error=str(exc), elapsed_ms=(time.perf_counter() - started) * 1000.0)
+    except Exception as exc:  # noqa: BLE001 - reported per file
+        message = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        return Result(
+            index, error=f"{type(exc).__name__}: {message}", elapsed_ms=(time.perf_counter() - started) * 1000.0
+        )
+
+
+def say(text: str, code: str = "") -> None:
+    sys.stderr.write(paint(text, code, COLOR_ERR) + "\n")
+    sys.stderr.flush()
+
+
+def row(done: int, total: int, result: Result, width: int) -> None:
+    digits = len(str(total))
+    counter = f"[{done:>{digits}}/{total}]"
+    name = display(TARGETS[result.index].path)
+    if result.error:
+        status, code = "error", "31"
+    elif result.changed:
+        status, code = ("would flatten", "33") if (OPTIONS.check or OPTIONS.diff) else ("flattened", "32")
+    else:
+        status, code = "unchanged", "2"
+    room = max(8, width - len(counter) - 26)
+    if len(name) > room:
+        name = "…" + name[-(room - 1) :]
+    elapsed = f"{result.elapsed_ms:.1f}ms"
+    say(
+        paint(counter, "2", COLOR_ERR)
+        + " "
+        + f"{name:<{room}}"
+        + " "
+        + paint(f"{elapsed:>8}", "2", COLOR_ERR)
+        + " "
+        + paint(status, code, COLOR_ERR)
+    )
+
+
+def results(workers: int) -> Iterator[Result]:
+    total = len(TARGETS)
+    count = min(total, workers)
+    if total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():
+        yield from map(process, range(total))
+        return
+    order = sorted(range(total), key=lambda i: TARGETS[i].size, reverse=True)
+    chunk = max(1, min(16, total // (count * 8)))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    gc.freeze()
+    with mp.get_context("fork").Pool(count, signal.signal, (signal.SIGINT, signal.SIG_IGN)) as pool:
+        yield from pool.imap_unordered(process, order, chunksize=chunk)
+        pool.close()
+        pool.join()
+
+
+def _terminal_width() -> int:
+    try:
+        return shutil.get_terminal_size().columns
+    except OSError:
+        return 80
+
+
+def run(roots: Sequence[str]) -> int:
+    started = time.perf_counter()
+    TARGETS[:] = discover(roots, exclude=tuple(OPTIONS.exclude), extensions=OPTIONS.extensions)
+    total = len(TARGETS)
+    if not total:
+        say("No Python files found.", "33")
+        return 0
+    size = sum(target.size for target in TARGETS)
+    workers = min(OPTIONS.workers, total)
+    if not OPTIONS.quiet:
+        say(f"ifmt {__version__}: {total:,} file(s), {human(size)}, {workers} worker(s)", "1")
+    changed = errors = saved = 0
+    failures: list[Result] = []
+    width = _terminal_width()
+    for done, result in enumerate(results(OPTIONS.workers), 1):
+        if not OPTIONS.quiet:
+            row(done, total, result, width)
+        if result.error:
+            errors += 1
+            failures.append(result)
+            continue
+        if result.changed:
+            changed += 1
+            saved += result.saved
+        if result.diff:
+            sys.stdout.write(result.diff)
+            sys.stdout.flush()
+        if result.long_lines and not OPTIONS.quiet:
+            numbers = ", ".join(str(number) for number in result.long_lines)
+            say(
+                f"  {paint('[warn]', '33', COLOR_ERR)} "
+                f"{display(TARGETS[result.index].path)}: lines exceeding "
+                f"{OPTIONS.max_line_length} chars: {numbers}",
+                "33",
+            )
+    if failures:
+        say(f"\n{len(failures)} file(s) not written:", "1;31")
+        for result in sorted(failures, key=lambda item: TARGETS[item.index].path):
+            say(f"  {os.path.relpath(TARGETS[result.index].path)!r}: {result.error}", "31")
+    elapsed = time.perf_counter() - started
+    if not OPTIONS.quiet:
+        verb = "Would flatten" if (OPTIONS.check or OPTIONS.diff) else "Flattened"
+        summary = f"{verb} {changed:,}/{total:,} file(s) in {elapsed:.2f}s"
+        if elapsed > 0:
+            summary += f" ({total / elapsed:.1f} file(s)/s)"
+        if saved:
+            summary += f", {human(saved)} saved" if not (OPTIONS.check or OPTIONS.diff) else f", {human(saved)} to save"
+        if errors:
+            summary += f", {errors} error(s)"
+        say(summary + ".", "1")
+    if errors:
+        return 1
+    if OPTIONS.check and changed:
+        return 1
+    return 0
+
+
+# --------------------------------------------------------------------------
+# command line
+# --------------------------------------------------------------------------
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ifmt",
+        description=(
+            "Flatten multi-line Python constructs (calls, collections, "
+            "subscripts, parameter lists, compound headers) onto single lines "
+            "while preserving the original token text."
+        ),
+    )
+    parser.add_argument("paths", nargs="*", metavar="PATH", help="Python files or directories; default: .")
+    parser.add_argument(
+        "-c", "--check", action="store_true", help="Report files that would change without writing anything."
+    )
+    parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff instead of writing files.")
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors."
+    )
+    workers = default_workers()
+    parser.add_argument(
+        "-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers})."
+    )
+    parser.add_argument(
+        "--color",
+        nargs="?",
+        choices=("auto", "always", "never"),
+        const="always",
+        default="always",
+        help="Colorize output: auto, always or never (default: auto).",
+    )
+    parser.add_argument(
+        "--no-color",
+        dest="color",
+        action="store_const",
+        const="never",
+        help="Disable colored output (same as --color=never).",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Skip files or directories matching this glob (repeatable).",
+    )
+    parser.add_argument(
+        "--extensions",
+        default=",".join(SUFFIXES),
+        metavar="EXTS",
+        help="Comma separated file extensions to consider (default: .py,.pyi).",
+    )
+    parser.add_argument(
+        "--max-line-length",
+        type=positive_int,
+        default=120,
+        metavar="N",
+        help="Line length threshold used by --warn-line-length (default: 120).",
+    )
+    parser.add_argument(
+        "--warn-line-length", action="store_true", help="Warn about lines longer than --max-line-length."
+    )
+    parser.add_argument(
+        "--stdin", action="store_true", help="Read source from stdin and write the formatted result to stdout."
+    )
+    parser.add_argument(
+        "--no-verify", action="store_true", help="Skip the AST verification of each rewrite (faster, less safe)."
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
-def _run_stdin_mode(config: FormatterConfig, stdout_color: bool, stderr_color: bool, ) -> int:
+def _color_enabled(mode: str, stream: object, plain: bool) -> bool:
+    if mode == "never" or plain:
+        return False
+    if mode == "always":
+        return True
+    isatty = getattr(stream, "isatty", None)
+    return bool(callable(isatty) and isatty())
+
+
+def _run_stdin() -> int:
     raw = sys.stdin.buffer.read()
     try:
-        formatted = format_source_bytes(raw, config)
-    except Exception as exc:  # noqa: BLE001
-        tag = _style("[error]", _ANSI_RED, stderr_color)
-        print(f"{tag} stdin: {exc}", file=sys.stderr)
+        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name="<stdin>")
+    except (InvalidPython, VerificationError) as exc:
+        say(f"[error] stdin: {exc}", "1;31")
         return 1
     sys.stdout.buffer.write(formatted)
     sys.stdout.buffer.flush()
     return 0
 
 
-def main(argv: Sequence[str] | None = None, ) -> int:
-    parser = build_arg_parser()
-    args = parser.parse_args(argv)
-
-    stdout_color = _supports_color(sys.stdout, args.color)
-    stderr_color = _supports_color(sys.stderr, args.color)
-
-    if args.indent_width < 1:
-        tag = _style("[error]", _ANSI_RED, stderr_color)
-        print(f"{tag} --indent-width must be >= 1", file=sys.stderr)
-        return 2
-    if args.max_line_length < 1:
-        tag = _style("[error]", _ANSI_RED, stderr_color)
-        print(f"{tag} --max-line-length must be >= 1", file=sys.stderr)
-        return 2
-
-    extensions = tuple(e.strip() for e in args.extensions.split(",") if e.strip()) or DEFAULT_EXTENSIONS
-
-    # stdin mode is exclusive with filesystem discovery.
-    if args.stdin:
-        if args.paths:
-            tag = _style("[error]", _ANSI_RED, stderr_color)
-            print(f"{tag} --stdin cannot be combined with positional paths", file=sys.stderr)
+def main(argv: Sequence[str] | None = None) -> int:
+    global OPTIONS, COLOR_OUT, COLOR_ERR
+    OPTIONS = build_parser().parse_args(argv)
+    plain = "NO_COLOR" in os.environ
+    COLOR_OUT = _color_enabled(OPTIONS.color, sys.stdout, plain)
+    COLOR_ERR = _color_enabled(OPTIONS.color, sys.stderr, plain)
+    warnings.simplefilter("ignore", SyntaxWarning)
+    OPTIONS.extensions = tuple(ext.strip() for ext in OPTIONS.extensions.split(",") if ext.strip()) or SUFFIXES
+    if OPTIONS.stdin:
+        if OPTIONS.paths:
+            say("[error] --stdin cannot be combined with positional paths", "1;31")
             return 2
-        stdin_config = FormatterConfig(indent_width=args.indent_width, max_line_length=args.max_line_length, write_inplace=False, check_only=False, show_diff=False, warn_line_length=False, color_mode=args.color, use_color=False, quiet=True, verify=not args.no_verify, backup=False, atomic=False, exclude=tuple(args.exclude), extensions=extensions)
-        return _run_stdin_mode(stdin_config, stdout_color, stderr_color)
-
+        return _run_stdin()
     try:
-        files = discover_python_files(args.paths, extensions=extensions, exclude=tuple(args.exclude))
-    except FileNotFoundError as exc:
-        tag = _style("[error]", _ANSI_RED, stderr_color)
-        print(f"{tag} {exc}", file=sys.stderr)
-        return 2
-
-    if args.list_files:
-        for p in files:
-            print(p)
-        return 0
-
-    if not files:
-        if not args.quiet and not args.json:
-            print("No Python files found.")
-        return 0
-
-    write_inplace = args.write and not args.check and not args.diff
-    config = FormatterConfig(indent_width=args.indent_width, max_line_length=args.max_line_length, write_inplace=write_inplace, check_only=args.check, show_diff=args.diff, warn_line_length=args.warn_line_length, color_mode=args.color, use_color=stdout_color, quiet=args.quiet or args.json, verify=not args.no_verify, backup=args.backup, atomic=args.atomic, exclude=tuple(args.exclude), extensions=extensions, fail_fast=args.fail_fast, collect_timing=args.collect_timing)
-
-    if config.check_only and not config.quiet:
-        print("Checking formatting...")
-
-    work_items = [(str(path), config) for path in files]
-    use_parallel = len(work_items) > 1 and args.jobs != 1
-    results: list[FileResult] = []
-
-    if use_parallel:
-        max_workers = min(args.jobs if args.jobs > 0 else (os.cpu_count() or 1), len(work_items))
-        with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
-            futures = [executor.submit(_process_file_worker, item) for item in work_items]
-            for fut in concurrent.futures.as_completed(futures):
-                res = fut.result()
-                results.append(res)
-                if config.fail_fast and res.error is not None:
-                    for pending in futures:
-                        pending.cancel()
-                    break
-    else:
-        for item in work_items:
-            res = _process_file_worker(item)
-            results.append(res)
-            if config.fail_fast and res.error is not None:
-                break
-
-    # Stable output ordering by path.
-    results.sort(key=lambda r, : r.path)
-
-    changed_paths: list[str] = []
-    error_count = 0
-    total_ms = 0.0
-
-    for res in results:
-        total_ms += res.elapsed_ms
-        if res.error is not None:
-            error_count += 1
-            if not args.json:
-                tag = _style("[error]", _ANSI_RED, stderr_color)
-                print(f"{tag} {res.path}: {res.error}", file=sys.stderr)
-            continue
-
-        if not args.json and res.long_line_numbers:
-            lines_str = ", ".join(str(n) for n in res.long_line_numbers)
-            tag = _style("[warn]", _ANSI_YELLOW, stderr_color)
-            print(f"{tag} {res.path}: lines exceeding {config.max_line_length} chars: {lines_str}", file=sys.stderr)
-
-        if not args.json and res.diff_text:
-            sys.stdout.write(res.diff_text)
-
-        if res.changed:
-            changed_paths.append(res.path)
-
-        if args.json or config.quiet or config.show_diff:
-            continue
-
-        if config.check_only:
-            if res.changed:
-                tag = _style("[warn]", _ANSI_YELLOW, stdout_color)
-                print(f"{tag} {res.path}")
-        else:
-            ms_str = f"{round(res.elapsed_ms)}ms"
-            if res.changed:
-                print(f"{res.path} {ms_str}")
-            else:
-                unchanged_line = _style(f"{res.path} {ms_str} (unchanged)", _ANSI_DIM, stdout_color)
-                print(unchanged_line)
-
-    if config.check_only and not config.quiet and not args.json:
-        if changed_paths:
-            tag = _style("[warn]", _ANSI_YELLOW, stdout_color)
-            noun = "file" if len(changed_paths) == 1 else "files"
-            print(f"{tag} Code style issues found in {len(changed_paths)} {noun}. Run ifmt with --write to fix.")
-        elif error_count == 0:
-            print("All matched files use ifmt code style.")
-
-    if args.json:
-        summary = {"version": __version__, "files": [{"path": r.path, "changed": r.changed, "error": r.error, "elapsed_ms": round(r.elapsed_ms, 3), "long_lines": list(r.long_line_numbers), "backup_path": r.backup_path} for r in results], "changed_count": len(changed_paths), "error_count": error_count, "total_ms": round(total_ms, 3)}
-        print(json.dumps(summary, indent=2))
-    elif args.collect_timing and not config.quiet:
-        print(f"Total: {round(total_ms)}ms across {len(results)} file(s).")
-
-    if error_count > 0:
+        roots = sorted({os.path.realpath(path, strict=True) for path in OPTIONS.paths or ["."]})
+        return run(roots)
+    except KeyboardInterrupt:
+        say("Interrupted.", "1;33")
+        return 130
+    except (OSError, ValueError) as exc:
+        say(str(exc), "1;31")
         return 1
-    if config.check_only and changed_paths:
-        return 1
-    return 0
 
 
 if __name__ == "__main__":

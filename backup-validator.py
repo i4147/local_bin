@@ -43,7 +43,9 @@ class Item:
     sha256: str | None = None
 
 
-def norm_path(value: str, ) -> str:
+def norm_path(
+    value: str,
+) -> str:
     """Normalize an archive/source path to a safe, leading-slash path."""
     value = value.replace("\\", "/")
     parts = [p for p in value.split("/") if p not in ("", ".")]
@@ -52,7 +54,10 @@ def norm_path(value: str, ) -> str:
     return "/" + "/".join(parts)
 
 
-def disk_path(root: Path, source_path: str, ) -> Path:
+def disk_path(
+    root: Path,
+    source_path: str,
+) -> Path:
     """Map a normalized source path into a destination without allowing escape."""
 
     rel = PurePosixPath(norm_path(source_path).lstrip("/"))
@@ -62,7 +67,9 @@ def disk_path(root: Path, source_path: str, ) -> Path:
     return out
 
 
-def sha256_stream(stream: Any, ) -> str:
+def sha256_stream(
+    stream: Any,
+) -> str:
 
     digest = hashlib.sha256()
     while chunk := stream.read(1024 * 1024):
@@ -70,12 +77,21 @@ def sha256_stream(stream: Any, ) -> str:
     return digest.hexdigest()
 
 
-def sha256_file(path: Path, ) -> str:
+def sha256_file(
+    path: Path,
+) -> str:
     with path.open("rb") as f:
         return sha256_stream(f)
 
 
-def run_process(argv: list[str], *, timeout: float, env: dict[str, str] | None = None, cwd: Path | None = None, stdout: Any = subprocess.PIPE, ) -> subprocess.CompletedProcess:
+def run_process(
+    argv: list[str],
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    stdout: Any = subprocess.PIPE,
+) -> subprocess.CompletedProcess:
     """Run a command in its own process group and kill the group on timeout."""
 
     try:
@@ -95,7 +111,9 @@ def run_process(argv: list[str], *, timeout: float, env: dict[str, str] | None =
 
     if proc.returncode:
         message = (err or b"").decode(errors="replace").strip()
-        raise DrillError(f"Command failed ({proc.returncode}): {shlex.join(argv)}" + (f"\n{message}" if message else ""))
+        raise DrillError(
+            f"Command failed ({proc.returncode}): {shlex.join(argv)}" + (f"\n{message}" if message else "")
+        )
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
@@ -110,7 +128,9 @@ def nice_prefix() -> list[str]:
     return prefix
 
 
-def source_env(source: dict[str, Any], ) -> dict[str, str]:
+def source_env(
+    source: dict[str, Any],
+) -> dict[str, str]:
 
     env = os.environ.copy()
     password_file = source.get("password_file")
@@ -137,28 +157,47 @@ def source_env(source: dict[str, Any], ) -> dict[str, str]:
 
 
 class Adapter:
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
         self.source = source
         self.timeout = timeout
         self.env = source_env(source)
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
         raise NotImplementedError
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
         raise NotImplementedError
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
         raise NotImplementedError
 
 
 class DirAdapter(Adapter):
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
 
         super().__init__(source, timeout)
         self.root = Path(os.path.expanduser(str(source["root"]))).resolve()
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
         if not self.root.is_dir():
             raise DrillError(f"Directory source does not exist: {self.root}")
         result = []
@@ -169,14 +208,21 @@ class DirAdapter(Adapter):
                 result.append(Item(norm_path(rel), st.st_size, st.st_mtime))
         return result, None
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
 
         file = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
         if not file.is_file():
             raise DrillError(f"File missing from source: {path}")
         return sha256_file(file)
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
 
         for path in paths:
             src = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
@@ -188,12 +234,18 @@ class DirAdapter(Adapter):
 
 
 class TarAdapter(Adapter):
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
 
         super().__init__(source, timeout)
         self.archive = Path(os.path.expanduser(str(source["archive"]))).resolve()
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
 
         result = []
         with tarfile.open(self.archive, "r:*") as archive:
@@ -202,7 +254,10 @@ class TarAdapter(Adapter):
                     result.append(Item(norm_path(member.name), member.size, member.mtime))
         return result, None
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
 
         wanted = norm_path(path)
         with tarfile.open(self.archive, "r:*") as archive:
@@ -215,7 +270,11 @@ class TarAdapter(Adapter):
             with stream:
                 return sha256_stream(stream)
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
 
         wanted = {norm_path(p) for p in paths}
         with tarfile.open(self.archive, "r:*") as archive:
@@ -239,16 +298,29 @@ class TarAdapter(Adapter):
 
 
 class ResticAdapter(Adapter):
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
         super().__init__(source, timeout)
         self.repo = str(source["repo"])
         self.snapshot = str(source.get("snapshot", "latest"))
         self.restic = str(source.get("executable", "restic"))
 
-    def _run(self, args: list[str], *, stdout: Any = subprocess.PIPE, ) -> subprocess.CompletedProcess:
-        return run_process(nice_prefix() + [self.restic, "-r", self.repo, *args], timeout=self.timeout, env=self.env, stdout=stdout)
+    def _run(
+        self,
+        args: list[str],
+        *,
+        stdout: Any = subprocess.PIPE,
+    ) -> subprocess.CompletedProcess:
+        return run_process(
+            nice_prefix() + [self.restic, "-r", self.repo, *args], timeout=self.timeout, env=self.env, stdout=stdout
+        )
 
-    def _snapshot_id(self, ) -> str:
+    def _snapshot_id(
+        self,
+    ) -> str:
 
         if self.snapshot != "latest":
             return self.snapshot
@@ -257,11 +329,13 @@ class ResticAdapter(Adapter):
             snapshots = json.loads(result.stdout)
             if not snapshots:
                 raise DrillError("No restic snapshots found")
-            return str(max(snapshots, key=lambda x, : x.get("time", ""))["id"])
+            return str(max(snapshots, key=lambda x,: x.get("time", ""))["id"])
         except (ValueError, KeyError, TypeError) as e:
             raise DrillError("Could not determine latest restic snapshot") from e
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
 
         snapshot = self._snapshot_id()
         result = self._run(["ls", "--json", snapshot])
@@ -291,13 +365,20 @@ class ResticAdapter(Adapter):
             raise DrillError("No files parsed from `restic ls --json`; check restic version/output")
         return items, snapshot
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
 
         result = self._run(["dump", self._snapshot_id(), norm_path(path)])
 
         return sha256_stream(io.BytesIO(result.stdout))
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
         args = ["restore", self._snapshot_id(), "--target", str(dest)]
         for path in paths:
             args += ["--include", norm_path(path)]
@@ -305,17 +386,31 @@ class ResticAdapter(Adapter):
 
 
 class BorgAdapter(Adapter):
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
         super().__init__(source, timeout)
         self.repo = str(source["repo"])
         self.archive = str(source["archive"])
         self.borg = str(source.get("executable", "borg"))
         self.archive_ref = f"{self.repo}::{self.archive}"
 
-    def _run(self, args: list[str], *, cwd: Path | None = None, stdout: Any = subprocess.PIPE, ):
-        return run_process(nice_prefix() + [self.borg, *args], timeout=self.timeout, env=self.env, cwd=cwd, stdout=stdout)
+    def _run(
+        self,
+        args: list[str],
+        *,
+        cwd: Path | None = None,
+        stdout: Any = subprocess.PIPE,
+    ):
+        return run_process(
+            nice_prefix() + [self.borg, *args], timeout=self.timeout, env=self.env, cwd=cwd, stdout=stdout
+        )
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
 
         result = self._run(["list", "--json-lines", self.archive_ref])
         items = []
@@ -333,41 +428,70 @@ class BorgAdapter(Adapter):
             raise DrillError("No files parsed from `borg list --json-lines`")
         return items, self.archive
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
 
         result = self._run(["extract", "--stdout", self.archive_ref, norm_path(path).lstrip("/")])
 
         return sha256_stream(io.BytesIO(result.stdout))
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
         self._run(["extract", self.archive_ref, *[norm_path(p).lstrip("/") for p in paths]], cwd=dest)
 
 
 class RcloneAdapter(Adapter):
-    def __init__(self, source: dict[str, Any], timeout: float, ) -> None:
+    def __init__(
+        self,
+        source: dict[str, Any],
+        timeout: float,
+    ) -> None:
         super().__init__(source, timeout)
         self.remote = str(source["remote"])
         self.rclone = str(source.get("executable", "rclone"))
 
-    def _run(self, args: list[str], *, stdout: Any = subprocess.PIPE, ):
+    def _run(
+        self,
+        args: list[str],
+        *,
+        stdout: Any = subprocess.PIPE,
+    ):
         return run_process(nice_prefix() + [self.rclone, *args], timeout=self.timeout, env=self.env, stdout=stdout)
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
 
         result = self._run(["lsjson", "-R", "--hash", self.remote])
         try:
             rows = json.loads(result.stdout)
         except ValueError as e:
             raise DrillError("Could not parse rclone lsjson output") from e
-        items = [Item(norm_path(str(row["Path"])), int(row.get("Size", 0)), _parse_time(row.get("ModTime"))) for row in rows if row.get("IsDir") is False]
+        items = [
+            Item(norm_path(str(row["Path"])), int(row.get("Size", 0)), _parse_time(row.get("ModTime")))
+            for row in rows
+            if row.get("IsDir") is False
+        ]
         return items, None
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
 
         result = self._run(["cat", self.remote.rstrip("/") + "/" + norm_path(path).lstrip("/")])
         return sha256_stream(io.BytesIO(result.stdout))
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
         for path in paths:
             remote_file = self.remote.rstrip("/") + "/" + norm_path(path).lstrip("/")
             target = disk_path(dest, path)
@@ -384,21 +508,30 @@ class CommandAdapter(Adapter):
     Each "{paths}" token expands into multiple argv items; no shell is used.
     """
 
-    def inventory(self, ) -> tuple[list[Item], str | None]:
+    def inventory(
+        self,
+    ) -> tuple[list[Item], str | None]:
 
         path = Path(os.path.expanduser(str(self.source["inventory_file"])))
         data = json.loads(path.read_text())
         rows = data.get("files", data) if isinstance(data, dict) else data
         return [Item(**row) for row in rows], data.get("snapshot") if isinstance(data, dict) else None
 
-    def hash_path(self, path: str, ) -> str:
+    def hash_path(
+        self,
+        path: str,
+    ) -> str:
         rows, _ = self.inventory()
         item = next((x for x in rows if norm_path(x.path) == norm_path(path)), None)
         if not item or not item.sha256:
             raise DrillError(f"Command inventory needs sha256 for {path}")
         return item.sha256
 
-    def restore(self, paths: list[str], dest: Path, ) -> None:
+    def restore(
+        self,
+        paths: list[str],
+        dest: Path,
+    ) -> None:
         template = self.source.get("restore_command")
         if not isinstance(template, list) or not template:
             raise DrillError("command source requires restore_command as an argv list")
@@ -411,10 +544,19 @@ class CommandAdapter(Adapter):
         run_process(nice_prefix() + argv, timeout=self.timeout, env=self.env)
 
 
-ADAPTERS: dict[str, Any] = {"dir": DirAdapter, "tar": TarAdapter, "restic": ResticAdapter, "borg": BorgAdapter, "rclone": RcloneAdapter, "command": CommandAdapter}
+ADAPTERS: dict[str, Any] = {
+    "dir": DirAdapter,
+    "tar": TarAdapter,
+    "restic": ResticAdapter,
+    "borg": BorgAdapter,
+    "rclone": RcloneAdapter,
+    "command": CommandAdapter,
+}
 
 
-def _parse_time(value: Any, ) -> float | None:
+def _parse_time(
+    value: Any,
+) -> float | None:
 
     if value is None:
         return None
@@ -426,14 +568,19 @@ def _parse_time(value: Any, ) -> float | None:
         return None
 
 
-def make_adapter(source: dict[str, Any], timeout: float, ) -> Adapter:
+def make_adapter(
+    source: dict[str, Any],
+    timeout: float,
+) -> Adapter:
     kind = str(source.get("kind", "")).lower()
     if kind not in ADAPTERS:
         raise DrillError(f"Unsupported source kind: {kind!r}")
     return ADAPTERS[kind](source, timeout)
 
 
-def read_config(path: Path, ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+def read_config(
+    path: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
 
     try:
         raw = tomllib.loads(path.read_text())
@@ -448,14 +595,21 @@ def read_config(path: Path, ) -> tuple[dict[str, dict[str, Any]], dict[str, dict
     return sources, drills
 
 
-def selected_by_prefix(path: str, prefixes: list[str], ) -> bool:
+def selected_by_prefix(
+    path: str,
+    prefixes: list[str],
+) -> bool:
     if not prefixes:
         return True
     path = norm_path(path)
     return any(path == norm_path(p) or path.startswith(norm_path(p).rstrip("/") + "/") for p in prefixes)
 
 
-def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | None = None, ) -> list[Item]:
+def choose_sample(
+    items: list[Item],
+    spec: dict[str, Any] | None,
+    seed: int | None = None,
+) -> list[Item]:
 
     spec = spec or {}
     files = max(0, int(spec.get("files", 25)))
@@ -473,12 +627,12 @@ def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | No
     # largest files, random files, and newest files.
     largest_n = min(int(spec.get("largest", max(1, files * 2 // 5))), files)
     newest_n = min(int(spec.get("newest", max(0, files // 5))), files - largest_n)
-    largest = sorted(items, key=lambda x, : x.size, reverse=True)
+    largest = sorted(items, key=lambda x,: x.size, reverse=True)
     for item in largest[:largest_n]:
         chosen[item.path] = item
 
     remaining = [x for x in items if x.path not in chosen]
-    newest = sorted((x for x in remaining if x.mtime is not None), key=lambda x, : x.mtime or 0, reverse=True)
+    newest = sorted((x for x in remaining if x.mtime is not None), key=lambda x,: x.mtime or 0, reverse=True)
     for item in newest[:newest_n]:
         chosen[item.path] = item
 
@@ -489,7 +643,9 @@ def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | No
     return list(chosen.values())
 
 
-def acquire_lock(key: str, ) -> TextIO:
+def acquire_lock(
+    key: str,
+) -> TextIO:
     """Lock drills sharing the same repo/source for the life of this process."""
 
     lock_dir = Path.home() / ".cache" / "backup-validator" / "locks"
@@ -504,22 +660,38 @@ def acquire_lock(key: str, ) -> TextIO:
     return handle
 
 
-def inventory_path(source_name: str, config: Path, ) -> Path:
+def inventory_path(
+    source_name: str,
+    config: Path,
+) -> Path:
     return config.parent / ".backup-validator" / "inventory" / f"{source_name}.json"
 
 
-def write_inventory(adapter: Adapter, source_name: str, output: Path, ) -> dict[str, Any]:
+def write_inventory(
+    adapter: Adapter,
+    source_name: str,
+    output: Path,
+) -> dict[str, Any]:
 
     items, snapshot = adapter.inventory()
     for item in items:
         item.sha256 = adapter.hash_path(item.path)
-    data = {"format": "backup-validator-inventory-v1", "source": source_name, "snapshot": snapshot, "created_at": datetime.now(timezone.utc).isoformat(), "files": [asdict(x) for x in items]}
+    data = {
+        "format": "backup-validator-inventory-v1",
+        "source": source_name,
+        "snapshot": snapshot,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files": [asdict(x) for x in items],
+    }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     return data
 
 
-def sign_manifest(report: dict[str, Any], key_path: Path, ) -> dict[str, Any]:
+def sign_manifest(
+    report: dict[str, Any],
+    key_path: Path,
+) -> dict[str, Any]:
 
     try:
         from cryptography.hazmat.primitives import serialization
@@ -544,11 +716,22 @@ def sign_manifest(report: dict[str, Any], key_path: Path, ) -> dict[str, Any]:
     if not isinstance(key, Ed25519PrivateKey):
         raise DrillError("Signing key is not an Ed25519 private key")
     payload = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
-    report["signature"] = {"algorithm": "Ed25519", "manifest_sha256": hashlib.sha256(payload).hexdigest(), "signature_b64": __import__("base64").b64encode(key.sign(payload)).decode()}
+    report["signature"] = {
+        "algorithm": "Ed25519",
+        "manifest_sha256": hashlib.sha256(payload).hexdigest(),
+        "signature_b64": __import__("base64").b64encode(key.sign(payload)).decode(),
+    }
     return report
 
 
-def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *, json_output: bool, sign_key: Path | None, ) -> dict[str, Any]:
+def do_drill(
+    drill: dict[str, Any],
+    source: dict[str, Any],
+    config_path: Path,
+    *,
+    json_output: bool,
+    sign_key: Path | None,
+) -> dict[str, Any]:
 
     limit = float(drill.get("max_minutes", 30)) * 60
     adapter = make_adapter(source, limit)
@@ -561,7 +744,19 @@ def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *
     if not dest.is_absolute():
         dest = (config_path.parent / dest).resolve()
 
-    result: dict[str, Any] = {"format": "backup-validator-report-v1", "drill": drill["name"], "source": source["name"], "source_kind": source.get("kind"), "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "files_selected": 0, "files_verified": 0, "bytes_verified": 0, "verification": drill.get("verify", ["exists", "sha256", "path"]), "files": []}
+    result: dict[str, Any] = {
+        "format": "backup-validator-report-v1",
+        "drill": drill["name"],
+        "source": source["name"],
+        "source_kind": source.get("kind"),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "failed",
+        "files_selected": 0,
+        "files_verified": 0,
+        "bytes_verified": 0,
+        "verification": drill.get("verify", ["exists", "sha256", "path"]),
+        "files": [],
+    }
 
     try:
         all_items, snapshot = adapter.inventory()
@@ -585,7 +780,12 @@ def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *
         mtime_tolerance = float(drill.get("mtime_tolerance_seconds", 300))
         for item in sample:
             target = disk_path(dest, item.path)
-            row: dict[str, Any] = {"path": item.path, "size_expected": item.size, "size_restored": target.stat().st_size if target.is_file() else None, "checks": {}}
+            row: dict[str, Any] = {
+                "path": item.path,
+                "size_expected": item.size,
+                "size_restored": target.stat().st_size if target.is_file() else None,
+                "checks": {},
+            }
             if "exists" in checks:
                 row["checks"]["exists"] = target.is_file()
             if "path" in checks:
@@ -613,7 +813,10 @@ def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *
                 result["bytes_verified"] += int(row["size_restored"] or 0)
 
         result["status"] = "passed" if result["files_verified"] == result["files_selected"] else "failed"
-        result["summary"] = (f"{result['files_verified']} of {result['files_in_scope']} files verified " f"({result['sample_strategy']} sample)")
+        result["summary"] = (
+            f"{result['files_verified']} of {result['files_in_scope']} files verified "
+            f"({result['sample_strategy']} sample)"
+        )
     except Exception as e:
         result["error"] = str(e)
         result["status"] = "failed"
@@ -662,7 +865,17 @@ def main() -> int:
             adapter = make_adapter(source, 3600)
             output = args.output or inventory_path(args.source_name, config_path)
             data = write_inventory(adapter, args.source_name, output)
-            print(json.dumps({"source": args.source_name, "snapshot": data["snapshot"], "files": len(data["files"]), "inventory": str(output)}, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "source": args.source_name,
+                        "snapshot": data["snapshot"],
+                        "files": len(data["files"]),
+                        "inventory": str(output),
+                    },
+                    indent=2,
+                )
+            )
             return 0
 
         selected = list(drills.values()) if not args.name else [drills[args.name]] if args.name in drills else []

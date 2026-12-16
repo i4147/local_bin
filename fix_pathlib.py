@@ -257,11 +257,11 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
     parser.add_argument("root", nargs="?", type=Path, default=Path("."), help="directory to scan (default: .)")
-    parser.add_argument("-a", "--apply", action="store_true", help="write fixes to disk")
+    parser.add_argument("-w", "--write", action="store_true", help="write fixes to disk")
     args = parser.parse_args()
 
     files = sorted(iter_python_files(args.root))
-    logger.info("Scanning {} file(s) with {} workers (apply={})", len(files), WORKERS, args.apply)
+    logger.info("Scanning {} file(s) with {} workers (apply={})", len(files), WORKERS, args.write)
 
     changed = failed = 0
     with mp.Pool(processes=WORKERS) as pool:
@@ -277,12 +277,12 @@ def main() -> int:
             print(f"{BOLD}{res.path}{RESET}")
             print(colorize(res.diff))
 
-            if args.apply:
+            if args.write:
                 res.path.write_text(res.new_code, encoding="utf-8")
                 logger.success("Updated {}", res.path)
 
     logger.info("{} file(s) need fixes, {} error(s)", changed, failed)
-    if changed and not args.apply:
+    if changed and not args.write:
         logger.warning("Dry run only. Re-run with -a/--apply to write changes.")
     return 1 if failed else 0
 

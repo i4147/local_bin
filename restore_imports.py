@@ -688,7 +688,7 @@ class Reporter:
             )
         if r.changed:
             self.changed += 1
-            verb = "fixed" if self.args.apply else "would fix"
+            verb = "fixed" if self.args.write else "would fix"
             logger.info("{} {}: {}", verb, r.path, ", ".join(sorted(set(r.names))))
             if r.diff:
                 self._print_diff(r.diff)
@@ -711,7 +711,7 @@ class Reporter:
         args: list = [
             self.done,
             self.changed,
-            "changed" if self.args.apply else "to change",
+            "changed" if self.args.write else "to change",
             self.errors,
         ]
         if self.forced:
@@ -751,8 +751,8 @@ def main() -> int:
     ap.add_argument("paths", nargs="*", type=Path, default=[Path(".")])
     ap.add_argument("--check", action="store_true", help="exit 1 if any file would change")
     ap.add_argument("-d", "--diff", action="store_true", help="show colored diff")
-    ap.add_argument("-a", "--apply", action="store_true", help="write verified changes")
-    ap.add_argument("--backup", action="store_true", help="keep .bak copies (with --apply)")
+    ap.add_argument("-w", "--write", action="store_true", help="write verified changes")
+    ap.add_argument("--backup", action="store_true", help="keep .bak copies (with --write)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes (default: cpus)")
     ap.add_argument("--log", type=Path, default=Path("restore_imports.log"), help="error log file")
     ap.add_argument(
@@ -792,14 +792,14 @@ def main() -> int:
     )
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args()
-    if args.check and args.apply:
+    if args.check and args.write:
         ap.error("--check and --apply are mutually exclusive")
-    if args.backup and not args.apply:
+    if args.backup and not args.write:
         ap.error("--backup requires --apply")
 
     with Reporter(args) as reporter:
         files = collect(args.paths, args.exclude)
-        jobs = [(f, args.diff, args.apply, args.backup, args.force) for f in files]
+        jobs = [(f, args.diff, args.write, args.backup, args.force) for f in files]
         workers = max(1, min(args.jobs, len(jobs)))
         run(jobs, workers, reporter)
         reporter.summary()

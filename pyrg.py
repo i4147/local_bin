@@ -118,7 +118,9 @@ TYPE_PRESETS: dict[str, frozenset[str]] = {
 TYPE_PRESETS_MUTABLE: dict[str, set[str]] = {k: set(v) for k, v in TYPE_PRESETS.items()}
 
 
-def _preset(name: str) -> set[str]:
+def _preset(
+    name: str,
+) -> set[str]:
     return TYPE_PRESETS_MUTABLE.setdefault(name, set())
 
 
@@ -127,15 +129,14 @@ def _preset(name: str) -> set[str]:
 # --------------------------------------------------------------------------- #
 
 
-def _setup_logging(log_path_override: str | None = None, level: str = "DEBUG") -> None:
+def _setup_logging(
+    log_path_override: str | None = None,
+    level: str = "DEBUG",
+) -> None:
     """Configure loguru: a debug log file plus stderr fallback."""
     logger.remove()
     if log_path_override is not None and log_path_override == "":
-        logger.add(
-            sys.stderr,
-            level=level if level != "DEBUG" else "WARNING",
-            format="{message}",
-        )
+        logger.add(sys.stderr, level=level if level != "DEBUG" else "WARNING", format="{message}")
         return
     path = _LOG_PATH_DEFAULT if log_path_override is None else Path(log_path_override)
     try:
@@ -152,7 +153,9 @@ _setup_logging()
 # --------------------------------------------------------------------------- #
 
 
-def normalize_extension(value: str) -> str:
+def normalize_extension(
+    value: str,
+) -> str:
     """Normalise a single extension token to ``.ext`` form (dotless input ok)."""
     v = value.strip().lower().rstrip(".")
     if not v:
@@ -162,7 +165,9 @@ def normalize_extension(value: str) -> str:
     return v
 
 
-def parse_extension_args(raw_exts: list[str] | None) -> set[str]:
+def parse_extension_args(
+    raw_exts: list[str] | None,
+) -> set[str]:
     """Parse repeated/comma-separated extension values into a set of ``.ext``."""
     out: set[str] = set()
     if not raw_exts:
@@ -175,7 +180,9 @@ def parse_extension_args(raw_exts: list[str] | None) -> set[str]:
     return out
 
 
-def resolve_type_presets(types: list[str] | None) -> set[str]:
+def resolve_type_presets(
+    types: list[str] | None,
+) -> set[str]:
     """Expand ``-t`` type preset names (and comma lists) into extensions."""
     out: set[str] = set()
     if not types:
@@ -193,7 +200,9 @@ def resolve_type_presets(types: list[str] | None) -> set[str]:
     return out
 
 
-def _resolve_type_not(types: list[str] | None) -> set[str]:
+def _resolve_type_not(
+    types: list[str] | None,
+) -> set[str]:
     out: set[str] = set()
     if not types:
         return out
@@ -209,7 +218,9 @@ def _resolve_type_not(types: list[str] | None) -> set[str]:
     return out
 
 
-def _apply_type_add(spec: str) -> None:
+def _apply_type_add(
+    spec: str,
+) -> None:
     if ":" not in spec:
         print(f"invalid --type-add spec {spec!r}; expected NAME:EXT[,EXT...]", file=sys.stderr)
         raise SystemExit(2)
@@ -231,7 +242,9 @@ def _apply_type_add(spec: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def is_binary(path: Path) -> bool:
+def is_binary(
+    path: Path,
+) -> bool:
     """Heuristic: a file is binary if its first bytes contain a NUL byte."""
     try:
         with path.open("rb") as fh:
@@ -249,7 +262,10 @@ def is_binary(path: Path) -> bool:
 class IgnoreMatcher:
     """Loads ``.gitignore``/``.ignore`` rules per directory and tests paths."""
 
-    def __init__(self, extra_files: list[Path] | None = None) -> None:
+    def __init__(
+        self,
+        extra_files: list[Path] | None = None,
+    ) -> None:
         """Initialize the instance state from the supplied arguments."""
         self._cache: dict[str, list[tuple[Pattern[str], bool, bool]]] = {}
         self._extra: list[tuple[Pattern[str], bool, bool]] = []
@@ -257,7 +273,10 @@ class IgnoreMatcher:
             for f in extra_files:
                 self._extra.extend(self._parse_ignore_file(f))
 
-    def _parse_ignore_file(self, f: Path) -> list[tuple[Pattern[str], bool, bool]]:
+    def _parse_ignore_file(
+        self,
+        f: Path,
+    ) -> list[tuple[Pattern[str], bool, bool]]:
         rules: list[tuple[Pattern[str], bool, bool]] = []
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
@@ -287,7 +306,10 @@ class IgnoreMatcher:
             rules.append((rx, negated, dir_only))
         return rules
 
-    def _load(self, d: Path) -> list[tuple[Pattern[str], bool, bool]]:
+    def _load(
+        self,
+        d: Path,
+    ) -> list[tuple[Pattern[str], bool, bool]]:
         key = str(d)
         cached = self._cache.get(key)
         if cached is not None:
@@ -302,7 +324,10 @@ class IgnoreMatcher:
         return rules
 
     @staticmethod
-    def _glob_to_regex(pattern: str, anchored: bool) -> str:
+    def _glob_to_regex(
+        pattern: str,
+        anchored: bool,
+    ) -> str:
         """Translate a gitignore-style glob into a regex string."""
         out: list[str] = ["^" if anchored else "(?:^|.*/)"]
         i = 0
@@ -346,7 +371,11 @@ class IgnoreMatcher:
         out.append("(?:/.*)?$")
         return "".join(out)
 
-    def is_ignored(self, path: Path, root: Path) -> bool:
+    def is_ignored(
+        self,
+        path: Path,
+        root: Path,
+    ) -> bool:
         """Return ``True`` if ``path`` is ignored according to any loaded rules."""
         try:
             rel = path.relative_to(root)
@@ -493,7 +522,10 @@ class Job:
 # --------------------------------------------------------------------------- #
 
 
-def _walk_dir(root: Path, opts: WalkOptions) -> Iterator[Path]:
+def _walk_dir(
+    root: Path,
+    opts: WalkOptions,
+) -> Iterator[Path]:
     """Recursively yield files under ``root`` honouring ignore/exclude rules."""
     seen: set[tuple[int, int]] = set()
     stack: list[tuple[Path, int]] = [(root, 0)]
@@ -543,7 +575,11 @@ def _walk_dir(root: Path, opts: WalkOptions) -> Iterator[Path]:
                 yield p
 
 
-def matches_any_glob(path: Path, patterns: list[str], ignore_case: bool = False) -> bool:
+def matches_any_glob(
+    path: Path,
+    patterns: list[str],
+    ignore_case: bool = False,
+) -> bool:
     """Return ``True`` if ``path`` matches any of ``patterns`` (name or full)."""
     name = path.name
     s = str(path)
@@ -571,7 +607,9 @@ def get_files(
 ) -> Iterator[Path]:
     """Yield files from ``paths`` filtered by extension, size, and globs."""
 
-    def _post_filter(p: Path) -> bool:
+    def _post_filter(
+        p: Path,
+    ) -> bool:
         suf = p.suffix.lower()
         if extensions and suf not in extensions:
             return False
@@ -609,7 +647,9 @@ def get_files(
                 yield f
 
 
-def _git_tracked_paths(cwd: Path) -> set[Path] | None:
+def _git_tracked_paths(
+    cwd: Path,
+) -> set[Path] | None:
     try:
         proc = subprocess_run(["git", "ls-files", "-z"], cwd=str(cwd))
     except (OSError, FileNotFoundError):
@@ -694,7 +734,9 @@ def _collect_files(
 # --------------------------------------------------------------------------- #
 
 
-def _read_list_source(path_str: str) -> list[str]:
+def _read_list_source(
+    path_str: str,
+) -> list[str]:
     if path_str == "-":
         return [line.rstrip("\n") for line in sys.stdin]
     try:
@@ -705,7 +747,9 @@ def _read_list_source(path_str: str) -> list[str]:
         raise SystemExit(3)
 
 
-def _read_pattern_file(path_str: str) -> list[str]:
+def _read_pattern_file(
+    path_str: str,
+) -> list[str]:
     raw = _read_list_source(path_str)
     pats: list[str] = []
     for line in raw:
@@ -716,18 +760,25 @@ def _read_pattern_file(path_str: str) -> list[str]:
     return pats
 
 
-def _read_replace_from(path_str: str) -> str:
+def _read_replace_from(
+    path_str: str,
+) -> str:
     raw = _read_list_source(path_str)
     return "\n".join(raw)
 
 
-def _open_output(path: str | None) -> tuple[TextIO, bool]:
+def _open_output(
+    path: str | None,
+) -> tuple[TextIO, bool]:
     if not path:
         return sys.stdout, False
     return open(path, "w", encoding="utf-8", newline=""), True
 
 
-def _should_color(color_mode: str, is_stdout: bool) -> bool:
+def _should_color(
+    color_mode: str,
+    is_stdout: bool,
+) -> bool:
     if color_mode == "never":
         return False
     if color_mode == "always":
@@ -739,7 +790,10 @@ def _should_color(color_mode: str, is_stdout: bool) -> bool:
     return sys.stdout.isatty()
 
 
-def _load_config(path: str | None, no_config: bool) -> dict[str, Any]:
+def _load_config(
+    path: str | None,
+    no_config: bool,
+) -> dict[str, Any]:
     if no_config:
         return {}
     target: Path | None = None
@@ -789,14 +843,18 @@ def _load_config(path: str | None, no_config: bool) -> dict[str, Any]:
         return {}
 
 
-def _env_str(name: str) -> str | None:
+def _env_str(
+    name: str,
+) -> str | None:
     v = os.environ.get(name)
     if v is None or v == "":
         return None
     return v
 
 
-def _env_int(name: str) -> int | None:
+def _env_int(
+    name: str,
+) -> int | None:
     v = _env_str(name)
     if v is None:
         return None
@@ -822,7 +880,11 @@ def subprocess_run(cmd: list[str], **kwargs: Any) -> Any:
 
 
 @functools.lru_cache(maxsize=_COMPILE_CACHE_LIMIT)
-def _compile_cached(pat: str, flags: int, engine: str) -> _Pattern:
+def _compile_cached(
+    pat: str,
+    flags: int,
+    engine: str,
+) -> _Pattern:
     try:
         import regex as _regex_mod  # type: ignore[import-not-found]
     except ImportError:  # pragma: no cover
@@ -834,7 +896,9 @@ def _compile_cached(pat: str, flags: int, engine: str) -> _Pattern:
     return re.compile(pat, flags)
 
 
-def _resolve_engine(engine: str) -> str:
+def _resolve_engine(
+    engine: str,
+) -> str:
     if engine == "regex":
         try:
             import regex as _regex_mod  # type: ignore[import-not-found]
@@ -847,7 +911,12 @@ def _resolve_engine(engine: str) -> str:
     return "re"
 
 
-def _engine_flags(engine: str, ignore_case: bool, multiline_dotall: bool, no_unicode: bool) -> int:
+def _engine_flags(
+    engine: str,
+    ignore_case: bool,
+    multiline_dotall: bool,
+    no_unicode: bool,
+) -> int:
     try:
         import regex as _regex_mod  # type: ignore[import-not-found]
     except ImportError:  # pragma: no cover
@@ -871,7 +940,10 @@ def _engine_flags(engine: str, ignore_case: bool, multiline_dotall: bool, no_uni
     return flags
 
 
-def _bom_and_encoding(raw_head: bytes, requested_encoding: str) -> tuple[bool, str, str]:
+def _bom_and_encoding(
+    raw_head: bytes,
+    requested_encoding: str,
+) -> tuple[bool, str, str]:
     if raw_head.startswith(b"\xef\xbb\xbf"):
         return True, "utf-8-sig", "\ufeff"
     if raw_head.startswith(b"\xff\xfe"):
@@ -881,7 +953,9 @@ def _bom_and_encoding(raw_head: bytes, requested_encoding: str) -> tuple[bool, s
     return False, requested_encoding, ""
 
 
-def _detect_line_ending(text: str) -> str:
+def _detect_line_ending(
+    text: str,
+) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
@@ -946,11 +1020,16 @@ def _apply_replace_line(
     return "".join(parts), spans
 
 
-def _replace_fixed(text: str, needle: str, repl: str, ignore_case: bool) -> str:
+def _replace_fixed(
+    text: str,
+    needle: str,
+    repl: str,
+    ignore_case: bool,
+) -> str:
     if not needle:
         return text
     if ignore_case:
-        return re.sub(re.escape(needle), lambda _m: repl, text, flags=re.IGNORECASE)
+        return re.sub(re.escape(needle), lambda _m,: repl, text, flags=re.IGNORECASE)
     return text.replace(needle, repl)
 
 
@@ -984,7 +1063,10 @@ def _build_groups(
     return groups
 
 
-def _case_transform(text: str, mode: str) -> str:
+def _case_transform(
+    text: str,
+    mode: str,
+) -> str:
     if mode == "upper":
         return text.upper()
     if mode == "lower":
@@ -994,7 +1076,10 @@ def _case_transform(text: str, mode: str) -> str:
     return text
 
 
-def _preserve_case(replacement: str, original: str) -> str:
+def _preserve_case(
+    replacement: str,
+    original: str,
+) -> str:
     if not original:
         return replacement
     if original.isupper():
@@ -1059,8 +1144,7 @@ def _process_lines(
                     if replace is not None:
                         if compiled is not None and not literal_replace:
                             m_obj = next(
-                                (mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e),
-                                None,
+                                (mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e), None
                             )
                             replacement_text = m_obj.expand(replace) if m_obj is not None else replace
                         else:
@@ -1094,10 +1178,7 @@ def _process_lines(
                 piece = line[s:e]
                 if replace is not None:
                     if compiled is not None and not literal_replace:
-                        m_obj = next(
-                            (mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e),
-                            None,
-                        )
+                        m_obj = next((mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e), None)
                         piece = m_obj.expand(replace) if m_obj is not None else replace
                     else:
                         piece = replace
@@ -1229,10 +1310,7 @@ def _process_lines_streaming(
                     new_text, new_spans = _apply_replace_line(line, compiled, replace, literal_replace)
                     match_lines[lineno] = (new_text, new_spans)
                 else:
-                    match_lines[lineno] = (
-                        _replace_fixed(line, fixed, replace, ignore_case),
-                        [],
-                    )
+                    match_lines[lineno] = (_replace_fixed(line, fixed, replace, ignore_case), [])
             else:
                 match_lines[lineno] = (line, spans)
             if spans:
@@ -1303,7 +1381,9 @@ def _process_multiline(
         if ch == "\n":
             line_starts.append(i + 1)
 
-    def to_line_idx(offset: int) -> int:
+    def to_line_idx(
+        offset: int,
+    ) -> int:
 
         return max(0, bisect.bisect_right(line_starts, offset) - 1)
 
@@ -1427,12 +1507,7 @@ def _read_file_text(
                 data = mm.read()
         text = data.decode(effective_encoding, errors="replace")
     else:
-        with path.open(
-            encoding=effective_encoding,
-            errors="replace",
-            newline="",
-            buffering=buffer_size,
-        ) as fh:
+        with path.open(encoding=effective_encoding, errors="replace", newline="", buffering=buffer_size) as fh:
             text = fh.read()
     text = text.removeprefix("\ufeff")
     line_ending = _detect_line_ending(text)
@@ -1452,7 +1527,9 @@ def _apply_replacement_to_text(
     count = 0
     if compiled is not None:
 
-        def _repl(m: Match[str]) -> str:
+        def _repl(
+            m: Match[str],
+        ) -> str:
             nonlocal count
             count += 1
             if literal_replace:
@@ -1474,7 +1551,7 @@ def _apply_replacement_to_text(
         return text, 0
     if ignore_case:
         pat = re.compile(re.escape(fixed), re.IGNORECASE)
-        new_text, n = pat.subn(lambda _m: replace_template, text)
+        new_text, n = pat.subn(lambda _m,: replace_template, text)
         return new_text, n
     new_text = text.replace(fixed, replace_template)
     return new_text, text.count(fixed)
@@ -1485,7 +1562,9 @@ def _apply_replacement_to_text(
 # --------------------------------------------------------------------------- #
 
 
-def worker(job: Job) -> FileResult:
+def worker(
+    job: Job,
+) -> FileResult:
     path = Path(job.path)
     cwd = Path(job.cwd)
     try:
@@ -1635,18 +1714,26 @@ def worker(job: Job) -> FileResult:
 # --------------------------------------------------------------------------- #
 
 
-def _colorize_line(line: str, spans: list[tuple[int, int]]) -> str:
+def _colorize_line(
+    line: str,
+    spans: list[tuple[int, int]],
+) -> str:
     if not spans:
         return line
     chars = list(line)
-    for s, e in sorted(spans, key=lambda x: x[0], reverse=True):
+    for s, e in sorted(spans, key=lambda x,: x[0], reverse=True):
         if 0 <= s <= e <= len(chars):
             chars.insert(e, ANSI_RESET)
             chars.insert(s, ANSI_HIGHLIGHT)
     return "".join(chars)
 
 
-def _truncate_line(text: str, max_cols: int, preview: bool, spans: list[tuple[int, int]]) -> str:
+def _truncate_line(
+    text: str,
+    max_cols: int,
+    preview: bool,
+    spans: list[tuple[int, int]],
+) -> str:
     if max_cols <= 0 or len(text) <= max_cols:
         return text
     head = text[:max_cols]
@@ -1656,7 +1743,10 @@ def _truncate_line(text: str, max_cols: int, preview: bool, spans: list[tuple[in
     return head
 
 
-def _render_json_record(rec: MatchRecord, as_seq: bool) -> str:
+def _render_json_record(
+    rec: MatchRecord,
+    as_seq: bool,
+) -> str:
     obj: dict[str, Any] = {
         "path": rec.path,
         "line": rec.line,
@@ -1674,7 +1764,11 @@ def _render_json_record(rec: MatchRecord, as_seq: bool) -> str:
     return json.dumps(obj, ensure_ascii=False)
 
 
-def emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None:
+def emit_result(
+    result: FileResult,
+    opts: RenderOptions,
+    out_fh: TextIO,
+) -> None:
     """Emit result."""
     reset = ANSI_RESET if opts.color else ""
     path_col = ANSI_FILENAME if opts.color else ""
@@ -1734,7 +1828,10 @@ def emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None
 # --------------------------------------------------------------------------- #
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
+def _atomic_write(
+    path: Path,
+    data: bytes,
+) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".pyrg_", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1752,7 +1849,12 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
-def _backup_file(path: Path, suffix: str, backup_dir: Path | None, cwd: Path) -> None:
+def _backup_file(
+    path: Path,
+    suffix: str,
+    backup_dir: Path | None,
+    cwd: Path,
+) -> None:
     try:
         data = path.read_bytes()
     except OSError as ex:
@@ -1778,15 +1880,25 @@ def _backup_file(path: Path, suffix: str, backup_dir: Path | None, cwd: Path) ->
             print(f"backup failed for {path}: {ex}", file=sys.stderr)
 
 
-def _sha256(data: bytes) -> str:
+def _sha256(
+    data: bytes,
+) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _undo_journal_paths(journal: Path) -> tuple[Path, Path]:
+def _undo_journal_paths(
+    journal: Path,
+) -> tuple[Path, Path]:
     return journal, journal.with_name(journal.name + ".d")
 
 
-def _append_undo_journal(journal: Path, path: Path, old_bytes: bytes, new_bytes: bytes, cwd: Path) -> None:
+def _append_undo_journal(
+    journal: Path,
+    path: Path,
+    old_bytes: bytes,
+    new_bytes: bytes,
+    cwd: Path,
+) -> None:
     jpath, blob_dir = _undo_journal_paths(journal)
     blob_dir.mkdir(parents=True, exist_ok=True)
     old_hash = _sha256(old_bytes)
@@ -1798,18 +1910,15 @@ def _append_undo_journal(journal: Path, path: Path, old_bytes: bytes, new_bytes:
         rel = str(path.relative_to(cwd))
     except ValueError:
         rel = str(path)
-    entry = {
-        "path": rel,
-        "blob": str(blob_path),
-        "old_hash": old_hash,
-        "new_hash": new_hash,
-        "ts": time.time(),
-    }
+    entry = {"path": rel, "blob": str(blob_path), "old_hash": old_hash, "new_hash": new_hash, "ts": time.time()}
     with open(jpath, "a", encoding="utf-8") as jf:
         jf.write(json.dumps(entry) + "\n")
 
 
-def _undo_from_journal(journal: Path, cwd: Path) -> int:
+def _undo_from_journal(
+    journal: Path,
+    cwd: Path,
+) -> int:
     jpath, _blob_dir = _undo_journal_paths(journal)
     if not jpath.is_file():
         print(f"error: undo journal {jpath} not found", file=sys.stderr)
@@ -1849,19 +1958,22 @@ def _undo_from_journal(journal: Path, cwd: Path) -> int:
     return 0
 
 
-def _unified_diff(path: Path, old: str, new: str) -> str:
+def _unified_diff(
+    path: Path,
+    old: str,
+    new: str,
+) -> str:
 
     return "".join(
         difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=str(path),
-            tofile=str(path),
+            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
         )
     )
 
 
-def _git_clean(cwd: Path) -> bool:
+def _git_clean(
+    cwd: Path,
+) -> bool:
     try:
         proc = subprocess_run(["git", "status", "--porcelain"], cwd=str(cwd))
     except (OSError, FileNotFoundError):
@@ -1871,7 +1983,9 @@ def _git_clean(cwd: Path) -> bool:
     return proc.stdout.strip() == b""
 
 
-def _prompt_yes_no(prompt: str) -> str:
+def _prompt_yes_no(
+    prompt: str,
+) -> str:
     try:
         return input(prompt).strip().lower()
     except EOFError:
@@ -1921,7 +2035,9 @@ _COMPLETIONS_POWERSHELL: str = """Register-ArgumentCompleter -Native -CommandNam
 """
 
 
-def _emit_completion(shell: str) -> int:
+def _emit_completion(
+    shell: str,
+) -> int:
     mapping = {
         "bash": _COMPLETIONS_BASH,
         "zsh": _COMPLETIONS_ZSH,
@@ -2199,11 +2315,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Suppress output; exit status indicates match.",
     )
     parser.add_argument(
-        "--check",
-        dest="check",
-        action="store_true",
-        default=False,
-        help="Exit 0 on match, 1 on none, 2 on error.",
+        "--check", dest="check", action="store_true", default=False, help="Exit 0 on match, 1 on none, 2 on error."
     )
     parser.add_argument(
         "-x", "--exit-code", dest="exit_code", action="store_true", default=False, help="Exit 1 when no matches found."
@@ -2662,10 +2774,7 @@ def _pyrg_command(
 
     cfg = _load_config(config_path or _env_str("PYRG_CONFIG"), no_config)
     if log_file is not None:
-        _setup_logging(
-            log_file,
-            "DEBUG" if not (debug_flag or trace_flag) else ("TRACE" if trace_flag else "DEBUG"),
-        )
+        _setup_logging(log_file, "DEBUG" if not (debug_flag or trace_flag) else ("TRACE" if trace_flag else "DEBUG"))
     elif debug_flag or trace_flag:
         logger.remove()
         logger.add(sys.stderr, level="TRACE" if trace_flag else "DEBUG", format="{message}")
@@ -2892,13 +3001,9 @@ def _pyrg_command(
         if sort in ("path",):
             files.sort(key=str)
         elif sort in ("modified", "accessed", "created"):
-            attr = {
-                "modified": "st_mtime",
-                "accessed": "st_atime",
-                "created": "st_ctime",
-            }[sort]
+            attr = {"modified": "st_mtime", "accessed": "st_atime", "created": "st_ctime"}[sort]
             try:
-                files.sort(key=lambda p: getattr(p.stat(), attr))
+                files.sort(key=lambda p,: getattr(p.stat(), attr))
             except OSError:
                 files.sort(key=str)
             if sortr:
@@ -2923,7 +3028,7 @@ def _pyrg_command(
     elif sort in ("modified", "accessed", "created"):
         attr = {"modified": "st_mtime", "accessed": "st_atime", "created": "st_ctime"}[sort]
         try:
-            files.sort(key=lambda p: getattr(p.stat(), attr))
+            files.sort(key=lambda p,: getattr(p.stat(), attr))
         except OSError:
             files.sort(key=str)
         if sortr:
@@ -3037,7 +3142,9 @@ def _pyrg_command(
     results_buffer: list[FileResult] = []
     per_dir_stats: dict[str, dict[str, int]] = {}
 
-    def _consume(results: Iterator[FileResult]) -> None:
+    def _consume(
+        results: Iterator[FileResult],
+    ) -> None:
         nonlocal files_searched, files_matched, files_errored, total_matches, any_match
         for result in results:
             if result.error:
@@ -3232,12 +3339,7 @@ def _build_pattern_source(
             escaped = r"\b" + escaped + r"\b"
         if line_regexp:
             escaped = "^(?:" + escaped + ")$"
-        return (
-            None,
-            combined,
-            effective_ignore_case,
-            _engine_flags(engine, effective_ignore_case, False, no_unicode),
-        )
+        return (None, combined, effective_ignore_case, _engine_flags(engine, effective_ignore_case, False, no_unicode))
     wrapped = combined
     if word_regexp:
         wrapped = r"\b(?:" + wrapped + r")\b"
@@ -3247,7 +3349,9 @@ def _build_pattern_source(
     return wrapped, "", effective_ignore_case, flags
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     """Entry point used by ``python -m pyrg`` and tests. Returns a process exit code."""
     old_argv = sys.argv[1:]
     if argv is not None:

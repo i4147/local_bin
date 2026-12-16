@@ -11,6 +11,8 @@ are left where they are.
 
 from __future__ import annotations
 
+import re
+
 import argparse
 import ast
 import difflib
@@ -199,7 +201,6 @@ def _inside_annotation(node: cst.CSTNode, parents: dict[Any, Any]) -> bool:
 
 def _has_string_annotation_reference(module: cst.Module, name: str) -> bool:
     """Conservatively preserve imports referenced inside string annotations."""
-    import re
 
     pattern = re.compile(rf"\b{re.escape(name)}\b")
     for node in module.deep_children:

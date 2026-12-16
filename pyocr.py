@@ -51,7 +51,11 @@ class PyocrException(Exception):
 class TesseractError(PyocrException):
     """Signal an error raised by this module."""
 
-    def __init__(self, status: Any, message: str) -> None:
+    def __init__(
+        self,
+        status: Any,
+        message: str,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         PyocrException.__init__(self, message)
         self.status = status
@@ -62,7 +66,11 @@ class TesseractError(PyocrException):
 class CuneiformError(PyocrException):
     """Signal an error raised by this module."""
 
-    def __init__(self, status: Any, message: str) -> None:
+    def __init__(
+        self,
+        status: Any,
+        message: str,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         PyocrException.__init__(self, message)
         self.status = status
@@ -70,7 +78,9 @@ class CuneiformError(PyocrException):
         self.args = (status, message)
 
 
-def digits_only(string: Any) -> int:
+def digits_only(
+    string: Any,
+) -> int:
     match = re.match(r"\D*(?P<digits>\d+)", string)
     if match:
         return int(match.group("digits"))
@@ -78,13 +88,21 @@ def digits_only(string: Any) -> int:
 
 
 class Box:
-    def __init__(self, content: str, position: Any, confidence: int = 0) -> None:
+    def __init__(
+        self,
+        content: str,
+        position: Any,
+        confidence: int = 0,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.content = content
         self.position = position
         self.confidence = confidence
 
-    def get_xml_tag(self, parent_doc: Any):
+    def get_xml_tag(
+        self,
+        parent_doc: Any,
+    ):
         "Return xml tag."
 
         span_tag = parent_doc.createElement("span")
@@ -92,24 +110,23 @@ class Box:
         span_tag.setAttribute(
             "title",
             "bbox %d %d %d %d; x_wconf %d"
-            % (
-                self.position[0][0],
-                self.position[0][1],
-                self.position[1][0],
-                self.position[1][1],
-                self.confidence,
-            ),
+            % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1], self.confidence),
         )
         txt = xml.dom.minidom.Text()
         txt.data = self.content
         span_tag.appendChild(txt)
         return span_tag
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return f"{self.content} {self.position[0][0]} {self.position[0][1]} {self.position[1][0]} {self.position[1][1]}"
 
-    def __box_cmp(self, other: object) -> int:
+    def __box_cmp(
+        self,
+        other: object,
+    ) -> int:
         other_pos = getattr(other, "position", None)
         if other is None or other_pos is None:
             return -1
@@ -125,30 +142,50 @@ class Box:
                 return 1
         return 0
 
-    def __lt__(self, other: Any) -> bool:
+    def __lt__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts before the other operand."""
         return self.__box_cmp(other) < 0
 
-    def __gt__(self, other: Any) -> bool:
+    def __gt__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts after the other operand."""
         return self.__box_cmp(other) > 0
 
-    def __eq__(self, other: object) -> bool:
+    def __eq__(
+        self,
+        other: object,
+    ) -> bool:
         """Return whether this object equals the other operand."""
         return self.__box_cmp(other) == 0
 
-    def __le__(self, other: Any) -> bool:
+    def __le__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts before or equal to the other operand."""
         return self.__box_cmp(other) <= 0
 
-    def __ge__(self, other: Any) -> bool:
+    def __ge__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts after or equal to the other operand."""
         return self.__box_cmp(other) >= 0
 
-    def __ne__(self, other: object) -> bool:
+    def __ne__(
+        self,
+        other: object,
+    ) -> bool:
         return self.__box_cmp(other) != 0
 
-    def __hash__(self) -> int:
+    def __hash__(
+        self,
+    ) -> int:
         """Return the hash value consistent with equality."""
         position_hash = 0
         position_hash += (self.position[0][0] & 0xFF) << 0
@@ -159,33 +196,36 @@ class Box:
 
 
 class LineBox:
-    def __init__(self, word_boxes: Any, position: Any) -> None:
+    def __init__(
+        self,
+        word_boxes: Any,
+        position: Any,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.word_boxes = word_boxes
         self.position = position
 
     @property
-    def content(self) -> str:
+    def content(
+        self,
+    ) -> str:
         """Return the content."""
         txt = ""
         for box in self.word_boxes:
             txt += box.content + " "
         return txt.strip()
 
-    def get_xml_tag(self, parent_doc: Any):
+    def get_xml_tag(
+        self,
+        parent_doc: Any,
+    ):
         "Return xml tag."
 
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocr_line")
         span_tag.setAttribute(
             "title",
-            "bbox %d %d %d %d"
-            % (
-                self.position[0][0],
-                self.position[0][1],
-                self.position[1][0],
-                self.position[1][1],
-            ),
+            "bbox %d %d %d %d" % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1]),
         )
         for box_idx, box in enumerate(self.word_boxes):
             if box_idx:
@@ -195,7 +235,9 @@ class LineBox:
             span_tag.appendChild(box.get_xml_tag(parent_doc))
         return span_tag
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         txt = "[\n"
         for box in self.word_boxes:
@@ -204,15 +246,23 @@ class LineBox:
             )
         return f"{txt}] {self.position[0][0]} {self.position[0][1]} {self.position[1][0]} {self.position[1][1]}"
 
-    def __repr__(self) -> str:
+    def __repr__(
+        self,
+    ) -> str:
         "Return the object's developer-facing representation."
         return f"LineBox({self!s})"
 
-    def __contains__(self, text: str) -> bool:
+    def __contains__(
+        self,
+        text: str,
+    ) -> bool:
         """Return whether the supplied item is present."""
         return text in self.content
 
-    def __box_cmp(self, other: object) -> int:
+    def __box_cmp(
+        self,
+        other: object,
+    ) -> int:
         other_pos = getattr(other, "position", None)
         if other is None or other_pos is None:
             return -1
@@ -228,30 +278,50 @@ class LineBox:
                 return 1
         return 0
 
-    def __lt__(self, other: Any) -> bool:
+    def __lt__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts before the other operand."""
         return self.__box_cmp(other) < 0
 
-    def __gt__(self, other: Any) -> bool:
+    def __gt__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts after the other operand."""
         return self.__box_cmp(other) > 0
 
-    def __eq__(self, other: object) -> bool:
+    def __eq__(
+        self,
+        other: object,
+    ) -> bool:
         """Return whether this object equals the other operand."""
         return self.__box_cmp(other) == 0
 
-    def __le__(self, other: Any) -> bool:
+    def __le__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts before or equal to the other operand."""
         return self.__box_cmp(other) <= 0
 
-    def __ge__(self, other: Any) -> bool:
+    def __ge__(
+        self,
+        other: Any,
+    ) -> bool:
         """Return whether this object sorts after or equal to the other operand."""
         return self.__box_cmp(other) >= 0
 
-    def __ne__(self, other: object) -> bool:
+    def __ne__(
+        self,
+        other: object,
+    ) -> bool:
         return self.__box_cmp(other) != 0
 
-    def __hash__(self) -> int:
+    def __hash__(
+        self,
+    ) -> int:
         """Return the hash value consistent with equality."""
         content = self.content
         position_hash = 0
@@ -277,30 +347,50 @@ class BaseBuilder:
         self.cuneiform_args = cuneiform_args
         self.tesseract_layout: int = 3
 
-    def read_file(self, file_descriptor: TextIO) -> Any:
+    def read_file(
+        self,
+        file_descriptor: TextIO,
+    ) -> Any:
         "Read file."
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
 
-    def write_file(self, file_descriptor: TextIO, output: Any, /) -> None:
+    def write_file(
+        self,
+        file_descriptor: TextIO,
+        output: Any,
+        /,
+    ) -> None:
         "Write file."
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
 
-    def start_line(self, box: Any) -> None:
+    def start_line(
+        self,
+        box: Any,
+    ) -> None:
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
 
-    def add_word(self, word: Any, box: Any, confidence: int = 0) -> None:
+    def add_word(
+        self,
+        word: Any,
+        box: Any,
+        confidence: int = 0,
+    ) -> None:
         "Add word."
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
 
-    def end_line(self) -> None:
+    def end_line(
+        self,
+    ) -> None:
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
 
-    def get_output(self) -> Any:
+    def get_output(
+        self,
+    ) -> Any:
         "Return output."
         msg = "Implement in subclasses"
         raise NotImplementedError(msg)
@@ -330,43 +420,67 @@ class TextBuilder(BaseBuilder):
         self.built_text = []
 
     @staticmethod
-    def read_file(file_descriptor: TextIO) -> str:
+    def read_file(
+        file_descriptor: TextIO,
+    ) -> str:
         "Read file."
         return file_descriptor.read().strip()
 
     @staticmethod
-    def write_file(file_descriptor: TextIO, text: str) -> None:
+    def write_file(
+        file_descriptor: TextIO,
+        text: str,
+    ) -> None:
         "Write file."
         file_descriptor.write(text)
 
-    def start_line(self, box: Any) -> None:
+    def start_line(
+        self,
+        box: Any,
+    ) -> None:
         self.built_text.append("")
 
-    def add_word(self, word: Any, box: Any, confidence: int = 0) -> None:
+    def add_word(
+        self,
+        word: Any,
+        box: Any,
+        confidence: int = 0,
+    ) -> None:
         "Add word."
         if self.built_text[-1] != "":
             self.built_text[-1] += " "
         self.built_text[-1] += word
 
-    def end_line(self) -> None:
+    def end_line(
+        self,
+    ) -> None:
         pass
 
-    def get_output(self) -> str:
+    def get_output(
+        self,
+    ) -> str:
         "Return output."
         return "\n".join(self.built_text)
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Raw text"
 
 
 class DigitBuilder(TextBuilder):
-    def __init__(self, tesseract_layout: int = 3) -> None:
+    def __init__(
+        self,
+        tesseract_layout: int = 3,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(tesseract_layout)
         self.tesseract_configs.append("digits")
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Digits raw text"
 
@@ -375,7 +489,9 @@ class _WordHTMLParser(HTMLParser):
     WORD_TAG_TYPES = {"ocr_word", "ocrx_word"}
     LINE_TAG_TYPES = {"ocr_header", "ocr_footer", "ocr_line"}
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         HTMLParser.__init__(self)
         self.__tag_types = []
@@ -388,7 +504,9 @@ class _WordHTMLParser(HTMLParser):
         self.lines = []
 
     @staticmethod
-    def __parse_confidence(title: str) -> int:
+    def __parse_confidence(
+        title: str,
+    ) -> int:
         for piece in title.split("; "):
             piece = piece.strip()
             if not piece.startswith("x_wconf"):
@@ -398,7 +516,9 @@ class _WordHTMLParser(HTMLParser):
         return 0
 
     @staticmethod
-    def __parse_position(title: str) -> tuple:
+    def __parse_position(
+        title: str,
+    ) -> tuple:
         for piece in title.split("; "):
             piece = piece.strip()
             if not piece.startswith("bbox"):
@@ -407,7 +527,11 @@ class _WordHTMLParser(HTMLParser):
             return ((int(piece[1]), int(piece[2])), (int(piece[3]), int(piece[4])))
         raise Exception(f"Invalid hocr position: {title}")
 
-    def handle_starttag(self, tag: str, attrs: Iterable[Any]) -> None:
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: Iterable[Any],
+    ) -> None:
         "Handle starttag."
         if tag != "span":
             return
@@ -435,13 +559,19 @@ class _WordHTMLParser(HTMLParser):
             self.__current_line_content = []
         self.__tag_types.append(tag_type)
 
-    def handle_data(self, data: Any) -> None:
+    def handle_data(
+        self,
+        data: Any,
+    ) -> None:
         "Handle data."
         if self.__current_box_text is None:
             return
         self.__current_box_text += data
 
-    def handle_endtag(self, tag: str) -> None:
+    def handle_endtag(
+        self,
+        tag: str,
+    ) -> None:
         "Handle endtag."
         if tag != "span":
             return
@@ -449,11 +579,7 @@ class _WordHTMLParser(HTMLParser):
         if tag_type in self.WORD_TAG_TYPES:
             if self.__current_box_text is None:
                 return
-            box = Box(
-                self.__current_box_text,
-                self.__current_box_position,
-                self.__current_box_confidence or 0,
-            )
+            box = Box(self.__current_box_text, self.__current_box_position, self.__current_box_confidence or 0)
             self.boxes.append(box)
             self.__current_line_content.append(box)
             self.__current_box_text = None
@@ -464,7 +590,9 @@ class _WordHTMLParser(HTMLParser):
             self.__current_line_content = []
             return
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "WordHTMLParser"
 
@@ -473,14 +601,20 @@ class _LineHTMLParser(HTMLParser):
     TAG_TYPE_CONTENT = 0
     TAG_TYPE_POSITIONS = 1
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         HTMLParser.__init__(self)
         self.boxes = []
         self.__line_text = None
         self.__char_positions = None
 
-    def handle_starttag(self, tag: str, attrs: Iterable[Any]) -> None:
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: Iterable[Any],
+    ) -> None:
         "Handle starttag."
         if tag != "span":
             return
@@ -510,13 +644,19 @@ class _LineHTMLParser(HTMLParser):
             except ValueError:
                 pass
 
-    def handle_data(self, data: Any) -> None:
+    def handle_data(
+        self,
+        data: Any,
+    ) -> None:
         "Handle data."
         if self.__line_text is None:
             return
         self.__line_text += data
 
-    def handle_endtag(self, tag: str) -> None:
+    def handle_endtag(
+        self,
+        tag: str,
+    ) -> None:
         "Handle endtag."
         if self.__line_text is None or not self.__char_positions:
             return
@@ -533,20 +673,28 @@ class _LineHTMLParser(HTMLParser):
             self.boxes.append(Box(word, ((left_pos, top_pos), (right_pos, bottom_pos))))
         self.__line_text = None
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "LineHTMLParser"
 
 
 class WordBoxBuilder(BaseBuilder):
-    def __init__(self, tesseract_layout: int = 1) -> None:
+    def __init__(
+        self,
+        tesseract_layout: int = 1,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         tess_flags = [psm_parameter(), str(tesseract_layout)]
         super().__init__(["html", "hocr"], tess_flags, ["hocr"], ["-f", "hocr"])
         self.word_boxes = []
         self.tesseract_layout = tesseract_layout
 
-    def read_file(self, file_descriptor: TextIO):
+    def read_file(
+        self,
+        file_descriptor: TextIO,
+    ):
         "Read file."
         parsers = [_WordHTMLParser(), _LineHTMLParser()]
         html_str = file_descriptor.read()
@@ -559,7 +707,10 @@ class WordBoxBuilder(BaseBuilder):
         return []
 
     @staticmethod
-    def write_file(file_descriptor: TextIO, boxes: Iterable[Any]) -> None:
+    def write_file(
+        file_descriptor: TextIO,
+        boxes: Iterable[Any],
+    ) -> None:
         "Write file."
 
         impl = xml.dom.minidom.getDOMImplementation()
@@ -569,41 +720,58 @@ class WordBoxBuilder(BaseBuilder):
         file_descriptor.writelines("<p>" + box.get_xml_tag(newdoc).toxml() + "</p>\n" for box in boxes)
         file_descriptor.write("</body>\n</html>\n")
 
-    def start_line(self, box: Any) -> None:
+    def start_line(
+        self,
+        box: Any,
+    ) -> None:
         pass
 
-    def add_word(self, word: Any, box: Any, confidence: int = 0) -> None:
+    def add_word(
+        self,
+        word: Any,
+        box: Any,
+        confidence: int = 0,
+    ) -> None:
         "Add word."
         self.word_boxes.append(Box(word, box, confidence))
 
-    def end_line(self) -> None:
+    def end_line(
+        self,
+    ) -> None:
         pass
 
-    def get_output(self):
+    def get_output(
+        self,
+    ):
         "Return output."
         return self.word_boxes
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Word boxes"
 
 
 class LineBoxBuilder(BaseBuilder):
-    def __init__(self, tesseract_layout: int = 1) -> None:
+    def __init__(
+        self,
+        tesseract_layout: int = 1,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         tess_flags = [psm_parameter(), str(tesseract_layout)]
         super().__init__(["html", "hocr"], tess_flags, ["hocr"], ["-f", "hocr"])
         self.lines = []
         self.tesseract_layout = tesseract_layout
 
-    def read_file(self, file_descriptor: TextIO):
+    def read_file(
+        self,
+        file_descriptor: TextIO,
+    ):
         "Read file."
         parsers = [
-            (_WordHTMLParser(), lambda parser: parser.lines),
-            (
-                _LineHTMLParser(),
-                lambda parser: [LineBox([box], box.position) for box in parser.boxes],
-            ),
+            (_WordHTMLParser(), lambda parser,: parser.lines),
+            (_LineHTMLParser(), lambda parser,: [LineBox([box], box.position) for box in parser.boxes]),
         ]
         html_str = file_descriptor.read()
         for parser, convertion in parsers:
@@ -615,7 +783,10 @@ class LineBoxBuilder(BaseBuilder):
         return []
 
     @staticmethod
-    def write_file(file_descriptor: TextIO, boxes: Iterable[Any]) -> None:
+    def write_file(
+        file_descriptor: TextIO,
+        boxes: Iterable[Any],
+    ) -> None:
         "Write file."
 
         impl = xml.dom.minidom.getDOMImplementation()
@@ -625,46 +796,69 @@ class LineBoxBuilder(BaseBuilder):
         file_descriptor.writelines("<p>" + box.get_xml_tag(newdoc).toxml() + "</p>\n" for box in boxes)
         file_descriptor.write("</body>\n</html>\n")
 
-    def start_line(self, box: Any) -> None:
+    def start_line(
+        self,
+        box: Any,
+    ) -> None:
         if len(self.lines) > 0 and self.lines[-1].content == "":
             return
         self.lines.append(LineBox([], box))
 
-    def add_word(self, word: Any, box: Any, confidence: int = 0) -> None:
+    def add_word(
+        self,
+        word: Any,
+        box: Any,
+        confidence: int = 0,
+    ) -> None:
         "Add word."
         self.lines[-1].word_boxes.append(Box(word, box, confidence))
 
-    def end_line(self) -> None:
+    def end_line(
+        self,
+    ) -> None:
         pass
 
-    def get_output(self):
+    def get_output(
+        self,
+    ):
         "Return output."
         return self.lines
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Line boxes"
 
 
 class DigitLineBoxBuilder(LineBoxBuilder):
-    def __init__(self, tesseract_layout: int = 1) -> None:
+    def __init__(
+        self,
+        tesseract_layout: int = 1,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(tesseract_layout)
         self.tesseract_configs.append("digits")
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Digit line boxes"
 
 
 class CharBoxBuilder(BaseBuilder):
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(["box"], [], ["batch.nochop", "makebox"], [])
         self.tesseract_layout = 1
 
     @staticmethod
-    def read_file(file_descriptor: TextIO):
+    def read_file(
+        file_descriptor: TextIO,
+    ):
         "Read file."
         boxes = []
         for line in file_descriptor:
@@ -674,19 +868,21 @@ class CharBoxBuilder(BaseBuilder):
             elements = line.split(" ")
             if len(elements) < 6:
                 continue
-            position = (
-                (int(elements[1]), int(elements[2])),
-                (int(elements[3]), int(elements[4])),
-            )
+            position = ((int(elements[1]), int(elements[2])), (int(elements[3]), int(elements[4])))
             boxes.append(Box(elements[0], position))
         return boxes
 
     @staticmethod
-    def write_file(file_descriptor: TextIO, boxes: Iterable[Any]) -> None:
+    def write_file(
+        file_descriptor: TextIO,
+        boxes: Iterable[Any],
+    ) -> None:
         "Write file."
         file_descriptor.writelines(str(box) + " 0\n" for box in boxes)
 
-    def __str__(self) -> str:
+    def __str__(
+        self,
+    ) -> str:
         "Return the object's display string."
         return "Character boxes"
 
@@ -735,7 +931,7 @@ def psm_parameter() -> str:
         return "--psm" if version[0] > 3 else "-psm"
     except Exception as exc:
         logger.opt(exception=exc).warning(
-            "psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'",
+            "psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'"
         )
         return "--psm"
 
@@ -747,7 +943,10 @@ def tess_can_detect_orientation() -> bool:
     return (version[0] > 3 or (version[0] == 3 and version[1] >= 3)) and "osd" in langs
 
 
-def tess_detect_orientation(image: Any, lang: str | None = None) -> dict:
+def tess_detect_orientation(
+    image: Any,
+    lang: str | None = None,
+) -> dict:
 
     _set_environment()
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -786,10 +985,7 @@ def tess_detect_orientation(image: Any, lang: str | None = None) -> dict:
             output = dict(output)
             angle = int(output.get("Rotate", output["Orientation in degrees"]))
             angle = (360 - angle) % 360
-            return {
-                "angle": angle,
-                "confidence": float(output["Orientation confidence"]),
-            }
+            return {"angle": angle, "confidence": float(output["Orientation confidence"])}
         except Exception as ex:
             raise TesseractError(-1, f"No script found in image ({ex!s} - {original_output})")
 
@@ -799,14 +995,7 @@ def tess_get_name() -> str:
 
 
 def tess_get_available_builders() -> list:
-    return [
-        LineBoxBuilder,
-        TextBuilder,
-        WordBoxBuilder,
-        CharBoxBuilder,
-        DigitBuilder,
-        DigitLineBoxBuilder,
-    ]
+    return [LineBoxBuilder, TextBuilder, WordBoxBuilder, CharBoxBuilder, DigitBuilder, DigitLineBoxBuilder]
 
 
 def tess_run_tesseract(
@@ -841,35 +1030,53 @@ def tess_run_tesseract(
     return (ret, errors)
 
 
-def tess_cleanup(filename: str) -> None:
+def tess_cleanup(
+    filename: str,
+) -> None:
 
     with contextlib.suppress(OSError):
         os.remove(filename)
 
 
 class ReOpenableTempfile:
-    def __init__(self, suffix: str) -> None:
+    def __init__(
+        self,
+        suffix: str,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
 
         self.name = None
         with tempfile.NamedTemporaryFile(prefix="tess_", suffix=suffix, delete=False) as fp:
             self.name = fp.name
 
-    def __enter__(self):
+    def __enter__(
+        self,
+    ):
         "Enter the managed context and return its resource."
         return self
 
-    def __exit__(self, type: Any, value: Any, traceback: Any) -> None:
+    def __exit__(
+        self,
+        type: Any,
+        value: Any,
+        traceback: Any,
+    ) -> None:
         "Release resources acquired by the managed context."
         self.close()
 
-    def close(self) -> None:
+    def close(
+        self,
+    ) -> None:
         if self.name is not None:
             os.remove(self.name)
             self.name = None
 
 
-def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
+def tess_image_to_string(
+    image: Any,
+    lang: str | None = None,
+    builder: BaseBuilder | None = None,
+) -> Any:
 
     if builder is None:
         builder = TextBuilder()
@@ -889,10 +1096,7 @@ def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuild
             raise TesseractError(status, errors)
         tested_files = []
         for file_extension in builder.file_extensions:
-            output_file_name = "{}.{}".format(
-                Path(tmpdir).joinpath("output"),
-                file_extension,
-            )
+            output_file_name = "{}.{}".format(Path(tmpdir).joinpath("output"), file_extension)
             tested_files.append(output_file_name)
             try:
                 with open(output_file_name, encoding="utf-8", errors="replace") as file_desc:
@@ -930,7 +1134,9 @@ def tess_get_available_languages() -> list:
     return [lang for lang in langs if lang and lang[-1] != ":"]
 
 
-def tess_get_version(set_env: bool = True) -> tuple[int, int, int]:
+def tess_get_version(
+    set_env: bool = True,
+) -> tuple[int, int, int]:
     global g_version
 
     if g_version is not None:
@@ -959,17 +1165,11 @@ def tess_get_version(set_env: bool = True) -> tuple[int, int, int]:
             upd = els[2]
         version = (major, minor, upd)
         if version == (0, 0, 0):
-            raise TesseractError(
-                ret,
-                (f"Unable to parse Tesseract version (not a number): [{ver_string}]"),
-            )
+            raise TesseractError(ret, (f"Unable to parse Tesseract version (not a number): [{ver_string}]"))
         g_version = version
         return version
     except IndexError:
-        raise TesseractError(
-            ret,
-            (f"Unable to parse Tesseract version (spliting failed): [{ver_string}]"),
-        )
+        raise TesseractError(ret, (f"Unable to parse Tesseract version (spliting failed): [{ver_string}]"))
 
 
 TESSDATA_PREFIX = os.getenv("TESSDATA_PREFIX", None)
@@ -1098,22 +1298,11 @@ if g_libtesseract:
         ctypes.c_int,
     ]
     g_libtesseract.TessBaseAPIInit1.restype = ctypes.c_int
-    g_libtesseract.TessBaseAPIInit3.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_char_p,
-        ctypes.c_char_p,
-    ]
+    g_libtesseract.TessBaseAPIInit3.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
     g_libtesseract.TessBaseAPIInit3.restype = ctypes.c_int
-    g_libtesseract.TessBaseAPISetSourceResolution.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
+    g_libtesseract.TessBaseAPISetSourceResolution.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessBaseAPISetSourceResolution.restype = None
-    g_libtesseract.TessBaseAPISetVariable.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_char_p,
-        ctypes.c_char_p,
-    ]
+    g_libtesseract.TessBaseAPISetVariable.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
     g_libtesseract.TessBaseAPISetVariable.restype = ctypes.c_bool
     g_libtesseract.TessBaseAPIGetAvailableLanguagesAsVector.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessBaseAPIGetAvailableLanguagesAsVector.restype = ctypes.POINTER(ctypes.c_char_p)
@@ -1130,25 +1319,15 @@ if g_libtesseract:
         ctypes.c_int,
     ]
     g_libtesseract.TessBaseAPISetImage.restype = None
-    g_libtesseract.TessResultRendererAddImage.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-    ]
+    g_libtesseract.TessResultRendererAddImage.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     g_libtesseract.TessResultRendererAddImage.restype = ctypes.c_bool
     g_libtesseract.TessBaseAPISetInputName.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     g_libtesseract.TessBaseAPISetInputName.restype = None
-    g_libtesseract.TessResultRendererBeginDocument.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_char_p,
-    ]
+    g_libtesseract.TessResultRendererBeginDocument.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     g_libtesseract.TessResultRendererBeginDocument.restype = ctypes.c_bool
     g_libtesseract.TessResultRendererEndDocument.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessResultRendererEndDocument.restype = ctypes.c_bool
-    g_libtesseract.TessPDFRendererCreate.argtypes = [
-        ctypes.c_char_p,
-        ctypes.c_char_p,
-        ctypes.c_bool,
-    ]
+    g_libtesseract.TessPDFRendererCreate.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_bool]
     g_libtesseract.TessPDFRendererCreate.restype = ctypes.c_void_p
     g_libtesseract.TessBaseAPIRecognize.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     g_libtesseract.TessBaseAPIRecognize.restype = ctypes.c_int
@@ -1170,16 +1349,9 @@ if g_libtesseract:
     g_libtesseract.TessPageIteratorOrientation.restype = None
     g_libtesseract.TessPageIteratorNext.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessPageIteratorNext.restype = ctypes.c_bool
-    g_libtesseract.TessPageIteratorIsAtBeginningOf.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
+    g_libtesseract.TessPageIteratorIsAtBeginningOf.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessPageIteratorIsAtBeginningOf.restype = ctypes.c_bool
-    g_libtesseract.TessPageIteratorIsAtFinalElement.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-        ctypes.c_int,
-    ]
+    g_libtesseract.TessPageIteratorIsAtFinalElement.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     g_libtesseract.TessPageIteratorIsAtFinalElement.restype = ctypes.c_bool
     g_libtesseract.TessPageIteratorBlockType.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessPageIteratorBlockType.restype = ctypes.c_int
@@ -1194,15 +1366,9 @@ if g_libtesseract:
     g_libtesseract.TessPageIteratorBoundingBox.restype = ctypes.c_bool
     g_libtesseract.TessResultIteratorGetPageIterator.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessResultIteratorGetPageIterator.restype = ctypes.c_void_p
-    g_libtesseract.TessResultIteratorGetUTF8Text.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
+    g_libtesseract.TessResultIteratorGetUTF8Text.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessResultIteratorGetUTF8Text.restype = ctypes.c_void_p
-    g_libtesseract.TessResultIteratorConfidence.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
+    g_libtesseract.TessResultIteratorConfidence.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessResultIteratorConfidence.restype = ctypes.c_float
     g_libtesseract.TessDeleteText.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessDeleteText.restype = None
@@ -1216,14 +1382,13 @@ if g_libtesseract:
         ]
         g_libtesseract.TessBaseAPIDetectOrientationScript.restype = ctypes.c_bool
     else:
-        g_libtesseract.TessBaseAPIDetectOS.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(OSResults),
-        ]
+        g_libtesseract.TessBaseAPIDetectOS.argtypes = [ctypes.c_void_p, ctypes.POINTER(OSResults)]
         g_libtesseract.TessBaseAPIDetectOS.restype = ctypes.c_bool
 
 
-def raw_init(lang: str | None = None):
+def raw_init(
+    lang: str | None = None,
+):
 
     assert g_libtesseract
     if raw_get_version() == "4.0.0":
@@ -1240,7 +1405,9 @@ def raw_init(lang: str | None = None):
     return handle
 
 
-def raw_cleanup(handle: Any) -> None:
+def raw_cleanup(
+    handle: Any,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessBaseAPIDelete(ctypes.c_void_p(handle))
 
@@ -1255,7 +1422,9 @@ def raw_get_version() -> str:
     return g_libtesseract.TessVersion().decode("utf-8")
 
 
-def raw_get_available_languages(handle: Any):
+def raw_get_available_languages(
+    handle: Any,
+):
     assert g_libtesseract is not None
     langs = []
     c_langs = g_libtesseract.TessBaseAPIGetAvailableLanguagesAsVector(ctypes.c_void_p(handle))
@@ -1266,29 +1435,43 @@ def raw_get_available_languages(handle: Any):
     return langs
 
 
-def raw_set_is_numeric(handle: Any, mode: bool) -> None:
+def raw_set_is_numeric(
+    handle: Any,
+    mode: bool,
+) -> None:
     assert g_libtesseract is not None
     wl = b"0123456789." if mode else b""
     g_libtesseract.TessBaseAPISetVariable(ctypes.c_void_p(handle), b"tessedit_char_whitelist", wl)
 
 
-def raw_set_debug_file(handle: Any, filename: str | bytes) -> None:
+def raw_set_debug_file(
+    handle: Any,
+    filename: str | bytes,
+) -> None:
     assert g_libtesseract is not None
     filename_bytes = filename if isinstance(filename, bytes) else filename.encode("utf-8")
     g_libtesseract.TessBaseAPISetVariable(ctypes.c_void_p(handle), b"debug_file", filename_bytes)
 
 
-def raw_set_page_seg_mode(handle: Any, mode: int) -> None:
+def raw_set_page_seg_mode(
+    handle: Any,
+    mode: int,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessBaseAPISetPageSegMode(ctypes.c_void_p(handle), ctypes.c_int(mode))
 
 
-def raw_init_for_analyse_page(handle: Any) -> None:
+def raw_init_for_analyse_page(
+    handle: Any,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessBaseAPIInitForAnalysePage(ctypes.c_void_p(handle))
 
 
-def raw_set_image(handle: Any, image: Any) -> None:
+def raw_set_image(
+    handle: Any,
+    image: Any,
+) -> None:
     assert g_libtesseract is not None
     image = image.convert("RGB")
     image.load()
@@ -1305,17 +1488,23 @@ def raw_set_image(handle: Any, image: Any) -> None:
     g_libtesseract.TessBaseAPISetSourceResolution(ctypes.c_void_p(handle), dpi)
 
 
-def raw_recognize(handle: Any):
+def raw_recognize(
+    handle: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessBaseAPIRecognize(ctypes.c_void_p(handle), ctypes.c_void_p(None))
 
 
-def raw_analyse_layout(handle: Any):
+def raw_analyse_layout(
+    handle: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessBaseAPIAnalyseLayout(ctypes.c_void_p(handle))
 
 
-def raw_get_utf8_text(handle: Any) -> str:
+def raw_get_utf8_text(
+    handle: Any,
+) -> str:
     assert g_libtesseract is not None
     ptr = g_libtesseract.TessBaseAPIGetUTF8Text(ctypes.c_void_p(handle))
     raw_val = ctypes.cast(ptr, ctypes.c_char_p).value
@@ -1324,32 +1513,49 @@ def raw_get_utf8_text(handle: Any) -> str:
     return val
 
 
-def raw_page_iterator_delete(iterator: Any):
+def raw_page_iterator_delete(
+    iterator: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessPageIteratorDelete(ctypes.c_void_p(iterator))
 
 
-def raw_page_iterator_next(iterator: Any, level: int):
+def raw_page_iterator_next(
+    iterator: Any,
+    level: int,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessPageIteratorNext(ctypes.c_void_p(iterator), level)
 
 
-def raw_page_iterator_is_at_beginning_of(iterator: Any, level: int):
+def raw_page_iterator_is_at_beginning_of(
+    iterator: Any,
+    level: int,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessPageIteratorIsAtBeginningOf(ctypes.c_void_p(iterator), level)
 
 
-def raw_page_iterator_is_at_final_element(iterator: Any, level: int, element: Any):
+def raw_page_iterator_is_at_final_element(
+    iterator: Any,
+    level: int,
+    element: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessPageIteratorIsAtFinalElement(ctypes.c_void_p(iterator), level, element)
 
 
-def raw_page_iterator_block_type(iterator: Any):
+def raw_page_iterator_block_type(
+    iterator: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessPageIteratorBlockType(ctypes.c_void_p(iterator))
 
 
-def raw_page_iterator_bounding_box(iterator: Any, level: int) -> tuple:
+def raw_page_iterator_bounding_box(
+    iterator: Any,
+    level: int,
+) -> tuple:
     assert g_libtesseract is not None
     left = ctypes.c_int(0)
     top = ctypes.c_int(0)
@@ -1368,7 +1574,9 @@ def raw_page_iterator_bounding_box(iterator: Any, level: int) -> tuple:
     return (True, (left.value, top.value, right.value, bottom.value))
 
 
-def raw_page_iterator_orientation(iterator: Any) -> dict:
+def raw_page_iterator_orientation(
+    iterator: Any,
+) -> dict:
     assert g_libtesseract is not None
     orientation = ctypes.c_int(0)
     writing_direction = ctypes.c_int(0)
@@ -1389,17 +1597,24 @@ def raw_page_iterator_orientation(iterator: Any) -> dict:
     }
 
 
-def raw_get_iterator(handle: Any):
+def raw_get_iterator(
+    handle: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessBaseAPIGetIterator(ctypes.c_void_p(handle))
 
 
-def raw_result_iterator_get_page_iterator(res_iterator: Any):
+def raw_result_iterator_get_page_iterator(
+    res_iterator: Any,
+):
     assert g_libtesseract is not None
     return g_libtesseract.TessResultIteratorGetPageIterator(ctypes.c_void_p(res_iterator))
 
 
-def raw_result_iterator_get_utf8_text(iterator: Any, level: int) -> str | None:
+def raw_result_iterator_get_utf8_text(
+    iterator: Any,
+    level: int,
+) -> str | None:
     assert g_libtesseract is not None
     ptr = g_libtesseract.TessResultIteratorGetUTF8Text(ctypes.c_void_p(iterator), level)
     if ptr is None:
@@ -1410,7 +1625,10 @@ def raw_result_iterator_get_utf8_text(iterator: Any, level: int) -> str | None:
     return val
 
 
-def raw_result_iterator_get_confidence(iterator: Any, level: int):
+def raw_result_iterator_get_confidence(
+    iterator: Any,
+    level: int,
+):
     assert g_libtesseract is not None
     ptr = g_libtesseract.TessResultIteratorConfidence(ctypes.c_void_p(iterator), level)
     if ptr is None:
@@ -1418,62 +1636,66 @@ def raw_result_iterator_get_confidence(iterator: Any, level: int):
     return ctypes.c_float(ptr).value
 
 
-def raw_detect_os(handle: Any) -> dict:
+def raw_detect_os(
+    handle: Any,
+) -> dict:
     assert g_libtesseract is not None
     if hasattr(g_libtesseract, "TessBaseAPIDetectOrientationScript"):
         orientation_deg = ctypes.c_int(0)
         orientation_confidence = ctypes.c_float(0.0)
         r = g_libtesseract.TessBaseAPIDetectOrientationScript(
-            ctypes.c_void_p(handle),
-            ctypes.byref(orientation_deg),
-            ctypes.byref(orientation_confidence),
-            None,
-            None,
+            ctypes.c_void_p(handle), ctypes.byref(orientation_deg), ctypes.byref(orientation_confidence), None, None
         )
         if not r:
             msg = "detect_orientation failed"
-            raise TesseractError(
-                msg,
-                "TessBaseAPIDetectOrientationScript() failed",
-            )
-        return {
-            "orientation": round(orientation_deg.value / 90),
-            "confidence": orientation_confidence.value,
-        }
+            raise TesseractError(msg, "TessBaseAPIDetectOrientationScript() failed")
+        return {"orientation": round(orientation_deg.value / 90), "confidence": orientation_confidence.value}
     else:
         results = OSResults()
         r = g_libtesseract.TessBaseAPIDetectOS(ctypes.c_void_p(handle), ctypes.pointer(results))
         if not r:
             msg = "detect_orientation failed"
             raise TesseractError(msg, "TessBaseAPIDetectOS() failed")
-        return {
-            "orientation": results.best_orientation_id,
-            "confidence": results.best_oconfidence,
-        }
+        return {"orientation": results.best_orientation_id, "confidence": results.best_oconfidence}
 
 
-def raw_set_input_name(handle: Any, input_file: str | Path) -> None:
+def raw_set_input_name(
+    handle: Any,
+    input_file: str | Path,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessBaseAPISetInputName(ctypes.c_void_p(handle), os.fsencode(input_file))
 
 
-def raw_init_pdf_renderer(handle: Any, output_file: str | Path, textonly: Any):
+def raw_init_pdf_renderer(
+    handle: Any,
+    output_file: str | Path,
+    textonly: Any,
+):
     assert g_libtesseract is not None
     tessdata_dir = g_libtesseract.TessBaseAPIGetDatapath(handle)
     return g_libtesseract.TessPDFRendererCreate(os.fsencode(output_file), tessdata_dir, ctypes.c_bool(textonly))
 
 
-def raw_begin_document(renderer: Any, doc_name: str) -> None:
+def raw_begin_document(
+    renderer: Any,
+    doc_name: str,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessResultRendererBeginDocument(ctypes.c_void_p(renderer), doc_name.encode())
 
 
-def raw_add_renderer_image(handle: Any, renderer: Any) -> None:
+def raw_add_renderer_image(
+    handle: Any,
+    renderer: Any,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessResultRendererAddImage(ctypes.c_void_p(renderer), ctypes.c_void_p(handle))
 
 
-def raw_end_document(renderer: Any) -> None:
+def raw_end_document(
+    renderer: Any,
+) -> None:
     assert g_libtesseract is not None
     g_libtesseract.TessResultRendererEndDocument(ctypes.c_void_p(renderer))
 
@@ -1483,7 +1705,10 @@ def libtess_can_detect_orientation() -> bool:
     return "osd" in libtess_get_available_languages()
 
 
-def libtess_detect_orientation(image: Any, lang: str | None = None) -> dict:
+def libtess_detect_orientation(
+    image: Any,
+    lang: str | None = None,
+) -> dict:
     handle = raw_init(lang="osd")
     try:
         raw_set_page_seg_mode(handle, PageSegMode.OSD_ONLY)
@@ -1508,20 +1733,20 @@ def libtess_get_name() -> str:
 
 
 def libtess_get_available_builders() -> list:
-    return [
-        TextBuilder,
-        WordBoxBuilder,
-        DigitBuilder,
-        LineBoxBuilder,
-        DigitLineBoxBuilder,
-    ]
+    return [TextBuilder, WordBoxBuilder, DigitBuilder, LineBoxBuilder, DigitLineBoxBuilder]
 
 
-def _tess_box_to_pyocr_box(box: Sequence[Any]) -> tuple:
+def _tess_box_to_pyocr_box(
+    box: Sequence[Any],
+) -> tuple:
     return ((box[0], box[1]), (box[2], box[3]))
 
 
-def libtess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
+def libtess_image_to_string(
+    image: Any,
+    lang: str | None = None,
+    builder: BaseBuilder | None = None,
+) -> Any:
     if builder is None:
         builder = TextBuilder()
     handle = raw_init(lang=lang)
@@ -1578,34 +1803,50 @@ def libtess_image_to_pdf(
 
 
 class LibtesseractPdfBuilder:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.images = []
         self.output_file = None
         self.lang = None
         self.text_only = False
 
-    def set_lang(self, lang: str | None):
+    def set_lang(
+        self,
+        lang: str | None,
+    ):
         "Set lang."
         self.lang = lang
         return self
 
-    def set_output_file(self, output_file: str | Path):
+    def set_output_file(
+        self,
+        output_file: str | Path,
+    ):
         "Set output file."
         self.output_file = output_file
         return self
 
-    def set_text_only(self, text_only: Any):
+    def set_text_only(
+        self,
+        text_only: Any,
+    ):
         "Set text only."
         self.text_only = text_only
         return self
 
-    def add_image(self, img: Any):
+    def add_image(
+        self,
+        img: Any,
+    ):
         "Add image."
         self.images.append(img)
         return self
 
-    def __validate(self) -> None:
+    def __validate(
+        self,
+    ) -> None:
         if len(self.images) < 1:
             msg = "At least one image is required to build the pdf!"
             raise ValueError(msg)
@@ -1613,7 +1854,9 @@ class LibtesseractPdfBuilder:
             msg = "An output-file is required to build the pdf!"
             raise ValueError(msg)
 
-    def build(self) -> None:
+    def build(
+        self,
+    ) -> None:
         self.__validate()
         assert self.output_file is not None
         handle = raw_init(lang=self.lang)
@@ -1687,12 +1930,18 @@ def cun_get_available_builders() -> list:
     return [TextBuilder, WordBoxBuilder, LineBoxBuilder]
 
 
-def _cun_temp_file(suffix: str):
+def _cun_temp_file(
+    suffix: str,
+):
 
     return tempfile.NamedTemporaryFile(prefix="cuneiform_", suffix=suffix)
 
 
-def cun_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
+def cun_image_to_string(
+    image: Any,
+    lang: str | None = None,
+    builder: BaseBuilder | None = None,
+) -> Any:
 
     if builder is None:
         builder = TextBuilder()
@@ -1810,14 +2059,12 @@ _BUILDERS: dict[str, Any] = {
     "digit_line": DigitLineBoxBuilder,
     "char": CharBoxBuilder,
 }
-_TOOLS_BY_NAME: dict[str, Any] = {
-    "tesseract": tesseract_ns,
-    "libtesseract": libtesseract_ns,
-    "cuneiform": cuneiform_ns,
-}
+_TOOLS_BY_NAME: dict[str, Any] = {"tesseract": tesseract_ns, "libtesseract": libtesseract_ns, "cuneiform": cuneiform_ns}
 
 
-def _load_image(path: str | Path) -> Any:
+def _load_image(
+    path: str | Path,
+) -> Any:
     try:
         from PIL import Image
     except ImportError:
@@ -1826,7 +2073,9 @@ def _load_image(path: str | Path) -> Any:
     return Image.open(path)
 
 
-def _print_result(result: Any) -> None:
+def _print_result(
+    result: Any,
+) -> None:
     if isinstance(result, str):
         sys.stdout.write(result)
         if not result.endswith("\n"):
@@ -1836,7 +2085,9 @@ def _print_result(result: Any) -> None:
         sys.stdout.write(str(item) + "\n")
 
 
-def _cmd_tools(args: argparse.Namespace) -> None:
+def _cmd_tools(
+    args: argparse.Namespace,
+) -> None:
     for tool in TOOLS:
         status = "available" if tool.is_available() else "unavailable"
         try:
@@ -1848,7 +2099,9 @@ def _cmd_tools(args: argparse.Namespace) -> None:
         print(f"{name}\t{status}\t{ver}")
 
 
-def _cmd_langs(args: argparse.Namespace) -> None:
+def _cmd_langs(
+    args: argparse.Namespace,
+) -> None:
     tool = _TOOLS_BY_NAME[args.tool]
     if not tool.is_available():
         msg = f"tool {args.tool} is not available"
@@ -1857,7 +2110,9 @@ def _cmd_langs(args: argparse.Namespace) -> None:
         print(lang)
 
 
-def _cmd_orientation(args: argparse.Namespace) -> None:
+def _cmd_orientation(
+    args: argparse.Namespace,
+) -> None:
     tool = _TOOLS_BY_NAME[args.tool]
     if not tool.is_available():
         msg = f"tool {args.tool} is not available"
@@ -1871,7 +2126,9 @@ def _cmd_orientation(args: argparse.Namespace) -> None:
     print(f"confidence: {result['confidence']}")
 
 
-def _cmd_ocr(args: argparse.Namespace) -> None:
+def _cmd_ocr(
+    args: argparse.Namespace,
+) -> None:
     tool = _TOOLS_BY_NAME[args.tool]
     if not tool.is_available():
         msg = f"tool {args.tool} is not available"
@@ -1917,7 +2174,9 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     "Run the command-line interface."
     parser = _build_parser()
     args = parser.parse_args(argv)

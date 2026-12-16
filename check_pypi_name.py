@@ -145,7 +145,9 @@ class Status(str, Enum):
     REJECTED_SIMILAR = "REJECTED_SIMILAR"
 
     @property
-    def exit_code(self) -> int:
+    def exit_code(
+        self,
+    ) -> int:
         """Return the exit code."""
         if self is Status.AVAILABLE:
             return 0
@@ -223,7 +225,9 @@ class CheckResult:
     recommendations: list[Recommendation] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(
+        self,
+    ) -> dict[str, Any]:
         """Convert to dict."""
 
         return {
@@ -239,7 +243,9 @@ class CheckResult:
             "errors": list(self.errors),
         }
 
-    def to_json(self) -> str:
+    def to_json(
+        self,
+    ) -> str:
         """Convert to json."""
 
         return json.dumps(self.to_dict(), sort_keys=True, indent=2)
@@ -253,12 +259,16 @@ PEP508_NAME_RE = re.compile(r"^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9._-]*[a-zA-Z0-9
 PEP503_SEP_RE = re.compile(r"[-_.]+")
 
 
-def normalize_name(name: str) -> str:
+def normalize_name(
+    name: str,
+) -> str:
     """Normalize name."""
     return PEP503_SEP_RE.sub("-", name).lower()
 
 
-def validate_name(name: str) -> list[str]:
+def validate_name(
+    name: str,
+) -> list[str]:
     """Validate name."""
 
     if not name:
@@ -290,7 +300,9 @@ def validate_name(name: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _compute_file_sha256(path: Path) -> str:
+def _compute_file_sha256(
+    path: Path,
+) -> str:
 
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -299,7 +311,9 @@ def _compute_file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _parse_line_entry(line: str) -> str | None:
+def _parse_line_entry(
+    line: str,
+) -> str | None:
 
     stripped = line.strip()
     if not stripped:
@@ -314,7 +328,9 @@ def _parse_line_entry(line: str) -> str | None:
     return None
 
 
-def _stream_parse_pip_json(path: Path) -> list[str]:
+def _stream_parse_pip_json(
+    path: Path,
+) -> list[str]:
 
     names: list[str] = []
     seen: set[str] = set()
@@ -354,11 +370,16 @@ class LocalIndex:
     cache_hit: bool
     load_time_ms: float
 
-    def __contains__(self, name: str) -> bool:
+    def __contains__(
+        self,
+        name: str,
+    ) -> bool:
         """Return whether the supplied item is present."""
         return normalize_name(name) in self.names_set
 
-    def stats(self) -> IndexStats:
+    def stats(
+        self,
+    ) -> IndexStats:
         return IndexStats(
             source_path=str(self.source_path),
             exists=True,
@@ -371,7 +392,9 @@ class LocalIndex:
         )
 
 
-def resolve_index_path(index_path: Path | str | None = None) -> Path:
+def resolve_index_path(
+    index_path: Path | str | None = None,
+) -> Path:
     """Resolve index path."""
     if index_path is not None:
         return Path(index_path)
@@ -394,7 +417,10 @@ def _cache_file_path(
     return cache_dir / f"index-{key}.{ext}"
 
 
-def _write_cache(cache_path: Path, names: list[str]) -> None:
+def _write_cache(
+    cache_path: Path,
+    names: list[str],
+) -> None:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = cache_path.with_suffix(cache_path.suffix + ".tmp")
     if msgpack is not None:
@@ -405,7 +431,9 @@ def _write_cache(cache_path: Path, names: list[str]) -> None:
     tmp_path.replace(cache_path)
 
 
-def _read_cache(cache_path: Path) -> list[str] | None:
+def _read_cache(
+    cache_path: Path,
+) -> list[str] | None:
     if not cache_path.exists():
         return None
     try:
@@ -492,11 +520,7 @@ def get_index(
     global _DEFAULT_INDEX, _DEFAULT_INDEX_LOADED
     if index_path is None and not force_rebuild and not strict and _DEFAULT_INDEX_LOADED:
         return _DEFAULT_INDEX
-    loaded = load_local_index(
-        index_path=index_path,
-        force_rebuild=force_rebuild,
-        strict=strict,
-    )
+    loaded = load_local_index(index_path=index_path, force_rebuild=force_rebuild, strict=strict)
     if index_path is None and not strict:
         _DEFAULT_INDEX = loaded
         _DEFAULT_INDEX_LOADED = True
@@ -514,7 +538,11 @@ def reset_index_singleton() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _matches_affix_rule(norm_query: str, norm_candidate: str, affixes: tuple[str, ...]) -> str | None:
+def _matches_affix_rule(
+    norm_query: str,
+    norm_candidate: str,
+    affixes: tuple[str, ...],
+) -> str | None:
     for affix in affixes:
         if affix.endswith("-"):
             if norm_candidate == f"{affix}{norm_query}" or norm_query == f"{affix}{norm_candidate}":
@@ -543,46 +571,22 @@ def evaluate_candidate_similarity(
     norm_c = normalize_name(candidate)
     if not norm_c or norm_c == norm_q:
         if norm_c == norm_q and query.lower() != candidate.lower():
-            return Match(
-                name=candidate,
-                normalized=norm_c,
-                reason="separator variant",
-                distance=0,
-                origin=origin,
-            )
+            return Match(name=candidate, normalized=norm_c, reason="separator variant", distance=0, origin=origin)
         return None
 
     dist = int(Levenshtein.distance(norm_q, norm_c))
 
     if config.check_separators and norm_q.replace("-", "") == norm_c.replace("-", ""):
-        return Match(
-            name=candidate,
-            normalized=norm_c,
-            reason="separator variant",
-            distance=dist,
-            origin=origin,
-        )
+        return Match(name=candidate, normalized=norm_c, reason="separator variant", distance=dist, origin=origin)
 
     if config.check_affixes:
         affix_reason = _matches_affix_rule(norm_q, norm_c, config.affixes)
         if affix_reason is not None:
-            return Match(
-                name=candidate,
-                normalized=norm_c,
-                reason=affix_reason,
-                distance=dist,
-                origin=origin,
-            )
+            return Match(name=candidate, normalized=norm_c, reason=affix_reason, distance=dist, origin=origin)
 
     if dist <= config.max_edit_distance:
         reason = "edit distance 1" if dist == 1 else f"edit distance {dist}"
-        return Match(
-            name=candidate,
-            normalized=norm_c,
-            reason=reason,
-            distance=dist,
-            origin=origin,
-        )
+        return Match(name=candidate, normalized=norm_c, reason=reason, distance=dist, origin=origin)
 
     return None
 
@@ -603,19 +607,11 @@ def scan_local_index_similarity(
 
     if norm_q in index.names_set:
         matches_by_norm[norm_q] = Match(
-            name=norm_q,
-            normalized=norm_q,
-            reason="exact match",
-            distance=0,
-            origin="local_index",
+            name=norm_q, normalized=norm_q, reason="exact match", distance=0, origin="local_index"
         )
 
     fuzzy_hits = process.extract(
-        norm_q,
-        index.names_list,
-        scorer=Levenshtein.distance,
-        limit=limit,
-        score_cutoff=config.max_edit_distance,
+        norm_q, index.names_list, scorer=Levenshtein.distance, limit=limit, score_cutoff=config.max_edit_distance
     )
     for cand_name, _score, _idx in fuzzy_hits:
         if cand_name in matches_by_norm:
@@ -644,23 +640,24 @@ def scan_local_index_similarity(
                 if affix_reason is not None:
                     dist = int(Levenshtein.distance(norm_q, cand_name))
                     matches_by_norm[cand_name] = Match(
-                        name=cand_name,
-                        normalized=cand_name,
-                        reason=affix_reason,
-                        distance=dist,
-                        origin="local_index",
+                        name=cand_name, normalized=cand_name, reason=affix_reason, distance=dist, origin="local_index"
                     )
 
-    return sorted(matches_by_norm.values(), key=lambda m: (m.distance, m.normalized))
+    return sorted(matches_by_norm.values(), key=lambda m,: (m.distance, m.normalized))
 
 
-def generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]:
+def generate_probe_variants(
+    query: str,
+    config: SimilarityConfig,
+) -> list[str]:
     """Generate probe variants."""
     norm_q = normalize_name(query)
     variants: list[str] = []
     seen: set[str] = {norm_q}
 
-    def add(val: str) -> None:
+    def add(
+        val: str,
+    ) -> None:
         n = normalize_name(val)
         if n and len(n) >= 2 and n not in seen:
             seen.add(n)
@@ -695,7 +692,11 @@ def generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]:
     return variants
 
 
-def classify_verdict(*, exact_exists_on_pypi: bool | None, matches: list[Match]) -> Status:
+def classify_verdict(
+    *,
+    exact_exists_on_pypi: bool | None,
+    matches: list[Match],
+) -> Status:
     """Classify verdict."""
     if exact_exists_on_pypi is True:
         return Status.TAKEN
@@ -710,13 +711,7 @@ def classify_verdict(*, exact_exists_on_pypi: bool | None, matches: list[Match])
 # Recommendation Engine
 # ---------------------------------------------------------------------------
 
-STRATEGY_PRIORITY: dict[str, int] = {
-    "separator": 0,
-    "suffix": 1,
-    "prefix": 2,
-    "synonym": 3,
-    "abbreviation": 4,
-}
+STRATEGY_PRIORITY: dict[str, int] = {"separator": 0, "suffix": 1, "prefix": 2, "synonym": 3, "abbreviation": 4}
 
 
 @dataclass(slots=True)
@@ -726,7 +721,9 @@ class _Candidate:
     strategy: str
 
 
-def _abbreviate_conservative(token: str) -> str | None:
+def _abbreviate_conservative(
+    token: str,
+) -> str | None:
     if len(token) < 5:
         return None
     vowels = set("aeiou")
@@ -749,7 +746,10 @@ def generate_candidates(
     candidates: list[_Candidate] = []
     seen: set[str] = {norm_q}
 
-    def add(raw: str, strategy: str) -> None:
+    def add(
+        raw: str,
+        strategy: str,
+    ) -> None:
         if len(candidates) >= max_candidates:
             return
         cand_norm = normalize_name(raw)
@@ -815,7 +815,10 @@ def _fails_phase_a_local(
     return evaluate_candidate_similarity(query_norm, cand_norm, config, origin="local_index") is not None
 
 
-def _score_recommendation(query_norm: str, cand: _Candidate) -> float:
+def _score_recommendation(
+    query_norm: str,
+    cand: _Candidate,
+) -> float:
     from rapidfuzz.distance import Levenshtein
 
     dist = int(Levenshtein.distance(query_norm, cand.normalized))
@@ -872,7 +875,7 @@ async def recommend_alternatives(
         )
 
     accepted.sort(
-        key=lambda r: (
+        key=lambda r,: (
             -r.score,
             int(Levenshtein.distance(norm_q, r.normalized)),
             STRATEGY_PRIORITY.get(r.strategy, 5),
@@ -889,12 +892,17 @@ async def recommend_alternatives(
 
 
 class _RetryableStatusError(Exception):
-    def __init__(self, status_code: int) -> None:
+    def __init__(
+        self,
+        status_code: int,
+    ) -> None:
         self.status_code = status_code
         super().__init__(f"Retryable HTTP status {status_code}")
 
 
-def _is_retryable(exc: BaseException) -> bool:
+def _is_retryable(
+    exc: BaseException,
+) -> bool:
     return isinstance(exc, (_RetryableStatusError, httpx.TimeoutException, httpx.TransportError))
 
 
@@ -929,19 +937,30 @@ class PyPIClient:
         self._semaphore = asyncio.Semaphore(self.concurrency)
         self._cache: OrderedDict[str, PyPIProjectInfo] = OrderedDict()
 
-    def _cache_get(self, key: str) -> PyPIProjectInfo | None:
+    def _cache_get(
+        self,
+        key: str,
+    ) -> PyPIProjectInfo | None:
         if key not in self._cache:
             return None
         self._cache.move_to_end(key)
         return self._cache[key]
 
-    def _cache_put(self, key: str, value: PyPIProjectInfo) -> None:
+    def _cache_put(
+        self,
+        key: str,
+        value: PyPIProjectInfo,
+    ) -> None:
         self._cache[key] = value
         self._cache.move_to_end(key)
         while len(self._cache) > self.cache_size:
             self._cache.popitem(last=False)
 
-    async def _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
+    async def _fetch_once(
+        self,
+        client: httpx.AsyncClient,
+        norm_name: str,
+    ) -> PyPIProjectInfo:
         from tenacity import AsyncRetrying
 
         url = f"{self.base_url}/{norm_name}/json"
@@ -970,7 +989,11 @@ class PyPIClient:
                 raise PyPIClientError(f"Unexpected HTTP status {response.status_code} from PyPI for '{norm_name}'.")
         raise PyPIClientError(f"Failed to query PyPI for '{norm_name}'.")
 
-    async def lookup(self, name: str, client: httpx.AsyncClient | None = None) -> PyPIProjectInfo:
+    async def lookup(
+        self,
+        name: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> PyPIProjectInfo:
         norm = normalize_name(name)
         cached = self._cache_get(norm)
         if cached is not None:
@@ -987,9 +1010,7 @@ class PyPIClient:
                     result = await self._fetch_once(client, norm)
                 else:
                     async with httpx.AsyncClient(
-                        timeout=self.timeout,
-                        headers=headers,
-                        transport=self._transport,
+                        timeout=self.timeout, headers=headers, transport=self._transport
                     ) as owned_client:
                         result = await self._fetch_once(owned_client, norm)
             except PyPIClientError:
@@ -1006,7 +1027,11 @@ class PyPIClient:
         self._cache_put(norm, result)
         return result
 
-    async def exists(self, name: str, client: httpx.AsyncClient | None = None) -> bool:
+    async def exists(
+        self,
+        name: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> bool:
         info = await self.lookup(name, client=client)
         return info.exists
 
@@ -1146,16 +1171,14 @@ async def _run_check(
     if should_recommend:
         if source == SourceMode.LOCAL:
             recommendations = await recommend_alternatives(
-                name,
-                limit=limit,
-                config=sim_cfg,
-                local_index=local_idx,
-                offline_only=True,
+                name, limit=limit, config=sim_cfg, local_index=local_idx, offline_only=True
             )
         else:
             async with httpx.AsyncClient(timeout=timeout, headers=headers) as http_client:
 
-                async def _exists_check(cand: str) -> bool:
+                async def _exists_check(
+                    cand: str,
+                ) -> bool:
                     return await client.exists(cand, client=http_client)
 
                 recommendations = await recommend_alternatives(
@@ -1184,7 +1207,9 @@ async def _run_check(
 # ---------------------------------------------------------------------------
 
 
-def _render_human(result: CheckResult) -> None:
+def _render_human(
+    result: CheckResult,
+) -> None:
     print(f"STATUS: {result.status.value} ({result.normalized})")
 
     source_desc = {
@@ -1223,13 +1248,17 @@ def _render_human(result: CheckResult) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _configure_logging(verbose: bool) -> None:
+def _configure_logging(
+    verbose: bool,
+) -> None:
     level = "DEBUG" if verbose else "WARNING"
     logger.remove()
     logger.add(sys.stderr, level=level, format="{level}: {message}")
 
 
-def _cmd_check(args: argparse.Namespace) -> int:
+def _cmd_check(
+    args: argparse.Namespace,
+) -> int:
 
     _configure_logging(args.verbose)
     recommend = None
@@ -1255,23 +1284,13 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return result.status.exit_code
     except ValidationError as exc:
         if args.json:
-            print(
-                json.dumps(
-                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
-                    sort_keys=True,
-                )
-            )
+            print(json.dumps({"schema_version": SCHEMA_VERSION, "error": str(exc)}, sort_keys=True))
         else:
             print(f"Invalid input: {exc}", file=sys.stderr)
         return 3
     except (PyPIClientError, IndexLoadError) as exc:
         if args.json:
-            print(
-                json.dumps(
-                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
-                    sort_keys=True,
-                )
-            )
+            print(json.dumps({"schema_version": SCHEMA_VERSION, "error": str(exc)}, sort_keys=True))
         else:
             print(f"Error: {exc}", file=sys.stderr)
         return 4
@@ -1279,21 +1298,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
         if args.verbose:
             raise
         if args.json:
-            print(
-                json.dumps(
-                    {"schema_version": SCHEMA_VERSION, "error": str(exc)},
-                    sort_keys=True,
-                )
-            )
+            print(json.dumps({"schema_version": SCHEMA_VERSION, "error": str(exc)}, sort_keys=True))
         else:
-            print(
-                f"Internal error: {exc} (report issues at {GITHUB_ISSUES_URL})",
-                file=sys.stderr,
-            )
+            print(f"Internal error: {exc} (report issues at {GITHUB_ISSUES_URL})", file=sys.stderr)
         return 5
 
 
-def _cmd_index(args: argparse.Namespace) -> int:
+def _cmd_index(
+    args: argparse.Namespace,
+) -> int:
 
     _configure_logging(args.verbose)
     try:
@@ -1332,23 +1345,15 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="pkgname",
-        description="Check PyPI package name availability, similarity, and alternative recommendations.",
+        prog="pkgname", description="Check PyPI package name availability, similarity, and alternative recommendations."
     )
     parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"pkgname {__version__}",
-        help="Print version and exit.",
+        "-V", "--version", action="version", version=f"pkgname {__version__}", help="Print version and exit."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # -- check ---------------------------------------------------------------
-    p_check = sub.add_parser(
-        "check",
-        help="Check whether NAME is available on PyPI and suggest alternatives if not.",
-    )
+    p_check = sub.add_parser("check", help="Check whether NAME is available on PyPI and suggest alternatives if not.")
     p_check.add_argument("name", help="Candidate PyPI package name.")
     p_check.add_argument(
         "-s",
@@ -1364,26 +1369,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to pip.json (default: /sdcard/data/pip.json or $PKGNAME_INDEX).",
     )
+    p_check.add_argument("-j", "--json", action="store_true", help="Emit machine-readable JSON only.")
     p_check.add_argument(
-        "-j",
-        "--json",
-        action="store_true",
-        help="Emit machine-readable JSON only.",
+        "-r", "--recommend", dest="recommend", action="store_true", default=None, help="Force recommendations."
     )
     p_check.add_argument(
-        "-r",
-        "--recommend",
-        dest="recommend",
-        action="store_true",
-        default=None,
-        help="Force recommendations.",
-    )
-    p_check.add_argument(
-        "-n",
-        "--no-recommend",
-        dest="recommend",
-        action="store_false",
-        help="Disable recommendations.",
+        "-n", "--no-recommend", dest="recommend", action="store_false", help="Disable recommendations."
     )
     p_check.add_argument(
         "-l",
@@ -1404,12 +1395,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Levenshtein threshold (0-10, default: 2).",
     )
     p_check.add_argument(
-        "-t",
-        "--timeout",
-        type=float,
-        default=10.0,
-        metavar="SEC",
-        help="Per-request timeout seconds (default: 10.0).",
+        "-t", "--timeout", type=float, default=10.0, metavar="SEC", help="Per-request timeout seconds (default: 10.0)."
     )
     p_check.add_argument(
         "-c",
@@ -1420,47 +1406,23 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Max in-flight requests (1-100, default: 10).",
     )
-    p_check.add_argument(
-        "--verbose",
-        "-v",
-        action="store_true",
-        help="Verbose logging to stderr.",
-    )
+    p_check.add_argument("--verbose", "-v", action="store_true", help="Verbose logging to stderr.")
     p_check.set_defaults(func=_cmd_check)
 
     # -- index ---------------------------------------------------------------
     p_index = sub.add_parser("index", help="Inspect or rebuild the local piwheels index cache.")
-    p_index.add_argument(
-        "-I",
-        "--index",
-        type=Path,
-        default=None,
-        help="Path to pip.json.",
-    )
-    p_index.add_argument(
-        "-R",
-        "--rebuild",
-        action="store_true",
-        help="Force cache rebuild (ignore mtime/sha).",
-    )
-    p_index.add_argument(
-        "-J",
-        "--json",
-        action="store_true",
-        help="Machine-readable output.",
-    )
-    p_index.add_argument(
-        "--verbose",
-        "-v",
-        action="store_true",
-        help="Verbose logging to stderr.",
-    )
+    p_index.add_argument("-I", "--index", type=Path, default=None, help="Path to pip.json.")
+    p_index.add_argument("-R", "--rebuild", action="store_true", help="Force cache rebuild (ignore mtime/sha).")
+    p_index.add_argument("-J", "--json", action="store_true", help="Machine-readable output.")
+    p_index.add_argument("--verbose", "-v", action="store_true", help="Verbose logging to stderr.")
     p_index.set_defaults(func=_cmd_index)
 
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     """Run the command-line interface."""
     parser = _build_parser()
     args = parser.parse_args(argv)

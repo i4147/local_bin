@@ -22,7 +22,10 @@ SCRIPT_RE = re.compile(r"[ \t]*<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>[ \t]
 seen: dict[str, Any] = {}  # hash -> relative asset path (dedupe across all files)
 
 
-def asset_for(kind: str, content: str) -> Path:
+def asset_for(
+    kind: str,
+    content: str,
+) -> Path:
     """Return path in assets/ for content, writing file only on first occurrence."""
     h = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
     d = CSS_DIR if kind == "css" else JS_DIR
@@ -35,13 +38,18 @@ def asset_for(kind: str, content: str) -> Path:
     return path
 
 
-def rel_link(target: Path, html_path: Path) -> str:
+def rel_link(
+    target: Path,
+    html_path: Path,
+) -> str:
     """Relative link from the HTML file to the asset."""
 
     return Path(relpath(target, html_path.parent)).as_posix()
 
 
-def process(html_path: Path) -> str:
+def process(
+    html_path: Path,
+) -> str:
     try:
         html = html_path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError) as e:
@@ -49,7 +57,9 @@ def process(html_path: Path) -> str:
 
     changed = False
 
-    def sub_style(m: re.Match[str]) -> str:
+    def sub_style(
+        m: re.Match[str],
+    ) -> str:
         nonlocal changed
         content = m.group(1).strip()
         if not content:
@@ -58,7 +68,9 @@ def process(html_path: Path) -> str:
         href = rel_link(asset_for("css", content), html_path)
         return f'<link rel="stylesheet" href="{href}">\n'
 
-    def sub_script(m: re.Match[str]) -> str:
+    def sub_script(
+        m: re.Match[str],
+    ) -> str:
         nonlocal changed
         content = m.group(1).strip()
         if not content:

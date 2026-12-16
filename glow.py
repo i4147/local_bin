@@ -78,11 +78,7 @@ DEFAULT_MAX_BYTES: Final = 25 * 1024 * 1024
 HTML_EXTS: Final = frozenset({".html", ".htm", ".xhtml", ".shtml"})
 DOC_EXTS: Final = frozenset({".md", ".markdown", ".mdown", ".mkd", ".mdx", ".txt", ".html", ".htm", ".xhtml"})
 
-ANSI_RE: Final = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"
-    r"|\x1b\][^\x07]*(?:\x07|\x1b\\)"
-    r"|\x1b[@-Z\\-_]"
-)
+ANSI_RE: Final = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]" r"|\x1b\][^\x07]*(?:\x07|\x1b\\)" r"|\x1b[@-Z\\-_]")
 TAG_RE: Final = re.compile(r"<[^>]*>")
 RESET: Final = "\x1b[0m"
 
@@ -206,12 +202,16 @@ class Options:
     doctor: bool
 
     @property
-    def writes_to_file(self) -> bool:
+    def writes_to_file(
+        self,
+    ) -> bool:
         """Return the writes to file."""
         return self.output is not None and str(self.output) != "-"
 
     @property
-    def log_colorize(self) -> bool:
+    def log_colorize(
+        self,
+    ) -> bool:
         """Return the log colorize."""
         if self.color == "always":
             return True
@@ -243,7 +243,9 @@ DEPENDENCIES: Final[tuple[Dependency, ...]] = (
 )
 
 
-def has_module(name: str) -> bool:
+def has_module(
+    name: str,
+) -> bool:
     "Return whether module."
     try:
         return importlib.util.find_spec(name) is not None
@@ -251,14 +253,18 @@ def has_module(name: str) -> bool:
         return False
 
 
-def module_version(distribution: str) -> str:
+def module_version(
+    distribution: str,
+) -> str:
 
     with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         return importlib.metadata.version(distribution)
     return "-"
 
 
-def resolve_backend(opts: Options) -> Literal["rich", "builtin"]:
+def resolve_backend(
+    opts: Options,
+) -> Literal["rich", "builtin"]:
     "Resolve backend."
     if opts.backend == "builtin":
         return "builtin"
@@ -269,23 +275,32 @@ def resolve_backend(opts: Options) -> Literal["rich", "builtin"]:
     return "builtin"
 
 
-def char_width(ch: str) -> int:
+def char_width(
+    ch: str,
+) -> int:
 
     if unicodedata.combining(ch):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1
 
 
-def strip_ansi(text: str) -> str:
+def strip_ansi(
+    text: str,
+) -> str:
     "Strip ansi."
     return ANSI_RE.sub("", text)
 
 
-def visible_len(text: str) -> int:
+def visible_len(
+    text: str,
+) -> int:
     return sum(char_width(ch) for ch in strip_ansi(text))
 
 
-def truncate_ansi(text: str, width: int) -> str:
+def truncate_ansi(
+    text: str,
+    width: int,
+) -> str:
     """Truncate ansi."""
     if visible_len(text) <= width:
         return text
@@ -309,7 +324,10 @@ def truncate_ansi(text: str, width: int) -> str:
     return "".join(out)
 
 
-def pad_ansi(text: str, width: int) -> str:
+def pad_ansi(
+    text: str,
+    width: int,
+) -> str:
     """Pad ansi."""
     missing = width - visible_len(text)
     if missing <= 0:
@@ -320,7 +338,12 @@ def pad_ansi(text: str, width: int) -> str:
     return text + pad
 
 
-def ansi(codes: SgrCodes, text: str, *, enabled: bool = True) -> str:
+def ansi(
+    codes: SgrCodes,
+    text: str,
+    *,
+    enabled: bool = True,
+) -> str:
     if not enabled or not codes:
         return text
     return f"\x1b[0m\x1b[{';'.join(codes)}m{text}\x1b[0m"
@@ -378,12 +401,16 @@ LIGHT_PALETTE: Final = Palette(
 MONO_PALETTE: Final = Palette("", "", "", "", "", "", "", "", "", "", "", "", "")
 
 
-def get_palette(theme: ThemeName) -> Palette:
+def get_palette(
+    theme: ThemeName,
+) -> Palette:
     "Return palette."
     return {"dark": DARK_PALETTE, "light": LIGHT_PALETTE, "mono": MONO_PALETTE}[theme]
 
 
-def resolve_color(opts: Options) -> bool:
+def resolve_color(
+    opts: Options,
+) -> bool:
     "Resolve color."
     if opts.color == "always":
         return True
@@ -398,7 +425,10 @@ def resolve_color(opts: Options) -> bool:
     return sys.stdout.isatty()
 
 
-def resolve_width(opts: Options, text: str | None = None) -> int:
+def resolve_width(
+    opts: Options,
+    text: str | None = None,
+) -> int:
     "Resolve width."
 
     if opts.width:
@@ -410,7 +440,9 @@ def resolve_width(opts: Options, text: str | None = None) -> int:
     return max(MIN_WIDTH, min(MAX_WIDTH, terminal))
 
 
-def clamp_width(value: int) -> int:
+def clamp_width(
+    value: int,
+) -> int:
     """Clamp width."""
     return max(MIN_WIDTH, min(MAX_WIDTH, value))
 
@@ -425,7 +457,9 @@ def bootstrap_logging() -> None:
     )
 
 
-def configure_logging(opts: Options) -> None:
+def configure_logging(
+    opts: Options,
+) -> None:
     "Configure logging."
 
     logger.remove()
@@ -630,8 +664,7 @@ _SETEXT_RE: Final = re.compile(r"^ {0,3}(?P<underline>=+|-+)\s*$")
 _HR_RE: Final = re.compile(r"^ {0,3}(?P<char>\*|-|_)(?:\s*(?P=char)){2,}\s*$")
 _QUOTE_RE: Final = re.compile(r"^ {0,3}>[ ]?(?P<content>.*)$")
 _LIST_RE: Final = re.compile(
-    r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])"
-    r"(?P<space>[ \t]+)(?P<content>.*)$"
+    r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])" r"(?P<space>[ \t]+)(?P<content>.*)$"
 )
 _TASK_RE: Final = re.compile(r"^\[(?P<x>[ xX])\]\s*(?P<rest>.*)$")
 _TABLE_DELIM_RE: Final = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$")
@@ -643,11 +676,15 @@ _HTML_BLOCK_RE: Final = re.compile(
 )
 
 
-def normalise_label(label: str) -> str:
+def normalise_label(
+    label: str,
+) -> str:
     return " ".join(label.lower().split())
 
 
-def collect_refs(lines: Sequence[str]) -> dict[str, LinkRef]:
+def collect_refs(
+    lines: Sequence[str],
+) -> dict[str, LinkRef]:
     "Collect refs."
     refs: dict[str, LinkRef] = {}
     for line in lines:
@@ -658,7 +695,9 @@ def collect_refs(lines: Sequence[str]) -> dict[str, LinkRef]:
     return refs
 
 
-def _strip_tags(raw: str) -> str:
+def _strip_tags(
+    raw: str,
+) -> str:
     return html.unescape(TAG_RE.sub("", raw))
 
 
@@ -672,7 +711,9 @@ def parse_inline(
     nodes: list[InlineNode] = []
     pos = 0
 
-    def add_text(value: str) -> None:
+    def add_text(
+        value: str,
+    ) -> None:
         "Add text."
         if value:
             nodes.append(Text(html.unescape(value)))
@@ -746,11 +787,15 @@ def parse_inline(
     return tuple(nodes)
 
 
-def _list_kind(m: re.Match[str]) -> Literal["ordered", "unordered"]:
+def _list_kind(
+    m: re.Match[str],
+) -> Literal["ordered", "unordered"]:
     return "ordered" if m.group("num") else "unordered"
 
 
-def _split_table_row(line: str) -> list[str]:
+def _split_table_row(
+    line: str,
+) -> list[str]:
     s = line.strip()
     s = s.removeprefix("|")
     if s.endswith("|") and not s.endswith("\\|"):
@@ -758,7 +803,9 @@ def _split_table_row(line: str) -> list[str]:
     return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", s)]
 
 
-def _table_aligns(cells: Sequence[str]) -> list[Align]:
+def _table_aligns(
+    cells: Sequence[str],
+) -> list[Align]:
     out: list[Align] = []
     for cell in cells:
         c = cell.strip()
@@ -767,7 +814,9 @@ def _table_aligns(cells: Sequence[str]) -> list[Align]:
     return out
 
 
-def _paragraph_line(line: str) -> str:
+def _paragraph_line(
+    line: str,
+) -> str:
     stripped = line.strip()
     raw = line.rstrip("\r\n")
     if raw.endswith("\\"):
@@ -777,7 +826,10 @@ def _paragraph_line(line: str) -> str:
     return stripped
 
 
-def _starts_block(line: str, next_line: str) -> bool:
+def _starts_block(
+    line: str,
+    next_line: str,
+) -> bool:
     if not line.strip():
         return False
     return bool(
@@ -924,23 +976,13 @@ def parse_blocks(
         if m:
             body = (m.group("text") or "").strip()
             body = re.sub(r"\s+#+\s*$", "", body).rstrip()
-            out.append(
-                Heading(
-                    len(m.group("hashes")),
-                    parse_inline(body, refs, allow_html=allow_html),
-                )
-            )
+            out.append(Heading(len(m.group("hashes")), parse_inline(body, refs, allow_html=allow_html)))
             i += 1
             continue
 
         if i + 1 < n and line.strip() and _SETEXT_RE.match(lines[i + 1]):
             level = 1 if lines[i + 1].strip().startswith("=") else 2
-            out.append(
-                Heading(
-                    level,
-                    parse_inline(line.strip(), refs, allow_html=allow_html),
-                )
-            )
+            out.append(Heading(level, parse_inline(line.strip(), refs, allow_html=allow_html)))
             i += 2
             continue
 
@@ -999,7 +1041,11 @@ def parse_blocks(
     return tuple(out)
 
 
-def parse_markdown(text: str, *, allow_html: bool = True) -> tuple[Block, ...]:
+def parse_markdown(
+    text: str,
+    *,
+    allow_html: bool = True,
+) -> tuple[Block, ...]:
     "Parse markdown."
     lines = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4).split("\n")
     return parse_blocks(lines, collect_refs(lines), allow_html=allow_html)
@@ -1016,7 +1062,10 @@ class Segment:
 StyledLine: TypeAlias = list[Segment]
 
 
-def _merge_lines(target: list[StyledLine], extra: list[StyledLine]) -> None:
+def _merge_lines(
+    target: list[StyledLine],
+    extra: list[StyledLine],
+) -> None:
     target[-1].extend(extra[0])
     for line in extra[1:]:
         target.append(line)
@@ -1039,38 +1088,18 @@ def inline_to_lines(
             result[-1].append(Segment(f" {node.text} ", codes))
         elif isinstance(node, Strong):
             _merge_lines(
-                result,
-                inline_to_lines(
-                    node.body,
-                    base + ("1",),
-                    pal,
-                    show_links=show_links,
-                    allow_html=allow_html,
-                ),
+                result, inline_to_lines(node.body, base + ("1",), pal, show_links=show_links, allow_html=allow_html)
             )
         elif isinstance(node, Emph):
             _merge_lines(
-                result,
-                inline_to_lines(
-                    node.body,
-                    base + ("3",),
-                    pal,
-                    show_links=show_links,
-                    allow_html=allow_html,
-                ),
+                result, inline_to_lines(node.body, base + ("3",), pal, show_links=show_links, allow_html=allow_html)
             )
         elif isinstance(node, Strike):
             codes = base + tuple(c for c in (pal.strike, "9") if c)
-            _merge_lines(
-                result,
-                inline_to_lines(node.body, codes, pal, show_links=show_links, allow_html=allow_html),
-            )
+            _merge_lines(result, inline_to_lines(node.body, codes, pal, show_links=show_links, allow_html=allow_html))
         elif isinstance(node, Link):
             codes = base + tuple(c for c in (pal.link, "4") if c)
-            _merge_lines(
-                result,
-                inline_to_lines(node.body, codes, pal, show_links=show_links, allow_html=allow_html),
-            )
+            _merge_lines(result, inline_to_lines(node.body, codes, pal, show_links=show_links, allow_html=allow_html))
             if show_links and node.href:
                 result[-1].append(Segment(f" ({node.href})", base + tuple(c for c in (pal.dim,) if c)))
         elif isinstance(node, Image):
@@ -1094,7 +1123,9 @@ def inline_to_lines(
     return result
 
 
-def _group_chars(chars: list[tuple[str, SgrCodes]]) -> StyledLine:
+def _group_chars(
+    chars: list[tuple[str, SgrCodes]],
+) -> StyledLine:
     out: StyledLine = []
     for ch, codes in chars:
         if out and out[-1].codes == codes:
@@ -1104,7 +1135,10 @@ def _group_chars(chars: list[tuple[str, SgrCodes]]) -> StyledLine:
     return out
 
 
-def wrap_styled(line: StyledLine, width: int) -> list[StyledLine]:
+def wrap_styled(
+    line: StyledLine,
+    width: int,
+) -> list[StyledLine]:
     "Wrap styled."
     width = max(1, width)
     chars: list[tuple[str, SgrCodes]] = []
@@ -1139,7 +1173,11 @@ def wrap_styled(line: StyledLine, width: int) -> list[StyledLine]:
     return out or [[]]
 
 
-def segments_to_ansi(line: StyledLine, *, color: bool) -> str:
+def segments_to_ansi(
+    line: StyledLine,
+    *,
+    color: bool,
+) -> str:
     if not color:
         return "".join(seg.text for seg in line)
     parts: list[str] = []
@@ -1156,7 +1194,13 @@ def segments_to_ansi(line: StyledLine, *, color: bool) -> str:
     return "".join(parts)
 
 
-def _style_line(line: StyledLine, *, width: int, color: bool, pad_codes: SgrCodes = ()) -> str:
+def _style_line(
+    line: StyledLine,
+    *,
+    width: int,
+    color: bool,
+    pad_codes: SgrCodes = (),
+) -> str:
     if pad_codes:
         missing = width - sum(len(seg.text) for seg in line)
         if missing > 0:
@@ -1179,7 +1223,10 @@ class BuiltinRenderer:
         self.color = color
         self.opts = opts
 
-    def render(self, blocks: Sequence[Block]) -> list[str]:
+    def render(
+        self,
+        blocks: Sequence[Block],
+    ) -> list[str]:
         lines: list[str] = []
         for block in blocks:
             produced = self._block(block)
@@ -1192,16 +1239,18 @@ class BuiltinRenderer:
             lines.pop()
         return lines
 
-    def _inline(self, nodes: Iterable[InlineNode]) -> list[StyledLine]:
-        return inline_to_lines(
-            nodes,
-            (),
-            self.pal,
-            show_links=self.opts.show_links,
-            allow_html=self.opts.allow_html,
-        )
+    def _inline(
+        self,
+        nodes: Iterable[InlineNode],
+    ) -> list[StyledLine]:
+        return inline_to_lines(nodes, (), self.pal, show_links=self.opts.show_links, allow_html=self.opts.allow_html)
 
-    def _wrapped(self, nodes: Iterable[InlineNode], *, base: SgrCodes = ()) -> list[str]:
+    def _wrapped(
+        self,
+        nodes: Iterable[InlineNode],
+        *,
+        base: SgrCodes = (),
+    ) -> list[str]:
         result: list[str] = []
         for line in self._inline(nodes):
             if base:
@@ -1210,10 +1259,17 @@ class BuiltinRenderer:
                 result.append(segments_to_ansi(wrapped, color=self.color))
         return result
 
-    def _rule(self, codes: SgrCodes, char: str = "─") -> str:
+    def _rule(
+        self,
+        codes: SgrCodes,
+        char: str = "─",
+    ) -> str:
         return ansi(codes, char * self.width, enabled=self.color)
 
-    def _block(self, block: Block) -> list[str]:
+    def _block(
+        self,
+        block: Block,
+    ) -> list[str]:
         if isinstance(block, Heading):
             return self._heading(block)
         if isinstance(block, Paragraph):
@@ -1232,7 +1288,10 @@ class BuiltinRenderer:
             return self._html_block(block)
         return []
 
-    def _heading(self, block: Heading) -> list[str]:
+    def _heading(
+        self,
+        block: Heading,
+    ) -> list[str]:
         colour = self.pal.h1 if block.level == 1 else self.pal.h2 if block.level == 2 else self.pal.heading
         codes: SgrCodes = tuple(c for c in (colour, "1") if c)
         lines = self._wrapped(block.body, base=codes)
@@ -1241,7 +1300,10 @@ class BuiltinRenderer:
             lines.append(self._rule(tuple(c for c in (colour,) if c), underline_char))
         return lines
 
-    def _code(self, block: CodeBlock) -> list[str]:
+    def _code(
+        self,
+        block: CodeBlock,
+    ) -> list[str]:
         bg = self.pal.code_bg
         fg = self.pal.code_fg
         codes: SgrCodes = tuple(c for c in (bg, fg) if c)
@@ -1256,17 +1318,20 @@ class BuiltinRenderer:
         out.append(self._rule(tuple(c for c in (self.pal.rule,) if c)))
         return out
 
-    def _quote(self, block: QuoteBlock) -> list[str]:
-        inner = BuiltinRenderer(
-            width=max(1, self.width - 2),
-            pal=self.pal,
-            color=self.color,
-            opts=self.opts,
-        ).render(block.blocks)
+    def _quote(
+        self,
+        block: QuoteBlock,
+    ) -> list[str]:
+        inner = BuiltinRenderer(width=max(1, self.width - 2), pal=self.pal, color=self.color, opts=self.opts).render(
+            block.blocks
+        )
         prefix = ansi(tuple(c for c in (self.pal.quote,) if c), "│ ", enabled=self.color)
         return [prefix + line for line in inner]
 
-    def _list(self, block: ListBlock) -> list[str]:
+    def _list(
+        self,
+        block: ListBlock,
+    ) -> list[str]:
         out: list[str] = []
         bullet_codes: SgrCodes = tuple(c for c in (self.pal.bullet, "1") if c)
         for idx, item in enumerate(block.items):
@@ -1280,10 +1345,7 @@ class BuiltinRenderer:
                 marker = "• "
             mw = len(marker)
             inner = BuiltinRenderer(
-                width=max(1, self.width - mw),
-                pal=self.pal,
-                color=self.color,
-                opts=self.opts,
+                width=max(1, self.width - mw), pal=self.pal, color=self.color, opts=self.opts
             ).render(item.blocks)
             while inner and not strip_ansi(inner[-1]).strip():
                 inner.pop()
@@ -1294,29 +1356,38 @@ class BuiltinRenderer:
                 out.append("")
         return out
 
-    def _fit_columns(self, widths: list[int], available: int) -> list[int]:
+    def _fit_columns(
+        self,
+        widths: list[int],
+        available: int,
+    ) -> list[int]:
         widths = [max(3, w) for w in widths]
         while sum(widths) > available and max(widths) > 3:
             i = widths.index(max(widths))
             widths[i] -= 1
         return widths
 
-    def _table(self, block: TableBlock) -> list[str]:
+    def _table(
+        self,
+        block: TableBlock,
+    ) -> list[str]:
         n = len(block.headers)
         if not n:
             return []
         border_codes: SgrCodes = tuple(c for c in (self.pal.table,) if c)
         header_codes: SgrCodes = tuple(c for c in (self.pal.table, "1") if c)
 
-        def cell_text(nodes: Iterable[InlineNode]) -> str:
+        def cell_text(
+            nodes: Iterable[InlineNode],
+        ) -> str:
             return " ".join(strip_ansi(segments_to_ansi(line, color=False)) for line in self._inline(nodes)).strip()
 
-        def cell_ansi(nodes: Iterable[InlineNode], codes: SgrCodes) -> str:
+        def cell_ansi(
+            nodes: Iterable[InlineNode],
+            codes: SgrCodes,
+        ) -> str:
             return " ".join(
-                segments_to_ansi(
-                    [Segment(seg.text, codes + seg.codes) for seg in line],
-                    color=self.color,
-                )
+                segments_to_ansi([Segment(seg.text, codes + seg.codes) for seg in line], color=self.color)
                 for line in self._inline(nodes)
             ).strip()
 
@@ -1327,11 +1398,19 @@ class BuiltinRenderer:
         widths = self._fit_columns(widths, max(n * 3, self.width - (n + 1) * 3))
         widths = [min(w, max(3, self.width // n)) for w in widths]
 
-        def border(left: str, mid: str, right: str) -> str:
+        def border(
+            left: str,
+            mid: str,
+            right: str,
+        ) -> str:
             raw = left + mid.join("─" * (w + 2) for w in widths) + right
             return ansi(border_codes, raw, enabled=self.color)
 
-        def pad(cell: str, width: int, align: Align) -> str:
+        def pad(
+            cell: str,
+            width: int,
+            align: Align,
+        ) -> str:
             gap = max(0, width - visible_len(cell))
             if align == "right":
                 return " " * gap + cell
@@ -1340,7 +1419,9 @@ class BuiltinRenderer:
                 return " " * left + cell + " " * (gap - left)
             return cell + " " * gap
 
-        def row_line(cells: Sequence[str]) -> str:
+        def row_line(
+            cells: Sequence[str],
+        ) -> str:
             parts: list[str] = []
             for i, w in enumerate(widths):
                 align = block.aligns[i] if i < len(block.aligns) else "none"
@@ -1354,29 +1435,26 @@ class BuiltinRenderer:
         out.append(border("├", "┼", "┤"))
         for row in block.rows:
             cells = (list(row) + [()] * n)[:n]
-            out.append(
-                ansi(
-                    border_codes,
-                    row_line([cell_text(c) for c in cells]),
-                    enabled=self.color,
-                )
-            )
+            out.append(ansi(border_codes, row_line([cell_text(c) for c in cells]), enabled=self.color))
         out.append(border("└", "┴", "┘"))
         return out
 
-    def _html_block(self, block: HtmlBlock) -> list[str]:
+    def _html_block(
+        self,
+        block: HtmlBlock,
+    ) -> list[str]:
         if self.opts.raw_html:
             return self._code(CodeBlock("html", block.raw)).copy()
         return self._wrapped(parse_inline(_strip_tags(block.raw), {}, allow_html=False))
 
 
-def render_markdown_builtin(text: str, opts: Options) -> str:
+def render_markdown_builtin(
+    text: str,
+    opts: Options,
+) -> str:
     "Render markdown builtin."
     renderer = BuiltinRenderer(
-        width=resolve_width(opts, text),
-        pal=get_palette(opts.theme),
-        color=resolve_color(opts),
-        opts=opts,
+        width=resolve_width(opts, text), pal=get_palette(opts.theme), color=resolve_color(opts), opts=opts
     )
     blocks = parse_markdown(text, allow_html=opts.allow_html)
     return "\n".join(renderer.render(blocks))
@@ -1385,7 +1463,9 @@ def render_markdown_builtin(text: str, opts: Options) -> str:
 _SAFE_SCHEMES: Final = frozenset({"http", "https", "mailto", "ftp", "ftps", "tel", ""})
 
 
-def safe_href(url: str) -> str:
+def safe_href(
+    url: str,
+) -> str:
     value = url.strip()
     if not value:
         return ""
@@ -1398,11 +1478,17 @@ def safe_href(url: str) -> str:
     return value
 
 
-def _attr(value: str) -> str:
+def _attr(
+    value: str,
+) -> str:
     return html.escape(value, quote=True)
 
 
-def inline_to_html(nodes: Iterable[InlineNode], *, allow_html: bool) -> str:
+def inline_to_html(
+    nodes: Iterable[InlineNode],
+    *,
+    allow_html: bool,
+) -> str:
     parts: list[str] = []
     for node in nodes:
         if isinstance(node, Text):
@@ -1439,7 +1525,11 @@ def inline_to_html(nodes: Iterable[InlineNode], *, allow_html: bool) -> str:
     return "".join(parts)
 
 
-def blocks_to_html(blocks: Sequence[Block], *, allow_html: bool) -> str:
+def blocks_to_html(
+    blocks: Sequence[Block],
+    *,
+    allow_html: bool,
+) -> str:
     parts: list[str] = []
     for block in blocks:
         if isinstance(block, Heading):
@@ -1481,13 +1571,23 @@ def blocks_to_html(blocks: Sequence[Block], *, allow_html: bool) -> str:
     return "\n".join(parts)
 
 
-def _table_to_html(block: TableBlock, *, allow_html: bool) -> str:
+def _table_to_html(
+    block: TableBlock,
+    *,
+    allow_html: bool,
+) -> str:
 
-    def th(cell: tuple[InlineNode, ...], align: Align) -> str:
+    def th(
+        cell: tuple[InlineNode, ...],
+        align: Align,
+    ) -> str:
         attr = f' style="text-align:{align}"' if align in {"left", "right", "center"} else ""
         return f"<th{attr}>{inline_to_html(cell, allow_html=allow_html)}</th>"
 
-    def td(cell: tuple[InlineNode, ...], align: Align) -> str:
+    def td(
+        cell: tuple[InlineNode, ...],
+        align: Align,
+    ) -> str:
         attr = f' style="text-align:{align}"' if align in {"left", "right", "center"} else ""
         return f"<td{attr}>{inline_to_html(cell, allow_html=allow_html)}</td>"
 
@@ -1504,34 +1604,25 @@ def _table_to_html(block: TableBlock, *, allow_html: bool) -> str:
     return "<table>\n<thead>\n<tr>\n" + head + "\n</tr>\n</thead>\n<tbody>\n" + rows + "\n</tbody>\n</table>"
 
 
-def markdown_to_html_builtin(text: str, opts: Options) -> str:
-    return (
-        blocks_to_html(
-            parse_markdown(text, allow_html=opts.allow_html),
-            allow_html=opts.allow_html,
-        ).rstrip()
-        + "\n"
-    )
+def markdown_to_html_builtin(
+    text: str,
+    opts: Options,
+) -> str:
+    return blocks_to_html(parse_markdown(text, allow_html=opts.allow_html), allow_html=opts.allow_html).rstrip() + "\n"
 
 
-def _taskify_html(fragment: str) -> str:
-    fragment = re.sub(
-        r"(<li>)\s*\[ \]\s*",
-        r'\1<input type="checkbox" disabled> ',
-        fragment,
-    )
-    fragment = re.sub(
-        r"(<li>)\s*\[[xX]\]\s*",
-        r'\1<input type="checkbox" checked disabled> ',
-        fragment,
-    )
-    return fragment.replace(
-        '<li><input type="checkbox"',
-        '<li class="task-list-item"><input type="checkbox"',
-    )
+def _taskify_html(
+    fragment: str,
+) -> str:
+    fragment = re.sub(r"(<li>)\s*\[ \]\s*", r'\1<input type="checkbox" disabled> ', fragment)
+    fragment = re.sub(r"(<li>)\s*\[[xX]\]\s*", r'\1<input type="checkbox" checked disabled> ', fragment)
+    return fragment.replace('<li><input type="checkbox"', '<li class="task-list-item"><input type="checkbox"')
 
 
-def markdown_to_html(text: str, opts: Options) -> str:
+def markdown_to_html(
+    text: str,
+    opts: Options,
+) -> str:
 
     if opts.allow_html:
         logger.warning(
@@ -1544,12 +1635,7 @@ def markdown_to_html(text: str, opts: Options) -> str:
 
             md = MarkdownIt(
                 "commonmark",
-                {
-                    "html": opts.allow_html,
-                    "linkify": has_module("linkify_it"),
-                    "typographer": True,
-                    "breaks": False,
-                },
+                {"html": opts.allow_html, "linkify": has_module("linkify_it"), "typographer": True, "breaks": False},
             )
             for rule in ("table", "strikethrough", "linkify"):
                 with contextlib.suppress(ValueError, KeyError):
@@ -1557,10 +1643,7 @@ def markdown_to_html(text: str, opts: Options) -> str:
             fragment = md.render(text)
             return _taskify_html(fragment).rstrip() + "\n"
         except Exception as exc:
-            logger.warning(
-                "markdown-it-py backend failed ({}); using builtin converter",
-                exc,
-            )
+            logger.warning("markdown-it-py backend failed ({}); using builtin converter", exc)
     else:
         logger.debug("markdown-it-py missing; using builtin Markdown -> HTML")
     try:
@@ -1601,7 +1684,9 @@ _HTML_BLOCK_TAGS: Final = frozenset({
 })
 
 
-def clean_html(text: str) -> tuple[str, str]:
+def clean_html(
+    text: str,
+) -> tuple[str, str]:
     "Clean html."
     title = ""
     tm = re.search(r"<title[^>]*>(.*?)</title>", text, re.IGNORECASE | re.DOTALL)
@@ -1612,7 +1697,7 @@ def clean_html(text: str) -> tuple[str, str]:
             from bs4 import BeautifulSoup, Comment, Doctype
 
             soup = BeautifulSoup(text, "html.parser")
-            for node in soup.find_all(string=lambda s: isinstance(s, (Comment, Doctype))):
+            for node in soup.find_all(string=lambda s,: isinstance(s, (Comment, Doctype))):
                 node.extract()
             for node in soup.find_all(list(_SKIP_TAGS)):
                 node.decompose()
@@ -1639,7 +1724,9 @@ def clean_html(text: str) -> tuple[str, str]:
     return cleaned, title
 
 
-def _code_language(pre: Any) -> str:
+def _code_language(
+    pre: Any,
+) -> str:
     try:
         code = pre.find("code")
         classes = (code.get("class") if code else pre.get("class")) or []
@@ -1652,7 +1739,10 @@ def _code_language(pre: Any) -> str:
     return ""
 
 
-def html_to_markdown_markdownify(cleaned: str, opts: Options) -> str:
+def html_to_markdown_markdownify(
+    cleaned: str,
+    opts: Options,
+) -> str:
     from markdownify import markdownify
 
     result: str = markdownify(
@@ -1673,25 +1763,39 @@ def html_to_markdown_markdownify(cleaned: str, opts: Options) -> str:
     return result
 
 
-def html_to_markdown_bs4(cleaned: str, opts: Options) -> str:
+def html_to_markdown_bs4(
+    cleaned: str,
+    opts: Options,
+) -> str:
     from bs4 import BeautifulSoup, NavigableString, Tag
 
     soup = BeautifulSoup(cleaned, "html.parser")
 
-    def collapse(value: str) -> str:
+    def collapse(
+        value: str,
+    ) -> str:
         return re.sub(r"[ \t\r\n]+", " ", value)
 
-    def inline(node: Any) -> str:
+    def inline(
+        node: Any,
+    ) -> str:
         return "".join(convert(child, depth=0) for child in node.children)
 
-    def text_of(node: Any) -> str:
+    def text_of(
+        node: Any,
+    ) -> str:
         return collapse(node.get_text(" ", strip=False))
 
-    def block(content: str) -> str:
+    def block(
+        content: str,
+    ) -> str:
         body = content.strip()
         return f"\n\n{body}\n\n" if body else "\n\n"
 
-    def render_list(node: Tag, depth: int) -> str:
+    def render_list(
+        node: Tag,
+        depth: int,
+    ) -> str:
         "Render list."
         ordered = node.name == "ol"
         try:
@@ -1709,7 +1813,9 @@ def html_to_markdown_bs4(cleaned: str, opts: Options) -> str:
                 lines.append("  " * depth + " " * len(marker) + extra.lstrip())
         return block("\n".join(lines))
 
-    def render_table(node: Tag) -> str:
+    def render_table(
+        node: Tag,
+    ) -> str:
         "Render table."
         rows: list[list[str]] = []
         header_count = 0
@@ -1722,15 +1828,15 @@ def html_to_markdown_bs4(cleaned: str, opts: Options) -> str:
             return ""
         width = max(len(r) for r in rows)
         rows = [r + [""] * (width - len(r)) for r in rows]
-        out = [
-            "| " + " | ".join(rows[0]) + " |",
-            "| " + " | ".join(["---"] * width) + " |",
-        ]
+        out = ["| " + " | ".join(rows[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
         for row in rows[1:]:
             out.append("| " + " | ".join(row) + " |")
         return block("\n".join(out))
 
-    def convert(node: Any, depth: int) -> str:
+    def convert(
+        node: Any,
+        depth: int,
+    ) -> str:
         if isinstance(node, NavigableString):
             return collapse(str(node))
         if not isinstance(node, Tag):
@@ -1785,10 +1891,14 @@ def html_to_markdown_bs4(cleaned: str, opts: Options) -> str:
     return convert(soup, 0)
 
 
-def html_to_markdown_plain(text: str) -> str:
+def html_to_markdown_plain(
+    text: str,
+) -> str:
 
     class _Parser(html.parser.HTMLParser):
-        def __init__(self) -> None:
+        def __init__(
+            self,
+        ) -> None:
             "Initialize the instance state from the supplied arguments."
             super().__init__(convert_charrefs=True)
             self.out: list[str] = []
@@ -1796,26 +1906,18 @@ def html_to_markdown_plain(text: str) -> str:
             self.pre = 0
             self.list_depth = 0
 
-        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        def handle_starttag(
+            self,
+            tag: str,
+            attrs: list[tuple[str, str | None]],
+        ) -> None:
             "Handle starttag."
             if tag in _SKIP_TAGS:
                 self.skip += 1
                 return
             if self.skip:
                 return
-            if tag in {
-                "p",
-                "div",
-                "br",
-                "li",
-                "tr",
-                "table",
-                "ul",
-                "ol",
-                "blockquote",
-                "pre",
-                "hr",
-            }:
+            if tag in {"p", "div", "br", "li", "tr", "table", "ul", "ol", "blockquote", "pre", "hr"}:
                 self.out.append("\n")
             if re.fullmatch(r"h[1-6]", tag):
                 self.out.append("\n" + "#" * int(tag[1]) + " ")
@@ -1841,7 +1943,10 @@ def html_to_markdown_plain(text: str) -> str:
                 alt = dict(attrs).get("alt") or ""
                 self.out.append(f"![{alt}]({src})")
 
-        def handle_endtag(self, tag: str) -> None:
+        def handle_endtag(
+            self,
+            tag: str,
+        ) -> None:
             "Handle endtag."
             if tag in _SKIP_TAGS:
                 self.skip = max(0, self.skip - 1)
@@ -1859,22 +1964,15 @@ def html_to_markdown_plain(text: str) -> str:
                 self.out.append("\n```\n")
             if tag == "a":
                 self.out.append(f"]({getattr(self, '_href', '')})")
-            if tag in {
-                "p",
-                "div",
-                "li",
-                "tr",
-                "table",
-                "ul",
-                "ol",
-                "blockquote",
-                "pre",
-            }:
+            if tag in {"p", "div", "li", "tr", "table", "ul", "ol", "blockquote", "pre"}:
                 self.out.append("\n")
             if re.fullmatch(r"h[1-6]", tag):
                 self.out.append("\n")
 
-        def handle_data(self, data: str) -> None:
+        def handle_data(
+            self,
+            data: str,
+        ) -> None:
             "Handle data."
             if self.skip:
                 return
@@ -1889,7 +1987,9 @@ def html_to_markdown_plain(text: str) -> str:
     return "".join(parser.out)
 
 
-def normalise_markdown(md: str) -> str:
+def normalise_markdown(
+    md: str,
+) -> str:
     md = md.replace("\r\n", "\n").replace("\r", "\n")
     md = re.sub(r"[ \t]+\n", "\n", md)
     md = re.sub(r"\n{3,}", "\n\n", md)
@@ -1898,7 +1998,10 @@ def normalise_markdown(md: str) -> str:
     return md.strip() + "\n"
 
 
-def html_to_markdown(text: str, opts: Options) -> str:
+def html_to_markdown(
+    text: str,
+    opts: Options,
+) -> str:
     cleaned, _ = clean_html(text)
     backend = "markdownify"
     try:
@@ -1927,7 +2030,9 @@ def html_to_markdown(text: str, opts: Options) -> str:
 _TASK_LINE_RE: Final = re.compile(r"^(\s*(?:[-+*]|\d{1,9}[.)])\s+)\[([ xX])\]\s+(.*)$")
 
 
-def preprocess_for_rich(text: str) -> str:
+def preprocess_for_rich(
+    text: str,
+) -> str:
     out: list[str] = []
     fence_char = ""
     for line in text.splitlines():
@@ -1949,7 +2054,10 @@ def preprocess_for_rich(text: str) -> str:
     return "\n".join(out)
 
 
-def render_with_rich(text: str, opts: Options) -> str:
+def render_with_rich(
+    text: str,
+    opts: Options,
+) -> str:
     "Render with rich."
 
     from rich.console import Console
@@ -1961,12 +2069,7 @@ def render_with_rich(text: str, opts: Options) -> str:
     color = resolve_color(opts)
     width = resolve_width(opts, text)
     code_theme = "monokai" if opts.theme != "light" else "default"
-    theme = Theme({
-        "markdown.h1": "bold",
-        "markdown.h2": "bold",
-        "markdown.code": "bold",
-        "markdown.link": "underline",
-    })
+    theme = Theme({"markdown.h1": "bold", "markdown.h2": "bold", "markdown.code": "bold", "markdown.link": "underline"})
     buf = io.StringIO()
     console = Console(
         file=buf,
@@ -1979,18 +2082,16 @@ def render_with_rich(text: str, opts: Options) -> str:
         soft_wrap=opts.no_wrap,
     )
     console.print(
-        Markdown(
-            text,
-            code_theme=code_theme,
-            hyperlinks=opts.show_links and color,
-            inline_code_theme=code_theme,
-        ),
+        Markdown(text, code_theme=code_theme, hyperlinks=opts.show_links and color, inline_code_theme=code_theme),
         soft_wrap=opts.no_wrap,
     )
     return buf.getvalue().rstrip("\n")
 
 
-def render_markdown(text: str, opts: Options) -> str:
+def render_markdown(
+    text: str,
+    opts: Options,
+) -> str:
     "Render markdown."
     backend = resolve_backend(opts)
     if backend == "rich":
@@ -2001,7 +2102,11 @@ def render_markdown(text: str, opts: Options) -> str:
     return render_markdown_builtin(text, opts)
 
 
-def separator_line(width: int, pal: Palette, color: bool) -> str:
+def separator_line(
+    width: int,
+    pal: Palette,
+    color: bool,
+) -> str:
     return ansi(tuple(c for c in (pal.rule,) if c), "─" * width, enabled=color)
 
 
@@ -2025,7 +2130,9 @@ class Document:
     title: str
 
 
-def expand_sources(patterns: Sequence[str]) -> list[Source]:
+def expand_sources(
+    patterns: Sequence[str],
+) -> list[Source]:
     """Expand sources."""
 
     if not patterns:
@@ -2033,7 +2140,9 @@ def expand_sources(patterns: Sequence[str]) -> list[Source]:
     found: list[Source] = []
     seen: set[str] = set()
 
-    def add(src: Source) -> None:
+    def add(
+        src: Source,
+    ) -> None:
         key = str(src.path) if src.path else (src.url or src.label)
         if key not in seen:
             seen.add(key)
@@ -2078,7 +2187,11 @@ def expand_sources(patterns: Sequence[str]) -> list[Source]:
     return found
 
 
-def decode_bytes(data: bytes, encoding: str, label: str) -> str:
+def decode_bytes(
+    data: bytes,
+    encoding: str,
+    label: str,
+) -> str:
     "Decode bytes."
     candidates: list[str] = []
     if encoding:
@@ -2092,7 +2205,11 @@ def decode_bytes(data: bytes, encoding: str, label: str) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def read_source(src: Source, opts: Options, stdin_cache: dict[str, str]) -> tuple[str, str | None]:
+def read_source(
+    src: Source,
+    opts: Options,
+    stdin_cache: dict[str, str],
+) -> tuple[str, str | None]:
     "Read source."
     if src.kind == "stdin":
         if "<stdin>" in stdin_cache:
@@ -2141,7 +2258,12 @@ def read_source(src: Source, opts: Options, stdin_cache: dict[str, str]) -> tupl
     return decode_bytes(raw, opts.encoding, str(src.path)), None
 
 
-def detect_format(src: Source, text: str, declared: str | None, opts: Options) -> DocFormat:
+def detect_format(
+    src: Source,
+    text: str,
+    declared: str | None,
+    opts: Options,
+) -> DocFormat:
     "Detect format."
     if opts.input_format != "auto":
         return opts.input_format
@@ -2152,15 +2274,16 @@ def detect_format(src: Source, text: str, declared: str | None, opts: Options) -
     head = text.lstrip()[:1024].lower()
     if head.startswith(("<!doctype html", "<html")):
         return "html"
-    if re.match(
-        r"<(?:head|body|div|p|h[1-6]|table|ul|ol|blockquote|pre|section|article)\b",
-        head,
-    ):
+    if re.match(r"<(?:head|body|div|p|h[1-6]|table|ul|ol|blockquote|pre|section|article)\b", head):
         return "html"
     return "markdown"
 
 
-def extract_title(text: str, fmt: DocFormat, fallback: str) -> str:
+def extract_title(
+    text: str,
+    fmt: DocFormat,
+    fallback: str,
+) -> str:
     "Extract title."
     if fmt == "markdown":
         m = re.search(r"^#{1,6}\s+(.+?)\s*#*\s*$", text, re.MULTILINE)
@@ -2177,7 +2300,9 @@ def extract_title(text: str, fmt: DocFormat, fallback: str) -> str:
     return stem or APP_NAME
 
 
-def load_documents(opts: Options) -> list[Document]:
+def load_documents(
+    opts: Options,
+) -> list[Document]:
     "Load documents."
     sources = expand_sources(opts.sources)
     cache: dict[str, str] = {}
@@ -2191,7 +2316,9 @@ def load_documents(opts: Options) -> list[Document]:
     return docs
 
 
-def html_body_fragment(text: str) -> str:
+def html_body_fragment(
+    text: str,
+) -> str:
     if has_module("bs4"):
         try:
             from bs4 import BeautifulSoup
@@ -2205,7 +2332,10 @@ def html_body_fragment(text: str) -> str:
     return m.group(1) if m else text
 
 
-def standalone_html(fragments: Sequence[tuple[str, str]], opts: Options) -> str:
+def standalone_html(
+    fragments: Sequence[tuple[str, str]],
+    opts: Options,
+) -> str:
     title = opts.title or (fragments[0][0] if fragments else APP_NAME)
     body_parts: list[str] = []
     for doc_title, fragment in fragments:
@@ -2215,15 +2345,13 @@ def standalone_html(fragments: Sequence[tuple[str, str]], opts: Options) -> str:
         chunk += f"<article>\n{fragment.strip()}\n</article>"
         body_parts.append(chunk)
     body = '\n<hr class="doc-separator">\n'.join(body_parts)
-    return HTML_TEMPLATE.substitute(
-        version=VERSION,
-        title=html.escape(title, quote=True),
-        css=CSS.strip(),
-        body=body,
-    )
+    return HTML_TEMPLATE.substitute(version=VERSION, title=html.escape(title, quote=True), css=CSS.strip(), body=body)
 
 
-def run_to_html(docs: Sequence[Document], opts: Options) -> str:
+def run_to_html(
+    docs: Sequence[Document],
+    opts: Options,
+) -> str:
     "Run to html."
     fragments: list[tuple[str, str]] = []
     for doc in docs:
@@ -2245,7 +2373,10 @@ def run_to_html(docs: Sequence[Document], opts: Options) -> str:
     )
 
 
-def run_to_markdown(docs: Sequence[Document], opts: Options) -> str:
+def run_to_markdown(
+    docs: Sequence[Document],
+    opts: Options,
+) -> str:
     "Run to markdown."
     parts: list[str] = []
     for doc in docs:
@@ -2262,15 +2393,15 @@ def run_to_markdown(docs: Sequence[Document], opts: Options) -> str:
     return "\n\n---\n\n".join(parts) + "\n"
 
 
-def run_render(docs: Sequence[Document], opts: Options) -> str:
+def run_render(
+    docs: Sequence[Document],
+    opts: Options,
+) -> str:
     "Run render."
     parts: list[str] = []
     for doc in docs:
         if doc.fmt == "html":
-            logger.info(
-                "{} looks like HTML; converting to Markdown for display",
-                doc.source.label,
-            )
+            logger.info("{} looks like HTML; converting to Markdown for display", doc.source.label)
             text = html_to_markdown(doc.text, opts)
         else:
             text = doc.text
@@ -2294,7 +2425,12 @@ class Pager:
     _TOP = frozenset({"g", "<", "\x1b[H", "\x1b[1~", "\x1bOH"})
     _BOTTOM = frozenset({"G", ">", "\x1b[F", "\x1b[4~", "\x1bOF"})
 
-    def __init__(self, lines: Sequence[str], *, color: bool) -> None:
+    def __init__(
+        self,
+        lines: Sequence[str],
+        *,
+        color: bool,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.lines: list[str] = list(lines) or [""]
         self.color = color
@@ -2306,7 +2442,9 @@ class Pager:
         self._fd: int | None = None
         self._old_attrs: Any = None
 
-    def run(self) -> None:
+    def run(
+        self,
+    ) -> None:
 
         if termios is None or tty is None or not sys.stdin.isatty() or not sys.stdout.isatty():
             self._dump()
@@ -2327,13 +2465,18 @@ class Pager:
                 termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_attrs)
             self._emit("\x1b[?25h" + RESET + "\x1b[?1049l")
 
-    def _emit(self, text: str) -> None:
+    def _emit(
+        self,
+        text: str,
+    ) -> None:
 
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write(text)
             sys.stdout.flush()
 
-    def _dump(self) -> None:
+    def _dump(
+        self,
+    ) -> None:
 
         with contextlib.suppress(BrokenPipeError, OSError):
             sys.stdout.write("\n".join(self.lines))
@@ -2341,7 +2484,9 @@ class Pager:
                 sys.stdout.write("\n")
             sys.stdout.flush()
 
-    def _read_key(self) -> str:
+    def _read_key(
+        self,
+    ) -> str:
 
         assert self._fd is not None
         first = os.read(self._fd, 1)
@@ -2362,16 +2507,27 @@ class Pager:
                 break
         return "\x1b" + seq
 
-    def _content_height(self, size: os.terminal_size) -> int:
+    def _content_height(
+        self,
+        size: os.terminal_size,
+    ) -> int:
         return max(1, size.lines - 1)
 
-    def _max_top(self, height: int) -> int:
+    def _max_top(
+        self,
+        height: int,
+    ) -> int:
         return max(0, len(self._active_lines()) - height)
 
-    def _active_lines(self) -> list[str]:
+    def _active_lines(
+        self,
+    ) -> list[str]:
         return self.help_lines if self.help_mode else self.lines
 
-    def _render(self, size: os.terminal_size) -> None:
+    def _render(
+        self,
+        size: os.terminal_size,
+    ) -> None:
         height = self._content_height(size)
         width = max(MIN_WIDTH, size.columns)
         lines = self._active_lines()
@@ -2387,7 +2543,11 @@ class Pager:
         out.append("\x1b[J")
         self._emit("".join(out))
 
-    def _status(self, width: int, height: int) -> str:
+    def _status(
+        self,
+        width: int,
+        height: int,
+    ) -> str:
         lines = self._active_lines()
         first = self.top + 1
         last = min(self.top + height, len(lines))
@@ -2404,7 +2564,11 @@ class Pager:
             return text + pad
         return f"\x1b[7m{text}{pad}{RESET}"
 
-    def _handle_key(self, key: str, size: os.terminal_size) -> bool:
+    def _handle_key(
+        self,
+        key: str,
+        size: os.terminal_size,
+    ) -> bool:
         height = self._content_height(size)
         half = max(1, height // 2)
         max_top = self._max_top(height)
@@ -2446,7 +2610,11 @@ class Pager:
             self.top = max_top
         return True
 
-    def _prompt(self, kind: str, height: int) -> None:
+    def _prompt(
+        self,
+        kind: str,
+        height: int,
+    ) -> None:
         assert self._fd is not None
         prompt = "/" if kind == "/" else ":"
         self._emit(f"\x1b[{height + 1};1H\x1b[2K\x1b[?25h{prompt}")
@@ -2481,7 +2649,11 @@ class Pager:
         elif answer.strip().isdigit():
             self.top = min(self._max_top(height), max(0, int(answer.strip()) - 1))
 
-    def _jump_match(self, direction: int, height: int) -> None:
+    def _jump_match(
+        self,
+        direction: int,
+        height: int,
+    ) -> None:
         if not self.matches:
             self.query = ""
             return
@@ -2496,7 +2668,10 @@ class Pager:
         self.top = min(self._max_top(height), max(0, target - height // 3))
 
 
-def write_output(text: str, opts: Options) -> None:
+def write_output(
+    text: str,
+    opts: Options,
+) -> None:
     "Write output."
     from dh import atomic_write
 
@@ -2521,7 +2696,9 @@ def write_output(text: str, opts: Options) -> None:
     logger.info("wrote {}", opts.output)
 
 
-def print_doctor(opts: Options) -> None:
+def print_doctor(
+    opts: Options,
+) -> None:
     "Print doctor."
 
     rows: list[tuple[str, str, str]] = [
@@ -2543,16 +2720,8 @@ def print_doctor(opts: Options) -> None:
         ("render backend", resolve_backend(opts), "live"),
         ("color", f"{opts.color} -> {resolve_color(opts)}", "live"),
         ("width", str(resolve_width(opts)), "live"),
-        (
-            "md -> html",
-            "markdown-it-py" if has_module("markdown_it") else "builtin",
-            "",
-        ),
-        (
-            "html -> md",
-            "markdownify" if has_module("markdownify") else "bs4" if has_module("bs4") else "stdlib",
-            "",
-        ),
+        ("md -> html", "markdown-it-py" if has_module("markdown_it") else "builtin", ""),
+        ("html -> md", "markdownify" if has_module("markdownify") else "bs4" if has_module("bs4") else "stdlib", ""),
     ]
     name_w = max(len(r[0]) for r in rows)
     ver_w = max(len(r[1]) for r in rows)
@@ -2563,7 +2732,10 @@ def print_doctor(opts: Options) -> None:
 
 
 class GlowArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
+    def error(
+        self,
+        message: str,
+    ) -> NoReturn:
         raise UsageError(message)
 
 
@@ -2587,21 +2759,12 @@ def build_parser() -> GlowArgumentParser:
     )
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument(
-        "-p",
-        "--pager",
-        action="store_true",
-        help="browse the output page by page (in-process pager, like less)",
+        "-p", "--pager", action="store_true", help="browse the output page by page (in-process pager, like less)"
     )
 
     convert = parser.add_mutually_exclusive_group()
     convert.add_argument(
-        "-t",
-        "--to-html",
-        "-m",
-        "--md2html",
-        dest="to_html",
-        action="store_true",
-        help="convert Markdown input to HTML",
+        "-t", "--to-html", "-m", "--md2html", dest="to_html", action="store_true", help="convert Markdown input to HTML"
     )
     convert.add_argument(
         "-T",
@@ -2619,18 +2782,11 @@ def build_parser() -> GlowArgumentParser:
         help="force the input format (default: auto-detect)",
     )
     parser.add_argument(
-        "-s",
-        "--standalone",
-        action="store_true",
-        help="with --to-html: emit a complete self-contained HTML document",
+        "-s", "--standalone", action="store_true", help="with --to-html: emit a complete self-contained HTML document"
     )
     parser.add_argument("-I", "--title", default=None, help="document title for --standalone HTML")
     parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        help="write to FILE instead of stdout ('-' = stdout)",
+        "-o", "--output", type=Path, default=None, help="write to FILE instead of stdout ('-' = stdout)"
     )
 
     look = parser.add_argument_group("appearance")
@@ -2644,25 +2800,13 @@ def build_parser() -> GlowArgumentParser:
     )
     look.add_argument("-n", "--no-wrap", action="store_true", help="do not wrap long lines")
     look.add_argument(
-        "-c",
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="ANSI colour policy (default: auto)",
+        "-c", "--color", choices=("auto", "always", "never"), default="auto", help="ANSI colour policy (default: auto)"
     )
     look.add_argument(
-        "-H",
-        "--theme",
-        choices=("dark", "light", "mono"),
-        default="dark",
-        help="colour theme (default: dark)",
+        "-H", "--theme", choices=("dark", "light", "mono"), default="dark", help="colour theme (default: dark)"
     )
     look.add_argument(
-        "-b",
-        "--backend",
-        choices=("auto", "rich", "builtin"),
-        default="auto",
-        help="renderer backend (default: auto)",
+        "-b", "--backend", choices=("auto", "rich", "builtin"), default="auto", help="renderer backend (default: auto)"
     )
     look.add_argument(
         "-S",
@@ -2713,22 +2857,16 @@ def build_parser() -> GlowArgumentParser:
     diag = parser.add_argument_group("diagnostics")
     diag.add_argument("-v", "--verbose", action="store_true", help="verbose loguru logging")
     diag.add_argument("-l", "--log-file", type=Path, default=None, metavar="FILE", help="also log to FILE")
-    diag.add_argument(
-        "-d",
-        "--doctor",
-        action="store_true",
-        help="print dependency/backend information and exit",
-    )
+    diag.add_argument("-d", "--doctor", action="store_true", help="print dependency/backend information and exit")
     parser.add_argument(
-        "sources",
-        nargs="*",
-        metavar="SOURCE",
-        help="file, directory, glob, URL, or '-' for stdin (default: stdin)",
+        "sources", nargs="*", metavar="SOURCE", help="file, directory, glob, URL, or '-' for stdin (default: stdin)"
     )
     return parser
 
 
-def parse_args(argv: Sequence[str]) -> Options:
+def parse_args(
+    argv: Sequence[str],
+) -> Options:
     "Parse args."
     parser = build_parser()
     ns = parser.parse_args(list(argv))
@@ -2782,7 +2920,9 @@ def parse_args(argv: Sequence[str]) -> Options:
     return opts
 
 
-def run(opts: Options) -> ExitCode:
+def run(
+    opts: Options,
+) -> ExitCode:
     if opts.doctor:
         print_doctor(opts)
         return ExitCode.OK
@@ -2808,7 +2948,9 @@ def _silence_broken_pipe() -> None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+) -> int:
     "Run the command-line interface."
     bootstrap_logging()
     opts: Options | None = None

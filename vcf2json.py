@@ -27,7 +27,10 @@ logger.add(
 )
 
 
-def split_unquoted(value: str, separator: str) -> list[str]:
+def split_unquoted(
+    value: str,
+    separator: str,
+) -> list[str]:
     """Split unquoted."""
     parts: list[str] = []
     start = 0
@@ -48,22 +51,19 @@ def split_unquoted(value: str, separator: str) -> list[str]:
     return parts
 
 
-def decode_text(value: str) -> str:
+def decode_text(
+    value: str,
+) -> str:
     """Decode text."""
 
-    replacements = {
-        "n": "\n",
-        "N": "\n",
-        ",": ",",
-        ";": ";",
-        ":": ":",
-        "\\": "\\",
-    }
+    replacements = {"n": "\n", "N": "\n", ",": ",", ";": ";", ":": ":", "\\": "\\"}
     # (d) Unescape vCard sequences: \n/\N newline, comma, semicolon, colon, backslash.
-    return re.sub(r"\\([nN,;:\\])", lambda match: replacements[match.group(1)], value)
+    return re.sub(r"\\([nN,;:\\])", lambda match,: replacements[match.group(1)], value)
 
 
-def parse_parameters(tokens: list[str]) -> dict[str, list[str]]:
+def parse_parameters(
+    tokens: list[str],
+) -> dict[str, list[str]]:
     """Parse parameters."""
     parameters: dict[str, list[str]] = {}
     for token in tokens:
@@ -75,7 +75,10 @@ def parse_parameters(tokens: list[str]) -> dict[str, list[str]]:
     return parameters
 
 
-def parse_property(line: str, line_number: int) -> tuple[str, dict[str, list[str]], str]:
+def parse_property(
+    line: str,
+    line_number: int,
+) -> tuple[str, dict[str, list[str]], str]:
     """Parse property."""
     if ":" not in line:
         msg = f"Malformed property on line {line_number}: missing ':'"
@@ -89,7 +92,9 @@ def parse_property(line: str, line_number: int) -> tuple[str, dict[str, list[str
     return property_name, parse_parameters(tokens[1:]), decode_text(value)
 
 
-def parse_vcards(text: str) -> list[dict[str, list[dict[str, Any]]]]:
+def parse_vcards(
+    text: str,
+) -> list[dict[str, list[dict[str, Any]]]]:
     """Parse vcards."""
     cards: list[dict[str, list[dict[str, Any]]]] = []
     current_card: dict[str, list[dict[str, Any]]] | None = None
@@ -128,7 +133,11 @@ def parse_vcards(text: str) -> list[dict[str, list[dict[str, Any]]]]:
     return cards
 
 
-def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, compact: bool) -> None:
+def write_json(
+    cards: list[dict[str, list[dict[str, Any]]]],
+    output_path: Path,
+    compact: bool,
+) -> None:
     """Write json."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
@@ -142,7 +151,10 @@ def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, 
         output_file.write("\n")
 
 
-def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -> None:
+def write_csv(
+    cards: list[dict[str, list[dict[str, Any]]]],
+    output_path: Path,
+) -> None:
     """Write csv."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
@@ -161,14 +173,8 @@ def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(
-        description="Convert a vCard (.vcf) file to JSON or CSV.",
-    )
-    parser.add_argument(
-        "input",
-        type=Path,
-        help="Path to the input .vcf file",
-    )
+    parser = argparse.ArgumentParser(description="Convert a vCard (.vcf) file to JSON or CSV.")
+    parser.add_argument("input", type=Path, help="Path to the input .vcf file")
     format_group = parser.add_mutually_exclusive_group()
     format_group.add_argument(
         "--json",
@@ -178,18 +184,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="json",
         help="Write JSON output (the default)",
     )
-    format_group.add_argument(
-        "--csv",
-        dest="format",
-        action="store_const",
-        const="csv",
-        help="Write CSV output",
-    )
+    format_group.add_argument("--csv", dest="format", action="store_const", const="csv", help="Write CSV output")
     parser.add_argument(
-        "-r",
-        "--remove",
-        action="store_true",
-        help="Remove the input file after a successful conversion",
+        "-r", "--remove", action="store_true", help="Remove the input file after a successful conversion"
     )
     parser.add_argument(
         "-o",
@@ -198,20 +195,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output path (default: beside the input file with the selected extension)",
     )
-    parser.add_argument(
-        "--encoding",
-        default="utf-8-sig",
-        help="Input file encoding (default: utf-8-sig)",
-    )
-    parser.add_argument(
-        "--compact",
-        action="store_true",
-        help="Write compact JSON instead of indented JSON",
-    )
+    parser.add_argument("--encoding", default="utf-8-sig", help="Input file encoding (default: utf-8-sig)")
+    parser.add_argument("--compact", action="store_true", help="Write compact JSON instead of indented JSON")
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     """Run the command-line interface."""
     parser = build_parser()
     args = parser.parse_args(argv)

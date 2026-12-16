@@ -33,7 +33,9 @@ SO_PATTERN = re.compile(r"\.so(\.\d+)*$")
 NUM_WORKERS: int = 4
 
 
-def walk_so_files(root: Path) -> Iterator[Path]:
+def walk_so_files(
+    root: Path,
+) -> Iterator[Path]:
     """Generator: yield every .so* regular file, skipping symlinks."""
     for p in root.rglob("*"):
         if p.is_symlink():
@@ -42,17 +44,15 @@ def walk_so_files(root: Path) -> Iterator[Path]:
             yield p
 
 
-def strip_one(path_str: str):
+def strip_one(
+    path_str: str,
+):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
 
     p = Path(path_str)
     try:
         orig = p.stat().st_size
-        proc = subprocess.run(
-            ["strip", "--strip-unneeded", str(p)],
-            capture_output=True,
-            text=True,
-        )
+        proc = subprocess.run(["strip", "--strip-unneeded", str(p)], capture_output=True, text=True)
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "").strip() or "strip failed"
             return (path_str, orig, orig, False, msg)
@@ -64,7 +64,9 @@ def strip_one(path_str: str):
         return (path_str, 0, 0, False, f"{type(e).__name__}: {e}")
 
 
-def fmt_bytes(n: int) -> str:
+def fmt_bytes(
+    n: int,
+) -> str:
     if n == 0:
         return "0 B"
     sign = "-" if n < 0 else ""

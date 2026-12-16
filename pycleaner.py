@@ -912,7 +912,7 @@ def _cmd_vulture(args: argparse.Namespace) -> int:
     print(bold(f"Found issues in {len(issues)} file(s)."))
     for path, items in issues.items():
         print(f"  {path}: {len(items)} issue(s)")
-    if not args.yes and args.apply:
+    if not args.yes and args.write:
         try:
             ans = input("\nProceed with fixes? (y/N): ").strip().lower()
         except EOFError:
@@ -934,7 +934,7 @@ def _cmd_vulture(args: argparse.Namespace) -> int:
         modified += 1
         udiff = difflib.unified_diff(orig, new, fromfile=path, tofile=path, lineterm="")
         print("".join(line + "\n" for line in udiff))
-        if args.apply:
+        if args.write:
             if args.backup:
                 shutil.copy2(path, path + ".bak")
             try:
@@ -946,7 +946,7 @@ def _cmd_vulture(args: argparse.Namespace) -> int:
     if args.summary:
         print()
         print(bold(f"Summary: {processed} file(s) processed, {modified} modified."))
-        if not args.apply:
+        if not args.write:
             print(dim("Dry-run mode — use --apply to write changes."))
     return 0
 
@@ -1241,7 +1241,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_vul.add_argument(
         "-A",
-        "--apply",
+        "--write",
         action="store_true",
         help="Actually write changes (default: show diff only).",
     )

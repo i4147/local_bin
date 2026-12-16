@@ -102,11 +102,15 @@ class Config:
     align: str = "start"
 
     @property
-    def extract_colors(self) -> bool:
+    def extract_colors(
+        self,
+    ) -> bool:
         return self.mode not in FGBG_MODES
 
     @property
-    def work_factor_int(self) -> int:
+    def work_factor_int(
+        self,
+    ) -> int:
         return int(self.work_factor * 10 + 0.5)
 
 
@@ -119,7 +123,9 @@ _D99_COS40: float = 0.766044443118978
 _TWO_PI: float = 6.283185
 
 
-def rgb_to_din99d(rgb: np.ndarray) -> np.ndarray:
+def rgb_to_din99d(
+    rgb: np.ndarray,
+) -> np.ndarray:
     c = rgb.astype(np.float64) * (1.0 / 255.0)
     lin = np.where(c <= 0.04045, c * (1.0 / 12.92), ((c + 0.055) * (1.0 / 1.055)) ** 2.4)
     r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
@@ -128,15 +134,11 @@ def rgb_to_din99d(rgb: np.ndarray) -> np.ndarray:
     z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
     x = 1.12 * x - 0.12 * z
     fx = np.where(
-        x * _D99_XN_INV > _XYZ_EPSILON,
-        np.cbrt(x * _D99_XN_INV),
-        (_XYZ_KAPPA * x * _D99_XN_INV + 16.0) * (1.0 / 116.0),
+        x * _D99_XN_INV > _XYZ_EPSILON, np.cbrt(x * _D99_XN_INV), (_XYZ_KAPPA * x * _D99_XN_INV + 16.0) * (1.0 / 116.0)
     )
     fy = np.where(y > _XYZ_EPSILON, np.cbrt(y), (_XYZ_KAPPA * y + 16.0) * (1.0 / 116.0))
     fz = np.where(
-        z * _D99_ZN_INV > _XYZ_EPSILON,
-        np.cbrt(z * _D99_ZN_INV),
-        (_XYZ_KAPPA * z * _D99_ZN_INV + 16.0) * (1.0 / 116.0),
+        z * _D99_ZN_INV > _XYZ_EPSILON, np.cbrt(z * _D99_ZN_INV), (_XYZ_KAPPA * z * _D99_ZN_INV + 16.0) * (1.0 / 116.0)
     )
     l = 116.0 * fy - 16.0
     a = 500.0 * (fx - fy)
@@ -154,7 +156,10 @@ def rgb_to_din99d(rgb: np.ndarray) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def brightness(col: np.ndarray, color_space: str) -> np.ndarray:
+def brightness(
+    col: np.ndarray,
+    color_space: str,
+) -> np.ndarray:
     if color_space == "din99d":
         return col[..., 0].astype(np.int64) * 255 // 250
     return col.sum(axis=-1) // 3
@@ -236,7 +241,10 @@ class Palette:
         else:
             self.order = np.arange(0, min(len(base), 256), dtype=np.int32)
 
-    def _distances(self, qq: np.ndarray) -> np.ndarray:
+    def _distances(
+        self,
+        qq: np.ndarray,
+    ) -> np.ndarray:
         pal = self.colors[self.order].astype(np.float32)
         qf = qq.astype(np.float32)
         q2 = (qf * qf).sum(axis=1, keepdims=True)
@@ -244,7 +252,11 @@ class Palette:
         cross = qf @ pal.T
         return q2 - 2.0 * cross + p2
 
-    def lookup(self, q: np.ndarray, q_alpha: np.ndarray) -> np.ndarray:
+    def lookup(
+        self,
+        q: np.ndarray,
+        q_alpha: np.ndarray,
+    ) -> np.ndarray:
         out = np.full(q.shape[0], TRANSPARENT, dtype=np.int32)
         opaque = q_alpha >= self.alpha_threshold
         if not opaque.any():
@@ -253,7 +265,11 @@ class Palette:
         out[opaque] = self.order[np.argmin(d, axis=1)]
         return out
 
-    def lookup2(self, q: np.ndarray, q_alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def lookup2(
+        self,
+        q: np.ndarray,
+        q_alpha: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
         n = q.shape[0]
         best = np.full(n, TRANSPARENT, dtype=np.int32)
         second = np.full(n, TRANSPARENT, dtype=np.int32)
@@ -272,7 +288,10 @@ class Palette:
         second[opaque] = b2
         return best, second
 
-    def color_of(self, pens: np.ndarray) -> np.ndarray:
+    def color_of(
+        self,
+        pens: np.ndarray,
+    ) -> np.ndarray:
         return self.colors[np.clip(pens, 0, len(self.colors) - 1)]
 
 
@@ -371,17 +390,19 @@ _UGLY_RANGES: tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int
     (0x1FBCB, 0x1FFFF),
     (0x534D, 0x534D),
 )
-_META_RANGES: tuple[tuple[int, int], tuple[int, int]] = (
-    (0x0640, 0x0640),
-    (0x2FF0, 0x2FFF),
-)
+_META_RANGES: tuple[tuple[int, int], tuple[int, int]] = ((0x0640, 0x0640), (0x2FF0, 0x2FFF))
 
 
-def _in_ranges(c: int, ranges: Iterable[Any]) -> bool:
+def _in_ranges(
+    c: int,
+    ranges: Iterable[Any],
+) -> bool:
     return any(lo <= c <= hi for lo, hi in ranges)
 
 
-def _default_tags(c: int) -> int:
+def _default_tags(
+    c: int,
+) -> int:
 
     tags = 0
     ch = chr(c)
@@ -414,7 +435,12 @@ def _default_tags(c: int) -> int:
 class Symbol:
     __slots__ = ("bg_weight", "bitmap", "c", "cov", "fg_weight", "popcount", "tags")
 
-    def __init__(self, c: int, tags: int, cov: np.ndarray) -> None:
+    def __init__(
+        self,
+        c: int,
+        tags: int,
+        cov: np.ndarray,
+    ) -> None:
         self.c = c
         self.tags = tags
         self.cov = cov
@@ -426,12 +452,16 @@ class Symbol:
         self.bg_weight = SYMP_N - self.popcount
 
 
-def _cov_from_bitmap(bitmap: int) -> np.ndarray:
+def _cov_from_bitmap(
+    bitmap: int,
+) -> np.ndarray:
     bits = np.array([(bitmap >> (SYMP_N - 1 - i)) & 1 for i in range(SYMP_N)], dtype=np.uint8)
     return bits.reshape(SYMP_H, SYMP_W)
 
 
-def _gen_braille(c: int) -> np.ndarray:
+def _gen_braille(
+    c: int,
+) -> np.ndarray:
     cov = np.zeros((SYMP_H, SYMP_W), dtype=np.uint8)
     val = c - 0x2800
     left_bits = (0, 1, 2, 6)
@@ -442,7 +472,9 @@ def _gen_braille(c: int) -> np.ndarray:
     return cov
 
 
-def _gen_sextant(c: int) -> np.ndarray:
+def _gen_sextant(
+    c: int,
+) -> np.ndarray:
     b = c - 0x1FB00 + 1
     if b > 20:
         b += 1
@@ -493,7 +525,9 @@ _OCTANT_MAP: dict[int, int] = {
 _OCTANT_KEYS = sorted(_OCTANT_MAP)
 
 
-def _octant_bits_to_cp(bits: int) -> int:
+def _octant_bits_to_cp(
+    bits: int,
+) -> int:
     if bits in _OCTANT_MAP:
         return _OCTANT_MAP[bits]
     lo, hi = 0, len(_OCTANT_KEYS)
@@ -506,7 +540,9 @@ def _octant_bits_to_cp(bits: int) -> int:
     return ((bits - lo) & 0xFFFF) | 0x1CD00
 
 
-def _gen_octant(bits: int) -> np.ndarray:
+def _gen_octant(
+    bits: int,
+) -> np.ndarray:
     cov = np.zeros((SYMP_H, SYMP_W), dtype=np.uint8)
     for y in range(SYMP_H):
         for x in range(SYMP_W):
@@ -608,7 +644,9 @@ class _Selector:
     last: int = 0
 
 
-def _parse_code_point(s: str) -> tuple[int, int]:
+def _parse_code_point(
+    s: str,
+) -> tuple[int, int]:
     i = 0
     if s[:1] in ("u", "U"):
         i = 1
@@ -626,7 +664,9 @@ def _parse_code_point(s: str) -> tuple[int, int]:
     return (val, i) if i > start else (0, 0)
 
 
-def _parse_selectors_new(spec: str) -> tuple[list[_Selector], bool]:
+def _parse_selectors_new(
+    spec: str,
+) -> tuple[list[_Selector], bool]:
 
     sels: list[_Selector] = []
     p = 0
@@ -703,7 +743,11 @@ def _parse_selectors_new(spec: str) -> tuple[list[_Selector], bool]:
     return sels, do_clear
 
 
-def char_is_selected(c: int, tags: int, selectors: list[_Selector]) -> bool:
+def char_is_selected(
+    c: int,
+    tags: int,
+    selectors: list[_Selector],
+) -> bool:
 
     ch = chr(c)
     if c == 0x09 or not ch.isprintable() or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
@@ -724,14 +768,19 @@ def char_is_selected(c: int, tags: int, selectors: list[_Selector]) -> bool:
     return selected
 
 
-def apply_selectors(existing: list[_Selector], spec: str) -> list[_Selector]:
+def apply_selectors(
+    existing: list[_Selector],
+    spec: str,
+) -> list[_Selector]:
     new, do_clear = _parse_selectors_new(spec)
     return new if do_clear else existing + new
 
 
-def build_symbol_map(selectors: list[_Selector]) -> list[Symbol]:
+def build_symbol_map(
+    selectors: list[_Selector],
+) -> list[Symbol]:
     out = [s for cp, s in sorted(all_symbols().items()) if char_is_selected(cp, s.tags, selectors)]
-    out.sort(key=lambda s: (s.popcount, s.c))
+    out.sort(key=lambda s,: (s.popcount, s.c))
     return out
 
 
@@ -890,7 +939,15 @@ BLUE_NOISE_B64: str = (
 _TEXTURE_DIM: int = 16
 
 
-def _fill_bayer(matrix: list[list[int]], size: int, sub: int, x: int, y: int, value: int, step: int) -> None:
+def _fill_bayer(
+    matrix: list[list[int]],
+    size: int,
+    sub: int,
+    x: int,
+    y: int,
+    value: int,
+    step: int,
+) -> None:
     if sub == 1:
         matrix[y][x] = value
         return
@@ -901,7 +958,10 @@ def _fill_bayer(matrix: list[list[int]], size: int, sub: int, x: int, y: int, va
     _fill_bayer(matrix, size, half, x, y + half, value + step * 3, step * 4)
 
 
-def gen_bayer_matrix(size: int, magnitude: float) -> np.ndarray:
+def gen_bayer_matrix(
+    size: int,
+    magnitude: float,
+) -> np.ndarray:
     matrix = [[0] * size for _ in range(size)]
     _fill_bayer(matrix, size, size, 0, 0, 0, 1)
     maxval = float(size * size)
@@ -925,7 +985,9 @@ class Dither:
     grain_w: int = 1
     grain_h: int = 1
 
-    def __post_init__(self) -> None:
+    def __post_init__(
+        self,
+    ) -> None:
         self.gw_shift = {1: 0, 2: 1, 4: 2, 8: 3}[self.grain_w]
         self.gh_shift = {1: 0, 2: 1, 4: 2, 8: 3}[self.grain_h]
         if self.mode == "ordered":
@@ -938,7 +1000,10 @@ class Dither:
             self.texture = None
 
 
-def apply_texture_dither(pix: np.ndarray, dither: Dither) -> None:
+def apply_texture_dither(
+    pix: np.ndarray,
+    dither: Dither,
+) -> None:
     texture = dither.texture
     assert texture is not None
     h, w = pix.shape[:2]
@@ -958,7 +1023,11 @@ def apply_texture_dither(pix: np.ndarray, dither: Dither) -> None:
     pix[..., :3] = out.astype(np.uint8)
 
 
-def fs_dither(pix: np.ndarray, palette: Palette, dither: Dither) -> None:
+def fs_dither(
+    pix: np.ndarray,
+    palette: Palette,
+    dither: Dither,
+) -> None:
     h, w = pix.shape[:2]
     gw, gh = dither.grain_w, dither.grain_h
     gshift = dither.gw_shift + dither.gh_shift
@@ -968,10 +1037,7 @@ def fs_dither(pix: np.ndarray, palette: Palette, dither: Dither) -> None:
     intensity = dither.intensity
     rgb = pix[..., :3].astype(np.int64)
     alpha = pix[..., 3].astype(np.int64)
-    err_rows = [
-        np.zeros((wg + 2, 3), dtype=np.int64),
-        np.zeros((wg + 2, 3), dtype=np.int64),
-    ]
+    err_rows = [np.zeros((wg + 2, 3), dtype=np.int64), np.zeros((wg + 2, 3), dtype=np.int64)]
     cur = 0
     for gy in range(0, h, gh):
         nxt = 1 - cur
@@ -1023,7 +1089,11 @@ CELL_W: int = 10
 CELL_H: int = 20
 
 
-def _align_dim(align: str, size: int, dest: int) -> int:
+def _align_dim(
+    align: str,
+    size: int,
+    dest: int,
+) -> int:
     if size >= dest:
         return 0
     if align == "center":
@@ -1050,18 +1120,27 @@ def tuck_and_align(
     return _align_dim(align, pw, dest_w), _align_dim(align, ph, dest_h), pw, ph
 
 
-def _round_up_mult(v: int, m: int) -> int:
+def _round_up_mult(
+    v: int,
+    m: int,
+) -> int:
     return ((v + m - 1) // m) * m
 
 
-def boost_saturation(rgb: np.ndarray) -> None:
+def boost_saturation(
+    rgb: np.ndarray,
+) -> None:
     f = rgb.astype(np.float32)
     p = np.sqrt(f[..., 0] ** 2 * 0.299 + f[..., 1] ** 2 * 0.587 + f[..., 2] ** 2 * 0.144)
     out = p[..., None] + (f - p[..., None]) * 2.0
     rgb[...] = np.clip(out, 0, 255).astype(np.uint8)
 
 
-def _histogram_bounds(rgb: np.ndarray, alpha: np.ndarray, crop_pct: int) -> tuple[int, int]:
+def _histogram_bounds(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    crop_pct: int,
+) -> tuple[int, int]:
     op = alpha > 127
     if not op.any():
         return 0, INTENSITY_MAX - 1
@@ -1089,7 +1168,11 @@ def _histogram_bounds(rgb: np.ndarray, alpha: np.ndarray, crop_pct: int) -> tupl
     return lo, hi
 
 
-def _normalize_rgb(rgb: np.ndarray, lo: int, hi: int) -> None:
+def _normalize_rgb(
+    rgb: np.ndarray,
+    lo: int,
+    hi: int,
+) -> None:
     if lo == hi:
         return
     factor = ((INTENSITY_MAX - 1) * FIXED_MULT) // (hi - lo)
@@ -1099,7 +1182,11 @@ def _normalize_rgb(rgb: np.ndarray, lo: int, hi: int) -> None:
     rgb[...] = np.clip(out, 0, 255).astype(np.uint8)
 
 
-def prepare_work_pixels(img: Image.Image, cfg: Config, palette: Palette | None) -> np.ndarray:
+def prepare_work_pixels(
+    img: Image.Image,
+    cfg: Config,
+    palette: Palette | None,
+) -> np.ndarray:
     src = np.asarray(img)
     if src.shape[2] == 3:
         src = np.concatenate([src, np.full(src.shape[:2] + (1,), 255, dtype=np.uint8)], axis=2)
@@ -1132,11 +1219,7 @@ def prepare_work_pixels(img: Image.Image, cfg: Config, palette: Palette | None) 
     flat[alpha[..., 0] == 0] = cfg.bg_color
     work[..., :3] = np.clip(flat, 0, 255).astype(np.uint8)
     mode = cfg.mode
-    boost = cfg.preprocessing and mode in (
-        Mode.INDEXED_16,
-        Mode.INDEXED_16_8,
-        Mode.INDEXED_8,
-    )
+    boost = cfg.preprocessing and mode in (Mode.INDEXED_16, Mode.INDEXED_16_8, Mode.INDEXED_8)
     if boost:
         boost_saturation(work[..., :3])
     lo = hi = 0
@@ -1167,14 +1250,20 @@ def prepare_work_pixels(img: Image.Image, cfg: Config, palette: Palette | None) 
     return work
 
 
-def _pack_colors(rgb: np.ndarray, a: np.ndarray) -> np.ndarray:
+def _pack_colors(
+    rgb: np.ndarray,
+    a: np.ndarray,
+) -> np.ndarray:
     r = rgb[:, 0].astype(np.int64) & 0xFF
     g = rgb[:, 1].astype(np.int64) & 0xFF
     b = rgb[:, 2].astype(np.int64) & 0xFF
     return ((r << 16) | (g << 8) | b | ((a.astype(np.int64) & 0xFF) << 24)).astype(np.uint32)
 
 
-def _closest_popcount(sorted_syms: list[Symbol], target: int) -> int:
+def _closest_popcount(
+    sorted_syms: list[Symbol],
+    target: int,
+) -> int:
     pops = [s.popcount for s in sorted_syms]
     if not pops:
         return -1
@@ -1191,7 +1280,10 @@ def _closest_popcount(sorted_syms: list[Symbol], target: int) -> int:
     return i
 
 
-def _find_blank_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
+def _find_blank_char(
+    symbols: list[Symbol],
+    fill_symbols: list[Symbol],
+) -> int:
     if any(s.c == 0x20 for s in symbols) or any(s.c == 0x20 for s in fill_symbols):
         return 0x20
     for m in (fill_symbols, symbols):
@@ -1200,7 +1292,10 @@ def _find_blank_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
     return 0x20
 
 
-def _find_solid_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
+def _find_solid_char(
+    symbols: list[Symbol],
+    fill_symbols: list[Symbol],
+) -> int:
     if any(s.c == 0x2588 for s in symbols) or any(s.c == 0x2588 for s in fill_symbols):
         return 0x2588
     if fill_symbols:
@@ -1208,14 +1303,19 @@ def _find_solid_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
         if abs(64 - fill_symbols[i].popcount) <= 32:
             return fill_symbols[i].c
     if symbols:
-        best = max(range(len(symbols)), key=lambda i: (symbols[i].popcount, -symbols[i].c))
+        best = max(range(len(symbols)), key=lambda i,: (symbols[i].popcount, -symbols[i].c))
         if 64 - symbols[best].popcount <= 32:
             return symbols[best].c
     return 0
 
 
 class CellGrid:
-    def __init__(self, chars: np.ndarray, fg: np.ndarray, bg: np.ndarray) -> None:
+    def __init__(
+        self,
+        chars: np.ndarray,
+        fg: np.ndarray,
+        bg: np.ndarray,
+    ) -> None:
         self.chars = chars
         self.fg = fg
         self.bg = bg
@@ -1289,12 +1389,10 @@ def render_symbol_cells(
                 assert fg_palette is not None
                 assert bg_palette is not None
                 pf = fg_palette.lookup(
-                    fg_mean.reshape(-1, 3).astype(np.uint8),
-                    fg_amean.reshape(-1).astype(np.uint8),
+                    fg_mean.reshape(-1, 3).astype(np.uint8), fg_amean.reshape(-1).astype(np.uint8)
                 ).reshape(N, s_n)
                 pb = bg_palette.lookup(
-                    bg_mean.reshape(-1, 3).astype(np.uint8),
-                    bg_amean.reshape(-1).astype(np.uint8),
+                    bg_mean.reshape(-1, 3).astype(np.uint8), bg_amean.reshape(-1).astype(np.uint8)
                 ).reshape(N, s_n)
                 fgcol = fg_palette.color_of(pf)
                 bgcol = bg_palette.color_of(pb)
@@ -1370,19 +1468,7 @@ def render_symbol_cells(
         fidx = np.nonzero(featureless)[0]
         if fidx.size and fill_symbols:
             if cfg.fg_only:
-                _apply_fill_fg_only(
-                    fidx,
-                    chars,
-                    fg,
-                    bg,
-                    fill_symbols,
-                    cfg,
-                    fg_palette,
-                    Stot,
-                    Atot,
-                    fg_def,
-                    bg_def,
-                )
+                _apply_fill_fg_only(fidx, chars, fg, bg, fill_symbols, cfg, fg_palette, Stot, Atot, fg_def, bg_def)
             else:
                 _apply_fill(
                     fidx,
@@ -1526,26 +1612,24 @@ def _apply_fill_fg_only(
         chars[cell] = fill_symbols[k].c
 
 
-def _aix16fg(pen: int) -> int:
+def _aix16fg(
+    pen: int,
+) -> int:
     return pen + (30 if pen < 8 else 90 - 8)
 
 
-def _aix16bg(pen: int) -> int:
+def _aix16bg(
+    pen: int,
+) -> int:
     return pen + (40 if pen < 8 else 100 - 8)
 
 
 class _PrintCtx:
-    __slots__ = (
-        "cur_bg",
-        "cur_bold",
-        "cur_char",
-        "cur_fg",
-        "cur_inverted",
-        "n_reps",
-        "parts",
-    )
+    __slots__ = ("cur_bg", "cur_bold", "cur_char", "cur_fg", "cur_inverted", "n_reps", "parts")
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+    ) -> None:
         self.cur_char = 0
         self.n_reps = 0
         self.cur_inverted = False
@@ -1554,7 +1638,10 @@ class _PrintCtx:
         self.cur_bg = TRANSPARENT
         self.parts: list[str] = []
 
-    def queue(self, c: int) -> None:
+    def queue(
+        self,
+        c: int,
+    ) -> None:
         if self.cur_char == c:
             self.n_reps += 1
         else:
@@ -1562,20 +1649,26 @@ class _PrintCtx:
             self.cur_char = c
             self.n_reps = 1
 
-    def flush(self) -> None:
+    def flush(
+        self,
+    ) -> None:
         if self.cur_char:
             self.parts.append(chr(self.cur_char) * self.n_reps)
             self.cur_char = 0
             self.n_reps = 0
 
-    def reset_attrs(self) -> None:
+    def reset_attrs(
+        self,
+    ) -> None:
         self.parts.append(SEQ_RESET_ATTRS)
         self.cur_inverted = False
         self.cur_bold = False
         self.cur_fg = TRANSPARENT
         self.cur_bg = TRANSPARENT
 
-    def reset_fg(self) -> None:
+    def reset_fg(
+        self,
+    ) -> None:
         self.parts.append(SEQ_RESET_FG)
         self.cur_fg = TRANSPARENT
 
@@ -1620,18 +1713,26 @@ def _emit_attrs(
     ctx.cur_bold = bold
 
 
-def _unpack(pen: int) -> tuple:
+def _unpack(
+    pen: int,
+) -> tuple:
     pen = int(pen)
     return (pen >> 16) & 0xFF, (pen >> 8) & 0xFF, pen & 0xFF, (pen >> 24) & 0xFF
 
 
-def _pen_transparent(mode: Mode, pen: int) -> bool:
+def _pen_transparent(
+    mode: Mode,
+    pen: int,
+) -> bool:
     if mode == Mode.TRUECOLOR:
         return (int(pen) >> 24) == 0
     return int(pen) == TRANSPARENT
 
 
-def _sgr_fg(mode: Mode, pen: int) -> str:
+def _sgr_fg(
+    mode: Mode,
+    pen: int,
+) -> str:
     if mode == Mode.TRUECOLOR:
         r, g, b, _ = _unpack(pen)
         return f"{ESC}[38;2;{r};{g};{b}m"
@@ -1642,7 +1743,10 @@ def _sgr_fg(mode: Mode, pen: int) -> str:
     return f"{ESC}[{_aix16fg(int(pen))}m"
 
 
-def _sgr_bg(mode: Mode, pen: int) -> str:
+def _sgr_bg(
+    mode: Mode,
+    pen: int,
+) -> str:
     if mode == Mode.TRUECOLOR:
         r, g, b, _ = _unpack(pen)
         return f"{ESC}[48;2;{r};{g};{b}m"
@@ -1653,7 +1757,11 @@ def _sgr_bg(mode: Mode, pen: int) -> str:
     return f"{ESC}[{_aix16bg(int(pen))}m"
 
 
-def _sgr_fgbg(mode: Mode, fg: int, bg: int) -> str:
+def _sgr_fgbg(
+    mode: Mode,
+    fg: int,
+    bg: int,
+) -> str:
     if mode == Mode.TRUECOLOR:
         fr, fgc, fb, _ = _unpack(fg)
         br, bgc, bb, _ = _unpack(bg)
@@ -1707,7 +1815,12 @@ def _emit_attrs(
     ctx.cur_bold = bold
 
 
-def print_symbol_rows(grid: CellGrid, cfg: Config, symbols: list[Symbol], fill_symbols: list[Symbol]) -> str:
+def print_symbol_rows(
+    grid: CellGrid,
+    cfg: Config,
+    symbols: list[Symbol],
+    fill_symbols: list[Symbol],
+) -> str:
     R, C = cfg.height, cfg.width
     mode = cfg.mode
     chars = grid.chars.reshape(R, C)
@@ -1743,12 +1856,7 @@ def print_symbol_rows(grid: CellGrid, cfg: Config, symbols: list[Symbol], fill_s
                     ctx.queue(0x20)
                 else:
                     ctx.queue(c)
-            elif mode in (
-                Mode.INDEXED_256,
-                Mode.INDEXED_240,
-                Mode.INDEXED_16,
-                Mode.INDEXED_8,
-            ):
+            elif mode in (Mode.INDEXED_256, Mode.INDEXED_240, Mode.INDEXED_16, Mode.INDEXED_8):
                 f, b = int(f), int(b)
                 if f == TRANSPARENT and b != TRANSPARENT:
                     _emit_attrs(ctx, b, f, True, False, mode, fg_only)
@@ -1799,7 +1907,12 @@ def print_symbol_rows(grid: CellGrid, cfg: Config, symbols: list[Symbol], fill_s
     return "\n".join(lines)
 
 
-def _scaled_placement(img: Image.Image, cfg: Config, W: int, H: int):
+def _scaled_placement(
+    img: Image.Image,
+    cfg: Config,
+    W: int,
+    H: int,
+):
     src = np.asarray(img)
     src_h, src_w = src.shape[:2]
     px, py, pw, ph = tuck_and_align(src_w, src_h, W, H, cfg.stretch, cfg.align)
@@ -1821,7 +1934,9 @@ def _scaled_placement(img: Image.Image, cfg: Config, W: int, H: int):
     return canvas
 
 
-def _rle_sixels(data: bytes) -> bytes:
+def _rle_sixels(
+    data: bytes,
+) -> bytes:
     out = bytearray()
     i = 0
     n = len(data)
@@ -1842,11 +1957,16 @@ def _rle_sixels(data: bytes) -> bytes:
     return bytes(out)
 
 
-def _sixel_level(v: int) -> int:
+def _sixel_level(
+    v: int,
+) -> int:
     return (int(v) * 100 + 127) // 255
 
 
-def render_sixel(img: Image.Image, cfg: Config) -> str:
+def render_sixel(
+    img: Image.Image,
+    cfg: Config,
+) -> str:
     W = cfg.width * CELL_W
     H = cfg.height * CELL_H
     canvas = _scaled_placement(img, cfg, W, H)
@@ -1908,7 +2028,10 @@ def render_sixel(img: Image.Image, cfg: Config) -> str:
     return "".join(out)
 
 
-def render_kitty(img: Image.Image, cfg: Config) -> str:
+def render_kitty(
+    img: Image.Image,
+    cfg: Config,
+) -> str:
 
     W = cfg.width * CELL_W
     H = cfg.height * CELL_H
@@ -1923,7 +2046,10 @@ def render_kitty(img: Image.Image, cfg: Config) -> str:
     return "".join(parts)
 
 
-def render_iterm(img: Image.Image, cfg: Config) -> str:
+def render_iterm(
+    img: Image.Image,
+    cfg: Config,
+) -> str:
 
     W = cfg.width * CELL_W
     H = cfg.height * CELL_H
@@ -1935,7 +2061,9 @@ def render_iterm(img: Image.Image, cfg: Config) -> str:
     return f"{ESC}]1337;File=inline=1;width={cfg.width};height={cfg.height};preserveAspectRatio=0:{b64}\a"
 
 
-def load_image(path: str) -> Image.Image:
+def load_image(
+    path: str,
+) -> Image.Image:
 
     from PIL import ImageOps
 
@@ -1950,7 +2078,10 @@ def load_image(path: str) -> Image.Image:
     return img
 
 
-def iter_frames(img: Image.Image, animate: bool):
+def iter_frames(
+    img: Image.Image,
+    animate: bool,
+):
     n = getattr(img, "n_frames", 1)
     if n <= 1 or not animate:
         frame = img.copy()
@@ -1970,7 +2101,11 @@ Show images in your terminal. Try `chafa.py --help' for more information.
 With no FILE, or when FILE is -, read standard input."""
 
 
-def _parse_size(val: str, term_w: int, term_h: int) -> tuple[int, int]:
+def _parse_size(
+    val: str,
+    term_w: int,
+    term_h: int,
+) -> tuple[int, int]:
 
     val = val.strip().lower()
     if val == "auto":
@@ -1984,7 +2119,10 @@ def _parse_size(val: str, term_w: int, term_h: int) -> tuple[int, int]:
     return w, h
 
 
-def _parse_color(val: str, what: str) -> tuple[int, int, int]:
+def _parse_color(
+    val: str,
+    what: str,
+) -> tuple[int, int, int]:
 
     v = val.strip()
     if re.match(r"^[0-9a-fA-F]{6}$", v):
@@ -2091,11 +2229,7 @@ def _detect_format() -> str:
     term = os.environ.get("TERM", "")
     if os.environ.get("KITTY_WINDOW_ID") or term == "kitty":
         return "kitty"
-    if os.environ.get("ITERM_SESSION_ID") or os.environ.get("TERM_PROGRAM", "") in (
-        "iTerm.app",
-        "WezTerm",
-        "vscode",
-    ):
+    if os.environ.get("ITERM_SESSION_ID") or os.environ.get("TERM_PROGRAM", "") in ("iTerm.app", "WezTerm", "vscode"):
         return "iterm"
     return "symbols"
 
@@ -2108,7 +2242,9 @@ def _detect_colors() -> Mode:
     return Mode.TRUECOLOR
 
 
-def run(argv: list[str] | None = None) -> int:
+def run(
+    argv: list[str] | None = None,
+) -> int:
 
     args = build_arg_parser().parse_args(argv)
     files = list(args.files)
@@ -2148,10 +2284,7 @@ def run(argv: list[str] | None = None) -> int:
         try:
             cfg.mode = cmap[args.colors.lower()]
         except KeyError:
-            print(
-                "chafa.py: Colors must be one of [none, 2, 8, 16/8, 16, 240, 256, full].",
-                file=sys.stderr,
-            )
+            print("chafa.py: Colors must be one of [none, 2, 8, 16/8, 16, 240, 256, full].", file=sys.stderr)
             return 1
     else:
         cfg.mode = _detect_colors()
@@ -2163,10 +2296,7 @@ def run(argv: list[str] | None = None) -> int:
     if cfg.format in ("iterm", "iterm2", "iter"):
         cfg.format = "iterm"
     if cfg.format not in ("symbols", "sixels", "kitty", "iterm"):
-        print(
-            "chafa.py: Format must be one of [symbols, sixels, kitty, iterm].",
-            file=sys.stderr,
-        )
+        print("chafa.py: Format must be one of [symbols, sixels, kitty, iterm].", file=sys.stderr)
         return 1
     if args.color_space:
         cfg.color_space = args.color_space
@@ -2182,20 +2312,14 @@ def run(argv: list[str] | None = None) -> int:
     if args.dither_grain:
         m = re.match(r"^([1248])x([1248])$", args.dither_grain.strip())
         if not m:
-            print(
-                "chafa.py: Dither grain must be WxH with W, H in [1, 2, 4, 8].",
-                file=sys.stderr,
-            )
+            print("chafa.py: Dither grain must be WxH with W, H in [1, 2, 4, 8].", file=sys.stderr)
             return 1
         cfg.dither_grain_w, cfg.dither_grain_h = int(m.group(1)), int(m.group(2))
     if not args.preprocess:
         cfg.preprocessing = False
     if args.threshold is not None:
         if not 0.0 <= args.threshold <= 1.0:
-            print(
-                "chafa.py: Transparency threshold must be in [0.0, 1.0].",
-                file=sys.stderr,
-            )
+            print("chafa.py: Transparency threshold must be in [0.0, 1.0].", file=sys.stderr)
             return 1
         cfg.alpha_threshold = int(256 * (1.0 - args.threshold))
     else:
@@ -2233,25 +2357,11 @@ def run(argv: list[str] | None = None) -> int:
             Mode.FGBG_BGFG: ("fgbg", "fgbg"),
         }
         kf, kb = kind_map[cfg.mode]
-        fg_pal = Palette(
-            kf,
-            cfg.color_space,
-            cfg.mode,
-            cfg.fg_color,
-            cfg.bg_color,
-            cfg.alpha_threshold,
-        )
+        fg_pal = Palette(kf, cfg.color_space, cfg.mode, cfg.fg_color, cfg.bg_color, cfg.alpha_threshold)
         if kb == kf:
             bg_pal = fg_pal
         else:
-            bg_pal = Palette(
-                kb,
-                cfg.color_space,
-                cfg.mode,
-                cfg.fg_color,
-                cfg.bg_color,
-                cfg.alpha_threshold,
-            )
+            bg_pal = Palette(kb, cfg.color_space, cfg.mode, cfg.fg_color, cfg.bg_color, cfg.alpha_threshold)
         if cfg.dither_mode == "diffusion":
             cfg.dither_intensity = DITHER_BASE_INTENSITY[cfg.mode] * (
                 args.dither_intensity if args.dither_intensity is not None else 1.0

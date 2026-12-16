@@ -38,15 +38,7 @@ MONTH_NAMES: dict[str, int] = {
     "nov": 11,
     "dec": 12,
 }
-DOW_NAMES: dict[str, int] = {
-    "sun": 0,
-    "mon": 1,
-    "tue": 2,
-    "wed": 3,
-    "thu": 4,
-    "fri": 5,
-    "sat": 6,
-}
+DOW_NAMES: dict[str, int] = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 FIELD_RANGES: dict[str, tuple[Any, ...]] = {
     "minute": (0, 59),
     "hour": (0, 23),
@@ -56,14 +48,19 @@ FIELD_RANGES: dict[str, tuple[Any, ...]] = {
 }
 
 
-def normalize_dow(value: int) -> int:
+def normalize_dow(
+    value: int,
+) -> int:
     "Normalize dow."
     if value == 7:
         return 0
     return value
 
 
-def humanize_list(values: Sequence[int], names: dict | None = None) -> str:
+def humanize_list(
+    values: Sequence[int],
+    names: dict | None = None,
+) -> str:
     if not values:
         return "never"
     if names:
@@ -119,7 +116,10 @@ def field_summary(
     return f"at values {humanize_list(ordered)}"
 
 
-def parse_token(field_name: str, token: str) -> int:
+def parse_token(
+    field_name: str,
+    token: str,
+) -> int:
     "Parse token."
     token = token.strip().lower()
     if field_name == "month" and token in MONTH_NAMES:
@@ -137,7 +137,10 @@ def parse_token(field_name: str, token: str) -> int:
     raise ValueError(msg)
 
 
-def parse_field(field_name: str, text: str) -> set[int]:
+def parse_field(
+    field_name: str,
+    text: str,
+) -> set[int]:
     "Parse field."
     lo, hi = FIELD_RANGES[field_name]
     values: set[int] = set()
@@ -199,22 +202,30 @@ class CronSpec:
     raw: str
 
     @property
-    def month_wildcard(self) -> bool:
+    def month_wildcard(
+        self,
+    ) -> bool:
         """Return the month wildcard."""
         return self.month == set(range(1, 13))
 
     @property
-    def dom_wildcard(self) -> bool:
+    def dom_wildcard(
+        self,
+    ) -> bool:
         """Return the dom wildcard."""
         return self.day_of_month == set(range(1, 32))
 
     @property
-    def dow_wildcard(self) -> bool:
+    def dow_wildcard(
+        self,
+    ) -> bool:
         """Return the dow wildcard."""
         return self.day_of_week == set(range(7))
 
 
-def parse_cron(expr: str) -> CronSpec:
+def parse_cron(
+    expr: str,
+) -> CronSpec:
     "Parse cron."
     expr = expr.strip()
     if not expr or expr.startswith("#"):
@@ -236,7 +247,10 @@ def parse_cron(expr: str) -> CronSpec:
     return spec
 
 
-def matches(spec: CronSpec, dt: datetime) -> bool:
+def matches(
+    spec: CronSpec,
+    dt: datetime,
+) -> bool:
     """Return whether matches."""
     month_ok = dt.month in spec.month
     if not month_ok:
@@ -252,7 +266,9 @@ def matches(spec: CronSpec, dt: datetime) -> bool:
     return dt.minute in spec.minute and dt.hour in spec.hour and dom_or_dow and month_ok
 
 
-def explain_spec(spec: CronSpec) -> str:
+def explain_spec(
+    spec: CronSpec,
+) -> str:
     "Explain spec."
     minute_desc = field_summary("minute", spec.minute, use_wildcard=(spec.minute == set(range(60))))
     hour_desc = field_summary("hour", spec.hour, use_wildcard=(spec.hour == set(range(24))))
@@ -303,7 +319,10 @@ def iter_next_runs(
     return results
 
 
-def is_dst_quirky(dt: datetime, tz: ZoneInfo) -> bool:
+def is_dst_quirky(
+    dt: datetime,
+    tz: ZoneInfo,
+) -> bool:
     "Return whether dst quirky."
     try:
         local = dt.replace(tzinfo=tz)
@@ -313,7 +332,9 @@ def is_dst_quirky(dt: datetime, tz: ZoneInfo) -> bool:
         return False
 
 
-def dump_cron_file(path: str) -> list[str]:
+def dump_cron_file(
+    path: str,
+) -> list[str]:
     """Dump cron file."""
     entries: list[str] = []
     with open(path, "r", encoding="utf-8") as fh:
@@ -329,7 +350,11 @@ def dump_cron_file(path: str) -> list[str]:
     return entries
 
 
-def detect_overlaps(specs: Sequence[CronSpec], tz: ZoneInfo, horizon_days: int = 30) -> list[dict]:
+def detect_overlaps(
+    specs: Sequence[CronSpec],
+    tz: ZoneInfo,
+    horizon_days: int = 30,
+) -> list[dict]:
     "Detect overlaps."
     now = datetime.now(tz)
     horizon_minutes = horizon_days * 24 * 60
@@ -392,12 +417,7 @@ def main() -> int:
         if args.overlaps:
             overlaps = detect_overlaps(specs, tz, horizon_days=args.horizon_days)
             if args.json:
-                print(
-                    json.dumps(
-                        {"entries": [s.raw for s in specs], "overlaps": overlaps},
-                        indent=2,
-                    )
-                )
+                print(json.dumps({"entries": [s.raw for s in specs], "overlaps": overlaps}, indent=2))
             else:
                 print(f"Loaded {len(specs)} cron entries from {args.file}")
                 if not overlaps:
@@ -459,10 +479,7 @@ def main() -> int:
             "explanation": explain_spec(spec),
             "next_runs": [dt.strftime("%Y-%m-%d %H:%M %Z") for dt in next_runs],
             "dst_warnings": [
-                {
-                    "time": dt.strftime("%Y-%m-%d %H:%M %Z"),
-                    "warning": "Potential DST edge case",
-                }
+                {"time": dt.strftime("%Y-%m-%d %H:%M %Z"), "warning": "Potential DST edge case"}
                 for dt in next_runs
                 if is_dst_quirky(dt, tz)
             ],

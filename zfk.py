@@ -1800,8 +1800,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="preview removals with a colored diff; writes nothing (default mode)",
     )
     mode.add_argument(
-        "-a",
-        "--apply",
+        "-w",
+        "--write",
         dest="mode",
         action="store_const",
         const="apply",

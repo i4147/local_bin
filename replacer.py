@@ -53,7 +53,7 @@ Fixes (bugs found in 2.0)
 - 2.0's --jobs used a ThreadPoolExecutor, which gives no speedup for
   CPU-bound regex/decode work under the GIL; see ProcessPool above.
 - 2.0 re-read every file for is_binary(); see single-read above.
-- Options.apply existed but was never used beyond the mutual-exclusion check;
+- Options.write existed but was never used beyond the mutual-exclusion check;
   kept for config compatibility.
 """
 
@@ -1183,7 +1183,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("replace", nargs="?", default="", help="Replacement text (defaults to empty)")
     p.add_argument("-r", "--remove", action="store_true", help="Remove the search text")
     p.add_argument("--dry-run", action="store_true", help="Preview changes without applying")
-    p.add_argument("--apply", action="store_true", help="Invert --dry-run default")
+    p.add_argument("--write", action="store_true", help="Invert --dry-run default")
     p.add_argument(
         "-f",
         "--file",
@@ -1355,8 +1355,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _fail("-i/--ignore-case, -s/--case-sensitive, -S/--smart-case are mutually exclusive")
     if args.files_with_matches and args.files_without_match:
         _fail("-l/--files-with-matches and -L/--files-without-match are mutually exclusive")
-    if args.dry_run and args.apply:
-        _fail("--dry-run and --apply are mutually exclusive")
+    if args.dry_run and args.write:
+        _fail("--dry-run and --write are mutually exclusive")
 
     cfg: dict[str, Any] = _load_config(Path(args.config) if args.config else None)
 
@@ -1416,7 +1416,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("--prompt with --jobs>1 unsupported; forcing jobs=1", file=sys.stderr)
         effective_jobs = 1
 
-    effective_dry_run = (args.dry_run and not args.apply) or (bool(cfg.get("dry_run", False)) and not args.apply)
+    effective_dry_run = (args.dry_run and not args.write) or (bool(cfg.get("dry_run", False)) and not args.write)
     if args.diff:
         effective_dry_run = True
 
@@ -1439,7 +1439,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         multiline=_b(args.multiline, "multiline"),
         remove=_b(args.remove, "remove"),
         dry_run=effective_dry_run,
-        apply=args.apply,
+        apply=args.write,
         files=_l(args.files, "files"),
         globs=_l(args.globs, "globs"),
         excludes=_l(args.excludes, "excludes"),

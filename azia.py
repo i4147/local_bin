@@ -47,7 +47,24 @@ except ImportError:  # pragma: no cover
 __version__: str = "1.0.0"
 STDLIB = frozenset(getattr(sys, "stdlib_module_names", ()))
 BUILTINS = frozenset(dir(builtins))
-SKIP_DIRS: set[str] = {"__pycache__", ".git", ".hg", ".svn", ".tox", ".nox", ".venv", "venv", "env", "build", "dist", "node_modules", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".eggs"}
+SKIP_DIRS: set[str] = {
+    "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    ".tox",
+    ".nox",
+    ".venv",
+    "venv",
+    "env",
+    "build",
+    "dist",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".eggs",
+}
 TEST_DIRS: set[str] = {"tests", "test"}
 
 
@@ -67,12 +84,18 @@ class Mod:
     tree: ast.Module | None = None
 
 
-def read_py(path: Path, ) -> str:
+def read_py(
+    path: Path,
+) -> str:
     with tokenize.open(path) as fh:
         return fh.read()
 
 
-def discover(root: Path, exclude_tests: bool, warn: Any, ) -> tuple[dict[str, Mod], dict[str, bytes]]:
+def discover(
+    root: Path,
+    exclude_tests: bool,
+    warn: Any,
+) -> tuple[dict[str, Mod], dict[str, bytes]]:
     pkg = root.name
     mods: dict[str, Mod] = {}
     data: dict[str, bytes] = {}
@@ -82,7 +105,9 @@ def discover(root: Path, exclude_tests: bool, warn: Any, ) -> tuple[dict[str, Mo
         parts = p.relative_to(root).parts
         if any(d in SKIP_DIRS or d.endswith((".egg-info", ".dist-info")) or d.startswith(".") for d in parts[:-1]):
             continue
-        if exclude_tests and (any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or p.name == "conftest.py"):
+        if exclude_tests and (
+            any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or p.name == "conftest.py"
+        ):
             continue
         if p.suffix in (".pyc", ".pyo", ".pyi") or p.name.startswith(".") or p.name == "py.typed":
             continue
@@ -104,7 +129,9 @@ def discover(root: Path, exclude_tests: bool, warn: Any, ) -> tuple[dict[str, Mo
     return mods, data
 
 
-def load_merged(path: Path, ) -> Path:
+def load_merged(
+    path: Path,
+) -> Path:
     """Stage a '# File: <relpath>' dump into a temp package directory."""
     text = path.read_text(encoding="utf-8")
     heads = list(re.finditer(r"^#[ \t]*File:[ \t]*(.+?)[ \t]*$", text, re.M))
@@ -128,10 +155,16 @@ def load_merged(path: Path, ) -> Path:
     return tmp / name
 
 
-def console_scripts(root: Path, pkg: str, ) -> list[tuple[str, str, str]]:
+def console_scripts(
+    root: Path,
+    pkg: str,
+) -> list[tuple[str, str, str]]:
     out = []
 
-    def add(name: str, target: Path, ) -> None:
+    def add(
+        name: str,
+        target: Path,
+    ) -> None:
         mod, _, func = str(target).partition(":")
         func = func.split("[")[0].strip().split(".")[0]
         mod = mod.strip()
@@ -165,16 +198,22 @@ def console_scripts(root: Path, pkg: str, ) -> list[tuple[str, str, str]]:
 # --------------------------------------------------------------------------- AST helpers
 
 
-def ident(text: str, ) -> str:
+def ident(
+    text: str,
+) -> str:
     out = re.sub(r"\W", "_", text) or "x"
     return "_" + out if out[0].isdigit() else out
 
 
-def is_docstring(st: Any, ) -> bool:
+def is_docstring(
+    st: Any,
+) -> bool:
     return isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant) and isinstance(st.value.value, str)
 
 
-def is_main_guard(st: Any, ) -> bool:
+def is_main_guard(
+    st: Any,
+) -> bool:
     if not (isinstance(st, ast.If) and isinstance(st.test, ast.Compare)):
         return False
     t = st.test
@@ -186,7 +225,9 @@ def is_main_guard(st: Any, ) -> bool:
     return bool(names and consts)
 
 
-def all_arg_names(a: ast.arguments, ) -> set[str]:
+def all_arg_names(
+    a: ast.arguments,
+) -> set[str]:
     names = {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
     for x in (a.vararg, a.kwarg):
         if x is not None:
@@ -194,11 +235,15 @@ def all_arg_names(a: ast.arguments, ) -> set[str]:
     return names
 
 
-def alias_locals(imp: Any, ) -> set[str]:
+def alias_locals(
+    imp: Any,
+) -> set[str]:
     return {(a.asname or a.name.split(".")[0]) for a in imp.names if a.name != "*"}
 
 
-def walk_scope(stmts: Iterable[Any], ):
+def walk_scope(
+    stmts: Iterable[Any],
+):
     """Names bound directly in a scope (not in nested scopes), its imports, globals, nonlocals."""
     names, imps, glob, nonl = set(), [], set(), set()
     stack = list(stmts)
@@ -233,7 +278,9 @@ def walk_scope(stmts: Iterable[Any], ):
     return names, imps, glob, nonl
 
 
-def imports_outside_functions(stmt: ast.stmt, ):
+def imports_outside_functions(
+    stmt: ast.stmt,
+):
     out, stack = [], [stmt]
     while stack:
         n = stack.pop()
@@ -246,7 +293,9 @@ def imports_outside_functions(stmt: ast.stmt, ):
     return out[::-1]
 
 
-def fix_empty(tree: ast.AST, ) -> None:
+def fix_empty(
+    tree: ast.AST,
+) -> None:
     for n in ast.walk(tree):
         if isinstance(n, ast.Module):
             continue
@@ -255,13 +304,18 @@ def fix_empty(tree: ast.AST, ) -> None:
             b.append(ast.Pass())
 
 
-def norm(res: Iterable[Any], ) -> list:
+def norm(
+    res: Iterable[Any],
+) -> list:
     if res is None:
         return []
     return list(res) if isinstance(res, list) else [res]
 
 
-def name_node(n: str, store: bool = False, ):
+def name_node(
+    n: str,
+    store: bool = False,
+):
     return ast.Name(id=n, ctx=ast.Store() if store else ast.Load())
 
 
@@ -271,13 +325,20 @@ def name_node(n: str, store: bool = False, ):
 class Rewriter(ast.NodeTransformer):
     """Scope-aware rewrite of one module's statements into the flat namespace."""
 
-    def __init__(self, C: "Flattener", mk: str, ) -> None:
+    def __init__(
+        self,
+        C: "Flattener",
+        mk: str,
+    ) -> None:
         self.C, self.mk = C, mk
         self.info = C.info[mk]
         self.scopes: list[tuple[str, set]] = []
         self.keep_name = False
 
-    def shadowed(self, n: str, ) -> bool:
+    def shadowed(
+        self,
+        n: str,
+    ) -> bool:
         last = len(self.scopes) - 1
         for i in range(last, -1, -1):
             kind, names = self.scopes[i]
@@ -287,14 +348,20 @@ class Rewriter(ast.NodeTransformer):
                 return True
         return False
 
-    def visit_list(self, stmts: Iterable[Any], ):
+    def visit_list(
+        self,
+        stmts: Iterable[Any],
+    ):
         out = []
         for s in stmts:
             out.extend(norm(self.visit(s)))
         return out
 
     # -- scopes
-    def _func(self, node: ast.AST, ) -> ast.AST:
+    def _func(
+        self,
+        node: ast.AST,
+    ) -> ast.AST:
         a = node.args
         node.decorator_list = [self.visit(d) for d in node.decorator_list]
         a.defaults = [self.visit(d) for d in a.defaults]
@@ -316,7 +383,10 @@ class Rewriter(ast.NodeTransformer):
 
     visit_FunctionDef = visit_AsyncFunctionDef = _func
 
-    def visit_ClassDef(self, node: ast.ClassDef, ) -> ast.ClassDef:
+    def visit_ClassDef(
+        self,
+        node: ast.ClassDef,
+    ) -> ast.ClassDef:
         node.decorator_list = [self.visit(d) for d in node.decorator_list]
         node.bases = [self.visit(b) for b in node.bases]
         for kw in node.keywords:
@@ -331,7 +401,10 @@ class Rewriter(ast.NodeTransformer):
         self.scopes.pop()
         return node
 
-    def visit_Lambda(self, node: ast.Lambda, ) -> ast.Lambda:
+    def visit_Lambda(
+        self,
+        node: ast.Lambda,
+    ) -> ast.Lambda:
         a = node.args
         a.defaults = [self.visit(d) for d in a.defaults]
         a.kw_defaults = [self.visit(d) if d is not None else None for d in a.kw_defaults]
@@ -340,7 +413,10 @@ class Rewriter(ast.NodeTransformer):
         self.scopes.pop()
         return node
 
-    def _comp(self, node: ast.AST, ) -> ast.AST:
+    def _comp(
+        self,
+        node: ast.AST,
+    ) -> ast.AST:
         names = set()
         for g in node.generators:
             names |= {n.id for n in ast.walk(g.target) if isinstance(n, ast.Name)}
@@ -351,23 +427,36 @@ class Rewriter(ast.NodeTransformer):
 
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comp
 
-    def visit_Global(self, node: ast.Global, ) -> ast.Global:
+    def visit_Global(
+        self,
+        node: ast.Global,
+    ) -> ast.Global:
         node.names = [self.C.final.get((self.mk, n), n) for n in node.names]
         return node
 
-    def visit_ExceptHandler(self, node: ast.ExceptHandler, ) -> ast.ExceptHandler:
+    def visit_ExceptHandler(
+        self,
+        node: ast.ExceptHandler,
+    ) -> ast.ExceptHandler:
         if not self.scopes and node.name:
             node.name = self.C.final.get((self.mk, node.name), node.name)
         self.generic_visit(node)
         return node
 
     # -- names
-    def _target(self, res: Sequence[Any], node: ast.AST, ):
+    def _target(
+        self,
+        res: Sequence[Any],
+        node: ast.AST,
+    ):
         if res[0] == "def":
             return res[1]
         return self.C.ns_var.get(res[1])
 
-    def visit_Name(self, node: ast.Name, ):
+    def visit_Name(
+        self,
+        node: ast.Name,
+    ):
         n = node.id
         if self.shadowed(n):
             return node
@@ -381,7 +470,9 @@ class Rewriter(ast.NodeTransformer):
             return ast.copy_location(ast.Constant(self.mk), node)
         if n == "__file__":
             if C.data:
-                return ast.copy_location(ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []), node)
+                return ast.copy_location(
+                    ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []), node
+                )
             C.warn_once(f"{self.mk}: uses __file__, which now points at the consolidated file (try --bundle)")
             return node
         res = C.resolve(self.mk, n)
@@ -397,7 +488,10 @@ class Rewriter(ast.NodeTransformer):
             return ast.copy_location(name_node(e), node)
         return node
 
-    def module_of(self, expr: ast.expr, ) -> None:
+    def module_of(
+        self,
+        expr: ast.expr,
+    ) -> None:
         C = self.C
         if isinstance(expr, ast.Name):
             if self.shadowed(expr.id):
@@ -411,7 +505,10 @@ class Rewriter(ast.NodeTransformer):
                 return r[1] if r and r[0] == "mod" else None
         return None
 
-    def visit_Attribute(self, node: ast.Attribute, ):
+    def visit_Attribute(
+        self,
+        node: ast.Attribute,
+    ):
         if isinstance(node.ctx, ast.Load):
             k = self.module_of(node.value)
             if k:
@@ -424,7 +521,10 @@ class Rewriter(ast.NodeTransformer):
         return node
 
     # -- imports
-    def visit_Import(self, node: ast.Import, ) -> None:
+    def visit_Import(
+        self,
+        node: ast.Import,
+    ) -> None:
         C = self.C
         if id(node) in self.info.top_ids:
             return None
@@ -450,7 +550,10 @@ class Rewriter(ast.NodeTransformer):
             res.append(node)
         return (res + extra) or None
 
-    def visit_ImportFrom(self, node: ast.ImportFrom, ):
+    def visit_ImportFrom(
+        self,
+        node: ast.ImportFrom,
+    ):
         C = self.C
         if id(node) in self.info.top_ids:
             return None
@@ -497,7 +600,14 @@ class Info:
 
 
 class Flattener:
-    def __init__(self, root: Path, mods: Any, data: Any, opts: Any, warn: Any, ) -> None:
+    def __init__(
+        self,
+        root: Path,
+        mods: Any,
+        data: Any,
+        opts: Any,
+        warn: Any,
+    ) -> None:
         self.root_dir, self.mods, self.data = root, mods, data
         self.pkg = self.root = root.name
         self.opts, self.warn = opts, warn
@@ -514,15 +624,25 @@ class Flattener:
         self.items: dict[str, list] = {}
         self.main_key = f"{self.pkg}.__main__"
 
-    def warn_once(self, msg: str, ) -> None:
+    def warn_once(
+        self,
+        msg: str,
+    ) -> None:
         if msg not in self._warned:
             self._warned.add(msg)
             self.warn(msg)
 
-    def is_internal(self, dotted: str, ) -> bool:
+    def is_internal(
+        self,
+        dotted: str,
+    ) -> bool:
         return dotted == self.pkg or dotted.startswith(self.pkg + ".")
 
-    def from_base(self, mk: str, node: ast.AST, ):
+    def from_base(
+        self,
+        mk: str,
+        node: ast.AST,
+    ):
         if node.level:
             m = self.mods[mk]
             base = mk.split(".") if m.is_pkg else mk.split(".")[:-1]
@@ -536,11 +656,17 @@ class Flattener:
         mod = node.module or ""
         return mod, self.is_internal(mod)
 
-    def short(self, mk: str, ) -> str:
+    def short(
+        self,
+        mk: str,
+    ) -> str:
         parts = mk.split(".")[1:]
         return ident("_".join(parts).replace("__main__", "main") or "root")
 
-    def unique(self, base: str, ) -> str:
+    def unique(
+        self,
+        base: str,
+    ) -> str:
         cand, n = base, 2
         while cand in self.used:
             cand, n = f"{base}_{n}", n + 1
@@ -548,7 +674,9 @@ class Flattener:
         return cand
 
     # -- analysis
-    def analyze(self, ) -> None:
+    def analyze(
+        self,
+    ) -> None:
         for mk, m in self.mods.items():
             try:
                 m.tree = ast.parse(m.src, filename=m.rel)
@@ -564,7 +692,13 @@ class Flattener:
             for imp in imps:
                 self._register(mk, info, imp, id(imp) in info.top_ids)
 
-    def _register(self, mk: str, info: Any, imp: Any, top: Any, ) -> None:
+    def _register(
+        self,
+        mk: str,
+        info: Any,
+        imp: Any,
+        top: Any,
+    ) -> None:
         if isinstance(imp, ast.ImportFrom):
             base, internal = self.from_base(mk, imp)
             if base is None:
@@ -603,7 +737,13 @@ class Flattener:
                 info.defs[local] = "extimp"
 
     # -- name resolution
-    def resolve(self, m: str, name: str, seen: None | None = None, allow_sub: bool = False, ):
+    def resolve(
+        self,
+        m: str,
+        name: str,
+        seen: None | None = None,
+        allow_sub: bool = False,
+    ):
         info = self.info.get(m)
         if info is None:
             return None
@@ -631,24 +771,47 @@ class Flattener:
             return ("mod", f"{m}.{name}")
         return None
 
-    def resolve_from(self, base: Path, orig: str, ) -> Path | None:
+    def resolve_from(
+        self,
+        base: Path,
+        orig: str,
+    ) -> Path | None:
         r = self.resolve(base, orig)
         if r:
             return r
         sub = f"{base}.{orig}"
         return ("mod", sub) if sub in self.mods else None
 
-    def public_names(self, mk: Any, ):
+    def public_names(
+        self,
+        mk: Any,
+    ):
         info = self.info[mk]
         names = [n for n in info.defs if not n.startswith("_")]
         names += [n for n in info.imports if not n.startswith("_") and n not in info.defs]
         return names
 
     # -- name allocation
-    def allocate(self, ) -> None:
+    def allocate(
+        self,
+    ) -> None:
         order = [self.root] + [k for k in sorted(self.mods) if k != self.root]
         self.owner = {"sys": ("mod", "sys"), "types": ("mod", "types")}
-        self.used = set(self.owner) | {"_LazyModule", "get_resource", "list_resources", "resource_path", "_module_file", "_materialize", "_RES_TEXT", "_RES_BIN", "_ROOT_CHILDREN", "_NS_ALL", "_res_dir", "_b64", "_os"}
+        self.used = set(self.owner) | {
+            "_LazyModule",
+            "get_resource",
+            "list_resources",
+            "resource_path",
+            "_module_file",
+            "_materialize",
+            "_RES_TEXT",
+            "_RES_BIN",
+            "_ROOT_CHILDREN",
+            "_NS_ALL",
+            "_res_dir",
+            "_b64",
+            "_os",
+        }
         alias_for: dict[tuple, str] = {}
         for mk in order:
             for it in self.info[mk].hoist:
@@ -687,7 +850,11 @@ class Flattener:
             self.ns_var[mk] = self.unique("_m_" + (self.short(mk) if mk != self.root else "root"))
 
     # -- statements
-    def capture_all(self, mk: Any, st: Any, ) -> None:
+    def capture_all(
+        self,
+        mk: Any,
+        st: Any,
+    ) -> None:
         if mk != self.root:
             return
         vals = None
@@ -707,9 +874,13 @@ class Flattener:
         self.root_all.extend(vals)
 
     @staticmethod
-    def is_all_stmt(st: Any, ) -> bool:
+    def is_all_stmt(
+        st: Any,
+    ) -> bool:
 
-        def isall(t: Any, ) -> bool:
+        def isall(
+            t: Any,
+        ) -> bool:
             return isinstance(t, ast.Name) and t.id == "__all__"
 
         if isinstance(st, ast.Assign):
@@ -721,7 +892,11 @@ class Flattener:
             return isinstance(f, ast.Attribute) and isall(f.value) and f.attr in ("extend", "append")
         return False
 
-    def stmt_deps(self, mk: Any, st: Any, ):
+    def stmt_deps(
+        self,
+        mk: Any,
+        st: Any,
+    ):
         out = []
         for imp in imports_outside_functions(st):
             if isinstance(imp, ast.ImportFrom):
@@ -744,14 +919,19 @@ class Flattener:
                         out += [k for k in (".".join(parts[: i + 1]) for i in range(len(parts))) if k in self.mods]
         return out
 
-    def is_exec_stmt(self, st: Any, ) -> bool:
+    def is_exec_stmt(
+        self,
+        st: Any,
+    ) -> bool:
         if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom, ast.Pass)):
             return False
         if isinstance(st, (ast.Assign, ast.AnnAssign)):
             return any(isinstance(n, ast.Call) for n in ast.walk(st))
         return True
 
-    def process(self, ) -> None:
+    def process(
+        self,
+    ) -> None:
         for mk, m in self.mods.items():
             body = list(m.tree.body)
             if body and is_docstring(body[0]):
@@ -783,10 +963,14 @@ class Flattener:
             if entry:
                 self.entry[mk] = entry
 
-    def emission_order(self, ):
+    def emission_order(
+        self,
+    ):
         visited, chunks = set(), []
 
-        def run(mk: str, ) -> None:
+        def run(
+            mk: str,
+        ) -> None:
             if mk in visited or mk not in self.mods:
                 return
             visited.add(mk)
@@ -807,12 +991,14 @@ class Flattener:
                 chunks.append((mk, cur))
 
         run(self.root)
-        for k in sorted(self.mods, key=lambda k, : (k == self.main_key, k)):
+        for k in sorted(self.mods, key=lambda k,: (k == self.main_key, k)):
             run(k)
         return chunks
 
     # -- assembly
-    def header_imports(self, ):
+    def header_imports(
+        self,
+    ):
         future, lines = set(), set()
         for mk, info in self.info.items():
             future |= info.future
@@ -827,8 +1013,8 @@ class Flattener:
                     f = self.ext_rename.get((mk, it[2]), it[2]) if it[2] else None
                     lines.add((it[1], f"import {it[1]}" + (f" as {f}" if f else "")))
         lines |= {("sys", "import sys"), ("types", "import types")}
-        std = sorted((x for x in lines if x[0].split(".")[0] in STDLIB), key=lambda x, : (x[0].lower(), x[1]))
-        third = sorted((x for x in lines if x[0].split(".")[0] not in STDLIB), key=lambda x, : (x[0].lower(), x[1]))
+        std = sorted((x for x in lines if x[0].split(".")[0] in STDLIB), key=lambda x,: (x[0].lower(), x[1]))
+        third = sorted((x for x in lines if x[0].split(".")[0] not in STDLIB), key=lambda x,: (x[0].lower(), x[1]))
         groups = []
         if future:
             groups.append(["from __future__ import " + ", ".join(sorted(future))])
@@ -837,7 +1023,9 @@ class Flattener:
                 groups.append([x[1] for x in g])
         return groups
 
-    def resources_code(self, ) -> str:
+    def resources_code(
+        self,
+    ) -> str:
         if not self.data:
             return ""
         text, binary = {}, {}
@@ -850,7 +1038,9 @@ class Flattener:
             except UnicodeDecodeError:
                 binary[name] = base64.b64encode(raw).decode("ascii")
 
-        def fmt(d: dict[str, Any], ) -> str:
+        def fmt(
+            d: dict[str, Any],
+        ) -> str:
             return "{\n" + "".join(f"    {k!r}: {v!r},\n" for k, v in d.items()) + "}"
 
         return f'''import base64 as _b64
@@ -904,8 +1094,31 @@ def resource_path(name):
     return _module_file(name)
 '''
 
-    def ns_code(self, ) -> str:
-        lines = ["class _LazyModule(types.ModuleType):", "    def __init__(self, name, names, children, is_pkg):", "        super().__init__(name)", "        self.__dict__['_n'] = names", "        self.__dict__['_c'] = children", "        if is_pkg:", "            self.__dict__['__path__'] = []", "", "    def __getattr__(self, attr):", "        d = self.__dict__", "        if attr in d['_n']:", "            return globals()[d['_n'][attr]]", "        if attr in d['_c']:", "            return globals()[d['_c'][attr]]", "        raise AttributeError(f'module {self.__name__!r} has no attribute {attr!r}')", "", "    def __dir__(self):", "        return sorted(set(self.__dict__['_n']) | set(self.__dict__['_c']))", "", ""]
+    def ns_code(
+        self,
+    ) -> str:
+        lines = [
+            "class _LazyModule(types.ModuleType):",
+            "    def __init__(self, name, names, children, is_pkg):",
+            "        super().__init__(name)",
+            "        self.__dict__['_n'] = names",
+            "        self.__dict__['_c'] = children",
+            "        if is_pkg:",
+            "            self.__dict__['__path__'] = []",
+            "",
+            "    def __getattr__(self, attr):",
+            "        d = self.__dict__",
+            "        if attr in d['_n']:",
+            "            return globals()[d['_n'][attr]]",
+            "        if attr in d['_c']:",
+            "            return globals()[d['_c'][attr]]",
+            "        raise AttributeError(f'module {self.__name__!r} has no attribute {attr!r}')",
+            "",
+            "    def __dir__(self):",
+            "        return sorted(set(self.__dict__['_n']) | set(self.__dict__['_c']))",
+            "",
+            "",
+        ]
         for k in sorted(self.mods):
             info = self.info[k]
             names, children = {}, {}
@@ -925,10 +1138,15 @@ def resource_path(name):
             for ck in self.mods:
                 if ck.rpartition(".")[0] == k:
                     children.setdefault(ck.rpartition(".")[2], self.ns_var[ck])
-            lines.append(f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, " f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})")
+            lines.append(
+                f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, "
+                f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})"
+            )
         return "\n".join(lines)
 
-    def tail_code(self, ) -> str:
+    def tail_code(
+        self,
+    ) -> str:
         root = self.info[self.root]
         lines = []
         # public API
@@ -966,13 +1184,30 @@ def resource_path(name):
             out.append("\n".join(lines))
         out.append("__all__ = " + repr(exports))
         children = {ck.split(".")[1]: self.ns_var[ck] for ck in self.mods if ck.count(".") == 1}
-        out.append(f"_ROOT_CHILDREN = {children!r}\n\n\n" "def __getattr__(name):\n" "    v = _ROOT_CHILDREN.get(name)\n" "    if v is None:\n" "        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')\n" "    return globals()[v]\n\n\n" "def __dir__():\n" "    return sorted(set(globals()) | set(_ROOT_CHILDREN))\n\n\n" f"if __name__ == {self.pkg!r}:\n" "    __path__ = []\n" f"    for _k, _v in ((k, globals()[v]) for k, v in {self._ns_pairs()!r}.items() if k != {self.pkg!r}):\n" "        sys.modules.setdefault(_k, _v)")
+        out.append(
+            f"_ROOT_CHILDREN = {children!r}\n\n\n"
+            "def __getattr__(name):\n"
+            "    v = _ROOT_CHILDREN.get(name)\n"
+            "    if v is None:\n"
+            "        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')\n"
+            "    return globals()[v]\n\n\n"
+            "def __dir__():\n"
+            "    return sorted(set(globals()) | set(_ROOT_CHILDREN))\n\n\n"
+            f"if __name__ == {self.pkg!r}:\n"
+            "    __path__ = []\n"
+            f"    for _k, _v in ((k, globals()[v]) for k, v in {self._ns_pairs()!r}.items() if k != {self.pkg!r}):\n"
+            "        sys.modules.setdefault(_k, _v)"
+        )
         return "\n\n\n".join(out)
 
-    def _ns_pairs(self, ):
+    def _ns_pairs(
+        self,
+    ):
         return {k: v for k, v in self.ns_var.items()}
 
-    def entry_text(self, ) -> tuple[str, list[Any]] | None:
+    def entry_text(
+        self,
+    ) -> tuple[str, list[Any]] | None:
         pick = body = None
         for key in (self.main_key, self.root):
             if self.entry.get(key):
@@ -995,7 +1230,9 @@ def resource_path(name):
         test = ast.parse('__name__ == "__main__"', mode="eval").body
         return f"# entry point: {pick}\n", [ast.If(test=test, body=body, orelse=[])]
 
-    def build(self, ) -> str:
+    def build(
+        self,
+    ) -> str:
         self.analyze()
         self.allocate()
         self.process()
@@ -1007,11 +1244,18 @@ def resource_path(name):
             self.warn("some modules use __future__ imports and some do not; applied to the whole file now")
         return self._assemble(root_doc, chunks, entry)
 
-    def _assemble(self, root_doc: None, chunks: Iterable[Any], entry: Any, ) -> str:
+    def _assemble(
+        self,
+        root_doc: None,
+        chunks: Iterable[Any],
+        entry: Any,
+    ) -> str:
         mod_fn = self.opts.get("transform")
         strip_doc = self.opts.get("strip_docstrings")
 
-        def unparse(nodes: Iterable[Any], ):
+        def unparse(
+            nodes: Iterable[Any],
+        ):
             tree = ast.Module(body=list(nodes), type_ignores=[])
             if strip_doc:
                 strip_docstrings(tree)
@@ -1050,7 +1294,9 @@ def resource_path(name):
         return text
 
 
-def strip_docstrings(tree: ast.AST, ) -> None:
+def strip_docstrings(
+    tree: ast.AST,
+) -> None:
     for n in ast.walk(tree):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body and is_docstring(n.body[0]):
             n.body = n.body[1:] or [ast.Pass()]
@@ -1058,14 +1304,50 @@ def strip_docstrings(tree: ast.AST, ) -> None:
 
 # --------------------------------------------------------------------------- modernize (six, os.path)
 
-SIX_ATTR: dict[str, str] = {"text_type": "str", "binary_type": "bytes", "class_types": "type", "integer_types": "int", "string_types": "str"}
-SIX_MOVES: dict[str, str] = {"six.moves.urllib.request": "urllib.request", "six.moves.urllib.error": "urllib.error", "six.moves.urllib.parse": "urllib.parse", "six.moves.urllib.response": "urllib.response", "six.moves.urllib": "urllib", "six.moves.http_client": "http.client", "six.moves.cPickle": "pickle", "six.moves.copyreg": "copyreg", "six.moves.queue": "queue", "six.moves.range": "builtins", "six.moves.map": "builtins", "six.moves.zip": "builtins", "six.moves.input": "builtins", "six.moves": "builtins"}
+SIX_ATTR: dict[str, str] = {
+    "text_type": "str",
+    "binary_type": "bytes",
+    "class_types": "type",
+    "integer_types": "int",
+    "string_types": "str",
+}
+SIX_MOVES: dict[str, str] = {
+    "six.moves.urllib.request": "urllib.request",
+    "six.moves.urllib.error": "urllib.error",
+    "six.moves.urllib.parse": "urllib.parse",
+    "six.moves.urllib.response": "urllib.response",
+    "six.moves.urllib": "urllib",
+    "six.moves.http_client": "http.client",
+    "six.moves.cPickle": "pickle",
+    "six.moves.copyreg": "copyreg",
+    "six.moves.queue": "queue",
+    "six.moves.range": "builtins",
+    "six.moves.map": "builtins",
+    "six.moves.zip": "builtins",
+    "six.moves.input": "builtins",
+    "six.moves": "builtins",
+}
 OSP_PROP: dict[str, str] = {"dirname": "parent", "basename": "name"}
-OSP_METH: dict[str, str] = {"exists": "exists", "isdir": "is_dir", "isfile": "is_file", "islink": "is_symlink", "abspath": "resolve", "realpath": "resolve", "expanduser": "expanduser", "remove": "unlink", "unlink": "unlink", "stat": "stat", "mkdir": "mkdir"}
+OSP_METH: dict[str, str] = {
+    "exists": "exists",
+    "isdir": "is_dir",
+    "isfile": "is_file",
+    "islink": "is_symlink",
+    "abspath": "resolve",
+    "realpath": "resolve",
+    "expanduser": "expanduser",
+    "remove": "unlink",
+    "unlink": "unlink",
+    "stat": "stat",
+    "mkdir": "mkdir",
+}
 
 
 class SixImports(ast.NodeTransformer):
-    def visit_ImportFrom(self, node: ast.ImportFrom, ):
+    def visit_ImportFrom(
+        self,
+        node: ast.ImportFrom,
+    ):
         m = node.module or ""
         if node.level:
             return node
@@ -1076,7 +1358,10 @@ class SixImports(ast.NodeTransformer):
             return node
         return None if m == "six" else node
 
-    def visit_Import(self, node: ast.Import, ) -> ast.Import | None:
+    def visit_Import(
+        self,
+        node: ast.Import,
+    ) -> ast.Import | None:
         kept = [a for a in node.names if a.name != "six"]
         if not kept:
             return None
@@ -1085,7 +1370,10 @@ class SixImports(ast.NodeTransformer):
 
 
 class SixUse(ast.NodeTransformer):
-    def visit_Attribute(self, node: ast.Attribute, ):
+    def visit_Attribute(
+        self,
+        node: ast.Attribute,
+    ):
         self.generic_visit(node)
         if isinstance(node.value, ast.Name) and node.value.id == "six":
             if node.attr in ("PY2", "PY3"):
@@ -1094,7 +1382,10 @@ class SixUse(ast.NodeTransformer):
                 return ast.Name(SIX_ATTR[node.attr], node.ctx)
         return node
 
-    def visit_Call(self, node: ast.Call, ):
+    def visit_Call(
+        self,
+        node: ast.Call,
+    ):
         self.generic_visit(node)
         f = node.func
         if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "six":
@@ -1108,14 +1399,23 @@ class SixUse(ast.NodeTransformer):
 
 class OsPath(ast.NodeTransformer):
     @staticmethod
-    def _isp(n: int, ) -> bool:
-        return (isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "os")
+    def _isp(
+        n: int,
+    ) -> bool:
+        return (
+            isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "os"
+        )
 
     @staticmethod
-    def _p(a: Any, ):
+    def _p(
+        a: Any,
+    ):
         return ast.Call(ast.Name("Path", ast.Load()), [a], [])
 
-    def visit_Call(self, node: ast.Call, ):
+    def visit_Call(
+        self,
+        node: ast.Call,
+    ):
         self.generic_visit(node)
         f = node.func
         if not (isinstance(f, ast.Attribute) and self._isp(f.value)) or node.keywords:
@@ -1132,19 +1432,27 @@ class OsPath(ast.NodeTransformer):
             if m in OSP_METH:
                 return ast.Call(ast.Attribute(self._p(a[0]), OSP_METH[m], ast.Load()), [], [])
             if m == "makedirs":
-                return ast.Call(ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [], [ast.keyword("parents", ast.Constant(True))])
+                return ast.Call(
+                    ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [], [ast.keyword("parents", ast.Constant(True))]
+                )
             if m == "getsize":
-                return ast.Attribute(ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size", ast.Load())
+                return ast.Attribute(
+                    ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size", ast.Load()
+                )
         return node
 
 
-def make_modernizer(passes: str, ) -> Callable[..., Any]:
+def make_modernizer(
+    passes: str,
+) -> Callable[..., Any]:
     wanted = [p.strip() for p in passes.split(",") if p.strip()]
     bad = [p for p in wanted if p not in ("six", "ospath")]
     if bad:
         raise Error(f"unknown modernize pass {bad}; valid: six, ospath")
 
-    def run(tree: ast.AST, ) -> ast.AST:
+    def run(
+        tree: ast.AST,
+    ) -> ast.AST:
         if "ospath" in wanted:
             tree = OsPath().visit(tree)
         if "six" in wanted:
@@ -1221,7 +1529,13 @@ else:
 """
 
 
-def build_bundle(root: Path, mods: dict[str, Any], data: dict[str, Any], opts: dict[str, Any], warn: Any, ) -> str:
+def build_bundle(
+    root: Path,
+    mods: dict[str, Any],
+    data: dict[str, Any],
+    opts: dict[str, Any],
+    warn: Any,
+) -> str:
     files = {}
     for mk, m in mods.items():
         src = m.src
@@ -1287,16 +1601,24 @@ print(json.dumps(kinds))
 """
 
 
-def verify(root: Path, out: Path, ) -> bool:
+def verify(
+    root: Path,
+    out: Path,
+) -> bool:
     pkg = root.name
     with tempfile.TemporaryDirectory(prefix="pkgsingle_verify_") as td:
         stage = Path(td) / "stage"
         stage.mkdir()
         (stage / f"{pkg}.py").write_bytes(out.read_bytes())
 
-        def run(path: Path, *args: Any, ):
+        def run(
+            path: Path,
+            *args: Any,
+        ):
             env = dict(os.environ, PYTHONPATH=str(path))
-            p = subprocess.run([sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120)
+            p = subprocess.run(
+                [sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120
+            )
             if p.returncode:
                 raise Error(f"import of {pkg} failed from {path}:\n{p.stderr.strip()[-1500:]}")
             return json.loads(p.stdout.strip().splitlines()[-1])
@@ -1316,7 +1638,9 @@ def verify(root: Path, out: Path, ) -> bool:
 # --------------------------------------------------------------------------- CLI
 
 
-def main(argv: list[str] | None = None, ) -> int:
+def main(
+    argv: list[str] | None = None,
+) -> int:
     ap = argparse.ArgumentParser(prog="pkgsingle", description="Consolidate a Python package into one .py file.")
     ap.add_argument("package", nargs="?", type=Path, help="package directory (contains __init__.py)")
     ap.add_argument("-f", "--merged-file", type=Path, help="read '# File: <path>' sectioned dump instead")
@@ -1327,7 +1651,9 @@ def main(argv: list[str] | None = None, ) -> int:
     ap.add_argument("-m", "--modernize", metavar="PASSES", help="comma list: six,ospath")
     ap.add_argument("-e", "--exclude-tests", action="store_true")
     ap.add_argument("-N", "--no-data", action="store_true", help="do not embed non-.py files")
-    ap.add_argument("-v", "--verify", action="store_true", help="import original and result in fresh processes and compare")
+    ap.add_argument(
+        "-v", "--verify", action="store_true", help="import original and result in fresh processes and compare"
+    )
     ap.add_argument("-F", "--force", action="store_true", help="overwrite an existing output file")
     ap.add_argument("-S", "--stdout", action="store_true")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -1336,7 +1662,9 @@ def main(argv: list[str] | None = None, ) -> int:
 
     warnings: list[str] = []
 
-    def warn(msg: str, ) -> None:
+    def warn(
+        msg: str,
+    ) -> None:
         warnings.append(msg)
         if not args.quiet:
             print(f"warning: {msg}", file=sys.stderr)
@@ -1349,7 +1677,15 @@ def main(argv: list[str] | None = None, ) -> int:
         else:
             ap.error("give a PACKAGE directory or -f MERGED_FILE")
         if not (root / "__init__.py").is_file():
-            cands = ([c for c in root.iterdir() if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")] if root.is_dir() else [])
+            cands = (
+                [
+                    c
+                    for c in root.iterdir()
+                    if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")
+                ]
+                if root.is_dir()
+                else []
+            )
             if len(cands) == 1:
                 root = cands[0]
             else:
@@ -1383,7 +1719,10 @@ def main(argv: list[str] | None = None, ) -> int:
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, out)
-    print(f"wrote {out} ({len(text):,} bytes, {len(mods)} modules, {len(data)} data files, {len(warnings)} warnings)", file=sys.stderr)
+    print(
+        f"wrote {out} ({len(text):,} bytes, {len(mods)} modules, {len(data)} data files, {len(warnings)} warnings)",
+        file=sys.stderr,
+    )
     if args.verify:
         try:
             if not verify(root, out):

@@ -1121,8 +1121,8 @@ def build_parser():
         const="dry",
     )
     modes.add_argument(
-        "-a",
-        "--apply",
+        "-w",
+        "--write",
         dest="mode",
         action="store_const",
         const="apply",

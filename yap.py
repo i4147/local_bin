@@ -65,19 +65,7 @@ else:
         _HAS_WATCHDOG = False
 TARGET_VERSIONS: dict[str, Any] = {}
 if _HAS_TARGET_VERSION:
-    for _name in (
-        "PY33",
-        "PY34",
-        "PY35",
-        "PY36",
-        "PY37",
-        "PY38",
-        "PY39",
-        "PY310",
-        "PY311",
-        "PY312",
-        "PY313",
-    ):
+    for _name in ("PY33", "PY34", "PY35", "PY36", "PY37", "PY38", "PY39", "PY310", "PY311", "PY312", "PY313"):
         if hasattr(TargetVersion, _name):
             TARGET_VERSIONS[_name.lower()] = getattr(TargetVersion, _name)
 PROFILES: dict[str, dict[str, Any]] = {
@@ -104,10 +92,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "strip_metadata": False,
         "normalize_outputs": False,
     },
-    "notebook-only": {
-        "py": False,
-        "ipynb": True,
-    },
+    "notebook-only": {"py": False, "ipynb": True},
 }
 console = Console()
 log = logger
@@ -170,7 +155,11 @@ class Stats:
     files: list[dict[str, Any]] = field(default_factory=list)
 
 
-def setup_logging(verbose: bool, quiet: bool, no_color: Any) -> None:
+def setup_logging(
+    verbose: bool,
+    quiet: bool,
+    no_color: Any,
+) -> None:
     """Set up logging."""
     global console
 
@@ -181,11 +170,15 @@ def setup_logging(verbose: bool, quiet: bool, no_color: Any) -> None:
     logger.add(sys.stderr, level=level, format="{message}", colorize=not no_color)
 
 
-def _has_fmt_off(source: str) -> bool:
+def _has_fmt_off(
+    source: str,
+) -> bool:
     return "# fmt: off" in source or "# yapf: disable" in source
 
 
-def _build_file_mode(config: Config):
+def _build_file_mode(
+    config: Config,
+):
     from black import FileMode
 
     tv = TARGET_VERSIONS.get(config.target_version) if config.target_version else None
@@ -198,7 +191,9 @@ def _build_file_mode(config: Config):
     )
 
 
-def remove_duplicate_cells(cells: Iterable[Any]):
+def remove_duplicate_cells(
+    cells: Iterable[Any],
+):
     """Remove duplicate cells."""
     seen = set()
     result = []
@@ -212,7 +207,9 @@ def remove_duplicate_cells(cells: Iterable[Any]):
     return result
 
 
-def remove_empty_cells(cells: Iterable[Any]):
+def remove_empty_cells(
+    cells: Iterable[Any],
+):
     """Remove empty cells."""
     result = []
     for cell in cells:
@@ -223,7 +220,9 @@ def remove_empty_cells(cells: Iterable[Any]):
     return result
 
 
-def remove_magics(source: str) -> str:
+def remove_magics(
+    source: str,
+) -> str:
     """Remove magics."""
     invalid = ("%", "?")
     lines = []
@@ -236,7 +235,11 @@ def remove_magics(source: str) -> str:
     return "\n".join(lines)
 
 
-def clean_python_code(source: str, config: Config, is_notebook_cell: bool = False) -> str:
+def clean_python_code(
+    source: str,
+    config: Config,
+    is_notebook_cell: bool = False,
+) -> str:
     """Clean python code."""
 
     from autoflake import fix_code
@@ -262,11 +265,7 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
             ignore_init_module_imports=config.autoflake_ignore_init_module_imports,
         )
     if config.isort:
-        formatted = isort_code(
-            formatted,
-            profile=config.isort_profile,
-            line_length=config.line_length,
-        )
+        formatted = isort_code(formatted, profile=config.isort_profile, line_length=config.line_length)
     if config.black:
         mode = _build_file_mode(config)
         with contextlib.suppress(NothingChanged):
@@ -274,19 +273,23 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
     return formatted
 
 
-def _print_diff(path: Path, old: str, new: str) -> None:
+def _print_diff(
+    path: Path,
+    old: str,
+    new: str,
+) -> None:
 
     diff = difflib.unified_diff(
-        old.splitlines(keepends=True),
-        new.splitlines(keepends=True),
-        fromfile=str(path),
-        tofile=str(path),
+        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
     )
     for line in diff:
         console.print(line.rstrip("\n"), highlight=False, markup=False)
 
 
-def _split_header(source: str, config: Config):
+def _split_header(
+    source: str,
+    config: Config,
+):
     if not config.skip_header:
         return "", source
     if source.startswith("#!"):
@@ -300,7 +303,10 @@ def _split_header(source: str, config: Config):
     return "", source
 
 
-def _finalize_newlines(source: str, config: Config) -> str:
+def _finalize_newlines(
+    source: str,
+    config: Config,
+) -> str:
     if config.remove_trailing_newline:
         return source.rstrip("\n")
     if config.add_trailing_newline and source:
@@ -308,7 +314,11 @@ def _finalize_newlines(source: str, config: Config) -> str:
     return source
 
 
-def create_file(file_path: Path, contents: Any, config: Config) -> bool:
+def create_file(
+    file_path: Path,
+    contents: Any,
+    config: Config,
+) -> bool:
     """Create file."""
 
     from dh import atomic_write
@@ -331,7 +341,10 @@ def create_file(file_path: Path, contents: Any, config: Config) -> bool:
     return True
 
 
-def clean_py(py_file_path: Path, config: Config):
+def clean_py(
+    py_file_path: Path,
+    config: Config,
+):
     """Clean py."""
     source = py_file_path.read_text(encoding="utf-8")
     header, body = _split_header(source, config)
@@ -340,22 +353,21 @@ def clean_py(py_file_path: Path, config: Config):
     return create_file(py_file_path, result, config)
 
 
-def clear_ipynb_output(ipynb_file_path: Path) -> None:
+def clear_ipynb_output(
+    ipynb_file_path: Path,
+) -> None:
     """Clear ipynb output."""
 
     run(
-        (
-            "jupyter",
-            "nbconvert",
-            "--ClearOutputPreprocessor.enabled=True",
-            "--inplace",
-            str(ipynb_file_path),
-        ),
+        ("jupyter", "nbconvert", "--ClearOutputPreprocessor.enabled=True", "--inplace", str(ipynb_file_path)),
         check=True,
     )
 
 
-def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
+def clean_ipynb_cell(
+    cell_dict: dict[str, Any],
+    config: Config,
+):
     """Clean ipynb cell."""
     if cell_dict.get("cell_type") != "code":
         return cell_dict
@@ -383,7 +395,10 @@ def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
         return cell_dict
 
 
-def clean_ipynb(ipynb_file_path: Path, config: Config):
+def clean_ipynb(
+    ipynb_file_path: Path,
+    config: Config,
+):
     """Clean ipynb."""
 
     if config.clear_output:
@@ -415,7 +430,10 @@ def clean_ipynb(ipynb_file_path: Path, config: Config):
     return create_file(ipynb_file_path, new_text, config)
 
 
-def _matches_exclude(rel: Any, patterns: Iterable[Any]) -> bool:
+def _matches_exclude(
+    rel: Any,
+    patterns: Iterable[Any],
+) -> bool:
     for pat in patterns:
         if rel.match(pat):
             return True
@@ -424,7 +442,9 @@ def _matches_exclude(rel: Any, patterns: Iterable[Any]) -> bool:
     return False
 
 
-def _load_gitignore(root: Path):
+def _load_gitignore(
+    root: Path,
+):
     if _pathspec is None:
         return None
     gi = root / ".gitignore"
@@ -434,7 +454,10 @@ def _load_gitignore(root: Path):
     return _pathspec.PathSpec.from_lines("gitwildmatch", lines)
 
 
-def discover_files(paths: list[Path], config: Config) -> list[Path]:
+def discover_files(
+    paths: list[Path],
+    config: Config,
+) -> list[Path]:
     """Discover files."""
     result = []
     for root in paths:
@@ -463,12 +486,16 @@ def discover_files(paths: list[Path], config: Config) -> list[Path]:
     return result
 
 
-def _cache_key(path: Path) -> str:
+def _cache_key(
+    path: Path,
+) -> str:
     st = path.stat()
     return f"{path}:{st.st_mtime_ns}:{st.st_size}"
 
 
-def _load_cache(cache_file: Path):
+def _load_cache(
+    cache_file: Path,
+):
 
     if not cache_file.exists():
         return set()
@@ -478,7 +505,10 @@ def _load_cache(cache_file: Path):
         return set()
 
 
-def _save_cache(cache_file: Path, keys: Iterable[str]) -> None:
+def _save_cache(
+    cache_file: Path,
+    keys: Iterable[str],
+) -> None:
 
     from dh import atomic_write
 
@@ -488,7 +518,9 @@ def _save_cache(cache_file: Path, keys: Iterable[str]) -> None:
         log.warning("Unable to save cache: %s", e)
 
 
-def load_config_file(path: Path):
+def load_config_file(
+    path: Path,
+):
     """Load config file."""
     if tomllib is None or not path.exists():
         return {}
@@ -508,7 +540,9 @@ def load_config_file(path: Path):
     return data if isinstance(data, dict) else {}
 
 
-def find_config_file(start: Path) -> Path | None:
+def find_config_file(
+    start: Path,
+) -> Path | None:
     """Find config file."""
     for name in ("pyproject.toml", ".clean-py.toml", "clean-py.toml"):
         for parent in [start] + list(start.parents):
@@ -518,7 +552,10 @@ def find_config_file(start: Path) -> Path | None:
     return None
 
 
-def _git_changed_files(rev: str, root: Path) -> list[Path]:
+def _git_changed_files(
+    rev: str,
+    root: Path,
+) -> list[Path]:
 
     try:
         result = run(
@@ -534,7 +571,10 @@ def _git_changed_files(rev: str, root: Path) -> list[Path]:
     return [(root / line).resolve() for line in result.stdout.splitlines() if line and (root / line).exists()]
 
 
-def _emit_error_github(path: Path, message: str) -> None:
+def _emit_error_github(
+    path: Path,
+    message: str,
+) -> None:
     console.print(f"::error file={path}::{message}", highlight=False, markup=False)
 
 
@@ -559,7 +599,10 @@ def run_doctor() -> None:
     console.print(table)
 
 
-def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
+def run_linters(
+    paths: list[Path],
+    linters: Iterable[Any],
+) -> int:
     """Run linters."""
 
     rc = 0
@@ -575,7 +618,9 @@ def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
     return rc
 
 
-def clean_stdin(config: Config) -> None:
+def clean_stdin(
+    config: Config,
+) -> None:
     """Clean stdin."""
 
     source = sys.stdin.read()
@@ -583,7 +628,11 @@ def clean_stdin(config: Config) -> None:
     sys.stdout.write(result)
 
 
-def run_watch(paths: list[Path], runner: Any, config: Config) -> None:
+def run_watch(
+    paths: list[Path],
+    runner: Any,
+    config: Config,
+) -> None:
     """Run watch."""
 
     if not _HAS_WATCHDOG:
@@ -591,7 +640,10 @@ def run_watch(paths: list[Path], runner: Any, config: Config) -> None:
         raise SystemExit(1)
 
     class _Handler(FileSystemEventHandler):
-        def on_any_event(self, event: Any) -> None:
+        def on_any_event(
+            self,
+            event: Any,
+        ) -> None:
             if getattr(event, "is_directory", False):
                 return
             src = getattr(event, "src_path", "")
@@ -882,7 +934,9 @@ def main(
     new_keys = set()
     stats = Stats()
 
-    def process_file(f: Path) -> None:
+    def process_file(
+        f: Path,
+    ) -> None:
         stats.scanned += 1
         key = _cache_key(f)
         if cfg.cache and key in cached_keys:
@@ -1006,7 +1060,9 @@ def main(
         console.print("[green]Cleaning completed successfully![/green]")
 
 
-def cli(argv: list[str] | None = None) -> int:
+def cli(
+    argv: list[str] | None = None,
+) -> int:
     """CLI entry point."""
 
     parser = build_parser()

@@ -27,6 +27,7 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import NotRequired, override
 
+
 DEFAULT_JOBS: int = 4
 DEFAULT_PASSES: int = 6
 MAX_INFER_DEPTH: int = 6
@@ -3904,6 +3905,7 @@ class _Interrupt:
 
 
 def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
+
     def handler(signum: int, frame: Any) -> None:
         if interrupt.requested:
             logger.warning("Second interrupt — forcing exit.")

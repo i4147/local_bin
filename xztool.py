@@ -97,7 +97,9 @@ LOG = logger
 # ---------------------------------------------------------------------------
 
 
-def _try_import(name: str) -> ModuleType | None:
+def _try_import(
+    name: str,
+) -> ModuleType | None:
     """Import *name* and return the module, or ``None`` when unavailable."""
     try:
         return importlib.import_module(name)
@@ -293,7 +295,10 @@ class Options:
     report: str = "auto"
     top_level_only: bool = False
 
-    def effective_workers(self, item_count: int) -> int:
+    def effective_workers(
+        self,
+        item_count: int,
+    ) -> int:
         """Return the worker count to use for *item_count* jobs."""
         base = self.workers if self.workers > 0 else default_workers()
         return max(1, min(base, max(1, item_count)))
@@ -314,7 +319,9 @@ class FileResult:
     tarred: bool = False  # source was a directory packed as tar first
 
     @property
-    def ok(self) -> bool:
+    def ok(
+        self,
+    ) -> bool:
         """True when the operation fully succeeded."""
         return self.status == "ok"
 
@@ -344,7 +351,9 @@ def default_workers() -> int:
     return min(8, os.cpu_count() or 1)
 
 
-def human_size(num: float) -> str:
+def human_size(
+    num: float,
+) -> str:
     """Format *num* bytes using binary units, e.g. ``'1.50 MB'``.
 
     Same formatting convention as the shared ``dh.fsz`` helper of the
@@ -358,7 +367,9 @@ def human_size(num: float) -> str:
     return f"{size:.2f} PB"
 
 
-def dir_size(path: Path) -> int:
+def dir_size(
+    path: Path,
+) -> int:
     """Recursively sum the sizes of all regular files below *path*."""
     total = 0
     for child in path.rglob("*"):
@@ -375,12 +386,18 @@ def _now_stamp() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _normalize_exts(exts: Iterable[str]) -> frozenset[str]:
+def _normalize_exts(
+    exts: Iterable[str],
+) -> frozenset[str]:
     """Normalise user supplied extensions to lowercase dotted form."""
     return frozenset(e.lower() if e.startswith(".") else f".{e.lower()}" for e in exts)
 
 
-def _excluded(path: Path, root: Path, exclude: Sequence[str]) -> bool:
+def _excluded(
+    path: Path,
+    root: Path,
+    exclude: Sequence[str],
+) -> bool:
     """True when *path* sits in an excluded directory or matches an exclude pattern."""
     try:
         rel = path.relative_to(root)
@@ -406,13 +423,15 @@ def _run_jobs(
         return list(pool.map(job, items))
 
 
-def count_by_ext(paths: Iterable[Path]) -> dict[str, int]:
+def count_by_ext(
+    paths: Iterable[Path],
+) -> dict[str, int]:
     """Count *paths* per (lowercase) extension, most frequent first."""
     counts: dict[str, int] = {}
     for path in paths:
         ext = path.suffix.lower() or "[no extension]"
         counts[ext] = counts.get(ext, 0) + 1
-    return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True))
+    return dict(sorted(counts.items(), key=lambda kv,: kv[1], reverse=True))
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +439,10 @@ def count_by_ext(paths: Iterable[Path]) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def find_compress_targets(root: Path, opts: Options) -> list[Path]:
+def find_compress_targets(
+    root: Path,
+    opts: Options,
+) -> list[Path]:
     """Return the sorted list of files under *root* eligible for compression.
 
     Applies, in order: regular-file/symlink checks, excluded directories,
@@ -478,7 +500,10 @@ def find_decompress_targets(
 # ---------------------------------------------------------------------------
 
 
-def _xz_filters(preset: int, extreme: bool) -> list[dict[str, int]]:
+def _xz_filters(
+    preset: int,
+    extreme: bool,
+) -> list[dict[str, int]]:
     """LZMA2 filter chain for the ``xz`` back-end."""
     level = preset | lzma.PRESET_EXTREME if extreme else preset
     return [{"id": lzma.FILTER_LZMA2, "preset": level}]
@@ -502,9 +527,7 @@ def _compress_xz_file(
         atomic_write(dst, payload)
         return len(payload)
     compressor = lzma.LZMACompressor(
-        format=lzma.FORMAT_XZ,
-        check=lzma.CHECK_CRC64,
-        filters=_xz_filters(preset, extreme),
+        format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=_xz_filters(preset, extreme)
     )
     written = 0
     with src.open("rb") as fin, dst.open("wb") as fout:
@@ -520,15 +543,13 @@ def _compress_xz_file(
     return written
 
 
-def _lzma_alone_chunk(args: tuple[bytes, int, bool]) -> bytes:
+def _lzma_alone_chunk(
+    args: tuple[bytes, int, bool],
+) -> bytes:
     """Compress one chunk as a self-contained raw LZMA1 (``.lzma``) stream."""
     data, preset, extreme = args
     level = preset | lzma.PRESET_EXTREME if extreme else preset
-    return lzma.compress(
-        data,
-        format=lzma.FORMAT_ALONE,
-        filters=[{"id": lzma.FILTER_LZMA1, "preset": level}],
-    )
+    return lzma.compress(data, format=lzma.FORMAT_ALONE, filters=[{"id": lzma.FILTER_LZMA1, "preset": level}])
 
 
 def compress_bytes_lzma(
@@ -562,7 +583,10 @@ def compress_bytes_lzma(
     return bytes(out)
 
 
-def _lzma_dechunk(data: bytes, count: int) -> bytes:
+def _lzma_dechunk(
+    data: bytes,
+    count: int,
+) -> bytes:
     """Decode the chunked ``.lzma`` container written by :func:`compress_bytes_lzma`.
 
     Layout: ``[4B chunk count][8B length + chunk bytes] * count`` (big-endian),
@@ -581,7 +605,9 @@ def _lzma_dechunk(data: bytes, count: int) -> bytes:
     return b"".join(parts)
 
 
-def decompress_bytes_lzma(data: bytes) -> bytes:
+def decompress_bytes_lzma(
+    data: bytes,
+) -> bytes:
     """Decompress ``.lzma`` data, auto-detecting the chunked container.
 
     The probe mirrors ``pylzmaer.py``: the first four bytes are read as the
@@ -600,14 +626,12 @@ def decompress_bytes_lzma(data: bytes) -> bytes:
     return lzma.decompress(data)
 
 
-SEVEN_Z_FILTERS: dict[str, int] = {
-    "algorithm": 2,
-    "fastBytes": 273,
-    "dictionary": 64 * 1024 * 1024,
-}
+SEVEN_Z_FILTERS: dict[str, int] = {"algorithm": 2, "fastBytes": 273, "dictionary": 64 * 1024 * 1024}
 
 
-def compress_bytes_7z(data: bytes) -> bytes:
+def compress_bytes_7z(
+    data: bytes,
+) -> bytes:
     """Compress *data* with ``pylzma`` (7-Zip LZMA), raising if unavailable."""
     if _PYLZMA is None:
         msg = "backend '7z' requires the optional 'pylzma' package (pip install pylzma)"
@@ -615,7 +639,9 @@ def compress_bytes_7z(data: bytes) -> bytes:
     return _PYLZMA.compress(data, **SEVEN_Z_FILTERS)
 
 
-def decompress_bytes_7z(data: bytes) -> bytes:
+def decompress_bytes_7z(
+    data: bytes,
+) -> bytes:
     """Decompress ``pylzma`` produced data, raising if unavailable."""
     if _PYLZMA is None:
         msg = "decompressing '.7z' requires the optional 'pylzma' package (pip install pylzma)"
@@ -628,14 +654,22 @@ def decompress_bytes_7z(data: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def make_tar(src_dir: Path, tar_path: Path) -> int:
+def make_tar(
+    src_dir: Path,
+    tar_path: Path,
+) -> int:
     """Create an uncompressed ``.tar`` of *src_dir* (arcname = directory name)."""
     with tarfile.open(tar_path, "w") as tar:
         tar.add(src_dir, arcname=src_dir.name, recursive=True)
     return tar_path.stat().st_size
 
 
-def make_tar_xz(src_dir: Path, target: Path, *, preset: int) -> int:
+def make_tar_xz(
+    src_dir: Path,
+    target: Path,
+    *,
+    preset: int,
+) -> int:
     """Stream *src_dir* into a ``.tar.xz`` archive (``csubdirxz.py`` style)."""
     with (
         lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz,
@@ -645,7 +679,9 @@ def make_tar_xz(src_dir: Path, target: Path, *, preset: int) -> int:
     return target.stat().st_size
 
 
-def verify_tar_xz(archive: Path) -> list[str]:
+def verify_tar_xz(
+    archive: Path,
+) -> list[str]:
     """Fully read back *archive* to prove it decodes; return member names."""
     with tarfile.open(archive, "r:xz") as tar:
         names: list[str] = []
@@ -661,14 +697,20 @@ def verify_tar_xz(archive: Path) -> list[str]:
         return names
 
 
-def extract_tar_payload(payload: bytes, dest: Path) -> None:
+def extract_tar_payload(
+    payload: bytes,
+    dest: Path,
+) -> None:
     """Extract an in-memory tar *payload* into *dest* (safe-members filter)."""
     dest.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as tar:
         _extract_members(tar, dest)
 
 
-def _extract_members(tar: tarfile.TarFile, dest: Path) -> None:
+def _extract_members(
+    tar: tarfile.TarFile,
+    dest: Path,
+) -> None:
     """Extract *tar* into *dest* using the safe ``data`` filter when available."""
     try:
         tar.extractall(path=dest, filter="data")
@@ -676,7 +718,11 @@ def _extract_members(tar: tarfile.TarFile, dest: Path) -> None:
         tar.extractall(path=dest)
 
 
-def _extract_tar_dir(payload: bytes, stem: str, parent: Path) -> Path:
+def _extract_tar_dir(
+    payload: bytes,
+    stem: str,
+    parent: Path,
+) -> Path:
     """Choose the natural extraction destination for a ``.tar.xz`` payload.
 
     Archives produced by ``archive``/``pack`` (and ``tar`` in general) store
@@ -697,7 +743,10 @@ def _extract_tar_dir(payload: bytes, stem: str, parent: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _output_parent(path: Path, opts: Options) -> Path:
+def _output_parent(
+    path: Path,
+    opts: Options,
+) -> Path:
     """Return the directory that must hold *path*'s archive.
 
     Normally the source directory itself; with ``opts.out_dir`` the relative
@@ -713,7 +762,10 @@ def _output_parent(path: Path, opts: Options) -> Path:
     return opts.out_dir / rel_parent
 
 
-def compress_file(path: Path, opts: Options) -> FileResult:
+def compress_file(
+    path: Path,
+    opts: Options,
+) -> FileResult:
     """Compress a single file according to *opts*.
 
     The archive is written next to the source (or into ``opts.out_dir``,
@@ -747,10 +799,7 @@ def compress_file(path: Path, opts: Options) -> FileResult:
             result_size = _compress_xz_file(path, target, opts.preset, opts.extreme, opts.threads)
         elif opts.backend == "lzma":
             payload = compress_bytes_lzma(
-                path.read_bytes(),
-                preset=opts.preset,
-                extreme=opts.extreme,
-                workers=opts.effective_workers(4),
+                path.read_bytes(), preset=opts.preset, extreme=opts.extreme, workers=opts.effective_workers(4)
             )
             atomic_write(target, payload)
             result_size = len(payload)
@@ -770,12 +819,7 @@ def compress_file(path: Path, opts: Options) -> FileResult:
 
     if opts.only_if_smaller and result_size >= original_size:
         target.unlink(missing_ok=True)
-        return result(
-            "ok",
-            "no space saved - original kept",
-            original_size=original_size,
-            elapsed=elapsed,
-        )
+        return result("ok", "no space saved - original kept", original_size=original_size, elapsed=elapsed)
     deleted = False
     if not opts.keep_original:
         path.unlink(missing_ok=True)
@@ -790,7 +834,10 @@ def compress_file(path: Path, opts: Options) -> FileResult:
     )
 
 
-def decompress_file(path: Path, opts: Options) -> FileResult:
+def decompress_file(
+    path: Path,
+    opts: Options,
+) -> FileResult:
     """Decompress a single ``.xz``/``.tar.xz``/``.lzma``/``.7z``/``.tar.7z`` file.
 
     ``.tar.xz`` / ``.tar.7z`` archives are extracted into a directory named
@@ -815,12 +862,7 @@ def decompress_file(path: Path, opts: Options) -> FileResult:
     else:
         return FileResult(source=path, target=None, status="error", message="unsupported archive type")
     if not stem:
-        return FileResult(
-            source=path,
-            target=None,
-            status="error",
-            message="cannot derive output name",
-        )
+        return FileResult(source=path, target=None, status="error", message="cannot derive output name")
 
     to_dir = kind in ("tar.xz", "tar.7z") and opts.extract_tar
     parent = _output_parent(path, opts)
@@ -884,19 +926,25 @@ def decompress_file(path: Path, opts: Options) -> FileResult:
 # Worker shims: (path, Options) tuples keep the pool payloads picklable.
 
 
-def _compress_job(args: tuple[Path, Options]) -> FileResult:
+def _compress_job(
+    args: tuple[Path, Options],
+) -> FileResult:
     """Process-pool entry point for :func:`compress_file`."""
     path, opts = args
     return compress_file(path, opts)
 
 
-def _decompress_job(args: tuple[Path, Options]) -> FileResult:
+def _decompress_job(
+    args: tuple[Path, Options],
+) -> FileResult:
     """Process-pool entry point for :func:`decompress_file`."""
     path, opts = args
     return decompress_file(path, opts)
 
 
-def _archive_job(args: tuple[Path, Options]) -> SubdirResult:
+def _archive_job(
+    args: tuple[Path, Options],
+) -> SubdirResult:
     """Process-pool entry point: tar+compress+verify one subdirectory."""
     subdir, opts = args
     target = subdir.parent / (subdir.name + ".tar.xz")
@@ -956,7 +1004,12 @@ def _archive_job(args: tuple[Path, Options]) -> SubdirResult:
 # ---------------------------------------------------------------------------
 
 
-def _progress_line(index: int, total: int, result: FileResult, root: Path) -> str:
+def _progress_line(
+    index: int,
+    total: int,
+    result: FileResult,
+    root: Path,
+) -> str:
     """Render one ``[  xx.x%] i/n ✓ rel/path: message`` progress line."""
     pct = index / total * 100 if total else 100.0
     glyph = {"ok": "✓", "skipped": "–", "dryrun": "·"}.get(result.status, "✗")
@@ -967,7 +1020,10 @@ def _progress_line(index: int, total: int, result: FileResult, root: Path) -> st
     return f"[{pct:5.1f}%] {index}/{total} {glyph} {rel}: {result.message}"
 
 
-def run_file_compression(root: Path, opts: Options) -> list[FileResult]:
+def run_file_compression(
+    root: Path,
+    opts: Options,
+) -> list[FileResult]:
     """Compress every eligible file under *root* (optionally in parallel)."""
     targets = find_compress_targets(root, opts)
     if not targets:
@@ -1002,7 +1058,10 @@ def run_file_compression(root: Path, opts: Options) -> list[FileResult]:
     return results  # type: ignore[return-value]
 
 
-def run_file_decompression(root: Path, opts: Options) -> list[FileResult]:
+def run_file_decompression(
+    root: Path,
+    opts: Options,
+) -> list[FileResult]:
     """Decompress every eligible archive under *root* (optionally in parallel)."""
     targets = find_decompress_targets(root, opts)
     if not targets:
@@ -1018,7 +1077,10 @@ def run_file_decompression(root: Path, opts: Options) -> list[FileResult]:
     return results  # type: ignore[return-value]
 
 
-def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]:
+def run_tar_subdirs_then_compress(
+    root: Path,
+    opts: Options,
+) -> list[FileResult]:
     """``-t`` mode: tar every top-level subdirectory, compress the tar, then
     compress the loose files living directly in *root*.
 
@@ -1079,7 +1141,10 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
     return results
 
 
-def archive_subdirectories(root: Path, opts: Options) -> list[SubdirResult]:
+def archive_subdirectories(
+    root: Path,
+    opts: Options,
+) -> list[SubdirResult]:
     """Archive every top-level subdirectory of *root* into a verified ``.tar.xz``.
 
     This is the consolidated ``csubdirxz.py``: parallel workers, overwrite
@@ -1113,7 +1178,10 @@ def archive_subdirectories(root: Path, opts: Options) -> list[SubdirResult]:
     return results  # type: ignore[return-value]
 
 
-def pack_directory(root: Path, opts: Options) -> Path:
+def pack_directory(
+    root: Path,
+    opts: Options,
+) -> Path:
     """Pack the whole directory *root* into ``../<name>.tar.xz`` (``ptrr.py``).
 
     Steps: refuse to overwrite, collect regular files (warning about broken
@@ -1265,7 +1333,7 @@ def _rich_report(
     table.add_column("Result", justify="right", style="green")
     table.add_column("Time", justify="right", style="dim")
     table.add_column("Status", justify="center")
-    for res in sorted(ok, key=lambda r: r.original_size, reverse=True)[:20]:
+    for res in sorted(ok, key=lambda r,: r.original_size, reverse=True)[:20]:
         try:
             rel = str(res.source.relative_to(root))
         except ValueError:
@@ -1289,10 +1357,7 @@ def _rich_report(
     summary.append(f"Processed: {len(results)}   Successful: {len(ok)}   Failed: {len(errors)}\n")
     summary.append(f"💾 Input size : {human_size(original_total)}\n", style="yellow")
     summary.append(f"📦 Output size: {human_size(result_total)}\n", style="green")
-    summary.append(
-        f"{'🎉 Freed' if mode == 'compress' else '💾 Used'}: {human_size(abs(freed))}\n",
-        style="bold cyan",
-    )
+    summary.append(f"{'🎉 Freed' if mode == 'compress' else '💾 Used'}: {human_size(abs(freed))}\n", style="bold cyan")
     summary.append(f"⏱️  Elapsed   : {elapsed:.2f}s", style="white")
     console.print(Panel(summary, border_style="cyan"))
 
@@ -1419,14 +1484,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _configure_logging(verbose: bool) -> None:
+def _configure_logging(
+    verbose: bool,
+) -> None:
     """Route xztool logs to stderr (results stay on stdout)."""
     logger.remove()
     level = "DEBUG" if verbose else "INFO"
     logger.add(sys.stderr, level=level, format="<level>{level: <1.1}</level> {message}")
 
 
-def _cmd_compress(args: argparse.Namespace) -> int:
+def _cmd_compress(
+    args: argparse.Namespace,
+) -> int:
     """Implement the ``compress`` subcommand."""
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -1464,17 +1533,13 @@ def _cmd_compress(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("[dry-run mode - no files will be modified]")
     results = run_tar_subdirs_then_compress(root, opts) if args.tar_subdirs else run_file_compression(root, opts)
-    report_file_results(
-        results,
-        root,
-        mode="compress",
-        elapsed=time.perf_counter() - started,
-        report=opts.report,
-    )
+    report_file_results(results, root, mode="compress", elapsed=time.perf_counter() - started, report=opts.report)
     return 1 if any(r.status == "error" for r in results) else 0
 
 
-def _cmd_decompress(args: argparse.Namespace) -> int:
+def _cmd_decompress(
+    args: argparse.Namespace,
+) -> int:
     """Implement the ``decompress`` subcommand."""
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -1498,17 +1563,13 @@ def _cmd_decompress(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("[dry-run mode - no files will be modified]")
     results = run_file_decompression(root, opts)
-    report_file_results(
-        results,
-        root,
-        mode="decompress",
-        elapsed=time.perf_counter() - started,
-        report=opts.report,
-    )
+    report_file_results(results, root, mode="decompress", elapsed=time.perf_counter() - started, report=opts.report)
     return 1 if any(r.status == "error" for r in results) else 0
 
 
-def _cmd_archive(args: argparse.Namespace) -> int:
+def _cmd_archive(
+    args: argparse.Namespace,
+) -> int:
     """Implement the ``archive`` subcommand."""
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -1526,7 +1587,9 @@ def _cmd_archive(args: argparse.Namespace) -> int:
     return 0 if all(r.success for r in results) else 1
 
 
-def _cmd_pack(args: argparse.Namespace) -> int:
+def _cmd_pack(
+    args: argparse.Namespace,
+) -> int:
     """Implement the ``pack`` subcommand."""
     root = Path(args.root).expanduser().resolve()
     opts = Options(root=root, preset=args.preset, verbose=args.verbose)
@@ -1539,7 +1602,9 @@ def _cmd_pack(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+) -> int:
     """Entry point; returns the process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
