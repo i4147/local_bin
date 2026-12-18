@@ -1,29 +1,28 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
+from collections.abc import Callable, Iterable
 import contextlib
 import hashlib
 import html
-import tempfile
-import time
-import webbrowser
-from pprint import pprint
-from urllib.parse import urljoin
-
 import os
+from pathlib import Path
+from pprint import pprint
 import re
 import sys
+import tempfile
+import time
+from typing import Any
+from urllib.parse import urljoin
 import urllib.request
 import urllib.robotparser
-from collections.abc import Callable, Iterable
-from pathlib import Path
-from typing import Any
+import webbrowser
 
 import diskcache
 import justext
-import requests
 from loguru import logger
+import requests
+
 
 logger.remove()
 logger.add(

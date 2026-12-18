@@ -1,35 +1,34 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 import csv
+from dataclasses import dataclass, field, replace
+from email.utils import parsedate_to_datetime
+from fnmatch import fnmatch
 import hashlib
+import io
 import json
 import os
+from pathlib import Path
+from queue import Empty, Queue
 import random
+import re
 import shutil
 import signal
 import string
-import time
-import unicodedata
-from contextlib import suppress
-from dataclasses import replace
-from email.utils import parsedate_to_datetime
-from fnmatch import fnmatch
-from queue import Empty
-from urllib.parse import unquote, urljoin, urlparse
-import io
-import re
 import sys
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
-from queue import Queue
+import time
 from typing import Any, Optional
+import unicodedata
+from urllib.parse import unquote, urljoin, urlparse
 
 import pycurl
-import typer
 from rich.console import Console
 from rich.progress import Progress, TaskID
+import typer
+
 
 __version__: str = "2.0.0-onefile"
 

@@ -1,25 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import base64
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 import errno
+import functools
+from html.entities import html5 as _HTML5_ENTITIES
 import json
 import math
 import os
-import time
-import urllib.parse
-from decimal import Decimal
-from html.entities import html5 as _HTML5_ENTITIES
-
-import functools
+from pathlib import Path
 import re
 import sys
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP
-from pathlib import Path
+import time
 from typing import Any, Callable, Iterator, Mapping, Sequence
+import urllib.parse
 from xml.parsers import expat
+
 
 __version__: str = "4.1.0"
 VERSION: str = __version__

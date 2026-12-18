@@ -11,18 +11,18 @@ Exit codes: 0 = ok, 1 = warnings (if fail-on warning), 2 = breaking
 """
 
 from __future__ import annotations
-
 import argparse
-import csv
-import hashlib
-import json
-import sys
 from collections import Counter
+import csv
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 from pathlib import Path
+import sys
 from typing import Any, Iterator, Sequence, TextIO
+
 
 # ---------------------------------------------------------------------------
 # Constants

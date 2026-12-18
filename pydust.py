@@ -6,18 +6,18 @@ Disk usage is measured in allocated blocks by default; -s selects apparent size.
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import defaultdict
+from dataclasses import dataclass, field
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
 import sys
-from collections import defaultdict
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Iterator
+
 
 __version__ = "0.1.0"
 

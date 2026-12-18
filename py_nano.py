@@ -3,18 +3,18 @@
 """Nano-like terminal Python editor and debugger."""
 
 from __future__ import annotations
-
 import ast
 import bdb
+from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
+
 
 try:
     import curses

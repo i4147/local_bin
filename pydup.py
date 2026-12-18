@@ -3,10 +3,15 @@
 "Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints."
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from copy import deepcopy
 import csv
+from dataclasses import dataclass
+from datetime import UTC, datetime
 import difflib
 import fnmatch
 import functools
@@ -17,6 +22,7 @@ import io
 import json
 import multiprocessing
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -25,17 +31,11 @@ import sys
 import threading
 import time
 import tokenize
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from copy import deepcopy
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, TypeAlias
 
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+
 
 try:
     from xxhash import xxh64_hexdigest as _xxh64_hexdigest

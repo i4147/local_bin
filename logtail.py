@@ -3,20 +3,20 @@
 """Filter and follow structured log files."""
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import sys
 import time
-from collections import OrderedDict
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, BinaryIO
+
 
 # ---------------------------------------------------------------------------
 # Predicate parser: field=value and duration_ms>500 and (level=ERROR or ...)

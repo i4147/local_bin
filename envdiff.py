@@ -15,17 +15,15 @@ failure.
 """
 
 from __future__ import annotations
-
-import json
-import os
-import subprocess
-
 import argparse
-import re
-import sys
 from dataclasses import dataclass
 from enum import IntEnum
+import json
+import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 from typing import Any
 
 

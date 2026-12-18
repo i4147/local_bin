@@ -1,11 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import json
 import os
-import sys
 from pathlib import Path
+import sys
 
 
 TEMPLATE_DATA = rf"""

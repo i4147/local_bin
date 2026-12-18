@@ -3,21 +3,21 @@
 "Generate readable markdown documentation from Python sources using libcst."
 
 from __future__ import annotations
-
 import argparse
-import importlib
-import inspect
-import os
-import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+import importlib
+import inspect
 from itertools import count
 from multiprocessing import get_context
+import os
 from pathlib import Path
+import sys
 
-import libcst as cst
 from dh import SKIP_DIRS, atomic_write
+import libcst as cst
 from loguru import logger
+
 
 logger.remove()
 logger.add(

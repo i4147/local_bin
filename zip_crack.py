@@ -2,23 +2,21 @@
 
 
 from __future__ import annotations
-
+import argparse
+from collections.abc import Generator
+from dataclasses import dataclass, field
+from itertools import islice
 import multiprocessing
+import os
+from pathlib import Path
+import sys
+import time
+from typing import Final
 import zipfile
 import zlib
-from dataclasses import field
-from itertools import islice
-import time
-
-import argparse
-import os
-import sys
-from collections.abc import Generator
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Final
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

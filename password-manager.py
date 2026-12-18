@@ -1,0 +1,466 @@
+#!/data/data/com.termux/files/usr/bin/env python
+"""
+password-manager-cli: an experimental, local encrypted-store prototype.
+
+!!! NOT AUDITED. DO NOT USE THIS PROTOTYPE TO PROTECT REAL CREDENTIALS. !!!
+Python cannot reliably erase secrets from memory. This program does not provide
+recovery: if you forget the master password, the vault cannot be opened.
+
+Dependencies:
+    python -m pip install cryptography argon2-cffi
+Optional clipboard support:
+    python -m pip install pyperclip
+
+Examples:
+    python password_manager_cli.py init
+    python password_manager_cli.py set email
+    python password_manager_cli.py get email
+    python password_manager_cli.py list
+    python password_manager_cli.py check
+    python password_manager_cli.py copy email
+"""
+
+from __future__ import annotations
+import argparse
+from contextlib import contextmanager
+import getpass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import struct
+import sys
+import tempfile
+import time
+from typing import Iterator
+
+
+try:
+    from argon2.low_level import Type, hash_secret_raw
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError as exc:
+    raise SystemExit("Missing dependencies. Install them with: python -m pip install cryptography argon2-cffi") from exc
+
+
+# The entire fixed-size header is authenticated as AES-GCM associated data.
+MAGIC: bytes = b"PMVAULT\x00"
+VERSION: int = 1
+KDF_ARGON2ID: int = 1
+HEADER = struct.Struct(">8sBBIII16s12s")
+
+ARGON_TIME_COST: int = 3
+ARGON_MEMORY_KIB: int = 64 * 1024
+ARGON_PARALLELISM: int = 2
+SALT_SIZE: int = 16
+NONCE_SIZE: int = 12
+KEY_SIZE: int = 32
+MAX_VAULT_SIZE: int = 16 * 1024 * 1024
+MAX_NAME_LENGTH: int = 256
+CLIPBOARD_CLEAR_SECONDS: int = 20
+
+
+class VaultError(Exception):
+    """Expected, user-facing vault error."""
+
+
+def default_vault_path() -> Path:
+    return Path.home() / ".password-manager-cli" / "vault.bin"
+
+
+def validate_name(name: str) -> None:
+    if not name or len(name) > MAX_NAME_LENGTH or "\x00" in name:
+        raise VaultError(f"Entry names must be 1–{MAX_NAME_LENGTH} characters.")
+
+
+def read_master_password(args: argparse.Namespace, *, confirm: bool = False) -> str:
+    if args.master_password_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+        if not password:
+            raise VaultError("No master password was read from stdin.")
+        if confirm:
+            print(
+                "Warning: stdin mode skips confirmation of the new master password.",
+                file=sys.stderr,
+            )
+        return password
+
+    password = getpass.getpass("Master password: ")
+    if not password:
+        raise VaultError("The master password cannot be empty.")
+
+    if confirm:
+        repeated = getpass.getpass("Confirm master password: ")
+        if password != repeated:
+            raise VaultError("The master passwords did not match.")
+
+    return password
+
+
+def derive_key(
+    password: str,
+    salt: bytes,
+    time_cost: int,
+    memory_kib: int,
+    parallelism: int,
+) -> bytes:
+    # Bound parameters before doing expensive work on values from the file.
+    if not (1 <= time_cost <= 10):
+        raise VaultError("Unsupported Argon2id time-cost parameter.")
+    if not (8 * 1024 <= memory_kib <= 256 * 1024):
+        raise VaultError("Unsupported Argon2id memory parameter.")
+    if not (1 <= parallelism <= 8) or memory_kib < 8 * parallelism:
+        raise VaultError("Unsupported Argon2id parallelism parameter.")
+
+    password_buffer = bytearray(password.encode("utf-8"))
+    try:
+        # The temporary bytes copy and Python/runtime copies cannot be reliably
+        # erased; see the security warning in this file's docstring.
+        return hash_secret_raw(
+            secret=bytes(password_buffer),
+            salt=salt,
+            time_cost=time_cost,
+            memory_cost=memory_kib,
+            parallelism=parallelism,
+            hash_len=KEY_SIZE,
+            type=Type.ID,
+        )
+    except Exception as exc:
+        raise VaultError("Could not derive the encryption key.") from exc
+    finally:
+        for index in range(len(password_buffer)):
+            password_buffer[index] = 0
+
+
+def validate_vault_path(path: Path) -> None:
+    if path.is_symlink():
+        raise VaultError("Refusing to use a vault path that is a symbolic link.")
+    if not path.is_file():
+        raise VaultError(f"No vault found at {path}. Run the 'init' command first.")
+    if path.stat().st_size > MAX_VAULT_SIZE:
+        raise VaultError("Vault file is larger than the supported size limit.")
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise VaultError(
+            "Vault permissions are too open; restrict the file to its owner (for example: chmod 600 <vault-file>)."
+        )
+
+
+def decode_vault(data: bytes, password: str) -> dict[str, str]:
+    if len(data) < HEADER.size + 16 or len(data) > MAX_VAULT_SIZE:
+        raise VaultError("Vault has an invalid size.")
+
+    header = data[: HEADER.size]
+    try:
+        magic, version, kdf, time_cost, memory_kib, parallelism, salt, nonce = HEADER.unpack(header)
+    except struct.error as exc:
+        raise VaultError("Vault header is malformed.") from exc
+
+    if magic != MAGIC or version != VERSION or kdf != KDF_ARGON2ID:
+        raise VaultError("Vault format or version is not supported.")
+
+    key = derive_key(password, salt, time_cost, memory_kib, parallelism)
+    try:
+        plaintext = AESGCM(key).decrypt(nonce, data[HEADER.size :], header)
+    except InvalidTag as exc:
+        raise VaultError(
+            "Could not authenticate the vault. The password may be wrong, or the file may be damaged or modified."
+        ) from exc
+    except Exception as exc:
+        raise VaultError("Could not decrypt the vault.") from exc
+
+    try:
+        payload = json.loads(plaintext.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise VaultError("Authenticated vault contents are malformed.") from exc
+
+    if not isinstance(payload, dict) or set(payload) != {"entries"}:
+        raise VaultError("Vault contents have an unsupported structure.")
+
+    entries = payload["entries"]
+    if not isinstance(entries, dict):
+        raise VaultError("Vault entries are malformed.")
+
+    for name, value in entries.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise VaultError("Vault entries are malformed.")
+        validate_name(name)
+
+    return entries
+
+
+def encode_vault(entries: dict[str, str], password: str) -> bytes:
+    salt = secrets.token_bytes(SALT_SIZE)
+    nonce = secrets.token_bytes(NONCE_SIZE)
+    header = HEADER.pack(
+        MAGIC,
+        VERSION,
+        KDF_ARGON2ID,
+        ARGON_TIME_COST,
+        ARGON_MEMORY_KIB,
+        ARGON_PARALLELISM,
+        salt,
+        nonce,
+    )
+    key = derive_key(
+        password,
+        salt,
+        ARGON_TIME_COST,
+        ARGON_MEMORY_KIB,
+        ARGON_PARALLELISM,
+    )
+
+    try:
+        plaintext = json.dumps(
+            {"entries": entries},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        encrypted = AESGCM(key).encrypt(nonce, plaintext, header)
+    except Exception as exc:
+        raise VaultError("Could not encrypt the vault contents.") from exc
+
+    result = header + encrypted
+    if len(result) > MAX_VAULT_SIZE:
+        raise VaultError("Vault would exceed the supported size limit.")
+    return result
+
+
+def fsync_directory(directory: Path) -> None:
+    if os.name != "posix":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        # Some filesystems do not support syncing directories.
+        pass
+
+
+def atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        dir=path.parent,
+    )
+    temporary_path = Path(temporary_name)
+
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        os.replace(temporary_path, path)
+        fsync_directory(path.parent)
+    except Exception:
+        try:
+            temporary_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def save_vault(path: Path, entries: dict[str, str], password: str) -> None:
+    encrypted = encode_vault(entries, password)
+
+    if path.exists():
+        validate_vault_path(path)
+        # Keep the previous encrypted vault as a backup before replacing it.
+        atomic_write(path.with_name(path.name + ".bak"), path.read_bytes())
+
+    atomic_write(path, encrypted)
+
+
+@contextmanager
+def vault_lock(path: Path) -> Iterator[None]:
+    """Lock a neighboring file while reading or changing the vault."""
+    lock_path = path.with_name(path.name + ".lock")
+    flags = os.O_CREAT | os.O_RDWR
+    fd = os.open(lock_path, flags, 0o600)
+
+    try:
+        if os.name == "posix":
+            import fcntl
+
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        elif os.name == "nt":
+            import msvcrt
+
+            os.chmod(lock_path, 0o600)
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            raise VaultError("File locking is not supported on this platform.")
+    finally:
+        os.close(fd)
+
+
+def load_vault(path: Path, password: str) -> dict[str, str]:
+    validate_vault_path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise VaultError(f"Could not read vault: {exc}") from exc
+    return decode_vault(data, password)
+
+
+def read_entry_secret(args: argparse.Namespace) -> str:
+    if args.secret_stdin:
+        secret = sys.stdin.readline().rstrip("\r\n")
+        if not secret:
+            raise VaultError("No entry secret was read from stdin.")
+        return secret
+    return getpass.getpass("Entry secret: ")
+
+
+def copy_entry_to_clipboard(secret: str) -> None:
+    try:
+        import pyperclip
+    except ImportError as exc:
+        raise VaultError("Clipboard support requires pyperclip: python -m pip install pyperclip") from exc
+
+    try:
+        pyperclip.copy(secret)
+        expected_hash = hashlib.sha256(secret.encode("utf-8")).digest()
+    except Exception as exc:
+        raise VaultError(f"Could not access the clipboard: {exc}") from exc
+
+    print(f"Copied. Clipboard will be checked and cleared after {CLIPBOARD_CLEAR_SECONDS}s.")
+    try:
+        time.sleep(CLIPBOARD_CLEAR_SECONDS)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            current = pyperclip.paste()
+            current_hash = hashlib.sha256(current.encode("utf-8")).digest()
+            if hmac.compare_digest(current_hash, expected_hash):
+                pyperclip.copy("")
+                print("Clipboard cleared.")
+            else:
+                print("Clipboard changed; left it untouched.")
+        except Exception:
+            print("Could not check or clear the clipboard.", file=sys.stderr)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Experimental encrypted local store — NOT AUDITED.")
+    parser.add_argument(
+        "--vault",
+        type=Path,
+        default=default_vault_path(),
+        help=f"vault file (default: {default_vault_path()})",
+    )
+    parser.add_argument(
+        "--master-password-stdin",
+        action="store_true",
+        help="read the master password from one line of stdin, not argv",
+    )
+
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("init", help="create a new empty vault")
+
+    set_parser = commands.add_parser("set", help="add or replace an entry")
+    set_parser.add_argument("name")
+    set_parser.add_argument(
+        "--secret-stdin",
+        action="store_true",
+        help="read the entry secret from one line of stdin",
+    )
+
+    for command, help_text in (
+        ("get", "print an entry secret to stdout"),
+        ("copy", "copy an entry secret to the clipboard"),
+        ("delete", "delete an entry"),
+    ):
+        subparser = commands.add_parser(command, help=help_text)
+        subparser.add_argument("name")
+
+    commands.add_parser("list", help="list entry names")
+    commands.add_parser("check", help="authenticate and validate the vault")
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    path = args.vault.expanduser()
+
+    try:
+        if args.command == "init":
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with vault_lock(path):
+                if path.exists():
+                    raise VaultError(f"A vault already exists at {path}.")
+                password = read_master_password(args, confirm=True)
+                save_vault(path, {}, password)
+            print(f"Created vault at {path}")
+            return 0
+
+        if args.command == "set":
+            validate_name(args.name)
+            if args.master_password_stdin and args.secret_stdin:
+                raise VaultError("Cannot read both passwords from the same stdin stream.")
+
+        if args.command in {"get", "copy", "delete"}:
+            validate_name(args.name)
+
+        with vault_lock(path):
+            password = read_master_password(args)
+            entries = load_vault(path, password)
+
+            if args.command == "set":
+                entries[args.name] = read_entry_secret(args)
+                save_vault(path, entries, password)
+                print("Entry saved.")
+            elif args.command == "get":
+                if args.name not in entries:
+                    raise VaultError("No entry with that name.")
+                print(entries[args.name])
+            elif args.command == "copy":
+                if args.name not in entries:
+                    raise VaultError("No entry with that name.")
+                copy_entry_to_clipboard(entries[args.name])
+            elif args.command == "delete":
+                if args.name not in entries:
+                    raise VaultError("No entry with that name.")
+                del entries[args.name]
+                save_vault(path, entries, password)
+                print("Entry deleted.")
+            elif args.command == "list":
+                for name in sorted(entries):
+                    print(name)
+            elif args.command == "check":
+                print(f"Vault OK: authenticated; {len(entries)} entr(ies).")
+
+        return 0
+
+    except (VaultError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

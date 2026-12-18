@@ -3,25 +3,24 @@
 "📦 Recursively compress/decompress files using Brotli with parallel processing (deletes originals by default)"
 
 from __future__ import annotations
-
+import argparse
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 import hashlib
+import multiprocessing as mp
+from multiprocessing import Pool, cpu_count
 import os
+from pathlib import Path
 import shutil
 import struct
+import sys
 import tarfile
 import tempfile
 import time
-from multiprocessing import Pool, cpu_count
-
-import argparse
-import multiprocessing as mp
-import sys
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
-from pathlib import Path
 
 import brotli
 from loguru import logger
+
 
 logger.remove()
 logger.add(

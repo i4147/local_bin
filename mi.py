@@ -4,28 +4,29 @@
 Termux-optimized. Requires Python 3.14+ (relies on deferred annotations).
 Modules needed only by optional features are imported where they are used.
 """
-
-import difflib
-import hashlib
-import subprocess
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from __future__ import annotations
 
 import argparse
 import ast
 import codecs
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
+from dataclasses import dataclass, field
+import difflib
 import enum
 import fnmatch
+import hashlib
 import io
 import os
+from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import tokenize
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from pathlib import Path
+
 
 _TEMPLATE_STR_NODE: type[ast.AST] | None = getattr(ast, "TemplateStr", None)
 _TYPE_ALIAS_NODE: type[ast.AST] | None = getattr(ast, "TypeAlias", None)

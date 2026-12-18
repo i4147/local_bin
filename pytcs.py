@@ -9,12 +9,14 @@ Usage:
     python pytcs.py filename x y --strip
     python pytcs.py filename N --strip
 """
+from __future__ import annotations
 
 import argparse
 import ast
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
+
 
 MAX_SIZE = 512 * 1024
 

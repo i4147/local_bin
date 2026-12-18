@@ -1,15 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 from multiprocessing import Pool
-
 import os
-import sys
 from pathlib import Path
+import sys
 from typing import Any, Iterator
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(
@@ -28,9 +27,9 @@ _PARSERS: dict[str, Any] = {}
 def get_parser(
     ext: str,
 ):
+    from tree_sitter import Language, Parser
     import tree_sitter_c
     import tree_sitter_cpp
-    from tree_sitter import Language, Parser
 
     if ext not in _PARSERS:
         if ext in C_EXTS:

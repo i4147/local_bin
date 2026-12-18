@@ -7,15 +7,15 @@ to add this run's counts to any counts already in the CSV.
 """
 
 from __future__ import annotations
-
 import argparse
+from collections import Counter
 import csv
+from pathlib import Path
 import re
 import shlex
 import sys
-from collections import Counter
-from pathlib import Path
 from typing import Sequence
+
 
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 

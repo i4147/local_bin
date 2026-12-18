@@ -1,19 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+import argparse
 import contextlib
+from dataclasses import dataclass, field
 import difflib
 import fnmatch
 import io
 import json
+from multiprocessing import Pool
 import os
+from pathlib import Path
 import shutil
 import sys
 import tokenize
-from multiprocessing import Pool
-import argparse
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Iterable, Any, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Sequence
+
 import libcst as cst
 from libcst import CSTTransformer, CSTVisitor, RemovalSentinel
 from libcst.metadata import (
@@ -21,6 +22,7 @@ from libcst.metadata import (
     ParentNodeProvider,
     PositionProvider,
 )
+
 
 PROG: str = "cleanimports"
 DEFAULT_WORKERS: int = 4

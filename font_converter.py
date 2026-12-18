@@ -15,19 +15,19 @@ python font_converter.py dir1/ dir2/ --to ttf -r --max-workers 8
 """
 
 from __future__ import annotations
-
 import argparse
-import logging
-import os
-import sys
-import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+import logging
+import os
 from pathlib import Path
+import sys
+import time
 from typing import Iterable
 
 from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.woff2 import WOFF2FlavorData  # noqa: F401  (ensures woff2 support)
+
 
 # --------------------------------------------------------------------------- #
 # Constants

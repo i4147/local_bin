@@ -3,20 +3,20 @@
 """Static reconciliation of dotenv files, Python environment usage, and CI config."""
 
 from __future__ import annotations
-
 import argparse
 import ast
+from dataclasses import asdict, dataclass, field
 import difflib
 import json
 import math
+from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tomllib
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
+
 
 DEFAULT_IGNORES: set[str] = {
     "CI",

@@ -2,8 +2,8 @@
 """add_short_flags.py — Add/rewrite/strip one-letter short flags on CLI definitions."""
 
 from __future__ import annotations
-
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import dataclasses
 import difflib
 import fnmatch
@@ -12,11 +12,11 @@ import os
 import shutil
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Any, Iterator
 
-import libcst as cst
 from dh import SKIP_DIRS
+import libcst as cst
+
 
 __version__: str = "0.3.0"
 DEFAULT_INCLUDES: tuple[str, ...] = ("*.py",)

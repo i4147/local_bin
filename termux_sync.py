@@ -6,7 +6,6 @@ CLI entry point; creates tar backups, can upload them to Google Drive, and
 installs its dependencies on demand."""
 
 from __future__ import annotations
-
 import argparse
 import base64
 import contextlib
@@ -14,6 +13,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+from pathlib import Path
 import re as _re
 import shutil
 import subprocess
@@ -21,13 +21,13 @@ import sys
 import tarfile
 import time
 import time as _time
+from typing import Any, Literal
 import urllib.error
 import urllib.request
-from pathlib import Path
-from typing import Any, Literal
 
 from dh import atomic_write
 from loguru import logger
+
 
 logger.remove()
 logger.add(

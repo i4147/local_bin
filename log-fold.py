@@ -27,18 +27,17 @@ timeout 60 kubectl logs -f ... | python logfold.py --stream --json --exit-after 
 """
 
 from __future__ import annotations
-
-import json
-import time
-from datetime import datetime
-
 import argparse
-import re
-import sys
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime
+import json
 from pathlib import Path
+import re
+import sys
+import time
 from typing import Any, Iterator, Optional
+
 
 # ---------------------------------------------------------------------------
 # Constants / defaults

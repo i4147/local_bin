@@ -3,21 +3,19 @@
 "Find duplicated Python definitions and optionally strip them."
 
 from __future__ import annotations
-
-import json
-from typing import cast
-
 import argparse
 import ast
 import collections
+import json
 import os
-import sys
 from pathlib import Path
-from typing import Any, Final
+import sys
+from typing import Any, Final, cast
 
 from dh import MAX_WORKERS
 from loguru import logger
 from rich.console import Console
+
 
 logger.remove()
 logger.add(

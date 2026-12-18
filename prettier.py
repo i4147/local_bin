@@ -1,17 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, replace
 import fnmatch
 import json as _json
 import os
+from pathlib import Path
 import re
 import sys
 import time
-from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any, Iterable, Sequence
+
 
 __version__: str = "1.1.0"
 

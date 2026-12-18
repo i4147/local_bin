@@ -12,19 +12,17 @@ Examples:
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, field
+import datetime as dt
 import json
+from pathlib import Path
 import re
 import shlex
 import subprocess
-from zoneinfo import ZoneInfoNotFoundError
-
-import datetime as dt
 import sys
-from dataclasses import dataclass, field
-from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 
 UTC = dt.timezone.utc
 

@@ -7,15 +7,15 @@ Uses watchfiles if available, otherwise falls back to watchdog.
 """
 
 from __future__ import annotations
-
 import argparse
 import logging
+from pathlib import Path
 import shutil
 import signal
 import sys
 import time
-from pathlib import Path
 from typing import Any, Iterable, Set
+
 
 # ---------------------------------------------------------------------------
 # Optional backends
@@ -126,7 +126,7 @@ def run_watchfiles(
         step=50,
         raise_interrupt=False,
     ):
-        seen: Set[str] = set()
+        seen: set[str] = set()
         for change, path_str in changes:
             if change not in (Change.added, Change.modified):
                 continue

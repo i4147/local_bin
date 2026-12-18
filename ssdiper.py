@@ -1,5 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+from __future__ import annotations
 import argparse
 import ctypes
 import datetime
@@ -9,6 +10,7 @@ import os
 import shutil
 import sys
 import time
+
 
 # ---------------------------------------------------------------------------
 # ssdeep binding: official package if present, else ctypes on libfuzzy

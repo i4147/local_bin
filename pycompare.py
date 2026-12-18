@@ -1,13 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 import ast
-import json
-import os
-import sys
 from datetime import datetime, timezone
 from itertools import combinations
+import json
 from multiprocessing import Pool, cpu_count
+import os
 from pathlib import Path
+import sys
 
 from rich.console import Console
 from rich.progress import (
@@ -19,6 +20,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+
 
 CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")
 SKIP_DIRS: set[str] = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}

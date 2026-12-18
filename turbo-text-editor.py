@@ -123,18 +123,17 @@ Notes
 """
 
 from __future__ import annotations
-
-import select as _select
-from textwrap import dedent
-
 import argparse
 import curses
+from dataclasses import dataclass
 import os
 import re
+import select as _select
 import sys
-import unicodedata
-from dataclasses import dataclass
+from textwrap import dedent
 from typing import List, Optional, Tuple
+import unicodedata
+
 
 __version__: str = "1.0.0"
 __all__: list[str] = ["Buffer", "main", "char_width", "line_width", "visual_col"]
@@ -206,8 +205,8 @@ class UndoEntry:
 
     cy: int
     cx: int
-    removed: List[str]
-    added: List[str]
+    removed: list[str]
+    added: list[str]
     kind: str = "edit"
 
 
@@ -219,10 +218,10 @@ class Buffer:
     line's ``str``, not a screen column.
     """
 
-    def __init__(self, filename: Optional[str] = None, lines: Optional[List[str]] = None) -> None:
+    def __init__(self, filename: Optional[str] = None, lines: Optional[list[str]] = None) -> None:
         self.filename = filename
         self.name = os.path.basename(filename) if filename else "UNTITLED"
-        self.lines: List[str] = list(lines) if lines is not None else [""]
+        self.lines: list[str] = list(lines) if lines is not None else [""]
         if not self.lines:
             self.lines = [""]
         self.cy = 0
@@ -232,12 +231,12 @@ class Buffer:
         self.modified = False
         self.insert_mode = True
         # block / selection: (bl, bc, el, ec) inclusive start, exclusive end
-        self.sel: Optional[Tuple[int, int, int, int]] = None
+        self.sel: Optional[tuple[int, int, int, int]] = None
         self.sel_shift = False  # True = made with Shift+arrows (typing replaces)
         self.hidden_block = False
-        self.clip: List[str] = []  # internal clipboard (shared global)
-        self.undo: List[UndoEntry] = []
-        self.redo: List[UndoEntry] = []
+        self.clip: list[str] = []  # internal clipboard (shared global)
+        self.undo: list[UndoEntry] = []
+        self.redo: list[UndoEntry] = []
         self.undo_on = True
         self.last_search: Optional[str] = None
         self.last_replace: Optional[str] = None
@@ -259,7 +258,7 @@ class Buffer:
         self.cx = max(0, min(self.cx, len(self.lines[self.cy])))
 
     # -------------------------------------------------------------- undo
-    def _push_undo(self, removed: List[str], added: List[str], kind: str = "edit") -> None:
+    def _push_undo(self, removed: list[str], added: list[str], kind: str = "edit") -> None:
         if not self.undo_on:
             return
         self.undo.append(UndoEntry(self.cy, self.cx, list(removed), list(added), kind))
@@ -299,7 +298,7 @@ class Buffer:
         return True
 
     # -------------------------------------------------------- edit atoms
-    def _splice(self, ln: int, n_del: int, new_lines: List[str], kind: str = "edit") -> None:
+    def _splice(self, ln: int, n_del: int, new_lines: list[str], kind: str = "edit") -> None:
         """Replace ``n_del`` lines at index ``ln`` with ``new_lines`` (records undo)."""
         removed = self.lines[ln : ln + n_del]
         self._push_undo(removed, new_lines, kind)
@@ -384,7 +383,7 @@ class Buffer:
         return True
 
     # ------------------------------------------------------- selection
-    def sel_sorted(self) -> Optional[Tuple[int, int, int, int]]:
+    def sel_sorted(self) -> Optional[tuple[int, int, int, int]]:
         """Selection normalized so start <= end."""
         if not self.sel:
             return None
@@ -563,8 +562,8 @@ class Buffer:
 
     # --------------------------------------------------------- search
     def find(
-        self, needle: str, opts: str = "", start: Optional[Tuple[int, int]] = None, wrap: bool = True
-    ) -> Optional[Tuple[int, int]]:
+        self, needle: str, opts: str = "", start: Optional[tuple[int, int]] = None, wrap: bool = True
+    ) -> Optional[tuple[int, int]]:
         """Return (line, col) of the next match, or None.
 
         opts: U case-insensitive, W whole-word, B backwards, G global-from-top
@@ -660,7 +659,7 @@ def _wordch(ch: str) -> bool:
     return bool(_WORD_RE.match(ch))
 
 
-def _replace_line(line: str, old: str, new: str, caseless: bool, whole: bool) -> Tuple[str, int]:
+def _replace_line(line: str, old: str, new: str, caseless: bool, whole: bool) -> tuple[str, int]:
     if not old:
         return line, 0
     hay = line.lower() if caseless else line
@@ -798,9 +797,9 @@ class Editor:
 
     STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu  Alt+X Quit"
 
-    def __init__(self, stdscr: "curses.window", filenames: List[str]) -> None:
+    def __init__(self, stdscr: "curses.window", filenames: list[str]) -> None:
         self.stdscr = stdscr
-        self.buffers: List[Buffer] = []
+        self.buffers: list[Buffer] = []
         self.cur = 0
         self.running = True
         self.exit_code = 0
@@ -811,10 +810,10 @@ class Editor:
         self.split_pos = 0.5  # fraction of text area given to top pane
         self.clip = []  # global clipboard
         self.global_clip = []  # OS clipboard is not touched
-        self.messages: List[str] = []
+        self.messages: list[str] = []
         self.pending_key = None  # key awaiting a second key (Ctrl+K/Ctrl+Q)
         self.pending_label = ""  # status hint for pending state
-        self.search_hist: List[str] = []
+        self.search_hist: list[str] = []
         self.status_flash: str = ""
         self.status_flash_attr = 0
         self.screen_rows = 24
@@ -1110,7 +1109,7 @@ class Editor:
             b.left = vcur - self.text_width + 2
 
     # ---------------------------------------------------------- dialogs
-    def dialog_frame(self, w: int, h: int, title: str) -> Tuple[int, int]:
+    def dialog_frame(self, w: int, h: int, title: str) -> tuple[int, int]:
         """Draw a centered dialog frame; returns (y, x) of its top-left."""
         y = max(1, (self.screen_rows - h) // 2)
         x = max(0, (self.screen_cols - w) // 2)
@@ -1130,7 +1129,7 @@ class Editor:
         self._put(y, tx, t, curses.color_pair(C_TITLE) | curses.A_BOLD)
         return y, x
 
-    def prompt(self, title: str, label: str, initial: str = "", history: Optional[List[str]] = None) -> Optional[str]:
+    def prompt(self, title: str, label: str, initial: str = "", history: Optional[list[str]] = None) -> Optional[str]:
         """Modal input dialog. Returns text, or None on Esc."""
         w = min(60, max(40, self.screen_cols - 4))
         h = 7
@@ -2343,7 +2342,7 @@ def _init_colors() -> None:
     curses.init_pair(C_HOT2, curses.COLOR_RED, curses.COLOR_WHITE)
 
 
-def _run(stdscr: "curses.window", filenames: List[str], exit_code_box: List[int]) -> None:
+def _run(stdscr: "curses.window", filenames: list[str], exit_code_box: list[int]) -> None:
     curses.raw()  # pass Ctrl+S/Ctrl+Q/Ctrl+C through (disables IXON)
     curses.curs_set(1)
     stdscr.keypad(False)  # we decode escape sequences ourselves (see get_key):
@@ -2366,7 +2365,7 @@ def _run(stdscr: "curses.window", filenames: List[str], exit_code_box: List[int]
     exit_code_box[0] = editor.mainloop()
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog=APP_NAME,
         description="A single-file Turbo-style text editor (curses, stdlib only).",
@@ -2380,7 +2379,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"{APP_NAME}: this editor needs an interactive terminal (tty)", file=sys.stderr)
         return 3
 
-    box: List[int] = [0]
+    box: list[int] = [0]
     try:
         curses.wrapper(_run, args.files, box)
     except RuntimeError as e:

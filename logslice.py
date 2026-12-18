@@ -3,22 +3,19 @@
 """Extract a time window from timestamped log files without modifying them."""
 
 from __future__ import annotations
-
 import argparse
-import concurrent.futures
-import json
-import sys
-import warnings
-from datetime import timedelta
-from zoneinfo import ZoneInfoNotFoundError
-
-import re
 from collections import Counter, deque
+import concurrent.futures
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import json
 from pathlib import Path
-from typing import Any, Iterable, Callable
-from zoneinfo import ZoneInfo
+import re
+import sys
+from typing import Any, Callable, Iterable
+import warnings
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 
 READ_BUFFER: int = 4 * 1024 * 1024
 SAMPLE_LINES: int = 200

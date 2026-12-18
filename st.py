@@ -1,22 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import base64
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import fnmatch
 import io
 import json
 import keyword
 import os
+from pathlib import Path
 import re
 import sys
 import tokenize
+from typing import Any
 import warnings
 import zlib
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
+
 
 __version__: str = "0.1.0"
 

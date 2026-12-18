@@ -1,20 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 import difflib
 import hashlib
 import importlib
 import importlib.util
 import multiprocessing as mp
 import os
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
 import sys
 import time
-from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
 from typing import Final, Literal, NamedTuple, Protocol
 
 from dh import SKIP_DIRS, atomic_write
@@ -25,6 +26,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn
 from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser, Tree
+
 
 # ---------------------------------------------------------------------------
 # Optional libcst (for Python stripping)

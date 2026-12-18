@@ -1,12 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from secrets import randbelow
 import argparse
-import sys
-from dh import cprint
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+from secrets import randbelow
+import sys
 from typing import Iterable, Iterator, Optional
+
+from dh import cprint
+
 
 SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
 

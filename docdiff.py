@@ -10,19 +10,17 @@ Examples:
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import asdict, dataclass, field
 import difflib
 import hashlib
 import json
-import subprocess
-from dataclasses import asdict
 from pathlib import Path
-
 import re
+import subprocess
 import sys
-from dataclasses import dataclass, field
 from typing import Any, Iterable
+
 
 try:
     from markdown_it import MarkdownIt

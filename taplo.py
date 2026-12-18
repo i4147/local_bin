@@ -44,19 +44,18 @@ in place (skipping VCS / venv / build directories).
 """
 
 from __future__ import annotations
-
-import textwrap
-
 import argparse
 import dataclasses
 import difflib
 import fnmatch
 import multiprocessing as mp
 import os
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
+import textwrap
 from typing import Any, List, Optional, Tuple
+
 
 __version__: str = "1.0.0"
 
@@ -144,14 +143,14 @@ class Str:
 @dataclasses.dataclass
 class Array:
     open_comment: Optional[str]
-    elems: List[Tuple[str, Any]]
+    elems: list[tuple[str, Any]]
     newline: bool
     trailing_comma: bool
 
 
 @dataclasses.dataclass
 class InlineTable:
-    pairs: List[Tuple[List[Key], Any]]
+    pairs: list[tuple[list[Key], Any]]
 
 
 @dataclasses.dataclass
@@ -166,14 +165,14 @@ class Comment:
 
 @dataclasses.dataclass
 class Table:
-    keys: List[Key]
+    keys: list[Key]
     array: bool
     comment: Optional[str]
 
 
 @dataclasses.dataclass
 class Entry:
-    keys: List[Key]
+    keys: list[Key]
     value: Any
     comment: Optional[str]
 
@@ -267,8 +266,8 @@ class Parser:
             return
         raise self.error("expected end of line, found %r" % c)
 
-    def parse(self) -> List[Any]:
-        items: List[Any] = []
+    def parse(self) -> list[Any]:
+        items: list[Any] = []
         while True:
             blanks = self.skip_blank_and_ws()
             if blanks:
@@ -329,7 +328,7 @@ class Parser:
         self.expect_eol()
         return Entry(keys=keys, value=value, comment=comment)
 
-    def parse_key_path(self) -> List[Key]:
+    def parse_key_path(self) -> list[Key]:
         keys = [self.parse_key_part()]
         while True:
             self.skip_spaces()
@@ -417,7 +416,7 @@ class Parser:
 
     def parse_array(self) -> Array:
         self.i += 1
-        elems: List[Tuple[str, Any]] = []
+        elems: list[tuple[str, Any]] = []
         saw_newline = False
         trailing_comma = False
         open_comment: Optional[str] = None
@@ -458,7 +457,7 @@ class Parser:
 
     def parse_inline_table(self) -> InlineTable:
         self.i += 1
-        pairs: List[Tuple[List[Key], Any]] = []
+        pairs: list[tuple[list[Key], Any]] = []
         while True:
             self.skip_blank_and_ws()
             if self.eof():
@@ -531,7 +530,7 @@ def key_repr(key: Key) -> str:
     return key.raw
 
 
-def keys_repr(keys: List[Key]) -> str:
+def keys_repr(keys: list[Key]) -> str:
     return ".".join(key_repr(k) for k in keys)
 
 
@@ -556,7 +555,7 @@ def render_inline(value: Any, opts: Options) -> Optional[str]:
             return None
         if not value.elems:
             return "[]" if opts.compact_arrays else "[ ]"
-        parts: List[str] = []
+        parts: list[str] = []
         for kind, payload in value.elems:
             if kind in ("c", "t"):
                 return None
@@ -603,7 +602,7 @@ def _reindent(line: str, delta: int) -> str:
     return line[min(-delta, spaces) :]
 
 
-def multiline_string_parts(value: Str, indent_str: str, opts: Options) -> Tuple[str, List[str], Optional[str]]:
+def multiline_string_parts(value: Str, indent_str: str, opts: Options) -> tuple[str, list[str], Optional[str]]:
     """Split a multi-line string into (first, middle, closing).
 
     Content lines after the first, and the closing line, are preserved
@@ -634,7 +633,7 @@ def render_inline_or_fail(value: Any, opts: Options) -> str:
     return rendered
 
 
-def multiline_string_lines(value: Str, indent_str: str, opts: Options, suffix: str) -> List[str]:
+def multiline_string_lines(value: Str, indent_str: str, opts: Options, suffix: str) -> list[str]:
     first, middle, closing = multiline_string_parts(value, indent_str, opts)
     # ``suffix`` (the array comma) belongs after the closing delimiter,
     # not after the opening line (v2/v3 put it on both, corrupting data).
@@ -647,7 +646,7 @@ def multiline_string_lines(value: Str, indent_str: str, opts: Options, suffix: s
     return lines
 
 
-def array_lines(arr: Array, indent_str: str, opts: Options) -> List[str]:
+def array_lines(arr: Array, indent_str: str, opts: Options) -> list[str]:
     if not arr.elems:
         return ["[" + ("  " + fmt_comment(arr.open_comment) if arr.open_comment else ""), indent_str + "]"]
     unit = opts.indent
@@ -682,7 +681,7 @@ def array_lines(arr: Array, indent_str: str, opts: Options) -> List[str]:
     return lines
 
 
-def render_entry_parts(entry: Entry, indent_str: str, opts: Options) -> Tuple[str, str, List[str], Optional[str]]:
+def render_entry_parts(entry: Entry, indent_str: str, opts: Options) -> tuple[str, str, list[str], Optional[str]]:
     keys_str = keys_repr(entry.keys)
     value = entry.value
     if isinstance(value, Array):
@@ -704,10 +703,10 @@ def attach_comment(line: str, comment: str, col: int) -> str:
     return line + "  " + text
 
 
-def reorder_parts(parts: List[dict]) -> List[dict]:
-    groups: List[Tuple[List[dict], dict]] = []
-    pending: List[dict] = []
-    trailing: List[dict] = []
+def reorder_parts(parts: list[dict]) -> list[dict]:
+    groups: list[tuple[list[dict], dict]] = []
+    pending: list[dict] = []
+    trailing: list[dict] = []
     for part in parts:
         if part["t"] == "c":
             if groups:
@@ -719,7 +718,7 @@ def reorder_parts(parts: List[dict]) -> List[dict]:
             pending = []
     trailing.extend(pending)
     groups.sort(key=lambda g: [k.lower() for k in g[1]["sort"]])
-    out: List[dict] = []
+    out: list[dict] = []
     for comments, part in groups:
         out.extend(comments)
         out.append(part)
@@ -727,10 +726,10 @@ def reorder_parts(parts: List[dict]) -> List[dict]:
     return out
 
 
-def flush_run(run: List[Tuple[str, Any]], indent_str: str, opts: Options, out: List[str]) -> None:
+def flush_run(run: list[tuple[str, Any]], indent_str: str, opts: Options, out: list[str]) -> None:
     if not run:
         return
-    parts: List[dict] = []
+    parts: list[dict] = []
     for kind, obj in run:
         if kind == "c":
             parts.append({"t": "c", "text": fmt_comment(obj.text)})
@@ -788,10 +787,10 @@ def flush_run(run: List[Tuple[str, Any]], indent_str: str, opts: Options, out: L
         out.extend(lines)
 
 
-def layout(items: List[Any], opts: Options) -> str:
-    out: List[str] = []
+def layout(items: list[Any], opts: Options) -> str:
+    out: list[str] = []
     state = {"blank": 0, "suppress": False}
-    run: List[Tuple[str, Any]] = []
+    run: list[tuple[str, Any]] = []
     current_depth = 0  # depth of the table the current run belongs to (v1)
 
     def entry_indent(depth: int) -> str:
@@ -960,8 +959,8 @@ SKIP_DIRS: set[str] = {
 }
 
 
-def collect_files(roots: List[str], extra_excludes: List[str]) -> List[Path]:
-    found: List[Path] = []
+def collect_files(roots: list[str], extra_excludes: list[str]) -> list[Path]:
+    found: list[Path] = []
     seen = set()
     for root in roots:
         path = Path(root)
@@ -1009,7 +1008,7 @@ def collect_files(roots: List[str], extra_excludes: List[str]) -> List[Path]:
     return sorted(found, key=lambda p: p.as_posix())
 
 
-def iter_toml_files(paths: Any, excludes: Any) -> List[Path]:
+def iter_toml_files(paths: Any, excludes: Any) -> list[Path]:
     """v1-compatible wrapper around :func:`collect_files`."""
     return collect_files(list(paths), list(excludes))
 
@@ -1039,7 +1038,7 @@ def make_diff(before: str, after: str, name: str) -> str:
     )
 
 
-def process_file(task: Tuple[str, Options, str]) -> Report:
+def process_file(task: tuple[str, Options, str]) -> Report:
     path_str, opts, mode = task
     path = Path(path_str)
     try:
@@ -1325,7 +1324,7 @@ def build_options(args: argparse.Namespace) -> Options:
     )
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
     opts = build_options(args)
     if args.self_test:
@@ -1359,7 +1358,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     tasks = [(str(path), opts, mode) for path in files]
     workers = args.workers or (os.cpu_count() or 1)
     workers = max(1, min(workers, len(tasks)))
-    reports: List[Report] = []
+    reports: list[Report] = []
     errors = 0
     changes = 0
 

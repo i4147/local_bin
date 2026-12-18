@@ -18,31 +18,29 @@ Requires: Python 3.11+, libcst, loguru (falls back to stdlib logging).
 """
 
 from __future__ import annotations
-
-from dataclasses import asdict
-from multiprocessing import Pool
-
 import argparse
 import ast
 import base64
+from dataclasses import asdict, dataclass, field, replace
 import difflib
 import fnmatch
 import hashlib
 import io
 import json
+from multiprocessing import Pool
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import time
 import tokenize
-from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any, Iterator
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
+
 
 # ---------------------------------------------------------------------------
 # Optional loguru import with a small stdlib-logging fallback

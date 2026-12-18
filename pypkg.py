@@ -1,21 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
+import argparse
 import base64
 import hashlib
 import json
 import os
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
-
-import argparse
-import re
-import zipfile
 from typing import Any, Iterable, Optional
+import zipfile
+
 
 PROTECTED: set[str] = {
     "pip",

@@ -3,7 +3,6 @@
 """Deterministic log reduction and citation-gated root-cause summaries (Python 3.11+)."""
 
 from __future__ import annotations
-
 import argparse
 import collections
 import dataclasses
@@ -13,10 +12,11 @@ import math
 import os
 import re
 import sys
+from typing import Any, Iterator
 import urllib.error
 import urllib.request
-from typing import Any, Iterator
 from zoneinfo import ZoneInfo
+
 
 # ---------- Parsing ----------
 

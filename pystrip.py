@@ -1,10 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections.abc import Iterable, Iterator
 import concurrent.futures as cf
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
 import difflib
 import fnmatch
 import importlib
@@ -12,25 +14,25 @@ import importlib.util
 import io
 import json
 import multiprocessing as mp
+from multiprocessing.pool import (
+    Pool as MpPool,
+    ThreadPool,
+)
 import os
+from pathlib import Path
 import re
 import shlex
 import stat
 import sys
 import tempfile
 import threading
+from time import perf_counter
 import tokenize
 import traceback
-from collections.abc import Iterable, Iterator
-from contextlib import nullcontext
-from dataclasses import asdict, dataclass
-from multiprocessing.pool import Pool as MpPool
-from multiprocessing.pool import ThreadPool
-from pathlib import Path
-from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, cast
 
 from loguru import logger
+
 
 if TYPE_CHECKING:
     from libcst import CSTTransformer

@@ -1,22 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
+import argparse
+import ast
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import fnmatch
 import glob
 import importlib
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
-
-import argparse
-import ast
-import sys
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
+import sys
 from typing import Any
 
 from tree_sitter import Node, Tree
+
 
 version: str
 __version__: str

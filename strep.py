@@ -10,17 +10,16 @@ Requires:
 """
 
 from __future__ import annotations
-
-import multiprocessing as mp
-import subprocess
-
-import os
-import re
-import sys
 from collections.abc import Iterator
+import multiprocessing as mp
+import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

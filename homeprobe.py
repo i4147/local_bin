@@ -3,27 +3,24 @@
 """Homeprobe: a small, concurrent health checker for homelab services."""
 
 from __future__ import annotations
-
 import argparse
 import asyncio
+from dataclasses import asdict, dataclass
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import tomllib
-from dataclasses import asdict
-from pathlib import Path
-
-import sys
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
-from typing import Any
 
 
 @dataclass

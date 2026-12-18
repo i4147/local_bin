@@ -17,11 +17,12 @@ Usage:
     python replace_flags.py --dry-run    # show what would change, no writes
     python replace_flags.py --diff       # show colored unified diff
 """
+from __future__ import annotations
 
 import argparse
 import difflib
-import sys
 from pathlib import Path
+import sys
 
 import libcst as cst
 

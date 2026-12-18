@@ -11,13 +11,15 @@ Arguments:
 Options:
     -s         Save the list of stdlib-only files to onlystdlib.txt
 """
+from __future__ import annotations
 
 import argparse
 import ast
+from pathlib import Path
 import sys
 import sysconfig
-from pathlib import Path
 from typing import Iterator
+
 
 # Modules that are always available (built into the interpreter, not on disk).
 BUILTIN_MODULES = set(sys.builtin_module_names)

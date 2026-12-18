@@ -8,19 +8,19 @@ connection checks for common development services.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import importlib.machinery
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import socket
 import sys
 import tomllib
-from pathlib import Path
 from typing import Any
+
 
 SKIP_DIRS: set[str] = {
     ".git",

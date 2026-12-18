@@ -9,32 +9,30 @@ Exit codes: 0 ok, 1 --check failed, 2 error.
 """
 
 from __future__ import annotations
-
+import ast
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
+from dataclasses import dataclass, field
 import difflib
+from enum import StrEnum
 import hashlib
 import json
 import os
+from pathlib import Path, PurePosixPath
+import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import PurePosixPath
-
-import ast
-import re
-import subprocess
-from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
-from enum import StrEnum
-from pathlib import Path
 from typing import Annotated, Any
 
-import typer
 from loguru import logger
 from rich.table import Table
+import typer
+
 
 __all__: list[str] = [
     "ApiChange",

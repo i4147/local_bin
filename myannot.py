@@ -6,7 +6,6 @@ Created on: 2026-12-14
 """
 
 from __future__ import annotations
-
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import (
     FIRST_COMPLETED,
@@ -21,7 +20,7 @@ from pathlib import Path
 from typing import Annotated, TypeVar
 
 from codeutils import Annotator
-
+from dh import atomic_write
 from loguru import logger
 from rich.console import Console
 from rich.progress import (
@@ -34,7 +33,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 import typer
-from dh import atomic_write
+
 
 T = TypeVar(name="T")
 console = Console(stderr=True)

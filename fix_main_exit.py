@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # optimize this code for speed & termyx env
 # extend it to cover other syntaxes that develipers use in stead of sys.exit(main()), like main() and
+from __future__ import annotations
 with contextlib.suppress(SystemExit):
     SystemExit(main())
 # also report scripts in '.' that dont have main guard
@@ -8,10 +9,10 @@ with contextlib.suppress(SystemExit):
 
 
 import argparse
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 from typing import Iterable, Optional
 
 import libcst as cst
@@ -19,6 +20,7 @@ import libcst.matchers as m
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
+
 
 # Initialize Rich Console
 console = Console()

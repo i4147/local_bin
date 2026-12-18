@@ -7,23 +7,20 @@ Optional dependency for journal loading and validation:
 """
 
 from __future__ import annotations
-
-import csv
-import json
-import tomllib
-from collections import defaultdict
-from datetime import datetime
-from decimal import InvalidOperation
-from difflib import SequenceMatcher
-
 import argparse
+from collections import defaultdict
+import csv
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from difflib import SequenceMatcher
+import json
+from pathlib import Path
 import re
 import sys
-from dataclasses import dataclass
-from datetime import date
-from decimal import Decimal
-from pathlib import Path
+import tomllib
 from typing import Any, Iterable
+
 
 # These aliases help identify common CSV layouts. They are heuristics, not
 # institution-specific, verified bank fingerprints.

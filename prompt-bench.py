@@ -8,11 +8,12 @@ can affect whether a model actually loads.
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -20,9 +21,8 @@ import statistics
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
+
 
 try:
     import httpx

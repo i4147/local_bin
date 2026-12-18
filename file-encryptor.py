@@ -47,23 +47,22 @@ The tool cannot verify that a listed backup exists or corresponds to the key.
 """
 
 from __future__ import annotations
-
+import argparse
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import secrets
 import shutil
+import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import time
-
-import argparse
-import stat
-import sys
-from pathlib import Path
 from typing import Any
+
 
 SHARE_MAGIC: bytes = b"FESHARE\x00"
 SHARE_VERSION: int = 1

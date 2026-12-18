@@ -36,13 +36,12 @@ comment-related flags.  The script never tries to “uncomment” anything.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
-import fnmatch
-import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
+import fnmatch
+import os
 from pathlib import Path
 from typing import Iterator, List, Optional, Sequence, Tuple
 
@@ -51,6 +50,7 @@ from libcst import RemovalSentinel
 from libcst.metadata import PositionProvider
 from rich.console import Console
 from rich.text import Text
+
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -261,7 +261,7 @@ class StripTransformer(cst.CSTTransformer):
 # ---------------------------------------------------------------------------
 
 
-def process_source(source: str, cfg: Config) -> Tuple[str, int, int]:
+def process_source(source: str, cfg: Config) -> tuple[str, int, int]:
     """
     Parse *source*, apply the transformer, return
     (new_source, removed_comments, removed_docstrings).
@@ -279,7 +279,7 @@ def process_source(source: str, cfg: Config) -> Tuple[str, int, int]:
     return new_source, transformer.removed_comments, transformer.removed_docstrings
 
 
-def process_file(path: Path, cfg: Config) -> Tuple[Path, int, bool]:
+def process_file(path: Path, cfg: Config) -> tuple[Path, int, bool]:
     """
     Returns (path, bytes_delta, changed).
 
@@ -361,8 +361,8 @@ def collect_files(
     paths: Sequence[Path],
     excludes: Sequence[str],
     includes: Sequence[str],
-) -> List[Path]:
-    files: List[Path] = []
+) -> list[Path]:
+    files: list[Path] = []
     for p in paths:
         if not p.exists():
             continue
@@ -616,7 +616,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     total_delta = 0  # positive = net bytes freed
 
     # Process (optionally in parallel) and collect results in submission order
-    results: List[Tuple[Path, int, bool]] = []
+    results: list[tuple[Path, int, bool]] = []
 
     if args.jobs == 1 or total == 1:
         for f in files:
@@ -624,7 +624,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             future_map = {pool.submit(process_file, f, cfg): i for i, f in enumerate(files)}
-            ordered: List[Optional[Tuple[Path, int, bool]]] = [None] * total
+            ordered: list[Optional[tuple[Path, int, bool]]] = [None] * total
             for fut in as_completed(future_map):
                 idx = future_map[fut]
                 ordered[idx] = fut.result()

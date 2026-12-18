@@ -5,7 +5,6 @@ Run with:  pytest ifmt_test.py
 """
 
 from __future__ import annotations
-
 import ast
 import io
 import os
@@ -14,6 +13,7 @@ import sys
 import textwrap
 
 import pytest
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:

@@ -9,15 +9,14 @@ other detectors are optional and provide install hints when selected.
 """
 
 from __future__ import annotations
-
 import argparse
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 import importlib
 import json
 import os
-import sys
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
 from pathlib import Path
+import sys
 from typing import Any, Literal, cast
 
 from dh import SKIP_DIRS, atomic_write
@@ -26,6 +25,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
+
 
 logger.remove()
 logger.add(

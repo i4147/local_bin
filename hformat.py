@@ -1,14 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
+from pathlib import Path
 import sys
 
-from pathlib import Path
-
+from tree_sitter import Language, Node, Parser
 import tree_sitter_html
 import tree_sitter_xml
-from tree_sitter import Language, Node
+
+
+HTML_LANGUAGE = Language(tree_sitter_html.language())
+XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
+
+XML_EXTENSIONS: set[str] = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
+HTML_EXTENSIONS: set[str] = {".html", ".htm"}
+
+RAW_TEXT_TAGS: set[str] = {"script", "style"}
+
+
 
 HTML_LANGUAGE = Language(tree_sitter_html.language())
 XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
@@ -42,46 +51,79 @@ def _has_error(node: Node) -> bool:
         return True
     return any(_has_error(c) for c in node.children)
 
+class UnsafeOutput(Exception):
+    pass
+
+
+def _has_error(node: Node) -> bool:
+    if node.type == "ERROR" or node.is_missing:
+        return True
+    return any(_has_error(c) for c in node.children)
+
+
+def _squash(text: str) -> str:
+    """Remove ALL whitespace — used to prove output is a pure re-indentation."""
+    return "".join(text.split())
+
 
 class Formatter:
     def __init__(self, indent_size: int = 2) -> None:
         self.indent = " " * indent_size
 
     def format(self, source: str, language: Language) -> str:
-        from tree_sitter import Parser
-
+        raw = source.encode("utf-8")
         parser = Parser(language)
-        tree = parser.parse(source.encode())
+        tree = parser.parse(raw)
         root = tree.root_node
+
         if _has_error(root):
             raise UnsafeOutput("parse errors; refusing to rewrite")
 
         lines: list[str] = []
-        self._walk(root, source, 0, lines)
+        self._walk(root, raw, 0, lines)
         out = "\n".join(lines) + "\n"
 
         if _squash(source) != _squash(out):
-            print("round-trip mismatch; refusing to rewrite")
+            raise UnsafeOutput("round-trip mismatch; refusing to rewrite")
         return out
 
-    def _walk(self, node: Node, source: str, depth: int, lines: list[str]) -> None:
+    def _slice(self, node: Node, raw: bytes) -> str:
+        return raw[node.start_byte : node.end_byte].decode("utf-8")
+
+    def _walk(self, node: Node, raw: bytes, depth: int, lines: list[str]) -> None:
         pad = self.indent * depth
         t = node.type
 
         if t == "element":
-            self._element(node, source, depth, lines)
-        elif t == "text":
-            text = source[node.start_byte : node.end_byte].strip()
+            self._element(node, raw, depth, lines)
+        elif t in ("text", "CharData"):
+            text = self._slice(node, raw).strip()
             if text:
                 lines.append(pad + text)
-        elif t in ("comment", "xmldecl", "doctype", "processing_instruction", "cdata_section"):
-            lines.append(pad + source[node.start_byte : node.end_byte].strip())
-        elif t in ("start_tag", "end_tag", "self_closing_tag", "attribute", "entity"):
-            # reached directly only when parent handles differently; emit as-is
-            lines.append(pad + source[node.start_byte : node.end_byte].strip())
+        elif t in (
+            "comment",
+            "Comment",
+            "xmldecl",
+            "XMLDecl",
+            "doctype",
+            "doctypedecl",
+            "processing_instruction",
+            "PI",
+            "cdata_section",
+            "CDSect",
+            "erroneous_end_tag",
+        ):
+            text = self._slice(node, raw).strip()
+            if text:
+                lines.append(pad + text)
+        elif node.child_count == 0:
+            # Fallback for any leaf node (entities, references, etc.) so nothing is ever dropped
+            text = self._slice(node, raw).strip()
+            if text:
+                lines.append(pad + text)
         else:
             for c in node.children:
-                self._walk(c, source, depth, lines)
+                self._walk(c, raw, depth, lines)
 
     def _child(self, node: Node, *types: str) -> Node | None:
         for c in node.children:
@@ -89,47 +131,42 @@ class Formatter:
                 return c
         return None
 
-    def _tag_name(self, start_tag: Node, source: str) -> str:
-        tn = self._child(start_tag, "tag_name")
-        return source[tn.start_byte : tn.end_byte].lower() if tn else ""
+    def _tag_name(self, start_tag: Node, raw: bytes) -> str:
+        tn = self._child(start_tag, "tag_name", "Name")
+        return self._slice(tn, raw).lower() if tn else ""
 
-    def _element(self, node: Node, source: str, depth: int, lines: list[str]) -> None:
+    def _element(self, node: Node, raw: bytes, depth: int, lines: list[str]) -> None:
         pad = self.indent * depth
-        start_tag = self._child(node, "start_tag")
-        end_tag = self._child(node, "end_tag")
-        self_closing = self._child(node, "self_closing_tag")
+        start_tag = self._child(node, "start_tag", "STag")
+        end_tag = self._child(node, "end_tag", "ETag")
+        self_closing = self._child(node, "self_closing_tag", "EmptyElemTag")
 
-        if self_closing:  # <tag ... /> — one line, nothing inside
-            lines.append(pad + source[self_closing.start_byte : self_closing.end_byte].strip())
-            return
-        if not start_tag:  # defensive: malformed container, emit raw
-            lines.append(pad + source[node.start_byte : node.end_byte].strip())
+        if self_closing:
+            lines.append(pad + self._slice(self_closing, raw).strip())
             return
 
-        name = self._tag_name(start_tag, source)
-        inner = [c for c in node.children if c.type not in ("start_tag", "end_tag")]
+        if not start_tag:
+            lines.append(pad + self._slice(node, raw).strip())
+            return
 
-        lines.append(pad + source[start_tag.start_byte : start_tag.end_byte].strip())
+        name = self._tag_name(start_tag, raw)
+        inner = [c for c in node.children if c not in (start_tag, end_tag)]
+
+        lines.append(pad + self._slice(start_tag, raw).strip())
 
         if end_tag:
             if name in RAW_TEXT_TAGS:
-                # keep raw text byte-exact, indented as a block
                 for c in inner:
-                    lines.append(self.indent * (depth + 1) + source[c.start_byte : c.end_byte].strip())
+                    text = self._slice(c, raw).strip()
+                    if text:
+                        lines.append(self.indent * (depth + 1) + text)
             else:
                 for c in inner:
-                    self._walk(c, source, depth + 1, lines)
-            lines.append(pad + source[end_tag.start_byte : end_tag.end_byte].strip())
+                    self._walk(c, raw, depth + 1, lines)
+            lines.append(pad + self._slice(end_tag, raw).strip())
         else:
-            # void element (no end tag): children are impossible, but walk defensively
             for c in inner:
-                self._walk(c, source, depth + 1, lines)
-
-
-def _squash(text: str) -> str:
-    """Remove ALL whitespace — used to prove output is a pure re-indentation."""
-    return "".join(text.split())
-
+                self._walk(c, raw, depth + 1, lines)
 
 def process_file(path: Path) -> None:
     from loguru import logger
@@ -165,6 +202,10 @@ def collect_files(paths: list[Path]) -> list[Path]:
         elif path.is_file():
             files.append(path)
     return sorted(files)
+
+def _squash(text: str) -> str:
+    """Remove ALL whitespace — used to prove output is a pure re-indentation."""
+    return "".join(text.split())
 
 
 def main() -> None:

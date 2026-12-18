@@ -3,31 +3,26 @@
 """Restore-drill MVP. Requires Python 3.11+; optional Ed25519 support uses cryptography."""
 
 from __future__ import annotations
-
-import fcntl
-
 import argparse
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import fcntl
 import hashlib
 import io
 import json
 import os
+from pathlib import Path, PurePosixPath
 import random
 import shlex
 import shutil
 import signal
 import stat
+import subprocess
+import sys
 import tarfile
 import tempfile
 import time
 import tomllib
-from dataclasses import asdict
-from datetime import datetime, timezone
-from pathlib import PurePosixPath
-
-import subprocess
-import sys
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, TextIO
 
 

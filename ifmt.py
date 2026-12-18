@@ -1,9 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
 import argparse
 import ast
+from collections.abc import Iterator, Sequence
+from difflib import unified_diff
 import errno
 import fnmatch
 import gc
@@ -20,10 +21,9 @@ import time
 import token
 import tokenize
 import types
-import warnings
-from collections.abc import Iterator, Sequence
-from difflib import unified_diff
 from typing import NamedTuple
+import warnings
+
 
 __version__ = "2.0.0"
 

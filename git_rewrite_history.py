@@ -1,20 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import dataclasses
+from dataclasses import dataclass, field
 import datetime as _dt
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as _ET
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from pathlib import Path
+
 
 __all__: list[str] = [
     "EXIT_ERROR",

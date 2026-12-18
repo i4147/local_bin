@@ -1,13 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-
 import argparse
-import re
 from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
+import re
 from typing import Callable
 
 import networkx as nx

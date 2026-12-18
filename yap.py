@@ -6,29 +6,27 @@ CLI entry point; runs the three tools over files or directories using a thread
 pool."""
 
 from __future__ import annotations
-
+import argparse
+from collections.abc import Iterable
 import contextlib
+from dataclasses import dataclass, field, replace
 import difflib
+from functools import partial
 import json
+from multiprocessing import cpu_count
+from multiprocessing.dummy import Pool
+from pathlib import Path
 import shutil
+from subprocess import run
 import sys
 import tempfile
 import time
-from dataclasses import replace
-from functools import partial
-from multiprocessing.dummy import Pool
-from subprocess import run
-
-import argparse
-from collections.abc import Iterable
-from dataclasses import dataclass, field
-from multiprocessing import cpu_count
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from black import DEFAULT_LINE_LENGTH
 from loguru import logger
 from rich.console import Console
+
 
 try:
     from black import TargetVersion

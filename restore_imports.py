@@ -1,23 +1,25 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 import ast
 import builtins
+from collections import Counter
+from dataclasses import dataclass
 import difflib
+from fnmatch import fnmatch
 import multiprocessing as mp
 import os
+from pathlib import Path
 import shutil
 import signal
 import sys
 import tempfile
 import traceback
-from collections import Counter
-from dataclasses import dataclass
-from fnmatch import fnmatch
-from pathlib import Path
 from typing import Any
 
 import libcst as cst
 from loguru import logger
+
 
 try:  # optional: only needed for --progress
     from rich.console import Console

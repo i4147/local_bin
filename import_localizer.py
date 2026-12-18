@@ -10,27 +10,25 @@ are left where they are.
 """
 
 from __future__ import annotations
-
-import re
-
 import argparse
 import ast
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 import difflib
 import hashlib
 import io
 import logging
 import os
+from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
 import tokenize
-from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-from dh import SKIP_DIRS, MAX_WORKERS
 
+from dh import MAX_WORKERS, SKIP_DIRS
 import libcst as cst
 from libcst.metadata import MetadataWrapper, ScopeProvider
 from libcst.metadata.scope_provider import (
@@ -42,6 +40,7 @@ from libcst.metadata.scope_provider import (
     GlobalScope,
     ImportAssignment,
 )
+
 
 LOG = logging.getLogger("import-localizer")
 EXIT_OK = 0

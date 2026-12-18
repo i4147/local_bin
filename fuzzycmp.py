@@ -3,21 +3,21 @@
 "Fuzzy text comparison CLI"
 
 from __future__ import annotations
-
-import argparse
-import hashlib
-import math
-import os
-import random
-import re
-import sys
 from abc import ABC, abstractmethod
+import argparse
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+import hashlib
+import math
+import os
 from pathlib import Path
+import random
+import re
+import sys
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

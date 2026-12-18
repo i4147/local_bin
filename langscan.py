@@ -3,20 +3,20 @@
 """Detect the natural language of text files with gcld3, pycld2 and langdetect."""
 
 from __future__ import annotations
-
 import argparse
+from collections.abc import Iterable, Iterator
 import json
 import multiprocessing
+from pathlib import Path
 import sys
 import threading
-from collections.abc import Iterable, Iterator
-from pathlib import Path
 from typing import Any
 
-import gcld3
-import pycld2 as cld2
 from dh import is_binary
+import gcld3
 from langdetect import DetectorFactory, detect_langs
+import pycld2 as cld2
+
 
 DetectorFactory.seed = 0
 

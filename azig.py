@@ -8,23 +8,22 @@ code generation.
 """
 
 from __future__ import annotations
-
 import argparse
 import base64
+from collections.abc import Callable, Sequence
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import configparser
+from dataclasses import dataclass, field
 import heapq
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Sequence
-from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from pathlib import Path
 
 import libcst as cst
 import libcst.matchers as m
@@ -39,6 +38,7 @@ from libcst.metadata import (
     ScopeProvider,
 )
 from loguru import logger
+
 
 logger.remove()
 logger.add(

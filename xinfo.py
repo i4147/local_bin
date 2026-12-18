@@ -14,7 +14,6 @@ Usage:
 """
 
 from __future__ import annotations
-
 import argparse
 import bz2
 import gzip
@@ -24,8 +23,9 @@ import lzma
 import os
 import sys
 import tarfile
-import zipfile
 from typing import Any
+import zipfile
+
 
 # Compression wrappers recognised by extension (used when there is no magic).
 CODEC_EXT: dict[str, str] = {

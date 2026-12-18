@@ -7,24 +7,26 @@ original code structure: comments, blank lines, statement boundaries, and
 block indentation levels are kept intact. The result is verified with AST
 comparison before being written to disk.
 """
+from __future__ import annotations
 
+import argparse
 import ast
 import concurrent.futures
+from dataclasses import dataclass
 import difflib
 import fnmatch
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
 import token
 import tokenize
-import argparse
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, Sequence
+
 
 try:
     from dh import SKIP_DIRS

@@ -6,20 +6,19 @@ CLI entry point; reads mounted filesystems via os.statvfs and renders a coloured
 table."""
 
 from __future__ import annotations
-
+import argparse
+from math import log
 import os
+from pathlib import Path
 import re
 import struct
 import subprocess
-import unicodedata
-from math import log
-from pathlib import Path
-
-import argparse
 import sys
 from typing import Any
+import unicodedata
 
 from loguru import logger
+
 
 logger.remove()
 logger.add(

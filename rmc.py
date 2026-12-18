@@ -1,25 +1,27 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
+import argparse
+import ast
 import codecs
+from collections.abc import Iterator, Sequence
+from difflib import unified_diff
 import errno
 import gc
 import io
 import multiprocessing as mp
+import os
+import re
 import signal
 import stat
 import sys
 import tempfile
 import textwrap
 import time
-import tokenize
-import warnings
-from difflib import unified_diff
-import argparse
-import ast
-import os
-import re
 import token
-from collections.abc import Iterator, Sequence
+import tokenize
 from typing import NamedTuple
+import warnings
+
 
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")

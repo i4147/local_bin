@@ -2,16 +2,17 @@
 
 #!/usr/bin/env python3
 """Save Termux clipboard contents to a file."""
+from __future__ import annotations
 
 import argparse
 import ast
+from datetime import datetime
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
-from pathlib import Path
 
 
 PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))

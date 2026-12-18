@@ -1,6 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import builtins
 import contextlib
 import ctypes
@@ -22,8 +21,9 @@ import threading
 import time
 import traceback
 import types
-import warnings
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
+import warnings
+
 
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input

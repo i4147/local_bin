@@ -7,25 +7,24 @@ Optional: duckdb for file queries; SQLAlchemy plus a driver for server databases
 """
 
 from __future__ import annotations
-
+import argparse
 import csv
+from dataclasses import dataclass, field
+import datetime as dt
 import decimal
 import json
 import os
+from pathlib import Path
+import re
 import sqlite3
 import sys
+import threading
 import time
 import tomllib
+from typing import Any
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
-import argparse
-import datetime as dt
-import re
-import threading
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
 
 try:
     import sqlglot

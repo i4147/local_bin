@@ -1,8 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import ast
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime as dt
 import difflib
 import fnmatch
@@ -12,16 +13,18 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import time
-from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 from typing import Any, Iterable
 
+
+__version__='2.4.7'
+
+VERSION=__version__
 DEFAULT_EXCLUDES: set[str] = {".git", ".venv", "venv", "__pycache__", ".tox", "node_modules", ".mypy_cache"}
 MAX_TEXT_BYTES: int = 2_000_000
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")

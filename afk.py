@@ -1,28 +1,29 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-import time
 import argparse
 import ast
 import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
 import difflib
 import fnmatch
 import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
+import time
 import tokenize
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
-from typing import Iterable, Any
+from typing import Any, Iterable
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
+
 
 VERSION: str = "2.0.0"
 STATE_DIR: str = ".cache"
