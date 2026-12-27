@@ -1,12 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Enforce repository size budgets.
+"""
+Enforce repository size budgets.
 
-Sizes in configuration accept decimal units (MB = 1,000,000 bytes) and binary
-units (MiB = 1,048,576 bytes). Displayed sizes use decimal units.
+Sizes in configuration accept decimal units (MB = 1,000,000 bytes) and
+binary units (MiB = 1,048,576 bytes).
+Displayed sizes use decimal units.
 
-Budget paths use pathspec's gitwildmatch syntax. For example, ``docs/**``
-matches files anywhere below docs/.
+Budget paths use pathspec's gitwildmatch syntax.
+For example, docs/** matches files anywhere below docs/.
+
 """
 
 from __future__ import annotations
@@ -24,14 +27,10 @@ import sys
 import tomllib
 from typing import Any, Iterable
 
-
 try:
     from pathspec import PathSpec
 except ImportError:
-    print(
-        "repo-budget requires pathspec; install it with `python -m pip install pathspec`",
-        file=sys.stderr,
-    )
+    print("repo-budget requires pathspec; install it with `python -m pip install pathspec`", file=sys.stderr)
     raise SystemExit(2)
 
 SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b)?\s*$", re.I)
@@ -93,13 +92,7 @@ class Budget:
 @dataclass
 class Config:
     fail: str = "error"
-    excludes: list[str] = field(
-        default_factory=lambda: [
-            ".git/",
-            "node_modules/",
-            ".venv/",
-        ]
-    )
+    excludes: list[str] = field(default_factory=lambda: [".git/", "node_modules/", ".venv/"])
     budgets: list[Budget] = field(default_factory=list)
     max_commit_bytes: int | None = None
     max_repo_bytes: int | None = None
@@ -173,17 +166,10 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
                 except ValueError as exc:
                     raise BudgetError(f"invalid until date for {allowed_path!r}") from exc
             allows[allowed_path] = Allowance(
-                limit=parse_size(details["limit"]),
-                until=until,
-                why=str(details.get("why", "")),
+                limit=parse_size(details["limit"]), until=until, why=str(details.get("why", ""))
             )
 
-        budget = Budget(
-            pattern=pattern,
-            limit=limit,
-            why=str(item.get("why", "")),
-            allows=allows,
-        )
+        budget = Budget(pattern=pattern, limit=limit, why=str(item.get("why", "")), allows=allows)
         budget.spec = pathspec_for([pattern], case_insensitive)
         budgets.append(budget)
 
@@ -207,12 +193,7 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
 def run_git(args: list[str], *, cwd: str = ".", input_data: bytes | None = None, check: bool = True) -> bytes:
     try:
         result = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            input=input_data,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
+            ["git", *args], cwd=cwd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
         )
     except FileNotFoundError as exc:
         raise BudgetError("git executable not found") from exc
@@ -448,13 +429,7 @@ def pr_check(base: str, head: str, config: Config, strict: bool) -> list[dict[st
     changed_head = {path: FileInfo(path, git_blob_size(head, path), git_blob_size(head, path)) for path in touched}
     # For aggregation, include unchanged tracked files as well.
     complete_head = {path: FileInfo(path, size, size) for path, size in head_sizes.items()}
-    findings = budget_findings(
-        complete_head,
-        config,
-        base_files=base_sizes,
-        changed_paths=touched,
-        strict=strict,
-    )
+    findings = budget_findings(complete_head, config, base_files=base_sizes, changed_paths=touched, strict=strict)
 
     # Add per-file delta context for changed paths contributing to a budget.
     for finding in findings:
@@ -469,9 +444,7 @@ def pr_check(base: str, head: str, config: Config, strict: bool) -> list[dict[st
 def history_objects() -> list[dict[str, Any]]:
     """Enumerate reachable objects and their uncompressed object sizes."""
     rev_list = subprocess.Popen(
-        ["git", "rev-list", "--objects", "--all"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        ["git", "rev-list", "--objects", "--all"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
     assert rev_list.stdout is not None
     cat = subprocess.run(
@@ -498,12 +471,7 @@ def history_objects() -> list[dict[str, Any]]:
             size = int(fields[2])
         except ValueError:
             continue
-        objects.append({
-            "type": "blob",
-            "oid": fields[1],
-            "size": size,
-            "path": fields[3] if len(fields) == 4 else "",
-        })
+        objects.append({"type": "blob", "oid": fields[1], "size": size, "path": fields[3] if len(fields) == 4 else ""})
     return objects
 
 
@@ -528,10 +496,7 @@ def git_dir_size() -> int:
 
 def latest_commit(path: str) -> tuple[str, str, int]:
     raw = (
-        run_git(
-            ["log", "--all", "-1", "--format=%h%x00%an%x00%ct", "--", path],
-            check=False,
-        )
+        run_git(["log", "--all", "-1", "--format=%h%x00%an%x00%ct", "--", path], check=False)
         .decode("utf-8", "replace")
         .strip()
     )
@@ -600,7 +565,7 @@ def print_table(findings: list[dict[str, Any]]) -> None:
         print("No budget violations.")
         return
     print(f"{'LEVEL':<9} {'PATH':<36} MESSAGE")
-    print("-" * 100)
+    print("-" * 40)
     for item in findings:
         level = item.get("severity", "info").upper()
         path = item.get("path") or "-"
@@ -674,7 +639,7 @@ def command_history(args: argparse.Namespace, config: Config) -> int:
         print("No reachable named blobs found.")
         return apply_fail_policy(findings, config)
     print(f"{'SIZE':>12}  {'COMMIT':<10} {'AUTHOR':<24} PATH")
-    print("-" * 100)
+    print("-" * 40)
     for item in blobs:
         author = item["author"].replace("\t", " ")
         print(f"{human_size(item['size']):>12}  {item['commit']:<10} {author[:24]:<24} {item['path']}")
@@ -703,7 +668,7 @@ def command_explain(args: argparse.Namespace, config: Config) -> int:
         print(f"No reachable blobs matched {args.path!r}.")
     else:
         print(f"{'COMMIT DATE':<20} {'SIZE':>12} {'COMMIT':<10} {'AUTHOR':<24} PATH")
-        print("-" * 110)
+        print("-" * 40)
         for item in rows:
             date = (
                 dt.datetime.fromtimestamp(item["timestamp"], dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

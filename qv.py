@@ -3,23 +3,26 @@
 """
 fileview — page through files with head-by-default display.
 
-Highlights
-----------
-* Head-only by default; ``-f/--full`` for complete content.
-* ``-b/--backend {rich,pydoc}`` — rich (default) with fallback to pydoc.
-* Rich filtering (ext/include/exclude/hidden/max-depth/size/mtime/gitignore).
-* Content policy per file (``--full-for``, ``--head-for``, ``--skip-for``).
-* Lightweight grep (``--grep``, ``-C``, ``-v``, ``-F``, ``--highlight``).
-* Slice by ``--range A:B``, ``--head N``, ``--tail N``, ``--max-lines N``.
-* Structured output (``--list-only``, ``--count``, ``--json``, ``--format``).
-* Non-interactive workflow (``--no-pager``, ``--output``, ``--null``).
-* Integration: ``--config``, env vars (``FILEVIEW_*``), ``--editor``,
-  ``--pager``, ``--git {modified,staged,diff,untracked}``, ``--diff A B``.
-* Quality-of-life: ``--hash``, ``--unique``, ``--copy-path``, ``--interactive``.
+Highlights ---------- * Head-only by default; -f/--full for
+complete content. * -b/--backend {rich,pydoc} — rich (default)
+with fallback to pydoc. * Rich filtering
+(ext/include/exclude/hidden/max-depth/size/mtime/gitignore). * Content
+policy per file (--full-for, --head-for, --skip-for). *
+Lightweight grep (--grep, -C, -v, -F,
+--highlight). * Slice by --range A:B, --head N, --tail
+N, --max-lines N. * Structured output (--list-only,
+--count, --json, --format). * Non-interactive workflow
+(--no-pager, --output, --null). * Integration:
+--config, env vars (FILEVIEW_*), --editor, --pager,
+--git {modified,staged,diff,untracked}, --diff A B. *
+Quality-of-life: --hash, --unique, --copy-path,
+--interactive.
 
-Out of scope for this refactor: ``--watch``, ``--tree``,
-``--generate-completion``, ``--generate-man``. These are best shipped as
-separate files/scripts rather than bloating the main CLI.
+Out of scope for this refactor: --watch, --tree,
+--generate-completion, --generate-man.
+These are best shipped as separate files/scripts rather than bloating
+the main CLI.
+
 """
 
 from __future__ import annotations
@@ -44,7 +47,6 @@ import time
 from typing import Any, ContextManager
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -634,10 +636,7 @@ def _is_comment_line(line: str) -> bool:
 
 
 def _grep_filter(
-    items: list[tuple[int, str]],
-    pattern: re.Pattern[str],
-    invert: bool,
-    context: int,
+    items: list[tuple[int, str]], pattern: re.Pattern[str], invert: bool, context: int
 ) -> list[tuple[int, str]]:
     if not items:
         return []
@@ -707,12 +706,7 @@ def _format_line(idx: int, text: str, args: argparse.Namespace, highlight: re.Pa
     return text
 
 
-def _header_lines(
-    view: LoadedFile,
-    items: list[tuple[int, str]],
-    matched: int,
-    args: argparse.Namespace,
-) -> list[str]:
+def _header_lines(view: LoadedFile, items: list[tuple[int, str]], matched: int, args: argparse.Namespace) -> list[str]:
     if args.compact:
         return []
     hdr: list[str] = []
@@ -746,10 +740,7 @@ def _header_lines(
     return hdr
 
 
-def render_plain(
-    views: Sequence[LoadedFile],
-    args: argparse.Namespace,
-) -> tuple[str, int]:
+def render_plain(views: Sequence[LoadedFile], args: argparse.Namespace) -> tuple[str, int]:
     """Render to a single string. Returns (text, total_items_shown)."""
     sections: list[str] = []
     total_shown = 0
@@ -781,10 +772,7 @@ def render_plain(
 
 def render_rich(views: Sequence[LoadedFile], args: argparse.Namespace) -> int:
     assert Console is not None
-    console = Console(
-        force_terminal=(args.color == "always") or None,
-        no_color=(args.color == "never") or None,
-    )
+    console = Console(force_terminal=(args.color == "always") or None, no_color=(args.color == "never") or None)
     ctx: ContextManager[Any] = nullcontext() if args.no_pager else console.pager(styles=True)
     total_shown = 0
     with ctx:
@@ -838,13 +826,7 @@ def render_rich(views: Sequence[LoadedFile], args: argparse.Namespace) -> int:
             if args.syntax and Syntax is not None and not args.panel:
                 try:
                     lexer = Syntax.guess_lexer(str(view.path), body)
-                    content_renderable = Syntax(
-                        body,
-                        lexer,
-                        line_numbers=False,
-                        word_wrap=args.wrap,
-                        theme=args.theme,
-                    )
+                    content_renderable = Syntax(body, lexer, line_numbers=False, word_wrap=args.wrap, theme=args.theme)
                 except Exception:  # noqa: BLE001
                     content_renderable = Text(body) if Text is not None else body
 
@@ -1060,19 +1042,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
 
     # Display / mode
-    p.add_argument(
-        "-f",
-        "--full",
-        action="store_true",
-        help="show full file content instead of just the head",
-    )
-    p.add_argument(
-        "-n",
-        "--head",
-        type=int,
-        default=DEFAULT_HEAD_LINES,
-        help="number of head lines to show",
-    )
+    p.add_argument("-f", "--full", action="store_true", help="show full file content instead of just the head")
+    p.add_argument("-n", "--head", type=int, default=DEFAULT_HEAD_LINES, help="number of head lines to show")
     p.add_argument("-t", "--tail", type=int, default=None, help="show last N lines instead of head")
     p.add_argument(
         "-R",
@@ -1083,107 +1054,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="show only lines A–B (1-indexed, inclusive; either side optional)",
     )
     p.add_argument(
-        "-m",
-        "--max-lines",
-        type=int,
-        default=None,
-        help="hard cap on lines shown per file (after other filters)",
+        "-m", "--max-lines", type=int, default=None, help="hard cap on lines shown per file (after other filters)"
     )
-    p.add_argument(
-        "-b",
-        "--backend",
-        choices=("rich", "pydoc"),
-        default=DEFAULT_BACKEND,
-        help="pager backend",
-    )
-    p.add_argument(
-        "-N",
-        "--no-pager",
-        action="store_true",
-        help="write to stdout instead of using a pager",
-    )
-    p.add_argument(
-        "-s",
-        "--stream",
-        action="store_true",
-        help="stream output to stdout/file (implies --no-pager)",
-    )
-    p.add_argument(
-        "-o",
-        "--output",
-        metavar="FILE",
-        help="write plain rendered output to FILE (disables pager)",
-    )
+    p.add_argument("-b", "--backend", choices=("rich", "pydoc"), default=DEFAULT_BACKEND, help="pager backend")
+    p.add_argument("-N", "--no-pager", action="store_true", help="write to stdout instead of using a pager")
+    p.add_argument("-s", "--stream", action="store_true", help="stream output to stdout/file (implies --no-pager)")
+    p.add_argument("-o", "--output", metavar="FILE", help="write plain rendered output to FILE (disables pager)")
     p.add_argument("-p", "--pager", metavar="CMD", help="use custom pager command (forces plain backend)")
 
     # Display formatting
     p.add_argument("-l", "--line-numbers", action="store_true", help="prefix lines with numbers")
     p.add_argument(
-        "-u",
-        "--number-style",
-        choices=("left", "right", "hex"),
-        default="left",
-        help="line-number formatting",
+        "-u", "--number-style", choices=("left", "right", "hex"), default="left", help="line-number formatting"
+    )
+    p.add_argument("-T", "--tab-width", type=int, default=DEFAULT_TAB_WIDTH, help="tab expansion width (0 disables)")
+    p.add_argument(
+        "-U", "--truncate-lines", type=int, default=None, metavar="N", help="truncate long lines to N chars (with …)"
     )
     p.add_argument(
-        "-T",
-        "--tab-width",
-        type=int,
-        default=DEFAULT_TAB_WIDTH,
-        help="tab expansion width (0 disables)",
+        "-w", "--wrap", action=argparse.BooleanOptionalAction, default=True, help="soft-wrap long lines (rich backend)"
     )
-    p.add_argument(
-        "-U",
-        "--truncate-lines",
-        type=int,
-        default=None,
-        metavar="N",
-        help="truncate long lines to N chars (with …)",
-    )
-    p.add_argument(
-        "-w",
-        "--wrap",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="soft-wrap long lines (rich backend)",
-    )
-    p.add_argument(
-        "-c",
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="color output control",
-    )
+    p.add_argument("-c", "--color", choices=("auto", "always", "never"), default="auto", help="color output control")
     p.add_argument("--theme", default=None, help="syntax theme (rich backend)")
     p.add_argument("-S", "--syntax", action="store_true", help="enable syntax highlighting (rich)")
     p.add_argument("-P", "--panel", action="store_true", help="draw a box around each file (rich)")
     p.add_argument("-O", "--no-header", action="store_true", help="omit per-file headers")
     p.add_argument(
-        "-M",
-        "--compact",
-        action="store_true",
-        help="compact mode: no headers, single separator between files",
+        "-M", "--compact", action="store_true", help="compact mode: no headers, single separator between files"
     )
     p.add_argument("-a", "--page-break", action="store_true", help="insert form feeds between files")
     p.add_argument("-e", "--separator", default=None, help="override inter-file separator (default: \\n)")
     p.add_argument("-H", "--show-size", action="store_true", help="include file size in header")
     p.add_argument("-W", "--show-mtime", action="store_true", help="include mtime in header")
-    p.add_argument(
-        "-L",
-        "--null",
-        action="store_true",
-        help="use NUL as output separator (for --list-only/--format)",
-    )
+    p.add_argument("-L", "--null", action="store_true", help="use NUL as output separator (for --list-only/--format)")
 
     # Selection
     p.add_argument("-r", "--recursive", action="store_true", help="recurse into subdirectories")
     p.add_argument(
-        "-A",
-        "--max-depth",
-        type=int,
-        default=-1,
-        metavar="N",
-        help="limit recursion depth (-1 = unlimited)",
+        "-A", "--max-depth", type=int, default=-1, metavar="N", help="limit recursion depth (-1 = unlimited)"
     )
     p.add_argument(
         "-i",
@@ -1194,12 +1102,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="only include files matching GLOB (repeatable)",
     )
     p.add_argument(
-        "-E",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="exclude files matching GLOB (repeatable)",
+        "-E", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB (repeatable)"
     )
     p.add_argument(
         "-x",
@@ -1209,42 +1112,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="EXT",
         help="include by extension (repeatable, comma-separated ok)",
     )
-    p.add_argument(
-        "-X",
-        "--exclude-ext",
-        action="append",
-        default=[],
-        metavar="EXT",
-        help="exclude by extension",
-    )
-    p.add_argument(
-        "--name",
-        default=None,
-        metavar="REGEX",
-        help="regex filter on relative filename",
-    )
+    p.add_argument("-X", "--exclude-ext", action="append", default=[], metavar="EXT", help="exclude by extension")
+    p.add_argument("--name", default=None, metavar="REGEX", help="regex filter on relative filename")
     p.add_argument("-I", "--hidden", action="store_true", help="include hidden files/directories")
+    p.add_argument("-y", "--follow-symlinks", action="store_true", help="follow symlinks (off by default)")
+    p.add_argument("-z", "--min-size", type=parse_size, default=0, metavar="N[KMG]", help="minimum file size")
     p.add_argument(
-        "-y",
-        "--follow-symlinks",
-        action="store_true",
-        help="follow symlinks (off by default)",
-    )
-    p.add_argument(
-        "-z",
-        "--min-size",
-        type=parse_size,
-        default=0,
-        metavar="N[KMG]",
-        help="minimum file size",
-    )
-    p.add_argument(
-        "-Z",
-        "--max-size",
-        type=parse_size,
-        default=DEFAULT_MAX_BYTES,
-        metavar="N[KMG]",
-        help="maximum file size",
+        "-Z", "--max-size", type=parse_size, default=DEFAULT_MAX_BYTES, metavar="N[KMG]", help="maximum file size"
     )
     p.add_argument(
         "--newer-than",
@@ -1254,34 +1128,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="only files newer than TIME (e.g. 7d, 2024-01-01)",
     )
     p.add_argument(
-        "-d",
-        "--older-than",
-        type=parse_time,
-        default=None,
-        metavar="TIME",
-        help="only files older than TIME",
+        "-d", "--older-than", type=parse_time, default=None, metavar="TIME", help="only files older than TIME"
     )
     p.add_argument(
-        "-g",
-        "--gitignore",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="respect .gitignore in root",
+        "-g", "--gitignore", action=argparse.BooleanOptionalAction, default=False, help="respect .gitignore in root"
     )
     p.add_argument(
-        "-D",
-        "--dedupe",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="drop duplicate paths (by realpath)",
+        "-D", "--dedupe", action=argparse.BooleanOptionalAction, default=True, help="drop duplicate paths (by realpath)"
     )
     p.add_argument("--stdin", action="store_true", help="read newline-separated paths from stdin")
     p.add_argument(
-        "--files-from",
-        action="append",
-        default=[],
-        metavar="FILE",
-        help="read paths from FILE ('-' for stdin)",
+        "--files-from", action="append", default=[], metavar="FILE", help="read paths from FILE ('-' for stdin)"
     )
     p.add_argument(
         "-G",
@@ -1290,48 +1147,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="restrict to git-changed files",
     )
-    p.add_argument(
-        "--sort",
-        choices=("name", "size", "mtime", "none"),
-        default="name",
-        help="sort order",
-    )
+    p.add_argument("--sort", choices=("name", "size", "mtime", "none"), default="name", help="sort order")
     p.add_argument("--reverse", action="store_true", help="reverse sort order")
 
     # Content filtering
-    p.add_argument(
-        "--grep",
-        default=None,
-        metavar="PATTERN",
-        help="only emit lines matching PATTERN (regex)",
-    )
+    p.add_argument("--grep", default=None, metavar="PATTERN", help="only emit lines matching PATTERN (regex)")
     p.add_argument("-C", "--context", type=int, default=0, help="context lines around matches")
     p.add_argument("-v", "--invert-match", action="store_true", help="invert --grep match")
-    p.add_argument(
-        "-F",
-        "--fixed-strings",
-        action="store_true",
-        help="treat --grep pattern as literal",
-    )
+    p.add_argument("-F", "--fixed-strings", action="store_true", help="treat --grep pattern as literal")
     p.add_argument("--highlight", action="store_true", help="highlight grep matches")
-    p.add_argument(
-        "--strip-trailing-ws",
-        action="store_true",
-        help="strip trailing whitespace from each line",
-    )
-    p.add_argument(
-        "--no-comments",
-        action="store_true",
-        help="drop lines that start with #, //, ;, or --",
-    )
+    p.add_argument("--strip-trailing-ws", action="store_true", help="strip trailing whitespace from each line")
+    p.add_argument("--no-comments", action="store_true", help="drop lines that start with #, //, ;, or --")
 
     # Per-file policy
     p.add_argument(
-        "--full-for",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="force full content for files matching GLOB",
+        "--full-for", action="append", default=[], metavar="GLOB", help="force full content for files matching GLOB"
     )
     p.add_argument(
         "--head-for",
@@ -1341,42 +1171,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="GLOB=N",
         help="override head length for matching files",
     )
-    p.add_argument(
-        "-k",
-        "--skip-for",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="skip files matching GLOB",
-    )
+    p.add_argument("-k", "--skip-for", action="append", default=[], metavar="GLOB", help="skip files matching GLOB")
 
     # Reading
     p.add_argument("--encoding", default=DEFAULT_ENCODING, help="file encoding")
+    p.add_argument("--encoding-detect", action="store_true", help="fall back to charset detection if --encoding fails")
     p.add_argument(
-        "--encoding-detect",
-        action="store_true",
-        help="fall back to charset detection if --encoding fails",
+        "-B", "--binary", choices=("skip", "hex", "base64"), default="skip", help="how to handle binary files"
     )
     p.add_argument(
-        "-B",
-        "--binary",
-        choices=("skip", "hex", "base64"),
-        default="skip",
-        help="how to handle binary files",
+        "-Y", "--binary-bytes", type=int, default=DEFAULT_BINARY_BYTES, help="bytes to dump for --binary hex/base64"
     )
-    p.add_argument(
-        "-Y",
-        "--binary-bytes",
-        type=int,
-        default=DEFAULT_BINARY_BYTES,
-        help="bytes to dump for --binary hex/base64",
-    )
-    p.add_argument(
-        "--timeout",
-        type=float,
-        default=None,
-        help="per-file read timeout in seconds (Unix only)",
-    )
+    p.add_argument("--timeout", type=float, default=None, help="per-file read timeout in seconds (Unix only)")
 
     # Structured output
     p.add_argument("--list-only", action="store_true", help="print paths only")
@@ -1397,26 +1203,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="show unified diff of two files (bypasses normal view)",
     )
-    p.add_argument(
-        "--editor",
-        action="store_true",
-        help="open each selected file in $EDITOR before paging",
-    )
-    p.add_argument(
-        "--interactive",
-        action="store_true",
-        help="prompt per file: next/prev/full/edit/skip/copy/quit",
-    )
+    p.add_argument("--editor", action="store_true", help="open each selected file in $EDITOR before paging")
+    p.add_argument("--interactive", action="store_true", help="prompt per file: next/prev/full/edit/skip/copy/quit")
     p.add_argument("--copy-path", action="store_true", help="copy all selected paths to clipboard")
     p.add_argument("--hash", action="store_true", help="compute SHA-256 for each file")
     p.add_argument("-q", "--unique", action="store_true", help="collapse files with identical content")
-    p.add_argument(
-        "--config",
-        type=Path,
-        default=None,
-        metavar="FILE",
-        help="explicit config file path",
-    )
+    p.add_argument("--config", type=Path, default=None, metavar="FILE", help="explicit config file path")
     p.add_argument("--debug", action="store_true", help="print resolved settings to stderr")
 
     return p

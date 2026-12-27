@@ -1,14 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Explain cron schedules, calculate timezone-aware runs, and inspect cron files.
+"""
+Explain cron schedules, calculate timezone-aware runs, and inspect
+cron files.
 
-Python 3.11+. Uses only the standard library.
+Python 3.11+.
+Uses only the standard library.
 
 Examples:
-  python cron_explain.py '*/5 9-17 * * MON-FRI' --tz America/Toronto --next 5
-  python cron_explain.py --file /etc/cron.d/backup --dst-warnings --json
-  python cron_explain.py '0 2 * * *' --tz Europe/London \
-      --explain-missed --window 2026-03-25:2026-04-05
+    python cron_explain.py '*/5 9-17 * * MON-FRI' --tz America/Toronto
+    --next 5 python cron_explain.py --file /etc/cron.d/backup
+    --dst-warnings --json python cron_explain.py '0 2 * * *' --tz
+    Europe/London --explain-missed --window 2026-03-25:2026-04-05
+
 """
 
 from __future__ import annotations
@@ -22,7 +26,6 @@ import shlex
 import subprocess
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 
 UTC = dt.timezone.utc
 
@@ -40,15 +43,7 @@ MONTHS: dict[str, int] = {
     "NOV": 11,
     "DEC": 12,
 }
-WEEKDAYS: dict[str, int] = {
-    "SUN": 0,
-    "MON": 1,
-    "TUE": 2,
-    "WED": 3,
-    "THU": 4,
-    "FRI": 5,
-    "SAT": 6,
-}
+WEEKDAYS: dict[str, int] = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 MACROS: dict[str, str] = {
     "@yearly": "0 0 1 1 *",
     "@annually": "0 0 1 1 *",
@@ -386,12 +381,7 @@ def _parse_cron_line(raw: str, source: str, line_number: int, env: dict[str, str
     command = " ".join(rest)
 
     spec = parse_schedule(
-        schedule,
-        source=source,
-        line=line_number,
-        user=user,
-        command=command,
-        timezone=env.get("CRON_TZ"),
+        schedule, source=source, line=line_number, user=user, command=command, timezone=env.get("CRON_TZ")
     )
     if "%" in command:
         spec.unsupported.append("Command contains '%'; cron treats unescaped percent signs specially.")
@@ -555,8 +545,7 @@ def _parse_window(text: str) -> tuple[dt.date, dt.date]:
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
-        prog="cron-explain",
-        description="Explain cron expressions and calculate timezone-aware runs.",
+        prog="cron-explain", description="Explain cron expressions and calculate timezone-aware runs."
     )
     parser.add_argument("expression", nargs="*", help="five-field cron expression or @macro")
     parser.add_argument("-f", "--file", action="append", type=Path, help="cron file to inspect (repeatable)")
@@ -636,11 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.overlaps:
         overlap_start = start or dt.datetime.now(zone).date()
         overlap_results = find_overlaps(
-            specs,
-            zone,
-            overlap_start,
-            max(1, ((end - start).days + 1) if start and end else 30),
-            minimum,
+            specs, zone, overlap_start, max(1, ((end - start).days + 1) if start and end else 30), minimum
         )
         if any(spec.duration is None for spec in specs):
             warnings.append("Overlap analysis skips entries without a '# duration=...'-marked command.")

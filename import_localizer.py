@@ -1,12 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Safely move module-level imports into the functions/classes that use them.
+"""
+Safely move module-level imports into the functions/classes that use
+them.
 
-Requires: libcst
-Install:  python -m pip install libcst
+Requires: libcst Install: python -m pip install libcst
 
-The tool is deliberately conservative: imports used by module-level code,
-annotations, exports, conditional imports, star imports, or ambiguous scopes
-are left where they are.
+The tool is deliberately conservative: imports used by module-level
+code, annotations, exports, conditional imports, star imports, or
+ambiguous scopes are left where they are.
+
 """
 
 from __future__ import annotations
@@ -40,7 +42,6 @@ from libcst.metadata.scope_provider import (
     GlobalScope,
     ImportAssignment,
 )
-
 
 LOG = logging.getLogger("import-localizer")
 EXIT_OK = 0
@@ -251,9 +252,7 @@ def _import_bindings(module: cst.Module) -> list[Binding]:
 
 
 def _analyze(
-    module: cst.Module,
-    wrapper: MetadataWrapper,
-    third_party_only: bool,
+    module: cst.Module, wrapper: MetadataWrapper, third_party_only: bool
 ) -> tuple[dict[cst.BaseSmallStatement, set[str]], dict[cst.CSTNode, list[Binding]]]:
     scopes = wrapper.resolve(ScopeProvider)
     global_scope = scopes.get(module)
@@ -400,21 +399,13 @@ def _make_import_line(bindings: list[Binding]) -> list[cst.SimpleStatementLine]:
                 for i, b in enumerate(group)
             ]
             first = group[0]
-            statement = cst.ImportFrom(
-                module=first.module,
-                relative=list(first.relative),
-                names=aliases,
-            )
+            statement = cst.ImportFrom(module=first.module, relative=list(first.relative), names=aliases)
             output.append(cst.SimpleStatementLine(body=[statement]))
     return output
 
 
 class ImportTransformer(cst.CSTTransformer):
-    def __init__(
-        self,
-        removals: dict[cst.BaseSmallStatement, set[str]],
-        insertions: dict[cst.CSTNode, list[Binding]],
-    ):
+    def __init__(self, removals: dict[cst.BaseSmallStatement, set[str]], insertions: dict[cst.CSTNode, list[Binding]]):
         self.removals = removals
         self.insertions = insertions
         self.moved_count = sum(len(names) for names in removals.values())
@@ -422,10 +413,7 @@ class ImportTransformer(cst.CSTTransformer):
     def _insert(self, suite: cst.BaseSuite, bindings: list[Binding]) -> cst.BaseSuite:
         lines = _make_import_line(bindings)
         if isinstance(suite, cst.SimpleStatementSuite):
-            existing = cst.SimpleStatementLine(
-                body=list(suite.body),
-                trailing_whitespace=suite.trailing_whitespace,
-            )
+            existing = cst.SimpleStatementLine(body=list(suite.body), trailing_whitespace=suite.trailing_whitespace)
             return cst.IndentedBlock(body=[*lines, existing])
         if not isinstance(suite, cst.IndentedBlock):
             return suite
@@ -491,12 +479,7 @@ def _encode_source(source: str, encoding: str, had_bom: bool) -> bytes:
     return source.encode(encoding)
 
 
-def _atomic_write(
-    path: Path,
-    payload: bytes,
-    original_stat: os.stat_result,
-    original_hash: str,
-) -> None:
+def _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, original_hash: str) -> None:
     current = path.stat(follow_symlinks=False)
     if current.st_nlink > 1:
         raise OSError(f"refusing to replace hard-linked file ({current.st_nlink} links)")
@@ -533,21 +516,12 @@ def _atomic_write(
 def _make_diff(path: Path, before: str, after: str) -> str:
     return "".join(
         difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
+            before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"
         )
     )
 
 
-def process_file(
-    path: Path,
-    *,
-    dry_run: bool,
-    want_diff: bool,
-    third_party_only: bool,
-) -> FileResult:
+def process_file(path: Path, *, dry_run: bool, want_diff: bool, third_party_only: bool) -> FileResult:
     try:
         source, encoding, had_bom, original_stat, original_hash = _read_source(path)
         if not source.strip() or "import" not in source:
@@ -567,21 +541,13 @@ def process_file(
         compile(updated, str(path), "exec", dont_inherit=True)
         diff = _make_diff(path, source, updated) if want_diff else ""
         if not dry_run:
-            _atomic_write(
-                path,
-                _encode_source(updated, encoding, had_bom),
-                original_stat,
-                original_hash,
-            )
+            _atomic_write(path, _encode_source(updated, encoding, had_bom), original_stat, original_hash)
         return FileResult(path, True, diff, sum(len(v) for v in removals.values()))
     except Exception as exc:
         return FileResult(path, error=f"{type(exc).__name__}: {exc}")
 
 
-def discover_files(
-    targets: list[Path],
-    excluded: set[str],
-) -> tuple[list[Path], list[str]]:
+def discover_files(targets: list[Path], excluded: set[str]) -> tuple[list[Path], list[str]]:
     found: list[Path] = []
     errors: list[str] = []
     seen: set[tuple[int, int]] = set()
@@ -677,15 +643,10 @@ def _color_diff(diff: str, enabled: bool) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="import-localizer",
-        description="Safely move module-level imports into the scopes that use them.",
+        prog="import-localizer", description="Safely move module-level imports into the scopes that use them."
     )
     parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        default=[Path(".")],
-        help="Python files/directories (default: current directory)",
+        "paths", nargs="*", type=Path, default=[Path(".")], help="Python files/directories (default: current directory)"
     )
     parser.add_argument("-n", "--dry-run", action="store_true", help="report changes without writing")
     parser.add_argument("-c", "--check", action="store_true", help="exit 1 if changes would be made; never write")
@@ -711,10 +672,7 @@ def main(argv: list[str] | None = None) -> int:
 
     dry_run = args.dry_run or args.check or args.diff
     use_color = _color_enabled(args.color)
-    files, discovery_errors = discover_files(
-        args.paths or [Path(".")],
-        set(SKIP_DIRS) | set(args.exclude),
-    )
+    files, discovery_errors = discover_files(args.paths or [Path(".")], set(SKIP_DIRS) | set(args.exclude))
     for error in discovery_errors:
         LOG.error("%s", error)
     if not files:
@@ -722,11 +680,7 @@ def main(argv: list[str] | None = None) -> int:
             print("No Python files found.")
         return EXIT_ERROR if discovery_errors else EXIT_OK
 
-    worker_args = {
-        "dry_run": dry_run,
-        "want_diff": args.diff,
-        "third_party_only": args.third_party_only,
-    }
+    worker_args = {"dry_run": dry_run, "want_diff": args.diff, "third_party_only": args.third_party_only}
     results: list[FileResult] = []
     if workers == 1 or len(files) == 1:
         results = [process_file(path, **worker_args) for path in files]

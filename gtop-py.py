@@ -6,7 +6,6 @@ from pathlib import Path
 import sys
 from typing import Iterator
 
-
 SKIP_DIRS = frozenset({
     ".git",
     ".hg",

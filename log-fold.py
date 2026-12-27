@@ -1,29 +1,32 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-logfold - collapse repeated log lines into templates (streaming + batch)
+logfold - collapse repeated log lines into templates (streaming +
+batch)
 
 Single-file implementation of the pivot described in the design doc.
-Python 3.11+
-python logfold.py app.log
+Python 3.11+ python logfold.py app.log
 
-# Streaming + alert on truly new templates
-kubectl logs -f deploy/api | python logfold.py --stream --alert-on new-template --diff baseline.fold.json
+# Streaming + alert on truly new templates kubectl logs -f deploy/api
+| python logfold.py --stream --alert-on new-template --diff
+baseline.fold.json
 
-# Produce a baseline from a good run
-python logfold.py --save-baseline baseline.fold.json canary.log
+# Produce a baseline from a good run python logfold.py --save-baseline
+baseline.fold.json canary.log
 
-# JSON output + time-boxed
-timeout 60 kubectl logs -f ... | python logfold.py --stream --json --exit-after 55
-```
+# JSON output + time-boxed timeout 60 kubectl logs -f ... | python
+logfold.py --stream --json --exit-after 55 `
 
-### Notes / intentional simplifications for the single-file review version
+### Notes / intentional simplifications for the single-file review
+version
 
-- Drain tree is a faithful but compact implementation (length groups + token path + similarity merge).
-- Multi-line joining uses a simple “doesn’t look like a new record” heuristic with a cap.
-- JSON / logfmt detection is heuristic but works for the common cases you listed.
-- LRU is approximated by `OrderedDict.move_to_end`; overflow just stops creating new templates.
-- No external deps.
+- Drain tree is a faithful but compact implementation (length groups +
+token path + similarity merge). - Multi-line joining uses a simple
+“doesn’t look like a new record” heuristic with a cap. - JSON / logfmt
+detection is heuristic but works for the common cases you listed. -
+LRU is approximated by `OrderedDict.move_to_end`; overflow just stops
+creating new templates. - No external deps.
+
 """
 
 from __future__ import annotations
@@ -37,7 +40,6 @@ import re
 import sys
 import time
 from typing import Any, Iterator, Optional
-
 
 # ---------------------------------------------------------------------------
 # Constants / defaults
@@ -151,13 +153,14 @@ def extract_from_logfmt(line: str) -> tuple[str, dict]:
 # Multi-line joining
 # ---------------------------------------------------------------------------
 
+# JSON
 TIMESTAMP_OR_LEVEL_START = re.compile(
     r"^(?:"
     r"\d{4}-\d{2}-\d{2}"
     r"|\[?\d{2}:\d{2}:\d{2}"
     r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b"
     r"|(?:DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL|TRACE)\b"
-    r"|\{"  # JSON
+    r"|\{"
     r")"
 )
 
@@ -387,11 +390,7 @@ class Config:
 
 
 def process_line(
-    line: str,
-    drain: Drain,
-    cfg: Config,
-    seen_templates: set[int],
-    baseline: Optional[set[str]] = None,
+    line: str, drain: Drain, cfg: Config, seen_templates: set[int], baseline: Optional[set[str]] = None
 ) -> Optional[Template]:
     if len(line) > cfg.truncate:
         line = line[: cfg.truncate] + "…"
@@ -425,10 +424,7 @@ def process_line(
         if baseline is not None:
             is_new_vs_baseline = tpl.pattern() not in baseline
         if is_new_vs_baseline:
-            print(
-                f"NEW TEMPLATE{' (not in baseline)' if baseline is not None else ''}:",
-                file=sys.stderr,
-            )
+            print(f"NEW TEMPLATE{' (not in baseline)' if baseline is not None else ''}:", file=sys.stderr)
             print(f"  {tpl.count}× {tpl.pattern()}", file=sys.stderr)
             if cfg.keep_first_last and tpl.first_raw:
                 print(f"    e.g. {tpl.first_raw[:200]}", file=sys.stderr)
@@ -448,10 +444,7 @@ def load_baseline(path: Path) -> set[str]:
 
 def save_baseline(path: Path, templates: list[Template]) -> None:
 
-    payload = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
-        "templates": [t.to_dict() for t in templates],
-    }
+    payload = {"generated_at": datetime.utcnow().isoformat() + "Z", "templates": [t.to_dict() for t in templates]}
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -481,37 +474,15 @@ def render_json(templates: list[Template]) -> str:
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="logfold",
-        description="Collapse repeated log lines into templates (streaming capable)",
+        prog="logfold", description="Collapse repeated log lines into templates (streaming capable)"
     )
     p.add_argument("files", nargs="*", help="Log files (default: stdin)")
     p.add_argument("-s", "--stream", action="store_true", help="Streaming mode (online)")
+    p.add_argument("-a", "--alert-on", choices=["new-template"], help="Emit alerts for new templates to stderr")
+    p.add_argument("-d", "--diff", type=Path, metavar="BASELINE", help="Baseline .fold.json for new-template detection")
+    p.add_argument("-S", "--save-baseline", type=Path, metavar="OUT", help="Write final template set as baseline")
     p.add_argument(
-        "-a",
-        "--alert-on",
-        choices=["new-template"],
-        help="Emit alerts for new templates to stderr",
-    )
-    p.add_argument(
-        "-d",
-        "--diff",
-        type=Path,
-        metavar="BASELINE",
-        help="Baseline .fold.json for new-template detection",
-    )
-    p.add_argument(
-        "-S",
-        "--save-baseline",
-        type=Path,
-        metavar="OUT",
-        help="Write final template set as baseline",
-    )
-    p.add_argument(
-        "-e",
-        "--exit-after",
-        type=float,
-        metavar="SECS",
-        help="Exit after N seconds (useful with -f streams)",
+        "-e", "--exit-after", type=float, metavar="SECS", help="Exit after N seconds (useful with -f streams)"
     )
     p.add_argument("-j", "--json", action="store_true", help="JSON output")
     p.add_argument("-n", "--no-join", action="store_true", help="Disable multi-line joining")
@@ -554,12 +525,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if cfg.baseline_path:
         baseline = load_baseline(cfg.baseline_path)
 
-    drain = Drain(
-        depth=cfg.depth,
-        sim_th=cfg.sim_th,
-        max_templates=cfg.max_templates,
-        keep_tokens=cfg.keep_tokens,
-    )
+    drain = Drain(depth=cfg.depth, sim_th=cfg.sim_th, max_templates=cfg.max_templates, keep_tokens=cfg.keep_tokens)
     seen: set[int] = set()
 
     def line_source() -> Iterator[str]:
@@ -596,10 +562,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(render_human(templates, keep_examples=cfg.keep_first_last))
 
     if drain.overflow:
-        print(
-            f"\n[warn] template table hit max ({cfg.max_templates}); some lines dropped",
-            file=sys.stderr,
-        )
+        print(f"\n[warn] template table hit max ({cfg.max_templates}); some lines dropped", file=sys.stderr)
 
     return 0
 

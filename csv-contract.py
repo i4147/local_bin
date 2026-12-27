@@ -4,10 +4,11 @@
 csv-contract — catch silent changes in recurring CSV exports.
 
 Usage:
-  csv-contract init FILE --contract CONTRACT.json [--sample N] [--update] [--accept COL ...]
-  csv-contract check FILE [FILE ...] --contract CONTRACT.json [--json] [--fail-on LEVEL]
+    csv-contract init FILE --contract CONTRACT.json [--sample N]
+    [--update] [--accept COL ...] csv-contract check FILE [FILE ...]
+    --contract CONTRACT.json [--json] [--fail-on LEVEL] Exit codes: 0
+    = ok, 1 = warnings (if fail-on warning), 2 = breaking
 
-Exit codes: 0 = ok, 1 = warnings (if fail-on warning), 2 = breaking
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from pathlib import Path
 import sys
 from typing import Any, Iterator, Sequence, TextIO
 
-
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -35,18 +35,22 @@ MIN_ROWS_FOR_STATS: int = 1
 
 # Ordered date formats to try (most specific / unambiguous first).
 # Require 100% of non-null values to parse with the *same* format.
+# ISO
+# 13-Oct-2026
+# DMY
+# MDY
 DATE_FORMATS: list[str] = [
-    "%Y-%m-%d",  # ISO
+    "%Y-%m-%d",
     "%Y/%m/%d",
     "%Y.%m.%d",
-    "%d-%b-%Y",  # 13-Oct-2026
+    "%d-%b-%Y",
     "%d/%b/%Y",
     "%d %b %Y",
     "%b %d, %Y",
-    "%d-%m-%Y",  # DMY
+    "%d-%m-%Y",
     "%d/%m/%Y",
     "%d.%m.%Y",
-    "%m-%d-%Y",  # MDY
+    "%m-%d-%Y",
     "%m/%d/%Y",
     "%m.%d.%Y",
     "%Y-%m-%dT%H:%M:%S",
@@ -293,9 +297,7 @@ def try_date_format(values: list[str]) -> str | None:
     return None
 
 
-def infer_column_type(
-    values: list[str],
-) -> tuple[str, dict[str, Any]]:
+def infer_column_type(values: list[str]) -> tuple[str, dict[str, Any]]:
     """
     Returns (type, extra_info).
     type ∈ integer|decimal|date|datetime|boolean|string|mixed
@@ -473,9 +475,7 @@ def file_sha256(path: Path, limit: int | None = None) -> str:
 
 
 def open_csv(
-    path: Path,
-    encoding: str | None = None,
-    dialect: csv.Dialect | None = None,
+    path: Path, encoding: str | None = None, dialect: csv.Dialect | None = None
 ) -> tuple[TextIO, csv.Dialect, str, bool]:
     """Open and return (text_io, dialect, encoding, has_header)."""
     raw_head = path.read_bytes()[:HEADER_PROBE_BYTES]
@@ -490,10 +490,7 @@ def open_csv(
 
 
 def iter_rows(
-    path: Path,
-    sample: int | None = None,
-    encoding: str | None = None,
-    dialect: csv.Dialect | None = None,
+    path: Path, sample: int | None = None, encoding: str | None = None, dialect: csv.Dialect | None = None
 ) -> tuple[list[str], Iterator[list[str]], str, csv.Dialect, bool, int]:
     """
     Returns (headers, row_iterator, encoding, dialect, has_header, total_rows_approx).
@@ -538,8 +535,7 @@ def iter_rows(
 
 
 def collect_column_values(
-    path: Path,
-    sample: int | None = DEFAULT_SAMPLE,
+    path: Path, sample: int | None = DEFAULT_SAMPLE
 ) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
     """
     Read up to `sample` rows and return:
@@ -572,8 +568,7 @@ def collect_column_values(
 
 
 def collect_column_values_streaming(
-    path: Path,
-    sample: int | None = DEFAULT_SAMPLE,
+    path: Path, sample: int | None = DEFAULT_SAMPLE
 ) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
     """Single-pass: store at most `sample` values per column, count all rows."""
     raw_head = path.read_bytes()[:HEADER_PROBE_BYTES]
@@ -624,10 +619,7 @@ def collect_column_values_streaming(
 # ---------------------------------------------------------------------------
 
 
-def build_contract(
-    path: Path,
-    sample: int = DEFAULT_SAMPLE,
-) -> Contract:
+def build_contract(path: Path, sample: int = DEFAULT_SAMPLE) -> Contract:
 
     headers, col_vals, enc, delim, has_hdr, row_count, fhash = collect_column_values_streaming(path, sample=sample)
 
@@ -699,19 +691,9 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
     if contract.row_count > 0:
         delta = (row_count - contract.row_count) / contract.row_count
         if abs(delta) > 0.20:
-            findings.append(
-                Finding(
-                    "warning",
-                    f"row count {contract.row_count:,} → {row_count:,} ({delta:+.1%})",
-                )
-            )
+            findings.append(Finding("warning", f"row count {contract.row_count:,} → {row_count:,} ({delta:+.1%})"))
         elif abs(delta) > 0.05:
-            findings.append(
-                Finding(
-                    "info",
-                    f"row count {contract.row_count:,} → {row_count:,} ({delta:+.1%})",
-                )
-            )
+            findings.append(Finding("info", f"row count {contract.row_count:,} → {row_count:,} ({delta:+.1%})"))
 
     # Build lookup: position → contract col, and name → contract col
     by_pos = {c.position: c for c in contract.columns}
@@ -730,30 +712,16 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
                 if new_name not in contract_names:
                     findings.append(
                         Finding(
-                            "breaking",
-                            f'column "{c.header_seen}" renamed to "{headers[c.position]}"',
-                            column=c.column,
+                            "breaking", f'column "{c.header_seen}" renamed to "{headers[c.position]}"', column=c.column
                         )
                     )
                     continue
-            findings.append(
-                Finding(
-                    "breaking",
-                    f'column "{c.header_seen}" removed',
-                    column=c.column,
-                )
-            )
+            findings.append(Finding("breaking", f'column "{c.header_seen}" removed', column=c.column))
 
     # New columns
     for name, pos in seen_names.items():
         if name not in contract_names:
-            findings.append(
-                Finding(
-                    "info",
-                    f'new column "{headers[pos]}" (position {pos})',
-                    column=name,
-                )
-            )
+            findings.append(Finding("info", f'new column "{headers[pos]}" (position {pos})', column=name))
 
     # Per-column checks for columns that still exist by name or position
     matched_positions: set[int] = set()
@@ -805,19 +773,11 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
             # integer↔decimal is softer
             if {c.type, new_type} <= {"integer", "decimal"}:
                 findings.append(
-                    Finding(
-                        "warning",
-                        f'column "{c.header_seen}" type {c.type} → {new_type}',
-                        column=c.column,
-                    )
+                    Finding("warning", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column)
                 )
             else:
                 findings.append(
-                    Finding(
-                        "breaking",
-                        f'column "{c.header_seen}" type {c.type} → {new_type}',
-                        column=c.column,
-                    )
+                    Finding("breaking", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column)
                 )
 
         # Date format change
@@ -833,11 +793,7 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
             )
         elif c.date_format and not new_date_fmt and new_type not in ("date", "datetime"):
             findings.append(
-                Finding(
-                    "breaking",
-                    f'column "{c.header_seen}" lost date format {c.date_format}',
-                    column=c.column,
-                )
+                Finding("breaking", f'column "{c.header_seen}" lost date format {c.date_format}', column=c.column)
             )
 
         # Decimal separator / sign convention
@@ -894,11 +850,7 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
         new_max = max_string_length(values)
         if c.max_length and new_max > c.max_length * 1.5 and new_max > c.max_length + 20:
             findings.append(
-                Finding(
-                    "info",
-                    f'column "{c.header_seen}" max length {c.max_length} → {new_max}',
-                    column=c.column,
-                )
+                Finding("info", f'column "{c.header_seen}" max length {c.max_length} → {new_max}', column=c.column)
             )
 
     return findings
@@ -996,10 +948,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             max_sev = max(max_sev, SEVERITY_ORDER.get(f.severity, 0))
 
         if args.json:
-            all_results.append({
-                "file": str(fpath),
-                "findings": [f.to_dict() for f in findings],
-            })
+            all_results.append({"file": str(fpath), "findings": [f.to_dict() for f in findings]})
         else:
             if len(files) > 1:
                 print(f"=== {fpath} ===")

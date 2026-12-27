@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Consolidate a small-to-medium Python package directory into a single .py file.
+"""
+Consolidate a small-to-medium Python package directory into a single
+.py file.
 
-Uses LibCST (``libcst``) for parsing, comment/docstring stripping (``--strip``),
-scope-aware symbol analysis and renaming, import deduplication/merging, and
-code generation.
+Uses LibCST (libcst) for parsing, comment/docstring stripping
+(--strip), scope-aware symbol analysis and renaming, import
+deduplication/merging, and code generation.
+
 """
 
 from __future__ import annotations
@@ -38,7 +41,6 @@ from libcst.metadata import (
     ScopeProvider,
 )
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -169,16 +171,12 @@ PYTHON_KEYWORDS_AND_BUILTINS: frozenset[str] = frozenset({
 })
 
 
-def is_directive_comment(
-    comment_text: str,
-) -> bool:
+def is_directive_comment(comment_text: str) -> bool:
     """Return True if *comment_text* is a Python language/tool directive comment."""
     return bool(DIRECTIVE_COMMENT_RE.match(comment_text))
 
 
-def _is_string_literal_expr(
-    node: cst.BaseExpression,
-) -> bool:
+def _is_string_literal_expr(node: cst.BaseExpression) -> bool:
     """Return True if *node* is a static string literal (valid docstring)."""
     if isinstance(node, cst.SimpleString):
         return True
@@ -187,9 +185,7 @@ def _is_string_literal_expr(
     return False
 
 
-def _filter_empty_lines(
-    lines: Sequence[cst.EmptyLine],
-) -> tuple[cst.EmptyLine, ...]:
+def _filter_empty_lines(lines: Sequence[cst.EmptyLine]) -> tuple[cst.EmptyLine, ...]:
     """Keep blank lines and directive comments; drop ordinary comment lines."""
     kept: list[cst.EmptyLine] = []
     for line in lines:
@@ -198,10 +194,7 @@ def _filter_empty_lines(
     return tuple(kept)
 
 
-def _prepend_leading_lines(
-    stmt: cst.BaseStatement,
-    extra_lines: Sequence[cst.EmptyLine],
-) -> cst.BaseStatement:
+def _prepend_leading_lines(stmt: cst.BaseStatement, extra_lines: Sequence[cst.EmptyLine]) -> cst.BaseStatement:
     """Attach preserved directive leading lines to the following statement."""
     if not extra_lines:
         return stmt
@@ -215,9 +208,7 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
     """Strip non-directive comments and module/class/function docstrings via LibCST."""
 
     def _strip_body_docstring(
-        self,
-        body: Sequence[cst.BaseStatement],
-        is_suite: bool = False,
+        self, body: Sequence[cst.BaseStatement], is_suite: bool = False
     ) -> tuple[list[cst.BaseStatement], tuple[cst.EmptyLine, ...]]:
         """Remove leading docstring statement if present at index 0 of a block."""
         if not body:
@@ -255,28 +246,20 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
         return [], preserved_directives
 
     def leave_EmptyLine(
-        self,
-        original_node: cst.EmptyLine,
-        updated_node: cst.EmptyLine,
+        self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
     ) -> cst.EmptyLine | cst.RemovalSentinel:
         if updated_node.comment is not None and not is_directive_comment(updated_node.comment.value):
             return cst.RemoveFromParent()
         return updated_node
 
     def leave_TrailingWhitespace(
-        self,
-        original_node: cst.TrailingWhitespace,
-        updated_node: cst.TrailingWhitespace,
+        self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
     ) -> cst.TrailingWhitespace:
         if updated_node.comment is not None and not is_directive_comment(updated_node.comment.value):
             return updated_node.with_changes(whitespace=cst.SimpleWhitespace(""), comment=None)
         return updated_node
 
-    def leave_FunctionDef(
-        self,
-        original_node: cst.FunctionDef,
-        updated_node: cst.FunctionDef,
-    ) -> cst.FunctionDef:
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
         if isinstance(updated_node.body, cst.IndentedBlock):
             new_body, trailing_dirs = self._strip_body_docstring(updated_node.body.body, is_suite=True)
             new_footer = tuple(updated_node.body.footer) + trailing_dirs
@@ -293,11 +276,7 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
                 return updated_node.with_changes(body=updated_node.body.with_changes(body=sb))
         return updated_node
 
-    def leave_ClassDef(
-        self,
-        original_node: cst.ClassDef,
-        updated_node: cst.ClassDef,
-    ) -> cst.ClassDef:
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
         if isinstance(updated_node.body, cst.IndentedBlock):
             new_body, trailing_dirs = self._strip_body_docstring(updated_node.body.body, is_suite=True)
             new_footer = tuple(updated_node.body.footer) + trailing_dirs
@@ -313,11 +292,7 @@ class StripCommentsAndDocstringsTransformer(cst.CSTTransformer):
                 return updated_node.with_changes(body=updated_node.body.with_changes(body=sb))
         return updated_node
 
-    def leave_Module(
-        self,
-        original_node: cst.Module,
-        updated_node: cst.Module,
-    ) -> cst.Module:
+    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
         new_body, trailing_dirs = self._strip_body_docstring(updated_node.body, is_suite=False)
         new_footer = _filter_empty_lines(updated_node.footer) + trailing_dirs
         new_header = _filter_empty_lines(updated_node.header)
@@ -388,9 +363,7 @@ class ModuleInfo:
     directive_comments: list[str] = field(default_factory=list)
 
 
-def _dotted_name_to_str(
-    node: cst.BaseExpression,
-) -> str:
+def _dotted_name_to_str(node: cst.BaseExpression) -> str:
     """Convert a Name or nested Attribute dotted path to string."""
     if isinstance(node, cst.Name):
         return node.value
@@ -400,12 +373,7 @@ def _dotted_name_to_str(
     return ""
 
 
-def _resolve_relative_module(
-    current_module: str,
-    is_package: bool,
-    level: int,
-    mod_str: str,
-) -> str:
+def _resolve_relative_module(current_module: str, is_package: bool, level: int, mod_str: str) -> str:
     """Resolve a relative import (level >= 1) into an absolute dotted module name."""
     pkg_parts = current_module.split(".") if is_package else current_module.split(".")[:-1]
     up = level - 1
@@ -437,9 +405,7 @@ def _extract_target_names(
     return []
 
 
-def _extract_string_list(
-    expr: cst.BaseExpression,
-) -> list[str] | None:
+def _extract_string_list(expr: cst.BaseExpression) -> list[str] | None:
     """Extract a static list/tuple of strings (e.g. ``__all__ = [...]``)."""
     if not isinstance(expr, (cst.List, cst.Tuple)):
         return None
@@ -457,15 +423,10 @@ def _extract_string_list(
 class _GlobalNameCollector(cst.CSTVisitor):
     """Collect ``global name`` declarations inside a module's functions."""
 
-    def __init__(
-        self,
-    ) -> None:
+    def __init__(self) -> None:
         self.global_names: list[str] = []
 
-    def visit_Global(
-        self,
-        node: cst.Global,
-    ) -> None:
+    def visit_Global(self, node: cst.Global) -> None:
         for item in node.names:
             self.global_names.append(item.name.value)
 
@@ -473,39 +434,24 @@ class _GlobalNameCollector(cst.CSTVisitor):
 class _NameRefCollector(cst.CSTVisitor):
     """Collect free/referenced identifier names in an expression or block."""
 
-    def __init__(
-        self,
-        skip_function_bodies: bool = False,
-    ) -> None:
+    def __init__(self, skip_function_bodies: bool = False) -> None:
         self.refs: set[str] = set()
         self.skip_function_bodies = skip_function_bodies
 
-    def visit_Name(
-        self,
-        node: cst.Name,
-    ) -> None:
+    def visit_Name(self, node: cst.Name) -> None:
         self.refs.add(node.value)
 
-    def visit_Attribute(
-        self,
-        node: cst.Attribute,
-    ) -> bool:
+    def visit_Attribute(self, node: cst.Attribute) -> bool:
         # Only visit the base expression, not `.attr`
         node.value.visit(self)
         return False
 
-    def visit_Arg(
-        self,
-        node: cst.Arg,
-    ) -> bool:
+    def visit_Arg(self, node: cst.Arg) -> bool:
         # Skip keyword arg name, visit value
         node.value.visit(self)
         return False
 
-    def visit_FunctionDef(
-        self,
-        node: cst.FunctionDef,
-    ) -> bool:
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         for dec in node.decorators:
             dec.visit(self)
         if node.returns is not None:
@@ -525,10 +471,7 @@ class _NameRefCollector(cst.CSTVisitor):
             node.body.visit(self)
         return False
 
-    def visit_Lambda(
-        self,
-        node: cst.Lambda,
-    ) -> bool:
+    def visit_Lambda(self, node: cst.Lambda) -> bool:
         for p in (
             list(node.params.posonly_params)
             + list(node.params.params)
@@ -543,18 +486,13 @@ class _NameRefCollector(cst.CSTVisitor):
         return False
 
 
-def _collect_refs(
-    node: cst.CSTNode,
-    skip_function_bodies: bool = False,
-) -> set[str]:
+def _collect_refs(node: cst.CSTNode, skip_function_bodies: bool = False) -> set[str]:
     collector = _NameRefCollector(skip_function_bodies=skip_function_bodies)
     node.visit(collector)
     return collector.refs
 
 
-def _is_main_guard(
-    node: cst.If,
-) -> bool:
+def _is_main_guard(node: cst.If) -> bool:
     """Return True if *node* is ``if __name__ == '__main__':``."""
     test = node.test
     if isinstance(test, cst.Comparison) and len(test.comparisons) == 1:
@@ -574,18 +512,14 @@ def _is_main_guard(
     return False
 
 
-def _is_type_checking_guard(
-    node: cst.If,
-) -> bool:
+def _is_type_checking_guard(node: cst.If) -> bool:
     """Return True if *node* is ``if TYPE_CHECKING:`` or ``if typing.TYPE_CHECKING:``."""
     return m.matches(
         node.test, m.Name("TYPE_CHECKING") | m.Attribute(value=m.Name("typing"), attr=m.Name("TYPE_CHECKING"))
     )
 
 
-def _suite_stmts(
-    suite: cst.BaseSuite,
-) -> list[cst.BaseStatement]:
+def _suite_stmts(suite: cst.BaseSuite) -> list[cst.BaseStatement]:
     """Return top-level statements for either an indented block or a one-line suite."""
     if isinstance(suite, cst.SimpleStatementSuite):
         return [cst.SimpleStatementLine(body=list(suite.body))]
@@ -594,9 +528,7 @@ def _suite_stmts(
     return []
 
 
-def _contains_only_imports(
-    stmt: cst.BaseStatement | cst.BaseSmallStatement,
-) -> bool:
+def _contains_only_imports(stmt: cst.BaseStatement | cst.BaseSmallStatement) -> bool:
     """Return True if a top-level compound statement contains only imports/pass."""
     if isinstance(stmt, (cst.Import, cst.ImportFrom, cst.Pass)):
         return True
@@ -624,15 +556,10 @@ def _contains_only_imports(
 class _SetupPyEntryPointVisitor(cst.CSTVisitor):
     """Extract console_scripts entry points from setup.py using LibCST."""
 
-    def __init__(
-        self,
-    ) -> None:
+    def __init__(self) -> None:
         self.scripts: list[str] = []
 
-    def _extract_str_list(
-        self,
-        node: cst.BaseExpression,
-    ) -> list[str]:
+    def _extract_str_list(self, node: cst.BaseExpression) -> list[str]:
         res: list[str] = []
         if isinstance(node, (cst.List, cst.Tuple)):
             for elem in node.elements:
@@ -642,10 +569,7 @@ class _SetupPyEntryPointVisitor(cst.CSTVisitor):
                         res.append(val)
         return res
 
-    def visit_Arg(
-        self,
-        node: cst.Arg,
-    ) -> None:
+    def visit_Arg(self, node: cst.Arg) -> None:
         if node.keyword is not None and node.keyword.value == "entry_points":
             if isinstance(node.value, cst.Dict):
                 for el in node.value.elements:
@@ -654,11 +578,7 @@ class _SetupPyEntryPointVisitor(cst.CSTVisitor):
                             self.scripts.extend(self._extract_str_list(el.value))
 
 
-def _parse_entry_spec(
-    spec: str,
-    script_name: str,
-    pkg_name: str,
-) -> EntryPointSpec | None:
+def _parse_entry_spec(spec: str, script_name: str, pkg_name: str) -> EntryPointSpec | None:
     """Parse ``module:func`` or ``name = module:func`` into EntryPointSpec."""
     rhs = spec.strip()
     if "=" in rhs and not script_name:
@@ -675,10 +595,7 @@ def _parse_entry_spec(
     return None
 
 
-def discover_entry_points(
-    package_dir: Path,
-    pkg_name: str,
-) -> list[EntryPointSpec]:
+def discover_entry_points(package_dir: Path, pkg_name: str) -> list[EntryPointSpec]:
     """Discover console_scripts from pyproject.toml, setup.cfg, setup.py, or dist-info."""
     entries: list[EntryPointSpec] = []
     search_roots = [package_dir.parent]
@@ -768,9 +685,7 @@ def discover_entry_points(
     return unique
 
 
-def resolve_package_root(
-    input_path: Path,
-) -> tuple[Path, str]:
+def resolve_package_root(input_path: Path) -> tuple[Path, str]:
     """Locate the package directory (containing ``__init__.py``) and package name."""
     resolved = input_path.resolve()
     if not resolved.exists() or not resolved.is_dir():
@@ -804,9 +719,7 @@ def resolve_package_root(
 
 
 def discover_files(
-    package_dir: Path,
-    pkg_name: str,
-    exclude_tests: bool = False,
+    package_dir: Path, pkg_name: str, exclude_tests: bool = False
 ) -> tuple[list[tuple[str, Path, bool]], list[DataFileEntry]]:
     """Walk *package_dir* safely, skipping symlinks and build/VCS artifacts."""
     py_modules: list[tuple[str, Path, bool]] = []
@@ -870,17 +783,12 @@ def discover_files(
     return py_modules, data_files
 
 
-def _is_internal_module(
-    mod_name: str,
-    pkg_name: str,
-) -> bool:
+def _is_internal_module(mod_name: str, pkg_name: str) -> bool:
     return mod_name == pkg_name or mod_name.startswith(f"{pkg_name}.")
 
 
 def _process_import_statement(
-    imp_stmt: cst.Import | cst.ImportFrom,
-    mod_info: ModuleInfo,
-    pkg_name: str,
+    imp_stmt: cst.Import | cst.ImportFrom, mod_info: ModuleInfo, pkg_name: str
 ) -> cst.BaseSmallStatement | None:
     """Classify an import statement, recording internal bindings and returning external CST if any."""
     if isinstance(imp_stmt, cst.Import):
@@ -933,13 +841,7 @@ def _process_import_statement(
     return imp_stmt
 
 
-def analyze_module(
-    mod_name: str,
-    file_path: Path,
-    is_package: bool,
-    pkg_name: str,
-    strip: bool,
-) -> ModuleInfo:
+def analyze_module(mod_name: str, file_path: Path, is_package: bool, pkg_name: str, strip: bool) -> ModuleInfo:
     """Parse a module with LibCST, optionally strip comments/docstrings, and classify statements."""
     raw_bytes = file_path.read_bytes()
     cst_mod = cst.parse_module(raw_bytes)
@@ -1106,8 +1008,7 @@ def analyze_module(
 
 
 def build_symbol_table(
-    modules: dict[str, ModuleInfo],
-    pkg_name: str,
+    modules: dict[str, ModuleInfo], pkg_name: str
 ) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], ImportTarget]]:
     """Build deterministic canonical names for all module-level symbols across *modules*.
 
@@ -1117,10 +1018,7 @@ def build_symbol_table(
     """
 
     # Step 1: Resolve star imports iteratively
-    def get_exports(
-        mod_name: str,
-        visited: set[str] | None = None,
-    ) -> list[str]:
+    def get_exports(mod_name: str, visited: set[str] | None = None) -> list[str]:
         if visited is None:
             visited = set()
         if mod_name in visited or mod_name not in modules:
@@ -1150,10 +1048,7 @@ def build_symbol_table(
             resolved_imports[(mod_name, local_name)] = target
 
     # Follow re-export chains (e.g. A imports X from B which imported X from C)
-    def follow_target(
-        mod_name: str,
-        sym: str,
-    ) -> ImportTarget:
+    def follow_target(mod_name: str, sym: str) -> ImportTarget:
         seen: set[tuple[str, str]] = set()
         cur_mod, cur_sym = mod_name, sym
         while True:
@@ -1272,10 +1167,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
         self._attr_write_depth = 0
         self._in_function_depth = 0
 
-    def _resolve_local_global_name(
-        self,
-        name: str,
-    ) -> str | None:
+    def _resolve_local_global_name(self, name: str) -> str | None:
         """Resolve a module-scope symbol name in *self.module_name* to its canonical name."""
         if (self.module_name, name) in self.canonical_map:
             return self.canonical_map[(self.module_name, name)]
@@ -1284,10 +1176,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
             return self.canonical_map.get((tgt.module, tgt.symbol))
         return None
 
-    def _is_global_or_imported_ref(
-        self,
-        original_node: cst.Name,
-    ) -> bool:
+    def _is_global_or_imported_ref(self, original_node: cst.Name) -> bool:
         """Return True if *original_node* refers to module/global/import scope (not local/class/comp)."""
         scopes = self.get_metadata(ScopeProvider, original_node, None)
         if scopes is None:
@@ -1312,10 +1201,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
             return False
         return any(isinstance(a.scope, GlobalScope) or isinstance(a, ImportAssignment) for a in assign_list)
 
-    def _unwrap_dotted_attribute(
-        self,
-        node: cst.Attribute,
-    ) -> tuple[cst.Name, list[str]] | None:
+    def _unwrap_dotted_attribute(self, node: cst.Attribute) -> tuple[cst.Name, list[str]] | None:
         """If *node* is ``base.a.b.c``, return ``(base_name_node, ['a', 'b', 'c'])``."""
         parts: list[str] = []
         cur: cst.BaseExpression = node
@@ -1327,49 +1213,30 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
             return cur, parts
         return None
 
-    def visit_FunctionDef(
-        self,
-        node: cst.FunctionDef,
-    ) -> bool:
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         self._in_function_depth += 1
         return True
 
-    def leave_FunctionDef(
-        self,
-        original_node: cst.FunctionDef,
-        updated_node: cst.FunctionDef,
-    ) -> cst.FunctionDef:
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
         self._in_function_depth -= 1
         return updated_node
 
-    def visit_AssignTarget(
-        self,
-        node: cst.AssignTarget,
-    ) -> bool:
+    def visit_AssignTarget(self, node: cst.AssignTarget) -> bool:
         if isinstance(node.target, cst.Attribute):
             self._attr_write_depth += 1
         return True
 
-    def leave_AssignTarget(
-        self,
-        original_node: cst.AssignTarget,
-        updated_node: cst.AssignTarget,
-    ) -> cst.AssignTarget:
+    def leave_AssignTarget(self, original_node: cst.AssignTarget, updated_node: cst.AssignTarget) -> cst.AssignTarget:
         if isinstance(original_node.target, cst.Attribute):
             self._attr_write_depth -= 1
         return updated_node
 
-    def visit_SimpleStatementLine(
-        self,
-        node: cst.SimpleStatementLine,
-    ) -> bool:
+    def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool:
         # Handle lazy internal imports inside functions/methods by replacing them
         return True
 
     def leave_SimpleStatementLine(
-        self,
-        original_node: cst.SimpleStatementLine,
-        updated_node: cst.SimpleStatementLine,
+        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
     ) -> cst.SimpleStatementLine | cst.RemovalSentinel:
         if self._in_function_depth == 0:
             return updated_node
@@ -1444,11 +1311,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node.with_changes(body=new_smalls)
 
-    def leave_Global(
-        self,
-        original_node: cst.Global,
-        updated_node: cst.Global,
-    ) -> cst.Global:
+    def leave_Global(self, original_node: cst.Global, updated_node: cst.Global) -> cst.Global:
         new_items: list[cst.NameItem] = []
         changed = False
         for item in updated_node.names:
@@ -1460,11 +1323,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
                 new_items.append(item)
         return updated_node.with_changes(names=new_items) if changed else updated_node
 
-    def leave_Attribute(
-        self,
-        original_node: cst.Attribute,
-        updated_node: cst.Attribute,
-    ) -> cst.BaseExpression:
+    def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
         if self._attr_write_depth > 0:
             return updated_node
 
@@ -1496,11 +1355,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
             )
         return updated_node
 
-    def leave_Name(
-        self,
-        original_node: cst.Name,
-        updated_node: cst.Name,
-    ) -> cst.BaseExpression:
+    def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.BaseExpression:
         name = original_node.value
 
         # Handle non-root submodule dunders (`__name__`, `__path__`, `__package__`)
@@ -1566,8 +1421,7 @@ class ScopeAwareRenameTransformer(cst.CSTTransformer):
 
 
 def _toposort_records(
-    records: list[StatementRecord],
-    dep_key_getter: Callable[[StatementRecord], set[str]],
+    records: list[StatementRecord], dep_key_getter: Callable[[StatementRecord], set[str]]
 ) -> list[StatementRecord]:
     """Stable topological sort of StatementRecords preserving original order when independent."""
     defined_by: dict[str, int] = {}
@@ -1608,9 +1462,7 @@ def _toposort_records(
     return ordered
 
 
-def _sort_state_records_respecting_intra_module_order(
-    records: list[StatementRecord],
-) -> list[StatementRecord]:
+def _sort_state_records_respecting_intra_module_order(records: list[StatementRecord]) -> list[StatementRecord]:
     """Topologically sort state records across modules while keeping same-module order."""
     defined_by: dict[str, list[int]] = {}
     for idx, rec in enumerate(records):
@@ -1621,10 +1473,7 @@ def _sort_state_records_respecting_intra_module_order(
     adj: list[set[int]] = [set() for _ in range(n)]
     indegree: list[int] = [0] * n
 
-    def add_edge(
-        u: int,
-        v: int,
-    ) -> None:
+    def add_edge(u: int, v: int) -> None:
         if u != v and v not in adj[u]:
             adj[u].add(v)
             indegree[v] += 1
@@ -1663,9 +1512,7 @@ def _sort_state_records_respecting_intra_module_order(
     return ordered
 
 
-def _render_cst_stmt(
-    stmt: cst.BaseStatement | cst.BaseSmallStatement,
-) -> str:
+def _render_cst_stmt(stmt: cst.BaseStatement | cst.BaseSmallStatement) -> str:
     """Render a LibCST statement cleanly without stray leading/trailing newlines."""
     if isinstance(stmt, (cst.SimpleStatementLine, cst.BaseCompoundStatement)):
         top: cst.SimpleStatementLine | cst.BaseCompoundStatement = stmt
@@ -1679,9 +1526,7 @@ def _render_cst_stmt(
     return mod.code.strip("\n")
 
 
-def _render_record(
-    rec: StatementRecord,
-) -> str:
+def _render_record(rec: StatementRecord) -> str:
     """Return rendered source text for a StatementRecord."""
     if rec.rendered_code is not None:
         return rec.rendered_code
@@ -1767,14 +1612,10 @@ def _format_imports_section(
 
     stdlib_names = getattr(sys, "stdlib_module_names", frozenset())
 
-    def is_stdlib(
-        mod_path: str,
-    ) -> bool:
+    def is_stdlib(mod_path: str) -> bool:
         return mod_path.split(".")[0] in stdlib_names
 
-    def emit_import_group(
-        is_std: bool,
-    ) -> list[str]:
+    def emit_import_group(is_std: bool) -> list[str]:
         group_lines: list[str] = []
         for mod_str, as_str in sorted(
             (x for x in plain_imports if is_stdlib(x[0]) == is_std), key=lambda x,: (x[0], x[1] or "")
@@ -1819,9 +1660,7 @@ def _format_imports_section(
     return "\n".join(lines)
 
 
-def _format_data_section(
-    data_files: list[DataFileEntry],
-) -> str:
+def _format_data_section(data_files: list[DataFileEntry]) -> str:
     """Render embedded package data files and read_data_bytes / read_data_text helpers."""
     lines: list[str] = ["_PACKAGE_TEXT_DATA: dict[str, str] = {"]
     for entry in data_files:
@@ -2025,9 +1864,7 @@ def _format_deferred_submodule_sync(
     return "\n".join(lines)
 
 
-def _detect_callable_accepts_arg(
-    func_node: cst.FunctionDef,
-) -> bool:
+def _detect_callable_accepts_arg(func_node: cst.FunctionDef) -> bool:
     """Return True if *func_node* accepts at least one positional argument."""
     params = func_node.params
     return bool(params.params or params.posonly_params or params.star_arg is not cst.MaybeSentinel.DEFAULT)
@@ -2189,11 +2026,7 @@ class _TransformedModuleResult:
 
 
 def _parse_module_worker(
-    mod_name: str,
-    file_path: Path,
-    is_package: bool,
-    pkg_name: str,
-    strip: bool,
+    mod_name: str, file_path: Path, is_package: bool, pkg_name: str, strip: bool
 ) -> _ParsedModuleResult:
     """Worker entry point for parallel LibCST parsing and optional stripping."""
     minfo = analyze_module(mod_name, file_path, is_package, pkg_name, strip=strip)
@@ -2468,9 +2301,7 @@ def _transform_module_worker(
     )
 
 
-def _create_worker_executor(
-    max_workers: int = FIXED_WORKERS,
-) -> Executor:
+def _create_worker_executor(max_workers: int = FIXED_WORKERS) -> Executor:
     """Create a fixed-size worker pool, falling back to threads if process pools are restricted."""
     try:
         return ProcessPoolExecutor(max_workers=max_workers)
@@ -2478,9 +2309,7 @@ def _create_worker_executor(
         return ThreadPoolExecutor(max_workers=max_workers)
 
 
-def _parse_stmt_codes(
-    codes: list[str],
-) -> list[cst.BaseStatement]:
+def _parse_stmt_codes(codes: list[str]) -> list[cst.BaseStatement]:
     """Parse small statement code blocks back into LibCST statement nodes."""
     if not codes:
         return []
@@ -2706,9 +2535,7 @@ def consolidate_package(
         rec.defined_names[0]: rec.runtime_refs for rec in all_function_records if rec.defined_names
     }
 
-    def _expanded_func_def_deps(
-        rec: StatementRecord,
-    ) -> set[str]:
+    def _expanded_func_def_deps(rec: StatementRecord) -> set[str]:
         fn_name = rec.defined_names[0] if rec.defined_names else ""
         needed_funcs: set[str] = set()
         visited_symbols: set[str] = set()
@@ -2921,11 +2748,7 @@ def consolidate_package(
     return final_output, stats
 
 
-def verify_consolidated_file(
-    output_path: Path,
-    pkg_name: str,
-    expected_data_paths: list[str] | None = None,
-) -> None:
+def verify_consolidated_file(output_path: Path, pkg_name: str, expected_data_paths: list[str] | None = None) -> None:
     """Verify compiled syntax and isolated runtime import of the consolidated file."""
     source = output_path.read_text(encoding="utf-8")
     # 1. Syntax & bytecode compilation check
@@ -3016,16 +2839,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     started = time.perf_counter()
 
-    def _emit_json(
-        event: dict[str, object],
-    ) -> None:
+    def _emit_json(event: dict[str, object]) -> None:
         event_out = dict(event)
         event_out["elapsed_ms"] = round((time.perf_counter() - started) * 1000.0, 1)
         print(json.dumps(event_out), flush=True)

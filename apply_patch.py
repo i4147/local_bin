@@ -1,29 +1,33 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Apply patch files to the corresponding source files and write the results
-to an output directory.
+"""
+Apply patch files to the corresponding source files and write the
+results to an output directory.
 
-The examples in this repository are ordinary git-style unified diffs: each
-``*.patch`` contains many ``diff --git`` sections, and a section can add a new
-file, delete a file, or change an existing file.  This script parses those
-patches itself (no ``git`` repository, ``git apply``, or ``patch`` binary is
-needed) and applies them to the plain files that live next to the patches.
+The examples in this repository are ordinary git-style unified diffs:
+each *.patch contains many diff --git sections, and a section
+can add a new file, delete a file, or change an existing file.
+This script parses those patches itself (no git repository, git
+apply, or patch binary is needed) and applies them to the plain
+files that live next to the patches.
 
-Default assumptions, as described in ``prompt.md``:
+Default assumptions, as described in prompt.md:
 
-* patch files and the ``.py`` source files are in the current working directory;
-* results go to ``./output`` (mirroring the paths used inside the patches);
-* patch sections whose source file does not exist are skipped, not created.
+* patch files and the .py source files are in the current working
+directory; * results go to ./output (mirroring the paths used
+inside the patches); * patch sections whose source file does not exist
+are skipped, not created.
 
 Typical use::
 
-    python apply_patches.py
-    python apply_patches.py *.patch --verbose
-    python apply_patches.py --new-files create --layout by-patch
+python apply_patches.py python apply_patches.py *.patch --verbose
+python apply_patches.py --new-files create --layout by-patch
 
-Exit status is 0 for a completed run (missing source files and hunks that
-cannot be matched are reported but are not fatal), 1 with ``--strict`` when a
-section could not be applied, and 2 for usage/IO errors.
+Exit status is 0 for a completed run (missing source files and hunks
+that cannot be matched are reported but are not fatal), 1 with
+--strict when a section could not be applied, and 2 for usage/IO
+errors.
+
 """
 
 from __future__ import annotations
@@ -39,7 +43,6 @@ import sys
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -78,9 +81,7 @@ class Hunk:
     heading: str = ""
 
     @property
-    def anchor(
-        self,
-    ) -> int:
+    def anchor(self) -> int:
         """0-based index at which this hunk is expected in the old file.
 
         A hunk with no old lines is a pure insertion and is placed *after* the
@@ -89,9 +90,7 @@ class Hunk:
         return self.old_start - 1 if self.old_count else self.old_start
 
     @property
-    def old_lines(
-        self,
-    ) -> list[HunkLine]:
+    def old_lines(self) -> list[HunkLine]:
         """Return the old lines."""
         return [line for line in self.lines if line.tag in " -"]
 
@@ -108,23 +107,17 @@ class FileDiff:
     paths_set: bool = False
 
     @property
-    def is_new(
-        self,
-    ) -> bool:
+    def is_new(self) -> bool:
         """Return whether new."""
         return self.old_path is None and self.new_path is not None
 
     @property
-    def is_deleted(
-        self,
-    ) -> bool:
+    def is_deleted(self) -> bool:
         """Return whether deleted."""
         return self.new_path is None and self.old_path is not None
 
     @property
-    def target(
-        self,
-    ) -> str | None:
+    def target(self) -> str | None:
         """Return the target."""
         return self.new_path if self.new_path is not None else self.old_path
 
@@ -137,25 +130,18 @@ ENCODING: str = "utf-8"
 ERRORS: str = "surrogateescape"
 
 
-def read_text(
-    path: Path,
-) -> str:
+def read_text(path: Path) -> str:
     """Read text."""
     return path.read_bytes().decode(ENCODING, ERRORS)
 
 
-def write_text(
-    path: Path,
-    text: str,
-) -> None:
+def write_text(path: Path, text: str) -> None:
     """Write text."""
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, text.encode(ENCODING, ERRORS))
 
 
-def split_lines(
-    text: str,
-) -> list[Line]:
+def split_lines(text: str) -> list[Line]:
     """Split file text into lines, keeping each line's own EOL marker."""
     if not text:
         return []
@@ -172,16 +158,11 @@ def split_lines(
     return result
 
 
-def render(
-    lines: Iterable[Line],
-) -> str:
+def render(lines: Iterable[Line]) -> str:
     return "".join(line.text + line.eol for line in lines)
 
 
-def dominant_eol(
-    lines: Sequence[Line],
-    fallback: str = "\n",
-) -> str:
+def dominant_eol(lines: Sequence[Line], fallback: str = "\n") -> str:
     counts: dict[str, int] = {}
     for line in lines:
         if line.eol:
@@ -223,9 +204,7 @@ _ESCAPES: dict[str, str] = {
 }
 
 
-def unquote_path(
-    value: str,
-) -> str:
+def unquote_path(value: str) -> str:
     """Unquote a git C-style quoted path (``"a/my\\ file.py"``)."""
     if len(value) < 2 or not (value.startswith('"') and value.endswith('"')):
         return value
@@ -256,19 +235,14 @@ def unquote_path(
     return out.decode(ENCODING, ERRORS)
 
 
-def clean_path(
-    path: str,
-) -> str | None:
+def clean_path(path: str) -> str | None:
     """Turn an (already unquoted) ``---``/``+++`` operand into a path."""
     if path in ("/dev/null", "dev/null", ""):
         return None
     return path
 
 
-def normalise_paths(
-    old: str,
-    new: str,
-) -> tuple[str, str]:
+def normalise_paths(old: str, new: str) -> tuple[str, str]:
     """Strip the conventional ``a/`` and ``b/`` prefixes of git diffs."""
     old = unquote_path(old.split("\t", 1)[0].strip())
     new = unquote_path(new.split("\t", 1)[0].strip())
@@ -281,9 +255,7 @@ def normalise_paths(
     return old, new
 
 
-def safe_relative(
-    path: str,
-) -> str | None:
+def safe_relative(path: str) -> str | None:
     """Reject absolute paths and paths that would escape the output dir."""
     if not path or path.startswith(("/", "\\")):
         return None
@@ -294,9 +266,7 @@ def safe_relative(
     return normalised
 
 
-def split_patch_lines(
-    text: str,
-) -> tuple[list[str], str]:
+def split_patch_lines(text: str) -> tuple[list[str], str]:
     """Split patch text into logical lines; return them plus the patch's EOL."""
     raw = text.split("\n")
     if raw and raw[-1] == "":
@@ -310,10 +280,7 @@ def split_patch_lines(
     return raw, eol
 
 
-def read_hunk(
-    lines: list[str],
-    index: int,
-) -> tuple[Hunk, int]:
+def read_hunk(lines: list[str], index: int) -> tuple[Hunk, int]:
     """Parse a hunk, consuming exactly as many body lines as its header says."""
     match = HUNK_RE.match(lines[index])
     if match is None:
@@ -357,9 +324,7 @@ def read_hunk(
     return hunk, i
 
 
-def parse_patch(
-    text: str,
-) -> tuple[list[FileDiff], str]:
+def parse_patch(text: str) -> tuple[list[FileDiff], str]:
     """Parse every file section of one patch file.
 
     Supports both ``diff --git`` style patches and plain multi-file unified
@@ -411,21 +376,13 @@ def parse_patch(
     return [d for d in diffs if d.target is not None], patch_eol
 
 
-def comparison_text(
-    text: str,
-    ignore_whitespace: bool,
-) -> str:
+def comparison_text(text: str, ignore_whitespace: bool) -> str:
     text = text.removesuffix("\r")
     return text.strip() if ignore_whitespace else text
 
 
 def find_match(
-    source: Sequence[Line],
-    hunk: Hunk,
-    hint: int,
-    min_pos: int,
-    ignore_whitespace: bool,
-    max_offset: int,
+    source: Sequence[Line], hunk: Hunk, hint: int, min_pos: int, ignore_whitespace: bool, max_offset: int
 ) -> int | None:
     """Find where a hunk applies, allowing line-number offsets like git does."""
     old_lines = hunk.old_lines
@@ -435,9 +392,7 @@ def find_match(
     if limit < min_pos:
         return None
 
-    def matches(
-        pos: int,
-    ) -> bool:
+    def matches(pos: int) -> bool:
         if pos < min_pos or pos > limit:
             return False
         for offset, patch_line in enumerate(old_lines):
@@ -519,10 +474,7 @@ class Stats:
     per_patch_copies: int = 0
 
 
-def discover_patches(
-    patch_dir: Path,
-    patterns: Sequence[str],
-) -> list[Path]:
+def discover_patches(patch_dir: Path, patterns: Sequence[str]) -> list[Path]:
     """Discover patches."""
     found: set[Path] = set()
     for pattern in patterns:
@@ -532,13 +484,7 @@ def discover_patches(
     return sorted(found, key=lambda p,: p.name)
 
 
-def output_paths(
-    output_dir: Path,
-    patch: Path,
-    target: str,
-    layout: str,
-    collision: bool,
-) -> list[Path]:
+def output_paths(output_dir: Path, patch: Path, target: str, layout: str, collision: bool) -> list[Path]:
     """Where to write one result, given the chosen output layout."""
     paths: list[Path] = []
     if layout != "by-patch":
@@ -552,9 +498,7 @@ def output_paths(
     return unique
 
 
-def run(
-    args: argparse.Namespace,
-) -> int:
+def run(args: argparse.Namespace) -> int:
     patch_dir = Path(args.patch_dir).resolve()
     source_dir = Path(args.source_dir).resolve()
     output_dir = Path(args.output_dir)
@@ -767,9 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface."""
     parser = build_parser()
     args = parser.parse_args(argv)

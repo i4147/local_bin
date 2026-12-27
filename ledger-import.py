@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Import bank CSVs into Beancount and inspect transactions across exports.
+"""
+Import bank CSVs into Beancount and inspect transactions across
+exports.
 
-Optional dependency for journal loading and validation:
-    python -m pip install beancount
+Optional dependency for journal loading and validation: python -m pip
+install beancount
+
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import re
 import sys
 import tomllib
 from typing import Any, Iterable
-
 
 # These aliases help identify common CSV layouts. They are heuristics, not
 # institution-specific, verified bank fingerprints.
@@ -371,9 +373,7 @@ def journal_transactions(path: Path) -> list[Transaction]:
                 pass
         else:
             posting = re.match(
-                r"^\s+(Assets:[\w:-]+|Liabilities:[\w:-]+)\s+"
-                r"(-?\d+(?:\.\d+)?)\s+([A-Z][A-Z0-9]*)\s*$",
-                line,
+                r"^\s+(Assets:[\w:-]+|Liabilities:[\w:-]+)\s+" r"(-?\d+(?:\.\d+)?)\s+([A-Z][A-Z0-9]*)\s*$", line
             )
             if posting:
                 found.append(

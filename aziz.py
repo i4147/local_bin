@@ -24,7 +24,6 @@ import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 
-
 __version__: str = "1.1.0"
 
 RESERVED_PREFIX: str = "_PKG_"
@@ -3016,8 +3015,7 @@ def render_runtime(meta: dict[str, Any], pkg: Package) -> str:
 
 
 DIRECTIVE_COMMENT = re.compile(
-    r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|"
-    r"-\*-|coding[:=]|!/)"
+    r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|" r"-\*-|coding[:=]|!/)"
 )
 FILE_HEADER = re.compile(r"#\s*(from|source|generated)\b", re.IGNORECASE)
 
@@ -5309,15 +5307,7 @@ def block_info(code: str) -> tuple[set[str], set[str]]:
     return provides, needs
 
 
-DEFAULT_DATA_EXCLUDE: tuple[str, ...] = (
-    "*.pyc",
-    "*.pyo",
-    "*.so",
-    "*.pyd",
-    "*.dylib",
-    "*.dist-info/*",
-    "*.egg-info/*",
-)
+DEFAULT_DATA_EXCLUDE: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.dylib", "*.dist-info/*", "*.egg-info/*")
 
 
 def consolidate(options: "Options") -> Path:

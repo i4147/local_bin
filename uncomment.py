@@ -16,7 +16,6 @@ from typing import Any
 
 from tree_sitter import Node, Tree
 
-
 version: str
 __version__: str
 __version_tuple__: tuple[int | str, ...]

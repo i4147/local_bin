@@ -1,9 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Turn configuration files or JSON responses into deterministic, sourced summaries.
+"""
+Turn configuration files or JSON responses into deterministic, sourced
+summaries.
 
-Python 3.11+. YAML support requires PyYAML: python -m pip install PyYAML
-Optional OpenAI-compatible polishing requires NARRATE_OPENAI_API_KEY.
+Python 3.11+.
+YAML support requires PyYAML: python -m pip install PyYAML Optional
+OpenAI-compatible polishing requires NARRATE_OPENAI_API_KEY.
+
 """
 
 from __future__ import annotations
@@ -17,7 +21,6 @@ import sys
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
-
 
 try:
     import yaml
@@ -98,23 +101,10 @@ def walk(obj: Any, path: str = "") -> Iterator[str]:
 
 
 def add(
-    facts: list[Fact],
-    path: str,
-    kind: str,
-    value: Any,
-    sentence: str,
-    section: str = "enabled",
-    severity: str = "info",
+    facts: list[Fact], path: str, kind: str, value: Any, sentence: str, section: str = "enabled", severity: str = "info"
 ) -> None:
     facts.append(
-        Fact(
-            path=path,
-            kind=kind,
-            value=safe_value(value),
-            sentence=sentence,
-            section=section,
-            severity=severity,
-        )
+        Fact(path=path, kind=kind, value=safe_value(value), sentence=sentence, section=section, severity=severity)
     )
 
 
@@ -201,12 +191,7 @@ def extract_k8s(data: Any) -> list[Fact]:
         prefix = f"documents[{index}]" if isinstance(data, list) else ""
         base = f"{prefix}." if prefix else ""
         add(
-            facts,
-            f"{base}kind",
-            "identity",
-            kind,
-            f"This is a Kubernetes {kind} named {name}.",
-            section="what_this_is",
+            facts, f"{base}kind", "identity", kind, f"This is a Kubernetes {kind} named {name}.", section="what_this_is"
         )
 
         spec = doc.get("spec") or {}
@@ -511,13 +496,7 @@ def extract_compose(data: Any) -> list[Fact]:
                     severity="risk",
                 )
             else:
-                add(
-                    facts,
-                    f"{base}.volumes[{i}]",
-                    "volume",
-                    val,
-                    f"Service {name} has a volume configured.",
-                )
+                add(facts, f"{base}.volumes[{i}]", "volume", val, f"Service {name} has a volume configured.")
 
         if service.get("restart"):
             add(
@@ -581,22 +560,11 @@ def extract_app(data: Any) -> list[Fact]:
             add(facts, path, lower, safe, template.format(value=scalar(safe)), section)
 
         if lower in {"allowed_hosts", "allowlist", "allowed_origins"} and isinstance(value, list):
-            add(
-                facts,
-                path,
-                "list_size",
-                len(value),
-                f"{key} contains {len(value)} entries.",
-            )
+            add(facts, path, "list_size", len(value), f"{key} contains {len(value)} entries.")
 
         if isinstance(value, bool) and lower.startswith(("enable_", "feature_")):
             add(
-                facts,
-                path,
-                "feature_flag",
-                value,
-                f"{key} is {'enabled' if value else 'disabled'}.",
-                section="notable",
+                facts, path, "feature_flag", value, f"{key} is {'enabled' if value else 'disabled'}.", section="notable"
             )
     return facts
 
@@ -894,8 +862,7 @@ def polish(facts: list[Fact]) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="narrate",
-        description="Turn a config or JSON blob into a sourced, deterministic summary.",
+        prog="narrate", description="Turn a config or JSON blob into a sourced, deterministic summary."
     )
     parser.add_argument("inputs", nargs="+", help="Config file, or OLD NEW with --change")
     parser.add_argument("-d", "--domain", choices=("k8s", "compose", "app", "auto"), default="auto")

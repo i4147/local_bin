@@ -1,16 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-Generate single-file HTML documentation for the Python standard library
-of the current interpreter.
+Generate single-file HTML documentation for the Python standard
+library of the current interpreter.
 
 Usage:
-    python gen_stdlib_docs.py           # -> ./stdlib.html
-    python gen_stdlib_docs.py -p        # -> ./stdlib.html + ./stdlib.pdf
-    python gen_stdlib_docs.py -o doc.html -p
+    python gen_stdlib_docs.py # -> ./stdlib.html python
+    gen_stdlib_docs.py -p # -> ./stdlib.html + ./stdlib.pdf python
+    gen_stdlib_docs.py -o doc.html -p PDF backend (checked in order):
+    weasyprint, xhtml2pdf, pdfkit(wkhtmltopdf).
+    Install any one, e.g.
+    `pip install weasyprint`.
 
-PDF backend (checked in order): weasyprint, xhtml2pdf, pdfkit(wkhtmltopdf).
-Install any one, e.g. `pip install weasyprint`.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ import sys
 import sysconfig
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -67,9 +67,7 @@ def get_module_names():
     return sorted({n for n in names if not n.startswith("_") and n not in BLACKLIST})
 
 
-def render_module(
-    name: str,
-) -> str | None:
+def render_module(name: str) -> str | None:
     """Import a module and return its pydoc HTML body, or None on failure."""
     try:
         module = importlib.import_module(name)
@@ -82,9 +80,7 @@ def render_module(
     return body or None
 
 
-def build_html(
-    sections: Sequence[tuple[str, str]],
-) -> str:
+def build_html(sections: Sequence[tuple[str, str]]) -> str:
     """Build html."""
     version = sys.version.split()[0]
     generated = datetime.now().isoformat(timespec="seconds")
@@ -119,10 +115,7 @@ def build_html(
     return "\n".join(out)
 
 
-def html_to_pdf(
-    html_path: Path,
-    pdf_path: Path,
-) -> str | None:
+def html_to_pdf(html_path: Path, pdf_path: Path) -> str | None:
     """Try several backends; return the backend name on success, else None."""
     try:
         from weasyprint import HTML

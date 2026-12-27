@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Read-only AWS cost explanations and idle-resource checks. Requires Python 3.11+ and boto3."""
+"""
+Read-only AWS cost explanations and idle-resource checks.
+Requires Python 3.11+ and boto3.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -12,7 +16,6 @@ import re
 import sys
 import tempfile
 from typing import Any
-
 
 try:
     import boto3
@@ -98,10 +101,7 @@ def fetch_costs(session: boto3.Session, start: dt.date, end: dt.date) -> tuple[d
         TimePeriod={"Start": start.isoformat(), "End": end.isoformat()},
         Granularity="MONTHLY",
         Metrics=["UnblendedCost", "AmortizedCost"],
-        GroupBy=[
-            {"Type": "DIMENSION", "Key": "SERVICE"},
-            {"Type": "DIMENSION", "Key": "RESOURCE_ID"},
-        ],
+        GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "RESOURCE_ID"}],
     )
     total = sum(cost_value(item.get("Metrics", {})) for item in response.get("ResultsByTime", []))
     resources: dict[tuple[str, str], float] = {}
@@ -180,11 +180,7 @@ def save_price_cache(cache: dict[str, Any]) -> None:
 
 
 def price_per_unit(
-    session: boto3.Session,
-    region: str,
-    service_code: str,
-    product_family: str,
-    attribute_matchers: dict[str, str],
+    session: boto3.Session, region: str, service_code: str, product_family: str, attribute_matchers: dict[str, str]
 ) -> float | None:
     """Look up a matching current USD rate in the AWS Price List API.
 
@@ -209,11 +205,7 @@ def price_per_unit(
     try:
         token = None
         while True:
-            args = {
-                "ServiceCode": service_code,
-                "Filters": filters,
-                "MaxResults": 100,
-            }
+            args = {"ServiceCode": service_code, "Filters": filters, "MaxResults": 100}
             if token:
                 args["NextToken"] = token
             response = pricing.get_products(**args)
@@ -231,17 +223,7 @@ def price_per_unit(
                         price = dimension.get("pricePerUnit", {}).get("USD")
                         unit = dimension.get("unit", "")
                         begin = float(dimension.get("beginRange", "0") or 0)
-                        if (
-                            price is not None
-                            and begin == 0
-                            and unit
-                            in {
-                                "GB-Mo",
-                                "Hrs",
-                                "Hours",
-                                "GB",
-                            }
-                        ):
+                        if price is not None and begin == 0 and unit in {"GB-Mo", "Hrs", "Hours", "GB"}:
                             rate = float(price)
                             cache[cache_key] = {"timestamp": now, "rate": rate}
                             save_price_cache(cache)
@@ -495,8 +477,7 @@ def print_iam_policy() -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cost-explain",
-        description="Read-only AWS cost attribution, idle-resource checks, and tag audit.",
+        prog="cost-explain", description="Read-only AWS cost attribution, idle-resource checks, and tag audit."
     )
     parser.add_argument("-p", "--profile", help="AWS shared-config profile")
     subparsers = parser.add_subparsers(dest="command", required=True)

@@ -12,7 +12,6 @@ import time
 import libcst as cst
 from rich.console import Console
 
-
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)
 
@@ -210,14 +209,7 @@ def _truncate(s: str, w: int) -> str:
     return s[: w - 1] + "…"
 
 
-def _display(
-    i: int,
-    n: int,
-    path_str: str,
-    counts: dict[str, int],
-    want: set[str],
-    console: Console,
-) -> None:
+def _display(i: int, n: int, path_str: str, counts: dict[str, int], want: set[str], console: Console) -> None:
     from rich.text import Text
 
     ordered = [k for k in ORDER if k in want]

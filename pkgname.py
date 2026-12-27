@@ -1,27 +1,28 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""pkgname: check whether a PyPI package name is available.
+"""
+pkgname: check whether a PyPI package name is available.
 
 Usage::
 
-    pkgname.py check NAME [--source auto|hybrid|pypi|local] [--json] ...
-    pkgname.py index [--index PATH] [--rebuild] [--json]
+pkgname.py check NAME [--source auto|hybrid|pypi|local] [--json] ...
+pkgname.py index [--index PATH] [--rebuild] [--json]
 
-Exit codes:
-    0  AVAILABLE
-    1  TAKEN
-    2  REJECTED_SIMILAR
-    3  Invalid input (bad characters, too long, ...)
-    4  Network / PyPI error (or, in --source local, index missing/corrupt)
-    5  Internal error (bug; surfaces a GitHub issue link)
+Exit codes: 0 AVAILABLE 1 TAKEN 2 REJECTED_SIMILAR 3 Invalid input
+(bad characters, too long, ...) 4 Network / PyPI error (or, in
+--source local, index missing/corrupt) 5 Internal error (bug; surfaces
+a GitHub issue link)
 
-Dependencies: httpx, rapidfuzz, tenacity (msgpack optional, speeds up cache).
+Dependencies: httpx, rapidfuzz, tenacity (msgpack optional, speeds up
+cache).
 
-Local index caveat: the index is a ``pip.json`` snapshot from
-https://piwheels.org/packages.json. piwheels only lists packages it has
-wheels for, so it is NOT the complete PyPI namespace. ``name in index`` means
-almost certainly taken; ``name not in index`` means *unknown* and is confirmed
-against the live PyPI API unless ``--source local`` was chosen.
+Local index caveat: the index is a pip.json snapshot from
+https://piwheels.org/packages.json. piwheels only lists packages it
+has wheels for, so it is NOT the complete PyPI namespace.
+name in index means almost certainly taken; name not in index
+means *unknown* and is confirmed against the live PyPI API unless
+--source local was chosen.
+
 """
 
 from __future__ import annotations
@@ -47,7 +48,6 @@ from loguru import logger
 from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
-
 
 _msgpack: Any
 try:
@@ -180,11 +180,7 @@ class Status(str, Enum):
     REJECTED_SIMILAR = "REJECTED_SIMILAR"
 
 
-EXIT_CODES: dict[Status, int] = {
-    Status.AVAILABLE: 0,
-    Status.TAKEN: 1,
-    Status.REJECTED_SIMILAR: 2,
-}
+EXIT_CODES: dict[Status, int] = {Status.AVAILABLE: 0, Status.TAKEN: 1, Status.REJECTED_SIMILAR: 2}
 
 
 class SourceMode(str, Enum):
@@ -325,13 +321,7 @@ class IndexUnavailableError(Exception):
 class PyPIClientError(Exception):
     """A network or PyPI-side failure."""
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        retryable: bool = False,
-        status_code: int | None = None,
-    ) -> None:
+    def __init__(self, message: str, *, retryable: bool = False, status_code: int | None = None) -> None:
         """Initialize the instance state from the supplied arguments."""
         super().__init__(message)
         self.retryable = retryable
@@ -402,10 +392,7 @@ def reason_for(query: str, candidate: str, distance: int, config: SimilarityConf
 
 
 def _length_filtered(
-    query: str,
-    names: Sequence[str],
-    distance: int,
-    buckets: dict[int, list[str]] | None = None,
+    query: str, names: Sequence[str], distance: int, buckets: dict[int, list[str]] | None = None
 ) -> list[str]:
     if buckets is not None:
         pool: list[str] = []
@@ -442,13 +429,7 @@ def find_similar(
 
     pool = _length_filtered(query, names_list, config.distance, length_buckets)
     if pool:
-        hits = process.extract(
-            query,
-            pool,
-            scorer=Levenshtein.distance,
-            limit=limit,
-            score_cutoff=config.distance,
-        )
+        hits = process.extract(query, pool, scorer=Levenshtein.distance, limit=limit, score_cutoff=config.distance)
         for candidate, _score, _idx in hits:
             add(candidate)
 
@@ -590,10 +571,7 @@ class PyPIClient:
         return self
 
     async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
     ) -> None:
         """Release resources acquired by the async managed context."""
         await self.close()
@@ -631,18 +609,13 @@ class PyPIClient:
             )
 
         results = await asyncio.gather(*(probe(v) for v, _hint in variants))
-        return sorted(
-            (r for r in results if r is not None),
-            key=lambda m: (m.distance, m.normalized),
-        )
+        return sorted((r for r in results if r is not None), key=lambda m: (m.distance, m.normalized))
 
     async def _get_with_retry(self, normalized_name: str) -> ProjectInfo | None:
         async for attempt in AsyncRetrying(
             stop=stop_after_attempt(self._max_retries),
             wait=wait_exponential(
-                multiplier=self._backoff_multiplier,
-                min=self._backoff_multiplier,
-                max=8 * self._backoff_multiplier,
+                multiplier=self._backoff_multiplier, min=self._backoff_multiplier, max=8 * self._backoff_multiplier
             ),
             retry=retry_if_exception(_is_retryable),
             reraise=True,
@@ -718,13 +691,7 @@ def default_cache_dir() -> Path:
 class LocalIndex:
     """Streaming loader + persistent cache for a piwheels ``pip.json``."""
 
-    def __init__(
-        self,
-        path: Path | str,
-        *,
-        cache_dir: Path | str | None = None,
-        use_cache: bool = True,
-    ) -> None:
+    def __init__(self, path: Path | str, *, cache_dir: Path | str | None = None, use_cache: bool = True) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.path = Path(path)
         self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
@@ -782,12 +749,7 @@ class LocalIndex:
         self.available = True
         self._write_cache()
         self._load_time_ms = elapsed()
-        logger.debug(
-            "parsed {} names from {} in {:.1f} ms",
-            len(names),
-            self.path,
-            self._load_time_ms,
-        )
+        logger.debug("parsed {} names from {} in {:.1f} ms", len(names), self.path, self._load_time_ms)
         return self
 
     def __contains__(self, normalized_name: str) -> bool:
@@ -878,10 +840,7 @@ class LocalIndex:
             if _msgpack is not None:
                 tmp.write_bytes(_msgpack.packb({**meta, "names": self._names_list}))
             else:
-                tmp.write_text(
-                    json.dumps(meta) + "\n" + "\n".join(self._names_list) + "\n",
-                    encoding="utf-8",
-                )
+                tmp.write_text(json.dumps(meta) + "\n" + "\n".join(self._names_list) + "\n", encoding="utf-8")
             tmp.replace(cache_path)
         except OSError as exc:
             logger.warning("could not write index cache {}: {}", cache_path, exc)
@@ -1003,12 +962,7 @@ def score_candidate(original: str, candidate: str, strategy: str) -> float:
 
 
 async def recommend(
-    name: str,
-    *,
-    index: LocalIndex | None,
-    client: PyPIClient | None,
-    sim_config: SimilarityConfig,
-    limit: int,
+    name: str, *, index: LocalIndex | None, client: PyPIClient | None, sim_config: SimilarityConfig, limit: int
 ) -> list[Recommendation]:
     """Return up to ``limit`` alternatives that look available.
 
@@ -1022,11 +976,7 @@ async def recommend(
             index is not None
             and index.available
             and is_too_similar(
-                candidate,
-                index.names_list,
-                index.names_set,
-                sim_config,
-                length_buckets=index.length_buckets,
+                candidate, index.names_list, index.names_set, sim_config, length_buckets=index.length_buckets
             )
         ):
             continue
@@ -1092,10 +1042,7 @@ async def _pypi_exact(normalized: str, client: PyPIClient) -> Match | None:
 
 
 async def _exact_check(
-    source: str,
-    normalized: str,
-    index: LocalIndex | None,
-    client: PyPIClient | None,
+    source: str, normalized: str, index: LocalIndex | None, client: PyPIClient | None
 ) -> Match | None:
     in_index = index is not None and index.available and normalized in index
 
@@ -1183,11 +1130,7 @@ async def run_check(
         if _wants_recommendations(recommend_flag, result.status):
             try:
                 result.recommendations = await recommend(
-                    normalized,
-                    index=live_index,
-                    client=client,
-                    sim_config=sim_config,
-                    limit=limit,
+                    normalized, index=live_index, client=client, sim_config=sim_config, limit=limit
                 )
             except PyPIClientError as exc:
                 # Keep the verdict; never show unverified alternatives.
@@ -1282,18 +1225,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     except Exception as exc:
         if args.verbose:
             raise
-        _emit_error(
-            name,
-            f"internal error: {exc} (please report a bug: {ISSUE_LINK})",
-            as_json,
-        )
+        _emit_error(name, f"internal error: {exc} (please report a bug: {ISSUE_LINK})", as_json)
         return EXIT_INTERNAL
 
-    _render(
-        result,
-        as_json,
-        recommendations_requested=_wants_recommendations(args.recommend, result.status),
-    )
+    _render(result, as_json, recommendations_requested=_wants_recommendations(args.recommend, result.status))
     return EXIT_CODES[result.status]
 
 
@@ -1358,10 +1293,7 @@ def _float_at_least(minimum: float) -> Any:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(
-        prog="pkgname",
-        description="Check whether a PyPI package name is available.",
-    )
+    parser = argparse.ArgumentParser(prog="pkgname", description="Check whether a PyPI package name is available.")
     parser.add_argument("-V", "--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", metavar="{check,index}")
 

@@ -1,9 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 """
-Recursive file watcher: copy changed/created files to ~/tmp/tgz
-while preserving relative directory structure.
+Recursive file watcher: copy changed/created files to ~/tmp/tgz while
+preserving relative directory structure.
 
 Uses watchfiles if available, otherwise falls back to watchdog.
+
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ import signal
 import sys
 import time
 from typing import Any, Iterable, Set
-
 
 # ---------------------------------------------------------------------------
 # Optional backends
@@ -71,13 +71,7 @@ def should_ignore(path: Path, ignore_patterns: Iterable[str], dest: Path) -> boo
     return False
 
 
-def copy_file(
-    src: Path,
-    watch_root: Path,
-    dest_root: Path,
-    flatten: bool,
-    dry_run: bool,
-) -> None:
+def copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool, dry_run: bool) -> None:
     if not src.is_file():
         return
 
@@ -110,22 +104,11 @@ def copy_file(
 
 
 def run_watchfiles(
-    watch_path: Path,
-    dest: Path,
-    ignore: list[str],
-    flatten: bool,
-    dry_run: bool,
-    debounce_ms: int,
+    watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
 ) -> None:
     logging.info("Using watchfiles backend (debounce=%d ms)", debounce_ms)
 
-    for changes in watch(
-        watch_path,
-        recursive=True,
-        debounce=debounce_ms,
-        step=50,
-        raise_interrupt=False,
-    ):
+    for changes in watch(watch_path, recursive=True, debounce=debounce_ms, step=50, raise_interrupt=False):
         seen: set[str] = set()
         for change, path_str in changes:
             if change not in (Change.added, Change.modified):
@@ -148,13 +131,7 @@ def run_watchfiles(
 
 class CopyHandler(FileSystemEventHandler):
     def __init__(
-        self,
-        watch_root: Path,
-        dest: Path,
-        ignore: list[str],
-        flatten: bool,
-        dry_run: bool,
-        debounce: float,
+        self, watch_root: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce: float
     ) -> None:
         super().__init__()
         self.watch_root = watch_root
@@ -189,12 +166,7 @@ class CopyHandler(FileSystemEventHandler):
 
 
 def run_watchdog(
-    watch_path: Path,
-    dest: Path,
-    ignore: list[str],
-    flatten: bool,
-    dry_run: bool,
-    debounce_ms: int,
+    watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
 ) -> None:
     logging.info("Using watchdog backend (debounce=%d ms)", debounce_ms)
     handler = CopyHandler(watch_path, dest, ignore, flatten, dry_run, debounce_ms / 1000.0)
@@ -223,38 +195,15 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("-p", "--path", default=".", help="Directory to watch")
+    p.add_argument("-d", "--dest", default="~/tmp/tgz", help="Destination directory for copies")
+    p.add_argument("--flatten", action="store_true", help="Copy only the basename (no directory structure)")
     p.add_argument(
-        "-d",
-        "--dest",
-        default="~/tmp/tgz",
-        help="Destination directory for copies",
+        "--ignore", action="append", default=[], metavar="PATTERN", help="Extra ignore patterns (can be repeated)"
     )
-    p.add_argument(
-        "--flatten",
-        action="store_true",
-        help="Copy only the basename (no directory structure)",
-    )
-    p.add_argument(
-        "--ignore",
-        action="append",
-        default=[],
-        metavar="PATTERN",
-        help="Extra ignore patterns (can be repeated)",
-    )
-    p.add_argument(
-        "--debounce",
-        type=int,
-        default=300,
-        metavar="MS",
-        help="Debounce window in milliseconds",
-    )
+    p.add_argument("--debounce", type=int, default=300, metavar="MS", help="Debounce window in milliseconds")
     p.add_argument("--dry-run", action="store_true", help="Only log what would be copied")
     p.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
-    p.add_argument(
-        "--prefer-watchdog",
-        action="store_true",
-        help="Force watchdog even if watchfiles is available",
-    )
+    p.add_argument("--prefer-watchdog", action="store_true", help="Force watchdog even if watchfiles is available")
     return p.parse_args()
 
 

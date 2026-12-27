@@ -1,60 +1,66 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""replacer-pure 2.1 - fast, safe find & replace over directory trees.
+"""
+replacer-pure 2.1 - fast, safe find & replace over directory trees.
 
-Pure-Python variant of replacer 2.1: NO compiled dependencies (no rignore
-Rust wheel needed) - directory traversal uses only os.scandir().  Ideal
-for environments where binary wheels are unavailable (termux, py3.14).
+Pure-Python variant of replacer 2.1: NO compiled dependencies (no
+rignore Rust wheel needed) - directory traversal uses only
+os.scandir().
+Ideal for environments where binary wheels are unavailable (termux,
+py3.14).
 
-Rewrite of replacer 2.0 (typer) for CPython 3.10+ (primary target: termux, py3.14).
+Rewrite of replacer 2.0 (typer) for CPython 3.10+ (primary target:
+termux, py3.14).
 
-Changes vs 2.0
---------------
-CLI
-- Migrated typer -> argparse (stdlib only, no click/typer dependency).
-- New flags: --no-py-check (disable the .py syntax guard),
-  --no-fast-scan (disable the literal-bytes prefilter, for benchmarking).
+Changes vs 2.0 -------------- CLI - Migrated typer -> argparse (stdlib
+only, no click/typer dependency). - New flags: --no-py-check (disable
+the .py syntax guard), --no-fast-scan (disable the literal-bytes
+prefilter, for benchmarking).
 
-Speed
-- Traversal: pure-python `os.scandir` walker (iterative DFS, cycle-safe).
-  Symlinks are skipped by default (opt in with --follow-symlinks or
-  --symlink-policy follow|error). A built-in set of junk directories
-  (.git, node_modules, __pycache__, ...) is pruned; extend it with
-  --skip-dir NAME or disable it with --no-default-skip-dirs.
-- Single read: each candidate file is read exactly once (2.0 stat'ed, then
-  is_binary() re-read, then read_bytes() again). Binary sniff is now an
-  in-memory NUL-byte check on the raw buffer.
-- Prefilter ("fast scan"): when SEARCH is a literal ASCII string (the default
-  non-regex mode), a byte-level `probe in raw` test runs before decoding and
-  regex work. Files that cannot match are skipped without decoding. The probe
-  is conservative: it is only used when it provably cannot produce false
-  negatives (ASCII literal, no BOM/NUL in raw). `--no-fast-scan` disables it.
-- subn() instead of finditer()+sub() in the non-interactive path (one scan
-  instead of two).
-- Parallelism: -j N>1 now uses a ProcessPoolExecutor (GIL-free), falling back
-  to threads if process pools are unavailable (e.g. restricted termux/Android).
-- The undo journal is written once at the end of the run instead of a
-  read-modify-write of the whole JSON file per modified file (O(N) vs O(N^2)).
-- cli output: mp mode uses executor.map, which also makes output order stable.
+Speed - Traversal: pure-python `os.scandir` walker (iterative DFS,
+cycle-safe).
+Symlinks are skipped by default (opt in with --follow-symlinks or
+--symlink-policy follow|error).
+A built-in set of junk directories (.git, node_modules, __pycache__,
+...) is pruned; extend it with --skip-dir NAME or disable it with
+--no-default-skip-dirs. - Single read: each candidate file is read
+exactly once (2.0 stat'ed, then is_binary() re-read, then read_bytes()
+again).
+Binary sniff is now an in-memory NUL-byte check on the raw buffer. -
+Prefilter ("fast scan"): when SEARCH is a literal ASCII string (the
+default non-regex mode), a byte-level `probe in raw` test runs before
+decoding and regex work.
+Files that cannot match are skipped without decoding.
+The probe is conservative: it is only used when it provably cannot
+produce false negatives (ASCII literal, no BOM/NUL in raw).
+`--no-fast-scan` disables it. - subn() instead of finditer()+sub() in
+the non-interactive path (one scan instead of two). - Parallelism: -j
+N>1 now uses a ProcessPoolExecutor (GIL-free), falling back to threads
+if process pools are unavailable (e.g. restricted termux/Android). -
+The undo journal is written once at the end of the run instead of a
+read-modify-write of the whole JSON file per modified file (O(N) vs
+O(N^2)). - cli output: mp mode uses executor.map, which also makes
+output order stable.
 
-Safety
-- .py/.pyi files are syntax-checked with ast.parse before being written: a
-  replacement that turns valid Python into invalid Python is refused
-  (reason=py_syntax). Only regressions are blocked - if the original file was
-  already invalid the write is allowed.
-- Atomic writes, backups and the undo journal are kept from 2.0. Journal now
-  accepts both the old single-JSON format and newline-delimited JSON.
+Safety - .py/.pyi files are syntax-checked with ast.parse before being
+written: a replacement that turns valid Python into invalid Python is
+refused (reason=py_syntax).
+Only regressions are blocked - if the original file was already
+invalid the write is allowed. - Atomic writes, backups and the undo
+journal are kept from 2.0.
+Journal now accepts both the old single-JSON format and
+newline-delimited JSON.
 
-Fixes (bugs found in 2.0)
-- 2.0 passed `count=rule.max_count or 0` to re.sub: max_count=0 meant
-  "unlimited" (inherited re.sub semantics) - documented, kept.
-- 2.0 counted files_skipped only for futures that had already completed in
-  thread mode; every yielded file is now counted.
-- 2.0's --jobs used a ThreadPoolExecutor, which gives no speedup for
-  CPU-bound regex/decode work under the GIL; see ProcessPool above.
-- 2.0 re-read every file for is_binary(); see single-read above.
-- Options.write existed but was never used beyond the mutual-exclusion check;
-  kept for config compatibility.
+Fixes (bugs found in 2.0) - 2.0 passed `count=rule.max_count or 0` to
+re.sub: max_count=0 meant "unlimited" (inherited re.sub semantics) -
+documented, kept. - 2.0 counted files_skipped only for futures that
+had already completed in thread mode; every yielded file is now
+counted. - 2.0's --jobs used a ThreadPoolExecutor, which gives no
+speedup for CPU-bound regex/decode work under the GIL; see ProcessPool
+above. - 2.0 re-read every file for is_binary(); see single-read
+above. - Options.write existed but was never used beyond the
+mutual-exclusion check; kept for config compatibility.
+
 """
 
 from __future__ import annotations
@@ -81,7 +87,6 @@ import time
 from typing import Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -110,7 +115,6 @@ except ImportError:
 
 # dh: the author's helper module. Only SKIP_DIRS is required; a default set
 from dh import SKIP_DIRS
-
 
 EXIT_OK: int = 0
 EXIT_NO_MATCH: int = 1
@@ -429,12 +433,7 @@ def _make_diff(path: Path, old: str, new: str, context: int) -> str:
 
 
 def _file_allowed(
-    path: Path,
-    opts: Options,
-    root: Path,
-    *,
-    st: os.stat_result | None = None,
-    raw: bytes | None = None,
+    path: Path, opts: Options, root: Path, *, st: os.stat_result | None = None, raw: bytes | None = None
 ) -> bool:
     """Decide whether *path* may be processed, using data already in hand.
 
@@ -716,12 +715,7 @@ def _do_undo(journal_path: Path) -> int:
 def _git_is_clean() -> bool:
     """True when `git status --porcelain` succeeds and is empty."""
     try:
-        r = subprocess.run(
-            ["git", "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        r = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=False)
         return r.returncode == 0 and not r.stdout.strip()
     except (FileNotFoundError, OSError):
         return True
@@ -950,12 +944,7 @@ def _process_one(
             res.reason = "py_syntax"
             if not opts.quiet:
                 _safe_print(
-                    _colorize(
-                        f"Refusing to write {path}: result is invalid Python",
-                        "red",
-                        opts.color,
-                    ),
-                    file=sys.stderr,
+                    _colorize(f"Refusing to write {path}: result is invalid Python", "red", opts.color), file=sys.stderr
                 )
             return res
 
@@ -1142,9 +1131,7 @@ def _build_rules(opts: Options) -> list[Rule]:
             _fail(f"cannot read --replace-from: {exc}", EXIT_USAGE)
     if opts.env_expand:
         replacement = re.sub(
-            r"\$(?:(\w+)|\{([^}]+)\})",
-            lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)),
-            replacement,
+            r"\$(?:(\w+)|\{([^}]+)\})", lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), replacement
         )
     try:
         pattern = _build_pattern(opts.search, opts)
@@ -1176,9 +1163,7 @@ def _fail(msg: str, code: int = EXIT_USAGE) -> NoReturn:
 def _build_parser() -> argparse.ArgumentParser:
     """argparse port of the 2.0 typer CLI (same flags and semantics)."""
     p = argparse.ArgumentParser(
-        prog="replacer",
-        description="Fast, safe find & replace over directory trees.",
-        allow_abbrev=False,
+        prog="replacer", description="Fast, safe find & replace over directory trees.", allow_abbrev=False
     )
     p.add_argument("search", nargs="?", default="", help="Text to search for")
     p.add_argument("replace", nargs="?", default="", help="Replacement text (defaults to empty)")
@@ -1236,13 +1221,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--symlink-policy", default=None, help="skip|follow|error")
     p.add_argument("--max-depth", type=int, default=None, help="Maximum directory depth")
-    p.add_argument(
-        "--max-filesize",
-        type=int,
-        default=None,
-        metavar="BYTES",
-        help="Skip files larger than N bytes",
-    )
+    p.add_argument("--max-filesize", type=int, default=None, metavar="BYTES", help="Skip files larger than N bytes")
     p.add_argument("--ignore-file", default=None, help="Path to .ignore file")
     p.add_argument("--no-ignore", action="store_true", help=f"Disable {DEFAULT_IGNORE_FILENAME}")
     p.add_argument(
@@ -1259,49 +1238,24 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=f"Do not skip the built-in directory set ({', '.join(sorted(SKIP_DIRS)[:6])}, ...)",
     )
-    p.add_argument(
-        "-F",
-        "--fixed-strings",
-        action="store_true",
-        help="Literal string search (default)",
-    )
+    p.add_argument("-F", "--fixed-strings", action="store_true", help="Literal string search (default)")
     p.add_argument("-E", "--regex", action="store_true", help="Treat SEARCH as regex")
     p.add_argument("-i", "--ignore-case", action="store_true", help="Case-insensitive")
     p.add_argument("-s", "--case-sensitive", action="store_true", help="Explicit case-sensitive")
-    p.add_argument(
-        "-S",
-        "--smart-case",
-        action="store_true",
-        help="Smart-case (insensitive unless uppercase)",
-    )
+    p.add_argument("-S", "--smart-case", action="store_true", help="Smart-case (insensitive unless uppercase)")
     p.add_argument("-w", "--word", action="store_true", help="Word-boundary matching")
     p.add_argument("-U", "--multiline", action="store_true", help="Multiline mode")
     p.add_argument("--preserve-case", action="store_true", help="Preserve matched text case")
     p.add_argument("--upper", action="store_true", help="Uppercase replacement")
     p.add_argument("--lower", action="store_true", help="Lowercase replacement")
     p.add_argument("--capitalize", action="store_true", help="Capitalize replacement")
-    p.add_argument(
-        "--env",
-        dest="env_expand",
-        action="store_true",
-        help="Expand $VAR in replacement",
-    )
+    p.add_argument("--env", dest="env_expand", action="store_true", help="Expand $VAR in replacement")
     p.add_argument("--replace-from", default=None, help="Read replacement from file")
     p.add_argument("--literal-replace", action="store_true", help="Don't expand backreferences")
     p.add_argument("--max-count", type=int, default=None, help="Max replacements per file")
-    p.add_argument(
-        "--rules",
-        dest="rules_file",
-        default=None,
-        help="Load rules from TOML/JSON file",
-    )
+    p.add_argument("--rules", dest="rules_file", default=None, help="Load rules from TOML/JSON file")
     p.add_argument("-p", "--prompt", action="store_true", help="Interactive y/n/a/q per match")
-    p.add_argument(
-        "--backup",
-        default=None,
-        metavar="SUFFIX",
-        help="Create backup with given suffix (e.g. .bak)",
-    )
+    p.add_argument("--backup", default=None, metavar="SUFFIX", help="Create backup with given suffix (e.g. .bak)")
     p.add_argument("--backup-dir", default=None, help="Backup directory (implies --backup)")
     p.add_argument("--undo-journal", default=None, help="Journal path for --undo")
     p.add_argument("--undo", action="store_true", help="Undo from journal")
@@ -1317,30 +1271,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--context", type=int, default=None, help="Context chars for previews")
     p.add_argument("--exit-code", action="store_true", help="Exit 1 if no matches/changes")
     p.add_argument("--check", action="store_true", help="Exit 0 if matches, 1 otherwise")
-    p.add_argument(
-        "-l",
-        "--files-with-matches",
-        action="store_true",
-        help="Only print paths with matches",
-    )
-    p.add_argument(
-        "-L",
-        "--files-without-match",
-        action="store_true",
-        help="Only print paths without matches",
-    )
+    p.add_argument("-l", "--files-with-matches", action="store_true", help="Only print paths with matches")
+    p.add_argument("-L", "--files-without-match", action="store_true", help="Only print paths without matches")
     p.add_argument("-j", "--jobs", type=int, default=None, help="Parallel workers")
     p.add_argument("--config", default=None, help="Path to config file")
     p.add_argument("--encoding", default=None, help="Force file encoding")
+    p.add_argument("--no-py-check", action="store_true", help="Disable the .py syntax guard for .py/.pyi files")
     p.add_argument(
-        "--no-py-check",
-        action="store_true",
-        help="Disable the .py syntax guard for .py/.pyi files",
-    )
-    p.add_argument(
-        "--no-fast-scan",
-        action="store_true",
-        help="Disable the literal-bytes prefilter (debugging/benchmarking)",
+        "--no-fast-scan", action="store_true", help="Disable the literal-bytes prefilter (debugging/benchmarking)"
     )
     p.add_argument("--version", action="version", version=VERSION, help="Show version and exit")
     return p
@@ -1587,16 +1525,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             r = _work_serial(p)
             _record(r)
             if opts.verbose and r.skipped and r.reason:
-                _safe_print(
-                    _colorize(f"skip {p}: {r.reason}", "yellow", opts.color),
-                    file=sys.stderr,
-                )
+                _safe_print(_colorize(f"skip {p}: {r.reason}", "yellow", opts.color), file=sys.stderr)
 
     if opts.undo_journal:
-        _append_journal_entries(
-            Path(opts.undo_journal),
-            [r.undo_entry for r in results if r.undo_entry is not None],
-        )
+        _append_journal_entries(Path(opts.undo_journal), [r.undo_entry for r in results if r.undo_entry is not None])
 
     changed = [r for r in results if r.changed]
     matched = [r for r in results if r.matches > 0]

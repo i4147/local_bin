@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Deterministic log reduction and citation-gated root-cause summaries (Python 3.11+)."""
+"""
+Deterministic log reduction and citation-gated root-cause summaries
+(Python 3.11+).
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ from typing import Any, Iterator
 import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
-
 
 # ---------- Parsing ----------
 
@@ -50,10 +53,7 @@ FRAME_PATTERNS: tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]] = (
 CONTINUATION_RE = re.compile(r"^(?:\s+|at\s+|Caused by:|Suppressed:|Traceback\b|During handling\b|\.\.\. \d+ more)")
 
 
-def _parse_timestamp(
-    value: object,
-    tz_name: str | None,
-) -> dt.datetime | None:
+def _parse_timestamp(value: object, tz_name: str | None) -> dt.datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
@@ -74,11 +74,7 @@ def _parse_timestamp(
     return parsed
 
 
-def _json_record(
-    line: str,
-    line_no: int,
-    tz_name: str | None,
-) -> Record | None:
+def _json_record(line: str, line_no: int, tz_name: str | None) -> Record | None:
     try:
         obj = json.loads(line)
     except (json.JSONDecodeError, TypeError):
@@ -109,20 +105,14 @@ def _json_record(
     )
 
 
-def _logfmt_fields(
-    line: str,
-) -> dict[str, str]:
+def _logfmt_fields(line: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for match in re.finditer(r'([A-Za-z_][\w.-]*)=(?:"((?:\\.|[^"])*)"|(\S+))', line):
         fields[match.group(1)] = match.group(2) if match.group(2) is not None else match.group(3)
     return fields
 
 
-def _plain_record(
-    line: str,
-    line_no: int,
-    tz_name: str | None,
-) -> Record:
+def _plain_record(line: str, line_no: int, tz_name: str | None) -> Record:
     fields = _logfmt_fields(line)
     timestamp_text = next((fields[k] for k in ("timestamp", "time", "ts") if k in fields), None)
     if timestamp_text is None:
@@ -166,10 +156,7 @@ def _plain_record(
     )
 
 
-def _is_record_start(
-    line: str,
-    fmt: str,
-) -> bool:
+def _is_record_start(line: str, fmt: str) -> bool:
     if fmt == "json":
         return line.lstrip().startswith("{")
     if TIMESTAMP_RE.search(line) or LEVEL_RE.search(line):
@@ -177,9 +164,7 @@ def _is_record_start(
     return bool(LOGFMT_RE.search(line))
 
 
-def _detect_format(
-    lines: list[str],
-) -> str:
+def _detect_format(lines: list[str]) -> str:
     sample = [line.strip() for line in lines if line.strip()]
     if sample:
         if _json_record(sample[0], 1, None):
@@ -189,12 +174,7 @@ def _detect_format(
     return "plain"
 
 
-def parse_records(
-    path: str,
-    fmt: str = "auto",
-    tz_name: str | None = None,
-    include_debug: bool = False,
-):
+def parse_records(path: str, fmt: str = "auto", tz_name: str | None = None, include_debug: bool = False):
     """Yield assembled records without loading the input log into memory."""
     with open(path, "r", encoding="utf-8", errors="replace") as stream:
         first_lines = []
@@ -284,10 +264,7 @@ EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d .()-]{7,}\d)(?!\w)")
 
 
-def redact(
-    text: str,
-    strict: bool = False,
-) -> str:
+def redact(text: str, strict: bool = False) -> str:
     text = SECRET_RE.sub(lambda m,: m.group(1) + m.group(2) + "<REDACTED>", text)
     text = EMAIL_RE.sub("<EMAIL>", text)
     if strict:
@@ -302,9 +279,7 @@ def redact(
     return text
 
 
-def template_of(
-    message: str,
-) -> str:
+def template_of(message: str) -> str:
     result = message
     for pattern, replacement in MASK_PATTERNS:
         result = pattern.sub(replacement, result)
@@ -312,9 +287,7 @@ def template_of(
     return result[:1000]
 
 
-def _epoch(
-    timestamp: dt.datetime | None,
-) -> float | None:
+def _epoch(timestamp: dt.datetime | None) -> float | None:
     if timestamp is None:
         return None
     if timestamp.tzinfo is None:
@@ -323,15 +296,11 @@ def _epoch(
     return timestamp.timestamp()
 
 
-def _display_time(
-    timestamp: dt.datetime | None,
-) -> str:
+def _display_time(timestamp: dt.datetime | None) -> str:
     return timestamp.strftime("%H:%M:%S") if timestamp else "unknown"
 
 
-def _severity(
-    level: str,
-) -> int:
+def _severity(level: str) -> int:
     return {
         "TRACE": 5,
         "DEBUG": 10,
@@ -358,9 +327,7 @@ class TemplateStats:
     is_new: bool = False
 
     @property
-    def peak_rate(
-        self,
-    ) -> int:
+    def peak_rate(self) -> int:
         return max(self.minutes.values(), default=0)
 
 
@@ -375,10 +342,7 @@ class Reduction:
     first_seen: list[str]
 
 
-def reduce_records(
-    records: list[Any],
-    baseline_templates: set[str] | None = None,
-) -> Reduction:
+def reduce_records(records: list[Any], baseline_templates: set[str] | None = None) -> Reduction:
     baseline_templates = baseline_templates or set()
     templates: dict[str, TemplateStats] = {}
     exceptions: collections.Counter = collections.Counter()
@@ -440,9 +404,7 @@ def reduce_records(
     return Reduction(templates, exceptions, histogram, total, error_records, naive_timestamps, first_seen)
 
 
-def _rank_templates(
-    reduction: Reduction,
-):
+def _rank_templates(reduction: Reduction):
     # With a baseline, new templates get priority. Otherwise, rank by peak
     # per-minute rate, then count, then first appearance.
     return sorted(
@@ -453,9 +415,7 @@ def _rank_templates(
 # ---------- Digest and prompt budget ----------
 
 
-def _token_count(
-    text: str,
-) -> tuple[int, str]:
+def _token_count(text: str) -> tuple[int, str]:
     try:
         import tiktoken  # type: ignore
 
@@ -465,10 +425,7 @@ def _token_count(
         return math.ceil(len(text) / 4), "chars/4 estimate (install tiktoken for a tokenizer)"
 
 
-def build_digest(
-    reduction: Reduction,
-    baseline: Reduction | None = None,
-) -> str:
+def build_digest(reduction: Reduction, baseline: Reduction | None = None) -> str:
     ranked = _rank_templates(reduction)
     lines = [
         "DETERMINISTIC LOG DIGEST (observations only)",
@@ -519,12 +476,7 @@ def build_digest(
     return "\n".join(lines)
 
 
-def fit_prompt(
-    reduction: Reduction,
-    baseline: Reduction | None,
-    max_tokens: int,
-    model: str,
-) -> tuple[str, str, int]:
+def fit_prompt(reduction: Reduction, baseline: Reduction | None, max_tokens: int, model: str) -> tuple[str, str, int]:
     """Build a bounded digest; fail rather than silently truncate evidence."""
     digest = build_digest(reduction, baseline)
     token_count, method = _token_count(digest)
@@ -576,22 +528,14 @@ def fit_prompt(
 # ---------- Model providers and citation gate ----------
 
 
-def _post_json(
-    url: str,
-    payload: dict,
-    headers: dict[str, str] | None = None,
-) -> dict:
+def _post_json(url: str, payload: dict, headers: dict[str, str] | None = None) -> dict:
     data = json.dumps(payload).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
     with urllib.request.urlopen(request, timeout=120) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def call_model(
-    provider: str,
-    model: str,
-    prompt: str,
-) -> str:
+def call_model(provider: str, model: str, prompt: str) -> str:
     if provider == "ollama":
         result = _post_json(
             os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate"),
@@ -625,10 +569,7 @@ def call_model(
     raise ValueError(f"Unknown provider: {provider}")
 
 
-def verify_response(
-    response: str,
-    digest: str,
-) -> tuple[list[dict], int, int]:
+def verify_response(response: str, digest: str) -> tuple[list[dict], int, int]:
     """Keep only claims with valid template citations and exact digest quotations."""
     try:
         parsed = json.loads(response)
@@ -696,9 +637,7 @@ def render_report(
     return "\n".join(out)
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create an inspectable root-cause digest from a large log.")
     parser.add_argument("log", help="Path to the log file")
     parser.add_argument("-f", "--format", choices=("auto", "json", "logfmt", "plain"), default="auto")

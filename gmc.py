@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Single-file GNU Midnight Commander clone built on curses.
+"""
+Single-file GNU Midnight Commander clone built on curses.
 
-CLI entry point; opens a full-screen two-panel file manager over the local
-filesystem."""
+CLI entry point; opens a full-screen two-panel file manager over the
+local filesystem.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -35,7 +38,6 @@ import unicodedata
 import zipfile
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -451,12 +453,7 @@ def classify_local_entry(entry: os.DirEntry[str]) -> FileEntry:
     try:
         st = entry.stat(follow_symlinks=False)
     except OSError:
-        return FileEntry(
-            name=name,
-            path=full_path,
-            kind=FileKind.REGULAR,
-            is_hidden=is_hidden,
-        )
+        return FileEntry(name=name, path=full_path, kind=FileKind.REGULAR, is_hidden=is_hidden)
     mode = st.st_mode
     kind = FileKind.REGULAR
     if stat.S_ISLNK(mode):
@@ -576,14 +573,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
 
     vfs = panel.vfs
     assert vfs is not None
-    entries: list[FileEntry] = [
-        FileEntry(
-            name="..",
-            path=vfs.archive_path,
-            kind=FileKind.PARENT,
-            is_dir_like=True,
-        )
-    ]
+    entries: list[FileEntry] = [FileEntry(name="..", path=vfs.archive_path, kind=FileKind.PARENT, is_dir_like=True)]
     prefix = vfs.inner_path.strip("/")
     if prefix:
         prefix += "/"
@@ -894,11 +884,7 @@ class ThemeManager:
                 Palette.MARK_BLOCK,
             ):
                 return curses.A_REVERSE | extra
-            if role in (
-                Palette.PANEL_DIR,
-                Palette.PANEL_SELECTED,
-                Palette.DIALOG_TITLE,
-            ):
+            if role in (Palette.PANEL_DIR, Palette.PANEL_SELECTED, Palette.DIALOG_TITLE):
                 return curses.A_BOLD | extra
             return extra
         return curses.color_pair(role) | extra
@@ -1137,15 +1123,7 @@ class TextInput:
             self.history.append(cmd)
         self.hist_idx = len(self.history)
 
-    def render(
-        self,
-        canvas: Canvas,
-        y: int,
-        x: int,
-        width: int,
-        attr: int,
-        place_cursor: bool = False,
-    ) -> None:
+    def render(self, canvas: Canvas, y: int, x: int, width: int, attr: int, place_cursor: bool = False) -> None:
         if width <= 0:
             return
         self.scroll = min(self.scroll, self.cursor)
@@ -1186,11 +1164,7 @@ def draw_fn_bar(canvas: Canvas, labels: list[tuple[int, str]]) -> None:
 
 
 def modal_message(
-    canvas: Canvas,
-    title: str,
-    lines: list[str],
-    buttons: list[str] | None = None,
-    is_error: bool = False,
+    canvas: Canvas, title: str, lines: list[str], buttons: list[str] | None = None, is_error: bool = False
 ) -> int:
     if buttons is None:
         buttons = ["OK"]
@@ -1249,11 +1223,7 @@ def modal_message(
 
 
 def modal_input(
-    canvas: Canvas,
-    title: str,
-    prompt: str,
-    initial: str = "",
-    checkboxes: list[tuple[str, bool]] | None = None,
+    canvas: Canvas, title: str, prompt: str, initial: str = "", checkboxes: list[tuple[str, bool]] | None = None
 ) -> tuple[str | None, list[bool]]:
     theme = canvas.theme
     bg = theme.attr(Palette.DIALOG_BG)
@@ -1326,13 +1296,7 @@ def modal_input(
 
 
 class FileViewer:
-    def __init__(
-        self,
-        canvas: Canvas,
-        title: str,
-        data: bytes | None = None,
-        file_path: Path | None = None,
-    ) -> None:
+    def __init__(self, canvas: Canvas, title: str, data: bytes | None = None, file_path: Path | None = None) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.canvas = canvas
         self.title = title
@@ -1962,13 +1926,7 @@ class TextEditor:
 
 
 class MidnightCommander:
-    def __init__(
-        self,
-        stdscr: curses.window,
-        left_dir: Path,
-        right_dir: Path,
-        config: AppConfig,
-    ) -> None:
+    def __init__(self, stdscr: curses.window, left_dir: Path, right_dir: Path, config: AppConfig) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.stdscr = stdscr
         self.config = config
@@ -2059,8 +2017,7 @@ class MidnightCommander:
     def _entry_attr(self, entry: FileEntry, is_cursor: bool, is_selected: bool) -> int:
         if is_cursor:
             return self.theme.attr(
-                Palette.PANEL_CURSOR_SEL if is_selected else Palette.PANEL_CURSOR,
-                curses.A_BOLD if is_selected else 0,
+                Palette.PANEL_CURSOR_SEL if is_selected else Palette.PANEL_CURSOR, curses.A_BOLD if is_selected else 0
             )
         if is_selected:
             return self.theme.attr(Palette.PANEL_SELECTED, curses.A_BOLD)
@@ -2100,13 +2057,7 @@ class MidnightCommander:
     def _draw_menu_bar(self, width: int) -> None:
         bar_attr = self.theme.attr(Palette.MENU_BAR)
         self.canvas.draw(0, 0, " " * width, bar_attr)
-        items = [
-            ("Left", 2),
-            ("File", 10),
-            ("Command", 18),
-            ("Options", 29),
-            ("Right", 40),
-        ]
+        items = [("Left", 2), ("File", 10), ("Command", 18), ("Options", 29), ("Right", 40)]
         for label, x in items:
             if x < width:
                 self.canvas.draw(0, x, f" {label} ", bar_attr)
@@ -2145,10 +2096,7 @@ class MidnightCommander:
         if panel.listing_format == ListingFormat.BRIEF:
             col_w = max(8, inner_w // 2)
             self.canvas.draw(
-                top + 1,
-                x + 1,
-                pad_right("Name", col_w) + b.v + pad_right("Name", inner_w - col_w - 1),
-                col_hdr_attr,
+                top + 1, x + 1, pad_right("Name", col_w) + b.v + pad_right("Name", inner_w - col_w - 1), col_hdr_attr
             )
             for row in range(list_rows):
                 self.canvas.draw(list_top + row, x + 1 + col_w, b.v, bg)
@@ -2162,12 +2110,7 @@ class MidnightCommander:
                     attr = self._entry_attr(e, is_cur, is_sel)
                     cw = col_w if col == 0 else (inner_w - col_w - 1)
                     cx = x + 1 + (0 if col == 0 else col_w + 1)
-                    self.canvas.draw(
-                        list_top + row,
-                        cx,
-                        pad_right(f"{e.prefix_sigil}{e.name}", cw),
-                        attr,
-                    )
+                    self.canvas.draw(list_top + row, cx, pad_right(f"{e.prefix_sigil}{e.name}", cw), attr)
         elif panel.listing_format == ListingFormat.LONG:
             fixed = 10 + 1 + 3 + 1 + 8 + 1 + 7 + 1 + 12 + 1
             name_w = max(8, inner_w - fixed)
@@ -2282,19 +2225,13 @@ class MidnightCommander:
         hi = self.theme.attr(Palette.PANEL_SELECTED, curses.A_BOLD)
         cur = other.current_entry()
         inner_w = w - 2
-        lines: list[tuple[str, int]] = [
-            (f" Midnight Commander {APP_VERSION}", hi),
-            ("", bg),
-        ]
+        lines: list[tuple[str, int]] = [(f" Midnight Commander {APP_VERSION}", hi), ("", bg)]
         if cur is not None:
             lines.append((f" Entry: {cur.name}", bg))
             lines.append((f" Kind : {cur.kind.value}", bg))
             lines.append((f" Size : {cur.size} bytes ({format_human_bytes(cur.size)})", bg))
             if cur.mode:
-                lines.append((
-                    f" Mode : {stat.filemode(cur.mode)} (0{stat.S_IMODE(cur.mode):03o})",
-                    bg,
-                ))
+                lines.append((f" Mode : {stat.filemode(cur.mode)} (0{stat.S_IMODE(cur.mode):03o})", bg))
             lines.append((f" Owner: {lookup_user(cur.uid)}:{lookup_group(cur.gid)}", bg))
             lines.append((f" Links: {cur.nlink}", bg))
             if cur.mtime:
@@ -2336,12 +2273,7 @@ class MidnightCommander:
                 self.canvas.draw(top + 2, x + 1, pad_right(f" Items: {len(items)}", inner_w), bg)
                 for i, it in enumerate(items[: max(0, max_rows - 3)]):
                     prefix = "/" if it.is_dir(follow_symlinks=False) else " "
-                    self.canvas.draw(
-                        top + 4 + i,
-                        x + 1,
-                        pad_right(f"  {prefix}{safe_str(it.name)}", inner_w),
-                        bg,
-                    )
+                    self.canvas.draw(top + 4 + i, x + 1, pad_right(f"  {prefix}{safe_str(it.name)}", inner_w), bg)
             except OSError as exc:
                 self.canvas.draw(top + 2, x + 1, pad_right(f" Error: {exc}", inner_w), bg)
             return
@@ -2355,12 +2287,7 @@ class MidnightCommander:
             self.canvas.draw(top + 1, x + 1, pad_right(f" Read error: {exc}", inner_w), bg)
             return
         if b"\x00" in raw:
-            self.canvas.draw(
-                top + 1,
-                x + 1,
-                pad_right(f" Binary preview ({cur.size} B):", inner_w),
-                hi,
-            )
+            self.canvas.draw(top + 1, x + 1, pad_right(f" Binary preview ({cur.size} B):", inner_w), hi)
             for row in range(max(0, max_rows - 2)):
                 off = row * 8
                 chunk = raw[off : off + 8]
@@ -2368,12 +2295,7 @@ class MidnightCommander:
                     break
                 hx = " ".join(f"{b:02X}" for b in chunk)
                 asc = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-                self.canvas.draw(
-                    top + 2 + row,
-                    x + 1,
-                    pad_right(f" {off:04X}: {hx:<23} {asc}", inner_w),
-                    bg,
-                )
+                self.canvas.draw(top + 2 + row, x + 1, pad_right(f" {off:04X}: {hx:<23} {asc}", inner_w), bg)
         else:
             lines = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
             for row, ln in enumerate(lines[:max_rows]):
@@ -2394,13 +2316,7 @@ class MidnightCommander:
             prompt = f"{self.active.display_cwd()}$ "
             prompt = truncate_middle(prompt, max(8, w // 3))
             self.canvas.draw(cmd_y, 0, prompt, cmd_attr)
-            self.cmdline.render(
-                self.canvas,
-                cmd_y,
-                display_width(prompt),
-                max(1, w - display_width(prompt)),
-                cmd_attr,
-            )
+            self.cmdline.render(self.canvas, cmd_y, display_width(prompt), max(1, w - display_width(prompt)), cmd_attr)
         fn_labels = [
             (1, "Help"),
             (2, "Menu"),
@@ -2571,19 +2487,10 @@ class MidnightCommander:
         curses.endwin()
         try:
             print(f"\r\n[{self.active.cwd}]$ {stripped}")
-            proc = subprocess.run(
-                stripped,
-                shell=True,
-                cwd=str(self.active.cwd),
-                text=True,
-            )
+            proc = subprocess.run(stripped, shell=True, cwd=str(self.active.cwd), text=True)
             self.last_command_output = f"$ {stripped}\n(exit code {proc.returncode})"
             if pause:
-                print(
-                    "\nPress Enter to return to Midnight Commander...",
-                    end="",
-                    flush=True,
-                )
+                print("\nPress Enter to return to Midnight Commander...", end="", flush=True)
                 try:
                     input()
                 except EOFError:
@@ -2678,12 +2585,7 @@ TOOLS & SHELL
 
     def action_edit(self) -> None:
         if self.active.vfs is not None:
-            modal_message(
-                self.canvas,
-                "Edit",
-                ["Cannot edit files inside read-only VFS archives."],
-                is_error=True,
-            )
+            modal_message(self.canvas, "Edit", ["Cannot edit files inside read-only VFS archives."], is_error=True)
             return
         cur = self.active.current_entry()
         if cur is None or cur.kind == FileKind.PARENT or cur.is_dir_like:
@@ -2729,12 +2631,7 @@ TOOLS & SHELL
             )
             return
         if self.inactive.vfs is not None:
-            modal_message(
-                self.canvas,
-                "Destination Error",
-                ["Cannot copy/move into a VFS archive."],
-                is_error=True,
-            )
+            modal_message(self.canvas, "Destination Error", ["Cannot copy/move into a VFS archive."], is_error=True)
             return
         action_name = "Move" if is_move else "Copy"
         default_dest = str(self.inactive.cwd)
@@ -2803,12 +2700,7 @@ TOOLS & SHELL
                     shutil.move(str(src), str(target_out))
                 else:
                     if src.is_dir() and not (src.is_symlink() and not follow_symlinks):
-                        shutil.copytree(
-                            src,
-                            target_out,
-                            symlinks=not follow_symlinks,
-                            dirs_exist_ok=True,
-                        )
+                        shutil.copytree(src, target_out, symlinks=not follow_symlinks, dirs_exist_ok=True)
                     elif src.is_symlink() and not follow_symlinks:
                         if target_out.exists() or target_out.is_symlink():
                             target_out.unlink()
@@ -2819,12 +2711,7 @@ TOOLS & SHELL
                         else:
                             shutil.copyfile(src, target_out)
             except Exception as exc:
-                modal_message(
-                    self.canvas,
-                    f"{action_name} Error",
-                    [f"{entry.name}: {exc}"],
-                    is_error=True,
-                )
+                modal_message(self.canvas, f"{action_name} Error", [f"{entry.name}: {exc}"], is_error=True)
         self.active.selected.clear()
         self.rescan_all()
 
@@ -2837,10 +2724,7 @@ TOOLS & SHELL
     def action_mkdir(self) -> None:
         if self.active.vfs is not None:
             modal_message(
-                self.canvas,
-                "Mkdir",
-                ["Cannot create directories inside read-only VFS archives."],
-                is_error=True,
+                self.canvas, "Mkdir", ["Cannot create directories inside read-only VFS archives."], is_error=True
             )
             return
         name, _ = modal_input(self.canvas, "Create Directory", "Enter directory name:")
@@ -2857,12 +2741,7 @@ TOOLS & SHELL
     def action_delete(self) -> None:
 
         if self.active.vfs is not None:
-            modal_message(
-                self.canvas,
-                "Delete",
-                ["Cannot delete inside read-only VFS archives."],
-                is_error=True,
-            )
+            modal_message(self.canvas, "Delete", ["Cannot delete inside read-only VFS archives."], is_error=True)
             return
         targets = self.active.target_entries()
         if not targets:
@@ -2899,16 +2778,7 @@ TOOLS & SHELL
             bh = min(h - 4, max(12, len(items) + 6))
             by = max(0, (h - bh) // 2)
             bx = max(0, (w - bw) // 2)
-            self.canvas.draw_box(
-                by,
-                bx,
-                bh,
-                bw,
-                bg,
-                title="Directory Hotlist",
-                title_attr=t_attr,
-                fill=True,
-            )
+            self.canvas.draw_box(by, bx, bh, bw, bg, title="Directory Hotlist", title_attr=t_attr, fill=True)
             list_h = bh - 4
             sel = max(0, min(sel, max(0, len(items) - 1)))
             for i in range(min(list_h, len(items))):
@@ -2916,10 +2786,7 @@ TOOLS & SHELL
                 line = f" {it.get('label', ''):<16} {it.get('path', '')}"
                 self.canvas.draw(by + 1 + i, bx + 1, pad_right(line, bw - 2), act if i == sel else bg)
             self.canvas.draw(
-                by + bh - 2,
-                bx + 2,
-                pad_right("Enter: Jump | a: Add current | d: Delete | Esc: Close", bw - 4),
-                bg,
+                by + bh - 2, bx + 2, pad_right("Enter: Jump | a: Add current | d: Delete | Esc: Close", bw - 4), bg
             )
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
@@ -2933,17 +2800,9 @@ TOOLS & SHELL
                 self.change_directory(self.active, Path(items[sel]["path"]))
                 return
             elif key in (ord("a"), ord("A")):
-                lbl, _ = modal_input(
-                    self.canvas,
-                    "Add Hotlist",
-                    "Bookmark label:",
-                    initial=self.active.cwd.name or "/",
-                )
+                lbl, _ = modal_input(self.canvas, "Add Hotlist", "Bookmark label:", initial=self.active.cwd.name or "/")
                 if lbl is not None:
-                    items.append({
-                        "label": lbl or str(self.active.cwd),
-                        "path": str(self.active.cwd),
-                    })
+                    items.append({"label": lbl or str(self.active.cwd), "path": str(self.active.cwd)})
                     self.config.save_hotlist(items)
             elif key in (ord("d"), ord("D"), curses.KEY_DC) and items:
                 items.pop(sel)
@@ -3011,31 +2870,16 @@ TOOLS & SHELL
             elif sel >= scroll + list_h:
                 scroll = sel - list_h + 1
             self.canvas.draw_box(
-                by,
-                bx,
-                bh,
-                bw,
-                bg,
-                title=f"Find File ({len(results)} match(es))",
-                title_attr=t_attr,
-                fill=True,
+                by, bx, bh, bw, bg, title=f"Find File ({len(results)} match(es))", title_attr=t_attr, fill=True
             )
             for row in range(list_h):
                 idx = scroll + row
                 if idx >= len(results):
                     break
                 line = shorten_home(str(results[idx]))
-                self.canvas.draw(
-                    by + 1 + row,
-                    bx + 1,
-                    pad_right(f" {line}", bw - 2),
-                    act if idx == sel else bg,
-                )
+                self.canvas.draw(by + 1 + row, bx + 1, pad_right(f" {line}", bw - 2), act if idx == sel else bg)
             self.canvas.draw(
-                by + bh - 2,
-                bx + 2,
-                pad_right("Enter: Go to panel | F3: View | F4: Edit | Esc: Close", bw - 4),
-                bg,
+                by + bh - 2, bx + 2, pad_right("Enter: Go to panel | F3: View | F4: Edit | Esc: Close", bw - 4), bg
             )
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
@@ -3061,12 +2905,7 @@ TOOLS & SHELL
     def action_chmod(self) -> None:
 
         if self.active.vfs is not None:
-            modal_message(
-                self.canvas,
-                "Chmod",
-                ["Not supported inside VFS archives."],
-                is_error=True,
-            )
+            modal_message(self.canvas, "Chmod", ["Not supported inside VFS archives."], is_error=True)
             return
         cur = self.active.current_entry()
         if cur is None or cur.kind == FileKind.PARENT:
@@ -3094,27 +2933,13 @@ TOOLS & SHELL
             bw, bh = min(w - 4, 44), 16
             by, bx = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
             oct_val = sum(b for (_, b), on in zip(bits, state) if on)
-            self.canvas.draw_box(
-                by,
-                bx,
-                bh,
-                bw,
-                bg,
-                title=f"Chmod: {cur.name}",
-                title_attr=t_attr,
-                fill=True,
-            )
+            self.canvas.draw_box(by, bx, bh, bw, bg, title=f"Chmod: {cur.name}", title_attr=t_attr, fill=True)
             self.canvas.draw(by + 1, bx + 2, f"Octal mode: 0o{oct_val:03o}", bg)
             for idx, ((lbl, _), on) in enumerate(zip(bits, state)):
                 mark = "[x]" if on else "[ ]"
                 self.canvas.draw(by + 3 + idx, bx + 2, f"{mark} {lbl}", act if focus == idx else bg)
             self.canvas.draw(by + bh - 2, bx + 6, "[ Apply ]", act if focus == len(bits) else bg)
-            self.canvas.draw(
-                by + bh - 2,
-                bx + 20,
-                "[ Cancel ]",
-                act if focus == len(bits) + 1 else bg,
-            )
+            self.canvas.draw(by + bh - 2, bx + 20, "[ Cancel ]", act if focus == len(bits) + 1 else bg)
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F10):
@@ -3140,12 +2965,7 @@ TOOLS & SHELL
 
     def action_symlink(self) -> None:
         if self.active.vfs is not None:
-            modal_message(
-                self.canvas,
-                "Symlink",
-                ["Not supported inside VFS archives."],
-                is_error=True,
-            )
+            modal_message(self.canvas, "Symlink", ["Not supported inside VFS archives."], is_error=True)
             return
         cur = self.active.current_entry()
         target_init = str(cur.path) if cur and cur.kind != FileKind.PARENT else ""
@@ -3205,12 +3025,7 @@ TOOLS & SHELL
             by, bx = max(0, (h - bh) // 2), max(0, (w - bw) // 2)
             self.canvas.draw_box(by, bx, bh, bw, bg, title="User Menu", title_attr=t_attr, fill=True)
             for idx, opt in enumerate(options):
-                self.canvas.draw(
-                    by + 2 + idx,
-                    bx + 2,
-                    pad_right(opt, bw - 4),
-                    act if idx == sel else bg,
-                )
+                self.canvas.draw(by + 2 + idx, bx + 2, pad_right(opt, bw - 4), act if idx == sel else bg)
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F10):
@@ -3231,10 +3046,7 @@ TOOLS & SHELL
                 if not targets or self.active.vfs is not None:
                     return
                 out_name, _ = modal_input(
-                    self.canvas,
-                    "Create .tar.gz",
-                    "Archive filename:",
-                    initial=f"{targets[0].name}.tar.gz",
+                    self.canvas, "Create .tar.gz", "Archive filename:", initial=f"{targets[0].name}.tar.gz"
                 )
                 if out_name:
                     out_path = self.active.cwd / out_name
@@ -3384,30 +3196,16 @@ TOOLS & SHELL
                 "Options",
                 29,
                 [
-                    (
-                        f"[{'x' if self.config.show_hidden else ' '}] Show hidden files",
-                        toggle_hidden,
-                    ),
+                    (f"[{'x' if self.config.show_hidden else ' '}] Show hidden files", toggle_hidden),
                     (
                         f"[{'x' if self.config.confirm_delete else ' '}] Confirm delete",
-                        lambda: setattr(
-                            self.config,
-                            "confirm_delete",
-                            not self.config.confirm_delete,
-                        ),
+                        lambda: setattr(self.config, "confirm_delete", not self.config.confirm_delete),
                     ),
                     (
                         f"[{'x' if self.config.confirm_overwrite else ' '}] Confirm overwrite",
-                        lambda: setattr(
-                            self.config,
-                            "confirm_overwrite",
-                            not self.config.confirm_overwrite,
-                        ),
+                        lambda: setattr(self.config, "confirm_overwrite", not self.config.confirm_overwrite),
                     ),
-                    (
-                        f"[{'x' if self.config.ascii_lines else ' '}] ASCII box lines",
-                        toggle_ascii,
-                    ),
+                    (f"[{'x' if self.config.ascii_lines else ' '}] ASCII box lines", toggle_ascii),
                     (f"Theme: {self.config.theme.value}", cycle_theme),
                 ],
             ),
@@ -3426,12 +3224,7 @@ TOOLS & SHELL
             self.canvas.draw_box(1, mx_x, mh, mw, bg, fill=True)
             row = max(0, min(len(items) - 1, row))
             for idx, (lbl, _) in enumerate(items):
-                self.canvas.draw(
-                    2 + idx,
-                    mx_x + 1,
-                    pad_right(f" {lbl}", mw - 2),
-                    act if idx == row else bg,
-                )
+                self.canvas.draw(2 + idx, mx_x + 1, pad_right(f" {lbl}", mw - 2), act if idx == row else bg)
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F9, curses.KEY_F10):
@@ -3458,13 +3251,7 @@ TOOLS & SHELL
 
     def request_quit(self) -> None:
         if self.config.confirm_exit and (
-            modal_message(
-                self.canvas,
-                "Quit",
-                ["Exit Midnight Commander?"],
-                buttons=["Yes", "No"],
-            )
-            != 0
+            modal_message(self.canvas, "Quit", ["Exit Midnight Commander?"], buttons=["Yes", "No"]) != 0
         ):
             return
         self.running = False
@@ -3741,32 +3528,16 @@ TOOLS & SHELL
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse args."""
     parser = argparse.ArgumentParser(
-        prog="mc",
-        description="GNU Midnight Commander clone in a single-file Python 3.14+ script.",
+        prog="mc", description="GNU Midnight Commander clone in a single-file Python 3.14+ script."
     )
     parser.add_argument("left_dir", nargs="?", default=None, help="Initial directory for left panel")
     parser.add_argument("right_dir", nargs="?", default=None, help="Initial directory for right panel")
     parser.add_argument("-v", "--view", metavar="FILE", help="Start internal file viewer on FILE")
     parser.add_argument("-e", "--edit", metavar="FILE", help="Start internal text editor on FILE")
-    parser.add_argument(
-        "-P",
-        "--printwd",
-        metavar="FILE",
-        help="Write last working directory to FILE on exit",
-    )
-    parser.add_argument(
-        "-b",
-        "--nocolor",
-        action="store_true",
-        help="Run in monochrome (black & white) mode",
-    )
+    parser.add_argument("-P", "--printwd", metavar="FILE", help="Write last working directory to FILE on exit")
+    parser.add_argument("-b", "--nocolor", action="store_true", help="Run in monochrome (black & white) mode")
     parser.add_argument("-c", "--color", action="store_true", help="Force color mode")
-    parser.add_argument(
-        "-a",
-        "--stickchars",
-        action="store_true",
-        help="Use ASCII characters (+, -, |) for borders",
-    )
+    parser.add_argument("-a", "--stickchars", action="store_true", help="Use ASCII characters (+, -, |) for borders")
     parser.add_argument("-u", "--nosubshell", action="store_true", help="Disable interactive subshell")
     parser.add_argument("-d", "--nomouse", action="store_true", help="Disable mouse support")
     parser.add_argument("-x", "--xterm", action="store_true", help="Force xterm mouse reporting")
@@ -3777,10 +3548,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _curses_main(stdscr: curses.window, args: argparse.Namespace) -> Path:
     theme_mode = ColorTheme.MONO if args.nocolor else ColorTheme.CLASSIC
     config = AppConfig(
-        ascii_lines=args.stickchars,
-        theme=theme_mode,
-        mouse_enabled=not args.nomouse,
-        nosubshell=args.nosubshell,
+        ascii_lines=args.stickchars, theme=theme_mode, mouse_enabled=not args.nomouse, nosubshell=args.nosubshell
     )
     if args.view:
         theme = ThemeManager(config.theme)

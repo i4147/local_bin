@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Extract supported archives; originals are removed after successful extraction."
+"""
+Extract supported archives; originals are removed after successful
+extraction.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -23,7 +27,6 @@ import lz4.block
 import lz4.frame
 import py7zr
 import zstandard
-
 
 logger.remove()
 logger.add(
@@ -181,10 +184,7 @@ def open_tar(path: Path, compression_type: str) -> Generator[tarfile.TarFile]:
         with tarfile.open(path, mode) as tar:
             yield tar
         return
-    with (
-        decompression_stream(path, compression_type) as reader,
-        tarfile.open(fileobj=reader, mode="r|") as tar,
-    ):
+    with decompression_stream(path, compression_type) as reader, tarfile.open(fileobj=reader, mode="r|") as tar:
         yield tar
 
 
@@ -268,10 +268,7 @@ def extract_archive(archive_path: Path) -> bool:
                 raise ValueError(msg)
             src: BinaryIO
             dst: BinaryIO
-            with (
-                decompression_stream(archive_path, compression_type) as src,
-                open(target, "wb") as dst,
-            ):
+            with decompression_stream(archive_path, compression_type) as src, open(target, "wb") as dst:
                 shutil.copyfileobj(src, dst)
             names = [target.name]
         else:

@@ -1,8 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Show which local process owns a port, and where that process came from.
+"""
+Show which local process owns a port, and where that process came
+from.
 
 Linux-only, Python 3.11+, standard library only.
+
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import sys
 import time
 from typing import Any
 from urllib.parse import quote
-
 
 TCP_STATES: dict[str, str] = {
     "01": "ESTABLISHED",
@@ -244,11 +246,7 @@ def git_info(cwd: str | None) -> dict[str, Any] | None:
         return None
     try:
         root = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-            check=True,
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=1, check=True
         ).stdout.strip()
         branch = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
@@ -258,26 +256,12 @@ def git_info(cwd: str | None) -> dict[str, Any] | None:
             check=True,
         ).stdout.strip()
         commit = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-            check=True,
+            ["git", "-C", cwd, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=1, check=True
         ).stdout.strip()
         status = subprocess.run(
-            ["git", "-C", cwd, "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-            check=True,
+            ["git", "-C", cwd, "status", "--porcelain"], capture_output=True, text=True, timeout=1, check=True
         ).stdout.splitlines()
-        return {
-            "root": root,
-            "branch": branch,
-            "commit": commit,
-            "dirty": bool(status),
-            "status": status[:10],
-        }
+        return {"root": root, "branch": branch, "commit": commit, "dirty": bool(status), "status": status[:10]}
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -323,10 +307,7 @@ def docker_info(port: int) -> dict[str, Any]:
         container_id = container.get("Id", "")
         try:
             conn = UnixHTTPConnection(socket_path)
-            conn.request(
-                "GET",
-                "/v1.43/containers/" + quote(container_id, safe="") + "/json",
-            )
+            conn.request("GET", "/v1.43/containers/" + quote(container_id, safe="") + "/json")
             response = conn.getresponse()
             if response.status != 200:
                 continue
@@ -350,10 +331,7 @@ def _docker_proxy_port(chain: list[dict[str, Any]]) -> bool:
     return any((proc.get("name") or "") in {"docker-proxy", "containerd-shim"} for proc in chain)
 
 
-def build_results(
-    sockets: list[SocketInfo],
-    requested_port: int | None,
-) -> tuple[list[dict[str, Any]], bool]:
+def build_results(sockets: list[SocketInfo], requested_port: int | None) -> tuple[list[dict[str, Any]], bool]:
     candidates = [
         item
         for item in sockets
@@ -524,10 +502,7 @@ def terminate_process_group(row: dict[str, Any], timeout: float, yes: bool) -> b
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="whyport",
-        description="Show what owns a local port, and why.",
-    )
+    parser = argparse.ArgumentParser(prog="whyport", description="Show what owns a local port, and why.")
     parser.add_argument("port", nargs="?", type=int, help="port number (1–65535)")
     parser.add_argument("--all", action="store_true", help="show all listening/bound ports")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -603,21 +578,12 @@ def main() -> int:
         if listeners:
             return 0
         if denied:
-            print(
-                "Some /proc file descriptors were inaccessible; try running with sudo.",
-                file=sys.stderr,
-            )
+            print("Some /proc file descriptors were inaccessible; try running with sudo.", file=sys.stderr)
             return 2
         if proc_errors and not sockets:
             # Best-effort fallback for environments where procfs is unavailable.
             try:
-                completed = subprocess.run(
-                    ["ss", "-H", "-ltnp"],
-                    capture_output=True,
-                    text=True,
-                    timeout=1,
-                    check=True,
-                )
+                completed = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, timeout=1, check=True)
                 print(completed.stdout, end="")
                 return 0 if completed.stdout.strip() else 1
             except (OSError, subprocess.SubprocessError):

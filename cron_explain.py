@@ -3,6 +3,7 @@
 """
 cron-explain: Advanced Crontab Parser, Explainer, and DST Simulator.
 Fully type-annotated and self-contained for Python 3.12+.
+
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -84,15 +84,7 @@ MONTH_NAMES: dict[str, int] = {
     "nov": 11,
     "dec": 12,
 }
-DOW_NAMES: dict[str, int] = {
-    "sun": 0,
-    "mon": 1,
-    "tue": 2,
-    "wed": 3,
-    "thu": 4,
-    "fri": 5,
-    "sat": 6,
-}
+DOW_NAMES: dict[str, int] = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 
 
 def parse_field(field: str, min_val: int, max_val: int, name_map: dict[str, int] | None = None) -> set[int]:
@@ -302,14 +294,7 @@ def compute_next_runs(
         except Exception:
             pass
         try:
-            candidate = datetime(
-                naive_dt.year,
-                naive_dt.month,
-                naive_dt.day,
-                naive_dt.hour,
-                naive_dt.minute,
-                tzinfo=tz,
-            )
+            candidate = datetime(naive_dt.year, naive_dt.month, naive_dt.day, naive_dt.hour, naive_dt.minute, tzinfo=tz)
             rt = candidate.astimezone(UTC).astimezone(tz).replace(tzinfo=None)
             is_gap = rt != naive_dt
         except Exception:
@@ -324,9 +309,7 @@ def compute_next_runs(
         elif is_gap and candidate:
             runs.append(
                 RunInstance(
-                    at=candidate,
-                    kind="shifted",
-                    note="DST gap (spring forward); Vixie cron runs once during catch-up",
+                    at=candidate, kind="shifted", note="DST gap (spring forward); Vixie cron runs once during catch-up"
                 )
             )
         current += timedelta(minutes=1)
@@ -362,10 +345,7 @@ def discover_sources(file_path: str | None) -> list[tuple[str, int, str]]:
             stat = os.stat(file_path)
             mode = stat.st_mode & 0o777
             if mode != 0o644:
-                print(
-                    f"Warning: {file_path} has permissions {oct(mode)}, expected 0644",
-                    file=sys.stderr,
-                )
+                print(f"Warning: {file_path} has permissions {oct(mode)}, expected 0644", file=sys.stderr)
         with open(file_path, "r", encoding="utf-8") as f:
             for idx, line in enumerate(f, 1):
                 lines.append((file_path, idx, line))
@@ -379,44 +359,15 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Advanced Crontab Explainer & DST Simulator")
     parser.add_argument(
-        "expression",
-        nargs="?",
-        default=None,
-        help="Cron expression string (e.g., '*/5 9-17 * * MON-FRI')",
+        "expression", nargs="?", default=None, help="Cron expression string (e.g., '*/5 9-17 * * MON-FRI')"
     )
     parser.add_argument("-f", "--file", default=None, help="Path to crontab or cron.d file")
-    parser.add_argument(
-        "-t",
-        "--tz",
-        default="UTC",
-        help="Target timezone (e.g., America/Toronto, Europe/London)",
-    )
+    parser.add_argument("-t", "--tz", default="UTC", help="Target timezone (e.g., America/Toronto, Europe/London)")
     parser.add_argument("-n", "--next", type=int, default=5, help="Number of next runs to compute")
-    parser.add_argument(
-        "-d",
-        "--dst-warnings",
-        action="store_true",
-        help="Enable strict DST gap/fold analysis",
-    )
-    parser.add_argument(
-        "-o",
-        "--overlaps",
-        action="store_true",
-        help="Check for overlapping job executions",
-    )
-    parser.add_argument(
-        "-m",
-        "--min-duration",
-        default="30m",
-        help="Assumed job duration for overlap analysis",
-    )
-    parser.add_argument(
-        "-j",
-        "--json",
-        dest="json",
-        action="store_true",
-        help="Output results in JSON format",
-    )
+    parser.add_argument("-d", "--dst-warnings", action="store_true", help="Enable strict DST gap/fold analysis")
+    parser.add_argument("-o", "--overlaps", action="store_true", help="Check for overlapping job executions")
+    parser.add_argument("-m", "--min-duration", default="30m", help="Assumed job duration for overlap analysis")
+    parser.add_argument("-j", "--json", dest="json", action="store_true", help="Output results in JSON format")
     return parser
 
 

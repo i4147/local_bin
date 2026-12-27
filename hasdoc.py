@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Audit Python source files for comments, docstrings, and bare string expressions."""
+"""
+Audit Python source files for comments, docstrings, and bare string
+expressions.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -25,7 +29,6 @@ from rich.panel import Panel
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
-
 
 DEFAULT_WORKERS: int = 4
 
@@ -83,11 +86,7 @@ class Finding:
     @property
     def is_special(self) -> bool:
         """Return whether special."""
-        return self.kind in {
-            FindingKind.SHEBANG,
-            FindingKind.ENCODING,
-            FindingKind.ALLOWED_COMMENT,
-        }
+        return self.kind in {FindingKind.SHEBANG, FindingKind.ENCODING, FindingKind.ALLOWED_COMMENT}
 
     def preview(self, max_len: int = 72) -> str:
         lines = self.text.strip().splitlines()
@@ -129,11 +128,7 @@ class ScanConfig:
     allow_patterns: tuple[str, ...] = ()
 
 
-def _classify_comment(
-    text: str,
-    lineno: int,
-    compiled_patterns: tuple[re.Pattern[str], ...],
-) -> FindingKind:
+def _classify_comment(text: str, lineno: int, compiled_patterns: tuple[re.Pattern[str], ...]) -> FindingKind:
     if lineno == 1 and text.startswith("#!"):
         return FindingKind.SHEBANG
     if lineno <= 2 and ("coding:" in text[:30] or "coding=" in text[:30] or "-*-" in text[:25]):
@@ -211,13 +206,7 @@ class _StringAuditor(cst.CSTVisitor):
             return
         pos = self.get_metadata(PositionProvider, expr)
         self.findings.append(
-            Finding(
-                lineno=pos.start.line,
-                col=pos.start.column,
-                kind=FindingKind.DOCSTRING,
-                text=text,
-                scope=scope,
-            )
+            Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.DOCSTRING, text=text, scope=scope)
         )
 
     def visit_Module(self, node: cst.Module) -> None:
@@ -237,12 +226,7 @@ class _StringAuditor(cst.CSTVisitor):
             return True
         pos = self.get_metadata(PositionProvider, node)
         self.findings.append(
-            Finding(
-                lineno=pos.start.line,
-                col=pos.start.column,
-                kind=FindingKind.BARE_STRING,
-                text=text,
-            )
+            Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.BARE_STRING, text=text)
         )
         return True
 
@@ -282,11 +266,7 @@ def scan_file(path: Path, config: ScanConfig) -> FileReport:
 
 
 def scan_all(
-    files: Sequence[Path],
-    config: ScanConfig,
-    workers: int,
-    show_progress: bool,
-    err_console: Console,
+    files: Sequence[Path], config: ScanConfig, workers: int, show_progress: bool, err_console: Console
 ) -> dict[Path, FileReport]:
     """Scan all."""
 
@@ -315,11 +295,7 @@ def scan_all(
     return results
 
 
-def collect_python_files(
-    inputs: Sequence[Path],
-    skip_dirs: frozenset[str],
-    exclude_globs: Sequence[str],
-) -> list[Path]:
+def collect_python_files(inputs: Sequence[Path], skip_dirs: frozenset[str], exclude_globs: Sequence[str]) -> list[Path]:
     """Collect python files."""
     targets = list(inputs) if inputs else [Path(".")]
     collected: set[Path] = set()
@@ -342,14 +318,10 @@ def collect_python_files(
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse args."""
     parser = argparse.ArgumentParser(
-        prog="pyaudit",
-        description="Audit Python files for unstripped comments, docstrings, and bare strings.",
+        prog="pyaudit", description="Audit Python files for unstripped comments, docstrings, and bare strings."
     )
     parser.add_argument(
-        "inputs",
-        nargs="*",
-        type=Path,
-        help="Files or directories to scan (defaults to current directory recursively).",
+        "inputs", nargs="*", type=Path, help="Files or directories to scan (defaults to current directory recursively)."
     )
     parser.add_argument(
         "-j",
@@ -382,22 +354,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("-N", "--no-comments", action="store_true", help="Ignore regular comments.")
     parser.add_argument(
-        "-o",
-        "--no-docstrings",
-        action="store_true",
-        help="Ignore module, class, and function docstrings.",
+        "-o", "--no-docstrings", action="store_true", help="Ignore module, class, and function docstrings."
     )
     parser.add_argument(
-        "-O",
-        "--no-module-docstrings",
-        action="store_true",
-        help="Ignore top-level module docstrings only.",
+        "-O", "--no-module-docstrings", action="store_true", help="Ignore top-level module docstrings only."
     )
     parser.add_argument(
-        "-b",
-        "--no-bare-strings",
-        action="store_true",
-        help="Ignore standalone bare string expressions.",
+        "-b", "--no-bare-strings", action="store_true", help="Ignore standalone bare string expressions."
     )
     parser.add_argument(
         "-a",
@@ -420,24 +383,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Display special/allowed comments (shebangs, encoding, directives) in output.",
     )
     parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Only print summary and errors (suppress per-file findings).",
+        "-q", "--quiet", action="store_true", help="Only print summary and errors (suppress per-file findings)."
     )
     parser.add_argument(
-        "-J",
-        "--json",
-        dest="json_output",
-        action="store_true",
-        help="Emit machine-readable JSON output to stdout.",
+        "-J", "--json", dest="json_output", action="store_true", help="Emit machine-readable JSON output to stdout."
     )
-    parser.add_argument(
-        "-c",
-        "--no-color",
-        action="store_true",
-        help="Disable colored ANSI terminal output.",
-    )
+    parser.add_argument("-c", "--no-color", action="store_true", help="Disable colored ANSI terminal output.")
     return parser.parse_args(argv)
 
 
@@ -454,12 +405,7 @@ def _kind_badge(kind: FindingKind) -> Text:
     return Text(f"{label:<9}", style=style)
 
 
-def render_rich_reports(
-    reports: Sequence[FileReport],
-    console: Console,
-    show_special: bool,
-    quiet: bool,
-) -> None:
+def render_rich_reports(reports: Sequence[FileReport], console: Console, show_special: bool, quiet: bool) -> None:
     """Render rich reports."""
     dirty_reports = [r for r in reports if r.errors or r.actionable_findings or (show_special and r.special_findings)]
 
@@ -479,10 +425,7 @@ def render_rich_reports(
                 table.add_column("snippet", style="white")
                 for item in items:
                     table.add_row(
-                        f"  L{item.lineno}:{item.col}",
-                        _kind_badge(item.kind),
-                        item.scope or "",
-                        repr(item.preview()),
+                        f"  L{item.lineno}:{item.col}", _kind_badge(item.kind), item.scope or "", repr(item.preview())
                     )
                 console.print(table)
 
@@ -528,13 +471,7 @@ def emit_json(reports: Sequence[FileReport], show_special: bool) -> None:
                 "path": str(r.path),
                 "errors": r.errors,
                 "findings": [
-                    {
-                        "line": f.lineno,
-                        "col": f.col,
-                        "kind": f.kind.value,
-                        "scope": f.scope,
-                        "text": f.text,
-                    }
+                    {"line": f.lineno, "col": f.col, "kind": f.kind.value, "scope": f.scope, "text": f.text}
                     for f in (r.findings if show_special else r.actionable_findings)
                 ],
             }
@@ -550,11 +487,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
 
     logger.remove()
-    logger.add(
-        sys.stderr,
-        level="WARNING" if args.quiet else "INFO",
-        colorize=not args.no_color,
-    )
+    logger.add(sys.stderr, level="WARNING" if args.quiet else "INFO", colorize=not args.no_color)
 
     console = Console(no_color=args.no_color)
     err_console = Console(stderr=True, no_color=args.no_color)
@@ -607,12 +540,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.json_output:
         emit_json(ordered_reports, show_special=args.show_special)
     else:
-        render_rich_reports(
-            ordered_reports,
-            console=console,
-            show_special=args.show_special,
-            quiet=args.quiet,
-        )
+        render_rich_reports(ordered_reports, console=console, show_special=args.show_special, quiet=args.quiet)
 
     has_issues = any(r.actionable_findings or r.errors for r in ordered_reports)
     return 1 if has_issues else 0

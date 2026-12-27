@@ -1,15 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Compare dependency licences between lockfiles and evaluate a policy.
+"""
+Compare dependency licences between lockfiles and evaluate a policy.
 
 Examples:
-  python licence_diff.py --from old.lock --to uv.lock --policy licences.toml
-  python licence_diff.py --from requirements-old.txt --to requirements.txt --policy licences.toml
-  python licence_diff.py --from poetry-old.lock --to poetry.lock --policy licences.toml --installed
+    python licence_diff.py --from old.lock --to uv.lock --policy
+    licences.toml python licence_diff.py --from requirements-old.txt
+    --to requirements.txt --policy licences.toml python
+    licence_diff.py --from poetry-old.lock --to poetry.lock --policy
+    licences.toml --installed Policy format (licences.toml):
+    distribution = "wheel" # "wheel", "saas", or "internal" allow =
+    ["MIT", "BSD-3-Clause", "Apache-2.0"] deny = ["AGPL-3.0-only",
+    "AGPL-3.0-or-later"]
 
-Policy format (licences.toml):
-  distribution = "wheel"  # "wheel", "saas", or "internal"
-  allow = ["MIT", "BSD-3-Clause", "Apache-2.0"]
-  deny = ["AGPL-3.0-only", "AGPL-3.0-or-later"]
 """
 
 from __future__ import annotations
@@ -22,7 +24,6 @@ import re
 import sys
 import tomllib
 from typing import Any
-
 
 ALIASES: dict[str, str] = {
     "apache license 2.0": "Apache-2.0",
@@ -148,9 +149,7 @@ def extract_name_version(line: str) -> tuple[str, str] | None:
         return name, "UNKNOWN"
 
     match = re.match(
-        r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*"
-        r"(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9_.+!-]*)",
-        line,
+        r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*" r"(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9_.+!-]*)", line
     )
     if match:
         return match.group(1), match.group(2)
@@ -282,12 +281,7 @@ def installed_evidence() -> dict[tuple[str, str], Package]:
         for classifier in classifiers:
             prefix = "License :: OSI Approved :: "
             if classifier.startswith(prefix):
-                candidates.append((
-                    normalize_license(classifier[len(prefix) :]),
-                    0.65,
-                    "classifier",
-                    "",
-                ))
+                candidates.append((normalize_license(classifier[len(prefix) :]), 0.65, "classifier", ""))
 
         for file_path in license_files(dist):
             detected = detect_text_license(file_path)
@@ -301,12 +295,7 @@ def installed_evidence() -> dict[tuple[str, str], Package]:
             selected = Package(name, version)
         else:
             # Prefer explicit SPDX metadata, then other metadata, then file text.
-            priority = {
-                "License-Expression": 4,
-                "License": 3,
-                "classifier": 2,
-                "licence file": 1,
-            }
+            priority = {"License-Expression": 4, "License": 3, "classifier": 2, "licence file": 1}
             chosen = max(useful, key=lambda item: priority[item[2]])
             conflicts = sorted({item[0] for item in useful if item[0] != chosen[0]})
             confidence = chosen[1] * (0.7 if conflicts else 1.0)
@@ -453,10 +442,7 @@ def main() -> int:
             if item["conflicting_evidence"]:
                 print("        conflicting evidence: " + ", ".join(item["conflicting_evidence"]))
             if args.github_annotations and item["verdict"] == "DENIED":
-                github_annotation(
-                    "error",
-                    f"{item['name']} {item['version']}: {item['license']} — {item['reason']}",
-                )
+                github_annotation("error", f"{item['name']} {item['version']}: {item['license']} — {item['reason']}")
         if not changes:
             print("No added or changed packages.")
 

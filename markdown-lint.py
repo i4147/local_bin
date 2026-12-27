@@ -1,13 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Check local Markdown links and heading anchors in a repository.
+"""
+Check local Markdown links and heading anchors in a repository.
 
-Requires Python 3.11+ and markdown-it-py:
-    python -m pip install markdown-it-py
+Requires Python 3.11+ and markdown-it-py: python -m pip install
+markdown-it-py
 
 Examples:
-    python doclink.py .
-    python doclink.py docs/ --slug-fn mkdocs
+    python doclink.py . python doclink.py docs/ --slug-fn mkdocs
+
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
-
 
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}
 IGNORED_DIRS: set[str] = {
@@ -66,8 +66,7 @@ def _is_markdown(path: Path) -> bool:
 def _read_mkdocs_config(root: Path) -> MkDocsConfig | None:
     """Read the small subset of MkDocs config needed here, without PyYAML."""
     config_file = next(
-        (candidate for candidate in (root / "mkdocs.yml", root / "mkdocs.yaml") if candidate.is_file()),
-        None,
+        (candidate for candidate in (root / "mkdocs.yml", root / "mkdocs.yaml") if candidate.is_file()), None
     )
     if config_file is None:
         return None
@@ -78,30 +77,19 @@ def _read_mkdocs_config(root: Path) -> MkDocsConfig | None:
         return None
 
     docs_dir_value = "docs"
-    docs_dir_match = re.search(
-        r"(?m)^\s*docs_dir\s*:\s*(['\"]?)([^#\r\n]*?)\1\s*(?:#.*)?$",
-        text,
-    )
+    docs_dir_match = re.search(r"(?m)^\s*docs_dir\s*:\s*(['\"]?)([^#\r\n]*?)\1\s*(?:#.*)?$", text)
     if docs_dir_match:
         value = docs_dir_match.group(2).strip()
         if value:
             docs_dir_value = value
 
     directory_urls = True
-    urls_match = re.search(
-        r"(?m)^\s*use_directory_urls\s*:\s*(true|false)\s*(?:#.*)?$",
-        text,
-        flags=re.IGNORECASE,
-    )
+    urls_match = re.search(r"(?m)^\s*use_directory_urls\s*:\s*(true|false)\s*(?:#.*)?$", text, flags=re.IGNORECASE)
     if urls_match:
         directory_urls = urls_match.group(1).lower() == "true"
 
     docs_dir = (root / docs_dir_value).resolve()
-    return MkDocsConfig(
-        config_file=config_file,
-        docs_dir=docs_dir,
-        use_directory_urls=directory_urls,
-    )
+    return MkDocsConfig(config_file=config_file, docs_dir=docs_dir, use_directory_urls=directory_urls)
 
 
 def _github_slug(text: str) -> str:
@@ -170,10 +158,7 @@ def _collect_links(tokens: list[Token]) -> list[Link]:
     return links
 
 
-def _collect_headings(
-    tokens: list[Token],
-    slug_fn: Any,
-) -> set[str]:
+def _collect_headings(tokens: list[Token], slug_fn: Any) -> set[str]:
     headings: set[str] = set()
     seen: dict[str, int] = {}
 
@@ -216,12 +201,7 @@ def _inside_root(path: Path, root: Path) -> bool:
         return False
 
 
-def _candidate_paths(
-    source: Path,
-    link_path: str,
-    root: Path,
-    mkdocs: MkDocsConfig | None,
-) -> list[Path]:
+def _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None) -> list[Path]:
     """Resolve a local link to plausible source Markdown paths."""
     decoded = unquote(link_path)
     if not decoded:
@@ -266,10 +246,7 @@ def _candidate_paths(
 
 
 def _resolve_markdown_target(
-    source: Path,
-    link_path: str,
-    root: Path,
-    mkdocs: MkDocsConfig | None,
+    source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None
 ) -> tuple[Path | None, bool]:
     """Return (target, should_report_missing_target)."""
     candidates = _candidate_paths(source, link_path, root, mkdocs)
@@ -295,10 +272,7 @@ def _parse_markdown(path: Path, parser: MarkdownIt) -> list[Token]:
     return parser.parse(path.read_text(encoding="utf-8"))
 
 
-def check_repository(
-    root: Path,
-    slug_choice: str | None = None,
-) -> tuple[list[Problem], str]:
+def check_repository(root: Path, slug_choice: str | None = None) -> tuple[list[Problem], str]:
     root = root.resolve()
     mkdocs = _read_mkdocs_config(root)
 
@@ -346,13 +320,7 @@ def check_repository(
             target, report_missing = _resolve_markdown_target(source, link_path, root, mkdocs)
             if target is None:
                 if report_missing:
-                    problems.append(
-                        Problem(
-                            source,
-                            link.line,
-                            f"Markdown link target does not exist: {link.href}",
-                        )
-                    )
+                    problems.append(Problem(source, link.line, f"Markdown link target does not exist: {link.href}"))
                 continue
 
             if fragment:
@@ -367,11 +335,7 @@ def check_repository(
                 if normalized_fragment not in normalized_headings:
                     relative_target = target.relative_to(root).as_posix()
                     problems.append(
-                        Problem(
-                            source,
-                            link.line,
-                            f"heading anchor #{fragment} not found in {relative_target}",
-                        )
+                        Problem(source, link.line, f"heading anchor #{fragment} not found in {relative_target}")
                     )
 
     return problems, slug_name
@@ -407,10 +371,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{display_path}:{problem.line}: {problem.message}")
 
     if problems:
-        print(
-            f"doclink: {len(problems)} problem(s) found (slug algorithm: {slug_name})",
-            file=sys.stderr,
-        )
+        print(f"doclink: {len(problems)} problem(s) found (slug algorithm: {slug_name})", file=sys.stderr)
         return 1
 
     print(f"doclink: no problems found (slug algorithm: {slug_name})")

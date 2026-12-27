@@ -1,12 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # File: ifmt.py
-"""Format Python files by flattening multi-line constructs onto single lines.
-
-Uses a tokenize/AST based approach (similar to rmc.py) that preserves the
-original code structure: comments, blank lines, statement boundaries, and
-block indentation levels are kept intact. The result is verified with AST
-comparison before being written to disk.
 """
+Format Python files by flattening multi-line constructs onto single
+lines.
+
+Uses a tokenize/AST based approach (similar to rmc.py) that preserves
+the original code structure: comments, blank lines, statement
+boundaries, and block indentation levels are kept intact.
+The result is verified with AST comparison before being written to
+disk.
+
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -26,7 +31,6 @@ import time
 import token
 import tokenize
 from typing import Literal, Sequence
-
 
 try:
     from dh import SKIP_DIRS
@@ -455,10 +459,7 @@ def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
             orig_lines = raw_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
             new_lines = formatted_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
             diff_lines = difflib.unified_diff(
-                orig_lines,
-                new_lines,
-                fromfile=f"a/{file_path_str}",
-                tofile=f"b/{file_path_str}",
+                orig_lines, new_lines, fromfile=f"a/{file_path_str}", tofile=f"b/{file_path_str}"
             )
             diff_text = "".join(_colorize_diff_line(line, config.use_color) for line in diff_lines)
         long_lines = (
@@ -493,10 +494,7 @@ def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
 
 
 def discover_python_files(
-    inputs: Sequence[str],
-    *,
-    extensions: Sequence[str] = DEFAULT_EXTENSIONS,
-    exclude: Sequence[str] = (),
+    inputs: Sequence[str], *, extensions: Sequence[str] = DEFAULT_EXTENSIONS, exclude: Sequence[str] = ()
 ) -> list[Path]:
     exts = tuple(e if e.startswith(".") else f".{e}" for e in extensions)
     targets = [Path(p) for p in inputs] if inputs else [Path(".")]

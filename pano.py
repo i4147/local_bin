@@ -24,7 +24,6 @@ import types
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 import warnings
 
-
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input
 DEFAULT_RC: str = """
@@ -1002,11 +1001,7 @@ class Editor:
             self.put(row0 + r, x, k[: cwid - 1], curses.A_REVERSE)
             self.put(row0 + r, x + len(k) + 1, l[: max(0, cwid - len(k) - 2)])
 
-    def draw(
-        self,
-        prompt: tuple[str, str, int] | None = None,
-        hint: list[tuple[str, str]] | None = None,
-    ) -> None:
+    def draw(self, prompt: tuple[str, str, int] | None = None, hint: list[tuple[str, str]] | None = None) -> None:
         scr = self.scr
         H, W = scr.getmaxyx()
         self.H, self.W = H, W

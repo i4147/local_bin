@@ -1,27 +1,28 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""rlater - a local-first, terminal-native "read it later" app.
+"""
+rlater - a local-first, terminal-native "read it later" app.
 
-Save a URL into a local SQLite database, strip the page down to its readable
-core (Reader-Mode style), and read it later in your terminal through `less`.
+Save a URL into a local SQLite database, strip the page down to its
+readable core (Reader-Mode style), and read it later in your terminal
+through `less`.
 
-Requires Python 3.12+. Standard library only (SQLite FTS5 is used for search
-when your Python's SQLite build has it, which almost all do).
+Requires Python 3.12+.
+Standard library only (SQLite FTS5 is used for search when your
+Python's SQLite build has it, which almost all do).
 
-Quick start
------------
-    rlater add https://example.com/some-article        # save
-    echo https://example.com/post | rlater add          # pipe a URL in
-    xclip -o | rlater add -t to-read                    # or pbpaste on macOS
-    curl -s URL | rlater add --html - URL               # you fetched the HTML
-    rlater ls                                           # unread queue
-    rlater read 3                                       # read #3 in $PAGER
-    rlater read                                         # read the oldest unread
-    rlater search "sqlite wal"                          # full-text search
-    rlater ls --ids -t python | xargs rlater archive    # scripting-friendly
+Quick start ----------- rlater add https://example.com/some-article #
+save echo https://example.com/post | rlater add # pipe a URL in xclip
+-o | rlater add -t to-read # or pbpaste on macOS curl -s URL | rlater
+add --html - URL # you fetched the HTML rlater ls # unread queue
+rlater read 3 # read #3 in $PAGER rlater read # read the oldest unread
+rlater search "sqlite wal" # full-text search rlater ls --ids -t
+python | xargs rlater archive # scripting-friendly
 
 Data lives in $RLATER_DB, or $XDG_DATA_HOME/rlater/rlater.db
-(~/.local/share/rlater/rlater.db). Run `rlater COMMAND -h` for details.
+(~/.local/share/rlater/rlater.db).
+Run `rlater COMMAND -h` for details.
+
 """
 
 from __future__ import annotations
@@ -53,7 +54,6 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -190,13 +190,7 @@ def normalize_url(raw: str) -> str:
         msg = f"not an http(s) URL: {raw!r}"
         raise ValueError(msg)
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING_PARAM.match(k)]
-    return urlunsplit((
-        parts.scheme.lower(),
-        parts.netloc.lower(),
-        parts.path or "/",
-        urlencode(query),
-        "",
-    ))
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", urlencode(query), ""))
 
 
 def extract_urls(text: str) -> list[str]:
@@ -307,11 +301,7 @@ def fetch(url: str, opts: FetchOptions) -> Page:
                 except zlib.error as exc:
                     msg = f"bad compressed response: {exc}"
                     raise FetchError(msg) from exc
-            return Page(
-                resp.geturl(),
-                decode_html(raw, resp.headers.get_content_charset()),
-                content_type,
-            )
+            return Page(resp.geturl(), decode_html(raw, resp.headers.get_content_charset()), content_type)
     except HTTPError as exc:
         msg = f"HTTP {exc.code} {exc.reason}"
         raise FetchError(msg) from exc
@@ -535,20 +525,7 @@ POS_TOKENS: Final = frozenset([
 TOKEN_SPLIT: Final = re.compile(r"[^a-z0-9]+")
 HIDDEN_STYLE: Final = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
 SCORE_TAGS: Final = frozenset({"p", "pre", "td", "blockquote"})
-TAG_WEIGHT: Final = {
-    "article": 10.0,
-    "div": 5.0,
-    "section": 3.0,
-    "pre": 3.0,
-    "blockquote": 3.0,
-    "td": 3.0,
-    "form": -3.0,
-    "ul": -3.0,
-    "ol": -3.0,
-    "dl": -3.0,
-    "li": -3.0,
-    "address": -3.0,
-    "th": -5.0,}  # fmt: skip
+TAG_WEIGHT: Final = {"article": 10.0, "div": 5.0, "section": 3.0, "pre": 3.0, "blockquote": 3.0, "td": 3.0, "form": -3.0, "ul": -3.0, "ol": -3.0, "dl": -3.0, "li": -3.0, "address": -3.0, "th": -5.0}  # fmt: skip
 
 
 def class_tokens(node: Node) -> set[str]:
@@ -789,10 +766,7 @@ class Renderer:
             md = sub.markdown()
             if md:
                 self.flush()
-                self.blocks.append((
-                    "quote",
-                    "\n".join(f"> {ln}" if ln else ">" for ln in md.splitlines()),
-                ))
+                self.blocks.append(("quote", "\n".join(f"> {ln}" if ln else ">" for ln in md.splitlines())))
         elif tag == "hr":
             self.flush()
             self.blocks.append(("p", "---"))
@@ -922,24 +896,11 @@ def extract(page_text: str, url: str, final_url: str) -> Extracted:
             title = doc_title or h1
     title = title or host or url
 
-    author = first_meta(
-        meta,
-        "author",
-        "article:author",
-        "parsely-author",
-        "dc.creator",
-        "twitter:creator",
-    )
+    author = first_meta(meta, "author", "article:author", "parsely-author", "dc.creator", "twitter:creator")
     if author.startswith("http"):
         author = ""
     published = first_meta(
-        meta,
-        "article:published_time",
-        "og:published_time",
-        "datepublished",
-        "date",
-        "dc.date",
-        "pubdate",
+        meta, "article:published_time", "og:published_time", "datepublished", "date", "dc.date", "pubdate"
     ) or (time_node.attr("datetime") if time_node else "")
     if re.match(r"^\d{4}-\d{2}-\d{2}", published):
         published = published[:10]
@@ -1127,9 +1088,7 @@ class Library:
 
     def pick(self, mode: str) -> int | None:
         base = "SELECT id FROM articles WHERE read_at IS NULL AND archived = 0"
-        order = {
-            "oldest": "ORDER BY added_at ASC, id ASC", "newest": "ORDER BY added_at DESC, id DESC",
-            "random": "ORDER BY RANDOM()", "shortest": "ORDER BY word_count ASC"}[mode]  # fmt: skip
+        order = {"oldest": "ORDER BY added_at ASC, id ASC", "newest": "ORDER BY added_at DESC, id DESC", "random": "ORDER BY RANDOM()", "shortest": "ORDER BY word_count ASC"}[mode]  # fmt: skip
         row = self.conn.execute(f"{base} {order} LIMIT 1").fetchone()
         return None if row is None else int(row["id"])
 
@@ -1138,37 +1097,23 @@ class Library:
         stamp = now_iso()
         with self.conn:
             if article_id is None:
-                cur = self.conn.execute(
-                    "INSERT INTO articles (url, final_url, title, author, site, published, content, "
-                    "word_count, added_at, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (ex.url, ex.final_url, ex.title, ex.author, ex.site, ex.published, ex.content, ex.word_count, stamp,
-                     stamp),
-                )  # fmt: skip
+                cur = self.conn.execute("INSERT INTO articles (url, final_url, title, author, site, published, content, " "word_count, added_at, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?)", (ex.url, ex.final_url, ex.title, ex.author, ex.site, ex.published, ex.content, ex.word_count, stamp, stamp))  # fmt: skip
                 assert cur.lastrowid is not None
                 return cur.lastrowid
-            self.conn.execute(
-                "UPDATE articles SET final_url=?, title=?, author=?, site=?, published=?, content=?, "
-                "word_count=?, fetched_at=? WHERE id=?",
-                (ex.final_url, ex.title, ex.author, ex.site, ex.published, ex.content, ex.word_count, stamp,
-                 article_id),
-            )  # fmt: skip
+            self.conn.execute("UPDATE articles SET final_url=?, title=?, author=?, site=?, published=?, content=?, " "word_count=?, fetched_at=? WHERE id=?", (ex.final_url, ex.title, ex.author, ex.site, ex.published, ex.content, ex.word_count, stamp, article_id))  # fmt: skip
             return article_id
 
     def add_tags(self, article_id: int, tags: Sequence[str]) -> None:
         "Add tags."
         with self.conn:
             self.conn.executemany(
-                "INSERT OR IGNORE INTO tags (article_id, tag) VALUES (?, ?)",
-                [(article_id, t) for t in tags],
+                "INSERT OR IGNORE INTO tags (article_id, tag) VALUES (?, ?)", [(article_id, t) for t in tags]
             )
 
     def remove_tags(self, article_id: int, tags: Sequence[str]) -> None:
         "Remove tags."
         with self.conn:
-            self.conn.executemany(
-                "DELETE FROM tags WHERE article_id = ? AND tag = ?",
-                [(article_id, t) for t in tags],
-            )
+            self.conn.executemany("DELETE FROM tags WHERE article_id = ? AND tag = ?", [(article_id, t) for t in tags])
 
     def apply_flag(self, action: str, ids: Sequence[int]) -> int:
         "Apply flag."
@@ -1177,8 +1122,7 @@ class Library:
         with self.conn:
             for article_id in ids:
                 cur = self.conn.execute(
-                    f"UPDATE articles SET {clause} WHERE id = :id",
-                    {"id": article_id, "now": now_iso()},
+                    f"UPDATE articles SET {clause} WHERE id = :id", {"id": article_id, "now": now_iso()}
                 )
                 changed += cur.rowcount
         return changed
@@ -1206,9 +1150,7 @@ class Library:
                     "WHERE articles_fts MATCH ? ORDER BY bm25(articles_fts, 8.0, 1.0, 2.0, 1.0) LIMIT ?",
                     (mark[0], mark[1], match, limit),
                 )
-                return [
-                    Hit(r["id"], r["title"], r["site"], bool(r["archived"]), clean_ws(r["snip"] or "")) for r in cur
-                ]  # fmt: skip
+                return [Hit(r["id"], r["title"], r["site"], bool(r["archived"]), clean_ws(r["snip"] or "")) for r in cur]  # fmt: skip
             except sqlite3.OperationalError as exc:
                 die(f"bad search query ({exc}); try again without --raw")
         tokens = query.lower().split()
@@ -1223,15 +1165,7 @@ class Library:
             text = clean_ws(r["content"])
             pos = text.lower().find(tokens[0])
             start = max(pos - 60, 0) if pos >= 0 else 0
-            hits.append(
-                Hit(
-                    r["id"],
-                    r["title"],
-                    r["site"],
-                    bool(r["archived"]),
-                    text[start : start + 160],
-                )
-            )
+            hits.append(Hit(r["id"], r["title"], r["site"], bool(r["archived"]), text[start : start + 160]))
         return hits
 
 
@@ -1256,25 +1190,13 @@ def render_terminal(row: sqlite3.Row, tags: Sequence[str], width: int, style: St
         return LINK_RE.sub(repl, text)
 
     def wrap(text: str, initial: str = "", subsequent: str = "") -> str:
-        return textwrap.fill(
-            text,
-            width=width,
-            initial_indent=initial,
-            subsequent_indent=subsequent,
-            break_long_words=False,
-            break_on_hyphens=False,
-        )  # fmt: skip
+        return textwrap.fill(text, width=width, initial_indent=initial, subsequent_indent=subsequent, break_long_words=False, break_on_hyphens=False)  # fmt: skip
 
     out: list[str] = []
 
     # Header -----------------------------------------------------------------
     out.append(style(wrap(row["title"]), "1"))
-    bits = [
-        row["site"],
-        row["author"],
-        row["published"],
-        f"{reading_minutes(row['word_count'])} min read",
-    ]
+    bits = [row["site"], row["author"], row["published"], f"{reading_minutes(row['word_count'])} min read"]
     out.append(style(" · ".join(b for b in bits if b), "2"))
     out.append(style(row["url"], "2", "4"))
     if tags:
@@ -1503,19 +1425,9 @@ def cmd_add(lib: Library, args: argparse.Namespace) -> int:
             die("no URLs found on stdin", 2)
     else:
         urls = [u for chunk in urls for u in (extract_urls(chunk) or [chunk])]
-    ids, failures = add_urls(
-        lib,
-        dedupe(urls),
-        tags=normalize_tags(args.tag),
-        star=args.star,
-        force=args.force,
-        opts=fetch_options(args),
-        html_override=html_override,
-        title=args.title,
-    )  # fmt: skip
+    ids, failures = add_urls(lib, dedupe(urls), tags=normalize_tags(args.tag), star=args.star, force=args.force, opts=fetch_options(args), html_override=html_override, title=args.title)  # fmt: skip
     if args.read and ids:
-        do_read(lib, ids[:1] if len(ids) == 1 else ids, width=terminal_width(None), no_color=False, links=False,
-                use_pager=True, mark=True, archive=False, raw=False)  # fmt: skip
+        do_read(lib, ids[:1] if len(ids) == 1 else ids, width=terminal_width(None), no_color=False, links=False, use_pager=True, mark=True, archive=False, raw=False)  # fmt: skip
     return 1 if failures else 0
 
 
@@ -1531,14 +1443,7 @@ def cmd_import(lib: Library, args: argparse.Namespace) -> int:
     if not urls:
         die("no URLs found in input")
     print(f"importing {len(urls)} URLs…", file=sys.stderr)
-    _, failures = add_urls(
-        lib,
-        urls,
-        tags=normalize_tags(args.tag),
-        star=False,
-        force=False,
-        opts=fetch_options(args),
-    )
+    _, failures = add_urls(lib, urls, tags=normalize_tags(args.tag), star=False, force=False, opts=fetch_options(args))
     return 1 if failures else 0
 
 
@@ -1567,12 +1472,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
     if args.max_minutes:
         where.append("a.word_count <= ?")
         params.append(args.max_minutes * WORDS_PER_MINUTE)
-    order = {
-        "newest": "a.added_at DESC, a.id DESC",
-        "oldest": "a.added_at ASC, a.id ASC",
-        "title": "a.title COLLATE NOCASE",
-        "longest": "a.word_count DESC",
-        "shortest": "a.word_count ASC",}[args.sort]  # fmt: skip
+    order = {"newest": "a.added_at DESC, a.id DESC", "oldest": "a.added_at ASC, a.id ASC", "title": "a.title COLLATE NOCASE", "longest": "a.word_count DESC", "shortest": "a.word_count ASC"}[args.sort]  # fmt: skip
     sql = (
         "SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, "
         "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags "
@@ -1588,10 +1488,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         return 0
     if args.json:
         payload = [
-            {
-                **{k: r[k] for k in r if k != "tags"},
-                "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else [],
-            }
+            {**{k: r[k] for k in r if k != "tags"}, "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else []}
             for r in rows
         ]
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
@@ -1616,18 +1513,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
     return 0
 
 
-def do_read(
-    lib: Library,
-    ids: Sequence[int],
-    *,
-    width: int,
-    no_color: bool,
-    links: bool,
-    use_pager: bool,
-    mark: bool,
-    archive: bool,
-    raw: bool,
-) -> int:  # fmt: skip
+def do_read(lib: Library, ids: Sequence[int], *, width: int, no_color: bool, links: bool, use_pager: bool, mark: bool, archive: bool, raw: bool) -> int:  # fmt: skip
     rows = lib.get(ids)
     if not rows:
         return 1
@@ -1655,17 +1541,7 @@ def cmd_read(lib: Library, args: argparse.Namespace) -> int:
         if picked is None:
             die("nothing unread - the queue is empty")
         ids = [picked]
-    return do_read(
-        lib,
-        ids,
-        width=terminal_width(args.width),
-        no_color=args.no_color,
-        links=args.links,
-        use_pager=not args.no_pager,
-        mark=not args.no_mark,
-        archive=args.archive,
-        raw=args.raw,
-    )  # fmt: skip
+    return do_read(lib, ids, width=terminal_width(args.width), no_color=args.no_color, links=args.links, use_pager=not args.no_pager, mark=not args.no_mark, archive=args.archive, raw=args.raw)  # fmt: skip
 
 
 def cmd_search(lib: Library, args: argparse.Namespace) -> int:
@@ -1685,10 +1561,7 @@ def cmd_search(lib: Library, args: argparse.Namespace) -> int:
         if hit.snippet:
             print(
                 textwrap.fill(
-                    hit.snippet,
-                    width=terminal_width(None),
-                    initial_indent="      ",
-                    subsequent_indent="      ",
+                    hit.snippet, width=terminal_width(None), initial_indent="      ", subsequent_indent="      "
                 )
             )
     return 0
@@ -1740,10 +1613,7 @@ def cmd_rm(lib: Library, args: argparse.Namespace) -> int:
             die("refusing to delete without --yes when not interactive")
         for r in rows:
             print(f"  #{r['id']}  {truncate(r['title'], 70)}")
-        if input(f"delete {len(rows)} article(s)? [y/N] ").strip().lower() not in (
-            "y",
-            "yes",
-        ):
+        if input(f"delete {len(rows)} article(s)? [y/N] ").strip().lower() not in ("y", "yes"):
             print("aborted")
             return 1
     print(f"deleted {lib.delete([r['id'] for r in rows])} article(s)")
@@ -1778,14 +1648,7 @@ def slugify(text: str, limit: int = 60) -> str:
 
 
 def front_matter(row: sqlite3.Row, tags: Sequence[str]) -> str:
-    fields = {
-        "title": row["title"],
-        "url": row["url"],
-        "site": row["site"],
-        "author": row["author"],
-        "published": row["published"],
-        "saved": row["added_at"],
-        "tags": list(tags),}  # fmt: skip
+    fields = {"title": row["title"], "url": row["url"], "site": row["site"], "author": row["author"], "published": row["published"], "saved": row["added_at"], "tags": list(tags)}  # fmt: skip
     return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items()) + "\n---\n"
 
 
@@ -1808,22 +1671,12 @@ def cmd_export(lib: Library, args: argparse.Namespace) -> int:
         else:
             sys.stdout.write(text)
         return 0
-    docs = [
-        (
-            r,
-            f"{front_matter(r, lib.tags_of(r['id']))}\n# {r['title']}\n\n{r['content']}\n",
-        )
-        for r in rows
-    ]
+    docs = [(r, f"{front_matter(r, lib.tags_of(r['id']))}\n# {r['title']}\n\n{r['content']}\n") for r in rows]
     if args.out:
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
         for r, body in docs:
-            atomic_write(
-                (out_dir / f"{r['id']:04d}-{slugify(r['title'])}.md"),
-                body,
-                encoding="utf-8",
-            )
+            atomic_write((out_dir / f"{r['id']:04d}-{slugify(r['title'])}.md"), body, encoding="utf-8")
         print(f"wrote {len(docs)} files to {out_dir}", file=sys.stderr)
     else:
         sys.stdout.write("\n\n".join(body for _, body in docs))
@@ -1883,139 +1736,52 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
     net = argparse.ArgumentParser(add_help=False)
-    net.add_argument(
-        "--timeout",
-        type=float,
-        default=20.0,
-        metavar="SEC",
-        help="network timeout (default: 20)",
-    )
-    net.add_argument(
-        "--max-size",
-        type=float,
-        default=10.0,
-        metavar="MB",
-        help="max page size (default: 10)",
-    )
-    net.add_argument(
-        "--user-agent",
-        default=os.environ.get("RLATER_USER_AGENT", DEFAULT_UA),
-        metavar="UA",
-    )
+    net.add_argument("--timeout", type=float, default=20.0, metavar="SEC", help="network timeout (default: 20)")
+    net.add_argument("--max-size", type=float, default=10.0, metavar="MB", help="max page size (default: 10)")
+    net.add_argument("--user-agent", default=os.environ.get("RLATER_USER_AGENT", DEFAULT_UA), metavar="UA")
     net.add_argument("-j", "--jobs", type=int, default=4, help="parallel downloads (default: 4)")
 
-    def command(name: str, func: Callable[[Library, argparse.Namespace], int], *, aliases: Sequence[str] = (),
-                parents: Sequence[argparse.ArgumentParser] = (), help_: str) -> argparse.ArgumentParser:  # fmt: skip
-        p = sub.add_parser(
-            name,
-            aliases=list(aliases),
-            parents=list(parents),
-            help=help_,
-            description=help_,
-        )
+    def command(name: str, func: Callable[[Library, argparse.Namespace], int], *, aliases: Sequence[str] = (), parents: Sequence[argparse.ArgumentParser] = (), help_: str) -> argparse.ArgumentParser:  # fmt: skip
+        p = sub.add_parser(name, aliases=list(aliases), parents=list(parents), help=help_, description=help_)
         p.set_defaults(func=func)
         return p
 
-    p = command(
-        "add",
-        cmd_add,
-        aliases=["a"],
-        parents=[net],
-        help_="save URLs (arguments, or piped on stdin)",
-    )
-    p.add_argument(
-        "urls",
-        nargs="*",
-        metavar="URL",
-        help="URLs to save; '-' or nothing reads stdin",
-    )
-    p.add_argument(
-        "-t",
-        "--tag",
-        action="append",
-        default=[],
-        help="tag(s); repeat or comma-separate",
-    )
+    p = command("add", cmd_add, aliases=["a"], parents=[net], help_="save URLs (arguments, or piped on stdin)")
+    p.add_argument("urls", nargs="*", metavar="URL", help="URLs to save; '-' or nothing reads stdin")
+    p.add_argument("-t", "--tag", action="append", default=[], help="tag(s); repeat or comma-separate")
     p.add_argument("-s", "--star", action="store_true", help="star the article")
     p.add_argument("-f", "--force", action="store_true", help="re-download if already saved")
     p.add_argument("--title", help="override the detected title")
-    p.add_argument(
-        "--html",
-        metavar="FILE",
-        help="use this HTML ('-' = stdin) instead of downloading URL",
-    )
-    p.add_argument(
-        "-r",
-        "--read",
-        action="store_true",
-        help="open it in the pager right after saving",
-    )
+    p.add_argument("--html", metavar="FILE", help="use this HTML ('-' = stdin) instead of downloading URL")
+    p.add_argument("-r", "--read", action="store_true", help="open it in the pager right after saving")
 
     p = command(
-        "import",
-        cmd_import,
-        parents=[net],
-        help_="bulk-add URLs from a text file or a bookmarks/Pocket HTML export",
+        "import", cmd_import, parents=[net], help_="bulk-add URLs from a text file or a bookmarks/Pocket HTML export"
     )
     p.add_argument("file", help="file path, or '-' for stdin")
     p.add_argument("-t", "--tag", action="append", default=[], help="tag every imported article")
 
-    p = command(
-        "ls",
-        cmd_list,
-        aliases=["list"],
-        help_="list saved articles (default: unread queue)",
-    )
+    p = command("ls", cmd_list, aliases=["list"], help_="list saved articles (default: unread queue)")
     p.add_argument("-a", "--all", action="store_true", help="include archived")
     p.add_argument("--archived", action="store_true", help="only archived")
     p.add_argument("-u", "--unread", action="store_true", help="only unread")
     p.add_argument("--read", action="store_true", help="only already-read")
     p.add_argument("--starred", action="store_true", help="only starred")
-    p.add_argument(
-        "-t",
-        "--tag",
-        action="append",
-        default=[],
-        help="filter by tag (repeat for AND)",
-    )
+    p.add_argument("-t", "--tag", action="append", default=[], help="filter by tag (repeat for AND)")
     p.add_argument("--site", help="filter by site name (substring)")
-    p.add_argument(
-        "--max-minutes",
-        type=int,
-        metavar="N",
-        help="only articles up to N minutes long",
-    )
-    p.add_argument(
-        "--sort",
-        choices=["newest", "oldest", "title", "longest", "shortest"],
-        default="newest",
-    )
+    p.add_argument("--max-minutes", type=int, metavar="N", help="only articles up to N minutes long")
+    p.add_argument("--sort", choices=["newest", "oldest", "title", "longest", "shortest"], default="newest")
     p.add_argument("-n", "--limit", type=int, default=0, metavar="N", help="max rows")
     p.add_argument("--ids", action="store_true", help="print only ids (for xargs)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--no-color", action="store_true")
 
-    p = command(
-        "read",
-        cmd_read,
-        aliases=["r"],
-        help_="read articles in a pager (no id: next unread)",
-    )
+    p = command("read", cmd_read, aliases=["r"], help_="read articles in a pager (no id: next unread)")
     p.add_argument("ids", nargs="*", metavar="ID", help="ids, ranges (3-7), or '-' for stdin")
-    p.add_argument("--pick", choices=["oldest", "newest", "random", "shortest"], default="oldest",
-                   help="which unread article to open when no id is given")  # fmt: skip
+    p.add_argument("--pick", choices=["oldest", "newest", "random", "shortest"], default="oldest", help="which unread article to open when no id is given")  # fmt: skip
     p.add_argument("-w", "--width", type=int, help="wrap width (default: terminal width, max 80)")
-    p.add_argument(
-        "-l",
-        "--links",
-        action="store_true",
-        help="number links and list them at the end",
-    )
-    p.add_argument(
-        "--no-pager",
-        action="store_true",
-        help="print to stdout instead of using a pager",
-    )
+    p.add_argument("-l", "--links", action="store_true", help="number links and list them at the end")
+    p.add_argument("--no-pager", action="store_true", help="print to stdout instead of using a pager")
     p.add_argument("--no-color", action="store_true")
     p.add_argument("--no-mark", action="store_true", help="don't mark as read")
     p.add_argument("--archive", action="store_true", help="archive after reading")
@@ -2024,11 +1790,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("search", cmd_search, aliases=["s"], help_="full-text search (titles + bodies)")
     p.add_argument("query", nargs="+")
     p.add_argument("-n", "--limit", type=int, default=20)
-    p.add_argument(
-        "--raw",
-        action="store_true",
-        help='pass the query straight to FTS5 (AND/OR/NEAR, "phrases")',
-    )
+    p.add_argument("--raw", action="store_true", help='pass the query straight to FTS5 (AND/OR/NEAR, "phrases")')
     p.add_argument("--no-color", action="store_true")
 
     for name, (_, past) in FLAG_ACTIONS.items():
@@ -2046,12 +1808,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ids", nargs="+", metavar="ID")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
 
-    p = command(
-        "refetch",
-        cmd_refetch,
-        parents=[net],
-        help_="re-download and re-extract articles",
-    )
+    p = command("refetch", cmd_refetch, parents=[net], help_="re-download and re-extract articles")
     p.add_argument("ids", nargs="*", metavar="ID")
     p.add_argument("--all", action="store_true")
 

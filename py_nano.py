@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Nano-like terminal Python editor and debugger."""
+"""
+Nano-like terminal Python editor and debugger.
+
+"""
 
 from __future__ import annotations
 import ast
@@ -14,7 +17,6 @@ import sys
 import threading
 import time
 from typing import Any
-
 
 try:
     import curses
@@ -258,11 +260,7 @@ class PythonDebugger(bdb.Bdb):
         self.filename = filename
         try:
             code = compile(Path(filename).read_text(encoding="utf-8"), filename, "exec")
-            globals_dict = {
-                "__name__": "__main__",
-                "__file__": filename,
-                "__builtins__": __builtins__,
-            }
+            globals_dict = {"__name__": "__main__", "__file__": filename, "__builtins__": __builtins__}
             sys.settrace(self.trace_dispatch)
             exec(code, globals_dict, globals_dict)
         except Exception as exc:
@@ -330,10 +328,7 @@ class NanoPythonEditor:
             data = {}
             if self.position_file.exists():
                 data = json.loads(self.position_file.read_text(encoding="utf-8"))
-            data[str(Path(self.filename).resolve())] = {
-                "cursor": self.buffer.pos(),
-                "top_line": self.top_line,
-            }
+            data[str(Path(self.filename).resolve())] = {"cursor": self.buffer.pos(), "top_line": self.top_line}
             self.position_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
         except (OSError, json.JSONDecodeError):
             pass
@@ -406,9 +401,7 @@ class NanoPythonEditor:
         self.debug_output = []
         self.debugger = PythonDebugger()
         self.debug_thread = threading.Thread(
-            target=self.debugger.run_script,
-            args=(str(Path(self.filename).resolve()),),
-            daemon=True,
+            target=self.debugger.run_script, args=(str(Path(self.filename).resolve()),), daemon=True
         )
         self.debug_thread.start()
         self.status = "Debugger running"

@@ -21,7 +21,6 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-
 CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")
 SKIP_DIRS: set[str] = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}
 console = Console(stderr=True)
@@ -112,12 +111,7 @@ def analyze_file(path: str) -> dict:
         tree = ast.parse(source, filename=path)
     except (SyntaxError, UnicodeDecodeError, OSError) as exc:
         return {"path": path, "error": f"{type(exc).__name__}: {exc}"}
-    return {
-        "path": path,
-        "error": None,
-        "symbols": extract_symbols(tree),
-        "lines": significant_lines(source),
-    }
+    return {"path": path, "error": None, "symbols": extract_symbols(tree), "lines": significant_lines(source)}
 
 
 def collect_files(inputs: list[str]) -> list[str]:
@@ -171,20 +165,12 @@ def compare_pair(a: dict, b: dict) -> dict:
     symbols = {}
     for cat in CATEGORIES:
         sa, sb = a["symbols"][cat], b["symbols"][cat]
-        symbols[cat] = {
-            "common": sorted(sa & sb),
-            "only_in_first": sorted(sa - sb),
-            "only_in_second": sorted(sb - sa),
-        }
+        symbols[cat] = {"common": sorted(sa & sb), "only_in_first": sorted(sa - sb), "only_in_second": sorted(sb - sa)}
     la, lb = a["lines"], b["lines"]
     return {
         "mode": "pairwise",
         "symbols": symbols,
-        "lines": {
-            "common": len(la & lb),
-            "only_in_first": len(la - lb),
-            "only_in_second": len(lb - la),
-        },
+        "lines": {"common": len(la & lb), "only_in_first": len(la - lb), "only_in_second": len(lb - la)},
     }
 
 

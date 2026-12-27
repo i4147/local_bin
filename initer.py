@@ -3,23 +3,19 @@
 """
 Multi-template script / code initializer.
 
-Creates a new file from a built-in template. The template is picked
-automatically from the target filename's extension or exact name
-(e.g. ``Makefile``), or explicitly via a flag or ``--template NAME``.
+Creates a new file from a built-in template.
+The template is picked automatically from the target filename's
+extension or exact name (e.g.
+Makefile), or explicitly via a flag or --template NAME.
 
-Examples
---------
-    initer.py app.py                  # Python argparse CLI  (auto)
-    initer.py app.py -t               # Typer + Loguru + Rich
-    initer.py lib.rs                  # Rust single-file
-    initer.py index.html              # HTML5 skeleton
-    initer.py style.css               # modern CSS
-    initer.py Makefile                # Makefile skeleton
-    initer.py foo -r                  # Rust, appends .rs
-    initer.py --template rust foo     # same
-    initer.py --template-file ./x.tmpl out.txt
-    initer.py -l                      # list all templates
-    initer.py -l --as-json            # machine-readable
+Examples -------- initer.py app.py # Python argparse CLI (auto)
+initer.py app.py -t # Typer + Loguru + Rich initer.py lib.rs # Rust
+single-file initer.py index.html # HTML5 skeleton initer.py style.css
+# modern CSS initer.py Makefile # Makefile skeleton initer.py foo -r #
+Rust, appends .rs initer.py --template rust foo # same initer.py
+--template-file ./x.tmpl out.txt initer.py -l # list all templates
+initer.py -l --as-json # machine-readable
+
 """
 
 from __future__ import annotations
@@ -40,7 +36,6 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -885,13 +880,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         default_desc="A Rust single-file utility.",
         flag=("-r", "--rust"),
         comment="//",
-        check=(
-            "rustc",
-            "--edition=2021",
-            "--emit=metadata",
-            "--crate-type=lib",
-            "__PATH__",
-        ),
+        check=("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "__PATH__"),
         formatter=("rustfmt",),
     ),
     "js": TemplateSpec(
@@ -1076,12 +1065,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         default_desc="A YAML document.",
         flag=("--yaml",),
         comment="#",
-        check=(
-            "python3",
-            "-c",
-            "import sys,yaml;yaml.safe_load(open(sys.argv[1]))",
-            "__PATH__",
-        ),
+        check=("python3", "-c", "import sys,yaml;yaml.safe_load(open(sys.argv[1]))", "__PATH__"),
     ),
     "toml": TemplateSpec(
         name="toml",
@@ -1091,12 +1075,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         default_desc="A TOML document.",
         flag=("--toml",),
         comment="#",
-        check=(
-            "python3",
-            "-c",
-            "import sys,tomllib;tomllib.load(open(sys.argv[1],'rb'))",
-            "__PATH__",
-        ),
+        check=("python3", "-c", "import sys,tomllib;tomllib.load(open(sys.argv[1],'rb'))", "__PATH__"),
     ),
     "ini": TemplateSpec(
         name="ini",
@@ -1227,12 +1206,7 @@ def get_git_config(key: str) -> str | None:
     if shutil.which("git") is None:
         return None
     try:
-        result = subprocess.run(
-            ["git", "config", "--get", key],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True, check=False)
     except OSError:
         return None
     if result.returncode == 0 and result.stdout.strip():
@@ -1244,13 +1218,7 @@ def run_cmd(cmd: Sequence[str], cwd: Path | None = None) -> tuple[bool, str]:
     if shutil.which(cmd[0]) is None:
         return True, f"skipped (not found): {cmd[0]}"
     try:
-        result = subprocess.run(
-            list(cmd),
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = subprocess.run(list(cmd), cwd=cwd, capture_output=True, text=True, check=False)
     except OSError as exc:
         return False, str(exc)
     if result.returncode != 0:
@@ -1331,21 +1299,12 @@ def _resolve_target(args: argparse.Namespace, spec: TemplateSpec) -> Path:
 def _print_diff(path: Path, old: str, new: str) -> None:
 
     diff = difflib.unified_diff(
-        old.splitlines(keepends=True),
-        new.splitlines(keepends=True),
-        fromfile=str(path),
-        tofile=str(path) + " (new)",
+        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path) + " (new)"
     )
     sys.stderr.writelines(diff)
 
 
-def _write_output(
-    args: argparse.Namespace,
-    target: Path,
-    content: str,
-    spec: TemplateSpec,
-    quiet: bool,
-) -> str:
+def _write_output(args: argparse.Namespace, target: Path, content: str, spec: TemplateSpec, quiet: bool) -> str:
     """Write content (respecting all output flags). Returns 'created'/'overwritten'/'unchanged'."""
     if args.stdout:
         sys.stdout.write(content)
@@ -1440,19 +1399,9 @@ def _maybe_git(path: Path, quiet: bool) -> None:
 
 
 def _maybe_hook(hook: str, path: Path, quiet: bool) -> None:
-    result = subprocess.run(
-        hook,
-        shell=True,
-        cwd=path.resolve().parent,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = subprocess.run(hook, shell=True, cwd=path.resolve().parent, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        print(
-            f"post-hook failed (exit {result.returncode}):\n{result.stderr}",
-            file=sys.stderr,
-        )
+        print(f"post-hook failed (exit {result.returncode}):\n{result.stderr}", file=sys.stderr)
     elif not quiet:
         print(f"post-hook ok: {hook}")
 
@@ -1526,35 +1475,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
-        "filename",
-        type=Path,
-        nargs="?",
-        help="Target filename. Extension or exact name selects the template.",
+        "filename", type=Path, nargs="?", help="Target filename. Extension or exact name selects the template."
     )
 
     # --- template selection (mutually exclusive, all optional) ---
     tmpl = parser.add_mutually_exclusive_group()
     for spec in TEMPLATES.values():
         if spec.flag:
-            tmpl.add_argument(
-                *spec.flag,
-                dest="template",
-                action="store_const",
-                const=spec.name,
-                help=spec.label,
-            )
-    tmpl.add_argument(
-        "--template",
-        dest="template",
-        metavar="NAME",
-        help="Select template by name (see --list).",
-    )
+            tmpl.add_argument(*spec.flag, dest="template", action="store_const", const=spec.name, help=spec.label)
+    tmpl.add_argument("--template", dest="template", metavar="NAME", help="Select template by name (see --list).")
 
-    parser.add_argument(
-        "--template-file",
-        metavar="PATH",
-        help="Render a custom template file (use '-' for stdin).",
-    )
+    parser.add_argument("--template-file", metavar="PATH", help="Render a custom template file (use '-' for stdin).")
 
     # --- global ---
     parser.add_argument("-V", "--version", action="store_true", help="Print version and exit.")
@@ -1575,28 +1506,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--shebang", metavar="STR", default=None, help="Override the shebang line.")
 
     # --- content ---
-    parser.add_argument(
-        "-d",
-        "--description",
-        default=None,
-        help="Description (default depends on template).",
-    )
+    parser.add_argument("-d", "--description", default=None, help="Description (default depends on template).")
     parser.add_argument("-A", "--author", default=None, help="Author name (default: git config).")
     parser.add_argument("-e", "--email", default=None, help="Author email (default: git config).")
     parser.add_argument("--year", type=int, default=None, help="Copyright year.")
     parser.add_argument(
-        "-E",
-        "--date",
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="Creation date (for reproducible output).",
+        "-E", "--date", default=None, metavar="YYYY-MM-DD", help="Creation date (for reproducible output)."
     )
     parser.add_argument(
-        "--var",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help="Extra template variable (repeatable).",
+        "--var", action="append", default=[], metavar="KEY=VALUE", help="Extra template variable (repeatable)."
     )
     parser.add_argument(
         "--license",
@@ -1606,35 +1524,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-I", "--title", default=None, help="Document title (HTML/Markdown).")
     parser.add_argument("--lang", default="en", help="HTML lang attribute (default: en).")
-    parser.add_argument(
-        "-O",
-        "--no-timestamp",
-        action="store_true",
-        help="Omit the creation date from templates.",
-    )
-    parser.add_argument(
-        "--no-config",
-        action="store_true",
-        help="Skip git config lookups for author/email.",
-    )
-    parser.add_argument(
-        "-M",
-        "--minimal",
-        action="store_true",
-        help="Strip TODO scaffolding lines from the output.",
-    )
+    parser.add_argument("-O", "--no-timestamp", action="store_true", help="Omit the creation date from templates.")
+    parser.add_argument("--no-config", action="store_true", help="Skip git config lookups for author/email.")
+    parser.add_argument("-M", "--minimal", action="store_true", help="Strip TODO scaffolding lines from the output.")
 
     # --- post-processing ---
     parser.add_argument("--check", action="store_true", help="Syntax-check the output.")
     parser.add_argument("-F", "--format", action="store_true", help="Run the language formatter.")
     parser.add_argument("--git", action="store_true", help="git init + add if not already in a repo.")
-    parser.add_argument(
-        "-p",
-        "--post-hook",
-        metavar="CMD",
-        default=None,
-        help="Shell command to run after writing.",
-    )
+    parser.add_argument("-p", "--post-hook", metavar="CMD", default=None, help="Shell command to run after writing.")
     parser.add_argument("-i", "--interactive", action="store_true", help="Prompt for missing values.")
     parser.add_argument("-P", "--open", action="store_true", help="Open the new file in $EDITOR.")
     parser.add_argument("-R", "--open-dir", action="store_true", help="Open the containing directory.")
@@ -1765,13 +1663,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             except OSError as exc:
                 _die(f"cannot read --template-file: {exc}")
         spec = TemplateSpec(
-            name="custom",
-            label="custom template",
-            ext="",
-            body=body,
-            default_desc="",
-            escape=esc_generic,
-            comment="#",
+            name="custom", label="custom template", ext="", body=body, default_desc="", escape=esc_generic, comment="#"
         )
     else:
         spec = resolve_template(args, target)

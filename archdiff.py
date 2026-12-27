@@ -1,5 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Compare the structure and contents of two tar, zip, or directory inputs."""
+"""
+Compare the structure and contents of two tar, zip, or directory
+inputs.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ import sys
 import tarfile
 from typing import BinaryIO
 import zipfile
-
 
 BUFFER_SIZE: int = 1024 * 1024
 DEFAULT_IGNORES: list[str] = [
@@ -182,29 +185,11 @@ def collect_tar(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[st
                         raise ArchdiffError(f"could not read tar entry {name!r}")
                     with stream:
                         size, digest = hash_stream(stream)
-                    entry = Entry(
-                        name,
-                        "file",
-                        size,
-                        digest,
-                        member.mode,
-                        member.mtime,
-                        member.uid,
-                        member.gid,
-                    )
+                    entry = Entry(name, "file", size, digest, member.mode, member.mtime, member.uid, member.gid)
                 else:
                     # Preserve structural differences for hardlinks and other
                     # special entries; their payloads are not regular file data.
-                    entry = Entry(
-                        name,
-                        "other",
-                        member.size,
-                        None,
-                        member.mode,
-                        member.mtime,
-                        member.uid,
-                        member.gid,
-                    )
+                    entry = Entry(name, "other", member.size, None, member.mode, member.mtime, member.uid, member.gid)
                 entries[name] = entry
     except ArchdiffError:
         raise
@@ -277,14 +262,7 @@ def strip_prefix(entries: dict[str, Entry], prefix: str) -> dict[str, Entry]:
     for name, entry in entries.items():
         new_name = name[len(prefix) + 1 :]
         result[new_name] = Entry(
-            new_name,
-            entry.kind,
-            entry.size,
-            entry.digest,
-            entry.mode,
-            entry.mtime,
-            entry.uid,
-            entry.gid,
+            new_name, entry.kind, entry.size, entry.digest, entry.mode, entry.mtime, entry.uid, entry.gid
         )
     return result
 
@@ -333,12 +311,7 @@ def compare(
                 identical += 1
 
         if differences:
-            changed.append({
-                "name": name,
-                "differences": differences,
-                "a": asdict(left),
-                "b": asdict(right),
-            })
+            changed.append({"name": name, "differences": differences, "a": asdict(left), "b": asdict(right)})
 
         if modes and left.mode is not None and right.mode is not None and left.mode != right.mode:
             mode_diffs.append({"name": name, "a": f"{left.mode:04o}", "b": f"{right.mode:04o}"})
@@ -347,11 +320,7 @@ def compare(
             delta = abs(left.mtime - right.mtime)
             tolerance = 2.0 if zip_tolerance else 0.0
             if delta > tolerance:
-                time_diffs.append({
-                    "name": name,
-                    "a": display_time(left.mtime),
-                    "b": display_time(right.mtime),
-                })
+                time_diffs.append({"name": name, "a": display_time(left.mtime), "b": display_time(right.mtime)})
 
         if (
             owners
@@ -421,11 +390,7 @@ def text_report(
         print(f"ONLY IN A   {len(result['only_in_a'])}  {short_list(result['only_in_a'])}")
     if result["only_in_b"]:
         print(f"ONLY IN B   {len(result['only_in_b'])}  {short_list(result['only_in_b'])}")
-    for title, key in (
-        ("MODE", "mode_differences"),
-        ("TIME", "time_differences"),
-        ("OWNER", "owner_differences"),
-    ):
+    for title, key in (("MODE", "mode_differences"), ("TIME", "time_differences"), ("OWNER", "owner_differences")):
         items = result[key]
         if items:
             print(f"{title}        {len(items)}")
@@ -439,8 +404,7 @@ def text_report(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="archdiff",
-        description="Compare files and selected metadata in two archives or directories.",
+        prog="archdiff", description="Compare files and selected metadata in two archives or directories."
     )
     parser.add_argument("a", help="first tar, zip, or directory")
     parser.add_argument("b", help="second tar, zip, or directory")

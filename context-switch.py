@@ -3,19 +3,23 @@
 """
 switch — start and manage local development projects.
 
-Python 3.11+. Linux MVP.
+Python 3.11+.
+Linux MVP.
 
-Shell integration is required for `switch <project>` to change your shell's
-directory and environment:
+Shell integration is required for `switch <project>` to change your
+shell's directory and environment:
 
-    eval "$(switch init --shell bash)"   # add to ~/.bashrc
-    eval "$(switch init --shell zsh)"    # add to ~/.zshrc
+eval "$(switch init --shell bash)" # add to ~/.bashrc eval "$(switch
+init --shell zsh)" # add to ~/.zshrc
 
-Then use `switch shop`. The integration is printed, never written to your
-shell configuration automatically. Progress goes to stderr; the shell snippet
-goes to stdout. Use `switch shop --plain` for a human-readable report instead.
+Then use `switch shop`.
+The integration is printed, never written to your shell configuration
+automatically.
+Progress goes to stderr; the shell snippet goes to stdout.
+Use `switch shop --plain` for a human-readable report instead.
 
 Project files live in ~/.config/switch/projects/*.toml by default.
+
 """
 
 from __future__ import annotations
@@ -34,7 +38,6 @@ import sys
 import time
 import tomllib
 from typing import Any
-
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "switch" / "projects"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "switch"
@@ -219,13 +222,7 @@ def run_setup(cfg: dict[str, Any], state: dict[str, Any], env: dict[str, str]) -
 
     info(f"{cfg['name']}: running setup hook")
     result = subprocess.run(
-        str(command),
-        shell=True,
-        cwd=directory,
-        env=env,
-        stdin=None,
-        stdout=sys.stderr,
-        stderr=sys.stderr,
+        str(command), shell=True, cwd=directory, env=env, stdin=None, stdout=sys.stderr, stderr=sys.stderr
     )
     if result.returncode:
         raise SwitchError(f"{cfg['name']}: setup hook failed with exit code {result.returncode}")
@@ -320,26 +317,14 @@ def docker_base(cfg: dict[str, Any], service: dict[str, Any]) -> list[str]:
         compose_path = Path(cfg["project"]["dir"]) / compose_path
     if not compose_path.is_file():
         raise SwitchError(f"{cfg['name']}: compose file not found: {compose_path}")
-    return [
-        docker,
-        "compose",
-        "-p",
-        cfg["name"],
-        "-f",
-        str(compose_path),
-    ]
+    return [docker, "compose", "-p", cfg["name"], "-f", str(compose_path)]
 
 
 def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set[str]:
     command = docker_base(cfg, service) + ["ps", "--services", "--filter", "status=running"]
     try:
         result = subprocess.run(
-            command,
-            cwd=cfg["project"]["dir"],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=8,
+            command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SwitchError(f"{cfg['name']}: cannot query Docker Compose: {exc}") from exc
@@ -351,10 +336,7 @@ def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set
 
 
 def start_docker_service(
-    cfg: dict[str, Any],
-    service_name: str,
-    service: dict[str, Any],
-    state: dict[str, Any],
+    cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]
 ) -> None:
     compose_name = str(service["service"])
     running = docker_running_services(cfg, service)
@@ -364,12 +346,7 @@ def start_docker_service(
         info(f"{cfg['name']}.{service_name}: starting Docker service")
         command = docker_base(cfg, service) + ["up", "-d", compose_name]
         result = subprocess.run(
-            command,
-            cwd=cfg["project"]["dir"],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=60,
+            command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
         )
         if result.returncode:
             detail = result.stderr.strip().splitlines()
@@ -389,11 +366,7 @@ def start_docker_service(
 
 
 def start_process_service(
-    cfg: dict[str, Any],
-    service_name: str,
-    service: dict[str, Any],
-    state: dict[str, Any],
-    env: dict[str, str],
+    cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any], env: dict[str, str]
 ) -> None:
     entry = project_state(state, cfg["name"])
     services = entry.setdefault("services", {})
@@ -477,12 +450,7 @@ def stop_process(record: dict[str, Any]) -> None:
             pass
 
 
-def check_declared_port(
-    cfg: dict[str, Any],
-    service_name: str,
-    service: dict[str, Any],
-    state: dict[str, Any],
-) -> None:
+def check_declared_port(cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]) -> None:
     port = service.get("port")
     if not port:
         return
@@ -504,11 +472,7 @@ def check_declared_port(
         )
 
 
-def prepare_project(
-    cfg: dict[str, Any],
-    state: dict[str, Any],
-    no_services: bool,
-) -> tuple[dict[str, str], list[str]]:
+def prepare_project(cfg: dict[str, Any], state: dict[str, Any], no_services: bool) -> tuple[dict[str, str], list[str]]:
     directory = Path(cfg["project"]["dir"])
     if not directory.is_dir():
         raise SwitchError(f"{cfg['name']}: project directory does not exist: {directory}")
@@ -667,8 +631,7 @@ def shell_init(shell: str) -> str:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="switch",
-        description="Start a configured project; use `switch init --shell bash` first.",
+        prog="switch", description="Start a configured project; use `switch init --shell bash` first."
     )
     parser.add_argument("target", nargs="?", help="project name, status, down, ls, or init")
     parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)

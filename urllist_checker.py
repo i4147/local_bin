@@ -1,13 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Batch-check user-supplied HTTP(S) URLs using pycurl.
+"""
+Batch-check user-supplied HTTP(S) URLs using pycurl.
 
 Install: python -m pip install pycurl
 
 Examples:
-    python urllist_check.py urls.txt --concurrency 20 --per-host 2
-    cat urls.txt | python urllist_check.py - --expect '*.example.com/health=200'
-    python urllist_check.py https://example.com --format json
+    python urllist_check.py urls.txt --concurrency 20 --per-host 2 cat
+    urls.txt | python urllist_check.py - --expect
+    '*.example.com/health=200' python urllist_check.py
+    https://example.com --format json
+
 """
 
 from __future__ import annotations
@@ -29,14 +32,10 @@ import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-
 try:
     import pycurl
 except ImportError:
-    print(
-        "urllist-check requires pycurl. Install it with: python -m pip install pycurl",
-        file=sys.stderr,
-    )
+    print("urllist-check requires pycurl. Install it with: python -m pip install pycurl", file=sys.stderr)
     raise SystemExit(3)
 
 MAX_BODY_BYTES: int = 1_000_000
@@ -183,14 +182,7 @@ def make_curl_command(url: str, timeout: float, follow: bool, max_redirects: int
     # into terminal output. The original URL is still checked as supplied.
     parsed = urlsplit(url)
     safe_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", "", ""))
-    parts = [
-        "curl",
-        "--include",
-        "--range",
-        "0-1023",
-        "--max-time",
-        str(timeout),
-    ]
+    parts = ["curl", "--include", "--range", "0-1023", "--max-time", str(timeout)]
     if follow:
         parts.extend(["--location", "--max-redirs", str(max_redirects)])
     parts.append(safe_url)
@@ -232,13 +224,7 @@ def _certificate_info(curl: Any) -> tuple[str | None, str | None, str | None, fl
 
 
 def _perform_hop(
-    url: str,
-    *,
-    timeout: float,
-    insecure: bool,
-    http2: bool,
-    limiter: HostLimiter,
-    retries: int,
+    url: str, *, timeout: float, insecure: bool, http2: bool, limiter: HostLimiter, retries: int
 ) -> dict[str, Any]:
     parsed = urlsplit(url)
     host = (parsed.hostname or "").casefold()
@@ -374,10 +360,7 @@ def check_one(
     retries: int,
     limiter: HostLimiter,
 ) -> tuple[Result, bytes]:
-    result = Result(
-        url=original_url,
-        curl_command=make_curl_command(original_url, timeout, follow, max_redirects),
-    )
+    result = Result(url=original_url, curl_command=make_curl_command(original_url, timeout, follow, max_redirects))
 
     try:
         current_url = normalize_url(original_url)
@@ -396,12 +379,7 @@ def check_one(
         seen.add(current_url)
 
         hop = _perform_hop(
-            current_url,
-            timeout=timeout,
-            insecure=insecure,
-            http2=http2,
-            limiter=limiter,
-            retries=retries,
+            current_url, timeout=timeout, insecure=insecure, http2=http2, limiter=limiter, retries=retries
         )
         result.redirects.append(Hop(status=hop["status"], url=current_url))
         final_body = hop["body"]
@@ -551,10 +529,7 @@ def format_csv(results: list[Result]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="urllist-check",
-        description="Check a list of HTTP(S) URLs without crawling.",
-    )
+    parser = argparse.ArgumentParser(prog="urllist-check", description="Check a list of HTTP(S) URLs without crawling.")
     parser.add_argument("inputs", nargs="+", help="URL list file(s), literal URLs, or '-' for stdin.")
     parser.add_argument("--concurrency", type=int, default=20, help="Maximum concurrent requests (default: 20).")
     parser.add_argument("--per-host", type=int, default=2, help="Maximum simultaneous requests per host (default: 2).")
@@ -616,13 +591,7 @@ def main() -> int:
         try:
             urls.append(normalize_url(raw_url))
         except (ValueError, UnicodeError) as exc:
-            invalid.append(
-                Result(
-                    url=raw_url,
-                    transport_error=f"invalid URL: {exc}",
-                    curl_command="",
-                )
-            )
+            invalid.append(Result(url=raw_url, transport_error=f"invalid URL: {exc}", curl_command=""))
 
     limiter = HostLimiter(args.per_host)
 
@@ -644,13 +613,7 @@ def main() -> int:
         for future in concurrent.futures.as_completed(futures):
             result, body = future.result()
             try:
-                apply_assertions(
-                    result,
-                    body,
-                    expected_statuses,
-                    expected_content,
-                    args.fail_on,
-                )
+                apply_assertions(result, body, expected_statuses, expected_content, args.fail_on)
             except ValueError as exc:
                 parser.error(str(exc))
             results.append(result)

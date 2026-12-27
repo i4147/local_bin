@@ -1,7 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Pytest suite for ifmt.py.
+"""
+Pytest suite for ifmt.py.
 
-Run with:  pytest ifmt_test.py
+Run with: pytest ifmt_test.py
+
 """
 
 from __future__ import annotations
@@ -14,20 +16,14 @@ import textwrap
 
 import pytest
 
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import ifmt  # noqa: E402
-from ifmt import (  # noqa: E402
-    InvalidPython,
-    VerificationError,
-    format_bytes,
-    format_source,
-    main,
-)
 
+# noqa: E402
+from ifmt import InvalidPython, VerificationError, format_bytes, format_source, main
 
 # --------------------------------------------------------------------------
 # helpers
@@ -731,8 +727,7 @@ def test_cli_warn_line_length(tmp_path, capsys):
     path = tmp_path / "long.py"
     path.write_text("x = f(\n    " + "a" * 100 + ",\n)\n")
     code, _, err = run_cli(
-        [str(path), "-j", "1", "--color", "never", "--warn-line-length", "--max-line-length", "50"],
-        capsys,
+        [str(path), "-j", "1", "--color", "never", "--warn-line-length", "--max-line-length", "50"], capsys
     )
     assert code == 0
     assert "lines exceeding 50 chars" in err
@@ -741,10 +736,7 @@ def test_cli_warn_line_length(tmp_path, capsys):
 def test_cli_exclude(tmp_path, capsys):
     (tmp_path / "a.py").write_text("x = f(\n    a,\n)\n")
     (tmp_path / "b.py").write_text("x = f(\n    a,\n)\n")
-    code, _, err = run_cli(
-        [str(tmp_path), "-c", "-j", "1", "--color", "never", "--exclude", "b.py"],
-        capsys,
-    )
+    code, _, err = run_cli([str(tmp_path), "-c", "-j", "1", "--color", "never", "--exclude", "b.py"], capsys)
     assert code == 1
     assert "a.py" in err
     assert "b.py" not in err
@@ -759,11 +751,7 @@ def test_cli_no_verify(tmp_path, capsys):
 
 
 def test_cli_stdin(monkeypatch, capsys):
-    monkeypatch.setattr(
-        sys,
-        "stdin",
-        io.TextIOWrapper(io.BytesIO(b"x = f(\n    a,\n)\n"), encoding="utf-8"),
-    )
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"x = f(\n    a,\n)\n"), encoding="utf-8"))
     code = main(["--stdin", "--color", "never"])
     out = capsys.readouterr().out
     assert code == 0

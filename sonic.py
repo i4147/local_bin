@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics; uses mmap and external merge sort for large files."
+"""
+Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics;
+uses mmap and external merge sort for large files.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -26,7 +30,6 @@ from typing import Any, TextIO
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -42,9 +45,7 @@ VERSION: str = "2.0.0"
 Stats = dict[str, Any]
 
 
-def fsz(
-    size: float,
-) -> str:
+def fsz(size: float) -> str:
     size = float(size)
     if size < 1024:
         if size.is_integer():
@@ -60,23 +61,16 @@ def fsz(
 class _CountingIterator(Iterator[str]):
     __slots__ = ("_iterator", "count")
 
-    def __init__(
-        self,
-        iterator: Iterator[str],
-    ) -> None:
+    def __init__(self, iterator: Iterator[str]) -> None:
         "Initialize the instance state from the supplied arguments."
         self._iterator = iterator
         self.count = 0
 
-    def __iter__(
-        self,
-    ) -> _CountingIterator:
+    def __iter__(self) -> _CountingIterator:
         "Return an iterator over the object's items."
         return self
 
-    def __next__(
-        self,
-    ) -> str:
+    def __next__(self) -> str:
         "Return the next item from the iterator."
         value = next(self._iterator)
         self.count += 1
@@ -86,9 +80,7 @@ class _CountingIterator(Iterator[str]):
 _VERSION_TOKEN = re.compile(r"(\d+)")
 
 
-def _version_key(
-    text: str,
-) -> list[tuple[int, Any]]:
+def _version_key(text: str) -> list[tuple[int, Any]]:
     parts = _VERSION_TOKEN.split(text)
     out: list[tuple[int, Any]] = []
     for part in parts:
@@ -116,9 +108,7 @@ _HUMAN_MULT: dict[str, int] = {
 _HUMAN_TOKEN = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*([KMGTPEZY]?)i?[Bb]?\s*$", re.IGNORECASE)
 
 
-def _human_key(
-    text: str,
-) -> float:
+def _human_key(text: str) -> float:
     match = _HUMAN_TOKEN.match(text)
     if not match:
         return float("inf")
@@ -143,18 +133,14 @@ _MONTHS: dict[str, int] = {
 }
 
 
-def _month_key(
-    text: str,
-) -> int:
+def _month_key(text: str) -> int:
     return _MONTHS.get(text.strip().lower()[:3], 0)
 
 
 _NUMERIC_PREFIX = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)")
 
 
-def _numeric_key(
-    text: str,
-) -> float:
+def _numeric_key(text: str) -> float:
     match = _NUMERIC_PREFIX.match(text)
     if match:
         return float(match.group(1))
@@ -200,10 +186,7 @@ class SortKeyFactory:
         self._effective_field = dedupe_by_key or field
         self._has_modifiers = any((ignore_case, ignore_blanks, dictionary, self._effective_field))
 
-    def _extract(
-        self,
-        line: str,
-    ) -> str:
+    def _extract(self, line: str) -> str:
         if not self._effective_field:
             return line
         parts = line.split(self.sep) if self.sep else line.split()
@@ -212,10 +195,7 @@ class SortKeyFactory:
             return parts[field - 1]
         return ""
 
-    def _normalize(
-        self,
-        text: str,
-    ) -> str:
+    def _normalize(self, text: str) -> str:
         if self.ignore_blanks:
             text = text.lstrip()
         if self.ignore_case:
@@ -224,10 +204,7 @@ class SortKeyFactory:
             text = re.sub(r"[^A-Za-z0-9 ]", "", text)
         return text
 
-    def _primary(
-        self,
-        line: str,
-    ) -> Any:
+    def _primary(self, line: str) -> Any:
         text = self._normalize(self._extract(line))
         if self.version:
             return _version_key(text)
@@ -243,20 +220,14 @@ class SortKeyFactory:
             return _locale_module.strxfrm(text)
         return text
 
-    def __call__(
-        self,
-        line: str,
-    ) -> Any:
+    def __call__(self, line: str) -> Any:
         "Invoke the behavior represented by this object."
         primary = self._primary(line)
         if self._has_modifiers or self.by_length:
             return (primary, line)
         return primary
 
-    def group_key(
-        self,
-        line: str,
-    ) -> Any:
+    def group_key(self, line: str) -> Any:
         "Group key."
         if self.dedupe_by_key:
             return self._normalize(self._extract(line))
@@ -264,25 +235,16 @@ class SortKeyFactory:
 
 
 class LineProcessor:
-    def __init__(
-        self,
-        *,
-        verbose: bool = False,
-    ) -> None:
+    def __init__(self, *, verbose: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         self.verbose = verbose
 
-    def log(
-        self,
-        message: str,
-    ) -> None:
+    def log(self, message: str) -> None:
         if self.verbose:
             print(f"[INFO] {message}", file=sys.stderr)
 
     @staticmethod
-    def get_file_size(
-        path: Path | str,
-    ) -> int:
+    def get_file_size(path: Path | str) -> int:
         "Return file size."
         return Path(path).stat().st_size
 
@@ -302,19 +264,12 @@ class LineReader(LineProcessor):
         self.mmap_threshold = mmap_threshold
         self.buffer_size = buffer_size
 
-    def _read_mmap(
-        self,
-        path: Path,
-        encoding: str,
-    ) -> Iterator[str]:
+    def _read_mmap(self, path: Path, encoding: str) -> Iterator[str]:
         size = self.get_file_size(path)
         if size == 0:
             return
         self.log(f"Reading {path} ({fsz(size)}) via mmap")
-        with (
-            path.open("rb") as handle,
-            mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped,
-        ):
+        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
             offset = 0
             length = len(mapped)
             while offset < length:
@@ -327,21 +282,13 @@ class LineReader(LineProcessor):
                 except UnicodeDecodeError as exc:
                     self.log(f"Encoding error near offset {offset}: {exc}")
 
-    def _read_regular(
-        self,
-        path: Path,
-        encoding: str,
-    ) -> Iterator[str]:
+    def _read_regular(self, path: Path, encoding: str) -> Iterator[str]:
         self.log(f"Reading {path} (regular mode)")
         with path.open("r", encoding=encoding, buffering=self.buffer_size) as handle:
             for raw_line in handle:
                 yield raw_line.rstrip("\r\n")
 
-    def read_file(
-        self,
-        path: Path,
-        encoding: str = "utf-8",
-    ) -> Iterator[str]:
+    def read_file(self, path: Path, encoding: str = "utf-8") -> Iterator[str]:
         "Read file."
         try:
             if self.use_mmap and self.get_file_size(path) > self.mmap_threshold:
@@ -352,20 +299,13 @@ class LineReader(LineProcessor):
             msg = f"unable to read {path}"
             raise OSError(msg) from exc
 
-    def read_stdin(
-        self,
-        encoding: str = "utf-8",
-    ) -> Iterator[str]:
+    def read_stdin(self, encoding: str = "utf-8") -> Iterator[str]:
         "Read stdin."
         self.log("Reading from stdin")
         for raw_line in sys.stdin:
             yield raw_line.rstrip("\r\n")
 
-    def read(
-        self,
-        source: str,
-        encoding: str = "utf-8",
-    ) -> Iterator[str]:
+    def read(self, source: str, encoding: str = "utf-8") -> Iterator[str]:
         """Yield read from the supplied input."""
         if source == "-":
             yield from self.read_stdin(encoding)
@@ -402,10 +342,7 @@ class LineFilter(LineProcessor):
         self.skip_empty = skip_empty
         self.reverse_lines = reverse_lines
 
-    def apply(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def apply(self, lines: Iterable[str]) -> Iterator[str]:
         """Yield apply from the supplied input."""
         if self.reverse_lines:
             lines = reversed(list(lines))
@@ -433,22 +370,13 @@ class LineFilter(LineProcessor):
 
 
 class LineRangeFilter(LineProcessor):
-    def __init__(
-        self,
-        *,
-        start: int | None = None,
-        end: int | None = None,
-        verbose: bool = False,
-    ) -> None:
+    def __init__(self, *, start: int | None = None, end: int | None = None, verbose: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.start = start
         self.end = end
 
-    def apply(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def apply(self, lines: Iterable[str]) -> Iterator[str]:
         """Yield apply from the supplied input."""
         for index, line in enumerate(lines, start=1):
             if self.start is not None and index < self.start:
@@ -459,26 +387,13 @@ class LineRangeFilter(LineProcessor):
 
 
 class LineSorter(LineProcessor):
-    def sort_in_memory(
-        self,
-        lines: list[str],
-        *,
-        key: Callable[[str], Any],
-        reverse: bool,
-    ) -> list[str]:
+    def sort_in_memory(self, lines: list[str], *, key: Callable[[str], Any], reverse: bool) -> list[str]:
         "Sort in memory."
         self.log(f"Sorting {len(lines):,} lines in memory")
         return sorted(lines, key=key, reverse=reverse)
 
     def _write_chunk(
-        self,
-        chunk: list[str],
-        temp_dir: Path,
-        index: int,
-        *,
-        reverse: bool,
-        key: Callable[[str], Any],
-        encoding: str,
+        self, chunk: list[str], temp_dir: Path, index: int, *, reverse: bool, key: Callable[[str], Any], encoding: str
     ) -> Path:
         chunk.sort(key=key, reverse=reverse)
         temp_file = temp_dir / f".sort_chunk_{os.getpid()}_{index}.tmp"
@@ -489,13 +404,7 @@ class LineSorter(LineProcessor):
         return temp_file
 
     def create_sorted_chunks(
-        self,
-        lines: Iterable[str],
-        *,
-        chunk_size: int,
-        reverse: bool,
-        key: Callable[[str], Any],
-        encoding: str,
+        self, lines: Iterable[str], *, chunk_size: int, reverse: bool, key: Callable[[str], Any], encoding: str
     ) -> list[Path]:
         "Create sorted chunks."
         self.log(f"External sort enabled (chunk size: {chunk_size:,} lines)")
@@ -521,19 +430,12 @@ class LineSorter(LineProcessor):
         return temp_files
 
     @staticmethod
-    def _strip_lines(
-        handle: TextIO,
-    ) -> Iterator[str]:
+    def _strip_lines(handle: TextIO) -> Iterator[str]:
         for raw in handle:
             yield raw.rstrip("\n")
 
     def merge_sorted_files(
-        self,
-        temp_files: list[Path],
-        *,
-        reverse: bool,
-        key: Callable[[str], Any],
-        encoding: str,
+        self, temp_files: list[Path], *, reverse: bool, key: Callable[[str], Any], encoding: str
     ) -> Generator[str]:
         """Merge sorted files."""
 
@@ -549,30 +451,19 @@ class LineSorter(LineProcessor):
                 handle.close()
 
     @staticmethod
-    def cleanup_temp_files(
-        temp_files: Iterable[Path],
-    ) -> None:
+    def cleanup_temp_files(temp_files: Iterable[Path]) -> None:
         for temp_file in temp_files:
             with contextlib.suppress(OSError):
                 temp_file.unlink(missing_ok=True)
 
 
-def _format_group_line(
-    line: str,
-    count: int,
-    show_count: bool,
-) -> str:
+def _format_group_line(line: str, count: int, show_count: bool) -> str:
     if show_count:
         return f"{count:7d}\t{line}"
     return line
 
 
-def _emit_group(
-    group: list[str],
-    mode: str,
-    show_count: bool,
-    keep: str = "first",
-) -> Iterator[str]:
+def _emit_group(group: list[str], mode: str, show_count: bool, keep: str = "first") -> Iterator[str]:
     count = len(group)
     if mode == "unique_only":
         if count != 1:
@@ -589,12 +480,7 @@ def _emit_group(
 
 
 def coalesce(
-    lines: Iterable[str],
-    *,
-    group_key: Callable[[str], Any],
-    mode: str,
-    show_count: bool,
-    keep: str = "first",
+    lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str = "first"
 ) -> Iterator[str]:
     """Yield coalesce from the supplied input."""
     group: list[str] = []
@@ -611,34 +497,18 @@ def coalesce(
 
 
 class LineDeduplicator(LineProcessor):
-    def __init__(
-        self,
-        *,
-        verbose: bool = False,
-    ) -> None:
+    def __init__(self, *, verbose: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
 
     def __call__(
-        self,
-        lines: Iterable[str],
-        *,
-        group_key: Callable[[str], Any],
-        mode: str,
-        show_count: bool,
-        keep: str,
+        self, lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str
     ) -> Iterator[str]:
         "Invoke the behavior represented by this object."
         yield from coalesce(lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep)
 
     def unsorted(
-        self,
-        lines: Iterable[str],
-        *,
-        group_key: Callable[[str], Any] | None,
-        mode: str,
-        show_count: bool,
-        keep: str,
+        self, lines: Iterable[str], *, group_key: Callable[[str], Any] | None, mode: str, show_count: bool, keep: str
     ) -> Iterator[str]:
         """Yield unsorted from the supplied input."""
         counter: Counter[str] = Counter()
@@ -672,10 +542,7 @@ class LineTransformer(LineProcessor):
         self.suffix = suffix
         self.number = number
 
-    def apply(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def apply(self, lines: Iterable[str]) -> Iterator[str]:
         """Yield apply from the supplied input."""
         for index, line in enumerate(lines, start=1):
             if self.lower:
@@ -710,19 +577,14 @@ class LineFormatter(LineProcessor):
         self.crlf = crlf
         self.stats = stats or {}
 
-    def _line_sep(
-        self,
-    ) -> str:
+    def _line_sep(self) -> str:
         if self.null_terminated:
             return "\x00"
         if self.crlf:
             return "\r\n"
         return "\n"
 
-    def serialize(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def serialize(self, lines: Iterable[str]) -> Iterator[str]:
         """Yield serialize from the supplied input."""
         if self.output_format == "json":
             yield from self._as_json(lines)
@@ -732,10 +594,7 @@ class LineFormatter(LineProcessor):
             return
         yield from self._as_text(lines)
 
-    def _as_text(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def _as_text(self, lines: Iterable[str]) -> Iterator[str]:
         sep = self._line_sep()
         first = True
         for line in lines:
@@ -747,18 +606,12 @@ class LineFormatter(LineProcessor):
             else:
                 yield line + sep
 
-    def _as_json(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def _as_json(self, lines: Iterable[str]) -> Iterator[str]:
         data = list(lines)
         yield json.dumps({"lines": data, "stats": self.stats}, indent=2)
         yield "\n"
 
-    def _as_csv(
-        self,
-        lines: Iterable[str],
-    ) -> Iterator[str]:
+    def _as_csv(self, lines: Iterable[str]) -> Iterator[str]:
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator=self._line_sep())
         writer.writerow(["line"])
@@ -841,12 +694,7 @@ class OutputWriter(LineProcessor):
 
 class FileSorter(LineProcessor):
     def __init__(
-        self,
-        *,
-        verbose: bool = False,
-        dry_run: bool = False,
-        quiet: bool = False,
-        no_stats: bool = False,
+        self, *, verbose: bool = False, dry_run: bool = False, quiet: bool = False, no_stats: bool = False
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
@@ -855,19 +703,11 @@ class FileSorter(LineProcessor):
         self.no_stats = no_stats
 
     @staticmethod
-    def _build_range(
-        args: argparse.Namespace,
-        *,
-        verbose: bool,
-    ) -> LineRangeFilter:
+    def _build_range(args: argparse.Namespace, *, verbose: bool) -> LineRangeFilter:
         return LineRangeFilter(start=args.from_line, end=args.to_line, verbose=verbose)
 
     @staticmethod
-    def _build_filter(
-        args: argparse.Namespace,
-        *,
-        verbose: bool,
-    ) -> LineFilter:
+    def _build_filter(args: argparse.Namespace, *, verbose: bool) -> LineFilter:
         return LineFilter(
             verbose=verbose,
             match=args.match,
@@ -883,11 +723,7 @@ class FileSorter(LineProcessor):
         )
 
     @staticmethod
-    def _build_transformer(
-        args: argparse.Namespace,
-        *,
-        verbose: bool,
-    ) -> LineTransformer:
+    def _build_transformer(args: argparse.Namespace, *, verbose: bool) -> LineTransformer:
         return LineTransformer(
             verbose=verbose,
             lower=args.lower,
@@ -898,9 +734,7 @@ class FileSorter(LineProcessor):
         )
 
     @staticmethod
-    def _dedupe_mode(
-        args: argparse.Namespace,
-    ) -> tuple[str, bool, str]:
+    def _dedupe_mode(args: argparse.Namespace) -> tuple[str, bool, str]:
         mode = "unique"
         if args.repeated:
             mode = "repeated"
@@ -912,9 +746,7 @@ class FileSorter(LineProcessor):
         return mode, show_count, args.keep
 
     @staticmethod
-    def _dedupe_requested(
-        args: argparse.Namespace,
-    ) -> bool:
+    def _dedupe_requested(args: argparse.Namespace) -> bool:
         return bool(args.unique or args.count or args.repeated or args.repeated_once or args.unique_only)
 
     def _write_stream(
@@ -949,13 +781,7 @@ class FileSorter(LineProcessor):
             is_binary_stdout=args.null_terminated,
         )
 
-    def process_file(
-        self,
-        path: str,
-        output_path: str | None = None,
-        *,
-        args: argparse.Namespace,
-    ) -> Stats:
+    def process_file(self, path: str, output_path: str | None = None, *, args: argparse.Namespace) -> Stats:
         "Process file."
         input_path = Path(path) if path != "-" else None
         if input_path is not None and not input_path.exists():
@@ -1319,11 +1145,7 @@ class FileSorter(LineProcessor):
         }
         """
 
-    def _write_stats_file(
-        self,
-        stats: Stats,
-        path: str,
-    ) -> None:
+    def _write_stats_file(self, stats: Stats, path: str) -> None:
         try:
             with Path(path).open("w", encoding="utf-8") as handle:
                 json.dump(stats, handle, indent=2)
@@ -1331,10 +1153,7 @@ class FileSorter(LineProcessor):
         except OSError as exc:
             print(f"Error saving stats: {exc}", file=sys.stderr)
 
-    def print_stats(
-        self,
-        stats: Stats,
-    ) -> None:
+    def print_stats(self, stats: Stats) -> None:
         "Print stats."
         if self.quiet or self.no_stats:
             return
@@ -1348,11 +1167,7 @@ class FileSorter(LineProcessor):
         else:
             print("no duplicate line")
 
-    def save_report(
-        self,
-        stats: Stats,
-        report_file: str | None = None,
-    ) -> None:
+    def save_report(self, stats: Stats, report_file: str | None = None) -> None:
         "Save report."
         if report_file is None:
             report_file = "sort_report.json"
@@ -1365,20 +1180,14 @@ class FileSorter(LineProcessor):
             print(f"Error saving report: {exc}", file=sys.stderr)
 
 
-def _take(
-    lines: Iterable[str],
-    n: int,
-) -> Iterator[str]:
+def _take(lines: Iterable[str], n: int) -> Iterator[str]:
     for i, line in enumerate(lines):
         if i >= n:
             return
         yield line
 
 
-def _reservoir_sample(
-    lines: Iterable[str],
-    k: int,
-) -> Iterator[str]:
+def _reservoir_sample(lines: Iterable[str], k: int) -> Iterator[str]:
     if k <= 0:
         return
     reservoir: list[str] = []
@@ -1393,20 +1202,12 @@ def _reservoir_sample(
 
 
 class FileAnalyzer(LineProcessor):
-    def __init__(
-        self,
-        *,
-        verbose: bool = False,
-    ) -> None:
+    def __init__(self, *, verbose: bool = False) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.reader = LineReader(verbose=verbose)
 
-    def analyze_file(
-        self,
-        path: Path,
-        encoding: str = "utf-8",
-    ) -> dict[str, Any]:
+    def analyze_file(self, path: Path, encoding: str = "utf-8") -> dict[str, Any]:
         """Analyze file."""
         size = self.get_file_size(path)
         counter: Counter[str] = Counter()
@@ -1433,11 +1234,7 @@ class FileAnalyzer(LineProcessor):
             "most_common_lines": counter.most_common(10),
         }
 
-    def print_analysis(
-        self,
-        path: Path,
-        encoding: str = "utf-8",
-    ) -> None:
+    def print_analysis(self, path: Path, encoding: str = "utf-8") -> None:
         "Print analysis."
         a = self.analyze_file(path, encoding)
         print(f"\n{'=' * 40}")
@@ -1659,9 +1456,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.analyze:

@@ -21,10 +21,9 @@ import sys
 import time
 from typing import Any, Iterable
 
+__version__ = "2.4.7"
 
-__version__='2.4.7'
-
-VERSION=__version__
+VERSION = __version__
 DEFAULT_EXCLUDES: set[str] = {".git", ".venv", "venv", "__pycache__", ".tox", "node_modules", ".mypy_cache"}
 MAX_TEXT_BYTES: int = 2_000_000
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")

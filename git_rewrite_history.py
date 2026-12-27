@@ -15,7 +15,6 @@ import subprocess
 import sys
 import xml.etree.ElementTree as _ET
 
-
 __all__: list[str] = [
     "EXIT_ERROR",
     "EXIT_OK",
@@ -85,10 +84,7 @@ _SECRET_PATH_RE: re.Pattern[str] = re.compile(
 _SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
     ("aws-access-key", re.compile(rb"(?:AKIA|ASIA)[0-9A-Z]{16}")),
     ("private-key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    (
-        "github-token",
-        re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
-    ),
+    ("github-token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
     ("slack-token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_\-]{35}")),
     (
@@ -102,38 +98,16 @@ _SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
 
 _OBJECT_KINDS: tuple[str, ...] = ("commit", "tree", "blob", "tag")
 
-_DURATION_UNITS: dict[str, int] = {
-    "s": 1,
-    "m": 60,
-    "h": 3600,
-    "d": 86400,
-    "w": 7 * 86400,
-}
+_DURATION_UNITS: dict[str, int] = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 _REF_SIDE_RE: re.Pattern[str] = re.compile(r"[A-Za-z0-9_@+./-]+(?:[~^]\d*)*")
-_REF_BAD_CHARS: tuple[str, ...] = (
-    "@{",
-    "\\",
-    ":",
-    "?",
-    "*",
-    "[",
-    "]",
-    "\x00",
-    " ",
-    "\t",
-    "\n",
-)
+_REF_BAD_CHARS: tuple[str, ...] = ("@{", "\\", ":", "?", "*", "[", "]", "\x00", " ", "\t", "\n")
 _SHA_RE: re.Pattern[str] = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 
 
 class GitError(RuntimeError):
     def __init__(
-        self,
-        message: str,
-        args: Sequence[str] | None = None,
-        returncode: int | None = None,
-        stderr: str = "",
+        self, message: str, args: Sequence[str] | None = None, returncode: int | None = None, stderr: str = ""
     ) -> None:
         super().__init__(message)
         self.args_run: tuple[str, ...] = tuple(args or ())
@@ -265,12 +239,7 @@ def _human_bytes(count: int) -> str:
     return f"{count} B"
 
 
-_GIT_ENV: dict[str, str] = {
-    "GIT_TERMINAL_PROMPT": "0",
-    "GIT_OPTIONAL_LOCKS": "0",
-    "LC_ALL": "C",
-    "LANG": "C",
-}
+_GIT_ENV: dict[str, str] = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "LANG": "C"}
 
 
 def _git_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -365,13 +334,7 @@ def resolve_target(path: Path, *, allow_worktree: bool = False) -> Target:
             )
         remote = run_git(["config", "--get", "remote.forge.url"], path, check=False)
         forge_url = remote.stdout.decode("utf-8", "replace").strip() or None
-        return Target(
-            repo=path,
-            kind="bare",
-            mode="in-place",
-            forge_url=forge_url,
-            warnings=tuple(warnings),
-        )
+        return Target(repo=path, kind="bare", mode="in-place", forge_url=forge_url, warnings=tuple(warnings))
     if _is_git_repo(path):
         if not allow_worktree:
             raise RewriteRefused(
@@ -434,44 +397,26 @@ _FORGE_PR_RE: re.Pattern[str] = re.compile(r"^refs/(?:pull/(\d+)/head|merge-requ
 
 def collect_forge_pull_refs(repo: Path, *, limit: int | None = 1000) -> list[dict[str, str]]:
     names = _git_text(
-        ["for-each-ref", "--format=%(refname)", "refs/pull/", "refs/merge-requests/"],
-        repo,
-        check=False,
+        ["for-each-ref", "--format=%(refname)", "refs/pull/", "refs/merge-requests/"], repo, check=False
     ).splitlines()
     found: list[dict[str, str]] = []
     for name in names:
         match = _FORGE_PR_RE.match(name.strip())
         if match:
-            found.append({
-                "number": match.group(1) or match.group(2) or "?",
-                "ref": name.strip(),
-                "source": "local",
-            })
+            found.append({"number": match.group(1) or match.group(2) or "?", "ref": name.strip(), "source": "local"})
     if limit is not None:
         return found[:limit]
     return found
 
 
 def discover_forge_pull_requests(
-    repo: Path,
-    *,
-    remote: str = "origin",
-    runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None,
+    repo: Path, *, remote: str = "origin", runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None
 ) -> tuple[list[dict[str, str]], str]:
     if runner is None:
         if shutil.which("gh") is None:
             return [], "unavailable: gh CLI not installed"
         proc = subprocess.run(
-            [
-                "gh",
-                "pr",
-                "list",
-                "--state=open",
-                "--json",
-                "number,author,title",
-                "--limit",
-                "200",
-            ],
+            ["gh", "pr", "list", "--state=open", "--json", "number,author,title", "--limit", "200"],
             cwd=str(repo),
             capture_output=True,
             env=_git_env(),
@@ -503,11 +448,7 @@ def fetch_pull_refs(repo: Path, remote: str = "origin") -> None:
 
 
 def count_objects(repo: Path) -> dict[str, int]:
-    proc = run_git(
-        ["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"],
-        repo,
-        check=False,
-    )
+    proc = run_git(["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"], repo, check=False)
     counts = {kind: 0 for kind in _OBJECT_KINDS}
     for line in proc.stdout.decode("ascii", "replace").splitlines():
         kind = line.strip()
@@ -578,11 +519,7 @@ class TagInfo:
 
 def collect_tags(repo: Path) -> list[TagInfo]:
     out = _git_text(
-        [
-            "for-each-ref",
-            "--format=%(refname) %(objecttype) %(objectname) %(*objectname)",
-            "refs/tags/",
-        ],
+        ["for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(*objectname)", "refs/tags/"],
         repo,
         check=False,
     )
@@ -623,11 +560,7 @@ class RemovedBlob:
 def blob_sizes(repo: Path) -> dict[str, int]:
     sizes: dict[str, int] = {}
     proc = run_git(
-        [
-            "cat-file",
-            "--batch-all-objects",
-            "--batch-check=%(objectname) %(objecttype) %(objectsize)",
-        ],
+        ["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
         repo,
         check=False,
     )
@@ -680,12 +613,7 @@ def _tag_names_by_commit(repo: Path) -> dict[str, list[str]]:
     return mapping
 
 
-def scan_removed_blobs(
-    repo: Path,
-    policy: Policy,
-    *,
-    revs: Sequence[str] | None = None,
-) -> list[RemovedBlob]:
+def scan_removed_blobs(repo: Path, policy: Policy, *, revs: Sequence[str] | None = None) -> list[RemovedBlob]:
     rev_list = list(revs) if revs else ["--all"]
     sizes = blob_sizes(repo)
     paths = blob_paths(repo, rev_list)
@@ -824,9 +752,7 @@ class Consequence:
 
 
 def _consequences_pull_requests(
-    local: Sequence[dict[str, str]],
-    forge_prs: Sequence[dict[str, str]],
-    gh_status: str,
+    local: Sequence[dict[str, str]], forge_prs: Sequence[dict[str, str]], gh_status: str
 ) -> Consequence:
     rows = list(local) or list(forge_prs)
     details = [
@@ -881,11 +807,7 @@ def _consequences_tags(tags: Sequence[TagInfo], rewritten: set[str]) -> Conseque
 
 def _consequences_signatures(signed: int, total: int, policy: Policy) -> Consequence:
     if signed == 0:
-        return Consequence(
-            code="signed-commits",
-            severity="info",
-            title="no signed commits in the rewritten range",
-        )
+        return Consequence(code="signed-commits", severity="info", title="no signed commits in the rewritten range")
     action = "signatures will become INVALID (git-filter-repo rebuilds commits; signatures cannot survive)"
     return Consequence(
         code="signed-commits",
@@ -935,11 +857,7 @@ def _consequences_links(policy: Policy, removed: Sequence[RemovedBlob]) -> Conse
 def _consequences_contributors(authors: Sequence[tuple[str, str, int]]) -> Consequence:
     emails = sorted({email for _, email, _ in authors if email})
     if not authors:
-        return Consequence(
-            code="contributors",
-            severity="info",
-            title="no authors in the rewritten range",
-        )
+        return Consequence(code="contributors", severity="info", title="no authors in the rewritten range")
     details = [f"{name} <{email}> ({count} commits)" for name, email, count in authors[:15]]
     if len(authors) > 15:
         details.append(f"... and {len(authors) - 15} more identities")
@@ -956,16 +874,10 @@ def _consequences_contributors(authors: Sequence[tuple[str, str, int]]) -> Conse
 def _consequences_secrets(removed: Sequence[RemovedBlob]) -> Consequence:
     secretish = [r for r in removed if r.severity in ("SECRET", "SECRET-PATH")]
     if not removed:
-        return Consequence(
-            code="rot-secret",
-            severity="info",
-            title="nothing is being removed — nothing to rotate",
-        )
+        return Consequence(code="rot-secret", severity="info", title="nothing is being removed — nothing to rotate")
     if not secretish:
         return Consequence(
-            code="rot-secret",
-            severity="info",
-            title="no credential-looking content detected in the removed blobs",
+            code="rot-secret", severity="info", title="no credential-looking content detected in the removed blobs"
         )
     kinds: dict[str, int] = {}
     for item in secretish:
@@ -1122,11 +1034,9 @@ def forge_url_from_spec(spec: str, *, host_override: str | None = None) -> str:
     host, _, path = spec.partition(":")
     if not path or host not in ("github", "gitlab", "bitbucket"):
         raise ValueError(f"invalid --fresh spec {spec!r}: use FORGE:OWNER/REPO (github|gitlab|bitbucket) or a full URL")
-    base = {
-        "github": "https://github.com",
-        "gitlab": "https://gitlab.com",
-        "bitbucket": "https://bitbucket.org",
-    }[host if host_override is None else host_override]
+    base = {"github": "https://github.com", "gitlab": "https://gitlab.com", "bitbucket": "https://bitbucket.org"}[
+        host if host_override is None else host_override
+    ]
     url = f"{base}/{path.strip('/')}"
     return url if url.endswith(".git") else url + ".git"
 
@@ -1213,8 +1123,7 @@ def build_plan(
         fresh_result = checker(repo, url)
         target = dataclasses.replace(target, forge_url=url)
     effective_target = dataclasses.replace(
-        target,
-        warnings=target.warnings + (tuple(fresh_result[1]) if fresh_result and fresh_result[1] else ()),
+        target, warnings=target.warnings + (tuple(fresh_result[1]) if fresh_result and fresh_result[1] else ())
     )
     consequences = build_consequences(
         effective_target,
@@ -1260,11 +1169,7 @@ def _tag_map(plan: Plan) -> list[tuple[str, str, str | None]]:
         if len(parts) == 3:
             index.setdefault((parts[0], parts[1]), []).append(parts[2])
     for tag in plan.tags:
-        old = _git_text(
-            ["log", "-1", "--format=%ct%x1f%s", tag.commit],
-            plan.target.repo,
-            check=False,
-        ).split("\x1f")
+        old = _git_text(["log", "-1", "--format=%ct%x1f%s", tag.commit], plan.target.repo, check=False).split("\x1f")
         new_key = (old[0], old[1]) if len(old) == 2 else None
         candidates = index.get(new_key, []) if new_key else []
         rows.append((tag.name, tag.commit, candidates[0] if candidates else None))
@@ -1373,12 +1278,7 @@ def write_junit_report(plan: Plan, path: Path) -> Path:
     )
     for consequence in plan.consequences:
         case = _ET.SubElement(
-            suite,
-            "testcase",
-            {
-                "classname": f"consequences.{consequence.code}",
-                "name": consequence.title,
-            },
+            suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title}
         )
         text = "\n".join(consequence.details + ((consequence.remedy,) if consequence.remedy else ()))
         if consequence.severity == "blocking":
@@ -1389,12 +1289,7 @@ def write_junit_report(plan: Plan, path: Path) -> Path:
             skipped.text = text
     if plan.removed:
         case = _ET.SubElement(
-            suite,
-            "testcase",
-            {
-                "classname": "plan.removed",
-                "name": f"{len(plan.removed)} blob(s) will be removed",
-            },
+            suite, "testcase", {"classname": "plan.removed", "name": f"{len(plan.removed)} blob(s) will be removed"}
         )
     tree = _ET.ElementTree(suite)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1433,8 +1328,7 @@ def check_authorization(plan: Plan, *, acknowledged: int, interactive: bool) -> 
         )
     if acknowledged < 2:
         raise RewriteRefused(
-            f"refusing: --i-know given once; this acknowledgement requires it twice:\n{listing}",
-            plan=plan,
+            f"refusing: --i-know given once; this acknowledgement requires it twice:\n{listing}", plan=plan
         )
 
 
@@ -1580,22 +1474,13 @@ def execute_plan(
     command = ("git filter-repo", *args[1:])
     try:
         proc = subprocess.run(
-            [executable, *args[1:]],
-            cwd=str(scratch),
-            capture_output=True,
-            env=_git_env(),
-            timeout=timeout,
-            check=False,
+            [executable, *args[1:]], cwd=str(scratch), capture_output=True, env=_git_env(), timeout=timeout, check=False
         )
     except OSError as exc:
-        raise GitError(
-            f"could not execute {executable!r}: {exc}\n{FILTER_REPO_INSTALL_HINT}",
-            args=command,
-        ) from exc
+        raise GitError(f"could not execute {executable!r}: {exc}\n{FILTER_REPO_INSTALL_HINT}", args=command) from exc
     except subprocess.TimeoutExpired as exc:
         raise GitError(
-            f"git-filter-repo timed out after {timeout}s; backup preserved at {backup}",
-            args=command,
+            f"git-filter-repo timed out after {timeout}s; backup preserved at {backup}", args=command
         ) from exc
     if proc.returncode != 0:
         raise GitError(
@@ -1670,17 +1555,12 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "target",
-        nargs="?",
-        help="bare mirror clone (dir.git) or working tree (refused unless --backup-only)",
+        "target", nargs="?", help="bare mirror clone (dir.git) or working tree (refused unless --backup-only)"
     )
     parser.add_argument("-a", "--analyze", action="store_true", help="print the plan and consequences only")
     parser.add_argument("-d", "--dry-run", action="store_true", help="print the plan; guarantees zero writes")
     parser.add_argument(
-        "-b",
-        "--backup-only",
-        action="store_true",
-        help="create the mirror backup and stop (never rewrites)",
+        "-b", "--backup-only", action="store_true", help="create the mirror backup and stop (never rewrites)"
     )
     parser.add_argument(
         "-r",
@@ -1690,12 +1570,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="drop this path/prefix from all history (repeatable)",
     )
-    parser.add_argument(
-        "-B",
-        "--bigger-than",
-        metavar="SIZE",
-        help="strip blobs larger than SIZE (e.g. 5M, 1.5G)",
-    )
+    parser.add_argument("-B", "--bigger-than", metavar="SIZE", help="strip blobs larger than SIZE (e.g. 5M, 1.5G)")
     parser.add_argument(
         "-R",
         "--rename",
@@ -1705,12 +1580,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="rename a path prefix in history (repeatable)",
     )
     parser.add_argument("-s", "--subdirectory-filter", metavar="DIR", help="keep only DIR/ in history")
-    parser.add_argument(
-        "-e",
-        "--replace-text",
-        metavar="FILE",
-        help="git-filter-repo replacement expressions file",
-    )
+    parser.add_argument("-e", "--replace-text", metavar="FILE", help="git-filter-repo replacement expressions file")
     parser.add_argument(
         "-p",
         "--prune-empty",
@@ -1726,26 +1596,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="state that losing GPG signatures is accepted (still needs --i-know twice when they exist)",
     )
     parser.add_argument(
-        "-i",
-        "--i-know",
-        action="count",
-        default=0,
-        help="acknowledge blocking consequences; must be given TWICE",
+        "-i", "--i-know", action="count", default=0, help="acknowledge blocking consequences; must be given TWICE"
     )
     parser.add_argument(
-        "-j",
-        "--junit-xml",
-        "-P",
-        "--report",
-        dest="junit_xml",
-        metavar="FILE",
-        help="write consequences as JUnit XML",
+        "-j", "--junit-xml", "-P", "--report", dest="junit_xml", metavar="FILE", help="write consequences as JUnit XML"
     )
     parser.add_argument(
-        "-f",
-        "--fresh",
-        metavar="FORGE:OWNER/REPO",
-        help="verify the mirror is a fresh copy (github:, gitlab:, or URL)",
+        "-f", "--fresh", metavar="FORGE:OWNER/REPO", help="verify the mirror is a fresh copy (github:, gitlab:, or URL)"
     )
     parser.add_argument(
         "-k",
@@ -1761,10 +1618,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="actually delete expired backups (default: keep and print the rm line)",
     )
     parser.add_argument(
-        "-S",
-        "--strict",
-        action="store_true",
-        help="exit 3 when any blocking or warning consequence exists",
+        "-S", "--strict", action="store_true", help="exit 3 when any blocking or warning consequence exists"
     )
     parser.add_argument(
         "-F",
@@ -1774,11 +1628,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="git-filter-repo executable (default: %(default)s)",
     )
     parser.add_argument(
-        "-g",
-        "--gh-remote",
-        default="origin",
-        metavar="NAME",
-        help="remote for `gh pr list` (default: %(default)s)",
+        "-g", "--gh-remote", default="origin", metavar="NAME", help="remote for `gh pr list` (default: %(default)s)"
     )
     parser.add_argument("--bare", action="store_true", help="force bare-repo treatment of TARGET")
     parser.add_argument("-D", "--docs-only", action="store_true", help="print the safety model and exit 0")
@@ -1855,8 +1705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.i_know > 0 and not sys.stdin.isatty():
             raise RewriteRefused(
-                "--i-know refuses to run without a terminal: a human must see the consequences first.",
-                plan=plan,
+                "--i-know refuses to run without a terminal: a human must see the consequences first.", plan=plan
             )
 
         sys.stdout.write(render_plan(plan) + "\n")

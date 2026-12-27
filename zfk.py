@@ -24,7 +24,6 @@ import time
 import tokenize
 from typing import Any
 
-
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".cache"
 CACHE_NAME: str = ".cache.json"
@@ -104,20 +103,13 @@ class Log:
     LEVELS: dict[str, int] = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
     _COLORS: dict[str, str] = {"DEBUG": "2", "INFO": "36", "WARNING": "33", "ERROR": "31"}
 
-    def __init__(
-        self,
-    ) -> None:
+    def __init__(self) -> None:
         self.level: int = 20
         self.color: bool = True
         self.file_path: str | None = None
         self._file: io.TextIOWrapper | None = None
 
-    def configure(
-        self,
-        level: str,
-        file_path: str | None,
-        color: bool,
-    ) -> None:
+    def configure(self, level: str, file_path: str | None, color: bool) -> None:
         self.level = self.LEVELS.get(level.upper(), 20)
         self.color = color
         if self._file is not None:
@@ -127,11 +119,7 @@ class Log:
         if file_path:
             self._file = open(file_path, "a", encoding="utf-8")
 
-    def _write(
-        self,
-        name: str,
-        message: str,
-    ) -> None:
+    def _write(self, name: str, message: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         line = f"{stamp} | {name:<8} | {message}"
         if self._file is not None:
@@ -148,10 +136,7 @@ class Log:
                 print(line, file=sys.stderr)
 
     @staticmethod
-    def _fmt(
-        message: str,
-        args: tuple[object, ...],
-    ) -> str:
+    def _fmt(message: str, args: tuple[object, ...]) -> str:
         if not args:
             return message
         parts = message.split("{}")
@@ -165,32 +150,16 @@ class Log:
             pass
         return message
 
-    def debug(
-        self,
-        message: str,
-        *args: object,
-    ) -> None:
+    def debug(self, message: str, *args: object) -> None:
         self._write("DEBUG", self._fmt(message, args))
 
-    def info(
-        self,
-        message: str,
-        *args: object,
-    ) -> None:
+    def info(self, message: str, *args: object) -> None:
         self._write("INFO", self._fmt(message, args))
 
-    def warning(
-        self,
-        message: str,
-        *args: object,
-    ) -> None:
+    def warning(self, message: str, *args: object) -> None:
         self._write("WARNING", self._fmt(message, args))
 
-    def error(
-        self,
-        message: str,
-        *args: object,
-    ) -> None:
+    def error(self, message: str, *args: object) -> None:
         self._write("ERROR", self._fmt(message, args))
 
 
@@ -206,61 +175,34 @@ class Style:
 
     __slots__ = ("enabled",)
 
-    def __init__(
-        self,
-        enabled: bool,
-    ) -> None:
+    def __init__(self, enabled: bool) -> None:
         self.enabled = enabled
 
-    def _wrap(
-        self,
-        code: str,
-        text: str,
-    ) -> str:
+    def _wrap(self, code: str, text: str) -> str:
         if not self.enabled:
             return text
         return f"\x1b[{code}m{text}\x1b[0m"
 
-    def bold(
-        self,
-        text: str,
-    ) -> str:
+    def bold(self, text: str) -> str:
         return self._wrap("1", text)
 
-    def dim(
-        self,
-        text: str,
-    ) -> str:
+    def dim(self, text: str) -> str:
         return self._wrap("2", text)
 
-    def red(
-        self,
-        text: str,
-    ) -> str:
+    def red(self, text: str) -> str:
         return self._wrap("31", text)
 
-    def green(
-        self,
-        text: str,
-    ) -> str:
+    def green(self, text: str) -> str:
         return self._wrap("32", text)
 
-    def yellow(
-        self,
-        text: str,
-    ) -> str:
+    def yellow(self, text: str) -> str:
         return self._wrap("33", text)
 
-    def cyan(
-        self,
-        text: str,
-    ) -> str:
+    def cyan(self, text: str) -> str:
         return self._wrap("36", text)
 
 
-def color_enabled(
-    mode: str,
-) -> bool:
+def color_enabled(mode: str) -> bool:
     """Resolve the --color setting against the environment and stdout."""
     if mode == "always":
         return True
@@ -271,16 +213,11 @@ def color_enabled(
     return sys.stdout.isatty()
 
 
-def setup_logging(
-    level: str,
-    log_file: str | None,
-) -> None:
+def setup_logging(level: str, log_file: str | None) -> None:
     log.configure(level, log_file, color=sys.stderr.isatty())
 
 
-def display_path(
-    path: str | Path,
-) -> str:
+def display_path(path: str | Path) -> str:
     """Show paths relative to the CWD when possible for compact output."""
     try:
         return str(Path(path).relative_to(Path.cwd()))
@@ -288,10 +225,7 @@ def display_path(
         return str(path)
 
 
-def print_diff(
-    diff: str,
-    style: Style,
-) -> None:
+def print_diff(diff: str, style: Style) -> None:
     """Print a unified diff with colored +/-/@ lines."""
     for line in diff.splitlines():
         if line.startswith(("--- ", "+++ ")):
@@ -306,11 +240,7 @@ def print_diff(
             print(line)
 
 
-def make_diff(
-    display: str,
-    old: str,
-    new: str,
-) -> str:
+def make_diff(display: str, old: str, new: str) -> str:
     """Unified diff of the proposed rewrite, keyed by the display path."""
     return "".join(
         difflib.unified_diff(
@@ -324,10 +254,7 @@ def make_diff(
 # --------------------------------------------------------------------------- #
 
 
-def atomic_write(
-    path: Path,
-    data: bytes,
-) -> None:
+def atomic_write(path: Path, data: bytes) -> None:
     """Write *data* to *path* atomically, preserving the original mode."""
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -347,9 +274,7 @@ def atomic_write(
         raise
 
 
-def sha256_file(
-    path: Path,
-) -> str:
+def sha256_file(path: Path) -> str:
     """SHA-256 of a file, read in chunks."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -358,9 +283,7 @@ def sha256_file(
     return digest.hexdigest()
 
 
-def decode_source(
-    data: bytes,
-) -> tuple[str, str]:
+def decode_source(data: bytes) -> tuple[str, str]:
     """Decode source bytes honoring BOM/PEP 263 encoding declarations."""
     encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
     return data.decode(encoding), encoding
@@ -408,9 +331,7 @@ class Analysis:
     edits: list[StmtEdit] = field(default_factory=list)
 
     @property
-    def removable(
-        self,
-    ) -> int:
+    def removable(self) -> int:
         return sum(1 for item in self.findings if item.fixable)
 
 
@@ -482,17 +403,11 @@ class _UsageVisitor(ast.NodeVisitor):
 
     __slots__ = ("scan_strings", "used")
 
-    def __init__(
-        self,
-        scan_strings: bool,
-    ) -> None:
+    def __init__(self, scan_strings: bool) -> None:
         self.scan_strings = scan_strings
         self.used: set[str] = set()
 
-    def add_string_annotation(
-        self,
-        node: ast.AST | None,
-    ) -> None:
+    def add_string_annotation(self, node: ast.AST | None) -> None:
         """Extract identifiers from every string constant inside *node*."""
         if node is None:
             return
@@ -500,10 +415,7 @@ class _UsageVisitor(ast.NodeVisitor):
             if isinstance(child, ast.Constant) and isinstance(child.value, str):
                 self.add_expression_text(child.value)
 
-    def add_expression_text(
-        self,
-        text: str,
-    ) -> None:
+    def add_expression_text(self, text: str) -> None:
         """Parse *text* as an expression to collect names; regex fallback."""
         try:
             parsed = ast.parse(text.strip(), mode="eval")
@@ -514,57 +426,33 @@ class _UsageVisitor(ast.NodeVisitor):
             if isinstance(child, ast.Name):
                 self.used.add(child.id)
 
-    def visit_Name(
-        self,
-        node: ast.Name,
-    ) -> None:
+    def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, (ast.Load, ast.Del)):
             self.used.add(node.id)
 
-    def visit_Global(
-        self,
-        node: ast.Global,
-    ) -> None:
+    def visit_Global(self, node: ast.Global) -> None:
         self.used.update(node.names)
 
-    def visit_Nonlocal(
-        self,
-        node: ast.Nonlocal,
-    ) -> None:
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
         self.used.update(node.names)
 
-    def visit_arg(
-        self,
-        node: ast.arg,
-    ) -> None:
+    def visit_arg(self, node: ast.arg) -> None:
         self.add_string_annotation(node.annotation)
         self.generic_visit(node)
 
-    def visit_FunctionDef(
-        self,
-        node: ast.FunctionDef,
-    ) -> None:
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self.add_string_annotation(node.returns)
         self.generic_visit(node)
 
-    def visit_AsyncFunctionDef(
-        self,
-        node: ast.AsyncFunctionDef,
-    ) -> None:
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self.add_string_annotation(node.returns)
         self.generic_visit(node)
 
-    def visit_AnnAssign(
-        self,
-        node: ast.AnnAssign,
-    ) -> None:
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.add_string_annotation(node.annotation)
         self.generic_visit(node)
 
-    def visit_Call(
-        self,
-        node: ast.Call,
-    ) -> None:
+    def visit_Call(self, node: ast.Call) -> None:
         func = node.func
         if isinstance(func, ast.Attribute):
             target = func.attr
@@ -582,18 +470,13 @@ class _UsageVisitor(ast.NodeVisitor):
                 self.add_string_annotation(keyword.value)
         self.generic_visit(node)
 
-    def visit_Constant(
-        self,
-        node: ast.Constant,
-    ) -> None:
+    def visit_Constant(self, node: ast.Constant) -> None:
         if self.scan_strings and isinstance(node.value, str):
             self.used.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.value))
         self.generic_visit(node)
 
 
-def _collect_exports(
-    tree: ast.AST,
-) -> set[str]:
+def _collect_exports(tree: ast.AST) -> set[str]:
     """Names re-exported via ``__all__`` (assignment, augmented, or methods)."""
     exports: set[str] = set()
     for node in ast.walk(tree):
@@ -619,9 +502,7 @@ def _collect_exports(
     return exports
 
 
-def _build_parents(
-    tree: ast.AST,
-) -> dict[int, ast.AST]:
+def _build_parents(tree: ast.AST) -> dict[int, ast.AST]:
     parents: dict[int, ast.AST] = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
@@ -629,10 +510,7 @@ def _build_parents(
     return parents
 
 
-def _inside_try(
-    node: ast.AST,
-    parents: dict[int, ast.AST],
-) -> bool:
+def _inside_try(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     current = parents.get(id(node))
     while current is not None:
         if isinstance(current, TRY_NODES):
@@ -641,10 +519,7 @@ def _inside_try(
     return False
 
 
-def _containing_body(
-    node: ast.AST,
-    parents: dict[int, ast.AST],
-) -> list[ast.stmt] | None:
+def _containing_body(node: ast.AST, parents: dict[int, ast.AST]) -> list[ast.stmt] | None:
     """The statement list (body/orelse/finalbody/handlers...) holding *node*."""
     parent = parents.get(id(node))
     if parent is None:
@@ -655,10 +530,7 @@ def _containing_body(
     return None
 
 
-def _is_sole_statement(
-    node: ast.AST,
-    parents: dict[int, ast.AST],
-) -> bool:
+def _is_sole_statement(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     """True when removing *node* would leave its (non-module) block empty."""
     parent = parents.get(id(node))
     if parent is None or isinstance(parent, ast.Module):
@@ -667,9 +539,7 @@ def _is_sole_statement(
     return body is not None and len(body) == 1
 
 
-def _import_display(
-    node: ast.Import | ast.ImportFrom,
-) -> str:
+def _import_display(node: ast.Import | ast.ImportFrom) -> str:
     """Canonical single-line rendering used in reports."""
     parts: list[str] = []
     if isinstance(node, ast.Import):
@@ -683,10 +553,7 @@ def _import_display(
     return f"from {prefix} import {', '.join(parts)}"
 
 
-def _alias_bound(
-    node: ast.Import | ast.ImportFrom,
-    alias: ast.alias,
-) -> str:
+def _alias_bound(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
     """The name an import alias binds in the current namespace."""
     if alias.asname:
         return alias.asname
@@ -695,27 +562,17 @@ def _alias_bound(
     return alias.name
 
 
-def _line_texts(
-    source: str,
-) -> list[str]:
+def _line_texts(source: str) -> list[str]:
     """Line table matching the tokenizer's notion of a line (\\r aware)."""
     return io.StringIO(source, newline="").readlines()
 
 
-def _has_noqa(
-    line_texts: list[str],
-    node: ast.Import | ast.ImportFrom,
-) -> bool:
+def _has_noqa(line_texts: list[str], node: ast.Import | ast.ImportFrom) -> bool:
     end = node.end_lineno or node.lineno
     return any("noqa" in line.lower() for line in line_texts[node.lineno - 1 : end])
 
 
-def analyze_source(
-    source: str,
-    *,
-    is_init: bool,
-    scan_strings: bool,
-) -> Analysis:
+def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysis:
     """Analyze *source*; returns findings plus span-based rewrite edits.
 
     Raises SyntaxError/ValueError/RecursionError on unparsable input.
@@ -792,10 +649,7 @@ class LineIndex:
 
     __slots__ = ("starts", "text", "line_count")
 
-    def __init__(
-        self,
-        source: str,
-    ) -> None:
+    def __init__(self, source: str) -> None:
         self.text = source
         lines = io.StringIO(source, newline="").readlines()
         starts: list[int] = []
@@ -806,11 +660,7 @@ class LineIndex:
         self.starts = starts
         self.line_count = len(lines)
 
-    def offset(
-        self,
-        line: int,
-        byte_col: int,
-    ) -> int:
+    def offset(self, line: int, byte_col: int) -> int:
         """Character offset of an ast (line, byte-column) position."""
         index = line - 1
         if index < 0 or index >= self.line_count:
@@ -822,20 +672,14 @@ class LineIndex:
         line_bytes = self.text[base:line_end].encode("utf-8")
         return base + len(line_bytes[:byte_col].decode("utf-8", errors="ignore"))
 
-    def line_start(
-        self,
-        line: int,
-    ) -> int:
+    def line_start(self, line: int) -> int:
         """Offset of the first character of *line* (or end of text)."""
         index = line - 1
         if index < 0 or index >= self.line_count:
             return len(self.text)
         return self.starts[index]
 
-    def line_end(
-        self,
-        line: int,
-    ) -> int:
+    def line_end(self, line: int) -> int:
         """Offset just past a line's terminator (or end of text)."""
         index = line - 1
         if index < 0 or index >= self.line_count:
@@ -845,10 +689,7 @@ class LineIndex:
         return len(self.text)
 
 
-def _absorb_backward_semicolon(
-    source: str,
-    cut_start: int,
-) -> int:
+def _absorb_backward_semicolon(source: str, cut_start: int) -> int:
     """Pull a preceding ``;`` separator into the cut.
 
     ``import sys; import os`` - dropping the tail statement must also remove
@@ -860,11 +701,7 @@ def _absorb_backward_semicolon(
     return cut_start
 
 
-def _absorb_forward_semicolon(
-    source: str,
-    cut_end: int,
-    line_end: int,
-) -> int:
+def _absorb_forward_semicolon(source: str, cut_end: int, line_end: int) -> int:
     """Push a following ``; sibling`` separator into the cut.
 
     ``import os; import sys`` - dropping the head statement must also remove
@@ -882,10 +719,7 @@ def _absorb_forward_semicolon(
     return cut_end + lead + 1 + inner
 
 
-def _line_of_offset(
-    li: LineIndex,
-    offset: int,
-) -> int:
+def _line_of_offset(li: LineIndex, offset: int) -> int:
     """1-based line number containing *offset* (binary search)."""
     lo, hi = 0, li.line_count - 1
     while lo <= hi:
@@ -897,9 +731,7 @@ def _line_of_offset(
     return hi + 1 if hi >= 0 else 1
 
 
-def _is_continuation_gap(
-    gap: str,
-) -> bool:
+def _is_continuation_gap(gap: str) -> bool:
     """True when every newline in *gap* is backslash-escaped.
 
     ``import os, \\\\\n    sys`` - the gap between the aliases crosses a
@@ -909,11 +741,7 @@ def _is_continuation_gap(
     return "\n" not in re.sub(r"\\\r?\n", "", gap)
 
 
-def _cut_spans(
-    source: str,
-    edit: StmtEdit,
-    li: LineIndex,
-) -> list[tuple[int, int, str | None]]:
+def _cut_spans(source: str, edit: StmtEdit, li: LineIndex) -> list[tuple[int, int, str | None]]:
     """Cut spans for one statement edit as ``(start, end, replacement)``.
 
     * sole statements (last member of an indented block): the statement
@@ -967,9 +795,7 @@ def _cut_spans(
     return spans
 
 
-def _merge_spans(
-    spans: list[tuple[int, int]],
-) -> list[tuple[int, int]]:
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Union of overlapping or touching cut spans, sorted ascending.
 
     Adjacent dropped aliases yield overlapping cuts (``b`` + separator and
@@ -985,11 +811,7 @@ def _merge_spans(
     return merged
 
 
-def _collapse_whole_lines(
-    source: str,
-    spans: list[tuple[int, int]],
-    li: LineIndex,
-) -> list[tuple[int, int]]:
+def _collapse_whole_lines(source: str, spans: list[tuple[int, int]], li: LineIndex) -> list[tuple[int, int]]:
     """Grow spans that empty a physical line to swallow that line entirely.
 
     When nothing but whitespace remains before the cut on its line, the cut
@@ -1013,10 +835,7 @@ def _collapse_whole_lines(
     return _merge_spans(result)
 
 
-def transform_source(
-    source: str,
-    edits: list[StmtEdit],
-) -> tuple[str | None, str | None]:
+def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None, str | None]:
     """Apply *edits* via span surgery; returns (new_source, error)."""
     if not edits:
         return None, "no edits to apply"
@@ -1045,12 +864,7 @@ def transform_source(
     return result, None
 
 
-def validate_result(
-    new_source: str,
-    *,
-    is_init: bool,
-    scan_strings: bool,
-) -> str | None:
+def validate_result(new_source: str, *, is_init: bool, scan_strings: bool) -> str | None:
     """Validate transformed code before it may touch the disk.
 
     The new source must compile, and re-running the analyzer must report
@@ -1075,11 +889,7 @@ def validate_result(
 # --------------------------------------------------------------------------- #
 
 
-def _is_excluded(
-    rel_posix: str,
-    name: str,
-    excludes: tuple[str, ...],
-) -> bool:
+def _is_excluded(rel_posix: str, name: str, excludes: tuple[str, ...]) -> bool:
     """Match a path against excludes by component, name, and glob pattern."""
     if name in excludes:
         return True
@@ -1099,16 +909,11 @@ def _is_excluded(
     return False
 
 
-def _walk_error(
-    exc: OSError,
-) -> None:
+def _walk_error(exc: OSError) -> None:
     log.warning("walk error: {}", exc)
 
 
-def iter_python_files(
-    targets: Sequence[Path],
-    cfg: Config,
-) -> Iterator[Path]:
+def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
     """Yield candidate ``*.py`` files for the given targets.
 
     Directories are walked with ``Path.walk`` (generator, symlink-safe,
@@ -1118,9 +923,7 @@ def iter_python_files(
     """
     seen: set[str] = set()
 
-    def dedupe(
-        path: Path,
-    ) -> Path | None:
+    def dedupe(path: Path) -> Path | None:
         key = os.path.normpath(os.path.abspath(str(path)))
         if key in seen:
             return None
@@ -1165,9 +968,7 @@ def iter_python_files(
 # --------------------------------------------------------------------------- #
 
 
-def _finding_from_json(
-    raw: dict[str, Any],
-) -> Finding:
+def _finding_from_json(raw: dict[str, Any]) -> Finding:
     return Finding(
         lineno=raw["lineno"],
         display=raw["display"],
@@ -1177,9 +978,7 @@ def _finding_from_json(
     )
 
 
-def _finding_to_json(
-    item: Finding,
-) -> dict[str, Any]:
+def _finding_to_json(item: Finding) -> dict[str, Any]:
     return {
         "lineno": item.lineno,
         "display": item.display,
@@ -1208,10 +1007,7 @@ class AnalysisCache:
 
     VERSION = 2
 
-    def __init__(
-        self,
-        path: Path | None,
-    ) -> None:
+    def __init__(self, path: Path | None) -> None:
         self.path = path
         self.entries: dict[str, dict[str, Any]] = {}
         self.dirty = False
@@ -1223,10 +1019,7 @@ class AnalysisCache:
             except (OSError, ValueError, AttributeError) as exc:
                 log.warning("ignoring unreadable cache {}: {}", path, exc)
 
-    def lookup(
-        self,
-        path_str: str,
-    ) -> CacheEntry | None:
+    def lookup(self, path_str: str) -> CacheEntry | None:
         raw = self.entries.get(path_str)
         if raw is None:
             return None
@@ -1245,9 +1038,7 @@ class AnalysisCache:
         return None
 
     @staticmethod
-    def _to_entry(
-        raw: dict[str, Any],
-    ) -> CacheEntry:
+    def _to_entry(raw: dict[str, Any]) -> CacheEntry:
         return CacheEntry(
             sha=raw["sha"],
             mtime_ns=raw["mtime_ns"],
@@ -1255,14 +1046,7 @@ class AnalysisCache:
             findings=[_finding_from_json(item) for item in raw.get("findings", [])],
         )
 
-    def store(
-        self,
-        path_str: str,
-        sha: str,
-        mtime_ns: int,
-        size: int,
-        findings: Sequence[Finding],
-    ) -> None:
+    def store(self, path_str: str, sha: str, mtime_ns: int, size: int, findings: Sequence[Finding]) -> None:
         self.entries[path_str] = {
             "sha": sha,
             "mtime_ns": mtime_ns,
@@ -1271,17 +1055,12 @@ class AnalysisCache:
         }
         self.dirty = True
 
-    def drop(
-        self,
-        path_str: str,
-    ) -> None:
+    def drop(self, path_str: str) -> None:
         if path_str in self.entries:
             del self.entries[path_str]
             self.dirty = True
 
-    def save(
-        self,
-    ) -> None:
+    def save(self) -> None:
         if self.path is None or not self.dirty:
             return
         self.entries = {key: value for key, value in self.entries.items() if os.path.exists(key)}
@@ -1310,18 +1089,12 @@ class AppliedFile:
 class UndoJournal:
     """Session history letting ``--undo`` restore pre-apply contents."""
 
-    def __init__(
-        self,
-        path: Path,
-    ) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.sessions: list[dict[str, Any]] = []
 
     @classmethod
-    def load(
-        cls,
-        path: Path,
-    ) -> UndoJournal:
+    def load(cls, path: Path) -> UndoJournal:
         journal = cls(path)
         if path.is_file():
             try:
@@ -1332,24 +1105,17 @@ class UndoJournal:
                 log.warning("ignoring unreadable undo journal {}: {}", path, exc)
         return journal
 
-    def record(
-        self,
-        applied: Sequence[AppliedFile],
-    ) -> None:
+    def record(self, applied: Sequence[AppliedFile]) -> None:
         self.sessions.append({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "files": [asdict(item) for item in applied]})
         del self.sessions[:-JOURNAL_KEEP_SESSIONS]
         self.save()
 
-    def drop_last(
-        self,
-    ) -> None:
+    def drop_last(self) -> None:
         if self.sessions:
             self.sessions.pop()
             self.save()
 
-    def save(
-        self,
-    ) -> None:
+    def save(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if self.sessions:
@@ -1361,10 +1127,7 @@ class UndoJournal:
             log.warning("could not save undo journal {}: {}", self.path, exc)
 
 
-def backup_file(
-    path: Path,
-    backup_root: Path,
-) -> None:
+def backup_file(path: Path, backup_root: Path) -> None:
     """Copy *path* under *backup_root* mirroring its absolute location."""
     relative = path.resolve().as_posix().lstrip("/")
     destination = backup_root / relative
@@ -1379,9 +1142,7 @@ def backup_file(
 _CFG: Config | None = None
 
 
-def _worker_init(
-    cfg: Config,
-) -> None:
+def _worker_init(cfg: Config) -> None:
     global _CFG
     _CFG = cfg
     setup_logging(cfg.log_level, cfg.log_file)
@@ -1392,9 +1153,7 @@ def _worker_cfg() -> Config:
     return _CFG
 
 
-def worker_analyze(
-    path_str: str,
-) -> FileResult:
+def worker_analyze(path_str: str) -> FileResult:
     """Pool entry point: analyze one file; never raises."""
     try:
         return _analyze_one(path_str)
@@ -1403,9 +1162,7 @@ def worker_analyze(
         return FileResult(path=path_str, error=f"internal error: {exc!r}")
 
 
-def _analyze_one(
-    path_str: str,
-) -> FileResult:
+def _analyze_one(path_str: str) -> FileResult:
     cfg = _worker_cfg()
     result = FileResult(path=path_str)
     try:
@@ -1445,12 +1202,7 @@ def _analyze_one(
     return result
 
 
-def _finish_analysis(
-    cfg: Config,
-    result: FileResult,
-    source: str,
-    analysis: Analysis,
-) -> FileResult:
+def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Analysis) -> FileResult:
     result.findings = analysis.findings
     if not analysis.edits:
         return result
@@ -1475,11 +1227,7 @@ def _finish_analysis(
 # --------------------------------------------------------------------------- #
 
 
-def _run_pool(
-    cfg: Config,
-    pending: list[str],
-    chunk: int,
-) -> Iterator[FileResult]:
+def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResult]:
     """Stream results via Pool.imap_unordered (4 workers by default)."""
     if cfg.workers <= 1:
         _worker_init(cfg)
@@ -1493,9 +1241,7 @@ def _run_pool(
         raise
 
 
-def _resolve_targets(
-    raw_paths: Sequence[str],
-) -> tuple[list[Path], int]:
+def _resolve_targets(raw_paths: Sequence[str]) -> tuple[list[Path], int]:
     targets: list[Path] = []
     missing = 0
     for raw in raw_paths:
@@ -1513,12 +1259,7 @@ def _resolve_targets(
     return targets, missing
 
 
-def _report_result(
-    cfg: Config,
-    result: FileResult,
-    totals: Totals,
-    style: Style,
-) -> None:
+def _report_result(cfg: Config, result: FileResult, totals: Totals, style: Style) -> None:
     totals.scanned += 1
     display = display_path(result.path)
     if result.error is not None:
@@ -1559,11 +1300,7 @@ def _report_result(
         print()
 
 
-def _print_summary(
-    cfg: Config,
-    totals: Totals,
-    style: Style,
-) -> None:
+def _print_summary(cfg: Config, totals: Totals, style: Style) -> None:
     rows: list[tuple[str, int, bool]] = [
         ("files scanned", totals.scanned, False),
         ("clean files", totals.clean, False),
@@ -1590,12 +1327,7 @@ def _print_summary(
         print(f"  {label:<{width}}  {number}")
 
 
-def _apply_results(
-    cfg: Config,
-    results: Sequence[FileResult],
-    totals: Totals,
-    cache: AnalysisCache | None,
-) -> None:
+def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, cache: AnalysisCache | None) -> None:
     """Write validated rewrites; journal originals for --undo; optional backup."""
     candidates = [item for item in results if item.new_source is not None]
     if not candidates:
@@ -1659,11 +1391,7 @@ def _apply_results(
         log.info("originals backed up under {}", backup_root)
 
 
-def _scan(
-    cfg: Config,
-    targets: Sequence[Path],
-    missing: int,
-) -> int:
+def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
     files = list(iter_python_files(targets, cfg))
     if not files:
         log.error("no Python files found under the given targets")
@@ -1717,9 +1445,7 @@ def _scan(
 # --------------------------------------------------------------------------- #
 
 
-def _run_undo(
-    cfg: Config,
-) -> int:
+def _run_undo(cfg: Config) -> int:
     journal = UndoJournal.load(Path(cfg.state_dir) / UNDO_NAME)
     if not journal.sessions:
         log.warning("nothing to undo: the journal is empty")
@@ -1863,7 +1589,7 @@ def build_parser() -> argparse.ArgumentParser:
         "usage (protects getattr/exec-style dynamic imports)",
     )
     parser.add_argument(
-        "-w",
+        "-j",
         "--workers",
         type=int,
         default=DEFAULT_WORKERS,
@@ -1902,9 +1628,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.workers < 1:

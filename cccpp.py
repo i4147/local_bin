@@ -9,7 +9,6 @@ from typing import Any, Iterator
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -24,9 +23,7 @@ WORKERS: int = 8
 _PARSERS: dict[str, Any] = {}
 
 
-def get_parser(
-    ext: str,
-):
+def get_parser(ext: str):
     from tree_sitter import Language, Parser
     import tree_sitter_c
     import tree_sitter_cpp
@@ -45,9 +42,7 @@ def get_parser(
     return _PARSERS[ext]
 
 
-def collect_comment_ranges(
-    root: Path,
-):
+def collect_comment_ranges(root: Path):
     ranges = []
     stack = [root]
     while stack:
@@ -60,10 +55,7 @@ def collect_comment_ranges(
     return ranges
 
 
-def get_comment_info(
-    content: str,
-    ext: str,
-):
+def get_comment_info(content: str, ext: str):
     parser = get_parser(ext)
     tree = parser.parse(content)
     ranges = collect_comment_ranges(tree.root_node)
@@ -95,11 +87,7 @@ def get_comment_info(
     return comment_info
 
 
-def strip_comments(
-    content: str,
-    ext: str,
-    selected_ranges: None | None = None,
-):
+def strip_comments(content: str, ext: str, selected_ranges: None | None = None):
     if selected_ranges is None:
         parser = get_parser(ext)
         tree = parser.parse(content)
@@ -118,10 +106,7 @@ def strip_comments(
     return bytes(out), len(ranges)
 
 
-def process_file_interactive(
-    path: Path,
-    base: Path,
-):
+def process_file_interactive(path: Path, base: Path):
     try:
         path = Path(path).resolve()
         base = Path(base).resolve()
@@ -176,10 +161,7 @@ def process_file_interactive(
         return str(path), 0, str(exc)
 
 
-def process_file(
-    path: Path,
-    base: Path,
-):
+def process_file(path: Path, base: Path):
     try:
         content = path.read_bytes()
         ext = path.suffix.lower()
@@ -195,9 +177,7 @@ def process_file(
         return str(path), 0, str(exc)
 
 
-def iter_cc_files(
-    paths: list[Path],
-) -> Iterator[Path]:
+def iter_cc_files(paths: list[Path]) -> Iterator[Path]:
     seen = set()
     for p in paths:
         if p.is_file() and p.suffix.lower() in ALL_EXTS:
@@ -214,10 +194,7 @@ def iter_cc_files(
                         yield f
 
 
-def _run_batch(
-    files: list[Path],
-    base: Path,
-) -> tuple[int, int, int]:
+def _run_batch(files: list[Path], base: Path) -> tuple[int, int, int]:
 
     total_comments = 0
     files_changed = 0
@@ -237,10 +214,7 @@ def _run_batch(
     return total_comments, files_changed, errors
 
 
-def _run_interactive(
-    files: list[Path],
-    base: Path,
-) -> tuple[int, int, int]:
+def _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]:
     total_comments = 0
     files_changed = 0
     errors = 0

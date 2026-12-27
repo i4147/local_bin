@@ -26,7 +26,6 @@ import libcst as cst
 from libcst.metadata import MetadataWrapper, ParentNodeProvider, PositionProvider
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -108,14 +107,7 @@ SLIM_PREFIX: str = "_slim_"
 REMOVE_NODE = cst.RemovalSentinel.REMOVE
 _IMPORT_CACHE: list[str] = ["torch", "torch.nn"]
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
-SIDE_EFFECT_MODULES: set[str] = {
-    "readline",
-    "site",
-    "this",
-    "antigravity",
-    "idlelib",
-    "__future__",
-}
+SIDE_EFFECT_MODULES: set[str] = {"readline", "site", "this", "antigravity", "idlelib", "__future__"}
 
 
 @contextmanager
@@ -689,11 +681,7 @@ class FileEntry(Entry):
 
 
 class StringEntry(Entry):
-    def __init__(
-        self,
-        entries: str | tuple[str, str] | Sequence[Any],
-        roots: Sequence[str] | None = None,
-    ) -> None:
+    def __init__(self, entries: str | tuple[str, str] | Sequence[Any], roots: Sequence[str] | None = None) -> None:
         if isinstance(entries, (str, tuple)):
             entries = [entries]
         self.root = Path(tempfile.mkdtemp(prefix="autoslim-src-"))
@@ -823,9 +811,7 @@ class SegmentEntry(Entry):
         if root is not None and not getattr(self, "keep", False):
             shutil.rmtree(root, ignore_errors=True)
 
-    def __del__(
-        self,
-    ) -> None:
+    def __del__(self) -> None:
         self.cleanup()
 
     def __repr__(self) -> str:
@@ -857,11 +843,7 @@ class ClassEntry(SegmentEntry):
 
     @classmethod
     def from_file(
-        cls,
-        path: str | Path,
-        *class_names: str,
-        preamble_from_owner: bool = True,
-        keep: bool = False,
+        cls, path: str | Path, *class_names: str, preamble_from_owner: bool = True, keep: bool = False
     ) -> ClassEntry:
         path = Path(path).resolve()
         module = parse_file(path)
@@ -878,13 +860,7 @@ class ClassEntry(SegmentEntry):
         return cls(found, owner_file=path, preamble_from_owner=preamble_from_owner, keep=keep)
 
     @classmethod
-    def from_source(
-        cls,
-        source: str,
-        *class_names: str,
-        imports: str | None = None,
-        keep: bool = False,
-    ) -> ClassEntry:
+    def from_source(cls, source: str, *class_names: str, imports: str | None = None, keep: bool = False) -> ClassEntry:
         module = parse_source(textwrap.dedent(source))
         found = [stmt for stmt in module.body if isinstance(stmt, cst.ClassDef)]
         if class_names:
@@ -989,11 +965,7 @@ class CombinePolicy(Enum):
 class EndPointManager:
     INCOMPATIBLE: list[tuple[type[EndPoint], type[EndPoint]]] = [(LocalEndPoint, ExceptEndPoint)]
 
-    def __init__(
-        self,
-        endpoints: EndPoint | Sequence[EndPoint],
-        policy: CombinePolicy = CombinePolicy.ALL,
-    ) -> None:
+    def __init__(self, endpoints: EndPoint | Sequence[EndPoint], policy: CombinePolicy = CombinePolicy.ALL) -> None:
         ep_list: list[EndPoint] = [endpoints] if isinstance(endpoints, EndPoint) else list(endpoints)
         self.policy = policy
         if policy is CombinePolicy.ANY:
@@ -1081,11 +1053,7 @@ class _ImportNode:
             ]
         else:
             dotted = (self.module_name or "").replace(".", os.sep)
-            roots = [
-                package_root(owner_file),
-                Path.cwd(),
-                *[Path(p) for p in sys.path if p],
-            ]
+            roots = [package_root(owner_file), Path.cwd(), *[Path(p) for p in sys.path if p]]
             for root in roots:
                 if not root:
                     continue
@@ -1136,11 +1104,7 @@ class CSTFileParser(cst.CSTVisitor):
     METADATA_DEPENDENCIES = (ParentNodeProvider, PositionProvider)
 
     def __init__(
-        self,
-        module: cst.Module,
-        endpoints: EndPointManager,
-        file_name: str,
-        resolve_installed_modules: bool = False,
+        self, module: cst.Module, endpoints: EndPointManager, file_name: str, resolve_installed_modules: bool = False
     ) -> None:
         self.endpoints = endpoints
         self.file_name = str(Path(file_name).resolve())
@@ -1411,11 +1375,7 @@ class _ReportScanner(cst.CSTVisitor):
         for alias in node.names:
             source = chain_name(alias.name) or "?"
             local = _asname_str(alias.asname) if alias.asname is not None else source.split(".")[0]
-            entry = (
-                node,
-                module_name if isinstance(node, cst.ImportFrom) else source,
-                level,
-            )
+            entry = (node, module_name if isinstance(node, cst.ImportFrom) else source, level)
             self.report.imports[local] = entry
 
     def _maybe_all(self, node: cst.Assign) -> None:
@@ -1512,10 +1472,7 @@ class Parser:
             if file in parsers:
                 continue
             parsers[file] = self.parser_type(
-                module,
-                self.endpoints,
-                file,
-                resolve_installed_modules=self.resolve_installed_modules,
+                module, self.endpoints, file, resolve_installed_modules=self.resolve_installed_modules
             )
         return parsers
 
@@ -1697,8 +1654,7 @@ class SuperRewriter(cst.CSTTransformer):
                 return updated_node
             args = [cst.Arg(value=cst.Name(self.self_name)), *updated_node.args]
             return updated_node.with_changes(
-                func=cst.Attribute(value=cst.Name(self.self_name), attr=cst.Name(replacement)),
-                args=args,
+                func=cst.Attribute(value=cst.Name(self.self_name), attr=cst.Name(replacement)), args=args
             )
         return updated_node
 
@@ -1724,10 +1680,7 @@ class _ClassInfo:
 
 def _first_param_name(func: cst.FunctionDef) -> str:
     params = func.params
-    for group in (
-        params.params,
-        [params.star_arg] if isinstance(params.star_arg, cst.Param) else [],
-    ):
+    for group in (params.params, [params.star_arg] if isinstance(params.star_arg, cst.Param) else []):
         for param in group:
             if isinstance(param, cst.Param):
                 return param.name.value
@@ -1976,10 +1929,7 @@ class ClassMerging:
         )
 
     def _dependencies(
-        self,
-        chain: list[_ClassInfo],
-        body: Sequence[cst.BaseStatement],
-        new_bases: Sequence[cst.Arg],
+        self, chain: list[_ClassInfo], body: Sequence[cst.BaseStatement], new_bases: Sequence[cst.Arg]
     ) -> tuple[list[cst.BaseStatement], list[cst.BaseStatement]]:
         target = self.parsers[self.target_file]
         bound: set[str] = set(target.imports) | set(target.defs) | set(dir(builtins))
@@ -2046,8 +1996,7 @@ class ClassMerging:
         if isinstance(record.node, cst.Import):
             module_node = _dotted_node(record.module_name or dotted)
             alias = cst.ImportAlias(
-                name=module_node,
-                asname=cst.AsName(name=cst.Name(record.asname)) if record.asname else None,
+                name=module_node, asname=cst.AsName(name=cst.Name(record.asname)) if record.asname else None
             )
             return cst.SimpleStatementLine(body=[cst.Import(names=[alias])])
         if not dotted:
@@ -2064,8 +2013,7 @@ def import_statement_for(record: _ImportNode, source_file: str) -> cst.BaseState
     if isinstance(record.node, cst.Import):
         module_node = _dotted_node(record.module_name or dotted)
         alias = cst.ImportAlias(
-            name=module_node,
-            asname=cst.AsName(name=cst.Name(record.asname)) if record.asname else None,
+            name=module_node, asname=cst.AsName(name=cst.Name(record.asname)) if record.asname else None
         )
         return cst.SimpleStatementLine(body=[cst.Import(names=[alias])])
     if not dotted:
@@ -2454,12 +2402,7 @@ class InLine:
             return None
         defaults = {p.name.value: p.default for p in params.params if p.default is not None}
         return InlineCandidate(
-            file="",
-            name=node.name.value,
-            node=node,
-            params=names,
-            defaults=defaults,
-            expression=expression,
+            file="", name=node.name.value, node=node, params=names, defaults=defaults, expression=expression
         )
 
     def _collect(self) -> None:
@@ -2588,9 +2531,7 @@ class InLine:
             return cst.SimpleStatementLine(
                 body=[
                     cst.ImportFrom(
-                        module=_dotted_node(dotted),
-                        relative=[],
-                        names=[cst.ImportAlias(name=cst.Name(name))],
+                        module=_dotted_node(dotted), relative=[], names=[cst.ImportAlias(name=cst.Name(name))]
                     )
                 ]
             )
@@ -2734,8 +2675,7 @@ class RelativizeImports(cst.CSTTransformer):
         )
         module = ".".join(remainder)
         return updated_node.with_changes(
-            relative=[cst.Dot() for _ in range(ups + 1)],
-            module=_dotted_node(module) if module else None,
+            relative=[cst.Dot() for _ in range(ups + 1)], module=_dotted_node(module) if module else None
         )
 
 
@@ -2762,10 +2702,7 @@ class MergeImportStatements(cst.CSTTransformer):
                 node = self._single_import(body[index])
                 assert node is not None and not isinstance(node.names, cst.ImportStar)
                 for alias in node.names:
-                    key = (
-                        chain_name(alias.name) or "",
-                        _asname_str(alias.asname) if alias.asname else None,
-                    )
+                    key = (chain_name(alias.name) or "", _asname_str(alias.asname) if alias.asname else None)
                     if key in seen:
                         continue
                     seen.add(key)
@@ -2889,9 +2826,7 @@ class PruneUnusedDefs(cst.CSTTransformer):
         self.prune_assignments = prune_assignments
 
     def leave_SimpleStatementLine(
-        self,
-        original_node: cst.SimpleStatementLine,
-        updated_node: cst.SimpleStatementLine,
+        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
     ) -> cst.SimpleStatementLine | cst.RemovalSentinel:
         if not self.prune_assignments or not self._is_top_level(original_node):
             return updated_node
@@ -3177,12 +3112,7 @@ class CodeGenerator:
             raise RuntimeError("__init__.py exists!")
         self._generate_from_str(target_path / "__init__.py")
 
-    def copy_file(
-        self,
-        source_file: str | Path,
-        target_dir: str | Path,
-        force: bool = False,
-    ) -> None:
+    def copy_file(self, source_file: str | Path, target_dir: str | Path, force: bool = False) -> None:
         source_file, target_dir = Path(source_file), Path(target_dir)
         if not force and is_file_exist(target_dir, source_file.name):
             raise RuntimeError(f"{source_file} exists!")
@@ -3204,12 +3134,7 @@ class CodeGenerator:
                 self.notes.append(note)
             return
         try:
-            proc = subprocess.run(
-                [executable, *parts[1:], str(file_path)],
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
+            proc = subprocess.run([executable, *parts[1:], str(file_path)], capture_output=True, text=True, timeout=180)
         except (OSError, subprocess.SubprocessError) as exc:
             self.notes.append(f"formatter failed on {Path(file_path).name}: {exc}")
             return
@@ -3311,13 +3236,7 @@ class SegmentCodeGenerator(CodeGenerator):
             mergeable = file_parser.get_target_merge_class()
             provided = self.provided.setdefault(file, set())
             for class_name in mergeable:
-                merger = ClassMerging(
-                    self.parser,
-                    file,
-                    class_name,
-                    level=self.merge_level,
-                    provided=provided,
-                )
+                merger = ClassMerging(self.parser, file, class_name, level=self.merge_level, provided=provided)
                 plan = merger.plan()
                 if plan is None:
                     continue
@@ -3414,12 +3333,7 @@ class AutoSlim:
     Removal = UnusedRemoval
     Inliner = InLine
 
-    def __init__(
-        self,
-        entries: Any,
-        target_dir: str | Path,
-        refactor_info: Mapping[str, str] | None = None,
-    ) -> None:
+    def __init__(self, entries: Any, target_dir: str | Path, refactor_info: Mapping[str, str] | None = None) -> None:
         self.entries = entries
         self.target_dir = str(target_dir)
         self._refactor_info: dict[str, str] = dict(refactor_info or {})
@@ -3706,13 +3620,7 @@ def write_demo_package(root: str | Path) -> Path:
 
 
 def _run_python(cwd: Path, args: Sequence[str]) -> str:
-    proc = subprocess.run(
-        [sys.executable, *args],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    proc = subprocess.run([sys.executable, *args], cwd=str(cwd), capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(f"`{' '.join(args)}` failed in {cwd}:\n{proc.stdout}\n{proc.stderr}")
     return proc.stdout
@@ -3792,12 +3700,7 @@ def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[st
 
 
 def _shared_options(sub: argparse.ArgumentParser) -> None:
-    sub.add_argument(
-        "entries",
-        nargs="+",
-        metavar="ENTRY",
-        help="entry python file(s) or module sources",
-    )
+    sub.add_argument("entries", nargs="+", metavar="ENTRY", help="entry python file(s) or module sources")
     sub.add_argument(
         "-m",
         "--mode",
@@ -3826,56 +3729,26 @@ def _shared_options(sub: argparse.ArgumentParser) -> None:
         default="never",
         help="fold one-line functions into their call sites",
     )
+    sub.add_argument("-p", "--prune-methods", action="store_true", help="also drop methods nothing can reach")
     sub.add_argument(
-        "-p",
-        "--prune-methods",
-        action="store_true",
-        help="also drop methods nothing can reach",
+        "-P", "--prune-decorated", action="store_true", help="drop unused defs even when decorated (unsafe)"
     )
     sub.add_argument(
-        "-P",
-        "--prune-decorated",
-        action="store_true",
-        help="drop unused defs even when decorated (unsafe)",
+        "-r", "--prune-entry", action="store_true", help="slim the entry file itself too (by default it is kept whole)"
     )
+    sub.add_argument("-k", "--keep-unused-imports", action="store_true", help="do not drop imports that became unused")
     sub.add_argument(
-        "-r",
-        "--prune-entry",
-        action="store_true",
-        help="slim the entry file itself too (by default it is kept whole)",
-    )
-    sub.add_argument(
-        "-k",
-        "--keep-unused-imports",
-        action="store_true",
-        help="do not drop imports that became unused",
-    )
-    sub.add_argument(
-        "-K",
-        "--keep-external-imports",
-        action="store_true",
-        help="only drop unused imports of traced local modules",
+        "-K", "--keep-external-imports", action="store_true", help="only drop unused imports of traced local modules"
     )
     sub.add_argument("-e", "--keep-empty", action="store_true", help="write modules that ended up empty")
     sub.add_argument(
-        "-E",
-        "--emit-init",
-        action="store_true",
-        help="also emit __init__.py files (default: only in mirror layout)",
+        "-E", "--emit-init", action="store_true", help="also emit __init__.py files (default: only in mirror layout)"
     )
     sub.add_argument(
-        "-a",
-        "--map",
-        action="append",
-        default=[],
-        metavar="OLD=NEW",
-        help="rename a generated module (repeatable)",
+        "-a", "--map", action="append", default=[], metavar="OLD=NEW", help="rename a generated module (repeatable)"
     )
     sub.add_argument(
-        "--header",
-        default=CODEGEN_PREFIX,
-        metavar="TEXT",
-        help="comment written on top of generated files",
+        "--header", default=CODEGEN_PREFIX, metavar="TEXT", help="comment written on top of generated files"
     )
     sub.add_argument("-n", "--no-header", action="store_true", help="write no header comment")
     sub.add_argument(
@@ -3935,11 +3808,7 @@ def _generator_for(args: argparse.Namespace, out: str | Path, parser: Parser) ->
         old, new = item.split("=", 1)
         mapper[old.strip()] = new.strip()
     mode = FileLevelCodeGenerator if args.mode == "file" else SegmentCodeGenerator
-    merge = {
-        "none": None,
-        "eliminate": ClassMerging.Eliminate,
-        "keepone": ClassMerging.KeepOne,
-    }[args.merge]
+    merge = {"none": None, "eliminate": ClassMerging.Eliminate, "keepone": ClassMerging.KeepOne}[args.merge]
     if merge and mode is FileLevelCodeGenerator:
         raise SystemExit("--merge needs --mode segment")
     inline = {"never": InLine.Never, "single": InLine.Single, "always": InLine.Always}[args.inline]
@@ -3967,11 +3836,7 @@ def _generator_for(args: argparse.Namespace, out: str | Path, parser: Parser) ->
 
 def cmd_slim(args: argparse.Namespace) -> int:
     entry = _build_entry(args)
-    parser = Parser(
-        entry,
-        endpoints=_endpoints_for(args, entry),
-        resolve_installed_modules=args.resolve_installed,
-    )
+    parser = Parser(entry, endpoints=_endpoints_for(args, entry), resolve_installed_modules=args.resolve_installed)
     codegen = _generator_for(args, args.out, parser)
     summary = codegen.generate()
     if args.json:
@@ -3993,11 +3858,7 @@ def cmd_slim(args: argparse.Namespace) -> int:
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     entry = _build_entry(args)
-    parser = Parser(
-        entry,
-        endpoints=_endpoints_for(args, entry),
-        resolve_installed_modules=args.resolve_installed,
-    )
+    parser = Parser(entry, endpoints=_endpoints_for(args, entry), resolve_installed_modules=args.resolve_installed)
     if args.json:
         import json
 
@@ -4009,11 +3870,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                     "file": file,
                     "module": dotted_module_name(file),
                     "imports": {
-                        name: {
-                            "module": r.dotted_module or r.module_name,
-                            "level": r.level,
-                            "traced": r.is_target,
-                        }
+                        name: {"module": r.dotted_module or r.module_name, "level": r.level, "traced": r.is_target}
                         for name, r in fp.imports.items()
                     },
                     "defs": list(fp.defs),
@@ -4141,18 +3998,12 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         run_demo(workdir=args.workdir, verbose=not args.quiet)
         return ""
 
-    record(
-        "demo (file level + segment level + runtime check)",
-        _demo_check,
-    )
+    record("demo (file level + segment level + runtime check)", _demo_check)
 
     def _inline_check() -> str:
         tmp = Path(tempfile.mkdtemp(prefix="autoslim-selftest-inline-"))
         (tmp / "app.py").write_text("from mathx import area\n\nprint(area(2, 3))\n", encoding="utf-8")
-        (tmp / "mathx.py").write_text(
-            "import math\n\ndef area(w, h):\n    return w * h * math.pi\n",
-            encoding="utf-8",
-        )
+        (tmp / "mathx.py").write_text("import math\n\ndef area(w, h):\n    return w * h * math.pi\n", encoding="utf-8")
         parser = Parser(FileEntry(str(tmp / "app.py")))
         codegen = SegmentCodeGenerator(tmp / "out", parser, inline_level=InLine.Always)
         codegen.generate()
@@ -4175,10 +4026,7 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         class_entry = ClassEntry.from_file(entry_file, "ResNet")
         parser = Parser(class_entry)
         codegen = SegmentCodeGenerator(
-            tmp / "out",
-            parser,
-            class_merge_level=ClassMerging.Eliminate,
-            prune_methods=True,
+            tmp / "out", parser, class_merge_level=ClassMerging.Eliminate, prune_methods=True
         )
         summary = codegen.generate()
         generated = Path(summary["per_file"][class_entry.entries[0]]["output"]).read_text()
@@ -4253,10 +4101,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     slim.add_argument("-O", "--notes", action="store_true", help="print every rewrite note")
     slim.add_argument("-j", "--json", action="store_true", help="print the report as JSON")
     slim.add_argument(
-        "-D",
-        "--dry-run",
-        action="store_true",
-        help="report what would be written, then delete the files",
+        "-D", "--dry-run", action="store_true", help="report what would be written, then delete the files"
     )
     slim.add_argument("-q", "--quiet", action="store_true")
     slim.set_defaults(func=cmd_slim)
@@ -4272,17 +4117,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     _shared_options(verify)
     verify.add_argument("-o", "--out", default=None, help="output directory (default: a temp dir)")
     verify.add_argument(
-        "-c",
-        "--cmd",
-        required=True,
-        help="command to run in the source tree, e.g. 'python -m pkg.run'",
+        "-c", "--cmd", required=True, help="command to run in the source tree, e.g. 'python -m pkg.run'"
     )
-    verify.add_argument(
-        "-C",
-        "--cmd-out",
-        default=None,
-        help="command for the generated tree (default: the same one)",
-    )
+    verify.add_argument("-C", "--cmd-out", default=None, help="command for the generated tree (default: the same one)")
     verify.add_argument("-T", "--timeout", type=int, default=300, help="seconds per command")
     verify.add_argument("-I", "--ignore-stderr", action="store_true")
     verify.add_argument("-s", "--notes", action="store_true")

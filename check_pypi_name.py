@@ -1,9 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-Check PyPI package name availability, squatting similarity, and get safe alternatives.
+Check PyPI package name availability, squatting similarity, and get
+safe alternatives.
 
 argparse CLI version (no typer/rich dependency).
+
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ from typing import Any
 import httpx
 from loguru import logger
 from tenacity import retry_if_exception, stop_after_attempt, wait_exponential
-
 
 try:
     import msgpack  # type: ignore[import-not-found]
@@ -143,9 +144,7 @@ class Status(str, Enum):
     REJECTED_SIMILAR = "REJECTED_SIMILAR"
 
     @property
-    def exit_code(
-        self,
-    ) -> int:
+    def exit_code(self) -> int:
         """Return the exit code."""
         if self is Status.AVAILABLE:
             return 0
@@ -223,9 +222,7 @@ class CheckResult:
     recommendations: list[Recommendation] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
-    def to_dict(
-        self,
-    ) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
 
         return {
@@ -241,9 +238,7 @@ class CheckResult:
             "errors": list(self.errors),
         }
 
-    def to_json(
-        self,
-    ) -> str:
+    def to_json(self) -> str:
         """Convert to json."""
 
         return json.dumps(self.to_dict(), sort_keys=True, indent=2)
@@ -257,16 +252,12 @@ PEP508_NAME_RE = re.compile(r"^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9._-]*[a-zA-Z0-9
 PEP503_SEP_RE = re.compile(r"[-_.]+")
 
 
-def normalize_name(
-    name: str,
-) -> str:
+def normalize_name(name: str) -> str:
     """Normalize name."""
     return PEP503_SEP_RE.sub("-", name).lower()
 
 
-def validate_name(
-    name: str,
-) -> list[str]:
+def validate_name(name: str) -> list[str]:
     """Validate name."""
 
     if not name:
@@ -298,9 +289,7 @@ def validate_name(
 # ---------------------------------------------------------------------------
 
 
-def _compute_file_sha256(
-    path: Path,
-) -> str:
+def _compute_file_sha256(path: Path) -> str:
 
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -309,9 +298,7 @@ def _compute_file_sha256(
     return digest.hexdigest()
 
 
-def _parse_line_entry(
-    line: str,
-) -> str | None:
+def _parse_line_entry(line: str) -> str | None:
 
     stripped = line.strip()
     if not stripped:
@@ -326,9 +313,7 @@ def _parse_line_entry(
     return None
 
 
-def _stream_parse_pip_json(
-    path: Path,
-) -> list[str]:
+def _stream_parse_pip_json(path: Path) -> list[str]:
 
     names: list[str] = []
     seen: set[str] = set()
@@ -368,16 +353,11 @@ class LocalIndex:
     cache_hit: bool
     load_time_ms: float
 
-    def __contains__(
-        self,
-        name: str,
-    ) -> bool:
+    def __contains__(self, name: str) -> bool:
         """Return whether the supplied item is present."""
         return normalize_name(name) in self.names_set
 
-    def stats(
-        self,
-    ) -> IndexStats:
+    def stats(self) -> IndexStats:
         return IndexStats(
             source_path=str(self.source_path),
             exists=True,
@@ -390,9 +370,7 @@ class LocalIndex:
         )
 
 
-def resolve_index_path(
-    index_path: Path | str | None = None,
-) -> Path:
+def resolve_index_path(index_path: Path | str | None = None) -> Path:
     """Resolve index path."""
     if index_path is not None:
         return Path(index_path)
@@ -403,10 +381,7 @@ def resolve_index_path(
 
 
 def _cache_file_path(
-    source_path: Path,
-    stat_result: os.stat_result,
-    sha256: str,
-    cache_dir: Path = DEFAULT_CACHE_DIR,
+    source_path: Path, stat_result: os.stat_result, sha256: str, cache_dir: Path = DEFAULT_CACHE_DIR
 ) -> Path:
 
     fingerprint = f"{source_path.resolve()}:{stat_result.st_mtime_ns}:{stat_result.st_size}:{sha256}"
@@ -415,10 +390,7 @@ def _cache_file_path(
     return cache_dir / f"index-{key}.{ext}"
 
 
-def _write_cache(
-    cache_path: Path,
-    names: list[str],
-) -> None:
+def _write_cache(cache_path: Path, names: list[str]) -> None:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = cache_path.with_suffix(cache_path.suffix + ".tmp")
     if msgpack is not None:
@@ -429,9 +401,7 @@ def _write_cache(
     tmp_path.replace(cache_path)
 
 
-def _read_cache(
-    cache_path: Path,
-) -> list[str] | None:
+def _read_cache(cache_path: Path) -> list[str] | None:
     if not cache_path.exists():
         return None
     try:
@@ -509,10 +479,7 @@ _DEFAULT_INDEX_LOADED: bool = False
 
 
 def get_index(
-    index_path: Path | str | None = None,
-    *,
-    force_rebuild: bool = False,
-    strict: bool = False,
+    index_path: Path | str | None = None, *, force_rebuild: bool = False, strict: bool = False
 ) -> LocalIndex | None:
     """Return index."""
     global _DEFAULT_INDEX, _DEFAULT_INDEX_LOADED
@@ -536,11 +503,7 @@ def reset_index_singleton() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _matches_affix_rule(
-    norm_query: str,
-    norm_candidate: str,
-    affixes: tuple[str, ...],
-) -> str | None:
+def _matches_affix_rule(norm_query: str, norm_candidate: str, affixes: tuple[str, ...]) -> str | None:
     for affix in affixes:
         if affix.endswith("-"):
             if norm_candidate == f"{affix}{norm_query}" or norm_query == f"{affix}{norm_candidate}":
@@ -557,11 +520,7 @@ def _matches_affix_rule(
 
 
 def evaluate_candidate_similarity(
-    query: str,
-    candidate: str,
-    config: SimilarityConfig,
-    *,
-    origin: str = "local_index",
+    query: str, candidate: str, config: SimilarityConfig, *, origin: str = "local_index"
 ) -> Match | None:
     from rapidfuzz.distance import Levenshtein
 
@@ -590,11 +549,7 @@ def evaluate_candidate_similarity(
 
 
 def scan_local_index_similarity(
-    query: str,
-    index: LocalIndex,
-    config: SimilarityConfig,
-    *,
-    limit: int = 50,
+    query: str, index: LocalIndex, config: SimilarityConfig, *, limit: int = 50
 ) -> list[Match]:
     """Scan local index similarity."""
     from rapidfuzz import process
@@ -644,18 +599,13 @@ def scan_local_index_similarity(
     return sorted(matches_by_norm.values(), key=lambda m,: (m.distance, m.normalized))
 
 
-def generate_probe_variants(
-    query: str,
-    config: SimilarityConfig,
-) -> list[str]:
+def generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]:
     """Generate probe variants."""
     norm_q = normalize_name(query)
     variants: list[str] = []
     seen: set[str] = {norm_q}
 
-    def add(
-        val: str,
-    ) -> None:
+    def add(val: str) -> None:
         n = normalize_name(val)
         if n and len(n) >= 2 and n not in seen:
             seen.add(n)
@@ -690,11 +640,7 @@ def generate_probe_variants(
     return variants
 
 
-def classify_verdict(
-    *,
-    exact_exists_on_pypi: bool | None,
-    matches: list[Match],
-) -> Status:
+def classify_verdict(*, exact_exists_on_pypi: bool | None, matches: list[Match]) -> Status:
     """Classify verdict."""
     if exact_exists_on_pypi is True:
         return Status.TAKEN
@@ -719,9 +665,7 @@ class _Candidate:
     strategy: str
 
 
-def _abbreviate_conservative(
-    token: str,
-) -> str | None:
+def _abbreviate_conservative(token: str) -> str | None:
     if len(token) < 5:
         return None
     vowels = set("aeiou")
@@ -744,10 +688,7 @@ def generate_candidates(
     candidates: list[_Candidate] = []
     seen: set[str] = {norm_q}
 
-    def add(
-        raw: str,
-        strategy: str,
-    ) -> None:
+    def add(raw: str, strategy: str) -> None:
         if len(candidates) >= max_candidates:
             return
         cand_norm = normalize_name(raw)
@@ -796,12 +737,7 @@ def generate_candidates(
     return candidates
 
 
-def _fails_phase_a_local(
-    cand_norm: str,
-    query_norm: str,
-    local_index: LocalIndex,
-    config: SimilarityConfig,
-) -> bool:
+def _fails_phase_a_local(cand_norm: str, query_norm: str, local_index: LocalIndex, config: SimilarityConfig) -> bool:
     from rapidfuzz.distance import Levenshtein
 
     if cand_norm in local_index.names_set:
@@ -813,10 +749,7 @@ def _fails_phase_a_local(
     return evaluate_candidate_similarity(query_norm, cand_norm, config, origin="local_index") is not None
 
 
-def _score_recommendation(
-    query_norm: str,
-    cand: _Candidate,
-) -> float:
+def _score_recommendation(query_norm: str, cand: _Candidate) -> float:
     from rapidfuzz.distance import Levenshtein
 
     dist = int(Levenshtein.distance(query_norm, cand.normalized))
@@ -890,17 +823,12 @@ async def recommend_alternatives(
 
 
 class _RetryableStatusError(Exception):
-    def __init__(
-        self,
-        status_code: int,
-    ) -> None:
+    def __init__(self, status_code: int) -> None:
         self.status_code = status_code
         super().__init__(f"Retryable HTTP status {status_code}")
 
 
-def _is_retryable(
-    exc: BaseException,
-) -> bool:
+def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, (_RetryableStatusError, httpx.TimeoutException, httpx.TransportError))
 
 
@@ -935,30 +863,19 @@ class PyPIClient:
         self._semaphore = asyncio.Semaphore(self.concurrency)
         self._cache: OrderedDict[str, PyPIProjectInfo] = OrderedDict()
 
-    def _cache_get(
-        self,
-        key: str,
-    ) -> PyPIProjectInfo | None:
+    def _cache_get(self, key: str) -> PyPIProjectInfo | None:
         if key not in self._cache:
             return None
         self._cache.move_to_end(key)
         return self._cache[key]
 
-    def _cache_put(
-        self,
-        key: str,
-        value: PyPIProjectInfo,
-    ) -> None:
+    def _cache_put(self, key: str, value: PyPIProjectInfo) -> None:
         self._cache[key] = value
         self._cache.move_to_end(key)
         while len(self._cache) > self.cache_size:
             self._cache.popitem(last=False)
 
-    async def _fetch_once(
-        self,
-        client: httpx.AsyncClient,
-        norm_name: str,
-    ) -> PyPIProjectInfo:
+    async def _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
         from tenacity import AsyncRetrying
 
         url = f"{self.base_url}/{norm_name}/json"
@@ -987,11 +904,7 @@ class PyPIClient:
                 raise PyPIClientError(f"Unexpected HTTP status {response.status_code} from PyPI for '{norm_name}'.")
         raise PyPIClientError(f"Failed to query PyPI for '{norm_name}'.")
 
-    async def lookup(
-        self,
-        name: str,
-        client: httpx.AsyncClient | None = None,
-    ) -> PyPIProjectInfo:
+    async def lookup(self, name: str, client: httpx.AsyncClient | None = None) -> PyPIProjectInfo:
         norm = normalize_name(name)
         cached = self._cache_get(norm)
         if cached is not None:
@@ -1025,11 +938,7 @@ class PyPIClient:
         self._cache_put(norm, result)
         return result
 
-    async def exists(
-        self,
-        name: str,
-        client: httpx.AsyncClient | None = None,
-    ) -> bool:
+    async def exists(self, name: str, client: httpx.AsyncClient | None = None) -> bool:
         info = await self.lookup(name, client=client)
         return info.exists
 
@@ -1174,9 +1083,7 @@ async def _run_check(
         else:
             async with httpx.AsyncClient(timeout=timeout, headers=headers) as http_client:
 
-                async def _exists_check(
-                    cand: str,
-                ) -> bool:
+                async def _exists_check(cand: str) -> bool:
                     return await client.exists(cand, client=http_client)
 
                 recommendations = await recommend_alternatives(
@@ -1205,9 +1112,7 @@ async def _run_check(
 # ---------------------------------------------------------------------------
 
 
-def _render_human(
-    result: CheckResult,
-) -> None:
+def _render_human(result: CheckResult) -> None:
     print(f"STATUS: {result.status.value} ({result.normalized})")
 
     source_desc = {
@@ -1246,17 +1151,13 @@ def _render_human(
 # ---------------------------------------------------------------------------
 
 
-def _configure_logging(
-    verbose: bool,
-) -> None:
+def _configure_logging(verbose: bool) -> None:
     level = "DEBUG" if verbose else "WARNING"
     logger.remove()
     logger.add(sys.stderr, level=level, format="{level}: {message}")
 
 
-def _cmd_check(
-    args: argparse.Namespace,
-) -> int:
+def _cmd_check(args: argparse.Namespace) -> int:
 
     _configure_logging(args.verbose)
     recommend = None
@@ -1302,9 +1203,7 @@ def _cmd_check(
         return 5
 
 
-def _cmd_index(
-    args: argparse.Namespace,
-) -> int:
+def _cmd_index(args: argparse.Namespace) -> int:
 
     _configure_logging(args.verbose)
     try:
@@ -1418,9 +1317,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Run the command-line interface."""
     parser = _build_parser()
     args = parser.parse_args(argv)

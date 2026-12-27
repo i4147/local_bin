@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Merge JSON files with matching schemas, including bilingual string dictionaries."
+"""
+Merge JSON files with matching schemas, including bilingual string
+dictionaries.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ import sys
 from typing import Any, NoReturn
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -38,10 +41,7 @@ def schema_of(value: Any) -> tuple[Any, ...]:
     if isinstance(value, str):
         return ("string",)
     if isinstance(value, list):
-        item_schemas = sorted(
-            {schema_of(item) for item in value},
-            key=repr,
-        )
+        item_schemas = sorted({schema_of(item) for item in value}, key=repr)
         return ("array", tuple(item_schemas))
     if isinstance(value, dict):
         if all(isinstance(item, str) for item in value.values()):
@@ -67,22 +67,13 @@ def read_json(path: Path) -> tuple[Any | None, str | None]:
                     content = mapped[:].decode("utf-8-sig")
             else:
                 content = file.read().decode("utf-8-sig")
-        value = json.loads(
-            content,
-            parse_constant=reject_nonstandard_constant,
-        )
+        value = json.loads(content, parse_constant=reject_nonstandard_constant)
         return value, None
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
         return None, str(error)
 
 
-def merge_values(
-    left: Any,
-    right: Any,
-    conflict_policy: str,
-    conflicts: list[str],
-    path: str = "",
-) -> Any:
+def merge_values(left: Any, right: Any, conflict_policy: str, conflicts: list[str], path: str = "") -> Any:
     """Merge values."""
     if isinstance(left, dict) and isinstance(right, dict):
         merged: dict[str, Any] = {}
@@ -93,13 +84,7 @@ def merge_values(
             elif key not in right:
                 merged[key] = left[key]
             else:
-                merged[key] = merge_values(
-                    left[key],
-                    right[key],
-                    conflict_policy,
-                    conflicts,
-                    child_path,
-                )
+                merged[key] = merge_values(left[key], right[key], conflict_policy, conflicts, child_path)
         return merged
     if isinstance(left, list) and isinstance(right, list):
         return left + right
@@ -122,12 +107,7 @@ def dedup_value(value: Any) -> Any:
         compact: list[Any] = []
         for item in value:
             normalized = dedup_value(item)
-            marker = json.dumps(
-                normalized,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
+            marker = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             if marker not in seen:
                 seen.add(marker)
                 compact.append(normalized)
@@ -137,9 +117,7 @@ def dedup_value(value: Any) -> Any:
     return value
 
 
-def expand_inputs(
-    input_specs: Sequence[str],
-) -> tuple[list[Path], list[tuple[Path, str]]]:
+def expand_inputs(input_specs: Sequence[str]) -> tuple[list[Path], list[tuple[Path, str]]]:
     """Expand inputs."""
     paths: list[Path] = []
     failed: list[tuple[Path, str]] = []
@@ -177,14 +155,7 @@ def write_json_exclusively(path: Path, value: Any, sort_keys: bool = False) -> N
     try:
         with path.open("x", encoding="utf-8", newline="\n") as file:
             created = True
-            json.dump(
-                value,
-                file,
-                ensure_ascii=False,
-                indent=2,
-                allow_nan=False,
-                sort_keys=sort_keys,
-            )
+            json.dump(value, file, ensure_ascii=False, indent=2, allow_nan=False, sort_keys=sort_keys)
             file.write("\n")
     except (OSError, TypeError, ValueError, RecursionError):
         if created:
@@ -266,21 +237,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     matching_files = max(groups.values(), key=len)
     if len(matching_files) < 2:
-        print(
-            "Error: fewer than two valid input files have compatible schemas.",
-            file=sys.stderr,
-        )
+        print("Error: fewer than two valid input files have compatible schemas.", file=sys.stderr)
         return 1
     merged = matching_files[0][1]
     conflicts: list[str] = []
     try:
         for _, value in matching_files[1:]:
-            merged = merge_values(
-                merged,
-                value,
-                args.conflict,
-                conflicts,
-            )
+            merged = merge_values(merged, value, args.conflict, conflicts)
     except (ValueError, RecursionError) as error:
         print(f"Error merging input files: {error}", file=sys.stderr)
         return 1

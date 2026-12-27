@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Compare local LLMs for fit, latency, throughput, and human preference.
+"""
+Compare local LLMs for fit, latency, throughput, and human preference.
 
-Requires Python 3.11+ and httpx. The fit calculation is an estimate, not a
-guarantee: backend offloading, GPU memory fragmentation, and model architecture
-can affect whether a model actually loads.
+Requires Python 3.11+ and httpx.
+The fit calculation is an estimate, not a guarantee: backend
+offloading, GPU memory fragmentation, and model architecture can
+affect whether a model actually loads.
+
 """
 
 from __future__ import annotations
@@ -22,7 +25,6 @@ import subprocess
 import sys
 import time
 from typing import Any
-
 
 try:
     import httpx
@@ -105,11 +107,7 @@ def total_ram_bytes() -> int | None:
 def hardware_info() -> dict[str, Any]:
     ram = total_ram_bytes()
     gpus: list[dict[str, Any]] = []
-    output = call_command([
-        "nvidia-smi",
-        "--query-gpu=name,memory.total,memory.used",
-        "--format=csv,noheader,nounits",
-    ])
+    output = call_command(["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"])
     if output:
         for line in output.splitlines():
             fields = [part.strip() for part in line.split(",")]
@@ -269,12 +267,7 @@ class OpenAIBackend(Backend):
         token_count: int | None = None
         chunks: list[str] = []
 
-        with self.client.stream(
-            "POST",
-            self.base_url + "/chat/completions",
-            json=payload,
-            headers=headers,
-        ) as response:
+        with self.client.stream("POST", self.base_url + "/chat/completions", json=payload, headers=headers) as response:
             response.raise_for_status()
             for line in response.iter_lines():
                 if not line.startswith("data:"):
@@ -386,12 +379,7 @@ def gpu_memory() -> tuple[int | None, int | None]:
 
 
 def run_one(
-    model: str,
-    backend: Backend,
-    prompt: str,
-    context: int,
-    runs: int,
-    hardware: dict[str, Any],
+    model: str, backend: Backend, prompt: str, context: int, runs: int, hardware: dict[str, Any]
 ) -> dict[str, Any]:
     record: dict[str, Any] = {
         "model": model,
@@ -415,10 +403,7 @@ def run_one(
         # Avoid starting an obviously oversized model. This is a conservative
         # coarse check, not a prediction of backend-specific offloading.
         if metadata.size_bytes and gpu_total and (metadata.size_bytes > gpu_total + ram * 0.6):
-            record.update(
-                status="skipped",
-                error="model file exceeds detected VRAM + 60% of system RAM",
-            )
+            record.update(status="skipped", error="model file exceeds detected VRAM + 60% of system RAM")
             return record
 
         for index in range(runs):
@@ -500,12 +485,7 @@ def display_run_records(records: list[dict[str, Any]]) -> None:
             item.get("status", "—"),
             item.get("error", "")[:45],
         ])
-    print(
-        format_table(
-            ["MODEL", "SIZE", "TTFT", "tok/s (median ± IQR)", "MEM EST.", "CTX", "STATUS", "NOTE"],
-            rows,
-        )
-    )
+    print(format_table(["MODEL", "SIZE", "TTFT", "tok/s (median ± IQR)", "MEM EST.", "CTX", "STATUS", "NOTE"], rows))
 
 
 def print_machine(hw: dict[str, Any]) -> None:
@@ -529,8 +509,7 @@ def command_list(args: argparse.Namespace, backends: Backends) -> int:
         return 0
     print(
         format_table(
-            ["MODEL", "SIZE", "DIGEST"],
-            [[m.name, human_size(m.size_bytes), (m.digest or "—")[:20]] for m in models],
+            ["MODEL", "SIZE", "DIGEST"], [[m.name, human_size(m.size_bytes), (m.digest or "—")[:20]] for m in models]
         )
     )
     return 0
@@ -600,13 +579,7 @@ def command_fit(args: argparse.Namespace, backends: Backends) -> int:
                 fit = "may fit with RAM/offload"
             else:
                 fit = "likely too large"
-            rows.append([
-                name,
-                human_size(model.size_bytes),
-                human_size(estimate),
-                fit,
-                method,
-            ])
+            rows.append([name, human_size(model.size_bytes), human_size(estimate), fit, method])
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             rows.append([name, "—", "—", "error", str(exc)[:50]])
     print(format_table(["MODEL", "SIZE", "MEM EST.", "FIT", "ESTIMATE BASIS"], rows))
@@ -713,12 +686,7 @@ def command_compare(args: argparse.Namespace, backends: Backends) -> int:
             if choice == "q":
                 break
             winner = a if choice == "a" else b if choice == "b" else "tie"
-            votes.append({
-                "case": case_name,
-                "a": a,
-                "b": b,
-                "winner": winner,
-            })
+            votes.append({"case": case_name, "a": a, "b": b, "winner": winner})
         if choice == "q":
             break
 
@@ -757,10 +725,7 @@ def command_report(args: argparse.Namespace) -> int:
         print(f"Could not read report: {exc}", file=sys.stderr)
         return 1
     if args.out:
-        Path(args.out).write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Report written to {args.out}")
     elif args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -774,8 +739,7 @@ def command_report(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="model-bench",
-        description="Measure local model fit, latency, throughput, and preference.",
+        prog="model-bench", description="Measure local model fit, latency, throughput, and preference."
     )
     parser.add_argument("-o", "--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("-O", "--openai-url", default=DEFAULT_OPENAI_URL)

@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""df-style filesystem usage report with colourised terminal output.
+"""
+df-style filesystem usage report with colourised terminal output.
 
-CLI entry point; reads mounted filesystems via os.statvfs and renders a coloured
-table."""
+CLI entry point; reads mounted filesystems via os.statvfs and renders
+a coloured table.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -18,7 +21,6 @@ from typing import Any
 import unicodedata
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -56,33 +58,21 @@ COLOURS: dict[str, str] = {
 
 
 class Bar:
-    def __init__(
-        self,
-        percentage: float = 0.0,
-        width: int = 2,
-        header: bool = False,
-    ) -> None:
+    def __init__(self, percentage: float = 0.0, width: int = 2, header: bool = False) -> None:
         """Initialize the instance state from the supplied arguments."""
         self.percentage = percentage
         self.width = width
         self.header = header
 
-    def __len__(
-        self,
-    ) -> int:
+    def __len__(self) -> int:
         """Return the number of items represented by the object."""
         return self.width
 
-    def __str__(
-        self,
-    ) -> str:
+    def __str__(self) -> str:
         """Return the object's display string."""
         return self.format("l")
 
-    def format(
-        self,
-        pos: str,
-    ) -> str:
+    def format(self, pos: str) -> str:
         if self.header:
             return " " * self.width
         size = round(self.percentage * (self.width - 2))
@@ -133,9 +123,7 @@ def get_terminal_width() -> int:
     return 80
 
 
-def find_mountpoint(
-    path: str,
-) -> str | None:
+def find_mountpoint(path: str) -> str | None:
     """Find mountpoint."""
 
     p = Path(path)
@@ -150,9 +138,7 @@ def find_mountpoint(
     return str(p)
 
 
-def sanitize_output(
-    s: str,
-) -> str:
+def sanitize_output(s: str) -> str:
     """Sanitize output."""
 
     r = ""
@@ -172,9 +158,7 @@ def sanitize_output(
     return r
 
 
-def out(
-    s: str,
-) -> None:
+def out(s: str) -> None:
     try:
         sys.stdout.write(s)
     except UnicodeEncodeError:
@@ -185,11 +169,7 @@ class DumbStatus:
     f_bsize = f_frsize = f_blocks = f_bfree = f_bavail = f_files = f_ffree = f_favail = f_flag = f_namemax = 0
 
 
-def hfnum(
-    size: int,
-    base: int,
-    inodes: bool,
-) -> str:
+def hfnum(size: int, base: int, inodes: bool) -> str:
 
     if size == 0:
         return "0"
@@ -206,13 +186,7 @@ def hfnum(
     return str(nsize) + units[power]
 
 
-def myformat(
-    number: int,
-    sizeformat: str,
-    fs_blocksize: int,
-    blocksize: int,
-    inodes: bool,
-) -> str:
+def myformat(number: int, sizeformat: str, fs_blocksize: int, blocksize: int, inodes: bool) -> str:
     size = int(number) * fs_blocksize
     if blocksize:
         sn = round(1.0 * size / blocksize)
@@ -233,12 +207,7 @@ def myformat(
         raise ValueError(f"Impossible error, sizeformat={sizeformat!r}")
 
 
-def manglestring(
-    s: str,
-    l: int,
-    pos: str,
-    fillchar: str = " ",
-) -> str:
+def manglestring(s: str, l: int, pos: str, fillchar: str = " ") -> str:
     if pos == "r":
         ns = s.rjust(l, fillchar)
     elif pos == "l":
@@ -252,9 +221,7 @@ def manglestring(
     return ns
 
 
-def makecolour(
-    clist: str | list[str],
-) -> str:
+def makecolour(clist: str | list[str]) -> str:
     if isinstance(clist, str):
         lclist = [clist]
     else:
@@ -262,9 +229,7 @@ def makecolour(
     return "".join(COLOURS[i] for i in lclist if i in COLOURS)
 
 
-def get_all_mountpoints(
-    mountfile: str | list[str],
-) -> dict[str, tuple[str, str, list[str]]]:
+def get_all_mountpoints(mountfile: str | list[str]) -> dict[str, tuple[str, str, list[str]]]:
     """Return all mountpoints."""
 
     dummy_result = {"/": ("/", "", [])}
@@ -308,9 +273,7 @@ def get_all_mountpoints(
     return r
 
 
-def niceprint_fs(
-    fs: str,
-) -> str:
+def niceprint_fs(fs: str) -> str:
 
     match_obj = re.search(r"^\/dev\/mapper\/(.*)-(.*)", str(fs))
     if match_obj:
@@ -318,16 +281,12 @@ def niceprint_fs(
     return fs
 
 
-def is_remote_fs(
-    fs: str,
-) -> bool:
+def is_remote_fs(fs: str) -> bool:
     """Return whether remote fs."""
     return fs.lower() in ["nfs", "smbfs", "cifs", "ncpfs", "afs", "coda", "ftpfs", "mfs", "sshfs", "fuse.sshfs", "nfs4"]
 
 
-def is_special_fs(
-    fs: str,
-) -> bool:
+def is_special_fs(fs: str) -> bool:
     """Return whether special fs."""
     return fs.lower() in ["tmpfs", "devpts", "devtmpfs", "proc", "sysfs", "usbfs", "devfs", "fdescfs", "linprocfs"]
 
@@ -370,9 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: list[str] | None = None,
-) -> None:
+def main(argv: list[str] | None = None) -> None:
     """Run the command-line interface."""
 
     ns = build_parser().parse_args(argv)
@@ -443,9 +400,7 @@ def main(
         "bar": Bar(header=True),
     }
 
-    def get_row_mp(
-        mp: str | None,
-    ) -> list[list[Any]] | None:
+    def get_row_mp(mp: str | None) -> list[list[Any]] | None:
 
         if mp:
             if mp in mountpoints:
@@ -543,10 +498,7 @@ def main(
             row.append([current_colour, text])
         return row
 
-    def squeeze_table(
-        table: list[list[list[Any]]],
-        desired_width: int,
-    ) -> None:
+    def squeeze_table(table: list[list[list[Any]]], desired_width: int) -> None:
         cols = len(table[0])
         minrow = []
         for j in fmt_def:
@@ -588,9 +540,7 @@ def main(
                 else:
                     row[col][1] = manglestring(str(cell_content), new_maxrow[col], fmt_def[col][2])
 
-    def display_table(
-        table: list[list[list[Any]]],
-    ) -> None:
+    def display_table(table: list[list[list[Any]]]) -> None:
         squeeze_table(table, terminal_width - 1)
         colsepcol = makecolour("none")
         for row in table:

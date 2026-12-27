@@ -1,20 +1,19 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""unused-imports: find and remove unused imports in Python files.
+"""
+unused-imports: find and remove unused imports in Python files.
 
-Consolidated from four similar scripts.  Key features:
+Consolidated from four similar scripts.
+Key features:
 
-  * Fast AST-based unused-import detection
-  * Lossless libcst-based rewriting (preserves formatting)
-  * Parallel worker processes
-  * Result caching between runs
-  * Colored unified diffs
-  * Undo journal for --apply sessions
-  * Optional filesystem backups
-  * TYPE_CHECKING / conditional / try-except awareness
-  * Explicit re-export detection (``from x import y as y``)
-  * JSON output for tooling integration
+* Fast AST-based unused-import detection * Lossless libcst-based
+rewriting (preserves formatting) * Parallel worker processes * Result
+caching between runs * Colored unified diffs * Undo journal for
+--apply sessions * Optional filesystem backups * TYPE_CHECKING /
+conditional / try-except awareness * Explicit re-export detection
+(from x import y as y) * JSON output for tooling integration
 
 Requires: Python 3.11+, libcst, loguru (falls back to stdlib logging).
+
 """
 
 from __future__ import annotations
@@ -40,7 +39,6 @@ from typing import Any, Iterator
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
-
 
 # ---------------------------------------------------------------------------
 # Optional loguru import with a small stdlib-logging fallback
@@ -248,10 +246,7 @@ def display_path(path: Path | str) -> str:
 def make_diff(display: str, old: str, new: str) -> str:
     return "".join(
         difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=f"a/{display}",
-            tofile=f"b/{display}",
+            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}"
         )
     )
 
@@ -668,14 +663,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
             # Explicit ``from x import y as y`` is a deliberate re-export
             if _is_explicit_reexport(node, alias):
                 analysis.findings.append(
-                    Finding(
-                        node.lineno,
-                        display,
-                        bound,
-                        False,
-                        "explicit re-export (``as`` alias)",
-                        "re-export",
-                    )
+                    Finding(node.lineno, display, bound, False, "explicit re-export (``as`` alias)", "re-export")
                 )
                 continue
             unused.append(alias)
@@ -691,16 +679,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
         analysis.plans[key] = Plan(drop_all=drop_all, drop_names=drop_names, sole=sole)
         context = "TYPE_CHECKING" if inside_tc else None
         for alias in unused:
-            analysis.findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    _alias_bound(node, alias),
-                    True,
-                    None,
-                    context,
-                )
-            )
+            analysis.findings.append(Finding(node.lineno, display, _alias_bound(node, alias), True, None, context))
 
     analysis.findings.sort(key=lambda item: item.lineno)
     return analysis
@@ -1015,10 +994,7 @@ class UndoJournal:
         return journal
 
     def record(self, applied: list[AppliedFile]) -> None:
-        self.sessions.append({
-            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "files": [asdict(item) for item in applied],
-        })
+        self.sessions.append({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "files": [asdict(item) for item in applied]})
         del self.sessions[:-JOURNAL_KEEP_SESSIONS]
         self.save()
 
@@ -1339,13 +1315,7 @@ def _apply_results(cfg: Config, results: list[FileResult], totals: Totals, cache
         )
         try:
             stats = path.stat()
-            cache.store(
-                item.path,
-                hashlib.sha256(new_bytes).hexdigest(),
-                stats.st_mtime_ns,
-                stats.st_size,
-                [],
-            )
+            cache.store(item.path, hashlib.sha256(new_bytes).hexdigest(), stats.st_mtime_ns, stats.st_size, [])
         except OSError:
             pass
 
@@ -1382,11 +1352,7 @@ def _scan(cfg: Config, targets: list[Path], missing: int) -> int:
         else:
             results.append(
                 FileResult(
-                    path=key,
-                    findings=list(entry.findings),
-                    sha=entry.sha,
-                    mtime_ns=entry.mtime_ns,
-                    size=entry.size,
+                    path=key, findings=list(entry.findings), sha=entry.sha, mtime_ns=entry.mtime_ns, size=entry.size
                 )
             )
 
@@ -1395,10 +1361,7 @@ def _scan(cfg: Config, targets: list[Path], missing: int) -> int:
 
     if pending:
         logger.info(
-            "analyzing {} file(s), {} served from cache, with {} worker(s)",
-            len(pending),
-            len(results),
-            cfg.workers,
+            "analyzing {} file(s), {} served from cache, with {} worker(s)", len(pending), len(results), cfg.workers
         )
         chunk = max(1, len(pending) // (cfg.workers * 4))
         for result in _run_pool(cfg, pending, chunk):
@@ -1497,10 +1460,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help="Python file(s) and/or directory tree(s); default: '.'",
+        "paths", nargs="*", metavar="PATH", help="Python file(s) and/or directory tree(s); default: '.'"
     )
 
     mode = parser.add_mutually_exclusive_group()

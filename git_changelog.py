@@ -1,11 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""git-changelog — release notes for the people who use the software.
+"""
+git-changelog — release notes for the people who use the software.
 
-Generates Markdown/JSON release notes from Conventional Commits, detects
-breaking changes and migration guidance, diffs the public Python API, and can
-insert a rendered entry into CHANGELOG.md under a marker line.
+Generates Markdown/JSON release notes from Conventional Commits,
+detects breaking changes and migration guidance, diffs the public
+Python API, and can insert a rendered entry into CHANGELOG.md under a
+marker line.
 
 Exit codes: 0 ok, 1 --check failed, 2 error.
+
 """
 
 from __future__ import annotations
@@ -32,7 +35,6 @@ from typing import Annotated, Any
 from loguru import logger
 from rich.table import Table
 import typer
-
 
 __all__: list[str] = [
     "ApiChange",
@@ -400,11 +402,7 @@ def previous_version(repo: Path, to_ref: str) -> str | None:
 
 
 def resolve_range(
-    repo: Path,
-    from_ref: str | None = None,
-    to_ref: str | None = None,
-    *,
-    unreleased: bool = False,
+    repo: Path, from_ref: str | None = None, to_ref: str | None = None, *, unreleased: bool = False
 ) -> RevRange:
     if unreleased and (from_ref or to_ref):
         raise GitError("--unreleased cannot be combined with --from or --to")
@@ -430,8 +428,7 @@ _RECORD: str = "\x1e"
 _LOG_FORMAT: str = _FIELD.join(["%H", "%aI", "%aN", "%aE", "%s", "%b"]) + _RECORD
 
 _HEADER_RE = re.compile(
-    r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\n]*)\))?(?P<bang>!)?\s*:\s*"
-    r"(?P<desc>\S.*)$"
+    r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\n]*)\))?(?P<bang>!)?\s*:\s*" r"(?P<desc>\S.*)$"
 )
 _PR_SUFFIX_RE = re.compile(r"\s*\(#(?P<number>\d+)\)\s*$")
 _REF_RE = re.compile(r"(?<![\w&/])#(\d+)\b")
@@ -470,8 +467,7 @@ _BUMP_FROM_TO_RE = re.compile(
     re.IGNORECASE,
 )
 _BUMP_TO_RE = re.compile(
-    r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+to\s+"
-    r"v?(?P<new>\d[\w.+-]*)",
+    r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+to\s+" r"v?(?P<new>\d[\w.+-]*)",
     re.IGNORECASE,
 )
 _ADVISORY_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
@@ -713,10 +709,7 @@ def cancel_reverts(changes: Sequence[Change]) -> int:
         if quoted is None:
             return None
         subject = quoted["subject"]
-        return next(
-            (c for c in older if subject in (c.commit.subject, _PR_SUFFIX_RE.sub("", c.commit.subject))),
-            None,
-        )
+        return next((c for c in older if subject in (c.commit.subject, _PR_SUFFIX_RE.sub("", c.commit.subject))), None)
 
     for change in reversed(changes):
         target = find(change)
@@ -741,13 +734,11 @@ _MIGRATION_WORDS: str = (
     r"(?:\s+(?:notes?|guide|instructions?|path|steps))?"
 )
 _MIGRATION_HEADING_RE = re.compile(
-    rf"^\s{{0,3}}(?:#{{1,6}}\s+{_MIGRATION_WORDS}\s*:?"
-    rf"|(?:\*\*|__){_MIGRATION_WORDS}\s*:?(?:\*\*|__)\s*:?)\s*$",
+    rf"^\s{{0,3}}(?:#{{1,6}}\s+{_MIGRATION_WORDS}\s*:?" rf"|(?:\*\*|__){_MIGRATION_WORDS}\s*:?(?:\*\*|__)\s*:?)\s*$",
     re.IGNORECASE,
 )
 _MIGRATION_LABEL_RE = re.compile(
-    rf"^\s{{0,3}}(?:\*\*|__)?{_MIGRATION_WORDS}\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(?P<inline>.*)$",
-    re.IGNORECASE,
+    rf"^\s{{0,3}}(?:\*\*|__)?{_MIGRATION_WORDS}\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(?P<inline>.*)$", re.IGNORECASE
 )
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+\S")
 _BOLD_HEADING_RE = re.compile(r"^\s*(?:\*\*|__)[^*_]+(?:\*\*|__)\s*:?\s*$")
@@ -835,9 +826,7 @@ def migration_guide_commits(repo: Path, rev_range: RevRange, names: Sequence[str
         return set()
     spec = _range_spec(repo, rev_range)
     proc = run_git(
-        repo,
-        ["log", "--no-merges", "--full-history", "--format=%H", spec, "--", *_guide_pathspecs(names)],
-        check=False,
+        repo, ["log", "--no-merges", "--full-history", "--format=%H", spec, "--", *_guide_pathspecs(names)], check=False
     )
     return set(proc.stdout.split()) if proc.returncode == 0 else set()
 
@@ -847,16 +836,7 @@ def migration_file_entry(repo: Path, sha: str, names: Sequence[str]) -> str | No
         return None
     proc = run_git(
         repo,
-        [
-            "show",
-            "--no-color",
-            "--no-ext-diff",
-            "--format=",
-            "--unified=0",
-            sha,
-            "--",
-            *_guide_pathspecs(names),
-        ],
+        ["show", "--no-color", "--no-ext-diff", "--format=", "--unified=0", sha, "--", *_guide_pathspecs(names)],
         check=False,
     )
     if proc.returncode != 0:
@@ -1291,10 +1271,7 @@ def _keyword_flag(call: ast.expr | None, name: str) -> bool | None:
 
 
 def _dataclass_params(node: ast.ClassDef) -> tuple[Param, ...] | None:
-    decorator = next(
-        (d for d in node.decorator_list if _dotted_name(d).rsplit(".", 1)[-1] == "dataclass"),
-        None,
-    )
+    decorator = next((d for d in node.decorator_list if _dotted_name(d).rsplit(".", 1)[-1] == "dataclass"), None)
     if decorator is None or node.bases or _keyword_flag(decorator, "init") is False:
         return None
     keyword_only = _keyword_flag(decorator, "kw_only") is True
@@ -1385,11 +1362,7 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
             details = _scan_class(node, qualname, module)
             scan.classes[node.name] = details
             scan.names[node.name] = Symbol(
-                qualname,
-                "class",
-                module,
-                params=details.init,
-                fingerprint=_fingerprint(_without_docstring(node.body)),
+                qualname, "class", module, params=details.init, fingerprint=_fingerprint(_without_docstring(node.body))
             )
         elif isinstance(node, ast.ImportFrom):
             origin = _import_source(package, node.level, node.module)
@@ -1530,11 +1503,7 @@ def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
             )
             for member_name, member in members.items():
                 snapshot.symbols[f"{path}.{member_name}"] = dataclasses.replace(
-                    member,
-                    qualname=f"{path}.{member_name}",
-                    module=scan.name,
-                    parent=path,
-                    origin=member.qualname,
+                    member, qualname=f"{path}.{member_name}", module=scan.name, parent=path, origin=member.qualname
                 )
     return snapshot
 
@@ -1860,13 +1829,7 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
 def api_diff(repo: Path, old_ref: str, new_ref: str, paths: Sequence[str] = ()) -> tuple[list[ApiChange], list[str]]:
     old = snapshot_api(repo, old_ref, paths)
     new = snapshot_api(repo, new_ref, paths)
-    logger.info(
-        "public API: {} symbols at {}, {} at {}",
-        len(old.symbols),
-        old_ref,
-        len(new.symbols),
-        new_ref,
-    )
+    logger.info("public API: {} symbols at {}, {} at {}", len(old.symbols), old_ref, len(new.symbols), new_ref)
     return diff_api(old, new), sorted({*old.skipped, *new.skipped})
 
 
@@ -2337,11 +2300,7 @@ def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str
 def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table:
     from rich.text import Text
 
-    table = Table(
-        title=Text(f"Public API changes: {old_ref}..{new_ref}"),
-        title_justify="left",
-        header_style="bold",
-    )
+    table = Table(title=Text(f"Public API changes: {old_ref}..{new_ref}"), title_justify="left", header_style="bold")
     for column in ("Change", "Kind", "Symbol", "Now", "Details"):
         table.add_column(column, overflow="fold")
     styles = {"removed": "red", "renamed": "yellow", "changed": "yellow", "added": "green"}
@@ -2365,11 +2324,7 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
 def check_table(missing: Sequence[Change]) -> Table:
     from rich.text import Text
 
-    table = Table(
-        title=Text("Breaking changes without a migration note"),
-        title_justify="left",
-        header_style="bold",
-    )
+    table = Table(title=Text("Breaking changes without a migration note"), title_justify="left", header_style="bold")
     for column in ("Commit", "Subject", "PR", "Author"):
         table.add_column(column, overflow="fold")
     for change in missing:
@@ -2476,12 +2431,7 @@ def _stderr_sink(message: str) -> None:
 def configure_logging(verbosity: int) -> None:
     level = "WARNING" if verbosity <= 0 else "INFO" if verbosity == 1 else "DEBUG"
     logger.remove()
-    logger.add(
-        _stderr_sink,
-        level=level,
-        format="<level>{level: <7}</level> {message}",
-        colorize=sys.stderr.isatty(),
-    )
+    logger.add(_stderr_sink, level=level, format="<level>{level: <7}</level> {message}", colorize=sys.stderr.isatty())
     logger.enable(__name__)
 
 
@@ -2580,36 +2530,29 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
 @app.command()
 def changelog(
     repo: Annotated[
-        Path,
-        typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory"),
+        Path, typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory")
     ] = Path(),
     from_ref: Annotated[
         str | None,
         typer.Option("--from", "-f", help="Start of the range (exclusive).", show_default="previous version tag"),
     ] = None,
     to_ref: Annotated[
-        str | None,
-        typer.Option("--to", "-t", help="End of the range (inclusive).", show_default="HEAD"),
+        str | None, typer.Option("--to", "-t", help="End of the range (inclusive).", show_default="HEAD")
     ] = None,
     unreleased: Annotated[
-        bool,
-        typer.Option("--unreleased", "-u", help="Everything after the latest release tag."),
+        bool, typer.Option("--unreleased", "-u", help="Everything after the latest release tag.")
     ] = False,
     audience: Annotated[
-        Audience,
-        typer.Option("--audience", "-a", case_sensitive=False, help="Who the notes are for."),
+        Audience, typer.Option("--audience", "-a", case_sensitive=False, help="Who the notes are for.")
     ] = Audience.USERS,
     output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", "-F", case_sensitive=False, help="Output format."),
+        OutputFormat, typer.Option("--format", "-F", case_sensitive=False, help="Output format.")
     ] = OutputFormat.MD,
     check: Annotated[
-        bool,
-        typer.Option("--check", "-c", help="Exit 1 when a breaking change lacks a migration note (for CI)."),
+        bool, typer.Option("--check", "-c", help="Exit 1 when a breaking change lacks a migration note (for CI).")
     ] = False,
     api_diff_range: Annotated[
-        str | None,
-        typer.Option("--api-diff", "-A", metavar="OLD..NEW", help="Only diff the public Python API."),
+        str | None, typer.Option("--api-diff", "-A", metavar="OLD..NEW", help="Only diff the public Python API.")
     ] = None,
     write: Annotated[
         Path | None,
@@ -2620,8 +2563,7 @@ def changelog(
         ),
     ] = None,
     replace: Annotated[
-        bool,
-        typer.Option("--replace", help="With --write: regenerate an entry that already exists."),
+        bool, typer.Option("--replace", help="With --write: regenerate an entry that already exists.")
     ] = False,
     max_items: Annotated[
         int | None,
@@ -2635,17 +2577,13 @@ def changelog(
     offline: Annotated[
         bool,
         typer.Option(
-            "--offline",
-            envvar="GIT_CHANGELOG_OFFLINE",
-            help="Never call `gh` for pull-request descriptions.",
+            "--offline", envvar="GIT_CHANGELOG_OFFLINE", help="Never call `gh` for pull-request descriptions."
         ),
     ] = False,
     pr_limit: Annotated[
         int,
         typer.Option(
-            "--pr-limit",
-            min=0,
-            help="Read at most this many pull-request descriptions, most important changes first.",
+            "--pr-limit", min=0, help="Read at most this many pull-request descriptions, most important changes first."
         ),
     ] = DEFAULT_PR_LOOKUPS,
     api: Annotated[bool, typer.Option("--api/--no-api", help="Include the public API diff in the notes.")] = True,
@@ -2667,12 +2605,10 @@ def changelog(
         ),
     ] = None,
     verbose: Annotated[
-        int,
-        typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug)."),
+        int, typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug).")
     ] = 0,
     version: Annotated[
-        bool,
-        typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version."),
+        bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version.")
     ] = False,
 ) -> None:
     from rich.console import Console

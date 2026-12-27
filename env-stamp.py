@@ -6,12 +6,14 @@ env-stamp: capture, redact, compare, and bisect Python environments.
 Single-file implementation for Python 3.11+.
 
 Usage:
-  python env_stamp.py capture --out broken.json
-  python env_stamp.py capture --out good.json --allow-values TZ,LANG,PYTHONHASHSEED
-  python env_stamp.py diff good.json broken.json
-  python env_stamp.py diff good.json broken.json --stdin
-  python env_stamp.py diff good.json broken.json --format markdown
-  python env_stamp.py bisect --baseline good.json --test "pytest -x tests/test_x.py" --venv .venv
+    python env_stamp.py capture --out broken.json python env_stamp.py
+    capture --out good.json --allow-values TZ,LANG,PYTHONHASHSEED
+    python env_stamp.py diff good.json broken.json python env_stamp.py
+    diff good.json broken.json --stdin python env_stamp.py diff
+    good.json broken.json --format markdown python env_stamp.py bisect
+    --baseline good.json --test "pytest -x tests/test_x.py" --venv
+    .venv
+
 """
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ import sys
 import time
 from typing import Iterable, Sequence
 import zipfile
-
 
 SCHEMA: int = 1
 DENY_NAME = re.compile(r"(?i)(key|token|secret|pass|cred|auth|dsn|url)")
@@ -242,11 +243,7 @@ for d in m.distributions(path=[os.path.join(sys.prefix, "lib")]):
     return []
 
 
-def capture_stamp(
-    allow_values: Iterable[str] = (),
-    no_redact: bool = False,
-    no_paths: bool = True,
-) -> dict:
+def capture_stamp(allow_values: Iterable[str] = (), no_redact: bool = False, no_paths: bool = True) -> dict:
     # no_paths is intentionally enforced for installed packages.  The metadata
     # API does not expose editable path state as a version and avoids rendering
     # file:/ or editable source paths.
@@ -281,11 +278,7 @@ def capture_stamp(
     # Directness is a best-effort heuristic.  Distributions do not expose a
     # reliable dependency root relationship through importlib.metadata.
     env_keys = sorted(os.environ)
-    redacted, leak_warnings = redact_environment(
-        os.environ,
-        allowed=allow_values,
-        no_redact=no_redact,
-    )
+    redacted, leak_warnings = redact_environment(os.environ, allowed=allow_values, no_redact=no_redact)
 
     stamp = {
         "schema": SCHEMA,
@@ -307,11 +300,7 @@ def capture_stamp(
         "packages": packages,
         "env_keys": env_keys,
         "env_redacted": redacted,
-        "tools": {
-            "pip": command_version("pip"),
-            "uv": command_version("uv"),
-            "gcc": command_version("gcc"),
-        },
+        "tools": {"pip": command_version("pip"), "uv": command_version("uv"), "gcc": command_version("gcc")},
         "hash": "",
     }
 
@@ -325,9 +314,7 @@ def capture_stamp(
 
 
 def redact_environment(
-    env: os._Environ | dict[str, str],
-    allowed: Iterable[str] = (),
-    no_redact: bool = False,
+    env: os._Environ | dict[str, str], allowed: Iterable[str] = (), no_redact: bool = False
 ) -> tuple[dict[str, str], list[str]]:
     allowed_set = {key.upper() for key in allowed}
     redacted: dict[str, str] = {}
@@ -378,10 +365,7 @@ def sysconfig_platform() -> str:
 def write_stamp(path: str | Path, stamp: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(stamp, indent=2, sort_keys=False, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps(stamp, indent=2, sort_keys=False, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def read_stamp(path: str | Path) -> dict:
@@ -414,11 +398,7 @@ def major_version(version: str) -> str:
     return match.group(1) if match else str(version)
 
 
-def render_diff(
-    baseline: dict,
-    candidate: dict,
-    fmt: str,
-) -> str:
+def render_diff(baseline: dict, candidate: dict, fmt: str) -> str:
     changes: list[Change] = []
     rank = 1
 
@@ -444,12 +424,7 @@ def render_diff(
 
     os_a = baseline.get("os", {})
     os_b = candidate.get("os", {})
-    for key, label in (
-        ("name", "OS"),
-        ("distro", "distribution"),
-        ("libc", "libc"),
-        ("kernel", "kernel"),
-    ):
+    for key, label in (("name", "OS"), ("distro", "distribution"), ("libc", "libc"), ("kernel", "kernel")):
         if os_a.get(key) != os_b.get(key):
             py_details.append(f"{label}: {os_a.get(key, '<missing>')} -> {os_b.get(key, '<missing>')}")
     add("interpreter/native", "Interpreter or native runtime differs", py_details)
@@ -521,10 +496,7 @@ def render_diff(
     add("environment keys", "Environment variable names differ", env_details)
 
     if fmt == "json":
-        return json.dumps(
-            [asdict(change) for change in changes[:MAX_DIFF_LINES]],
-            indent=2,
-        )
+        return json.dumps([asdict(change) for change in changes[:MAX_DIFF_LINES]], indent=2)
 
     if fmt == "markdown":
         lines = ["## Ranked environment differences", ""]
@@ -539,10 +511,7 @@ def render_diff(
 
 
 def find_venv_python(path: Path) -> Path:
-    candidates = (
-        path / "bin" / "python",
-        path / "Scripts" / "python.exe",
-    )
+    candidates = (path / "bin" / "python", path / "Scripts" / "python.exe")
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -603,11 +572,7 @@ def run_test(test_command: str, cwd: Path) -> bool:
         return False
 
 
-def install_delta(
-    venv_python: Path,
-    package_delta: dict[str, str],
-    absent: set[str],
-) -> bool:
+def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[str]) -> bool:
     """
     Install package versions into the isolated venv.
 
@@ -633,25 +598,14 @@ def install_delta(
             else:
                 command = [str(venv_python), "-m", "pip", "install", *requirements]
             result = subprocess.run(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=300,
-                check=False,
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300, check=False
             )
             if result.returncode != 0:
                 return False
     return True
 
 
-def bisect_packages(
-    baseline: dict,
-    candidate: dict,
-    test_command: str,
-    venv: Path,
-    max_runs: int,
-) -> dict:
+def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Path, max_runs: int) -> dict:
     baseline_python = baseline.get("python", {})
     candidate_python = candidate.get("python", {})
     if baseline_python.get("implementation") != candidate_python.get("implementation") or major_version(
@@ -783,8 +737,7 @@ def bisect_packages(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="env-stamp",
-        description="Capture and compare reproducible environment fingerprints.",
+        prog="env-stamp", description="Capture and compare reproducible environment fingerprints."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -824,11 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
 
-            stamp = capture_stamp(
-                allow_values=allowed,
-                no_redact=args.no_redact,
-                no_paths=args.no_paths,
-            )
+            stamp = capture_stamp(allow_values=allowed, no_redact=args.no_redact, no_paths=args.no_paths)
             rendered = json.dumps(stamp, indent=2, ensure_ascii=False) + "\n"
             if args.out:
                 write_stamp(args.out, stamp)
@@ -857,11 +806,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error("--max-runs must be at least 1")
             baseline = read_stamp(args.baseline)
             result = bisect_packages(
-                baseline=baseline,
-                candidate={},
-                test_command=args.test,
-                venv=Path(args.venv),
-                max_runs=args.max_runs,
+                baseline=baseline, candidate={}, test_command=args.test, venv=Path(args.venv), max_runs=args.max_runs
             )
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
             return 0

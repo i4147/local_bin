@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Find and download Python distributions from PEP 503/691 indexes."
+"""
+Find and download Python distributions from PEP 503/691 indexes.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -25,27 +28,12 @@ from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, int
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
 
-
 PYPI: str = "https://pypi.org/simple/"
 TSINGHUA: str = "https://pypi.tuna.tsinghua.edu.cn/simple/"
 YANDEX: str = "https://mirror-pypi.runflare.com/simple/"
 DEFAULT_INDEXES: tuple[str, ...] = (YANDEX, TSINGHUA, PYPI)
-HASH_ALGOS: frozenset[str] = frozenset({
-    "sha256",
-    "sha512",
-    "sha384",
-    "sha224",
-    "sha1",
-    "md5",
-})
-HASH_PREFERENCE: dict[str, int] = {
-    "sha512": 6,
-    "sha384": 5,
-    "sha256": 4,
-    "sha224": 3,
-    "sha1": 2,
-    "md5": 1,
-}
+HASH_ALGOS: frozenset[str] = frozenset({"sha256", "sha512", "sha384", "sha224", "sha1", "md5"})
+HASH_PREFERENCE: dict[str, int] = {"sha512": 6, "sha384": 5, "sha256": 4, "sha224": 3, "sha1": 2, "md5": 1}
 SOURCE_SUFFIXES: tuple[str, ...] = (
     ".tar.gz",
     ".tar.bz2",
@@ -367,10 +355,7 @@ class Finder:
     def client(self) -> httpx.Client:
         """Return the client."""
         if self._client is None:
-            self._client = httpx.Client(
-                follow_redirects=True,
-                timeout=httpx.Timeout(30.0, connect=10.0),
-            )
+            self._client = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0, connect=10.0))
         return self._client
 
     def close(self) -> None:
@@ -387,12 +372,7 @@ class Finder:
         self.close()
 
     def find(
-        self,
-        req: Requirement,
-        *,
-        pre: bool | None = None,
-        no_binary: bool = False,
-        only_binary: bool = False,
+        self, req: Requirement, *, pre: bool | None = None, no_binary: bool = False, only_binary: bool = False
     ) -> list[Package]:
         results: list[Package] = []
         seen: set[str] = set()
@@ -404,13 +384,7 @@ class Finder:
                 continue
             for link in links:
                 pkg = make_candidate(
-                    link,
-                    req,
-                    self.target,
-                    self.priorities,
-                    pre=pre,
-                    no_binary=no_binary,
-                    only_binary=only_binary,
+                    link, req, self.target, self.priorities, pre=pre, no_binary=no_binary, only_binary=only_binary
                 )
                 if pkg is None:
                     continue
@@ -477,13 +451,7 @@ def verify_hash(path: Path, hashes: dict[str, str]) -> bool:
     algo, expected = chosen
     actual = file_hash(path, algo)
     if actual.lower() != expected.lower():
-        logger.error(
-            "hash mismatch for {} using {}: expected {}, got {}",
-            path,
-            algo,
-            expected,
-            actual,
-        )
+        logger.error("hash mismatch for {} using {}: expected {}, got {}", path, algo, expected, actual)
         return False
     logger.debug("verified {} for {}", algo, path.name)
     return True
@@ -519,12 +487,7 @@ def _display_name(name: str) -> str:
     return name[:35] + "..." if len(name) > 38 else name
 
 
-def download_all(
-    links: list[Link],
-    dest_dir: Path,
-    *,
-    workers: int = WORKERS,
-) -> list[Path | None]:
+def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -> list[Path | None]:
     """Download multiple links in parallel using pycurl's multi interface.
 
     Writes data in chunks as it arrives and shows per-file progress with rich.
@@ -799,8 +762,7 @@ def parse_requirements_file(path: Path) -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
     p = argparse.ArgumentParser(
-        prog="pkg-downloader",
-        description="Find and download Python distributions from PEP 503/691 indexes.",
+        prog="pkg-downloader", description="Find and download Python distributions from PEP 503/691 indexes."
     )
     p.add_argument(
         "requirement",
@@ -833,98 +795,29 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR_OR_URL",
         help="additional find-links source, repeatable",
     )
+    p.add_argument("-d", "--dest", type=Path, default=Path(), metavar="DIR", help="download destination directory")
     p.add_argument(
-        "-d",
-        "--dest",
-        type=Path,
-        default=Path(),
-        metavar="DIR",
-        help="download destination directory",
+        "-p", "--py-version", type=parse_version_arg, default=None, metavar="X.Y", help="override target Python version"
     )
     p.add_argument(
-        "-p",
-        "--py-version",
-        type=parse_version_arg,
-        default=None,
-        metavar="X.Y",
-        help="override target Python version",
+        "-P", "--platform", action="append", default=[], metavar="TAG", help="override platform tag, repeatable"
     )
-    p.add_argument(
-        "-P",
-        "--platform",
-        action="append",
-        default=[],
-        metavar="TAG",
-        help="override platform tag, repeatable",
-    )
-    p.add_argument(
-        "-A",
-        "--abi",
-        action="append",
-        default=[],
-        metavar="TAG",
-        help="override ABI tag, repeatable",
-    )
-    p.add_argument(
-        "-I",
-        "--impl",
-        default=None,
-        metavar="IMPL",
-        help="override Python implementation",
-    )
-    p.add_argument(
-        "-n",
-        "--no-binary",
-        action="store_true",
-        help="exclude wheels",
-    )
-    p.add_argument(
-        "-o",
-        "--only-binary",
-        action="store_true",
-        help="wheels only",
-    )
-    p.add_argument(
-        "-r",
-        "--pre",
-        action="store_true",
-        help="allow prereleases",
-    )
-    p.add_argument(
-        "-a",
-        "--all",
-        action="store_true",
-        help="download every matching candidate",
-    )
-    p.add_argument(
-        "-j",
-        "--json",
-        action="store_true",
-        help="print JSON metadata",
-    )
-    p.add_argument(
-        "-N",
-        "--no-download",
-        action="store_true",
-        help="resolve only, no download",
-    )
-    p.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="debug logging",
-    )
+    p.add_argument("-A", "--abi", action="append", default=[], metavar="TAG", help="override ABI tag, repeatable")
+    p.add_argument("-I", "--impl", default=None, metavar="IMPL", help="override Python implementation")
+    p.add_argument("-n", "--no-binary", action="store_true", help="exclude wheels")
+    p.add_argument("-o", "--only-binary", action="store_true", help="wheels only")
+    p.add_argument("-r", "--pre", action="store_true", help="allow prereleases")
+    p.add_argument("-a", "--all", action="store_true", help="download every matching candidate")
+    p.add_argument("-j", "--json", action="store_true", help="print JSON metadata")
+    p.add_argument("-N", "--no-download", action="store_true", help="resolve only, no download")
+    p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     return p
 
 
 def setup_logging(verbose: bool) -> None:
     "Set up logging."
     logger.remove()
-    logger.add(
-        sys.stderr,
-        level="DEBUG" if verbose else "INFO",
-        format="<level>{level: <8}</level> {message}",
-    )
+    logger.add(sys.stderr, level="DEBUG" if verbose else "INFO", format="<level>{level: <8}</level> {message}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -963,26 +856,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     target = TargetPython(
-        py_version=args.py_version,
-        abis=args.abi or None,
-        implementation=args.impl,
-        platforms=args.platform or None,
+        py_version=args.py_version, abis=args.abi or None, implementation=args.impl, platforms=args.platform or None
     )
     dest_dir = args.dest.expanduser().resolve()
 
-    with Finder(
-        indexes=args.index_url,
-        find_links=args.find_link,
-        target=target,
-    ) as finder:
+    with Finder(indexes=args.index_url, find_links=args.find_link, target=target) as finder:
         all_pkgs: list[Package] = []
         failures = 0
         for req in requirements:
             matches = finder.find(
-                req,
-                pre=True if args.pre else None,
-                no_binary=args.no_binary,
-                only_binary=args.only_binary,
+                req, pre=True if args.pre else None, no_binary=args.no_binary, only_binary=args.only_binary
             )
             if not matches:
                 logger.error("no matching distributions for {}", req)
@@ -997,11 +880,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_download and all_pkgs:
         try:
-            paths = download_all(
-                [pkg.link for pkg in all_pkgs],
-                dest_dir,
-                workers=WORKERS,
-            )
+            paths = download_all([pkg.link for pkg in all_pkgs], dest_dir, workers=WORKERS)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("download batch failed: {}", exc)
             return 2

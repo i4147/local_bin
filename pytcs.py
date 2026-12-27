@@ -1,14 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-Copy selected lines or line ranges from a file to the Termux clipboard.
+Copy selected lines or line ranges from a file to the Termux
+clipboard.
 
 Usage:
-    python pytcs.py filename N
-    python pytcs.py filename x y
-    python pytcs.py filename x y --strip
-    python pytcs.py filename N --strip
+    python pytcs.py filename N python pytcs.py filename x y python
+    pytcs.py filename x y --strip python pytcs.py filename N --strip
+
 """
+
 from __future__ import annotations
 
 import argparse
@@ -16,7 +17,6 @@ import ast
 from pathlib import Path
 import subprocess
 import sys
-
 
 MAX_SIZE = 512 * 1024
 
@@ -71,12 +71,7 @@ def strip_python(code):
 
 def copy_to_clipboard(text):
     try:
-        subprocess.run(
-            ["termux-clipboard-set"],
-            input=text,
-            text=True,
-            check=True,
-        )
+        subprocess.run(["termux-clipboard-set"], input=text, text=True, check=True)
         print("Copied to clipboard.")
     except FileNotFoundError:
         sys.exit("Error: termux-clipboard-set not found. Install Termux:API and the termux-api package.")
@@ -90,10 +85,7 @@ def main():
     parser.add_argument("filename", help="Input filename")
     parser.add_argument("lines", nargs="*", type=int, help="Optional line number or range")
     parser.add_argument(
-        "-s",
-        "--strip",
-        action="store_true",
-        help="Strip all comments and docstrings from Python files",
+        "-s", "--strip", action="store_true", help="Strip all comments and docstrings from Python files"
     )
 
     args = parser.parse_args()

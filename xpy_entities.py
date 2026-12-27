@@ -1,9 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Unified Python code-entity extractor (libcst edition).
+"""
+Unified Python code-entity extractor (libcst edition).
 
-Subcommands: extract, nodes, sexpr, funcnames, constants.
-Requires: libcst>=1.0.  Optional: zstandard (for .zst archives).
+Subcommands:
+    extract, nodes, sexpr, funcnames, constants.
+    Requires: libcst>=1.0.
+    Optional: zstandard (for .zst archives).
+
 """
 
 from __future__ import annotations
@@ -27,7 +31,6 @@ import zipfile
 import libcst as cst
 from libcst.metadata import CodeRange, PositionProvider
 
-
 try:
     import zstandard as zstd
 
@@ -40,16 +43,7 @@ log = logging.getLogger("merged")
 
 UPPER_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 VALID_KINDS: frozenset[str] = frozenset({"function", "method", "class", "constant"})
-ARCHIVE_SUFFIXES: tuple[str, ...] = (
-    ".whl",
-    ".zip",
-    ".tar",
-    ".tar.gz",
-    ".tgz",
-    ".tar.zst",
-    ".tar.xz",
-    ".zst",
-)
+ARCHIVE_SUFFIXES: tuple[str, ...] = (".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.xz", ".zst")
 
 
 def _from(module: str, *names: str) -> dict[str, str]:
@@ -412,9 +406,7 @@ def _is_archive(p: Path) -> bool:
 
 
 def find_python_files(
-    roots: Iterable[Path],
-    include_archives: bool = False,
-    skip_dirs: set[str] | None = None,
+    roots: Iterable[Path], include_archives: bool = False, skip_dirs: set[str] | None = None
 ) -> tuple[list[Path], list[Path]]:
 
     from dh import SKIP_DIRS
@@ -509,12 +501,7 @@ def iter_sources(pys: Sequence[Path], archives: Sequence[Path]) -> Iterator[tupl
 # --------------------------------------------------------------------------- #
 # Writers
 # --------------------------------------------------------------------------- #
-def write_py_entity(
-    entity: Entity,
-    out_dir: Path,
-    layout: str,
-    include_imports: bool = True,
-) -> Path:
+def write_py_entity(entity: Entity, out_dir: Path, layout: str, include_imports: bool = True) -> Path:
     from dh import atomic_write
 
     if layout == "by-type":
@@ -638,10 +625,7 @@ def _skip_dirs(args: argparse.Namespace) -> set[str]:
 
 
 def _filter_entities(
-    entities: Iterable[Entity],
-    kinds: set[str],
-    name_re: re.Pattern[str] | None,
-    exclude_private: bool,
+    entities: Iterable[Entity], kinds: set[str], name_re: re.Pattern[str] | None, exclude_private: bool
 ) -> list[Entity]:
     out: list[Entity] = []
     for e in entities:
@@ -830,13 +814,7 @@ _TRIVIA: tuple[Any, ...] = (cst.BaseParenthesizableWhitespace, cst.TrailingWhite
 
 
 def render_sexpr(
-    module: cst.Module,
-    node: cst.CSTNode,
-    *,
-    with_trivia: bool,
-    max_depth: int,
-    pretty: bool,
-    level: int = 0,
+    module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0
 ) -> str:
 
     kind = type(node).__name__

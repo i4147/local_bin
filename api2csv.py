@@ -2,25 +2,20 @@
 """
 api-to-csv: stream paginated JSON API records to CSV or Parquet.
 
-Core dependency:
-    python -m pip install httpx jsonpath-ng
+Core dependency: python -m pip install httpx jsonpath-ng
 
-Optional dependencies:
-    python -m pip install PyYAML       # YAML config files
-    python -m pip install pyarrow      # Parquet output
+Optional dependencies: python -m pip install PyYAML # YAML config
+files python -m pip install pyarrow # Parquet output
 
 Example:
-    export API_TOKEN=...
-    python api_to_csv.py https://api.example.com/v1/orders \\
-      --path 'data.results[*]' --paginate link-header \\
-      --token-env API_TOKEN --out orders.csv
+    export API_TOKEN=... python api_to_csv.py
+    https://api.example.com/v1/orders \\ --path 'data.results[*]'
+    --paginate link-header \\ --token-env API_TOKEN --out orders.csv
+    Config files use the same option names with underscores or
+    hyphens, e.g.: url: https://api.example.com/v1/orders path:
+    data.results[*] paginate: link-header token_env: API_TOKEN out:
+    orders.csv
 
-Config files use the same option names with underscores or hyphens, e.g.:
-    url: https://api.example.com/v1/orders
-    path: data.results[*]
-    paginate: link-header
-    token_env: API_TOKEN
-    out: orders.csv
 """
 
 from __future__ import annotations
@@ -42,7 +37,6 @@ from typing import Any, Iterable, TextIO
 from urllib.parse import urljoin
 
 import httpx
-
 
 LOG = logging.getLogger("api-to-csv")
 
@@ -443,16 +437,7 @@ class APIExporter:
                 raise ExportError("Parquet output requires pyarrow: python -m pip install pyarrow") from exc
             if self.args.excel_safe:
                 LOG.warning("--excel-safe applies only to CSV output")
-            await self._write_parquet(
-                output,
-                sampled_pages,
-                page_iterator,
-                schema,
-                pa,
-                pq,
-                extra_fields,
-                sidecar_path,
-            )
+            await self._write_parquet(output, sampled_pages, page_iterator, schema, pa, pq, extra_fields, sidecar_path)
         else:
             await self._write_csv(output, sampled_pages, page_iterator, schema, extra_fields, sidecar_path)
 
@@ -465,12 +450,7 @@ class APIExporter:
             yield from flatten_record(record, self.args.flatten, self.args.explode)
 
     def handle_row(
-        self,
-        row: dict[str, Any],
-        schema: list[str],
-        extras: set[str],
-        sidecar: TextIO,
-        page_number: int,
+        self, row: dict[str, Any], schema: list[str], extras: set[str], sidecar: TextIO, page_number: int
     ) -> dict[str, Any]:
         new_keys = [key for key in row if key not in schema]
         if new_keys:
@@ -496,22 +476,11 @@ class APIExporter:
         return path.open(mode, encoding="utf-8") if mode else None
 
     async def _write_csv(
-        self,
-        output: Path,
-        sampled: list[Page],
-        iterator: Any,
-        schema: list[str],
-        extras: set[str],
-        sidecar_path: Path,
+        self, output: Path, sampled: list[Page], iterator: Any, schema: list[str], extras: set[str], sidecar_path: Path
     ) -> None:
         encoding = "utf-8-sig" if self.args.excel_bom else "utf-8"
         with output.open("w", encoding=encoding, newline="") as stream:
-            writer = csv.DictWriter(
-                stream,
-                fieldnames=schema,
-                extrasaction="ignore",
-                quoting=csv.QUOTE_MINIMAL,
-            )
+            writer = csv.DictWriter(stream, fieldnames=schema, extrasaction="ignore", quoting=csv.QUOTE_MINIMAL)
             writer.writeheader()
             sidecar = self.open_sidecar(sidecar_path, "w" if self.args.on_new_field == "sidecar" else "")
             try:
@@ -635,8 +604,7 @@ def load_config(path: str | None) -> dict[str, Any]:
 
 def build_parser(defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="api-to-csv",
-        description="Stream a paginated JSON API array to CSV or Parquet.",
+        prog="api-to-csv", description="Stream a paginated JSON API array to CSV or Parquet."
     )
     parser.add_argument("url", nargs="?", help="Starting API URL")
     parser.add_argument("--config", help="YAML configuration file")
@@ -730,8 +698,7 @@ def main() -> int:
     try:
         args = parse_args()
         logging.basicConfig(
-            level=logging.INFO if args.verbose else logging.WARNING,
-            format="%(levelname)s: %(message)s",
+            level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s: %(message)s"
         )
         asyncio.run(APIExporter(args).run())
         return 0

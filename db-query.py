@@ -1,9 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""db-query: run named SQL shortcuts or ad-hoc SQL with bound parameters.
+"""
+db-query: run named SQL shortcuts or ad-hoc SQL with bound parameters.
 
-Core dependency: sqlglot
-Optional: duckdb for file queries; SQLAlchemy plus a driver for server databases.
+Core dependency: sqlglot Optional: duckdb for file queries; SQLAlchemy
+plus a driver for server databases.
+
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ import tomllib
 from typing import Any
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
-
 
 try:
     import sqlglot
@@ -53,11 +54,7 @@ class QuerySpec:
     columns: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
-PARAM_RE = re.compile(
-    r"^\s*--\s*param:\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*)"
-    r"(?:\s*=\s*(.*?))?\s*$",
-    re.IGNORECASE,
-)
+PARAM_RE = re.compile(r"^\s*--\s*param:\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*)" r"(?:\s*=\s*(.*?))?\s*$", re.IGNORECASE)
 COL_RE = re.compile(r"^\s*--\s*col:\s*([A-Za-z_]\w*)(.*)$", re.IGNORECASE)
 
 
@@ -150,8 +147,7 @@ def evaluate_default(default: str, type_name: str) -> Any:
 
     # Support the example: date_trunc('month', current_date - interval '1 month')
     month_expr = re.fullmatch(
-        r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*"
-        r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)",
+        r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*" r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)",
         raw,
         re.IGNORECASE,
     )
@@ -559,12 +555,7 @@ def char_width(text: str) -> int:
     )
 
 
-def render_table(
-    columns: list[str],
-    rows: list[tuple[Any, ...]],
-    spec: QuerySpec,
-    tz: dt.tzinfo | None = None,
-) -> str:
+def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None) -> str:
 
     labels = [spec.columns.get(col, {}).get("label", col) for col in columns]
     rendered = [[display_value(v, tz) for v in row] for row in rows]
@@ -595,11 +586,7 @@ def render_table(
 
 
 def render_result(
-    output_format: str,
-    columns: list[str],
-    rows: list[tuple[Any, ...]],
-    spec: QuerySpec,
-    tz: dt.tzinfo | None = None,
+    output_format: str, columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None
 ) -> str:
 
     if output_format == "json":
@@ -619,10 +606,7 @@ def render_result(
         return stream.getvalue().rstrip("\n")
     if output_format == "markdown":
         labels = [spec.columns.get(c, {}).get("label", c) for c in columns]
-        lines = [
-            "| " + " | ".join(labels) + " |",
-            "| " + " | ".join("---" for _ in columns) + " |",
-        ]
+        lines = ["| " + " | ".join(labels) + " |", "| " + " | ".join("---" for _ in columns) + " |"]
         for row in rows:
             vals = [display_value(value, tz).replace("|", "\\|") for value in row]
             lines.append("| " + " | ".join(vals) + " |")
@@ -707,10 +691,7 @@ def parse_timezone(value: str | None) -> dt.tzinfo | None:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="db-query",
-        description="Run named SQL shortcuts or ad-hoc SQL.",
-    )
+    parser = argparse.ArgumentParser(prog="db-query", description="Run named SQL shortcuts or ad-hoc SQL.")
     parser.add_argument("command", nargs="?", help="query name, SQL, or list/run/explain/init")
     parser.add_argument("arguments", nargs="*", help="NAME=VALUE parameters; run accepts a file path")
     parser.add_argument("-c", "--config", default="db-query.toml")
@@ -794,11 +775,13 @@ def main(argv: list[str] | None = None) -> int:
         dialect = args.dialect or (
             "postgres"
             if url and url.startswith("postgres")
-            else "mysql"
-            if url and url.startswith("mysql")
-            else "sqlite"
-            if url and url.startswith("sqlite")
-            else "duckdb"
+            else (
+                "mysql"
+                if url and url.startswith("mysql")
+                else "sqlite"
+                if url and url.startswith("sqlite")
+                else "duckdb"
+            )
         )
         guarded = guard_sql(sql, dialect, args.write, args.force, args.limit)
         params = resolve_params(spec, values, sql)

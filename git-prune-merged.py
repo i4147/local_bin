@@ -18,7 +18,6 @@ from typing import Literal
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -27,14 +26,7 @@ logger.add(
 )
 Scope = Literal["local", "remote"]
 Kind = Literal["merged", "squash"]
-DEFAULT_PROTECTED: tuple[str, ...] = (
-    "main",
-    "master",
-    "develop",
-    "dev",
-    "trunk",
-    "release/*",
-)
+DEFAULT_PROTECTED: tuple[str, ...] = ("main", "master", "develop", "dev", "trunk", "release/*")
 SEP: str = "\x1f"
 FIELDS: str = "%(refname)%1f%(objectname)%1f%(committerdate:unix)%1f%(authorname)%1f%(upstream:track)%1f%(subject)"
 
@@ -190,19 +182,7 @@ def list_branches(git: Git, scope: Scope, remote: str) -> list[Branch]:
         if scope == "remote" and name == "HEAD":
             continue
         display = name if scope == "local" else f"{remote}/{name}"
-        branches.append(
-            Branch(
-                scope,
-                name,
-                display,
-                refname,
-                sha,
-                int(stamp or 0),
-                author,
-                subject,
-                track == "[gone]",
-            )
-        )
+        branches.append(Branch(scope, name, display, refname, sha, int(stamp or 0), author, subject, track == "[gone]"))
     return branches
 
 
@@ -242,13 +222,7 @@ def squash_merged(git: Git, base: str, base_tree: str, branch: Branch) -> bool:
     return proc.stdout.split()[0] == base_tree
 
 
-def scan(
-    git: Git,
-    opts: Options,
-    con: Console,
-    base: str,
-    locked: dict[Scope, dict[str, str]],
-) -> Scan:
+def scan(git: Git, opts: Options, con: Console, base: str, locked: dict[Scope, dict[str, str]]) -> Scan:
     result = Scan([], [])
     base_tree = git.text("rev-parse", f"{base}^{{tree}}")
     use_squash = opts.squash and bool(base_tree) and git.ok("merge-tree", "--write-tree", base, base)
@@ -425,10 +399,7 @@ def run(opts: Options) -> int:
     current = git.text("symbolic-ref", "--quiet", "--short", "HEAD")
     if current:
         local_locked[current] = "current branch"
-    locked: dict[Scope, dict[str, str]] = {
-        "local": local_locked,
-        "remote": {short: "base branch"},
-    }
+    locked: dict[Scope, dict[str, str]] = {"local": local_locked, "remote": {short: "base branch"}}
     result = scan(git, opts, con, base, locked)
     candidates = result.candidates
     if opts.as_json:
@@ -567,11 +538,7 @@ def build_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         pattern = re.compile(str(args.regex)) if args.regex else None
     except re.error as exc:
         parser.error(f"invalid --regex: {exc}")
-    scopes: dict[str, tuple[Scope, ...]] = {
-        "local": ("local",),
-        "remote": ("remote",),
-        "both": ("local", "remote"),
-    }
+    scopes: dict[str, tuple[Scope, ...]] = {"local": ("local",), "remote": ("remote",), "both": ("local", "remote")}
     protected = tuple(args.protect) + (() if args.no_default_protect else DEFAULT_PROTECTED)
     policy = Policy(
         protected=protected,

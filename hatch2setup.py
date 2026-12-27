@@ -1,33 +1,35 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Convert a Hatch/Hatchling pyproject.toml to setuptools.
+"""
+Convert a Hatch/Hatchling pyproject.toml to setuptools.
 
-The tool is designed for one-shot migrations and CI enforcement. Supported
-features include:
+The tool is designed for one-shot migrations and CI enforcement.
+Supported features include:
 
-* In-place writes (atomic, permission- and mtime-preserving), plus ``--dry-run``,
-  ``--stdout``, ``--diff``, ``--check`` (CI) and ``-o/--output`` modes.
-* Backup (``-b/--backup``), ``-f/--force``, ``--keep-hatch`` and
-  ``--no-version-file`` for fine-grained control.
-* A stable warning-code system with ``--strict`` and ``--ignore-check``.
-* Version-source conversion for Hatch:
-    * ``source = "vcs"``   -> ``setuptools-scm`` (+ ``version-file``)
-    * ``source = "path"``  -> ``[tool.setuptools.dynamic].version = {attr=...}``
-    * ``source = "regex"`` -> resolved to a *static* ``project.version``
-    * ``source = "code"``  -> explicit error (cannot be converted)
-* Wheel target ``packages`` -> ``[tool.setuptools.packages.find]``.
-* Wheel target ``sources``  -> ``[tool.setuptools.package-dir]``.
-* Optional emissions: ``MANIFEST.in`` (``--emit-manifest``) and ``noxfile.py``
-  (``--emit-nox``) derived from ``[tool.hatch.build.targets.sdist]`` and
-  ``[tool.hatch.envs.*]``.
-* Optional ``--validate`` (via validate-pyproject) and ``--build-check``
-  (runs ``python -m build`` in a temp copy of the project).
+* In-place writes (atomic, permission- and mtime-preserving), plus
+--dry-run, --stdout, --diff, --check (CI) and
+-o/--output modes. * Backup (-b/--backup), -f/--force,
+--keep-hatch and --no-version-file for fine-grained control. *
+A stable warning-code system with --strict and --ignore-check.
+* Version-source conversion for Hatch: * source = "vcs" ->
+setuptools-scm (+ version-file) * source = "path" ->
+[tool.setuptools.dynamic].version = {attr=...} * source =
+"regex" -> resolved to a *static* project.version * source =
+"code" -> explicit error (cannot be converted) * Wheel target
+packages -> [tool.setuptools.packages.find]. * Wheel target
+sources -> [tool.setuptools.package-dir]. * Optional
+emissions: MANIFEST.in (--emit-manifest) and noxfile.py
+(--emit-nox) derived from [tool.hatch.build.targets.sdist] and
+[tool.hatch.envs.*]. * Optional --validate (via
+validate-pyproject) and --build-check (runs python -m build in
+a temp copy of the project).
 
-Only Hatch/Hatchling is currently convertible; ``--from`` accepts only
-``hatch`` and ``--to`` accepts only ``setuptools``.
+Only Hatch/Hatchling is currently convertible; --from accepts only
+hatch and --to accepts only setuptools.
 
-Diagnostics are emitted on stderr by default; use ``--json`` for machine
-readable output.
+Diagnostics are emitted on stderr by default; use --json for
+machine readable output.
+
 """
 
 from __future__ import annotations
@@ -48,7 +50,6 @@ from typing import Any
 from loguru import logger
 import tomlkit
 from tomlkit.items import Table
-
 
 logger.remove()
 logger.add(
@@ -273,10 +274,7 @@ def _print_diagnostics(result: ConversionResult, opts: ConvertOptions) -> None:
                 continue
         elif d.level == "warning" and (opts.stdout or opts.quiet >= 1):
             continue
-        print(
-            f"{d.level}: {result.path}: [{d.code}] {d.message}",
-            file=sys.stderr,
-        )
+        print(f"{d.level}: {result.path}: [{d.code}] {d.message}", file=sys.stderr)
 
 
 def _print_json(results: Sequence[ConversionResult]) -> None:
@@ -300,11 +298,7 @@ def _print_json(results: Sequence[ConversionResult]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _convert_hatch_version(
-    document: Any,
-    opts: ConvertOptions,
-    diags: list[Diagnostic],
-) -> tuple[bool, str | None]:
+def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diagnostic]) -> tuple[bool, str | None]:
     """Convert ``[tool.hatch.version]`` to setuptools-compatible config.
 
     Returns ``(version_kept_dynamic, scm_source)``:
@@ -342,12 +336,7 @@ def _convert_hatch_version(
     if source == "path":
         path_val = hatch_version.get("path")
         if not isinstance(path_val, str) or not path_val:
-            _diag(
-                diags,
-                CODE_UNSUPPORTED_SOURCE,
-                "error",
-                "[tool.hatch.version].path is required for source='path'.",
-            )
+            _diag(diags, CODE_UNSUPPORTED_SOURCE, "error", "[tool.hatch.version].path is required for source='path'.")
             return True, None
         attr = _path_to_attr(path_val)
         if attr is None:
@@ -387,22 +376,12 @@ def _convert_hatch_version(
         path_val = hatch_version.get("path")
         pattern = hatch_version.get("pattern")
         if not (isinstance(path_val, str) and path_val) or not isinstance(pattern, str):
-            _diag(
-                diags,
-                CODE_UNSUPPORTED_SOURCE,
-                "error",
-                "source='regex' requires both 'path' and 'pattern'.",
-            )
+            _diag(diags, CODE_UNSUPPORTED_SOURCE, "error", "source='regex' requires both 'path' and 'pattern'.")
             return True, None
         try:
             text = Path(path_val).read_text(encoding="utf-8")
         except OSError as exc:
-            _diag(
-                diags,
-                CODE_HATCH_VERSION_REGEX,
-                "warning",
-                f"cannot read {path_val!r}: {exc}",
-            )
+            _diag(diags, CODE_HATCH_VERSION_REGEX, "warning", f"cannot read {path_val!r}: {exc}")
             return True, None
         match = re.search(pattern, text)
         if not match or match.lastindex is None:
@@ -418,12 +397,7 @@ def _convert_hatch_version(
         project["version"] = version
         dynamic.remove("version")
         project["dynamic"] = dynamic
-        _diag(
-            diags,
-            CODE_HATCH_VERSION_REGEX,
-            "info",
-            f"resolved dynamic version to static {version!r}.",
-        )
+        _diag(diags, CODE_HATCH_VERSION_REGEX, "info", f"resolved dynamic version to static {version!r}.")
         return False, None
 
     if source == "code":
@@ -435,12 +409,7 @@ def _convert_hatch_version(
         )
         return True, None
 
-    _diag(
-        diags,
-        CODE_UNSUPPORTED_SOURCE,
-        "error",
-        f"[tool.hatch.version].source = {source!r} is not supported.",
-    )
+    _diag(diags, CODE_UNSUPPORTED_SOURCE, "error", f"[tool.hatch.version].source = {source!r} is not supported.")
     return True, None
 
 
@@ -449,11 +418,7 @@ def _convert_hatch_version(
 # ---------------------------------------------------------------------------
 
 
-def _convert_wheel_targets(
-    document: Any,
-    opts: ConvertOptions,
-    diags: list[Diagnostic],
-) -> None:
+def _convert_wheel_targets(document: Any, opts: ConvertOptions, diags: list[Diagnostic]) -> None:
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
     if not isinstance(hatch, Table):
@@ -561,12 +526,7 @@ def _convert_wheel_sources(document: Any, sources: Table, diags: list[Diagnostic
     pd = _ensure_table(st, "package-dir")
     for k, v in pkg_dir.items():
         pd[k] = v
-    _diag(
-        diags,
-        CODE_WHEEL_SOURCES,
-        "info",
-        f"mapped wheel.sources -> [tool.setuptools.package-dir]: {pkg_dir}.",
-    )
+    _diag(diags, CODE_WHEEL_SOURCES, "info", f"mapped wheel.sources -> [tool.setuptools.package-dir]: {pkg_dir}.")
 
 
 # ---------------------------------------------------------------------------
@@ -589,12 +549,7 @@ def _handle_hatch_metadata(hatch: Table, diags: list[Diagnostic]) -> None:
                 "validated.",
             )
         else:
-            _diag(
-                diags,
-                CODE_HATCH_METADATA,
-                "warning",
-                f"[tool.hatch.metadata].{key} is not migrated.",
-            )
+            _diag(diags, CODE_HATCH_METADATA, "warning", f"[tool.hatch.metadata].{key} is not migrated.")
 
 
 def _handle_hatch_envs(hatch: Table, opts: ConvertOptions, diags: list[Diagnostic]) -> None:
@@ -656,12 +611,7 @@ def _handle_hatch_sdist(hatch: Table, opts: ConvertOptions, diags: list[Diagnost
 # ---------------------------------------------------------------------------
 
 
-def _apply_version_file(
-    document: Any,
-    hatch: Table,
-    opts: ConvertOptions,
-    diags: list[Diagnostic],
-) -> None:
+def _apply_version_file(document: Any, hatch: Table, opts: ConvertOptions, diags: list[Diagnostic]) -> None:
     build = hatch.get("build")
     if not isinstance(build, Table):
         return
@@ -705,11 +655,7 @@ def _apply_version_file(
 # ---------------------------------------------------------------------------
 
 
-def _write_manifest(
-    pyproject_path: Path,
-    original: str,
-    diags: list[Diagnostic],
-) -> None:
+def _write_manifest(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> None:
     document = tomlkit.parse(original)
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
@@ -730,29 +676,15 @@ def _write_manifest(
         return
     manifest_path = pyproject_path.parent / "MANIFEST.in"
     if manifest_path.exists():
-        _diag(
-            diags,
-            CODE_SDIST_INCLUDE,
-            "warning",
-            f"{manifest_path} already exists; not overwriting.",
-        )
+        _diag(diags, CODE_SDIST_INCLUDE, "warning", f"{manifest_path} already exists; not overwriting.")
         return
     lines: list[str] = [f"include {pat}" for pat in includes]
     lines += [f"exclude {pat}" for pat in excludes]
     manifest_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    _diag(
-        diags,
-        CODE_SDIST_INCLUDE,
-        "info",
-        f"wrote {manifest_path} from [tool.hatch.build.targets.sdist].",
-    )
+    _diag(diags, CODE_SDIST_INCLUDE, "info", f"wrote {manifest_path} from [tool.hatch.build.targets.sdist].")
 
 
-def _write_nox(
-    pyproject_path: Path,
-    original: str,
-    diags: list[Diagnostic],
-) -> None:
+def _write_nox(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> None:
     document = tomlkit.parse(original)
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
@@ -763,12 +695,7 @@ def _write_nox(
         return
     nox_path = pyproject_path.parent / "noxfile.py"
     if nox_path.exists():
-        _diag(
-            diags,
-            CODE_HATCH_ENVS,
-            "warning",
-            f"{nox_path} already exists; not overwriting.",
-        )
+        _diag(diags, CODE_HATCH_ENVS, "warning", f"{nox_path} already exists; not overwriting.")
         return
 
     lines: list[str] = [
@@ -800,12 +727,7 @@ def _write_nox(
         if not deps and not isinstance(scripts, Table):
             lines.append("    pass")
     nox_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    _diag(
-        diags,
-        CODE_HATCH_ENVS,
-        "info",
-        f"wrote {nox_path} from [tool.hatch.envs].",
-    )
+    _diag(diags, CODE_HATCH_ENVS, "info", f"wrote {nox_path} from [tool.hatch.envs].")
 
 
 # ---------------------------------------------------------------------------
@@ -834,26 +756,12 @@ def _build_check(source_dir: Path, converted_pyproject: str) -> None:
             source_dir,
             work,
             ignore=shutil.ignore_patterns(
-                ".git",
-                "__pycache__",
-                "*.egg-info",
-                ".venv",
-                "build",
-                "dist",
-                ".tox",
-                ".nox",
+                ".git", "__pycache__", "*.egg-info", ".venv", "build", "dist", ".tox", ".nox"
             ),
         )
         (work / "pyproject.toml").write_text(converted_pyproject, encoding="utf-8")
         proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "build",
-                "--sdist",
-                "--wheel",
-                "--no-isolation",
-            ],
+            [sys.executable, "-m", "build", "--sdist", "--wheel", "--no-isolation"],
             cwd=work,
             capture_output=True,
             text=True,
@@ -873,25 +781,13 @@ def _backup(target: Path) -> Path:
     return backup_path
 
 
-def _atomic_write(
-    target: Path,
-    content: str,
-    *,
-    preserve_mode: bool,
-    preserve_mtime: bool,
-) -> None:
+def _atomic_write(target: Path, content: str, *, preserve_mode: bool, preserve_mtime: bool) -> None:
     st = target.stat() if target.exists() else None
     mode = st.st_mode if st else None
     atime = st.st_atime if st else None
     mtime = st.st_mtime if st else None
 
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=target.parent,
-        delete=False,
-        newline="",
-    ) as tmp:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False, newline="") as tmp:
         tmp.write(content)
         tmp_path = Path(tmp.name)
 
@@ -914,10 +810,7 @@ def _atomic_write(
 # ---------------------------------------------------------------------------
 
 
-def convert_document(
-    original_text: str,
-    opts: ConvertOptions,
-) -> tuple[str, list[Diagnostic], bool]:
+def convert_document(original_text: str, opts: ConvertOptions) -> tuple[str, list[Diagnostic], bool]:
     """Convert TOML text. Returns ``(new_text, diagnostics, changed)``."""
     document = tomlkit.parse(original_text)
     diags: list[Diagnostic] = []
@@ -932,19 +825,9 @@ def convert_document(
 
     if backend_str in SETUPTOOLS_BACKENDS:
         if not opts.force:
-            _diag(
-                diags,
-                CODE_ALREADY_SETUPTOOLS,
-                "info",
-                "already using setuptools; nothing to do.",
-            )
+            _diag(diags, CODE_ALREADY_SETUPTOOLS, "info", "already using setuptools; nothing to do.")
             return original_text, diags, False
-        _diag(
-            diags,
-            CODE_ALREADY_SETUPTOOLS,
-            "info",
-            "already using setuptools; re-running due to --force.",
-        )
+        _diag(diags, CODE_ALREADY_SETUPTOOLS, "info", "already using setuptools; re-running due to --force.")
 
     if backend_str is not None and backend_str not in HATCH_BACKENDS and backend_str not in SETUPTOOLS_BACKENDS:
         name = KNOWN_BACKENDS.get(backend_str, backend_str)
@@ -1037,11 +920,7 @@ def run_one(path: Path, opts: ConvertOptions) -> ConversionResult:
         filtered, has_error = _filter_diagnostics(raw_diags, opts)
 
     result = ConversionResult(
-        path=display_path,
-        original=original,
-        converted=converted,
-        diagnostics=filtered,
-        changed=changed,
+        path=display_path, original=original, converted=converted, diagnostics=filtered, changed=changed
     )
 
     _print_diagnostics(result, opts)
@@ -1081,12 +960,7 @@ def run_one(path: Path, opts: ConvertOptions) -> ConversionResult:
             print(f"{display_path}: backed up to {backup}")
 
     target = opts.output or actual_path
-    _atomic_write(
-        target,
-        _ensure_trailing_newline(converted),
-        preserve_mode=True,
-        preserve_mtime=opts.preserve_mtime,
-    )
+    _atomic_write(target, _ensure_trailing_newline(converted), preserve_mode=True, preserve_mtime=opts.preserve_mtime)
     result.wrote_to = target
     if not opts.quiet and not opts.json_output:
         print(f"Converted {display_path}")
@@ -1155,12 +1029,7 @@ def _apply_config(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             args.ignore_check = [str(raw)]
 
 
-def _expand_paths(
-    paths: Sequence[Path],
-    *,
-    recursive: bool,
-    excludes: Sequence[str],
-) -> list[Path]:
+def _expand_paths(paths: Sequence[Path], *, recursive: bool, excludes: Sequence[str]) -> list[Path]:
     if not paths:
         return [Path("pyproject.toml")]
     result: list[Path] = []
@@ -1180,9 +1049,7 @@ def _expand_paths(
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="pyproject-convert",
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="pyproject-convert", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
 
     p.add_argument(
@@ -1212,67 +1079,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # Output modes
-    p.add_argument(
-        "-d",
-        "--dry-run",
-        action="store_true",
-        help="print the converted TOML to stdout; do not write",
-    )
-    p.add_argument(
-        "-s",
-        "--stdout",
-        action="store_true",
-        help="like --dry-run but suppress diagnostics on stderr",
-    )
-    p.add_argument(
-        "-D",
-        "--diff",
-        action="store_true",
-        help="print a unified diff instead of the full converted TOML",
-    )
-    p.add_argument(
-        "-c",
-        "--check",
-        action="store_true",
-        help="exit 1 if conversion is needed; never write",
-    )
-    p.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="write result to this file instead of in-place",
-    )
+    p.add_argument("-d", "--dry-run", action="store_true", help="print the converted TOML to stdout; do not write")
+    p.add_argument("-s", "--stdout", action="store_true", help="like --dry-run but suppress diagnostics on stderr")
+    p.add_argument("-D", "--diff", action="store_true", help="print a unified diff instead of the full converted TOML")
+    p.add_argument("-c", "--check", action="store_true", help="exit 1 if conversion is needed; never write")
+    p.add_argument("-o", "--output", type=Path, help="write result to this file instead of in-place")
 
     # Safety / behavior
+    p.add_argument("-b", "--backup", action="store_true", help="write a .bak copy before modifying in place")
+    p.add_argument("-f", "--force", action="store_true", help="rewrite even if the file already uses setuptools")
+    p.add_argument("-S", "--strict", action="store_true", help="treat warnings as errors")
+    p.add_argument("-k", "--keep-hatch", action="store_true", help="keep [tool.hatch] (staged migration)")
     p.add_argument(
-        "-b",
-        "--backup",
-        action="store_true",
-        help="write a .bak copy before modifying in place",
-    )
-    p.add_argument(
-        "-f",
-        "--force",
-        action="store_true",
-        help="rewrite even if the file already uses setuptools",
-    )
-    p.add_argument(
-        "-S",
-        "--strict",
-        action="store_true",
-        help="treat warnings as errors",
-    )
-    p.add_argument(
-        "-k",
-        "--keep-hatch",
-        action="store_true",
-        help="keep [tool.hatch] (staged migration)",
-    )
-    p.add_argument(
-        "-n",
-        "--no-version-file",
-        action="store_true",
-        help="do not migrate Hatch's vcs version-file setting",
+        "-n", "--no-version-file", action="store_true", help="do not migrate Hatch's vcs version-file setting"
     )
     p.add_argument(
         "-m",
@@ -1281,18 +1100,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default="abort",
         help="how to resolve [tool.setuptools_scm].version_file conflicts (default: abort)",
     )
-    p.add_argument(
-        "-O",
-        "--follow-symlinks",
-        action="store_true",
-        help="resolve symlinks before reading/writing",
-    )
-    p.add_argument(
-        "-p",
-        "--preserve-mtime",
-        action="store_true",
-        help="preserve mtime on the rewritten file",
-    )
+    p.add_argument("-O", "--follow-symlinks", action="store_true", help="resolve symlinks before reading/writing")
+    p.add_argument("-p", "--preserve-mtime", action="store_true", help="preserve mtime on the rewritten file")
 
     # Dependencies
     p.add_argument(
@@ -1303,35 +1112,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="version specifier for setuptools (default: >=61)",
     )
     p.add_argument(
-        "-C",
-        "--scm-version",
-        default=">=8",
-        metavar="SPEC",
-        help="version specifier for setuptools-scm (default: >=8)",
+        "-C", "--scm-version", default=">=8", metavar="SPEC", help="version specifier for setuptools-scm (default: >=8)"
     )
 
     # Extra checks
     p.add_argument(
-        "-V",
-        "--validate",
-        action="store_true",
-        help="validate the converted pyproject with validate-pyproject",
+        "-V", "--validate", action="store_true", help="validate the converted pyproject with validate-pyproject"
     )
     p.add_argument(
-        "-B",
-        "--build-check",
-        action="store_true",
-        help="run 'python -m build' in a temp copy of the project",
+        "-B", "--build-check", action="store_true", help="run 'python -m build' in a temp copy of the project"
     )
 
     # Diagnostics
-    p.add_argument(
-        "-j",
-        "--json",
-        dest="json_output",
-        action="store_true",
-        help="emit diagnostics as JSON on stdout",
-    )
+    p.add_argument("-j", "--json", dest="json_output", action="store_true", help="emit diagnostics as JSON on stdout")
     p.add_argument(
         "-i",
         "--ignore-check",
@@ -1340,28 +1133,11 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="CODE[,CODE...]",
         help="suppress specific diagnostic codes (repeatable, comma-separated)",
     )
-    p.add_argument(
-        "-q",
-        "--quiet",
-        action="count",
-        default=0,
-        help="reduce output (repeatable)",
-    )
-    p.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="increase output (repeatable)",
-    )
+    p.add_argument("-q", "--quiet", action="count", default=0, help="reduce output (repeatable)")
+    p.add_argument("-v", "--verbose", action="count", default=0, help="increase output (repeatable)")
 
     # Batch / config
-    p.add_argument(
-        "-r",
-        "--recursive",
-        action="store_true",
-        help="walk directories looking for pyproject.toml",
-    )
+    p.add_argument("-r", "--recursive", action="store_true", help="walk directories looking for pyproject.toml")
     p.add_argument(
         "-E",
         "--exclude",
@@ -1370,26 +1146,13 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="GLOB",
         help="glob pattern to exclude when recursing (repeatable)",
     )
-    p.add_argument(
-        "-N",
-        "--config",
-        type=Path,
-        help="TOML file with default option values",
-    )
+    p.add_argument("-N", "--config", type=Path, help="TOML file with default option values")
 
     # Side emissions
     p.add_argument(
-        "-M",
-        "--emit-manifest",
-        action="store_true",
-        help="generate MANIFEST.in from [tool.hatch.build.targets.sdist]",
+        "-M", "--emit-manifest", action="store_true", help="generate MANIFEST.in from [tool.hatch.build.targets.sdist]"
     )
-    p.add_argument(
-        "-I",
-        "--emit-nox",
-        action="store_true",
-        help="generate noxfile.py from [tool.hatch.envs]",
-    )
+    p.add_argument("-I", "--emit-nox", action="store_true", help="generate noxfile.py from [tool.hatch.envs]")
 
     return p
 
@@ -1443,11 +1206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         quiet=args.quiet,
     )
 
-    paths = _expand_paths(
-        args.paths,
-        recursive=args.recursive,
-        excludes=args.exclude,
-    )
+    paths = _expand_paths(args.paths, recursive=args.recursive, excludes=args.exclude)
 
     try:
         return run(paths, opts)

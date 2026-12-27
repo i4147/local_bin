@@ -20,7 +20,6 @@ from typing import Any
 import libcst as cst
 from loguru import logger
 
-
 try:  # optional: only needed for --progress
     from rich.console import Console
     from rich.progress import (
@@ -683,11 +682,7 @@ class Reporter:
             logger.warning("{}: kept '{}' lazy: {}", r.path, name, reason)
         if r.forced:
             self.forced += 1
-            logger.warning(
-                "{}: force-hoisted {} (verify on every target platform)",
-                r.path,
-                ", ".join(r.forced),
-            )
+            logger.warning("{}: force-hoisted {} (verify on every target platform)", r.path, ", ".join(r.forced))
         if r.changed:
             self.changed += 1
             verb = "fixed" if self.args.write else "would fix"
@@ -710,12 +705,7 @@ class Reporter:
         if self.interrupted:
             logger.warning("interrupted after {} of {} files", self.done, self.total)
         msg = "{} files, {} {}, {} errors"
-        args: list = [
-            self.done,
-            self.changed,
-            "changed" if self.args.write else "to change",
-            self.errors,
-        ]
+        args: list = [self.done, self.changed, "changed" if self.args.write else "to change", self.errors]
         if self.forced:
             msg += ", {} file(s) with force-hoisted imports"
             args.append(self.forced)
@@ -758,14 +748,10 @@ def main() -> int:
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes (default: cpus)")
     ap.add_argument("--log", type=Path, default=Path("restore_imports.log"), help="error log file")
     ap.add_argument(
-        "--progress",
-        action="store_true",
-        help="live rich progress bar (needs rich; off when stderr is not a terminal)",
+        "--progress", action="store_true", help="live rich progress bar (needs rich; off when stderr is not a terminal)"
     )
     ap.add_argument(
-        "--ordered",
-        action="store_true",
-        help="report results in path order instead of completion order (still live)",
+        "--ordered", action="store_true", help="report results in path order instead of completion order (still live)"
     )
     ap.add_argument(
         "-f",

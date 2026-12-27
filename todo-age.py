@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Find, age, and budget TODO-style debt in a Git repository (Python 3.11+)."""
+"""
+Find, age, and budget TODO-style debt in a Git repository (Python
+3.11+).
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -19,25 +23,9 @@ import tokenize
 import tomllib
 from typing import Any
 
-
 DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]
-DEFAULT_EXCLUDES: tuple[str, str, str, str] = (
-    "*.min.js",
-    "*_pb2.py",
-    "migrations/*",
-    "*/migrations/*",
-)
-REGEX_METHODS: set[str] = {
-    "compile",
-    "search",
-    "match",
-    "fullmatch",
-    "findall",
-    "finditer",
-    "sub",
-    "subn",
-    "split",
-}
+DEFAULT_EXCLUDES: tuple[str, str, str, str] = ("*.min.js", "*_pb2.py", "migrations/*", "*/migrations/*")
+REGEX_METHODS: set[str] = {"compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split"}
 
 
 @dataclass
@@ -71,10 +59,7 @@ def run_git(root: Path, *args: str, check: bool = False) -> subprocess.Completed
 
 def git_root() -> Path:
     result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        ["git", "rev-parse", "--show-toplevel"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
     if result.returncode:
         raise RuntimeError("Not inside a Git repository.")
@@ -156,11 +141,7 @@ def in_ranges(line: int, column: int, ranges: list[tuple[int, int, int, int]]) -
 
 
 def python_comment_or_string(
-    path: Path,
-    source: str,
-    line_number: int,
-    column: int,
-    regex_ranges: list[tuple[int, int, int, int]],
+    path: Path, source: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]
 ) -> bool:
     try:
         tokens = tokenize.generate_tokens(iter(source.splitlines(keepends=True)).__next__)
@@ -208,10 +189,7 @@ def heuristic_comment(line: str, column: int, suffixes: tuple[str, ...]) -> bool
             i += 1
             continue
 
-        marker = next(
-            (marker for marker in suffixes if prefix.startswith(marker, i)),
-            None,
-        )
+        marker = next((marker for marker in suffixes if prefix.startswith(marker, i)), None)
         if marker:
             return True
         i += 1
@@ -219,12 +197,7 @@ def heuristic_comment(line: str, column: int, suffixes: tuple[str, ...]) -> bool
 
 
 def comment_check(
-    path: Path,
-    source: str,
-    line: str,
-    line_number: int,
-    column: int,
-    regex_ranges: list[tuple[int, int, int, int]],
+    path: Path, source: str, line: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]
 ) -> bool:
     suffix = path.suffix.lower()
     if suffix == ".py":
@@ -321,10 +294,7 @@ def load_cache(cache_path: Path) -> dict[str, Any]:
 
 
 def blame_file(
-    root: Path,
-    relative_path: str,
-    ignore_revs_file: str | None,
-    cache: dict[str, Any],
+    root: Path, relative_path: str, ignore_revs_file: str | None, cache: dict[str, Any]
 ) -> dict[int, dict[str, str]]:
     file_path = root / relative_path
     blob = run_git(root, "hash-object", "--", relative_path)
@@ -602,11 +572,7 @@ def parse_diff(root: Path, base: str, tags: list[str]) -> dict[str, dict[str, An
 
 
 def print_pr_report(
-    args: argparse.Namespace,
-    root: Path,
-    items: list[Item],
-    config: dict[str, Any],
-    tags: list[str],
+    args: argparse.Namespace, root: Path, items: list[Item], config: dict[str, Any], tags: list[str]
 ) -> int:
     changes = parse_diff(root, args.base, tags)
     print(f"TODO DEBT PR  base {args.base}")
@@ -689,8 +655,7 @@ def command_list(args: argparse.Namespace, root: Path) -> int:
 
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="todo-age",
-        description="Measure TODO-style debt, attribute it with git blame, and enforce budgets.",
+        prog="todo-age", description="Measure TODO-style debt, attribute it with git blame, and enforce budgets."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

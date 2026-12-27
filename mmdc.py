@@ -1,32 +1,36 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""mmdc -- a pure-Python implementation of the mermaid-cli command line tool.
-This is a drop-in replacement for the Node.js based `mmdc` command from
-@mermaid-js/mermaid-cli (upstream v12.0.0).  It mirrors the upstream CLI
-interface and the JS module exports (``run``, ``renderMermaid``, ``cli``,
-``error``), but renders Mermaid diagrams with a built-in dependency-free
-Python renderer instead of a headless Chromium browser.
-Why: a browser (and therefore Puppeteer/Playwright) is not available on many
-platforms -- e.g. 32-bit Termux on Android 7 (armv8l).  This module runs
-anywhere Python >= 3.12 runs and never launches any external program.
-Supported diagram types (common syntax subset):
-* ``flowchart`` / ``graph``       (TB/BT/LR/RL, node shapes, edge labels,
-                                   subgraphs, classDef/class/style/linkStyle)
-* ``sequenceDiagram``             (participants/actors, notes, activations,
-                                   autonumber, loop/alt/opt/par/box/rect)
-* ``classDiagram``                (members, annotations, relationships)
-* ``stateDiagram`` / ``-v2``      (incl. composite states and notes)
-* ``erDiagram``                   (entities, attributes, cardinalities)
-* ``pie``
-Output formats:
-* SVG -- pure Python, no third party libraries needed
-* PDF -- pure Python (built-in writer, Helvetica base font, Latin-1 text)
-* PNG -- needs the optional Pillow library (``pip install pillow``, or
-  ``pkg install python-pillow`` on Termux)
-Everything (CLI + library API + parsers + layouts + renderers) is packaged
-in this single file.  All file handling uses :mod:`pathlib`; batch rendering
-of the diagrams found in a Markdown file runs on a thread pool
-(``-j/--jobs``), mirroring upstream's parallel jobs option.
+"""
+mmdc -- a pure-Python implementation of the mermaid-cli command line
+tool.
+This is a drop-in replacement for the Node.js based `mmdc` command
+from @mermaid-js/mermaid-cli (upstream v12.0.0).
+It mirrors the upstream CLI interface and the JS module exports
+(run, renderMermaid, cli, error), but renders Mermaid
+diagrams with a built-in dependency-free Python renderer instead of a
+headless Chromium browser.
+Why: a browser (and therefore Puppeteer/Playwright) is not available
+on many platforms -- e.g.
+32-bit Termux on Android 7 (armv8l).
+This module runs anywhere Python >= 3.12 runs and never launches any
+external program.
+Supported diagram types (common syntax subset): * flowchart /
+graph (TB/BT/LR/RL, node shapes, edge labels, subgraphs,
+classDef/class/style/linkStyle) * sequenceDiagram
+(participants/actors, notes, activations, autonumber,
+loop/alt/opt/par/box/rect) * classDiagram (members, annotations,
+relationships) * stateDiagram / -v2 (incl. composite states
+and notes) * erDiagram (entities, attributes, cardinalities) *
+pie Output formats: * SVG -- pure Python, no third party libraries
+needed * PDF -- pure Python (built-in writer, Helvetica base font,
+Latin-1 text) * PNG -- needs the optional Pillow library (pip
+install pillow, or pkg install python-pillow on Termux)
+Everything (CLI + library API + parsers + layouts + renderers) is
+packaged in this single file.
+All file handling uses :mod:`pathlib`; batch rendering of the diagrams
+found in a Markdown file runs on a thread pool (-j/--jobs),
+mirroring upstream's parallel jobs option.
+
 """
 
 from __future__ import annotations
@@ -49,7 +53,6 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -275,14 +278,7 @@ def wrap_text(s: str, size: float, max_width: float, bold: bool = False) -> list
 
 
 _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_ENTITIES: dict[str, str] = {
-    "&amp;": "&",
-    "&lt;": "<",
-    "&gt;": ">",
-    "&quot;": '"',
-    "&#39;": "'",
-    "&nbsp;": " ",
-}
+_ENTITIES: dict[str, str] = {"&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " "}
 
 
 def unescape_entities(s: str) -> str:
@@ -298,12 +294,7 @@ def split_label_lines(label: str) -> list[str]:
     return [unescape_entities(line) for line in label.split("\n")]
 
 
-def fit_label(
-    label: str,
-    size: float,
-    max_width: float,
-    bold: bool = False,
-) -> list[str]:
+def fit_label(label: str, size: float, max_width: float, bold: bool = False) -> list[str]:
     """Split ``label`` on ``<br>`` and word-wrap each part to ``max_width``."""
     lines: list[str] = []
     for raw in split_label_lines(label):
@@ -497,9 +488,10 @@ class Theme:
 
 
 #: Per-theme overrides on top of :class:`Theme` defaults.
+# mermaid's "null" theme falls back to built-in defaults
 _THEME_OVERRIDES: dict[str, dict[str, Any]] = {
     "default": {},
-    "null": {},  # mermaid's "null" theme falls back to built-in defaults
+    "null": {},
     "neutral": {
         "node_fill": "#f6f6f6",
         "node_stroke": "#999999",
@@ -828,11 +820,7 @@ def shift_prims(prims: Iterable[Prim], dx: float, dy: float) -> list[Prim]:
 
 def with_margin(canvas: Canvas, margin: float) -> Canvas:
     """Expand a canvas by a uniform margin around its content."""
-    return Canvas(
-        w=canvas.w + 2 * margin,
-        h=canvas.h + 2 * margin,
-        prims=shift_prims(canvas.prims, margin, margin),
-    )
+    return Canvas(w=canvas.w + 2 * margin, h=canvas.h + 2 * margin, prims=shift_prims(canvas.prims, margin, margin))
 
 
 # --------------------------------------------------------------------------
@@ -865,25 +853,11 @@ def center_text(
 
 
 def left_text(
-    x: float,
-    y_top: float,
-    lines: Sequence[str],
-    size: float,
-    color: str,
-    bold: bool = False,
-    cls: str = "label",
+    x: float, y_top: float, lines: Sequence[str], size: float, color: str, bold: bool = False, cls: str = "label"
 ) -> Prim:
     """A left-aligned text block starting at ``(x, y_top)``."""
     return Prim(
-        kind="text",
-        x=x,
-        y=y_top,
-        lines=tuple(lines),
-        size=size,
-        anchor="start",
-        color=color,
-        bold=bold,
-        cls=cls,
+        kind="text", x=x, y=y_top, lines=tuple(lines), size=size, anchor="start", color=color, bold=bold, cls=cls
     )
 
 
@@ -946,14 +920,7 @@ def shape_prims(
         return [Prim(kind="polygon", pts=pts, **kw)]
     if shape == "hexagon":
         ins = min(18.0, w * 0.18)
-        pts = (
-            (x + ins, y),
-            (x + w - ins, y),
-            (x + w, cy),
-            (x + w - ins, y + h),
-            (x + ins, y + h),
-            (x, cy),
-        )
+        pts = ((x + ins, y), (x + w - ins, y), (x + w, cy), (x + w - ins, y + h), (x + ins, y + h), (x, cy))
         return [Prim(kind="polygon", pts=pts, **kw)]
     if shape in ("para", "para_alt"):
         ins = min(22.0, w * 0.22)
@@ -972,22 +939,9 @@ def shape_prims(
         return [Prim(kind="polygon", pts=pts, **kw)]
     if shape == "cylinder":
         ry = min(8.0, h * 0.15)
-        body = Prim(
-            kind="rect",
-            x=x,
-            y=y + ry,
-            w=w,
-            h=max(1.0, h - 2 * ry),
-            fill=fill,
-            stroke=None,
-            cls=cls,
-        )
+        body = Prim(kind="rect", x=x, y=y + ry, w=w, h=max(1.0, h - 2 * ry), fill=fill, stroke=None, cls=cls)
         left = Prim(
-            kind="polyline",
-            pts=((x, y + ry), (x, y + h - ry)),
-            stroke=stroke,
-            stroke_width=stroke_width,
-            cls=cls,
+            kind="polyline", pts=((x, y + ry), (x, y + h - ry)), stroke=stroke, stroke_width=stroke_width, cls=cls
         )
         right = Prim(
             kind="polyline",
@@ -1004,11 +958,7 @@ def shape_prims(
         return [
             Prim(kind="rect", x=x, y=y, w=w, h=h, rx=0.0, **kw),
             Prim(
-                kind="polyline",
-                pts=((x + ins, y), (x + ins, y + h)),
-                stroke=stroke,
-                stroke_width=stroke_width,
-                cls=cls,
+                kind="polyline", pts=((x + ins, y), (x + ins, y + h)), stroke=stroke, stroke_width=stroke_width, cls=cls
             ),
             Prim(
                 kind="polyline",
@@ -1029,13 +979,7 @@ def shape_prims(
 # --------------------------------------------------------------------------
 # arrow heads
 # --------------------------------------------------------------------------
-def arrowhead(
-    p_from: Pt,
-    p_to: Pt,
-    kind: str,
-    color: str,
-    size: float = 10.5,
-) -> Prim | None:
+def arrowhead(p_from: Pt, p_to: Pt, kind: str, color: str, size: float = 10.5) -> Prim | None:
     """Build an arrow head primitive at ``p_to`` pointing from ``p_from``.
     ``kind`` is one of: arrow, arrow_open, triangle_hollow, diamond_fill,
     diamond_hollow, circle_fill, circle_hollow, dot, none.  (Cross "x" heads
@@ -1056,34 +1000,14 @@ def arrowhead(
         w1 = (base[0] + px * W, base[1] + py * W)
         w2 = (base[0] - px * W, base[1] - py * W)
         if kind == "arrow":
-            return Prim(
-                kind="polygon",
-                pts=(w1, p_to, w2),
-                fill=color,
-                stroke=color,
-                stroke_width=1.0,
-                cls="arrowHead",
-            )
-        return Prim(
-            kind="polyline",
-            pts=(w1, p_to, w2),
-            stroke=color,
-            stroke_width=1.6,
-            cls="arrowHead",
-        )
+            return Prim(kind="polygon", pts=(w1, p_to, w2), fill=color, stroke=color, stroke_width=1.0, cls="arrowHead")
+        return Prim(kind="polyline", pts=(w1, p_to, w2), stroke=color, stroke_width=1.6, cls="arrowHead")
     if kind == "triangle_hollow":
         L, W = size * 1.15, size * 0.72
         base = (p_to[0] - ux * L, p_to[1] - uy * L)
         w1 = (base[0] + px * W, base[1] + py * W)
         w2 = (base[0] - px * W, base[1] - py * W)
-        return Prim(
-            kind="polygon",
-            pts=(w1, p_to, w2),
-            fill="white",
-            stroke=color,
-            stroke_width=1.4,
-            cls="arrowHead",
-        )
+        return Prim(kind="polygon", pts=(w1, p_to, w2), fill="white", stroke=color, stroke_width=1.4, cls="arrowHead")
     if kind in ("diamond_fill", "diamond_hollow"):
         L, W = size * 1.5, size * 0.75
         a = (p_to[0] - ux * L, p_to[1] - uy * L)
@@ -1323,10 +1247,7 @@ def canvas_to_svg(
 ) -> str:
     """Serialize a :class:`Canvas` to an SVG string."""
     W, H = canvas.w, canvas.h
-    attrs = [
-        'xmlns="http://www.w3.org/2000/svg"',
-        f'width="{_num(W)}"',
-    ]
+    attrs = ['xmlns="http://www.w3.org/2000/svg"', f'width="{_num(W)}"']
     if not size:
         attrs.append(f'height="{_num(H)}"')
     attrs.append(f'viewBox="0 0 {_num(W)} {_num(H)}"')
@@ -1428,11 +1349,7 @@ def _paint_op(prim: Prim) -> str:
 
 
 def canvas_to_pdf(
-    canvas: Canvas,
-    *,
-    background: str | None = "white",
-    paper: str | None = None,
-    size: int | None = None,
+    canvas: Canvas, *, background: str | None = "white", paper: str | None = None, size: int | None = None
 ) -> bytes:
     """Serialize a :class:`Canvas` to a single-page PDF file."""
 
@@ -1475,15 +1392,7 @@ def canvas_to_pdf(
                     ops.append("[" + " ".join(f"{d * scale:.2f}" for d in p.dash) + "] 0 d")
                 else:
                     ops.append("[] 0 d")
-            ops.extend(
-                _rounded_rect_ops(
-                    X(p.x),
-                    Y(p.y + p.h),
-                    max(p.w, 0) * scale,
-                    max(p.h, 0) * scale,
-                    p.rx * scale,
-                )
-            )
+            ops.extend(_rounded_rect_ops(X(p.x), Y(p.y + p.h), max(p.w, 0) * scale, max(p.h, 0) * scale, p.rx * scale))
             ops.append(_paint_op(p))
         elif p.kind == "ellipse":
             ops.extend(_pdf_color_ops(p.fill, p.opacity, gstates))
@@ -1566,8 +1475,7 @@ def canvas_to_pdf(
     num_f1 = 5
     num_f2 = 6
     gs_names: list[tuple[str, float]] = sorted(
-        ((name, opacity) for opacity, name in gstates.items()),
-        key=lambda kv: kv[0],
+        ((name, opacity) for opacity, name in gstates.items()), key=lambda kv: kv[0]
     )
     gs_num: dict[str, int] = {name: 7 + i for i, (name, _key) in enumerate(gs_names)}
     objects: dict[int, bytes] = {}
@@ -1580,13 +1488,7 @@ def canvas_to_pdf(
     objects[num_f2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
     for name, key in gs_names:
         objects[gs_num[name]] = f"<< /Type /ExtGState /ca {key} /CA {key} >>".encode()
-    res_parts = [
-        b"<< /Font << /F1 ",
-        str(num_f1).encode(),
-        b" 0 R /F2 ",
-        str(num_f2).encode(),
-        b" 0 R >>",
-    ]
+    res_parts = [b"<< /Font << /F1 ", str(num_f1).encode(), b" 0 R /F2 ", str(num_f2).encode(), b" 0 R >>"]
     if gs_num:
         res_parts.append(b" /ExtGState << ")
         for name in gs_num:
@@ -1634,8 +1536,11 @@ def canvas_to_pdf(
 # --------------------------------------------------------------------------
 # PNG backend (optional, uses Pillow when available)
 # --------------------------------------------------------------------------
+# Android / Termux
+# Debian/Ubuntu
+# Arch/Fedora
+# macOS
 _FONT_CANDIDATES: tuple[str, ...] = (
-    # Android / Termux
     "/system/fonts/Roboto-Regular.ttf",
     "/system/fonts/DroidSans.ttf",
     "/system/fonts/NotoSans-Regular.ttf",
@@ -1644,15 +1549,12 @@ _FONT_CANDIDATES: tuple[str, ...] = (
     "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/data/data/com.termux/files/usr/share/fonts/TTF/Tinos-Regular.ttf",
     "/data/data/com.termux/files/usr/share/fonts/TTF/Roboto-Regular.ttf",
-    # Debian/Ubuntu
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    # Arch/Fedora
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    # macOS
     "/System/Library/Fonts/Supplemental/Arial.ttf",
 )
 _FONT_GLOBS: tuple[tuple[str, str], ...] = (
@@ -1713,12 +1615,7 @@ def _pil_color(color: str | None) -> Any:
     rgba = parse_color(color)
     if rgba is None:
         return None
-    return (
-        round(rgba[0] * 255),
-        round(rgba[1] * 255),
-        round(rgba[2] * 255),
-        round(rgba[3] * 255),
-    )
+    return (round(rgba[0] * 255), round(rgba[1] * 255), round(rgba[2] * 255), round(rgba[3] * 255))
 
 
 def _dashed_segments(pts: Sequence[Pt], dash: Sequence[float]) -> list[tuple[Pt, Pt]]:
@@ -1751,11 +1648,7 @@ def _dashed_segments(pts: Sequence[Pt], dash: Sequence[float]) -> list[tuple[Pt,
 
 
 def canvas_to_png(
-    canvas: Canvas,
-    *,
-    background: str | None = "white",
-    scale: float = 1.0,
-    size: int | None = None,
+    canvas: Canvas, *, background: str | None = "white", scale: float = 1.0, size: int | None = None
 ) -> bytes:
     """Rasterize a :class:`Canvas` to PNG bytes using Pillow."""
 
@@ -1820,25 +1713,14 @@ def canvas_to_png(
             if fill or stroke:
                 width = max(1, round(p.stroke_width * k)) if stroke else 0
                 if r > 0.5 and hasattr(d, "rounded_rectangle"):
-                    d.rounded_rectangle(
-                        (x0, y0, x1, y1),
-                        radius=r,
-                        fill=fill,
-                        outline=stroke,
-                        width=width,
-                    )
+                    d.rounded_rectangle((x0, y0, x1, y1), radius=r, fill=fill, outline=stroke, width=width)
                 else:
                     d.rectangle((x0, y0, x1, y1), fill=fill, outline=stroke, width=width)
         elif p.kind == "ellipse":
             fill, stroke = fill_c(), stroke_c()
             if fill or stroke:
                 d.ellipse(
-                    (
-                        (p.x - p.rx) * k,
-                        (p.y - p.ry) * k,
-                        (p.x + p.rx) * k,
-                        (p.y + p.ry) * k,
-                    ),
+                    ((p.x - p.rx) * k, (p.y - p.ry) * k, (p.x + p.rx) * k, (p.y + p.ry) * k),
                     fill=fill,
                     outline=stroke,
                     width=max(1, round(p.stroke_width * k)) if stroke else 0,
@@ -1851,12 +1733,7 @@ def canvas_to_png(
             if fill:
                 d.polygon(pts, fill=fill)
             if stroke:
-                d.line(
-                    pts + [pts[0]],
-                    fill=stroke,
-                    width=max(1, round(p.stroke_width * k)),
-                    joint="curve",
-                )
+                d.line(pts + [pts[0]], fill=stroke, width=max(1, round(p.stroke_width * k)), joint="curve")
         elif p.kind == "polyline":
             if len(p.pts) < 2:
                 return
@@ -2038,9 +1915,7 @@ def detect_diagram_type(statements: Sequence[str]) -> str:
     return ""
 
 
-def preprocess_definition(
-    definition: str,
-) -> tuple[list[str], dict[str, Any], str | None, str | None]:
+def preprocess_definition(definition: str) -> tuple[list[str], dict[str, Any], str | None, str | None]:
     """Full preprocessing pipeline.
     Returns ``(statements, merged_mermaid_config, title, desc)`` where
     statements have no comments / front matter / init directives / acc
@@ -2114,11 +1989,7 @@ class FlowIR:
 
 # ---- edge operator scanner ---------------------------------------------
 _RUN_RE = re.compile(r"-{2,}|={2,}|-\.[-.]*")
-_CLOSER_FOR_STYLE: dict[str, str] = {
-    "solid": r"-{2,}",
-    "thick": r"={2,}",
-    "dotted": r"\.[-.]*",
-}
+_CLOSER_FOR_STYLE: dict[str, str] = {"solid": r"-{2,}", "thick": r"={2,}", "dotted": r"\.[-.]*"}
 
 
 def _read_head(s: str, i: int) -> tuple[str, int]:
@@ -2180,14 +2051,7 @@ def _match_op(s: str, i: int) -> dict[str, Any] | None:
     head, i = _read_head(s, i)
     if label is None:
         label, i = _read_pipe_label(s, i)
-    return {
-        "style": style,
-        "head": head,
-        "tail": tail,
-        "label": label or "",
-        "weight": weight,
-        "end": i,
-    }
+    return {"style": style, "head": head, "tail": tail, "label": label or "", "weight": weight, "end": i}
 
 
 def _scan_statement(stmt: str) -> tuple[list[str], list[dict[str, Any]]]:
@@ -2426,11 +2290,7 @@ def parse_flowchart(statements: Sequence[str]) -> FlowIR:
                 else:
                     title = rest
                     gid = _group_id_for(rest, ir.groups)
-            ir.groups[gid] = FGroup(
-                id=gid,
-                title=title or gid,
-                parent=group_stack[-1] if group_stack else None,
-            )
+            ir.groups[gid] = FGroup(id=gid, title=title or gid, parent=group_stack[-1] if group_stack else None)
             group_stack.append(gid)
             continue
         if re.match(r"^end$", stmt, re.IGNORECASE):
@@ -2831,13 +2691,7 @@ def _route_self_loop(sc: tuple[float, float], ss: tuple[float, float]) -> tuple[
     w, h = ss
     bottom = sy + h / 2
     out_x = sx + w / 2 + 26.0
-    pts = [
-        (sx, bottom),
-        (sx, bottom + 20.0),
-        (out_x, bottom + 20.0),
-        (out_x, sy),
-        (sx + w / 2, sy),
-    ]
+    pts = [(sx, bottom), (sx, bottom + 20.0), (out_x, bottom + 20.0), (out_x, sy), (sx + w / 2, sy)]
     label_pt = (out_x, sy + h / 2 + 6.0)
     return pts, label_pt
 
@@ -2863,12 +2717,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         group_of=group_of,
     )
     node_rects = {
-        nid: (
-            cx - sizes[nid][0] / 2,
-            cy - sizes[nid][1] / 2,
-            sizes[nid][0],
-            sizes[nid][1],
-        )
+        nid: (cx - sizes[nid][0] / 2, cy - sizes[nid][1] / 2, sizes[nid][0], sizes[nid][1])
         for nid, (cx, cy) in positions.items()
     }
     prims: list[Prim] = []
@@ -2905,16 +2754,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
             )
         )
         t_lines = fit_label(grp.title, theme.font_size - 3, gw - 12)
-        prims.append(
-            left_text(
-                gx + 8,
-                gy + 7,
-                t_lines,
-                theme.font_size - 3,
-                theme.cluster_text,
-                cls="cluster-label",
-            )
-        )
+        prims.append(left_text(gx + 8, gy + 7, t_lines, theme.font_size - 3, theme.cluster_text, cls="cluster-label"))
     # --- edges -------------------------------------------------------------
     loop_counter: dict[tuple[str, str, str], int] = {}
     for idx, edge in enumerate(ir.edges):
@@ -2939,14 +2779,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
                 loop_idx,
             )
         prims.append(
-            Prim(
-                kind="polyline",
-                pts=tuple(pts),
-                stroke=color,
-                stroke_width=est["sw"],
-                dash=est["dash"],
-                cls="edge",
-            )
+            Prim(kind="polyline", pts=tuple(pts), stroke=color, stroke_width=est["sw"], dash=est["dash"], cls="edge")
         )
         heads.append((pts, edge.head, edge.tail, color))
         if edge.label:
@@ -2967,14 +2800,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
                 )
             )
             prims.append(
-                center_text(
-                    label_pt[0],
-                    label_pt[1],
-                    l_lines,
-                    lsize,
-                    est["text"] or theme.edge_text,
-                    cls="edgeLabel",
-                )
+                center_text(label_pt[0], label_pt[1], l_lines, lsize, est["text"] or theme.edge_text, cls="edgeLabel")
             )
     # --- nodes --------------------------------------------------------------
     for nid, node in ir.nodes.items():
@@ -2983,29 +2809,9 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         cx, cy = positions[nid]
         w, h = sizes[nid]
         st = _flow_node_style(node, ir, theme)
-        prims.extend(
-            shape_prims(
-                node.shape,
-                cx,
-                cy,
-                w,
-                h,
-                st["fill"],
-                st["stroke"],
-                st["sw"],
-                st["dash"],
-                cls="node",
-            )
-        )
+        prims.extend(shape_prims(node.shape, cx, cy, w, h, st["fill"], st["stroke"], st["sw"], st["dash"], cls="node"))
         prims.append(
-            center_text(
-                cx,
-                cy,
-                label_lines[nid],
-                theme.font_size - 2,
-                st["text"] or theme.node_text,
-                cls="label",
-            )
+            center_text(cx, cy, label_lines[nid], theme.font_size - 2, st["text"] or theme.node_text, cls="label")
         )
     # --- direction transform + arrow heads ---------------------------------
     bx, by, bw, bh = prim_bbox(prims)
@@ -3118,14 +2924,8 @@ class SeqIR:
 
 _SEQ_CREATE_RE = re.compile(r"^create\s+(participant|actor)\s+([\w-]+)(?:\s+as\s+(.+))?$", re.IGNORECASE)
 _SEQ_PART_RE = re.compile(r"^(participant|actor)\s+([\w-]+)(?:\s+as\s+(.+))?$", re.IGNORECASE)
-_SEQ_MSG_RE = re.compile(
-    r"^([\w-]+)\s*(-->>|-->|->>|->|--x|-x|--\)|-\))\s*([+-]*[\w-]+)\s*:\s*(.*)$",
-    re.DOTALL,
-)
-_SEQ_NOTE_RE = re.compile(
-    r"^note\s+(left of|right of|over)\s+([\w\s,-]+?)\s*:\s*(.*)$",
-    re.IGNORECASE | re.DOTALL,
-)
+_SEQ_MSG_RE = re.compile(r"^([\w-]+)\s*(-->>|-->|->>|->|--x|-x|--\)|-\))\s*([+-]*[\w-]+)\s*:\s*(.*)$", re.DOTALL)
+_SEQ_NOTE_RE = re.compile(r"^note\s+(left of|right of|over)\s+([\w\s,-]+?)\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
 _SEQ_BLOCK_RE = re.compile(r"^(loop|alt|opt|par|and|critical|option|break|rect|box)\s*(.*)$", re.IGNORECASE)
 _SEQ_ELSE_RE = re.compile(r"^else\s*(.*)$", re.IGNORECASE)
 _SEQ_END_RE = re.compile(r"^end$", re.IGNORECASE)
@@ -3172,11 +2972,7 @@ def parse_sequence(statements: Sequence[str]) -> SeqIR:
             pid = m.group(2)
             if not find_part(pid):
                 ir.participants.append(
-                    SeqParticipant(
-                        pid,
-                        m.group(3).strip() if m.group(3) else pid,
-                        m.group(1).lower() == "actor",
-                    )
+                    SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor")
                 )
             continue
         if low.startswith(("participant ", "actor ")):
@@ -3186,11 +2982,7 @@ def parse_sequence(statements: Sequence[str]) -> SeqIR:
                 existing = find_part(pid)
                 if existing is None:
                     ir.participants.append(
-                        SeqParticipant(
-                            pid,
-                            m.group(3).strip() if m.group(3) else pid,
-                            m.group(1).lower() == "actor",
-                        )
+                        SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor")
                     )
                 elif m.group(3):
                     existing.label = m.group(3).strip()
@@ -3302,13 +3094,7 @@ def render_sequence(statements: Sequence[str], theme: Theme, config: dict[str, A
         st.bottom += max_ph + 8
     for pid, stack in st.activations.items():
         for i, y0 in enumerate(stack):
-            _seq_emit_bar(
-                st,
-                pid,
-                y0,
-                st.bottom - max_ph - 12 if st.mirror else st.bottom - 6,
-                i + 1,
-            )
+            _seq_emit_bar(st, pid, y0, st.bottom - max_ph - 12 if st.mirror else st.bottom - 6, i + 1)
     # ---- emit -------------------------------------------------------------
     prims: list[Prim] = []
     if ir.title:
@@ -3326,10 +3112,7 @@ def render_sequence(statements: Sequence[str], theme: Theme, config: dict[str, A
         st.lifelines.append(
             Prim(
                 kind="polyline",
-                pts=(
-                    (st.cx[p.id], st.top_y + st.ph[p.id]),
-                    (st.cx[p.id], st.mirror_top),
-                ),
+                pts=((st.cx[p.id], st.top_y + st.ph[p.id]), (st.cx[p.id], st.mirror_top)),
                 stroke=theme.signal_color,
                 stroke_width=1.0,
                 dash=(4, 4),
@@ -3595,11 +3378,7 @@ def _seq_actor(st: _SeqState, p: SeqParticipant, y: float) -> None:
         st.actors.append(
             Prim(
                 kind="polyline",
-                pts=(
-                    (cx - 9, body_top + 4),
-                    (cx, body_top + 1),
-                    (cx + 9, body_top + 4),
-                ),
+                pts=((cx - 9, body_top + 4), (cx, body_top + 1), (cx + 9, body_top + 4)),
                 stroke=st.theme.actor_stroke,
                 stroke_width=1.4,
                 cls="actor",
@@ -3989,19 +3768,9 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
     sizes: dict[str, tuple[float, float]] = {}
     for cid, cls in ir.classes.items():
         sizes[cid] = _cls_node_size(cls, theme)
-    positions, _ranks = layered_layout(
-        sizes,
-        [(r.left, r.right) for r in ir.rels],
-        node_spacing=60,
-        rank_spacing=80,
-    )
+    positions, _ranks = layered_layout(sizes, [(r.left, r.right) for r in ir.rels], node_spacing=60, rank_spacing=80)
     {
-        cid: (
-            cx - sizes[cid][0] / 2,
-            cy - sizes[cid][1] / 2,
-            sizes[cid][0],
-            sizes[cid][1],
-        )
+        cid: (cx - sizes[cid][0] / 2, cy - sizes[cid][1] / 2, sizes[cid][0], sizes[cid][1])
         for cid, (cx, cy) in positions.items()
     }
     prims: list[Prim] = []
@@ -4115,13 +3884,7 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             cursor += msize * LINE_H
         prims.append(
             center_text(
-                cx,
-                cursor + tsize * LINE_H / 2,
-                [cls.name],
-                tsize,
-                theme.node_text,
-                bold=True,
-                cls="classTitle",
+                cx, cursor + tsize * LINE_H / 2, [cls.name], tsize, theme.node_text, bold=True, cls="classTitle"
             )
         )
         cursor += tsize * LINE_H + 4
@@ -4311,12 +4074,7 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
         w = max(title_w, row_w) + 20
         h = 30 + len(rows) * rsize * LINE_H + (8 if rows else 0) + 6
         sizes[name] = (max(w, 90.0), max(h, 46.0))
-    positions, _ranks = layered_layout(
-        sizes,
-        [(r.left, r.right) for r in ir.rels],
-        node_spacing=70,
-        rank_spacing=90,
-    )
+    positions, _ranks = layered_layout(sizes, [(r.left, r.right) for r in ir.rels], node_spacing=70, rank_spacing=90)
     prims: list[Prim] = []
 
     def perp(p0: Pt, p1: Pt, dist: float) -> Pt:
@@ -4332,19 +4090,9 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
         lw, lh = sizes[rel.left]
         rw, rh = sizes[rel.right]
         if ly < ry_:
-            pts = [
-                (lx, ly + lh / 2),
-                (lx, (ly + ry_) / 2),
-                (rx_, (ly + ry_) / 2),
-                (rx_, ry_ - rh / 2),
-            ]
+            pts = [(lx, ly + lh / 2), (lx, (ly + ry_) / 2), (rx_, (ly + ry_) / 2), (rx_, ry_ - rh / 2)]
         elif ly > ry_:
-            pts = [
-                (lx, ly - lh / 2),
-                (lx, (ly + ry_) / 2),
-                (rx_, (ly + ry_) / 2),
-                (rx_, ry_ + rh / 2),
-            ]
+            pts = [(lx, ly - lh / 2), (lx, (ly + ry_) / 2), (rx_, (ly + ry_) / 2), (rx_, ry_ + rh / 2)]
         elif lx < rx_:
             pts = [(lx + lw / 2, ly), (rx_ - rw / 2, ry_)]
         else:
@@ -4456,12 +4204,7 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
         prims.append(center_text(cx, y + 15, [name], tsize, theme.node_text, bold=True, cls="erTitle"))
         if ent.attrs:
             prims.append(
-                Prim(
-                    kind="polyline",
-                    pts=((x, y + 30), (x + w, y + 30)),
-                    stroke=theme.node_stroke,
-                    stroke_width=1.0,
-                )
+                Prim(kind="polyline", pts=((x, y + 30), (x + w, y + 30)), stroke=theme.node_stroke, stroke_width=1.0)
             )
         cursor = y + 34
         for a in ent.attrs:
@@ -4533,10 +4276,7 @@ def parse_state(statements: Sequence[str]) -> StateIR:
                 ir.states[sid].label = label
             return sid
         st = StState(
-            id=sid,
-            label=label if label is not None else sid,
-            kind=kind,
-            group=group_stack[-1] if group_stack else None,
+            id=sid, label=label if label is not None else sid, kind=kind, group=group_stack[-1] if group_stack else None
         )
         ir.states[sid] = st
         return sid
@@ -4628,33 +4368,20 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             lines_of[sid] = lines
     group_of = {sid: st.group for sid, st in ir.states.items() if st.group}
     positions, ranks = layered_layout(
-        sizes,
-        [(t.src, t.dst) for t in ir.trans],
-        node_spacing=50,
-        rank_spacing=65,
-        group_of=group_of,
+        sizes, [(t.src, t.dst) for t in ir.trans], node_spacing=50, rank_spacing=65, group_of=group_of
     )
     # composite groups need entries in ir.groups keyed the same as st.group
     for sid, st in ir.states.items():
         if st.group and st.group not in ir.groups:
             ir.groups[st.group] = StState(id=st.group, label=st.group, kind="state")
     node_rects = {
-        sid: (
-            cx - sizes[sid][0] / 2,
-            cy - sizes[sid][1] / 2,
-            sizes[sid][0],
-            sizes[sid][1],
-        )
+        sid: (cx - sizes[sid][0] / 2, cy - sizes[sid][1] / 2, sizes[sid][0], sizes[sid][1])
         for sid, (cx, cy) in positions.items()
     }
     prims: list[Prim] = []
     heads: list[tuple[list[Pt], str]] = []
     # composite boxes behind everything
-    boxes = _group_boxes(
-        dict(ir.groups.items()),
-        node_rects,
-        lambda sid: ir.states[sid].group,
-    )
+    boxes = _group_boxes(dict(ir.groups.items()), node_rects, lambda sid: ir.states[sid].group)
 
     def depth_of(gid: str) -> int:
         d = 0
@@ -4704,13 +4431,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             w, h = sizes[tr.src]
             bottom = sy + h / 2
             out_x = sx + w / 2 + 24
-            pts = [
-                (sx, bottom),
-                (sx, bottom + 18),
-                (out_x, bottom + 18),
-                (out_x, sy),
-                (sx + w / 2, sy),
-            ]
+            pts = [(sx, bottom), (sx, bottom + 18), (out_x, bottom + 18), (out_x, sy), (sx + w / 2, sy)]
             label_pt = (out_x, sy + h / 2 + 4)
         else:
             pts, label_pt = _route_flow_edge(
@@ -4724,13 +4445,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
                 loop_idx,
             )
         prims.append(
-            Prim(
-                kind="polyline",
-                pts=tuple(pts),
-                stroke=theme.edge_stroke,
-                stroke_width=1.5,
-                cls="transition",
-            )
+            Prim(kind="polyline", pts=tuple(pts), stroke=theme.edge_stroke, stroke_width=1.5, cls="transition")
         )
         heads.append((pts, "arrow"))
         if tr.label:
@@ -4750,16 +4465,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
                     cls="edgeLabel",
                 )
             )
-            prims.append(
-                center_text(
-                    label_pt[0],
-                    label_pt[1],
-                    lines,
-                    els,
-                    theme.edge_text,
-                    cls="edgeLabel",
-                )
-            )
+            prims.append(center_text(label_pt[0], label_pt[1], lines, els, theme.edge_text, cls="edgeLabel"))
     # states
     for sid, st in ir.states.items():
         if sid not in positions:
@@ -4826,12 +4532,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             prims.append(
                 Prim(
                     kind="polygon",
-                    pts=(
-                        (cx, cy - h / 2),
-                        (cx + w / 2, cy),
-                        (cx, cy + h / 2),
-                        (cx - w / 2, cy),
-                    ),
+                    pts=((cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2), (cx - w / 2, cy)),
                     fill=theme.node_fill,
                     stroke=theme.node_stroke,
                     stroke_width=1.2,
@@ -4840,18 +4541,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             )
         else:
             prims.extend(
-                shape_prims(
-                    "rounded",
-                    cx,
-                    cy,
-                    w,
-                    h,
-                    theme.node_fill,
-                    theme.node_stroke,
-                    1.2,
-                    None,
-                    cls="state",
-                )
+                shape_prims("rounded", cx, cy, w, h, theme.node_fill, theme.node_stroke, 1.2, None, cls="state")
             )
             prims.append(center_text(cx, cy, lines_of[sid], lsize, theme.node_text, cls="label"))
         if st.note:
@@ -4881,14 +4571,7 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
                 )
             )
             prims.append(
-                center_text(
-                    nx + (nw + 16) / 2,
-                    ny + (nh + 10) / 2,
-                    lines,
-                    nsize,
-                    theme.note_text,
-                    cls="noteText",
-                )
+                center_text(nx + (nw + 16) / 2, ny + (nh + 10) / 2, lines, nsize, theme.note_text, cls="noteText")
             )
     bx, by, bw, bh = prim_bbox(prims)
     prims = shift_prims(prims, -bx, -by)
@@ -4953,25 +4636,13 @@ def render_pie(statements: Sequence[str], theme: Theme, config: dict[str, Any]) 
     # legend
     lsize = theme.font_size - 2
     legend_x = cx + r + 60
-    legend_w = max(
-        (text_width(k if not ir.show_data else f"{k} ({v:g})", lsize) for k, v in ir.rows),
-        default=0.0,
-    )
+    legend_w = max((text_width(k if not ir.show_data else f"{k} ({v:g})", lsize) for k, v in ir.rows), default=0.0)
     legend_h = len(ir.rows) * 26
     canvas_w = max(legend_x + legend_w + 40, cx + r + 60)
     canvas_h = max(cy + r + 24, title_h + legend_h + 30)
     prims: list[Prim] = []
     if ir.title:
-        prims.append(
-            center_text(
-                canvas_w / 2,
-                16,
-                [ir.title],
-                theme.font_size + 2,
-                theme.text_color,
-                bold=True,
-            )
-        )
+        prims.append(center_text(canvas_w / 2, 16, [ir.title], theme.font_size + 2, theme.text_color, bold=True))
     angle = -math.pi / 2
     for i, (key, value) in enumerate(ir.rows):
         frac = value / total
@@ -5011,19 +4682,7 @@ def render_pie(statements: Sequence[str], theme: Theme, config: dict[str, Any]) 
         )
         # legend entry
         ly = title_h + 16 + i * 26
-        prims.append(
-            Prim(
-                kind="rect",
-                x=legend_x,
-                y=ly,
-                w=14,
-                h=14,
-                rx=2,
-                fill=color,
-                stroke=None,
-                cls="legendSwatch",
-            )
-        )
+        prims.append(Prim(kind="rect", x=legend_x, y=ly, w=14, h=14, rx=2, fill=color, stroke=None, cls="legendSwatch"))
         legend_text = f"{key} ({value:g})" if ir.show_data else key
         prims.append(
             Prim(
@@ -5122,12 +4781,7 @@ def renderMermaid(
     elif outputFormat == "png":
         data = canvas_to_png(canvas, background=background, scale=scale, size=size)
     else:
-        data = canvas_to_pdf(
-            canvas,
-            background=background,
-            paper=opt.get("pdfPaperFormat"),
-            size=size,
-        )
+        data = canvas_to_pdf(canvas, background=background, paper=opt.get("pdfPaperFormat"), size=size)
     return {"title": title, "desc": desc, "data": data}
 
 
@@ -5192,10 +4846,7 @@ def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> N
         own_pool = ThreadPoolExecutor(max_workers=max(1, int(jobs)))
         limiter = _pool_limiter(own_pool)
     try:
-        is_markdown = input is not None and Path(input).suffix.lower() in (
-            ".md",
-            ".markdown",
-        )
+        is_markdown = input is not None and Path(input).suffix.lower() in (".md", ".markdown")
         if is_markdown:
             if output == "/dev/stdout":
                 msg = "Cannot use `stdout` with markdown input"
@@ -5204,11 +4855,7 @@ def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> N
             futures: list[tuple[Any, str]] = []
             for i, m in enumerate(matches, start=1):
                 mermaid_definition = m.group(2)
-                out_file = re.sub(
-                    r"(\.(?:md|markdown|png|svg|pdf))$",
-                    lambda mm: f"-{i}{mm.group(1)}",
-                    output,
-                )
+                out_file = re.sub(r"(\.(?:md|markdown|png|svg|pdf))$", lambda mm: f"-{i}{mm.group(1)}", output)
                 out_file = re.sub(r"\.(?:md|markdown)$", f".{outputFormat}", out_file)
                 artefacts = o.get("artefacts")
                 if artefacts:
@@ -5232,11 +4879,7 @@ def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> N
 
                 def repl(_m: re.Match[str]) -> str:
                     img = next(image_iter, {"url": "", "title": None, "alt": None})
-                    return markdownImage({
-                        "url": img["url"],
-                        "title": img["title"],
-                        "alt": img["alt"] or "diagram",
-                    })
+                    return markdownImage({"url": img["url"], "title": img["title"], "alt": img["alt"] or "diagram"})
 
                 out_definition = MERMAID_MD_RE.sub(repl, definition)
                 atomic_write(Path(output), out_definition, encoding="utf-8")
@@ -5341,17 +4984,9 @@ class _CommanderParser(argparse.ArgumentParser):
 def _build_parser() -> _CommanderParser:
     jobs_default = max((os.cpu_count() or 1) // 2, 1)
     parser = _CommanderParser(
-        prog="mmdc",
-        description="Render a mermaid diagram definition into various formats",
-        add_help=False,
+        prog="mmdc", description="Render a mermaid diagram definition into various formats", add_help=False
     )
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=__version__,
-        help="output the version number",
-    )
+    parser.add_argument("-V", "--version", action="version", version=__version__, help="output the version number")
     parser.add_argument(
         "-t",
         "--theme",
@@ -5417,31 +5052,10 @@ def _build_parser() -> _CommanderParser:
         default="white",
         help="Background color for pngs/svgs (not pdfs). Example: transparent, red, '#F0F0F0'. (default: \"white\")",
     )
-    parser.add_argument(
-        "-c",
-        "--configFile",
-        default=None,
-        help="JSON configuration file for mermaid.",
-    )
-    parser.add_argument(
-        "-C",
-        "--cssFile",
-        default=None,
-        help="CSS file for the page, used as Mermaid's `themeCSS`",
-    )
-    parser.add_argument(
-        "-I",
-        "--svgId",
-        default=None,
-        help="The id attribute for the SVG element to be rendered.",
-    )
-    parser.add_argument(
-        "-s",
-        "--scale",
-        type=_positive_float,
-        default=1.0,
-        help="Puppeteer scale factor (default: 1)",
-    )
+    parser.add_argument("-c", "--configFile", default=None, help="JSON configuration file for mermaid.")
+    parser.add_argument("-C", "--cssFile", default=None, help="CSS file for the page, used as Mermaid's `themeCSS`")
+    parser.add_argument("-I", "--svgId", default=None, help="The id attribute for the SVG element to be rendered.")
+    parser.add_argument("-s", "--scale", type=_positive_float, default=1.0, help="Puppeteer scale factor (default: 1)")
     parser.add_argument(
         "-n",
         "--no-font-embed",
@@ -5459,18 +5073,8 @@ def _build_parser() -> _CommanderParser:
         default=None,
         help="If set, output a PDF with the given paper size, instead of fitting the diagram.",
     )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Suppress log output",
-    )
-    parser.add_argument(
-        "-p",
-        "--puppeteerConfigFile",
-        default=None,
-        help="JSON configuration file for puppeteer.",
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress log output")
+    parser.add_argument("-p", "--puppeteerConfigFile", default=None, help="JSON configuration file for puppeteer.")
     parser.add_argument(
         "-O",
         "--iconPacks",
@@ -5497,11 +5101,7 @@ def _build_parser() -> _CommanderParser:
             "Use `file://` URIs to reference local files."
         ),
     )
-    parser.add_argument(
-        "--help",
-        action="help",
-        help="display help for command",
-    )
+    parser.add_argument("--help", action="help", help="display help for command")
     return parser
 
 
@@ -5572,10 +5172,7 @@ def _cli(argv: Sequence[str] | None) -> None:
                 "please use `-e .` "
             )
     if args.artefacts:
-        if not input_path or Path(input_path).suffix.lower() not in (
-            ".md",
-            ".markdown",
-        ):
+        if not input_path or Path(input_path).suffix.lower() not in (".md", ".markdown"):
             error("Artefacts [-a|--artefacts] path can only be used with Markdown input file")
         artefacts_dir = Path(args.artefacts)
         if not artefacts_dir.exists():

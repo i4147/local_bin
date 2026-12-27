@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""whydep - Explain why an installed Python package is present."""
+"""
+whydep - Explain why an installed Python package is present.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -18,7 +21,6 @@ from typing import Sequence
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-
 
 # ---------------------------------------------------------------------------
 # Exit codes
@@ -93,16 +95,9 @@ class AnalysisResult:
         return {
             "schema_version": 1,
             "query": self.requested_name,
-            "package": {
-                "normalized_name": self.normalized_name,
-                "installed": self.installed,
-                "version": self.version,
-            },
+            "package": {"normalized_name": self.normalized_name, "installed": self.installed, "version": self.version},
             "status": self.status,
-            "python": {
-                "executable": self.python_executable,
-                "version": self.python_version,
-            },
+            "python": {"executable": self.python_executable, "version": self.python_version},
             "environment_markers": self.environment_markers,
             "direct_declarations": [
                 {
@@ -195,12 +190,7 @@ print(json.dumps({
         return markers
 
     try:
-        completed = subprocess.run(
-            [python_executable, "-c", code],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        completed = subprocess.run([python_executable, "-c", code], check=False, capture_output=True, text=True)
     except OSError as exc:
         raise RuntimeError(f"could not execute interpreter {python_executable}: {exc}") from exc
 
@@ -281,12 +271,7 @@ print(json.dumps(records))
 """
 
     try:
-        completed = subprocess.run(
-            [python_executable, "-c", code],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        completed = subprocess.run([python_executable, "-c", code], check=False, capture_output=True, text=True)
     except OSError as exc:
         raise RuntimeError(f"could not execute interpreter {python_executable}: {exc}") from exc
 
@@ -323,12 +308,7 @@ print(json.dumps(records))
                 )
             )
 
-        graph[name] = DistributionInfo(
-            name=name,
-            version=record.get("version"),
-            edges=edges,
-            metadata_errors=errors,
-        )
+        graph[name] = DistributionInfo(name=name, version=record.get("version"), edges=edges, metadata_errors=errors)
     return graph
 
 
@@ -376,12 +356,7 @@ def read_installed_distributions_current() -> dict[str, DistributionInfo]:
                 )
             )
 
-        graph[name] = DistributionInfo(
-            name=name,
-            version=dist.version,
-            edges=edges,
-            metadata_errors=errors,
-        )
+        graph[name] = DistributionInfo(name=name, version=dist.version, edges=edges, metadata_errors=errors)
 
     return graph
 
@@ -391,10 +366,7 @@ def read_installed_distributions_current() -> dict[str, DistributionInfo]:
 # ---------------------------------------------------------------------------
 
 
-def parse_requirement_text(
-    text: str,
-    source: str,
-) -> tuple[list[DirectDeclaration], list[str]]:
+def parse_requirement_text(text: str, source: str) -> tuple[list[DirectDeclaration], list[str]]:
     declarations: list[DirectDeclaration] = []
     warnings: list[str] = []
 
@@ -477,10 +449,7 @@ def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[
                 if not isinstance(raw, str):
                     warnings.append(f"{path}: project.dependencies[{index}] is not a string")
                     continue
-                parsed, parse_warnings = parse_requirement_text(
-                    raw,
-                    f"{path}:project.dependencies",
-                )
+                parsed, parse_warnings = parse_requirement_text(raw, f"{path}:project.dependencies")
                 declarations.extend(parsed)
                 warnings.extend(parse_warnings)
         else:
@@ -496,10 +465,7 @@ def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[
                 if not isinstance(raw, str):
                     warnings.append(f"{path}: optional-dependencies.{group}[{index}] is not a string")
                     continue
-                parsed, parse_warnings = parse_requirement_text(
-                    raw,
-                    f"{path}:optional-dependencies.{group}",
-                )
+                parsed, parse_warnings = parse_requirement_text(raw, f"{path}:optional-dependencies.{group}")
                 declarations.extend(parsed)
                 warnings.extend(parse_warnings)
 
@@ -523,10 +489,7 @@ def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[
                 else:
                     requirement_text = name
 
-                parsed, parse_warnings = parse_requirement_text(
-                    requirement_text,
-                    f"{path}:tool.poetry.dependencies",
-                )
+                parsed, parse_warnings = parse_requirement_text(requirement_text, f"{path}:tool.poetry.dependencies")
                 declarations.extend(parsed)
                 warnings.extend(parse_warnings)
 
@@ -548,11 +511,7 @@ def read_direct_dependencies(directory: Path) -> tuple[list[DirectDeclaration], 
     # Deduplicate equivalent declarations while preserving evidence.
     unique: dict[tuple[str, str, str], DirectDeclaration] = {}
     for declaration in declarations:
-        key = (
-            declaration.name,
-            declaration.requirement,
-            declaration.source,
-        )
+        key = (declaration.name, declaration.requirement, declaration.source)
         unique[key] = declaration
 
     return list(unique.values()), warnings
@@ -564,9 +523,7 @@ def read_direct_dependencies(directory: Path) -> tuple[list[DirectDeclaration], 
 
 
 def find_dependency_chains(
-    target: str,
-    direct_names: set[str],
-    graph: dict[str, DistributionInfo],
+    target: str, direct_names: set[str], graph: dict[str, DistributionInfo]
 ) -> tuple[list[list[str]], list[str], list[list[str]]]:
     """
     Find active dependency chains from known project direct dependencies
@@ -577,11 +534,7 @@ def find_dependency_chains(
     missing_parents: set[str] = set()
     cycles: list[list[str]] = []
 
-    def visit(
-        node: str,
-        chain: list[str],
-        active: set[str],
-    ) -> None:
+    def visit(node: str, chain: list[str], active: set[str]) -> None:
         if node in active:
             cycle = chain + [node]
             if cycle not in cycles:
@@ -622,11 +575,7 @@ def find_dependency_chains(
         if cycle not in unique_cycles:
             unique_cycles.append(cycle)
 
-    return (
-        unique_chains,
-        sorted(missing_parents),
-        unique_cycles,
-    )
+    return (unique_chains, sorted(missing_parents), unique_cycles)
 
 
 def analyze(
@@ -642,10 +591,7 @@ def analyze(
 
     direct_names = {declaration.name for declaration in direct_declarations if declaration.marker_applies}
 
-    evidence: list[str] = [
-        f"installed metadata: {python_executable}",
-        f"project metadata: {project_directory}",
-    ]
+    evidence: list[str] = [f"installed metadata: {python_executable}", f"project metadata: {project_directory}"]
 
     ambiguous_matches: list[str] = []
     requested = graph.get(normalized_requested)
@@ -661,11 +607,7 @@ def analyze(
     elif normalized_requested in direct_names:
         status = "direct"
     elif direct_names:
-        chains, missing_parents, cycles = find_dependency_chains(
-            normalized_requested,
-            direct_names,
-            graph,
-        )
+        chains, missing_parents, cycles = find_dependency_chains(normalized_requested, direct_names, graph)
         if chains:
             status = "transitive"
         else:
@@ -683,28 +625,16 @@ def analyze(
                 "no active direct dependencies could be established from project metadata in the current directory"
             )
         if normalized_requested in graph:
-            chains, missing_parents, cycles = find_dependency_chains(
-                normalized_requested,
-                direct_names,
-                graph,
-            )
+            chains, missing_parents, cycles = find_dependency_chains(normalized_requested, direct_names, graph)
         else:
             chains = []
             missing_parents = []
             cycles = []
 
     elif status == "direct":
-        chains, missing_parents, cycles = find_dependency_chains(
-            normalized_requested,
-            direct_names,
-            graph,
-        )
+        chains, missing_parents, cycles = find_dependency_chains(normalized_requested, direct_names, graph)
     elif status == "transitive":
-        chains, missing_parents, cycles = find_dependency_chains(
-            normalized_requested,
-            direct_names,
-            graph,
-        )
+        chains, missing_parents, cycles = find_dependency_chains(normalized_requested, direct_names, graph)
     elif status == "not-installed":
         chains = []
         missing_parents = []
@@ -816,11 +746,7 @@ def render_human(result: AnalysisResult, show_tree: bool) -> str:
     return "\n".join(lines)
 
 
-def render_tree(
-    target: str,
-    chains: Sequence[Sequence[str]],
-    lines: list[str],
-) -> None:
+def render_tree(target: str, chains: Sequence[Sequence[str]], lines: list[str]) -> None:
     roots: dict[str, dict[str, object]] = {}
 
     for chain in chains:
@@ -829,11 +755,7 @@ def render_tree(
             children = node.setdefault(package, {})
             node = children  # type: ignore[assignment]
 
-    def print_node(
-        mapping: dict[str, object],
-        prefix: str = "",
-        is_last: bool = True,
-    ) -> None:
+    def print_node(mapping: dict[str, object], prefix: str = "", is_last: bool = True) -> None:
         items = list(mapping)
         for index, name in enumerate(items):
             final = index == len(items) - 1
@@ -860,21 +782,9 @@ def build_parser() -> argparse.ArgumentParser:
             "using distribution metadata and project declarations."
         ),
     )
-    parser.add_argument(
-        "package",
-        nargs="?",
-        help="package name to explain",
-    )
-    parser.add_argument(
-        "--tree",
-        action="store_true",
-        help="show dependency chains as a tree",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="write stable JSON to stdout",
-    )
+    parser.add_argument("package", nargs="?", help="package name to explain")
+    parser.add_argument("--tree", action="store_true", help="show dependency chains as a tree")
+    parser.add_argument("--json", action="store_true", help="write stable JSON to stdout")
     parser.add_argument(
         "--python",
         metavar="PATH",
@@ -882,10 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="interpreter whose installed environment should be inspected",
     )
     parser.add_argument(
-        "--project",
-        metavar="PATH",
-        default=".",
-        help="project directory containing pyproject.toml or requirements.txt",
+        "--project", metavar="PATH", default=".", help="project directory containing pyproject.toml or requirements.txt"
     )
     return parser
 

@@ -1,18 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Organize files by content using local TF-IDF and user-provided exemplars.
+"""
+Organize files by content using local TF-IDF and user-provided
+exemplars.
 
 Examples:
-  python sortby_content.py train ~/Documents --folders Finance,Medical,Study
-  python sortby_content.py plan ~/Downloads --threshold 0.20 --json
-  python sortby_content.py apply --plan ~/.sortby-content/plans/plan-....json --yes
-  python sortby_content.py undo --journal ~/.sortby-content/journals/undo-....json
-  python sortby_content.py explain ~/Downloads/scan_0042.pdf
-  python sortby_content.py review
-  python sortby_content.py cache --clear
+    python sortby_content.py train ~/Documents --folders
+    Finance,Medical,Study python sortby_content.py plan ~/Downloads
+    --threshold 0.20 --json python sortby_content.py apply --plan
+    ~/.sortby-content/plans/plan-....json --yes python
+    sortby_content.py undo --journal
+    ~/.sortby-content/journals/undo-....json python sortby_content.py
+    explain ~/Downloads/scan_0042.pdf python sortby_content.py review
+    python sortby_content.py cache --clear The default state directory
+    is ~/.sortby-content (override with SORTBY_CONTENT_HOME).
+    No raw extracted text is saved unless --keep-text is used.
 
-The default state directory is ~/.sortby-content (override with
-SORTBY_CONTENT_HOME). No raw extracted text is saved unless --keep-text is used.
 """
 
 from __future__ import annotations
@@ -35,7 +38,6 @@ from typing import Any
 import unicodedata
 from xml.etree import ElementTree
 import zipfile
-
 
 VERSION: int = 1
 TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
@@ -190,11 +192,7 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
         if ocr:
             try:
                 result = subprocess.run(
-                    ["tesseract", str(path), "stdout"],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
+                    ["tesseract", str(path), "stdout"], check=False, capture_output=True, text=True, timeout=60
                 )
                 if result.returncode == 0:
                     parts.append(result.stdout)
@@ -243,10 +241,7 @@ def load_model() -> dict[str, Any]:
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(temporary, path)
 
 
@@ -294,8 +289,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     for path in all_files:
         rel = Path(safe_rel(path, root))
         label = next(
-            (folder for folder in folders if rel.as_posix() == folder or rel.as_posix().startswith(folder + "/")),
-            None,
+            (folder for folder in folders if rel.as_posix() == folder or rel.as_posix().startswith(folder + "/")), None
         )
         if label:
             candidates.append((path, label))
@@ -446,12 +440,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
                 state_text_cache(digest, text)
             if not text.strip():
                 no_text += 1
-                plans.append({
-                    "source": rel,
-                    "hash": digest,
-                    "status": "NO TEXT",
-                    "confidence": 0.0,
-                })
+                plans.append({"source": rel, "hash": digest, "status": "NO TEXT", "confidence": 0.0})
                 continue
 
             vector = vectorize(feature_tokens(text, path.name), model["idf"])
@@ -664,8 +653,7 @@ def cmd_cache(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="sortby-content",
-        description="Classify files using local content and folder exemplars.",
+        prog="sortby-content", description="Classify files using local content and folder exemplars."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

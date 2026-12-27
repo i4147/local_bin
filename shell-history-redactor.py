@@ -3,8 +3,8 @@
 """
 shell-history-redactor — scrub secrets out of bash/zsh history files.
 
-Python 3.11+
-Optimized for bash & zsh (fish support removed).
+Python 3.11+ Optimized for bash & zsh (fish support removed).
+
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ import stat
 import sys
 import tempfile
 from typing import Optional, Sequence
-
 
 VERSION: str = "0.2.0"
 
@@ -124,15 +123,13 @@ CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"),
     (
         re.compile(
-            r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)",
-            re.I,
+            r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)", re.I
         ),
         "cli-secret-flag",
     ),
     (
         re.compile(
-            r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""",
-            re.I,
+            r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""", re.I
         ),
         "auth-header",
     ),
@@ -155,10 +152,7 @@ ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [
     ),
 ]
 
-URL_CRED_PATTERN = re.compile(
-    r"""((?:[a-z][a-z0-9+.-]*)://)([^/\s:@]+):([^/\s@]+)@""",
-    re.I,
-)
+URL_CRED_PATTERN = re.compile(r"""((?:[a-z][a-z0-9+.-]*)://)([^/\s:@]+):([^/\s@]+)@""", re.I)
 
 PEM_PATTERN = re.compile(
     r"(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)",
@@ -167,10 +161,7 @@ PEM_PATTERN = re.compile(
 
 BLOB_PATTERN = re.compile(r"\b([A-Za-z0-9+/]{40,}={0,2})\b|\b([0-9a-fA-F]{40,})\b")
 
-PLACEHOLDER_RE = re.compile(
-    r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLEKEY|EXAMPLE|xxxx|XXXX|\.\.\.|REDACTED",
-    re.I,
-)
+PLACEHOLDER_RE = re.compile(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLEKEY|EXAMPLE|xxxx|XXXX|\.\.\.|REDACTED", re.I)
 
 
 def _is_placeholder(text: str) -> bool:
@@ -287,10 +278,7 @@ def parse_bash(data: bytes) -> list[Record]:
                 command_text=text,
                 raw_span=raw,
                 shell="bash",
-                meta={
-                    "cmd_byte_start": 0,
-                    "cmd_byte_end": len(content),
-                },
+                meta={"cmd_byte_start": 0, "cmd_byte_end": len(content)},
             )
         )
         i += 1
@@ -384,11 +372,7 @@ def parse_history(path: Path, data: bytes) -> list[Record]:
 # ---------------------------------------------------------------------------
 
 
-def redact_record(
-    record: Record,
-    findings: Sequence[Finding],
-    only_high: bool = True,
-) -> bytes:
+def redact_record(record: Record, findings: Sequence[Finding], only_high: bool = True) -> bytes:
     """
     Replace secret substrings inside record.raw_span with [REDACTED:label].
     Only the matched secret bytes change; everything else is byte-identical.
@@ -518,11 +502,7 @@ def backup_file(path: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def scan_file(
-    path: Path,
-    min_confidence: str = "medium",
-    since: Optional[dt.datetime] = None,
-) -> list[Finding]:
+def scan_file(path: Path, min_confidence: str = "medium", since: Optional[dt.datetime] = None) -> list[Finding]:
     try:
         data = path.read_bytes()
     except PermissionError:
@@ -547,25 +527,13 @@ def scan_file(
             ctx = rec.command_text[left:right]
             ctx = ctx[: start - left] + "…" + ctx[end - left :]
             findings.append(
-                Finding(
-                    record=rec,
-                    start=start,
-                    end=end,
-                    label=label,
-                    confidence=conf,
-                    matched=matched,
-                    context=ctx,
-                )
+                Finding(record=rec, start=start, end=end, label=label, confidence=conf, matched=matched, context=ctx)
             )
     return findings
 
 
 def redact_file(
-    path: Path,
-    min_confidence: str = "high",
-    in_place: bool = False,
-    do_backup: bool = True,
-    force: bool = False,
+    path: Path, min_confidence: str = "high", in_place: bool = False, do_backup: bool = True, force: bool = False
 ) -> tuple[bytes, list[Finding], Optional[Path]]:
     data = path.read_bytes()
     records = parse_history(path, data)
@@ -618,10 +586,7 @@ def redact_file(
 
         remaining = scan_file(path, min_confidence="high")
         if remaining:
-            print(
-                f"warning: {len(remaining)} high-confidence finding(s) remain in {path}",
-                file=sys.stderr,
-            )
+            print(f"warning: {len(remaining)} high-confidence finding(s) remain in {path}", file=sys.stderr)
     return new_data, to_redact, backup_path
 
 
@@ -714,11 +679,7 @@ def cmd_redact(args: argparse.Namespace) -> int:
     for p in paths:
         try:
             new_data, redacted, bak = redact_file(
-                p,
-                min_confidence=args.min_confidence,
-                in_place=args.in_place,
-                do_backup=args.backup,
-                force=args.force,
+                p, min_confidence=args.min_confidence, in_place=args.in_place, do_backup=args.backup, force=args.force
             )
         except SystemExit as e:
             print(e, file=sys.stderr)
@@ -759,8 +720,7 @@ HISTORY_IGNORE="*AWS_SECRET_ACCESS_KEY=*|*SECRET=*|*TOKEN=*|*PASSWORD=*|*API_KEY
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="shell-history-redactor",
-        description="Scrub secrets out of bash/zsh history files.",
+        prog="shell-history-redactor", description="Scrub secrets out of bash/zsh history files."
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = p.add_subparsers(dest="command", required=True)
@@ -769,11 +729,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("files", nargs="*", help="History files (default: auto-discover)")
     sp.add_argument("--since", help="Only entries newer than e.g. 90d, 2w, 12h")
     sp.add_argument("--json", action="store_true")
-    sp.add_argument(
-        "--min-confidence",
-        choices=("high", "medium", "low"),
-        default="medium",
-    )
+    sp.add_argument("--min-confidence", choices=("high", "medium", "low"), default="medium")
     sp.set_defaults(func=cmd_scan)
 
     rp = sub.add_parser("redact", help="Rewrite history with secrets replaced")
@@ -783,11 +739,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--no-backup", action="store_false", dest="backup")
     rp.add_argument("--yes", action="store_true")
     rp.add_argument("--force", action="store_true")
-    rp.add_argument(
-        "--min-confidence",
-        choices=("high", "medium"),
-        default="high",
-    )
+    rp.add_argument("--min-confidence", choices=("high", "medium"), default="high")
     rp.set_defaults(func=cmd_redact)
 
     ip = sub.add_parser("install-hook", help="Print HISTIGNORE / HISTORY_IGNORE advice")

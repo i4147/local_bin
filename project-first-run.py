@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Read-only setup diagnosis for unfamiliar Python repositories.
+"""
+Read-only setup diagnosis for unfamiliar Python repositories.
 
-This program never runs repository code or shell commands. It reads configuration
-and source files, checks local executable availability, and makes loopback
-connection checks for common development services.
+This program never runs repository code or shell commands.
+It reads configuration and source files, checks local executable
+availability, and makes loopback connection checks for common
+development services.
+
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import socket
 import sys
 import tomllib
 from typing import Any
-
 
 SKIP_DIRS: set[str] = {
     ".git",
@@ -395,10 +397,7 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
     compose_names = [s["name"] for s in data["services"]]
     if compose_names:
         compose_files = sorted(set(s["file"] for s in data["services"]))
-        steps.append({
-            "command": "docker compose up -d " + " ".join(compose_names),
-            "source": compose_files[0],
-        })
+        steps.append({"command": "docker compose up -d " + " ".join(compose_names), "source": compose_files[0]})
 
     if data["migration"]:
         source = "alembic.ini" if data["migration"].startswith("alembic") else "manage.py"
@@ -546,8 +545,7 @@ def script_output(data: dict[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="project-first-run",
-        description="Read-only setup diagnosis; never runs repository commands or code.",
+        prog="project-first-run", description="Read-only setup diagnosis; never runs repository commands or code."
     )
     parser.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
     parser.add_argument("-j", "--json", action="store_true", help="emit the report as JSON")

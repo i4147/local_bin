@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints."
+"""
+Find duplicate Python files, definitions, and near-duplicates using
+normalized AST fingerprints.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -35,7 +39,6 @@ from typing import Any, TypeAlias
 
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
-
 
 try:
     from xxhash import xxh64_hexdigest as _xxh64_hexdigest
@@ -135,13 +138,7 @@ class DefinitionRef:
     kind: str
 
     def __getstate__(self) -> dict[str, object]:
-        return {
-            "digest": self.digest,
-            "path": self.path,
-            "lineno": self.lineno,
-            "name": self.name,
-            "kind": self.kind,
-        }
+        return {"digest": self.digest, "path": self.path, "lineno": self.lineno, "name": self.name, "kind": self.kind}
 
     def __setstate__(self, state: dict[str, object]) -> None:
         for name, value in state.items():
@@ -670,16 +667,10 @@ def _decode_source(path: Path, raw: bytes) -> tuple[str | None, str | None]:
 
 def _parse_source(source: str, path: Path) -> tuple[ast.Module | None, str | None]:
     try:
-        return (
-            ast.parse(source, filename=str(path), type_comments=True),
-            None,
-        )
+        return (ast.parse(source, filename=str(path), type_comments=True), None)
     except SyntaxError:
         try:
-            return (
-                ast.parse(source, filename=str(path), type_comments=False),
-                None,
-            )
+            return (ast.parse(source, filename=str(path), type_comments=False), None)
         except SyntaxError as error:
             return None, f"SyntaxError: {error}"
     except Exception as error:
@@ -796,11 +787,7 @@ def _definition_refs(tree: ast.Module, mode: str, path_text: str) -> list[Defini
         kind = "class" if isinstance(node, ast.ClassDef) else "function"
         refs.append(
             DefinitionRef(
-                digest=_digest(dumped.encode("utf-8")),
-                path=path_text,
-                lineno=node.lineno,
-                name=node.name,
-                kind=kind,
+                digest=_digest(dumped.encode("utf-8")), path=path_text, lineno=node.lineno, name=node.name, kind=kind
             )
         )
     return refs
@@ -838,10 +825,7 @@ def _shingle_values(tokens: Sequence[str]) -> set[int]:
     else:
         shingle_strings.extend(tokens)
     values = {
-        int.from_bytes(
-            hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).digest(),
-            "big",
-        )
+        int.from_bytes(hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).digest(), "big")
         for text in shingle_strings
     }
     return values
@@ -934,12 +918,7 @@ def _process_source(path_text: str, raw: bytes, cfg: WorkerConfig) -> WorkerResu
     else:
         digest = ast_hash
     return WorkerResult(
-        path=path_text,
-        digest=digest,
-        ast_hash=ast_hash,
-        token_hash=token_hash,
-        ngrams=ngrams,
-        definitions=definitions,
+        path=path_text, digest=digest, ast_hash=ast_hash, token_hash=token_hash, ngrams=ngrams, definitions=definitions
     )
 
 
@@ -956,11 +935,7 @@ def _notify(on_complete: Callable[[], None] | None, count: int = 1) -> None:
         on_complete()
 
 
-def _run_serial(
-    paths: Sequence[str],
-    cfg: WorkerConfig,
-    on_complete: Callable[[], None] | None,
-) -> list[WorkerResult]:
+def _run_serial(paths: Sequence[str], cfg: WorkerConfig, on_complete: Callable[[], None] | None) -> list[WorkerResult]:
     results: list[WorkerResult] = []
     for path_text in paths:
         results.append(process_file(path_text, cfg))
@@ -983,11 +958,7 @@ def _executor_class(method: str) -> type:
 
 
 def _run_executor(
-    executor_cls: type,
-    paths: Sequence[str],
-    cfg: WorkerConfig,
-    workers: int,
-    on_complete: Callable[[], None] | None,
+    executor_cls: type, paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
     results: list[WorkerResult] = []
     executor = executor_cls(max_workers=workers)
@@ -1005,11 +976,7 @@ def _run_executor(
 
 
 def _run_mp_pool(
-    paths: Sequence[str],
-    cfg: WorkerConfig,
-    workers: int,
-    operation: str,
-    on_complete: Callable[[], None] | None,
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, operation: str, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
 
     results: list[WorkerResult] = []
@@ -1059,10 +1026,7 @@ def _run_mp_pool(
 
 
 def _run_joblib(
-    paths: Sequence[str],
-    cfg: WorkerConfig,
-    workers: int,
-    on_complete: Callable[[], None] | None,
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
     try:
         from joblib import Parallel, delayed
@@ -1082,11 +1046,7 @@ def _run_joblib(
 
 
 def _run_jobs(
-    paths: Sequence[str],
-    cfg: WorkerConfig,
-    workers: int,
-    method: str,
-    on_complete: Callable[[], None] | None = None,
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, method: str, on_complete: Callable[[], None] | None = None
 ) -> list[WorkerResult]:
     if workers <= 1 and method == "cf.ProcessPoolExecutor":
         return _run_serial(paths, cfg, on_complete)
@@ -1182,15 +1142,7 @@ def process_files(
         console=RichConsole(stderr=True),
     ) as progress:
         task_id = progress.add_task("Processing Python files", total=total)
-        results.extend(
-            _run_jobs(
-                path_texts,
-                cfg,
-                worker_count,
-                method,
-                lambda: progress.update(task_id, advance=1),
-            )
-        )
+        results.extend(_run_jobs(path_texts, cfg, worker_count, method, lambda: progress.update(task_id, advance=1)))
     return results, cache_hits
 
 
@@ -1261,10 +1213,7 @@ def _verify_candidates(
 
 
 def _build_groups(
-    results: list[WorkerResult],
-    entries: dict[str, FileEntry],
-    mode: str,
-    cfg: WorkerConfig,
+    results: list[WorkerResult], entries: dict[str, FileEntry], mode: str, cfg: WorkerConfig
 ) -> tuple[list[DuplicateGroup], list[Failure]]:
     usable = [
         result
@@ -1372,9 +1321,7 @@ def _build_definition_groups(results: Sequence[WorkerResult]) -> list[Definition
 
 
 def _build_near_pairs(
-    results: Sequence[WorkerResult],
-    threshold: float,
-    exact_pairs: set[frozenset[str]],
+    results: Sequence[WorkerResult], threshold: float, exact_pairs: set[frozenset[str]]
 ) -> list[NearPair]:
     items: list[tuple[str, set[int]]] = []
     for result in results:
@@ -1396,19 +1343,13 @@ def _build_near_pairs(
                 continue
             similarity = len(left_set & right_set) / union
             if similarity >= threshold:
-                pairs.append(
-                    NearPair(
-                        paths=(left_path, right_path),
-                        similarity=round(similarity, 4),
-                    )
-                )
+                pairs.append(NearPair(paths=(left_path, right_path), similarity=round(similarity, 4)))
     pairs.sort(key=lambda pair: (-pair.similarity, pair.paths))
     return pairs
 
 
 def _sized_results(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry]
 ) -> list[tuple[str, WorkerResult, int]]:
     items: list[tuple[str, WorkerResult, int]] = []
     for result in results:
@@ -1419,11 +1360,7 @@ def _sized_results(
     return items
 
 
-def _ssdeep_pairs(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
-    threshold: int,
-) -> list[SimilarPair]:
+def _ssdeep_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry], threshold: int) -> list[SimilarPair]:
     if _ssdeep is None:
         return []
     buckets: dict[str, list[WorkerResult]] = defaultdict(list)
@@ -1449,20 +1386,12 @@ def _ssdeep_pairs(
                     continue
                 if score > threshold:
                     pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-                    pairs.append(
-                        SimilarPair(
-                            paths=pair,
-                            score=score,
-                            method="ssdeep",
-                        )
-                    )
+                    pairs.append(SimilarPair(paths=pair, score=score, method="ssdeep"))
     return pairs
 
 
 def _sweep_pairs(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
-    max_ratio: float,
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry], max_ratio: float
 ) -> list[tuple[WorkerResult, WorkerResult]]:
     items = _sized_results(results, entries)
     pairs: list[tuple[WorkerResult, WorkerResult]] = []
@@ -1476,11 +1405,7 @@ def _sweep_pairs(
     return pairs
 
 
-def _tlsh_pairs(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
-    threshold: int,
-) -> list[SimilarPair]:
+def _tlsh_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry], threshold: int) -> list[SimilarPair]:
     if _tlsh is None:
         return []
     pairs: list[SimilarPair] = []
@@ -1494,21 +1419,11 @@ def _tlsh_pairs(
         score = 100 - diff
         if score > threshold:
             pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-            pairs.append(
-                SimilarPair(
-                    paths=pair,
-                    score=score,
-                    method="tlsh",
-                )
-            )
+            pairs.append(SimilarPair(paths=pair, score=score, method="tlsh"))
     return pairs
 
 
-def _simhash_pairs(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
-    threshold: int,
-) -> list[SimilarPair]:
+def _simhash_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry], threshold: int) -> list[SimilarPair]:
     pairs: list[SimilarPair] = []
     for left, right in _sweep_pairs(results, entries, 4.0):
         if left.simhash_hash is None or right.simhash_hash is None:
@@ -1517,20 +1432,11 @@ def _simhash_pairs(
         score = round(100 * (64 - distance) / 64)
         if score > threshold:
             pair = (left.path, right.path) if left.path <= right.path else (right.path, left.path)
-            pairs.append(
-                SimilarPair(
-                    paths=pair,
-                    score=score,
-                    method="simhash",
-                )
-            )
+            pairs.append(SimilarPair(paths=pair, score=score, method="simhash"))
     return pairs
 
 
-def _minhash_pairs(
-    results: Sequence[WorkerResult],
-    threshold: int,
-) -> list[SimilarPair]:
+def _minhash_pairs(results: Sequence[WorkerResult], threshold: int) -> list[SimilarPair]:
     signatures = {result.path: result.minhash_sig for result in results if result.minhash_sig is not None}
     band_buckets: dict[tuple[int, ...], list[str]] = defaultdict(list)
     for path, signature in signatures.items():
@@ -1560,10 +1466,7 @@ def _minhash_pairs(
 
 
 def _build_similar_pairs(
-    results: Sequence[WorkerResult],
-    entries: dict[str, FileEntry],
-    methods: Sequence[str],
-    threshold: int,
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry], methods: Sequence[str], threshold: int
 ) -> list[SimilarPair]:
     pairs: list[SimilarPair] = []
     if "ssdeep" in methods:
@@ -1578,11 +1481,7 @@ def _build_similar_pairs(
     return pairs
 
 
-def _write_simz(
-    path: Path,
-    pairs: Sequence[SimilarPair],
-    methods: Sequence[str],
-) -> None:
+def _write_simz(path: Path, pairs: Sequence[SimilarPair], methods: Sequence[str]) -> None:
     payload = {
         "version": 2,
         "threshold": SIMILARITY_THRESHOLD,
@@ -1990,11 +1889,7 @@ def _group_wasted(group: DuplicateGroup) -> int:
 
 
 def _choose_keeper(
-    group: DuplicateGroup,
-    entries: dict[str, FileEntry],
-    policy: str,
-    pattern: str | None,
-    prefer: str | None,
+    group: DuplicateGroup, entries: dict[str, FileEntry], policy: str, pattern: str | None, prefer: str | None
 ) -> Path:
     paths = list(group.paths)
 
@@ -2022,11 +1917,7 @@ def _choose_keeper(
         matches = [path for path in paths if any(fnmatch.fnmatch(candidate, pattern) for candidate in variants(path))]
         if matches:
             return min(matches, key=str)
-        LOGGER.warning(
-            "--pattern {} matched no member of group {}; keeping first path",
-            pattern,
-            group.digest[:12],
-        )
+        LOGGER.warning("--pattern {} matched no member of group {}; keeping first path", pattern, group.digest[:12])
         return min(paths, key=str)
     if policy == "prefer":
         if prefer is None:
@@ -2034,11 +1925,7 @@ def _choose_keeper(
         matches = [path for path in paths if any(candidate.startswith(prefer) for candidate in variants(path))]
         if matches:
             return min(matches, key=str)
-        LOGGER.warning(
-            "--prefer {} matched no member of group {}; keeping first path",
-            prefer,
-            group.digest[:12],
-        )
+        LOGGER.warning("--prefer {} matched no member of group {}; keeping first path", prefer, group.digest[:12])
         return min(paths, key=str)
     return min(paths, key=str)
 
@@ -2070,10 +1957,7 @@ def _load_baseline(path: Path) -> set[tuple[str, ...]]:
     return known
 
 
-def _filter_baseline(
-    groups: list[DuplicateGroup],
-    baseline: set[tuple[str, ...]],
-) -> tuple[list[DuplicateGroup], int]:
+def _filter_baseline(groups: list[DuplicateGroup], baseline: set[tuple[str, ...]]) -> tuple[list[DuplicateGroup], int]:
     fresh: list[DuplicateGroup] = []
     suppressed = 0
     for group in groups:
@@ -2097,22 +1981,13 @@ def _changed_since_paths(roots: Sequence[Path], ref: str) -> set[str] | None:
             continue
         for command in commands:
             try:
-                proc = subprocess.run(
-                    command,
-                    cwd=str(root),
-                    capture_output=True,
-                    check=False,
-                )
+                proc = subprocess.run(command, cwd=str(root), capture_output=True, check=False)
             except OSError as error:
                 LOGGER.error("git unavailable: {}", error)
                 return None
             if proc.returncode != 0:
                 stderr_text = proc.stderr.decode("utf-8", errors="replace").strip()
-                LOGGER.error(
-                    "git command failed in {}: {}",
-                    root,
-                    stderr_text or f"exit {proc.returncode}",
-                )
+                LOGGER.error("git command failed in {}: {}", root, stderr_text or f"exit {proc.returncode}")
                 return None
             repositories += 1
             for raw_path in proc.stdout.split(b"\0"):
@@ -2176,9 +2051,7 @@ def _finalize_entries(
 
 
 def _split_paths(
-    path_args: Sequence[str],
-    root_args: Sequence[Path] | None,
-    issues: list[ScanIssue],
+    path_args: Sequence[str], root_args: Sequence[Path] | None, issues: list[ScanIssue]
 ) -> tuple[list[Path], list[Path]]:
     roots: list[Path] = list(root_args or [])
     files: list[Path] = []
@@ -2217,11 +2090,7 @@ def _split_paths(
     return unique_roots, files
 
 
-def _collect_entries(
-    args: argparse.Namespace,
-    cfg: ScanConfig,
-    issues: list[ScanIssue],
-) -> tuple[list[FileEntry], int]:
+def _collect_entries(args: argparse.Namespace, cfg: ScanConfig, issues: list[ScanIssue]) -> tuple[list[FileEntry], int]:
     roots, files = _split_paths(args.paths, args.root, issues)
     candidates: list[Path] = []
     enforce_suffix = False
@@ -2276,11 +2145,7 @@ def _print_groups_rich(groups: Sequence[DuplicateGroup]) -> bool:
             size = group.sizes.get(str(path), 0)
             lines.append(f"{marker}{path} ({_human_bytes(size)})")
         table.add_row(
-            str(index),
-            group.digest[:12],
-            str(len(group.paths)),
-            _human_bytes(_group_wasted(group)),
-            "\n".join(lines),
+            str(index), group.digest[:12], str(len(group.paths)), _human_bytes(_group_wasted(group)), "\n".join(lines)
         )
     Console().print(table)
     return True
@@ -2429,12 +2294,7 @@ def _report_json(outcome: ScanOutcome, args: argparse.Namespace) -> None:
             {
                 "digest": group.digest,
                 "members": [
-                    {
-                        "path": member.path,
-                        "lineno": member.lineno,
-                        "name": member.name,
-                        "kind": member.kind,
-                    }
+                    {"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind}
                     for member in group.members
                 ],
             }
@@ -2451,34 +2311,21 @@ def _report_ndjson(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     def emit(payload: dict[str, Any]) -> None:
         print(json.dumps(payload, ensure_ascii=False))
 
-    emit({
-        "type": "meta",
-        "version": 1,
-        "generated": datetime.now(UTC).isoformat(),
-    })
+    emit({"type": "meta", "version": 1, "generated": datetime.now(UTC).isoformat()})
     for group in outcome.groups:
         emit({"type": "group", **_group_payload(group)})
     for path, error in outcome.failures:
         emit({"type": "failure", "path": path, "error": error})
     if args.similarity is not None:
         for pair in outcome.near_pairs:
-            emit({
-                "type": "near_duplicate",
-                "paths": list(pair.paths),
-                "similarity": pair.similarity,
-            })
+            emit({"type": "near_duplicate", "paths": list(pair.paths), "similarity": pair.similarity})
     if args.functions:
         for group in outcome.definition_groups:
             emit({
                 "type": "definition_group",
                 "digest": group.digest,
                 "members": [
-                    {
-                        "path": member.path,
-                        "lineno": member.lineno,
-                        "name": member.name,
-                        "kind": member.kind,
-                    }
+                    {"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind}
                     for member in group.members
                 ],
             })
@@ -2568,12 +2415,7 @@ def _quarantine_target(directory: Path, path: Path) -> Path:
     return candidate
 
 
-def _delete_one(
-    path: Path,
-    entry: FileEntry | None,
-    args: argparse.Namespace,
-    record: dict[str, Any],
-) -> str | None:
+def _delete_one(path: Path, entry: FileEntry | None, args: argparse.Namespace, record: dict[str, Any]) -> str | None:
     guard_error = _guard_unchanged(path, entry)
     if guard_error is not None:
         record["error"] = guard_error
@@ -2603,11 +2445,7 @@ def _delete_one(
 
 
 def _write_manifest(path: Path, records: Sequence[dict[str, Any]]) -> None:
-    payload = {
-        "version": 1,
-        "generated": datetime.now(UTC).isoformat(),
-        "entries": list(records),
-    }
+    payload = {"version": 1, "generated": datetime.now(UTC).isoformat(), "entries": list(records)}
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -2631,10 +2469,7 @@ def _manifest_record(group: DuplicateGroup, path: Path, args: argparse.Namespace
     }
 
 
-def _apply_removals(
-    outcome: ScanOutcome,
-    args: argparse.Namespace,
-) -> int:
+def _apply_removals(outcome: ScanOutcome, args: argparse.Namespace) -> int:
     group_records: list[list[dict[str, Any]]] = []
     records: list[dict[str, Any]] = []
     for group in outcome.groups:
@@ -2705,10 +2540,7 @@ def _apply_removals(
                 if record["action"] == "unlink":
                     print(f"{path} removed; kept {group.keeper}", file=sys.stderr)
                 else:
-                    print(
-                        f"{path} moved via {record['action']}; kept {group.keeper}",
-                        file=sys.stderr,
-                    )
+                    print(f"{path} moved via {record['action']}; kept {group.keeper}", file=sys.stderr)
     if args.manifest is not None:
         try:
             _write_manifest(args.manifest, records)
@@ -2782,10 +2614,7 @@ def _resolve_fuzzy_methods(args: argparse.Namespace) -> tuple[list[str], str | N
         return [], None
     if "ssdeep" in methods and _ssdeep is None:
         if len(methods) == 1:
-            return (
-                [],
-                "-s/--save-similar requires the ssdeep package (pip install ssdeep)",
-            )
+            return ([], "-s/--save-similar requires the ssdeep package (pip install ssdeep)")
         LOGGER.warning("ssdeep is unavailable; skipping ssdeep similarity pairs")
         methods.remove("ssdeep")
     if "tlsh" in methods and _tlsh is None:
@@ -2844,13 +2673,7 @@ def _scan(args: argparse.Namespace) -> ScanOutcome | None:
         cache = _load_cache(cache_path, mode_key)
     try:
         results, cache_hits = process_files(
-            entries,
-            worker_cfg,
-            cache,
-            use_cache,
-            MAX_WORKERS,
-            args.rich,
-            args.mp_method,
+            entries, worker_cfg, cache, use_cache, MAX_WORKERS, args.rich, args.mp_method
         )
     except Exception as error:
         LOGGER.error("processing failed: {}", error)
@@ -2967,13 +2790,7 @@ def _watch(args: argparse.Namespace) -> int:
             outcome = _scan(args)
             if outcome is None:
                 return
-            _assign_keepers(
-                outcome.groups,
-                outcome.entries,
-                args.keep,
-                args.pattern,
-                args.prefer,
-            )
+            _assign_keepers(outcome.groups, outcome.entries, args.keep, args.pattern, args.prefer)
             _emit_outcome(outcome, args)
         except Exception as error:
             LOGGER.error("scan failed: {}", error)

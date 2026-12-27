@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Read-only archaeology for one-off scripts. Requires Python 3.11+."""
+"""
+Read-only archaeology for one-off scripts.
+Requires Python 3.11+.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ import subprocess
 import sys
 import tokenize
 from typing import Iterable
-
 
 SKIP_DIRS: set[str] = {
     ".git",
@@ -168,12 +171,7 @@ def discover_scripts(repo: Path, roots: Iterable[Path]) -> list[Script]:
                 continue
             text = read_text(path)
             language = language_of(path, text)
-            found[key] = Script(
-                path=path,
-                rel=relpath(path, repo),
-                language=language,
-                text=text,
-            )
+            found[key] = Script(path=path, rel=relpath(path, repo), language=language, text=text)
     return sorted(found.values(), key=lambda s: s.rel.casefold())
 
 
@@ -238,12 +236,7 @@ def index_references(repo: Path, scripts: list[Script]) -> None:
             for number, content in line_matches(text, patterns[script.rel]):
                 # Avoid recording the same source line twice if both path and
                 # basename patterns matched it.
-                evidence = Evidence(
-                    "reference",
-                    f"{reference_category(path)}: {content[:240]}",
-                    source,
-                    number,
-                )
+                evidence = Evidence("reference", f"{reference_category(path)}: {content[:240]}", source, number)
                 if not any(e.source == source and e.line == number for e in script.references):
                     script.references.append(evidence)
 
@@ -266,12 +259,7 @@ def index_runtime(repo: Path, scripts: list[Script], history_files: list[Path]) 
         source = relpath(path.expanduser(), repo)
         for script in scripts:
             for number, content in line_matches(text, reference_patterns(script)):
-                evidence = Evidence(
-                    "runtime",
-                    f"runtime/history match: {content[:240]}",
-                    source,
-                    number,
-                )
+                evidence = Evidence("runtime", f"runtime/history match: {content[:240]}", source, number)
                 if not any(e.source == source and e.line == number for e in script.runtime_uses):
                     script.runtime_uses.append(evidence)
 
@@ -316,14 +304,7 @@ def python_imports(script: Script, repo: Path) -> list[Evidence]:
             (base / top).exists() or (base / f"{top}.py").exists() for base in (repo, repo / "src", repo / "lib")
         )
         if has_local_top and not local_module_exists(module, repo):
-            broken.append(
-                Evidence(
-                    "broken-import",
-                    f"imports missing project module `{module}`",
-                    script.rel,
-                    line,
-                )
-            )
+            broken.append(Evidence("broken-import", f"imports missing project module `{module}`", script.rel, line))
     return broken
 
 
@@ -376,10 +357,7 @@ def binary_signals(script: Script, repo: Path) -> list[Evidence]:
             if binary and binary not in known_binaries:
                 signals.append(
                     Evidence(
-                        "binary",
-                        f"calls `{binary}`, not found in Dockerfiles or CI command lines",
-                        script.rel,
-                        number,
+                        "binary", f"calls `{binary}`, not found in Dockerfiles or CI command lines", script.rel, number
                     )
                 )
     return signals
@@ -398,10 +376,7 @@ def date_signals(script: Script) -> list[Evidence]:
             if value < cutoff:
                 result.append(
                     Evidence(
-                        "old-date",
-                        f"hard-coded date `{match.group(0)}` is older than two years",
-                        script.rel,
-                        number,
+                        "old-date", f"hard-coded date `{match.group(0)}` is older than two years", script.rel, number
                     )
                 )
     return result
@@ -412,12 +387,7 @@ def self_declared_signals(script: Script) -> list[Evidence]:
     for number, line in enumerate(script.text.splitlines()[:10], 1):
         if re.search(r"\b(?:TODO|FIXME)\b|sys\.exit\s*\(", line, re.I):
             result.append(
-                Evidence(
-                    "self-declared",
-                    f"one-off marker in first 10 lines: {line.strip()[:200]}",
-                    script.rel,
-                    number,
-                )
+                Evidence("self-declared", f"one-off marker in first 10 lines: {line.strip()[:200]}", script.rel, number)
             )
     return result
 
@@ -546,12 +516,7 @@ def git_history(repo: Path, scripts: list[Script]) -> dict[str, list[dict[str, s
         for filename in lines[1:]:
             filename = filename.strip()
             if filename:
-                by_path[filename].append({
-                    "commit": commit,
-                    "date": date,
-                    "author": author,
-                    "message": message,
-                })
+                by_path[filename].append({"commit": commit, "date": date, "author": author, "message": message})
     return by_path
 
 
@@ -594,13 +559,7 @@ def analyze(repo: Path, scripts: list[Script], history_files: list[Path]) -> lis
             e.kind == "reference"
             and any(
                 category in e.message
-                for category in (
-                    "cron/systemd",
-                    "CI",
-                    "documentation",
-                    "Makefile/justfile",
-                    "Dockerfile",
-                )
+                for category in ("cron/systemd", "CI", "documentation", "Makefile/justfile", "Dockerfile")
             )
             for e in script.references
         )
@@ -718,8 +677,7 @@ def json_report(scripts: list[Script], duplicates: list[tuple[str, str, float]])
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="script-inventory",
-        description="Read-only evidence report for scripts that may be obsolete.",
+        prog="script-inventory", description="Read-only evidence report for scripts that may be obsolete."
     )
     parser.add_argument("paths", nargs="*", help="script directories/files to scan (default: scripts/)")
     parser.add_argument("-r", "--repo", default=".", help="repository root (default: .)")

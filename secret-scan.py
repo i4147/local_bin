@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Offline, explainable secret scanner. Requires Python 3.11+; no dependencies."""
+"""
+Offline, explainable secret scanner.
+Requires Python 3.11+; no dependencies.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -18,7 +22,6 @@ import sys
 from typing import Any, Iterable
 
 from dh import SKIP_DIRS
-
 
 MAX_FILE_BYTES: int = 1_000_000
 SECRET_NAME = re.compile(r"(?i)(key|secret|token|pass(?:word)?|cred(?:ential)?|sig|hmac|auth)")
@@ -40,8 +43,7 @@ KNOWN_TOKEN_RE = re.compile(r"""(?x)
     """)
 URL_USERINFO_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
 AUTH_CONTEXT_RE = re.compile(
-    r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|"
-    r"sign(?:ature)?|hmac|credential|password|token)"
+    r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|" r"sign(?:ature)?|hmac|credential|password|token)"
 )
 HEX_RE = re.compile(r"(?i)^[0-9a-f]{24,}$")
 
@@ -134,16 +136,7 @@ def _add(
     key = (line, fingerprint(value))
     existing = candidates.get(key)
     if existing is None:
-        candidates[key] = Candidate(
-            path,
-            line,
-            value,
-            kind,
-            name=name,
-            context=context,
-            source=source,
-            flow=flow,
-        )
+        candidates[key] = Candidate(path, line, value, kind, name=name, context=context, source=source, flow=flow)
     else:
         existing.flow |= flow
         if name and not existing.name:
@@ -171,25 +164,9 @@ def generate_candidates(path: str, text: str) -> list[Candidate]:
         name = match.group("name")
         line = text.count("\n", 0, match.start("value")) + 1
         if SECRET_NAME.search(name):
-            _add(
-                candidates,
-                path,
-                line,
-                value,
-                "sensitive-assignment",
-                name=name,
-                context=_line_context(lines, line),
-            )
+            _add(candidates, path, line, value, "sensitive-assignment", name=name, context=_line_context(lines, line))
         elif len(value) >= 20 and shannon_entropy(value) >= 3.4:
-            _add(
-                candidates,
-                path,
-                line,
-                value,
-                "entropy",
-                name=name,
-                context=_line_context(lines, line),
-            )
+            _add(candidates, path, line, value, "entropy", name=name, context=_line_context(lines, line))
 
     # AST-based context candidates and deliberately shallow one-hop flow:
     # local assignments are considered sensitive when their identifier is later
@@ -262,12 +239,7 @@ def extract_features(candidate: Candidate, role: str, tracked: bool) -> dict[str
     value = candidate.value
     classes = sum(
         bool(pattern.search(value))
-        for pattern in (
-            re.compile(r"[a-z]"),
-            re.compile(r"[A-Z]"),
-            re.compile(r"\d"),
-            re.compile(r"[^A-Za-z0-9]"),
-        )
+        for pattern in (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), re.compile(r"\d"), re.compile(r"[^A-Za-z0-9]"))
     )
     context = candidate.context.lower()
     name = candidate.name.lower()
@@ -361,11 +333,7 @@ def rank_candidate(candidate: Candidate, features: dict[str, Any]) -> tuple[floa
 def git_tracked_files(root: Path) -> set[str]:
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "ls-files"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
+            ["git", "-C", str(root), "ls-files"], check=True, capture_output=True, text=True, timeout=10
         )
     except (OSError, subprocess.SubprocessError):
         return set()
@@ -465,18 +433,10 @@ def write_baseline(path: Path, findings: list[Finding], reason: str, expires: st
     if expiry <= date.today():
         raise SystemExit("--expires must be a future date")
     entries = [
-        {
-            "path": item.path,
-            "fingerprint": item.fingerprint,
-            "reason": reason,
-            "expires": expiry.isoformat(),
-        }
+        {"path": item.path, "fingerprint": item.fingerprint, "reason": reason, "expires": expiry.isoformat()}
         for item in findings
     ]
-    path.write_text(
-        json.dumps({"version": 1, "entries": entries}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps({"version": 1, "entries": entries}, indent=2) + "\n", encoding="utf-8")
 
 
 def as_json(findings: list[Finding]) -> str:
@@ -608,17 +568,12 @@ def explain(root: Path, target: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="secret-scan",
-        description="Offline, explainable source scanner; candidate values are never output.",
+        prog="secret-scan", description="Offline, explainable source scanner; candidate values are never output."
     )
     parser.add_argument("path", nargs="?", default=".", help="directory to scan")
     parser.add_argument("--json", action="store_true", help="print JSON report")
     parser.add_argument("--sarif", action="store_true", help="print SARIF 2.1.0")
-    parser.add_argument(
-        "--report",
-        action="store_true",
-        help="print the human-readable report (the default)",
-    )
+    parser.add_argument("--report", action="store_true", help="print the human-readable report (the default)")
     parser.add_argument(
         "--fail-on",
         choices=("high", "medium", "low"),
@@ -655,12 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_baseline:
         findings = apply_baseline(findings, load_baseline(baseline_path))
 
-    print_report(
-        findings,
-        total=len(all_findings),
-        json_output=args.json,
-        sarif=args.sarif,
-    )
+    print_report(findings, total=len(all_findings), json_output=args.json, sarif=args.sarif)
 
     if args.fail_on:
         threshold = {"high": 0.85, "medium": 0.70, "low": 0.30}[args.fail_on]

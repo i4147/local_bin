@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Generate readable markdown documentation from Python sources using libcst."
+"""
+Generate readable markdown documentation from Python sources using
+libcst.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -17,7 +21,6 @@ import sys
 from dh import SKIP_DIRS, atomic_write
 import libcst as cst
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -131,13 +134,7 @@ def _libcst_collect(
                     node.get_docstring() or "",
                 )
             )
-            _libcst_collect(
-                _libcst_suite_statements(node.body),
-                f"{name}.",
-                functions,
-                classes,
-                module,
-            )
+            _libcst_collect(_libcst_suite_statements(node.body), f"{name}.", functions, classes, module)
         elif isinstance(node, cst.ClassDef):
             name = prefix + node.name.value
             info = ClassInfo(
@@ -147,13 +144,7 @@ def _libcst_collect(
                 node.get_docstring() or "",
             )
             classes.append(info)
-            _libcst_collect(
-                _libcst_suite_statements(node.body),
-                f"{name}.",
-                info.methods,
-                classes,
-                module,
-            )
+            _libcst_collect(_libcst_suite_statements(node.body), f"{name}.", info.methods, classes, module)
 
 
 def extract_libcst(source: str) -> ModuleInfo:
@@ -295,9 +286,7 @@ def expand_files(file_roots: Sequence[tuple[Path, Path]], out_dir: Path) -> list
     return files
 
 
-def classify_targets(
-    targets: Sequence[str],
-) -> tuple[list[tuple[Path, Path]], list[str]]:
+def classify_targets(targets: Sequence[str]) -> tuple[list[tuple[Path, Path]], list[str]]:
     """Classify targets."""
     file_roots: list[tuple[Path, Path]] = []
     module_names: list[str] = []

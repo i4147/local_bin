@@ -1,14 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""git-trim — bulk-safe local branch cleanup.
+"""
+git-trim — bulk-safe local branch cleanup.
 
-Finds branches whose work has already landed on the mainline (via ancestor,
-patch-id, or combined-diff / squash detection) and refuses to delete anything
-unsafe (current branch, checked out elsewhere, rebasing/bisecting, matched by
---keep, unmerged and active, pinned by a superproject, or referenced as an
-upstream by another local branch).  Every deletion is journaled to
-`.git/trim-log.jsonl` so `git-trim undo` can restore it.
+Finds branches whose work has already landed on the mainline (via
+ancestor, patch-id, or combined-diff / squash detection) and refuses
+to delete anything unsafe (current branch, checked out elsewhere,
+rebasing/bisecting, matched by --keep, unmerged and active, pinned by
+a superproject, or referenced as an upstream by another local branch).
+Every deletion is journaled to `.git/trim-log.jsonl` so `git-trim
+undo` can restore it.
 
 Exit codes: 0 ok, 1 error, 10 candidates found (scan/dry-run).
+
 """
 
 from __future__ import annotations
@@ -32,7 +35,6 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 import typer
-
 
 __all__: list[str] = [
     "Branch",
@@ -93,11 +95,7 @@ def _git_env() -> dict[str, str]:
 
 
 def run_git(
-    repo: Path,
-    args: Sequence[str],
-    *,
-    check: bool = True,
-    stdin: str | None = None,
+    repo: Path, args: Sequence[str], *, check: bool = True, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     logger.debug("$ git {}", " ".join(args))
     try:
@@ -150,9 +148,7 @@ def is_shallow(repo: Path) -> bool:
 
 
 def _patch_id_pipeline(
-    repo: Path,
-    producer_args: Sequence[str],
-    stdin_lines: Iterable[str] | None = None,
+    repo: Path, producer_args: Sequence[str], stdin_lines: Iterable[str] | None = None
 ) -> list[tuple[str, str]]:
     logger.debug("$ git {} | git patch-id --stable", " ".join(producer_args))
     env = _git_env()
@@ -343,11 +339,7 @@ def _pinned_branches(repo: Path, mainline: Mainline) -> dict[str, str]:
         on_mainline = run_git(repo, ["merge-base", "--is-ancestor", sha, mainline.sha], check=False)
         if on_mainline.returncode == 0:
             continue
-        refs = run_git(
-            repo,
-            ["for-each-ref", f"--contains={sha}", "--format=%(refname)", "refs/heads/"],
-            check=False,
-        )
+        refs = run_git(repo, ["for-each-ref", f"--contains={sha}", "--format=%(refname)", "refs/heads/"], check=False)
         for ref in _lines(refs.stdout):
             pinned.setdefault(
                 ref.removeprefix("refs/heads/"),
@@ -581,11 +573,7 @@ def _judge(
             combined = _combined_patch_id(repo, mainline.sha, head)
             match = index.find(combined, head) if combined else None
             if match:
-                return Verdict(
-                    Classification.MERGED,
-                    Method.SQUASH,
-                    f"combined diff equals {match[:8]} on {label}",
-                )
+                return Verdict(Classification.MERGED, Method.SQUASH, f"combined diff equals {match[:8]} on {label}")
     if missing:
         detail = f"{len(missing)} of {_plural(len(with_changes), 'commit')} not on {label}"
     else:
@@ -594,23 +582,14 @@ def _judge(
 
 
 def classify_branches(
-    repo: Path,
-    branches: Sequence[Branch],
-    mainline: Mainline,
-    *,
-    shallow: bool = False,
+    repo: Path, branches: Sequence[Branch], mainline: Mainline, *, shallow: bool = False
 ) -> dict[str, Verdict]:
     verdicts: dict[str, Verdict] = {}
     if not branches:
         return verdicts
     label = mainline.label
     merged_refs = set(
-        _lines(
-            run_git(
-                repo,
-                ["for-each-ref", f"--merged={mainline.sha}", "--format=%(refname)", "refs/heads/"],
-            ).stdout
-        )
+        _lines(run_git(repo, ["for-each-ref", f"--merged={mainline.sha}", "--format=%(refname)", "refs/heads/"]).stdout)
     )
     pending: list[Branch] = []
     for branch in branches:
@@ -671,11 +650,9 @@ class BranchReport:
         return self.verdict.method
 
     def to_dict(self) -> dict[str, Any]:
-        merged = {
-            Classification.MERGED: True,
-            Classification.UNMERGED: False,
-            Classification.UNKNOWN: None,
-        }[self.classification]
+        merged = {Classification.MERGED: True, Classification.UNMERGED: False, Classification.UNKNOWN: None}[
+            self.classification
+        ]
         return {
             "branch": self.branch.name,
             "sha": self.branch.sha,
@@ -801,9 +778,7 @@ def scan_branches(
     result = ScanResult(mainline=main.label, shallow=shallow, stale_days=stale_days)
     for branch in examined:
         report = BranchReport(
-            branch=branch,
-            verdict=verdicts[branch.name],
-            age_days=max((moment - branch.last_commit_at).days, 0),
+            branch=branch, verdict=verdicts[branch.name], age_days=max((moment - branch.last_commit_at).days, 0)
         )
         assess_safety(
             report,
@@ -1017,9 +992,7 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
         _say(console, f"No branches to examine (mainline: {result.mainline}).")
         return
     table = Table(
-        title=Text(f"{APP_NAME} scan - mainline: {result.mainline}"),
-        title_justify="left",
-        header_style="bold",
+        title=Text(f"{APP_NAME} scan - mainline: {result.mainline}"), title_justify="left", header_style="bold"
     )
     table.add_column("Branch", overflow="fold")
     table.add_column("Last commit", no_wrap=True)
@@ -1052,10 +1025,7 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
 
 
 def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: Console) -> None:
-    _say(
-        console,
-        f"Dry run - nothing was deleted. Would delete {_plural(len(candidates), 'branch')}:",
-    )
+    _say(console, f"Dry run - nothing was deleted. Would delete {_plural(len(candidates), 'branch')}:")
     table = Table(show_header=False, box=None, pad_edge=False)
     table.add_column("Branch", overflow="fold")
     table.add_column("Tip", no_wrap=True)
@@ -1067,10 +1037,7 @@ def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: C
             Text(_notes(report)),
         )
     console.print(table)
-    _say(
-        console,
-        f"Re-run with --yes to delete ({_plural(kept, 'branch')} kept; `{APP_NAME} scan` explains why).",
-    )
+    _say(console, f"Re-run with --yes to delete ({_plural(kept, 'branch')} kept; `{APP_NAME} scan` explains why).")
 
 
 # ---------------------------------------------------------------------------
@@ -1087,10 +1054,7 @@ app = typer.Typer(
 RepoOption = Annotated[
     Path,
     typer.Option(
-        "--repo",
-        "-C",
-        help="Repository to work on (any directory inside it).",
-        show_default="current directory",
+        "--repo", "-C", help="Repository to work on (any directory inside it).", show_default="current directory"
     ),
 ]
 MainOption = Annotated[
@@ -1103,29 +1067,18 @@ MainOption = Annotated[
     ),
 ]
 StaleOption = Annotated[
-    int,
-    typer.Option(
-        "--stale",
-        min=0,
-        help="Unmerged branches with a commit in the last N days are never deleted.",
-    ),
+    int, typer.Option("--stale", min=0, help="Unmerged branches with a commit in the last N days are never deleted.")
 ]
 KeepOption = Annotated[
-    str,
-    typer.Option(
-        "--keep",
-        help="Comma-separated branch names or globs that are never deleted (case-insensitive).",
-    ),
+    str, typer.Option("--keep", help="Comma-separated branch names or globs that are never deleted (case-insensitive).")
 ]
 PatternOption = Annotated[
-    str | None,
-    typer.Option("--pattern", help="Only consider branches matching this glob, e.g. 'feat/*'."),
+    str | None, typer.Option("--pattern", help="Only consider branches matching this glob, e.g. 'feat/*'.")
 ]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON instead of text.")]
 YesOption = Annotated[bool, typer.Option("--yes", "-y", help="Really do it. Without this flag nothing is changed.")]
 DryRunOption = Annotated[
-    bool,
-    typer.Option("--dry-run", "-n", help="Only show what would happen (the default; wins over --yes)."),
+    bool, typer.Option("--dry-run", "-n", help="Only show what would happen (the default; wins over --yes).")
 ]
 
 
@@ -1136,12 +1089,7 @@ def _stderr_sink(message: str) -> None:
 def configure_logging(verbosity: int) -> None:
     level = "WARNING" if verbosity <= 0 else "INFO" if verbosity == 1 else "DEBUG"
     logger.remove()
-    logger.add(
-        _stderr_sink,
-        level=level,
-        format="<level>{level: <7}</level> {message}",
-        colorize=sys.stderr.isatty(),
-    )
+    logger.add(_stderr_sink, level=level, format="<level>{level: <7}</level> {message}", colorize=sys.stderr.isatty())
     logger.enable(__name__)
 
 
@@ -1163,17 +1111,10 @@ def _cli_errors() -> Iterator[None]:
 @app.callback()
 def _root(
     verbose: Annotated[
-        int,
-        typer.Option("--verbose", "-v", count=True, help="More logging on stderr (-v info, -vv debug)."),
+        int, typer.Option("--verbose", "-v", count=True, help="More logging on stderr (-v info, -vv debug).")
     ] = 0,
     version: Annotated[
-        bool,
-        typer.Option(
-            "--version",
-            callback=_version_callback,
-            is_eager=True,
-            help="Show the version and exit.",
-        ),
+        bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version and exit.")
     ] = False,
 ) -> None:
     del version
@@ -1236,10 +1177,7 @@ def cmd_delete(
             _say(console, f"deleted {report.branch.name} (was {report.branch.sha[:8]})", "green")
         for report, error in outcome.failed:
             _say(console, f"FAILED  {report.branch.name}: {error}", "bold red")
-        _say(
-            console,
-            f"Deleted {_plural(len(outcome.deleted), 'branch')}. Undo with `{APP_NAME} undo`.",
-        )
+        _say(console, f"Deleted {_plural(len(outcome.deleted), 'branch')}. Undo with `{APP_NAME} undo`.")
     if not candidates:
         raise typer.Exit(EXIT_OK)
     if not act:

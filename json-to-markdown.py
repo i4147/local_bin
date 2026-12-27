@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Render JSON-like rows as GitHub-Flavoured Markdown tables."""
+"""
+Render JSON-like rows as GitHub-Flavoured Markdown tables.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -14,7 +17,6 @@ import sys
 import tempfile
 from typing import Any, TextIO
 import unicodedata
-
 
 try:
     from wcwidth import wcswidth as _wcswidth
@@ -277,18 +279,10 @@ def render(
     ]
 
     widths = [
-        max(
-            3,
-            _width(headers[index]),
-            *(_width(row[index]) for row in rendered_rows),
-        )
-        for index in range(len(columns))
+        max(3, _width(headers[index]), *(_width(row[index]) for row in rendered_rows)) for index in range(len(columns))
     ]
 
-    lines = [
-        _table_line(headers, widths, ["left"] * len(columns)),
-        _separator(widths, alignments),
-    ]
+    lines = [_table_line(headers, widths, ["left"] * len(columns)), _separator(widths, alignments)]
     lines.extend(_table_line(row, widths, alignments) for row in rendered_rows)
     return "\n".join(lines)
 
@@ -421,8 +415,7 @@ def _write_streaming_table(
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
-        prog="mdtable",
-        description="Render a JSON array or JSONL stream as a Markdown table.",
+        prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table."
     )
     parser.add_argument("--input", "-i", default="-", help="input path, or - for stdin")
     parser.add_argument("-f", "--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")

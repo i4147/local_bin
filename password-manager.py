@@ -1,23 +1,24 @@
 #!/data/data/com.termux/files/usr/bin/env python
 """
-password-manager-cli: an experimental, local encrypted-store prototype.
+password-manager-cli: an experimental, local encrypted-store
+prototype.
 
-!!! NOT AUDITED. DO NOT USE THIS PROTOTYPE TO PROTECT REAL CREDENTIALS. !!!
-Python cannot reliably erase secrets from memory. This program does not provide
-recovery: if you forget the master password, the vault cannot be opened.
+!!!
+NOT AUDITED.
+DO NOT USE THIS PROTOTYPE TO PROTECT REAL CREDENTIALS. !!!
+Python cannot reliably erase secrets from memory.
+This program does not provide recovery: if you forget the master
+password, the vault cannot be opened.
 
-Dependencies:
-    python -m pip install cryptography argon2-cffi
-Optional clipboard support:
-    python -m pip install pyperclip
+Dependencies: python -m pip install cryptography argon2-cffi Optional
+clipboard support: python -m pip install pyperclip
 
 Examples:
-    python password_manager_cli.py init
-    python password_manager_cli.py set email
-    python password_manager_cli.py get email
-    python password_manager_cli.py list
-    python password_manager_cli.py check
+    python password_manager_cli.py init python password_manager_cli.py
+    set email python password_manager_cli.py get email python
+    password_manager_cli.py list python password_manager_cli.py check
     python password_manager_cli.py copy email
+
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ import sys
 import tempfile
 import time
 from typing import Iterator
-
 
 try:
     from argon2.low_level import Type, hash_secret_raw
@@ -81,10 +81,7 @@ def read_master_password(args: argparse.Namespace, *, confirm: bool = False) -> 
         if not password:
             raise VaultError("No master password was read from stdin.")
         if confirm:
-            print(
-                "Warning: stdin mode skips confirmation of the new master password.",
-                file=sys.stderr,
-            )
+            print("Warning: stdin mode skips confirmation of the new master password.", file=sys.stderr)
         return password
 
     password = getpass.getpass("Master password: ")
@@ -99,13 +96,7 @@ def read_master_password(args: argparse.Namespace, *, confirm: bool = False) -> 
     return password
 
 
-def derive_key(
-    password: str,
-    salt: bytes,
-    time_cost: int,
-    memory_kib: int,
-    parallelism: int,
-) -> bytes:
+def derive_key(password: str, salt: bytes, time_cost: int, memory_kib: int, parallelism: int) -> bytes:
     # Bound parameters before doing expensive work on values from the file.
     if not (1 <= time_cost <= 10):
         raise VaultError("Unsupported Argon2id time-cost parameter.")
@@ -194,30 +185,14 @@ def encode_vault(entries: dict[str, str], password: str) -> bytes:
     salt = secrets.token_bytes(SALT_SIZE)
     nonce = secrets.token_bytes(NONCE_SIZE)
     header = HEADER.pack(
-        MAGIC,
-        VERSION,
-        KDF_ARGON2ID,
-        ARGON_TIME_COST,
-        ARGON_MEMORY_KIB,
-        ARGON_PARALLELISM,
-        salt,
-        nonce,
+        MAGIC, VERSION, KDF_ARGON2ID, ARGON_TIME_COST, ARGON_MEMORY_KIB, ARGON_PARALLELISM, salt, nonce
     )
-    key = derive_key(
-        password,
-        salt,
-        ARGON_TIME_COST,
-        ARGON_MEMORY_KIB,
-        ARGON_PARALLELISM,
-    )
+    key = derive_key(password, salt, ARGON_TIME_COST, ARGON_MEMORY_KIB, ARGON_PARALLELISM)
 
     try:
-        plaintext = json.dumps(
-            {"entries": entries},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        plaintext = json.dumps({"entries": entries}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         encrypted = AESGCM(key).encrypt(nonce, plaintext, header)
     except Exception as exc:
         raise VaultError("Could not encrypt the vault contents.") from exc
@@ -244,10 +219,7 @@ def fsync_directory(directory: Path) -> None:
 
 def atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        dir=path.parent,
-    )
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary_path = Path(temporary_name)
 
     try:
@@ -366,15 +338,10 @@ def copy_entry_to_clipboard(secret: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Experimental encrypted local store — NOT AUDITED.")
     parser.add_argument(
-        "--vault",
-        type=Path,
-        default=default_vault_path(),
-        help=f"vault file (default: {default_vault_path()})",
+        "--vault", type=Path, default=default_vault_path(), help=f"vault file (default: {default_vault_path()})"
     )
     parser.add_argument(
-        "--master-password-stdin",
-        action="store_true",
-        help="read the master password from one line of stdin, not argv",
+        "--master-password-stdin", action="store_true", help="read the master password from one line of stdin, not argv"
     )
 
     commands = parser.add_subparsers(dest="command", required=True)
@@ -382,11 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     set_parser = commands.add_parser("set", help="add or replace an entry")
     set_parser.add_argument("name")
-    set_parser.add_argument(
-        "--secret-stdin",
-        action="store_true",
-        help="read the entry secret from one line of stdin",
-    )
+    set_parser.add_argument("--secret-stdin", action="store_true", help="read the entry secret from one line of stdin")
 
     for command, help_text in (
         ("get", "print an entry secret to stdout"),

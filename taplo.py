@@ -1,46 +1,50 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""taplo_format.py -- single-file TOML formatter (consolidated v1 + v2 + v3).
+"""
+taplo_format.py -- single-file TOML formatter (consolidated v1 + v2 +
+v3).
 
 This is the merge of three iterations of the same tool:
 
-* v1: a compact parser/renderer with ``indent_string``, ``trailing_newline``,
-  ``validate``, BOM stripping, atomic writes, ``-`` for stdin, and a strict
-  ``_same_data`` equality check.
-* v2/v3 (functionally identical): a fuller parser (scalar classification,
-  datetimes with a space separator, quoted-key unquoting, multi-line string
-  re-indenting, array open-comments), entry/comment alignment, glob
-  ``--exclude``, coloured output, and a built-in ``--self-test``.
+* v1: a compact parser/renderer with indent_string,
+trailing_newline, validate, BOM stripping, atomic writes,
+- for stdin, and a strict _same_data equality check. * v2/v3
+(functionally identical): a fuller parser (scalar classification,
+datetimes with a space separator, quoted-key unquoting, multi-line
+string re-indenting, array open-comments), entry/comment alignment,
+glob --exclude, coloured output, and a built-in --self-test.
 
-The consolidated version keeps the v2/v3 parser and renderer as the base and
-adds back the v1 features that were lost, plus fixes:
+The consolidated version keeps the v2/v3 parser and renderer as the
+base and adds back the v1 features that were lost, plus fixes:
 
-* ``Options`` accepts both spellings: ``indent`` (v2) / ``indent_string``
-  (v1, as a property), ``validate`` (v1) / ``no_semantic_check`` (v2).
-* ``trailing_newline`` and ``--no-trailing-newline`` (v1).
-* Depth-aware ``--indent-tables`` / ``--indent-entries`` (v1 logic; v2/v3
-  had no ``--indent-tables`` flag and indented even top-level entries).
-* BOM stripping on read (``utf-8-sig``) and atomic writes via a temp file
-  + ``os.replace`` that preserves the original file mode (v1).
-* Strict semantic equality: ``bool`` is not confused with ``int``,
-  ``int``/``float`` cross-comparison and ``nan`` handling (v1 ``_same_data``).
-* Explicitly named files are formatted even without a ``.toml`` suffix
-  (v1); discovered files still only match ``*.toml`` (v2/v3).
-* ``--exclude`` accepts globs *and* plain directory names (v1 + v2/v3).
-* stdin via ``--stdin`` (v2/v3) *or* ``-`` in PATHS (v1).
-* CLI aliases from both: ``-j/--workers/--jobs``, ``--indent/--indent-width``,
-  ``--indent-tabs``, ``--no-validate`` / ``--no-semantic-check``,
-  ``-V/--version/--version``.
-* ``format_toml(source, opts=None)`` works with or without options, and
-  ``format_and_validate`` / ``iter_toml_files`` are kept as v1-compatible
-  wrappers.  ``ParseError`` is an alias of ``FormatError``.
+* Options accepts both spellings: indent (v2) /
+indent_string (v1, as a property), validate (v1) /
+no_semantic_check (v2). * trailing_newline and
+--no-trailing-newline (v1). * Depth-aware --indent-tables /
+--indent-entries (v1 logic; v2/v3 had no --indent-tables flag
+and indented even top-level entries). * BOM stripping on read
+(utf-8-sig) and atomic writes via a temp file + os.replace
+that preserves the original file mode (v1). * Strict semantic
+equality: bool is not confused with int, int/float
+cross-comparison and nan handling (v1 _same_data). *
+Explicitly named files are formatted even without a .toml suffix
+(v1); discovered files still only match *.toml (v2/v3). *
+--exclude accepts globs *and* plain directory names (v1 + v2/v3).
+* stdin via --stdin (v2/v3) *or* - in PATHS (v1). * CLI
+aliases from both: -j/--workers/--jobs,
+--indent/--indent-width, --indent-tabs, --no-validate /
+--no-semantic-check, -V/--version/--version. *
+format_toml(source, opts=None) works with or without options, and
+format_and_validate / iter_toml_files are kept as
+v1-compatible wrappers.
+ParseError is an alias of FormatError.
 
 Usage:
     python taplo_format.py [PATHS ...] [--check] [--diff] [options]
-    python taplo_format.py --stdin < file.toml
-    python taplo_format.py --self-test
+    python taplo_format.py --stdin < file.toml python taplo_format.py
+    --self-test With no PATHS, every *.toml below the current
+    directory is formatted in place (skipping VCS / venv / build
+    directories).
 
-With no PATHS, every ``*.toml`` below the current directory is formatted
-in place (skipping VCS / venv / build directories).
 """
 
 from __future__ import annotations
@@ -55,7 +59,6 @@ import re
 import sys
 import textwrap
 from typing import Any, List, Optional, Tuple
-
 
 __version__: str = "1.0.0"
 
@@ -184,11 +187,7 @@ DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz
 LOCAL_TIME_RE = re.compile(r"^\d{2}:\d{2}:\d{2}(\.\d+)?$")
 INT_RE = re.compile(r"^[+-]?(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d(_?\d)*)$")
 FLOAT_RE = re.compile(
-    r"^[+-]?("
-    r"\d(_?\d)*(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?"
-    r"|\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?"
-    r"|inf|nan"
-    r")$"
+    r"^[+-]?(" r"\d(_?\d)*(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?" r"|\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?" r"|inf|nan" r")$"
 )
 
 
@@ -1030,10 +1029,7 @@ class Report:
 def make_diff(before: str, after: str, name: str) -> str:
     return "".join(
         difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile="a/" + name,
-            tofile="b/" + name,
+            before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile="a/" + name, tofile="b/" + name
         )
     )
 
@@ -1060,11 +1056,7 @@ def process_file(task: tuple[str, Options, str]) -> Report:
                 if not semantic_equal(before_data, after_data):
                     raise FormatError("formatted document is not data-identical to the original")
     except Exception as exc:
-        return Report(
-            path_str,
-            "error",
-            "validation failed, file left untouched: %s" % exc,
-        )
+        return Report(path_str, "error", "validation failed, file left untouched: %s" % exc)
     changed = formatted != original
     diff = make_diff(original, formatted, path_str) if (changed and mode in ("check", "diff")) else ""
     if mode == "check":
@@ -1151,6 +1143,9 @@ enabled = true
 
 def self_test(opts: Options) -> int:
 
+    # Consolidation extras:
+    # Blank-line counting (1 and 2 blank lines must survive).
+    # Multi-line string: no extra blank line before the delimiter.
     cases = [
         ("a = 1", "a = 1\n"),
         ("a = [1, 2, 3]\n", "a = [1, 2, 3]\n"),
@@ -1159,7 +1154,6 @@ def self_test(opts: Options) -> int:
         ("a = [\n  1,\n  2,\n]\n", "a = [1, 2]\n"),
         ("[t]\nbb = 1\na = 2\n", "[t]\nbb = 1\na  = 2\n"),
         ("k = { b = 1, a = 2 }\n", "k = { b = 1, a = 2 }\n"),
-        # Consolidation extras:
         ("d = 1979-05-27 07:32:00Z\n", "d = 1979-05-27 07:32:00Z\n"),
         ('"left-pad" = "1.3.0"\n', 'left-pad = "1.3.0"\n'),
         ("a = [ ]\n", "a = []\n"),
@@ -1167,11 +1161,9 @@ def self_test(opts: Options) -> int:
         ("a = [\n  1, # one\n  2,\n]\n", "a = [\n  1,  # one\n  2,\n]\n"),
         ("", ""),
         ("a = 1\r\n", "a = 1\r\n"),
-        # Blank-line counting (1 and 2 blank lines must survive).
         ("a = 1\n\n[b]\nc = 2\n", "a = 1\n\n[b]\nc = 2\n"),
         ("a = 1\n\n\n[b]\nc = 2\n", "a = 1\n\n\n[b]\nc = 2\n"),
         ("# hi\n\n[a]\nb = 1\n", "# hi\n\n[a]\nb = 1\n"),
-        # Multi-line string: no extra blank line before the delimiter.
         ("m = '''\nhello\n'''\n", "m = '''\nhello\n'''\n"),
         ("m = '''hello\nworld'''\n", "m = '''hello\nworld'''\n"),
     ]
@@ -1198,24 +1190,14 @@ def self_test(opts: Options) -> int:
 
     # Option-specific behaviour (v1 trailing_newline, reorder, indent-tables).
     check("a = 1\n", "a = 1", dataclasses.replace(opts, trailing_newline=False), "no-trailing-newline")
-    check(
-        "[t]\nbb = 1\na = 2\n",
-        "[t]\na  = 2\nbb = 1\n",
-        dataclasses.replace(opts, reorder_keys=True),
-        "reorder-keys",
-    )
+    check("[t]\nbb = 1\na = 2\n", "[t]\na  = 2\nbb = 1\n", dataclasses.replace(opts, reorder_keys=True), "reorder-keys")
     check(
         "[a]\nx = 1\n[a.b]\ny = 2\n",
         "[a]\nx = 1\n  [a.b]\n  y = 2\n",
         dataclasses.replace(opts, indent_tables=True),
         "indent-tables",
     )
-    check(
-        "[a]\nx = 1\n",
-        "[a]\n  x = 1\n",
-        dataclasses.replace(opts, indent_entries=True),
-        "indent-entries",
-    )
+    check("[a]\nx = 1\n", "[a]\n  x = 1\n", dataclasses.replace(opts, indent_entries=True), "indent-entries")
 
     formatted = format_toml(SAMPLE, opts)
     validate(formatted, opts, want_data=True)
@@ -1401,4 +1383,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
-        sys.exit(130)
+        raise SystemExit(130)

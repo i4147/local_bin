@@ -1,75 +1,77 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-mose.py — a dependency-free, MOSS-style source-code similarity detector.
-A single-file, pure-stdlib (Python 3.8+) re-implementation of the core ideas
-behind Stanford MOSS (Measure Of Software Similarity, http://theory.stanford.edu/~aiken/moss/):
-  1. Tokenize each source file with a language-aware lexer (comments,
-     whitespace and formatting are discarded; identifiers, numbers and
-     string/char literals are normalized by default, so renaming variables
-     or reformatting does not hide a copy).
-  2. Hash every k-gram of tokens with a rolling (Rabin-Karp style) hash.
-  3. "Winnow" the hash stream: keep the minimum hash of every window of w
-     consecutive hashes (Schleimer, Wilkerson & Aiken, "Winnowing: Local
-     Algorithms for Document Fingerprinting", SIGMOD 2003).  Any token match
-     of length >= k + w - 1 is guaranteed to be detected.
-  4. Compare the fingerprint sets of every file pair, chain neighboring
-     matches into runs, and report per-file similarity percentages and the
-     matching line regions.
+mose.py — a dependency-free, MOSS-style source-code similarity
+detector.
+A single-file, pure-stdlib (Python 3.8+) re-implementation of the core
+ideas behind Stanford MOSS (Measure Of Software Similarity,
+http://theory.stanford.edu/~aiken/moss/): 1.
+Tokenize each source file with a language-aware lexer (comments,
+whitespace and formatting are discarded; identifiers, numbers and
+string/char literals are normalized by default, so renaming variables
+or reformatting does not hide a copy).
+2.
+Hash every k-gram of tokens with a rolling (Rabin-Karp style) hash.
+3.
+"Winnow" the hash stream: keep the minimum hash of every window of w
+consecutive hashes (Schleimer, Wilkerson & Aiken, "Winnowing: Local
+Algorithms for Document Fingerprinting", SIGMOD 2003).
+Any token match of length >= k + w - 1 is guaranteed to be detected.
+4.
+Compare the fingerprint sets of every file pair, chain neighboring
+matches into runs, and report per-file similarity percentages and the
+matching line regions.
+
 Usage:
-    python3 mose.py [options] PATH_A PATH_B
-    python3 mose.py --self PATH          # compare files inside one corpus
-Each PATH is one of:
-    * a local directory (scanned recursively for source files)
-    * a single source file
-    * a git repository URL:
-        https://github.com/OWNER/REPO[.git][/tree/REF[/SUBDIR]][#REF]
-        https://gitlab.com/GROUP/REPO[-/tree/REF[/SUBDIR]][#REF]
-        https://bitbucket.org/OWNER/REPO[/src/REF[/SUBDIR]][#REF]
-      (no git binary needed — the tool downloads the archive tarball/zip)
-    * a direct URL to a .zip / .tar / .tar.gz / .tar.bz2 / .tar.xz archive
+    python3 mose.py [options] PATH_A PATH_B python3 mose.py --self
+    PATH # compare files inside one corpus Each PATH is one of: * a
+    local directory (scanned recursively for source files) * a single
+    source file * a git repository URL:
+    https://github.com/OWNER/REPO[.git][/tree/REF[/SUBDIR]][#REF]
+    https://gitlab.com/GROUP/REPO[-/tree/REF[/SUBDIR]][#REF]
+    https://bitbucket.org/OWNER/REPO[/src/REF[/SUBDIR]][#REF] (no git
+    binary needed — the tool downloads the archive tarball/zip) * a
+    direct URL to a .zip / .tar / .tar.gz / .tar.bz2 / .tar.xz archive
+
 Examples:
-    python3 mose.py studentA/ studentB/ --html report.html
-    python3 mose.py --self submissions/ --json self.json
-    python3 mose.py https://github.com/octocat/RepoA local-copy/
-    python3 mose.py projA/ projB/ --base starter-code/ -k 6
-Key options:
-    -k N          tokens per k-gram (default 5)
-    -w N          winnowing window size (default 4)
-    -l LANG       force a language for all files (python, c, java, ...)
-    --exact-idents  keep identifier names (default: normalize to ID)
-    --base PATH   base files (starter/skeleton code) excluded from matches
-    --threshold P keep pairs whose max similarity >= P percent (default 0)
-    --min-matched T  min matched tokens per pair (default 2*k)
-    --top N       results shown on console/HTML (default 50; JSON gets all)
-    --json FILE   write a machine-readable report
-    --html FILE   write a self-contained HTML report with match regions
-    --exclude G   skip files/dirs matching a glob (repeatable)
-    --include G   also scan files matching a glob (e.g. "*.txt")
-    -q / --quiet  suppress progress output
-Exit status: 0 = comparison done, 1 = error (bad path, download failed, ...).
+    python3 mose.py studentA/ studentB/ --html report.html python3
+    mose.py --self submissions/ --json self.json python3 mose.py
+    https://github.com/octocat/RepoA local-copy/ python3 mose.py
+    projA/ projB/ --base starter-code/ -k 6 Key options: -k N tokens
+    per k-gram (default 5) -w N winnowing window size (default 4) -l
+    LANG force a language for all files (python, c, java, ...)
+    --exact-idents keep identifier names (default: normalize to ID)
+    --base PATH base files (starter/skeleton code) excluded from
+    matches --threshold P keep pairs whose max similarity >= P percent
+    (default 0) --min-matched T min matched tokens per pair (default
+    2*k) --top N results shown on console/HTML (default 50; JSON gets
+    all) --json FILE write a machine-readable report --html FILE write
+    a self-contained HTML report with match regions --exclude G skip
+    files/dirs matching a glob (repeatable) --include G also scan
+    files matching a glob (e.g.
+    "*.txt") -q / --quiet suppress progress output Exit status: 0 =
+    comparison done, 1 = error (bad path, download failed, ...).
+
 Notes:
-  * Deterministic: hashes use fixed constants, so runs are reproducible.
-  * Similarity of file X is (matched tokens) / (total tokens of X); the two
-    directions differ when file sizes differ.
-  * ``--base`` subtracts every k-gram that occurs in the base corpus, the
-    standard trick for shared assignment skeletons (MOSS's -b option).
-  * Small files that merely share language idioms (``for x in range(...)``,
-    ``if __name__ == "__main__":`` ...) can show 20-40% similarity; that is
-    genuine token overlap, not a bug.  Raise ``--threshold``, ``--min-matched``
-    or ``-k`` to separate copies from idiom noise, and compare prose with
-    ``--exact-idents`` so words are not all normalized away.
+    * Deterministic: hashes use fixed constants, so runs are
+    reproducible. * Similarity of file X is (matched tokens) / (total
+    tokens of X); the two directions differ when file sizes differ. *
+    --base subtracts every k-gram that occurs in the base corpus,
+    the standard trick for shared assignment skeletons (MOSS's -b
+    option). * Small files that merely share language idioms (for x
+    in range(...), if __name__ == "__main__": ...) can show
+    20-40% similarity; that is genuine token overlap, not a bug.
+    Raise --threshold, --min-matched or -k to separate
+    copies from idiom noise, and compare prose with --exact-idents
+    so words are not all normalized away.
+
 """
 
 from __future__ import annotations
 import argparse
 from collections import deque
 from collections.abc import Iterable, Sequence
-from dataclasses import (
-    dataclass,
-    field,
-    replace as _dc_replace,
-)
+from dataclasses import dataclass, field, replace as _dc_replace
 import fnmatch
 from html import escape as _hesc
 import json
@@ -88,7 +90,6 @@ import urllib.request
 import zipfile
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -627,13 +628,7 @@ LANGS: dict[str, LangConf | None] = {
     "kotlin": _mk(keywords=C_KEYWORDS),
     "scala": _mk(keywords=C_KEYWORDS),
     "dart": _mk(keywords=C_KEYWORDS),
-    "javascript": _mk(
-        keywords=C_KEYWORDS,
-        backtick_string=True,
-        js_regex=True,
-        line_comments=("//",),
-        ident_extra="$",
-    ),
+    "javascript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, line_comments=("//",), ident_extra="$"),
     "typescript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, ident_extra="$"),
     "php": _mk(keywords=C_KEYWORDS, line_comments=("//", "#"), ident_extra="$"),
     "sql": _mk(keywords=SQL_KEYWORDS, line_comments=("--",)),
@@ -1425,11 +1420,7 @@ def parse_remote(url: str) -> RemoteSpec:
     path = u.path.strip("/")
     frag = urllib.parse.unquote(u.fragment.strip()) if u.fragment else ""
     if host in ("github.com", "codeload.github.com", "raw.githubusercontent.com"):
-        m = re.match(
-            r"^([^/]+)/([^/]+?)(?:\.git)?"
-            r"(?:/(tree|blob|commits?)/([^/]+)((?:/.*)?))?$",
-            path,
-        )
+        m = re.match(r"^([^/]+)/([^/]+?)(?:\.git)?" r"(?:/(tree|blob|commits?)/([^/]+)((?:/.*)?))?$", path)
         if not m:
             raise MoseError(f"cannot parse GitHub URL: {url}")
         owner, repo, kind, ref, rest = m.groups()
@@ -1451,11 +1442,7 @@ def parse_remote(url: str) -> RemoteSpec:
         label = "gitlab.com/{}{}".format(project, "@" + ref if ref else "")
         return RemoteSpec("gitlab", project.strip("/"), ref, subdir, single, label)
     if host == "bitbucket.org":
-        m = re.match(
-            r"^([^/]+)/([^/]+?)(?:\.git)?"
-            r"(?:/src/([^/]+)((?:/.*)?))?$",
-            path,
-        )
+        m = re.match(r"^([^/]+)/([^/]+?)(?:\.git)?" r"(?:/src/([^/]+)((?:/.*)?))?$", path)
         if not m:
             raise MoseError(f"cannot parse Bitbucket URL: {url}")
         owner, repo, ref, rest = m.groups()
@@ -1474,10 +1461,7 @@ def parse_remote(url: str) -> RemoteSpec:
 
 def _archive_url(spec: Any):
     if spec.provider == "github":
-        return "https://codeload.github.com/{}/zip/{}".format(
-            spec.project,
-            spec.ref or "HEAD",
-        )
+        return "https://codeload.github.com/{}/zip/{}".format(spec.project, spec.ref or "HEAD")
     if spec.provider == "gitlab":
         name = spec.project.rsplit("/", 1)[-1]
         return f"https://gitlab.com/{spec.project}/-/archive/{spec.ref}/{name}-{spec.ref}.zip"
@@ -1846,14 +1830,7 @@ def compare_corpora(corpA: Any, corpB: Any, identical: Any, base_hashes: set[Any
         if max(pm.sim_a, pm.sim_b) < opts.threshold:
             continue
         out.append(pm)
-    out.sort(
-        key=lambda m: (
-            -max(m.matched_a, m.matched_b),
-            -max(m.sim_a, m.sim_b),
-            m.file_a.path,
-            m.file_b.path,
-        )
-    )
+    out.sort(key=lambda m: (-max(m.matched_a, m.matched_b), -max(m.sim_a, m.sim_b), m.file_a.path, m.file_b.path))
     return out
 
 
@@ -1871,27 +1848,14 @@ def _fmt_pct(x: float) -> str:
     return (f"{x:5.1f}") if x >= 99.95 else (f"{round(x, 1):5.1f}")
 
 
-def print_report(
-    matches: list[Any],
-    corpA: Any,
-    corpB: Any,
-    base_corpus: Any,
-    opts: Any,
-    pairs_compared: Any,
-) -> None:
+def print_report(matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, opts: Any, pairs_compared: Any) -> None:
     """Print report."""
     out = sys.stdout
     ident = "identifiers kept" if opts.exact_idents else "identifiers normalized"
-    print(
-        "%s v%s | winnowing k=%d w=%d | %s" % (TOOL, VERSION, opts.k, opts.w, ident),
-        file=out,
-    )
+    print("%s v%s | winnowing k=%d w=%d | %s" % (TOOL, VERSION, opts.k, opts.w, ident), file=out)
 
     def corpus_line(tag: str, c: Any) -> None:
-        print(
-            "%-4s %s | %d file(s) | %d token(s)" % (tag, c.label, len(c.files), c.total_tokens()),
-            file=out,
-        )
+        print("%-4s %s | %d file(s) | %d token(s)" % (tag, c.label, len(c.files), c.total_tokens()), file=out)
 
     corpus_line("A:", corpA)
     if corpB is not corpA:
@@ -1904,15 +1868,9 @@ def print_report(
         )
     if corpA.skipped or (corpB is not corpA and corpB.skipped):
         n_sk = len(corpA.skipped) + (len(corpB.skipped) if corpB is not corpA else 0)
-        print(
-            "(%d file(s) skipped: not-source/binary/too-large/too-small)" % n_sk,
-            file=out,
-        )
+        print("(%d file(s) skipped: not-source/binary/too-large/too-small)" % n_sk, file=out)
     print(file=out)
-    print(
-        "%d pair(s) compared | %d pair(s) matched" % (pairs_compared, len(matches)),
-        file=out,
-    )
+    print("%d pair(s) compared | %d pair(s) matched" % (pairs_compared, len(matches)), file=out)
     if not matches:
         print("no matching file pairs above the current thresholds.", file=out)
         return
@@ -1939,10 +1897,7 @@ def print_report(
         if len(pm.runs) > 3:
             print("%41s(+%d more region(s))" % ("", len(pm.runs) - 3), file=out)
     if len(matches) > len(shown):
-        print(
-            "... %d more matched pair(s) (raise --top to show them)" % (len(matches) - len(shown)),
-            file=out,
-        )
+        print("... %d more matched pair(s) (raise --top to show them)" % (len(matches) - len(shown)), file=out)
     print(file=out)
     print("similarity A% = matched tokens / tokens of the A file (same for B).", file=out)
 
@@ -1982,13 +1937,7 @@ def _corpus_to_dict(c: Any) -> dict[str, list[dict[str, Any]]]:
 
 
 def write_json(
-    path: Path,
-    matches: list[Any],
-    corpA: Any,
-    corpB: Any,
-    base_corpus: None,
-    opts: Any,
-    pairs_compared: Any,
+    path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: None, opts: Any, pairs_compared: Any
 ) -> None:
     """Write json."""
     data = {
@@ -2070,14 +2019,7 @@ def _hbar(pct: Any, hue: Any) -> str:
 
 
 def _render_pane(
-    lines: list[Any],
-    path: str,
-    lo: int,
-    hi: int,
-    hit_lo: Any,
-    hit_hi: Any,
-    hue: int,
-    budget: list[int],
+    lines: list[Any], path: str, lo: int, hi: int, hit_lo: Any, hit_hi: Any, hue: int, budget: list[int]
 ) -> str:
     """One side of a run: file lines lo..hi (1-based), hit lines highlighted."""
     parts = ['<div class="pane"><div class="ph">%s:%d&ndash;%d</div><pre>' % (_hesc(path), lo, hi)]
@@ -2102,13 +2044,7 @@ def _render_pane(
 
 
 def write_html(
-    path: Path,
-    matches: list[Any],
-    corpA: Any,
-    corpB: Any,
-    base_corpus: Any,
-    opts: Any,
-    pairs_compared: Any,
+    path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, opts: Any, pairs_compared: Any
 ) -> None:
     """Write html."""
     shown = matches[: opts.top]
@@ -2249,12 +2185,7 @@ def build_argparser():
         metavar="PATH_A",
         help="folder, file or repository URL (with --self: the single corpus to compare with itself)",
     )
-    p.add_argument(
-        "path_b",
-        metavar="PATH_B",
-        nargs="?",
-        help="second folder, file or repository URL",
-    )
+    p.add_argument("path_b", metavar="PATH_B", nargs="?", help="second folder, file or repository URL")
     p.add_argument(
         "-s",
         "--self",
@@ -2262,19 +2193,8 @@ def build_argparser():
         action="store_true",
         help="compare every file pair inside PATH_A (plagiarism-inside-one-corpus mode)",
     )
-    p.add_argument(
-        "-l",
-        "--language",
-        metavar="LANG",
-        help="force this language for every scanned file",
-    )
-    p.add_argument(
-        "-k",
-        type=int,
-        default=DEFAULT_K,
-        metavar="N",
-        help="tokens per k-gram (default %(default)s)",
-    )
+    p.add_argument("-l", "--language", metavar="LANG", help="force this language for every scanned file")
+    p.add_argument("-k", type=int, default=DEFAULT_K, metavar="N", help="tokens per k-gram (default %(default)s)")
     p.add_argument(
         "-w",
         type=int,
@@ -2305,12 +2225,7 @@ def build_argparser():
         help="only keep pairs with max(simA, simB) >= PCT percent (default %(default)s)",
     )
     p.add_argument(
-        "-M",
-        "--min-matched",
-        type=int,
-        default=None,
-        metavar="N",
-        help="min matched tokens per pair (default 2*k)",
+        "-M", "--min-matched", type=int, default=None, metavar="N", help="min matched tokens per pair (default 2*k)"
     )
     p.add_argument(
         "-T",
@@ -2327,11 +2242,7 @@ def build_argparser():
         help="base corpus (file/folder/URL of shared starter code); its k-grams are excluded from matches",
     )
     p.add_argument("-j", "--json", metavar="FILE", help="write a JSON report")
-    p.add_argument(
-        "--html",
-        metavar="FILE",
-        help="write a self-contained HTML report with side-by-side match regions",
-    )
+    p.add_argument("--html", metavar="FILE", help="write a self-contained HTML report with side-by-side match regions")
     p.add_argument(
         "-E",
         "--exclude",
@@ -2356,14 +2267,7 @@ def build_argparser():
         metavar="KB",
         help="skip source files larger than this (default %(default)s KB)",
     )
-    p.add_argument(
-        "-A",
-        "--max-hash-pairs",
-        type=int,
-        default=HASH_PAIR_CAP,
-        metavar="N",
-        help=argparse.SUPPRESS,
-    )
+    p.add_argument("-A", "--max-hash-pairs", type=int, default=HASH_PAIR_CAP, metavar="N", help=argparse.SUPPRESS)
     p.add_argument(
         "-q",
         "--quiet",
@@ -2424,10 +2328,7 @@ def main(argv: list[str] | None = None) -> int:
         if not self_mode and _same_corpus(opts.path_a, opts.path_b):
             self_mode = True
             if not opts.quiet:
-                print(
-                    "note: both paths are the same corpus; using self-comparison",
-                    file=sys.stderr,
-                )
+                print("note: both paths are the same corpus; using self-comparison", file=sys.stderr)
         corpB = corpA if self_mode else load_corpus(opts.path_b, opts, table, tmpdirs)
         for f in corpA.files:
             fingerprint_file(f, opts.k, opts.w)

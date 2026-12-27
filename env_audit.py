@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""env-audit: Reconcile .env, .env.example, CI, and Python code via static AST analysis."""
+"""
+env-audit: Reconcile .env, .env.example, CI, and Python code via
+static AST analysis.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -15,7 +19,6 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -37,14 +40,7 @@ DEFAULT_IGNORE: set[str] = {
     "USER",
     "LOGNAME",
 }
-SECRET_PREFIXES: tuple[str, ...] = (
-    "sk_live_",
-    "ghp_",
-    "AKIA",
-    "-----BEGIN",
-    "xoxb-",
-    "ghs_",
-)
+SECRET_PREFIXES: tuple[str, ...] = ("sk_live_", "ghp_", "AKIA", "-----BEGIN", "xoxb-", "ghs_")
 HIGH_ENTROPY_MIN_LEN: int = 20
 
 
@@ -333,10 +329,7 @@ def reconcile(
             sev = severity_map.get("E002", "warning")
             findings.append(
                 Finding(
-                    code="E002",
-                    message=f"Key '{k}' is in .env.example but never read in code",
-                    severity=sev,
-                    key=k,
+                    code="E002", message=f"Key '{k}' is in .env.example but never read in code", severity=sev, key=k
                 )
             )
     for u in code_usages:

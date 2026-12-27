@@ -1,11 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Find non-English lines in text files and save a JSON report.
+"""
+Find non-English lines in text files and save a JSON report.
 
-With no input paths, recursively scans the current directory. Findings are
-shown as they are detected using Rich's live display. Install the CLI and
-its default detector with ``python -m pip install typer rich langdetect``;
-other detectors are optional and provide install hints when selected.
+With no input paths, recursively scans the current directory.
+Findings are shown as they are detected using Rich's live display.
+Install the CLI and its default detector with python -m pip install
+typer rich langdetect; other detectors are optional and provide
+install hints when selected.
+
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
-
 
 logger.remove()
 logger.add(
@@ -230,17 +232,8 @@ def _has_enough_letters(text: str, minimum: int) -> bool:
 
 def _live_view(scanned: int, total: int, findings: list[Finding]) -> Group:
     """Build the refreshable progress text and recent-findings table."""
-    heading = Text(
-        f"Scanned {scanned}/{total} files · {len(findings)} non-English lines found",
-        style="bold",
-    )
-    table = Table(
-        show_header=True,
-        header_style="bold cyan",
-        expand=True,
-        box=None,
-        padding=(0, 1),
-    )
+    heading = Text(f"Scanned {scanned}/{total} files · {len(findings)} non-English lines found", style="bold")
+    table = Table(show_header=True, header_style="bold cyan", expand=True, box=None, padding=(0, 1))
     table.add_column("Location", no_wrap=True, overflow="ellipsis", max_width=32)
     table.add_column("Language", no_wrap=True, width=10)
     table.add_column("Found line", ratio=1, overflow="ellipsis")
@@ -318,11 +311,7 @@ def save_report(
         "findings": [asdict(finding) for finding in findings],
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(
-        report_path,
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write(report_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _confidence_float(value: str) -> float:
@@ -347,10 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Detect non-English lines under the given paths and save a JSON report."
     )
     parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        help="Files/directories to scan; defaults to the current directory recursively.",
+        "paths", nargs="*", type=Path, help="Files/directories to scan; defaults to the current directory recursively."
     )
     parser.add_argument(
         "-b",
@@ -361,11 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Language detector: langdetect, lingua, pycld2, gcld3, py3langid, or langid.",
     )
     parser.add_argument(
-        "-o",
-        "--report",
-        type=Path,
-        default=Path("noneng-report.json"),
-        help="JSON report destination.",
+        "-o", "--report", type=Path, default=Path("noneng-report.json"), help="JSON report destination."
     )
     parser.add_argument(
         "-m",
@@ -375,11 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum backend confidence when available.",
     )
     parser.add_argument(
-        "-M",
-        "--min-letters",
-        type=_positive_int,
-        default=4,
-        help="Ignore lines with fewer alphabetic characters.",
+        "-M", "--min-letters", type=_positive_int, default=4, help="Ignore lines with fewer alphabetic characters."
     )
     return parser
 
@@ -408,13 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         err_console.print(Text(error, style="yellow"))
 
     findings, line_count, unreadable, file_count = scan_files(
-        files,
-        detector,
-        min_confidence,
-        min_letters,
-        console,
-        working_directory,
-        roots,
+        files, detector, min_confidence, min_letters, console, working_directory, roots
     )
     console.print()
     try:

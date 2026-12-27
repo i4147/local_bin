@@ -1,80 +1,90 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Consolidated single-file MHTML -> HTML converter.
+"""
+Consolidated single-file MHTML -> HTML converter.
 
 This script merges the two uploaded converters into one:
 
-* ``mhtml.py`` — the profile-driven converter built on lxml, tinycss2 and
-  lxml_html_clean (``ConverterConfig`` / ``MHTMLParser`` / ``ResourceManager``
-  / ``CSSProcessor`` / ``HTMLProcessor`` / ``MHTMLConverter``).
-* ``mhtml_to_html.py`` — the Python port of the Node.js ``mhtml-to-html``
-  library (robust state-machine parser, WHATWG-compatible URL resolution,
-  forgiving charset/base64 decoding, spec-compliant srcset parser, batch
-  CLI, ``parse``/``convert`` library API).
+* mhtml.py — the profile-driven converter built on lxml, tinycss2
+and lxml_html_clean (ConverterConfig / MHTMLParser /
+ResourceManager / CSSProcessor / HTMLProcessor /
+MHTMLConverter). * mhtml_to_html.py — the Python port of the
+Node.js mhtml-to-html library (robust state-machine parser,
+WHATWG-compatible URL resolution, forgiving charset/base64 decoding,
+spec-compliant srcset parser, batch CLI, parse/convert library
+API).
 
 How the two were consolidated:
 
-* The conversion engine is the ``mhtml.py`` pipeline: MIME parsing with the
-  stdlib email parser, URL rewriting with lxml + tinycss2, optional
-  sanitizing with lxml_html_clean, profile presets, SSRF-guarded external
-  fetching, the resource cache and the plugin hooks.
-* The malformed-archive tolerance of ``mhtml_to_html.py`` lives on as
-  :class:`RobustMHTMLParser` (a port of its state-machine parser).  It runs
-  automatically whenever the stdlib MIME parser cannot find a usable
-  document part — mislabeled plain-HTML files, broken or unused boundaries,
-  multipart bodies without delimiters, archives embedding a whole other
-  MHTML — and it also powers the compatibility ``parse()`` API.
-* The forgiving charset/base64/quoted-printable decoders, the
-  WHATWG-compatible URL resolution, the content-type predicates and the
-  spec-compliant srcset parser/serializer of ``mhtml_to_html.py`` are shared
-  utilities used by both parsers.
-* The CLI merges the flags of both scripts: single-file and batch
-  conversion (files, directories searched recursively, glob patterns),
-  profiles, external fetching with domain rules, script and CSP control,
-  minification, logging and progress.
+* The conversion engine is the mhtml.py pipeline: MIME parsing
+with the stdlib email parser, URL rewriting with lxml + tinycss2,
+optional sanitizing with lxml_html_clean, profile presets,
+SSRF-guarded external fetching, the resource cache and the plugin
+hooks. * The malformed-archive tolerance of mhtml_to_html.py lives
+on as :class:`RobustMHTMLParser` (a port of its state-machine parser).
+It runs automatically whenever the stdlib MIME parser cannot find a
+usable document part — mislabeled plain-HTML files, broken or unused
+boundaries, multipart bodies without delimiters, archives embedding a
+whole other MHTML — and it also powers the compatibility parse()
+API. * The forgiving charset/base64/quoted-printable decoders, the
+WHATWG-compatible URL resolution, the content-type predicates and the
+spec-compliant srcset parser/serializer of mhtml_to_html.py are
+shared utilities used by both parsers. * The CLI merges the flags of
+both scripts: single-file and batch conversion (files, directories
+searched recursively, glob patterns), profiles, external fetching with
+domain rules, script and CSP control, minification, logging and
+progress.
 
 Bugs fixed while consolidating (both scripts were broken as uploaded):
 
-1. ``mhtml.py`` evaluated forward references in class/argument annotations
-   (``list[ConverterPlugin]`` in ``ConverterConfig``, ``Resource`` in
-   ``resource_to_data_uri``), so importing it raised ``NameError``;
-   ``from __future__ import annotations`` defers those evaluations.
-2. ``mhtml_to_html.py`` iterated minidom ``NamedNodeMap`` objects directly
-   (``for name in attrs:`` / ``for key in attrs:``); minidom maps have no
-   ``__iter__`` and the legacy sequence protocol raises ``KeyError``, so
-   every conversion of a real page crashed inside its serializer.
-3. Its loguru calls used stdlib ``%s`` placeholders, hiding the actual
-   errors behind messages like ``Error processing %s: %s``.
-4. lxml_html_clean deleted ``<style>`` bodies that merely contained the
-   ``data:`` URIs this converter inlines and stripped every ``@import``
-   directive; the consolidated cleaner preserves already-URL-sanitized
-   inline CSS across the sanitizing pass.
-5. base64 parts that fail to decode are now flagged as anomalies and left
-   as their original URLs instead of being silently double-encoded into
-   data URIs.
+1.
+mhtml.py evaluated forward references in class/argument
+annotations (list[ConverterPlugin] in ConverterConfig,
+Resource in resource_to_data_uri), so importing it raised
+NameError; from __future__ import annotations defers those
+evaluations.
+2.
+mhtml_to_html.py iterated minidom NamedNodeMap objects
+directly (for name in attrs: / for key in attrs:); minidom
+maps have no __iter__ and the legacy sequence protocol raises
+KeyError, so every conversion of a real page crashed inside its
+serializer.
+3.
+Its loguru calls used stdlib %s placeholders, hiding the actual
+errors behind messages like Error processing %s: %s.
+4. lxml_html_clean deleted <style> bodies that merely contained
+the data: URIs this converter inlines and stripped every
+@import directive; the consolidated cleaner preserves
+already-URL-sanitized inline CSS across the sanitizing pass.
+5. base64 parts that fail to decode are now flagged as anomalies and
+left as their original URLs instead of being silently double-encoded
+into data URIs.
 
 Usage (CLI)::
 
-    python3 mhtml_converter.py page.mhtml
-    python3 mhtml_converter.py page.mhtml --output out.html
-    python3 mhtml_converter.py folder/            # recursive batch conversion
-    python3 mhtml_converter.py                    # converts *.mht/*.mhtml in CWD
+python3 mhtml_converter.py page.mhtml python3 mhtml_converter.py
+page.mhtml --output out.html python3 mhtml_converter.py folder/ #
+recursive batch conversion python3 mhtml_converter.py # converts
+*.mht/*.mhtml in CWD
 
-    python3 mhtml_converter.py page.mhtml --profile secure --no-scripts
-    python3 mhtml_converter.py page.mhtml --fetch-external --allow-domain example.com
+python3 mhtml_converter.py page.mhtml --profile secure --no-scripts
+python3 mhtml_converter.py page.mhtml --fetch-external --allow-domain
+example.com
 
 Usage (library)::
 
-    from mhtml_converter import ConverterConfig, MHTMLConverter, convert, parse
+from mhtml_converter import ConverterConfig, MHTMLConverter, convert,
+parse
 
-    result = convert("page.mhtml")  # -> PageData; the HTML is result.data
-    document = parse("page.mhtml")  # -> Mhtml (headers/resources/index)
+result = convert("page.mhtml") # -> PageData; the HTML is result.data
+document = parse("page.mhtml") # -> Mhtml (headers/resources/index)
 
 Dependencies: click, loguru, lxml, lxml_html_clean, tinycss2, typer.
-The html5lib/minidom dependency of ``mhtml_to_html.py`` was dropped: the
-consolidated robust parser uses lxml for its DOM needs.
+The html5lib/minidom dependency of mhtml_to_html.py was dropped:
+the consolidated robust parser uses lxml for its DOM needs.
 
 License: MIT (as both sources).
+
 """
 
 from __future__ import annotations
@@ -111,14 +121,10 @@ from urllib.parse import urlsplit
 import urllib.request
 
 from loguru import logger
-from lxml import (
-    etree,
-    html as lxml_html,
-)
+from lxml import etree, html as lxml_html
 from lxml_html_clean import Cleaner
 import tinycss2
 from tinycss2.ast import StringToken
-
 
 # ---------------------------------------------------------------------------
 # Version, shared CLI plumbing, exceptions and shared constants
@@ -166,8 +172,8 @@ class UrlError(ValueError):
 CHARSET_REGEXP = re.compile(r"charset=([^;]+)", re.IGNORECASE)
 QUOTED_PARAMETER_REGEXP = re.compile(r'^([^=]+)=\s*"([^"]*)"\s*$')
 
+# WHATWG/IANA label -> Python codec
 _CHARSET_ALIASES: dict[str, str] = {
-    # WHATWG/IANA label -> Python codec
     "utf8": "utf-8",
     "unicode-1-1-utf-8": "utf-8",
     "utf-8": "utf-8",
@@ -439,13 +445,7 @@ def decode_mime_header(header: str | None) -> str:
 # WHATWG-compatible URL handling (counterpart of ``new URL``)
 # ---------------------------------------------------------------------------
 
-_SPECIAL_SCHEMES: dict[str, int] = {
-    "http": 80,
-    "https": 443,
-    "ws": 80,
-    "wss": 443,
-    "ftp": 21,
-}
+_SPECIAL_SCHEMES: dict[str, int] = {"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 _HEX: str = "0123456789abcdefABCDEF"
 
@@ -1111,15 +1111,7 @@ class ConverterConfig:
         if self.cache_size < 0:
             msg = "cache_size cannot be negative"
             raise ValueError(msg)
-        if self.log_level.upper() not in {
-            "TRACE",
-            "DEBUG",
-            "INFO",
-            "SUCCESS",
-            "WARNING",
-            "ERROR",
-            "CRITICAL",
-        }:
+        if self.log_level.upper() not in {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}:
             msg = f"Unsupported log level: {self.log_level}"
             raise ValueError(msg)
 
@@ -1161,10 +1153,7 @@ class ConverterLogger:
                 format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
             )
 
-    def set_progress_callback(
-        self,
-        callback: Callable[[str, float], None] | None,
-    ) -> None:
+    def set_progress_callback(self, callback: Callable[[str, float], None] | None) -> None:
         """Set or clear the callback invoked at progress milestones."""
         self.progress_callback = callback
 
@@ -1289,12 +1278,7 @@ class Resource:
             self.original_url = self.url
 
 
-def resolve_resource_url(
-    url: str,
-    base_url: str,
-    resource_map: dict[str, Resource],
-    config: ConverterConfig,
-) -> str:
+def resolve_resource_url(url: str, base_url: str, resource_map: dict[str, Resource], config: ConverterConfig) -> str:
     """Normalize an asset URL and inline a mapped resource when configured."""
     value = url.strip()
     if not value or value.lower().startswith("data:"):
@@ -1314,24 +1298,16 @@ def resolve_resource_url(
 class MHTMLParser:
     """Parse MHTML data using Python's MIME parser plus compatibility helpers."""
 
-    BOUNDARY_RE = re.compile(
-        r"boundary\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;]+))",
-        re.IGNORECASE,
-    )
+    BOUNDARY_RE = re.compile(r"boundary\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;]+))", re.IGNORECASE)
     CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([^\s;'\"]+)", re.IGNORECASE)
     HTML_URL_RE = re.compile(
-        r"\b(?:src|href|poster|background|action|data|xlink:href)\s*=\s*"
-        r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)",
+        r"\b(?:src|href|poster|background|action|data|xlink:href)\s*=\s*" r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)",
         re.IGNORECASE | re.DOTALL,
     )
     CSS_URL_RE = re.compile(
-        r"url\(\s*(?:(?P<quote>[\"'])(?P<quoted>.*?)(?P=quote)|(?P<plain>[^)]*?))\s*\)",
-        re.IGNORECASE | re.DOTALL,
+        r"url\(\s*(?:(?P<quote>[\"'])(?P<quoted>.*?)(?P=quote)|(?P<plain>[^)]*?))\s*\)", re.IGNORECASE | re.DOTALL
     )
-    CSS_IMPORT_RE = re.compile(
-        r"@import\s+(?:url\(\s*)?(?:\"([^\"]*)\"|'([^']*)'|([^\s)]+))",
-        re.IGNORECASE,
-    )
+    CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?(?:\"([^\"]*)\"|'([^']*)'|([^\s)]+))", re.IGNORECASE)
     SRCSET_RE = re.compile(r"(?:^|,)\s*([^\s,]+)(?:\s+[^,]+)?")
 
     BOM_UTF8 = b"\xef\xbb\xbf"
@@ -1372,12 +1348,7 @@ class MHTMLParser:
         except (LookupError, UnicodeDecodeError):
             return data.decode(self.config.encoding, errors="replace")
 
-    def _decode_content(
-        self,
-        content: bytes,
-        content_type: str,
-        encoding: str,
-    ) -> bytes:
+    def _decode_content(self, content: bytes, content_type: str, encoding: str) -> bytes:
         """Decode MIME transfer encodings while preserving text as raw bytes."""
         if not content:
             return b""
@@ -1403,10 +1374,7 @@ class MHTMLParser:
         """Compatibility wrapper for MIME resource classification."""
         return classify_resource_type(content_type)
 
-    def parse_mhtml(
-        self,
-        raw_data: bytes,
-    ) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
+    def parse_mhtml(self, raw_data: bytes) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
         """Parse a full MHTML message into its main part, assets, and metadata.
 
         Raises:
@@ -1434,11 +1402,7 @@ class MHTMLParser:
             return message
         parts = list(message.walk())
         for part in parts:
-            if part.get_content_type().lower() in {
-                "text/html",
-                "text/htm",
-                "application/xhtml+xml",
-            }:
+            if part.get_content_type().lower() in {"text/html", "text/htm", "application/xhtml+xml"}:
                 return part
         return next((part for part in parts if not part.is_multipart()), message)
 
@@ -1454,9 +1418,7 @@ class MHTMLParser:
 
         transfer_encoding = str(part.get("Content-Transfer-Encoding", "7bit"))
         content = self._decode_content(
-            raw_content,
-            str(part.get("Content-Type", part.get_content_type())),
-            transfer_encoding,
+            raw_content, str(part.get("Content-Type", part.get_content_type())), transfer_encoding
         )
         decode_failed = self._last_decode_failed
         if decode_failed:
@@ -1477,11 +1439,7 @@ class MHTMLParser:
             decode_failed=decode_failed,
         )
 
-    def _extract_resources(
-        self,
-        message: Message,
-        main_part: Message,
-    ) -> dict[str, Resource]:
+    def _extract_resources(self, message: Message, main_part: Message) -> dict[str, Resource]:
         """Extract all non-main MIME parts and index Content-ID aliases."""
         resources: dict[str, Resource] = {}
         if not message.is_multipart():
@@ -1502,10 +1460,7 @@ class MHTMLParser:
         return resources
 
     def _extract_metadata(
-        self,
-        message: Message,
-        main_resource: Resource,
-        resources: dict[str, Resource],
+        self, message: Message, main_resource: Resource, resources: dict[str, Resource]
     ) -> dict[str, Any]:
         """Extract MIME headers, structural details, and lightweight asset metadata."""
         metadata: dict[str, Any] = {
@@ -1568,11 +1523,7 @@ class MHTMLParser:
             return None
         return next((value for value in match.groups() if value), None)
 
-    def extract_urls_from_content(
-        self,
-        content: bytes | str,
-        content_type: str,
-    ) -> set[str]:
+    def extract_urls_from_content(self, content: bytes | str, content_type: str) -> set[str]:
         """Find URL references in HTML and CSS, including srcset and CSS imports."""
         text = self.decode_text(content, content_type)
         urls: set[str] = set()
@@ -1581,11 +1532,7 @@ class MHTMLParser:
             urls.update(
                 match.group("url").strip() for match in self.HTML_URL_RE.finditer(text) if match.group("url").strip()
             )
-            for match in re.finditer(
-                r"\bsrcset\s*=\s*([\"'])(.*?)\1",
-                text,
-                re.IGNORECASE | re.DOTALL,
-            ):
+            for match in re.finditer(r"\bsrcset\s*=\s*([\"'])(.*?)\1", text, re.IGNORECASE | re.DOTALL):
                 urls.update(
                     item.group(1).strip() for item in self.SRCSET_RE.finditer(match.group(2)) if item.group(1).strip()
                 )
@@ -1788,18 +1735,12 @@ class RobustMHTMLParser:
         """Create a parser using the supplied configuration."""
         self.config = config or ConverterConfig()
 
-    def parse_mhtml(
-        self,
-        raw_data: bytes,
-    ) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
+    def parse_mhtml(self, raw_data: bytes) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
         """Parse raw MHTML bytes into the engine's parts, resources, metadata."""
         document = self.parse_to_mhtml(raw_data)
         return self.mhtml_to_parts(document)
 
-    def mhtml_to_parts(
-        self,
-        document: Mhtml,
-    ) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
+    def mhtml_to_parts(self, document: Mhtml) -> tuple[Resource, dict[str, Resource], dict[str, Any]]:
         """Convert a parsed :class:`Mhtml` into the engine's resource model."""
         converted: dict[int, Resource] = {}
 
@@ -1976,10 +1917,7 @@ class RobustMHTMLParser:
             data_chunks.clear()
             data_length = 0
             resource = MhtmlResource(
-                id=id_value or "",
-                content_type=content_type,
-                transfer_encoding=transfer_encoding,
-                data="",
+                id=id_value or "", content_type=content_type, transfer_encoding=transfer_encoding, data=""
             )
             if id_value is None:
                 if content_id is not None:
@@ -2085,11 +2023,7 @@ class RobustMHTMLParser:
         def convert_embedded_mhtml(index_end: int) -> str | None:
             "Convert embedded mhtml."
             nonlocal index_mhtml
-            inner_context: dict[str, Any] = {
-                "resources": resources,
-                "frames": frames,
-                "anomalies": anomalies,
-            }
+            inner_context: dict[str, Any] = {"resources": resources, "frames": frames, "anomalies": anomalies}
             embedded = mhtml[index_start_embedded_mhtml:index_end]
             if _ends_with_crlf(embedded):
                 index_end -= 2
@@ -2192,11 +2126,7 @@ class RobustMHTMLParser:
             resource.data = flatten_data()
             process_resource()
             return Mhtml(
-                headers=headers,
-                frames=frames,
-                resources=resources,
-                index=context.get("index"),
-                anomalies=anomalies,
+                headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies
             )
 
         # -- the main state machine ------------------------------------------------
@@ -2262,11 +2192,7 @@ class RobustMHTMLParser:
                 state = MHTML_END if index_mhtml >= n - 1 else MHTML_CONTENT
 
         return Mhtml(
-            headers=headers,
-            frames=frames,
-            resources=resources,
-            index=context.get("index"),
-            anomalies=anomalies,
+            headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies
         )
 
 
@@ -2389,21 +2315,11 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     # Signature is fixed by urllib.request.HTTPRedirectHandler.
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: HTTPMessage,
-        newurl: str,
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str
     ) -> urllib.request.Request | None:
         if not self._is_allowed(newurl):
             raise urllib.error.HTTPError(
-                newurl,
-                code,
-                "Redirect target rejected by resource security policy",
-                headers,
-                fp,
+                newurl, code, "Redirect target rejected by resource security policy", headers, fp
             )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -2463,11 +2379,7 @@ class ResourceManager:
             return "image/webp"
         return "application/octet-stream"
 
-    def process_resources_parallel(
-        self,
-        urls: list[str],
-        base_url: str,
-    ) -> dict[str, Resource | None]:
+    def process_resources_parallel(self, urls: list[str], base_url: str) -> dict[str, Resource | None]:
         """Resolve the unique URLs in parallel where enabled, using the cache."""
         normalized_urls = list(dict.fromkeys(self.normalize_url(url, base_url) for url in urls))
         result: dict[str, Resource | None] = {}
@@ -2511,10 +2423,7 @@ class ResourceManager:
             logger.warning("Refusing unsafe external resource URL: {}", normalized_url)
             return None
 
-        request = urllib.request.Request(
-            normalized_url,
-            headers={"User-Agent": "MHTML-Converter/1.0"},
-        )
+        request = urllib.request.Request(normalized_url, headers={"User-Agent": "MHTML-Converter/1.0"})
         for attempt in range(self.config.max_fetch_retries + 1):
             try:
                 with self._opener.open(request, timeout=self.config.fetch_timeout) as response:
@@ -2630,12 +2539,7 @@ class ResourceManager:
             (
                 candidate
                 for key, candidate in self.config.custom_handlers.items()
-                if key.lower()
-                in {
-                    media_type,
-                    resource.resource_type.value,
-                    f"{media_type.split('/')[0]}/*",
-                }
+                if key.lower() in {media_type, resource.resource_type.value, f"{media_type.split('/')[0]}/*"}
             ),
             None,
         )
@@ -2667,13 +2571,7 @@ class CSSProcessor:
         """Create a CSS processor bound to a converter configuration."""
         self.config = config or ConverterConfig()
 
-    def rewrite_css(
-        self,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-        depth: int = 0,
-    ) -> str:
+    def rewrite_css(self, content: str, base_url: str, resource_map: dict[str, Resource], depth: int = 0) -> str:
         """Resolve CSS ``url()`` and ``@import`` references against resources.
 
         Comments are removed when ``strip_css_comments`` is enabled. At or past
@@ -2682,11 +2580,7 @@ class CSSProcessor:
         """
         if depth > self.config.max_import_depth:
             return content
-        rules = tinycss2.parse_stylesheet(
-            content,
-            skip_comments=self.config.strip_css_comments,
-            skip_whitespace=False,
-        )
+        rules = tinycss2.parse_stylesheet(content, skip_comments=self.config.strip_css_comments, skip_whitespace=False)
         self._rewrite_tokens(rules, base_url, resource_map, depth)
         result = cast("str", tinycss2.serialize(rules))
         if self.config.minify_css:
@@ -2703,18 +2597,9 @@ class CSSProcessor:
     @staticmethod
     def parse_css(content: str) -> list[Any]:
         """Parse a stylesheet and expose tinycss2 error tokens for validation."""
-        return cast(
-            "list[Any]",
-            tinycss2.parse_stylesheet(content, skip_comments=False, skip_whitespace=False),
-        )
+        return cast("list[Any]", tinycss2.parse_stylesheet(content, skip_comments=False, skip_whitespace=False))
 
-    def _rewrite_tokens(
-        self,
-        tokens: list[Any],
-        base_url: str,
-        resource_map: dict[str, Resource],
-        depth: int,
-    ) -> None:
+    def _rewrite_tokens(self, tokens: list[Any], base_url: str, resource_map: dict[str, Resource], depth: int) -> None:
         """Mutate tinycss2 tokens recursively, rewriting nested URL values."""
         for token in tokens:
             token_type = getattr(token, "type", "")
@@ -2726,10 +2611,7 @@ class CSSProcessor:
                 rewritten = self._rewrite_url(url, base_url, resource_map)
                 token.arguments = [
                     StringToken(
-                        token.source_line,
-                        token.source_column,
-                        rewritten,
-                        self._string_representation(rewritten),
+                        token.source_line, token.source_column, rewritten, self._string_representation(rewritten)
                     )
                 ]
             elif token_type == "at-rule":
@@ -2750,13 +2632,7 @@ class CSSProcessor:
                 if isinstance(arguments, list) and token_type != "function":
                     self._rewrite_tokens(arguments, base_url, resource_map, depth)
 
-    def _rewrite_import(
-        self,
-        token: Any,
-        base_url: str,
-        resource_map: dict[str, Resource],
-        depth: int,
-    ) -> None:
+    def _rewrite_import(self, token: Any, base_url: str, resource_map: dict[str, Resource], depth: int) -> None:
         """Rewrite the first URL in an ``@import`` prelude."""
         if depth >= self.config.max_import_depth:
             return
@@ -2774,21 +2650,11 @@ class CSSProcessor:
                 url = self._function_url_value(item)
                 rewritten = self._rewrite_url(url, base_url, resource_map)
                 item.arguments = [
-                    StringToken(
-                        item.source_line,
-                        item.source_column,
-                        rewritten,
-                        self._string_representation(rewritten),
-                    )
+                    StringToken(item.source_line, item.source_column, rewritten, self._string_representation(rewritten))
                 ]
             break
 
-    def _rewrite_url(
-        self,
-        url: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def _rewrite_url(self, url: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Return an inlined URI or normalized safe URL for one asset reference."""
         value = url.strip().strip("\"'")
         if not value or value.lower().startswith("data:"):
@@ -2860,17 +2726,9 @@ class CSSProcessor:
         result = re.sub(r"\s*([{}:;,>])\s*", r"\1", content)
         return result.strip()
 
-    def _rewrite_with_regex_fallback(
-        self,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def _rewrite_with_regex_fallback(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Compatibility helper for consumers that need a regex-only fallback."""
-        url_pattern = re.compile(
-            r"url\(\s*(?P<quote>[\"']?)(?P<url>[^)\"']+)(?P=quote)\s*\)",
-            re.IGNORECASE,
-        )
+        url_pattern = re.compile(r"url\(\s*(?P<quote>[\"']?)(?P<url>[^)\"']+)(?P=quote)\s*\)", re.IGNORECASE)
 
         def replace(match: re.Match[str]) -> str:
             original = match.group(0)
@@ -3038,10 +2896,7 @@ class HTMLTreeParser:
         return node
 
 
-_INLINED_DATA_URI_REGEXP = re.compile(
-    r"data:(?!image/)[a-z0-9.+-]+/[a-z0-9.+-]+;base64,",
-    re.IGNORECASE,
-)
+_INLINED_DATA_URI_REGEXP = re.compile(r"data:(?!image/)[a-z0-9.+-]+/[a-z0-9.+-]+;base64,", re.IGNORECASE)
 _CSS_EXPRESSION_REGEXP = re.compile(r"expression\s*\(.{0,1024}?\)", re.DOTALL | re.IGNORECASE)
 
 
@@ -3052,11 +2907,7 @@ class _MHTMLCleaner(Cleaner):
     allow_frame_documents: bool = False
 
     def __init__(
-        self,
-        allow_inline_scripts: bool,
-        allow_inline_styles: bool,
-        allow_external_stylesheets: bool,
-        **options: Any,
+        self, allow_inline_scripts: bool, allow_inline_styles: bool, allow_external_stylesheets: bool, **options: Any
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.allow_inline_scripts = allow_inline_scripts
@@ -3079,12 +2930,7 @@ class _MHTMLCleaner(Cleaner):
             allowed_media_type = (
                 (
                     self.allow_inline_scripts
-                    and media_type
-                    in {
-                        "application/javascript",
-                        "application/x-javascript",
-                        "text/javascript",
-                    }
+                    and media_type in {"application/javascript", "application/x-javascript", "text/javascript"}
                 )
                 or (self.allow_inline_styles and media_type == "text/css")
                 or (media_type.startswith("image/") and media_type != "image/svg+xml")
@@ -3226,12 +3072,7 @@ class HTMLProcessor:
                 urls.update(self.css_processor.extract_urls(element.text))
         return {url for url in urls if url and not url.lower().startswith("data:")}
 
-    def rewrite_html(
-        self,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def rewrite_html(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Rewrite assets in HTML and sanitize the result when configured."""
         try:
             tree = self.parse_basic_html(content)
@@ -3362,18 +3203,10 @@ class HTMLProcessor:
         scripts_enabled = self.config.include_scripts and not self.config.remove_scripts
         meta = etree.Element("meta")
         meta.set("http-equiv", "content-security-policy")
-        meta.set(
-            "content",
-            DEFAULT_CSP + (JS_ENABLED_CSP if scripts_enabled else JS_DISABLED_CSP),
-        )
+        meta.set("content", DEFAULT_CSP + (JS_ENABLED_CSP if scripts_enabled else JS_DISABLED_CSP))
         head.insert(0, meta)
 
-    def _rewrite_url(
-        self,
-        url: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def _rewrite_url(self, url: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Return an inlined data URI or a normalized URL for an HTML attribute."""
         value = url.strip()
         if not value:
@@ -3382,12 +3215,7 @@ class HTMLProcessor:
             return ""
         return resolve_resource_url(value, base_url, resource_map, self.config)
 
-    def _rewrite_with_regex(
-        self,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def _rewrite_with_regex(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Regex-only URL rewrite retained for compatibility and parse recovery."""
         pattern = re.compile(
             r"(?P<prefix>\b(?:src|href|poster|background|action|data)\s*=\s*)"
@@ -3403,22 +3231,12 @@ class HTMLProcessor:
             content,
         )
 
-    def _rewrite_with_regex_fallback(
-        self,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> str:
+    def _rewrite_with_regex_fallback(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Alias kept for backwards compatibility with the original scripts."""
         rewritten = self._rewrite_with_regex(content, base_url, resource_map)
         if not self.config.sanitize_html:
             return rewritten
-        rewritten = re.sub(
-            r"\s+on[a-z]+\s*=\s*([\"']).*?\1",
-            "",
-            rewritten,
-            flags=re.IGNORECASE | re.DOTALL,
-        )
+        rewritten = re.sub(r"\s+on[a-z]+\s*=\s*([\"']).*?\1", "", rewritten, flags=re.IGNORECASE | re.DOTALL)
         return re.sub(
             r"\b(href|src|action)\s*=\s*([\"'])\s*(?:javascript|vbscript):.*?\2",
             r'\1=""',
@@ -3500,10 +3318,7 @@ class MHTMLConverter:
         self.logger.close()
 
     def convert(
-        self,
-        mhtml_data: bytes | str,
-        base_url: str | None = None,
-        progress_callback: ProgressCallback | None = None,
+        self, mhtml_data: bytes | str, base_url: str | None = None, progress_callback: ProgressCallback | None = None
     ) -> tuple[bytes, dict[str, Any]]:
         """Convert in-memory MHTML data to HTML bytes and a metadata dictionary.
 
@@ -3519,11 +3334,7 @@ class MHTMLConverter:
         finally:
             self.logger.set_progress_callback(previous_callback)
 
-    def _convert(
-        self,
-        mhtml_data: bytes | str,
-        base_url: str | None,
-    ) -> tuple[bytes, dict[str, Any]]:
+    def _convert(self, mhtml_data: bytes | str, base_url: str | None) -> tuple[bytes, dict[str, Any]]:
         raw_data = mhtml_data.encode(self.config.encoding) if isinstance(mhtml_data, str) else mhtml_data
         if len(raw_data) > self.config.max_input_size:
             msg = f"MHTML input exceeds the {self.config.max_input_size}-byte limit"
@@ -3544,10 +3355,7 @@ class MHTMLConverter:
             self.logger.exception("MHTML parsing or input plugin failed")
             parse_error = error
 
-        if main_resource is None or main_resource.resource_type not in {
-            ResourceType.HTML,
-            ResourceType.CSS,
-        }:
+        if main_resource is None or main_resource.resource_type not in {ResourceType.HTML, ResourceType.CSS}:
             # The stdlib MIME parser found nothing presentable; the
             # state-machine parser survives mislabeled or broken archives.
             try:
@@ -3557,29 +3365,21 @@ class MHTMLConverter:
                     parse_error = robust_error
             else:
                 if robust_main.resource_type == ResourceType.HTML:
-                    main_resource, resources, metadata = (
-                        robust_main,
-                        robust_resources,
-                        robust_metadata,
-                    )
+                    main_resource, resources, metadata = (robust_main, robust_resources, robust_metadata)
                     parse_error = None
 
         if main_resource is None:
             if not self.config.error_recovery:
                 raise (parse_error if parse_error is not None else ValueError("Invalid MHTML data"))
             return self._fallback_conversion(
-                raw_data,
-                parse_error if parse_error is not None else ValueError("Invalid MHTML data"),
+                raw_data, parse_error if parse_error is not None else ValueError("Invalid MHTML data")
             )
 
         parsed = _ParsedDocument(main_resource, resources, metadata)
         return self._convert_parsed(len(raw_data), parsed, base_url)
 
     def _convert_parsed(
-        self,
-        input_size: int,
-        parsed: _ParsedDocument,
-        base_url: str | None,
+        self, input_size: int, parsed: _ParsedDocument, base_url: str | None
     ) -> tuple[bytes, dict[str, Any]]:
         main_resource = parsed.main_resource
         resolved_base = self._resolve_base_url(base_url, main_resource.url)
@@ -3599,12 +3399,7 @@ class MHTMLConverter:
             self.logger.warning("Anomalies recovered from: {}", conversion_anomalies)
 
         self.logger.log_progress("Rewriting main content", 0.6)
-        output = self._render_main_resource(
-            main_resource,
-            main_content,
-            resolved_base,
-            resource_map,
-        )
+        output = self._render_main_resource(main_resource, main_content, resolved_base, resource_map)
         output = self._run_after_convert_plugins(output, parsed.metadata)
         validation = self._validate_output(output, main_resource.resource_type)
         page_title, page_favicons = self._extract_page_details(output, main_resource.resource_type)
@@ -3639,11 +3434,7 @@ class MHTMLConverter:
         return "http://localhost/"
 
     def _render_main_resource(
-        self,
-        main_resource: Resource,
-        content: str,
-        base_url: str,
-        resource_map: dict[str, Resource],
+        self, main_resource: Resource, content: str, base_url: str, resource_map: dict[str, Resource]
     ) -> bytes:
         """Rewrite a main HTML/CSS part and encode its output."""
         if main_resource.resource_type == ResourceType.HTML:
@@ -3680,9 +3471,7 @@ class MHTMLConverter:
 
         with source.open("rb") as input_file:
             result, metadata = self.convert(
-                input_file.read(self.config.max_input_size + 1),
-                base_url=base_url,
-                progress_callback=progress_callback,
+                input_file.read(self.config.max_input_size + 1), base_url=base_url, progress_callback=progress_callback
             )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("wb") as output_file:
@@ -3713,19 +3502,11 @@ class MHTMLConverter:
             if len(input_buffer) > self.config.max_input_size:
                 msg = f"MHTML input exceeds the {self.config.max_input_size}-byte limit"
                 raise ValueError(msg)
-        result, metadata = self.convert(
-            bytes(input_buffer),
-            base_url=base_url,
-            progress_callback=progress_callback,
-        )
+        result, metadata = self.convert(bytes(input_buffer), base_url=base_url, progress_callback=progress_callback)
         destination.writelines(self._chunks(result))
         return metadata
 
-    def iter_convert(
-        self,
-        mhtml_data: bytes | str,
-        base_url: str | None = None,
-    ) -> Iterator[bytes]:
+    def iter_convert(self, mhtml_data: bytes | str, base_url: str | None = None) -> Iterator[bytes]:
         """Yield the converted output in ``chunk_size`` byte pieces."""
         output, _metadata = self.convert(mhtml_data, base_url=base_url)
         yield from self._chunks(output)
@@ -3743,20 +3524,13 @@ class MHTMLConverter:
         previous_callback = self.logger.progress_callback
         self.logger.set_progress_callback(callback)
         try:
-            parsed = _ParsedDocument(
-                main_resource,
-                resources,
-                metadata or {"content_type": main_resource.content_type},
-            )
+            parsed = _ParsedDocument(main_resource, resources, metadata or {"content_type": main_resource.content_type})
             return self._convert_parsed(0, parsed, base_url)
         finally:
             self.logger.set_progress_callback(previous_callback)
 
     def _collect_unfound_resources(
-        self,
-        assets: Iterable[str],
-        base_url: str,
-        resource_map: dict[str, Resource],
+        self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource]
     ) -> list[str]:
         """Report referenced assets neither the archive nor fetches provided."""
         unfound = sorted(
@@ -3769,18 +3543,11 @@ class MHTMLConverter:
             if url not in resource_map
         )
         if unfound:
-            self.logger.warning(
-                "References not found in the archive (left as-is): {}",
-                ", ".join(unfound),
-            )
+            self.logger.warning("References not found in the archive (left as-is): {}", ", ".join(unfound))
         return unfound
 
     def _rewrite_frame_resources(
-        self,
-        assets: Iterable[str],
-        base_url: str,
-        resource_map: dict[str, Resource],
-        seen: set[int],
+        self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource], seen: set[int]
     ) -> None:
         """Recursively rewrite embedded HTML documents (iframes, objects).
 
@@ -3811,9 +3578,7 @@ class MHTMLConverter:
             resource.size = len(resource.content)
 
     def _extract_page_details(
-        self,
-        output: bytes,
-        resource_type: ResourceType,
+        self, output: bytes, resource_type: ResourceType
     ) -> tuple[str | None, list[dict[str, Any]]]:
         """Extract the document title and favicon links from rendered output."""
         if resource_type != ResourceType.HTML or not self.config.metadata_extraction:
@@ -3850,11 +3615,7 @@ class MHTMLConverter:
                 raise TypeError(msg)
         return data
 
-    def _run_after_convert_plugins(
-        self,
-        output: bytes,
-        metadata: dict[str, Any],
-    ) -> bytes:
+    def _run_after_convert_plugins(self, output: bytes, metadata: dict[str, Any]) -> bytes:
         """Run each plugin's output hook in registration order."""
         for plugin in self.config.plugins:
             output = plugin.after_convert(output, metadata)
@@ -3863,11 +3624,7 @@ class MHTMLConverter:
                 raise TypeError(msg)
         return output
 
-    def _normalize_resource_map(
-        self,
-        resources: dict[str, Resource],
-        base_url: str,
-    ) -> dict[str, Resource]:
+    def _normalize_resource_map(self, resources: dict[str, Resource], base_url: str) -> dict[str, Resource]:
         """Canonicalize MIME resource keys and apply custom resource handlers."""
         normalized: dict[str, Resource] = {}
         transformed_by_id: dict[int, Resource] = {}
@@ -3887,11 +3644,7 @@ class MHTMLConverter:
                     normalized[self.resource_manager.normalize_url(resource.url, base_url)] = transformed
         return normalized
 
-    def _extract_main_asset_urls(
-        self,
-        main_resource: Resource,
-        content: str,
-    ) -> set[str]:
+    def _extract_main_asset_urls(self, main_resource: Resource, content: str) -> set[str]:
         """Discover fetchable HTML/CSS assets, excluding ordinary anchor links."""
         if main_resource.resource_type == ResourceType.HTML:
             return self.html_processor.extract_resource_urls(content)
@@ -3899,12 +3652,7 @@ class MHTMLConverter:
             return self.css_processor.extract_urls(content)
         return set()
 
-    def _fetch_missing_resources(
-        self,
-        urls: set[str],
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> None:
+    def _fetch_missing_resources(self, urls: set[str], base_url: str, resource_map: dict[str, Resource]) -> None:
         """Fetch external assets only when not already present in the MIME map."""
         missing = [
             self.resource_manager.normalize_url(url, base_url)
@@ -3915,10 +3663,7 @@ class MHTMLConverter:
         resource_map.update((url, resource) for url, resource in fetched.items() if resource is not None)
 
     def _fetch_nested_css_resources(
-        self,
-        main_resource: Resource,
-        resource_map: dict[str, Resource],
-        base_url: str,
+        self, main_resource: Resource, resource_map: dict[str, Resource], base_url: str
     ) -> None:
         """Resolve nested CSS URLs/imports iteratively up to the configured depth."""
         css_resources = [
@@ -3939,10 +3684,7 @@ class MHTMLConverter:
             css_resources.extend(resource for resource in added if resource.resource_type == ResourceType.CSS)
 
     def _find_missing_css_urls(
-        self,
-        css_resources: Iterable[Resource],
-        resource_map: dict[str, Resource],
-        fallback_base: str,
+        self, css_resources: Iterable[Resource], resource_map: dict[str, Resource], fallback_base: str
     ) -> set[str]:
         """Collect uncached CSS URLs with each stylesheet's own base URL."""
         pending: set[str] = set()
@@ -3954,12 +3696,7 @@ class MHTMLConverter:
                     pending.add(normalized)
         return pending
 
-    def _fetch_resource_batch(
-        self,
-        urls: set[str],
-        base_url: str,
-        resource_map: dict[str, Resource],
-    ) -> list[Resource]:
+    def _fetch_resource_batch(self, urls: set[str], base_url: str, resource_map: dict[str, Resource]) -> list[Resource]:
         """Fetch unresolved CSS dependencies and add successful responses to the map."""
         fetched = self.resource_manager.process_resources_parallel(sorted(urls), base_url)
         added = [resource for resource in fetched.values() if resource is not None]
@@ -3981,23 +3718,14 @@ class MHTMLConverter:
                 transformed[id(resource)] = replacement
             resource_map[key] = replacement
 
-    def _rewrite_css_resources(
-        self,
-        resource_map: dict[str, Resource],
-        base_url: str,
-    ) -> None:
+    def _rewrite_css_resources(self, resource_map: dict[str, Resource], base_url: str) -> None:
         """Rewrite CSS assets recursively, guarding cycles and import depth."""
         state = _CSSRewriteState(resource_map, base_url)
         for resource in self._unique_resources(resource_map.values()):
             if resource.resource_type == ResourceType.CSS:
                 self._rewrite_css_resource(resource, state, 0)
 
-    def _rewrite_css_resource(
-        self,
-        resource: Resource,
-        state: _CSSRewriteState,
-        depth: int,
-    ) -> None:
+    def _rewrite_css_resource(self, resource: Resource, state: _CSSRewriteState, depth: int) -> None:
         """Rewrite one stylesheet after rewriting mapped CSS dependencies."""
         identity = id(resource)
         if identity in state.processed or identity in state.visiting:
@@ -4009,24 +3737,13 @@ class MHTMLConverter:
             self._rewrite_css_dependencies(css_text, state, css_base, depth)
 
         safe_map = {key: value for key, value in state.resource_map.items() if id(value) not in state.visiting}
-        rewritten = self.css_processor.rewrite_css(
-            css_text,
-            css_base,
-            safe_map,
-            depth=depth,
-        )
+        rewritten = self.css_processor.rewrite_css(css_text, css_base, safe_map, depth=depth)
         resource.content = rewritten.encode(self.config.encoding, errors="replace")
         resource.size = len(resource.content)
         state.visiting.remove(identity)
         state.processed.add(identity)
 
-    def _rewrite_css_dependencies(
-        self,
-        css_text: str,
-        state: _CSSRewriteState,
-        css_base: str,
-        depth: int,
-    ) -> None:
+    def _rewrite_css_dependencies(self, css_text: str, state: _CSSRewriteState, css_base: str, depth: int) -> None:
         """Rewrite all mapped stylesheet dependencies before their parent."""
         for raw_url in self.css_processor.extract_urls(css_text):
             normalized = self.resource_manager.normalize_url(raw_url, css_base)
@@ -4039,11 +3756,7 @@ class MHTMLConverter:
         content_type = resource.headers.get("Content-Type", resource.content_type)
         return self.parser.decode_text(resource.content, content_type)
 
-    def _validate_output(
-        self,
-        output: bytes,
-        resource_type: ResourceType,
-    ) -> dict[str, Any]:
+    def _validate_output(self, output: bytes, resource_type: ResourceType) -> dict[str, Any]:
         """Validate generated HTML/CSS and return actionable diagnostics."""
         if not self.config.validation:
             return {"enabled": False, "valid": True, "errors": []}
@@ -4058,22 +3771,14 @@ class MHTMLConverter:
             errors = []
         return {"enabled": True, "valid": not errors, "errors": errors}
 
-    def _fallback_conversion(
-        self,
-        data: bytes,
-        error: Exception,
-    ) -> tuple[bytes, dict[str, Any]]:
+    def _fallback_conversion(self, data: bytes, error: Exception) -> tuple[bytes, dict[str, Any]]:
         """Recover invalid MHTML into safe HTML rather than returning a broken MIME file."""
         text = data.decode(self.config.encoding, errors="replace")
         start = text.lower().find("<html")
         end = text.lower().rfind("</html>")
         if 0 <= start <= end:
             recovered = text[start : end + len("</html>")]
-            safe_html = self.html_processor.rewrite_html(
-                recovered,
-                "http://localhost/",
-                {},
-            )
+            safe_html = self.html_processor.rewrite_html(recovered, "http://localhost/", {})
             output = safe_html.encode(self.config.encoding, errors="replace")
         else:
             safe_text = html_stdlib.escape(text, quote=False)
@@ -4149,10 +3854,7 @@ def parse(data: str | bytes | bytearray | Path) -> Mhtml:
     return RobustMHTMLParser().parse_to_mhtml(data)
 
 
-def convert(
-    mhtml: str | bytes | bytearray | Path | Mhtml,
-    config: ConverterConfig | None = None,
-) -> PageData:
+def convert(mhtml: str | bytes | bytearray | Path | Mhtml, config: ConverterConfig | None = None) -> PageData:
     """Convert an MHTML archive (or a parsed :class:`Mhtml`) into one HTML page.
 
     Returns a :class:`PageData` with the HTML, the title, the references that
@@ -4190,9 +3892,7 @@ def convert(
 
 
 def convert_file(
-    input_path: str | Path,
-    output_path: str | Path | None = None,
-    config: ConverterConfig | None = None,
+    input_path: str | Path, output_path: str | Path | None = None, config: ConverterConfig | None = None
 ) -> Path:
     """Convert one archive and return the path of the written HTML file."""
     config = config or ConverterConfig()
@@ -4472,12 +4172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     break
             else:
                 successes += 1
-                logger.info(
-                    "converted {} -> {} ({} bytes)",
-                    input_path,
-                    output_path,
-                    metadata["output_size"],
-                )
+                logger.info("converted {} -> {} ({} bytes)", input_path, output_path, metadata["output_size"])
 
     if not arguments.quiet:
         logger.info("{} file(s) converted, {} failure(s)", successes, failures)

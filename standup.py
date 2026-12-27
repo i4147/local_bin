@@ -1,8 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Assemble a local, multi-repository standup summary.
+"""
+Assemble a local, multi-repository standup summary.
 
-Requires Python 3.11+ and Git. The GitHub CLI (gh) is optional.
+Requires Python 3.11+ and Git.
+The GitHub CLI (gh) is optional.
+
 """
 
 from __future__ import annotations
@@ -22,18 +25,7 @@ import tempfile
 from typing import Any
 from urllib.parse import urlsplit
 
-
-SKIP_DIRS: set[str] = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".venv",
-    "venv",
-    "node_modules",
-    "build",
-    "dist",
-    "__pycache__",
-}
+SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
 WIP_RE = re.compile(r"(?i)(?:^|\b)(?:wip|work in progress)(?:\b|:)")
 PR_RE = re.compile(r"\(#(\d+)\)")
 TRAILER_RE = re.compile(r"(?im)^Blocked-by:\s*(.+?)\s*$")
@@ -65,20 +57,10 @@ class Item:
     url: str | None = None
 
 
-def run(
-    args: list[str],
-    *,
-    cwd: Path | None = None,
-    timeout: float = 5,
-) -> subprocess.CompletedProcess[bytes] | None:
+def run(args: list[str], *, cwd: Path | None = None, timeout: float = 5) -> subprocess.CompletedProcess[bytes] | None:
     try:
         return subprocess.run(
-            args,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
+            args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -96,10 +78,7 @@ def git_text(repo: Path, *args: str, timeout: float = 5) -> str | None:
 
 
 def common_git_dir(path: Path) -> str | None:
-    result = run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=path,
-    )
+    result = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=path)
     if result is None or result.returncode:
         result = run(["git", "rev-parse", "--git-common-dir"], cwd=path)
     if result is None or result.returncode:
@@ -189,10 +168,7 @@ def discover_repos(root: Path, max_depth: int) -> list[Repo]:
             for name in dirs
             if name not in SKIP_DIRS
             and not (path / name).is_symlink()
-            and not is_ignored(
-                (path / name).relative_to(root).as_posix(),
-                patterns,
-            )
+            and not is_ignored((path / name).relative_to(root).as_posix(), patterns)
         ]
 
         if depth > max_depth:
@@ -243,10 +219,7 @@ def parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime:
         return datetime.combine(now.date(), time.min, tzinfo=local_tz)
 
     # "yesterday 18:00", "today 9am"
-    match = re.fullmatch(
-        r"(yesterday|today)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?",
-        lowered,
-    )
+    match = re.fullmatch(r"(yesterday|today)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", lowered)
     if match:
         day_word, hour_text, minute_text, meridiem = match.groups()
         hour = int(hour_text)
@@ -308,13 +281,7 @@ def read_commits(repo: Repo, since: datetime, author_email: str) -> list[Commit]
     # timestamp and email are checked again below.
     git_since = since.astimezone(timezone.utc).isoformat()
     result = run(
-        [
-            "git",
-            "log",
-            "--no-merges",
-            f"--since={git_since}",
-            "--format=%H%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00",
-        ],
+        ["git", "log", "--no-merges", f"--since={git_since}", "--format=%H%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00"],
         cwd=repo.path,
         timeout=10,
     )
@@ -359,17 +326,7 @@ def gh_pull_requests(repo: Repo) -> list[dict[str, Any]]:
     if shutil.which("gh") is None:
         return []
     result = run(
-        [
-            "gh",
-            "pr",
-            "list",
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            "number,title,labels,url",
-        ],
+        ["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,url"],
         cwd=repo.path,
         timeout=1.5,
     )
@@ -449,16 +406,13 @@ def render_text(sections: dict[str, list[Item]]) -> str:
 
 def render_json(sections: dict[str, list[Item]]) -> str:
     return json.dumps(
-        {heading: [asdict(item) for item in items] for heading, items in sections.items()},
-        indent=2,
-        ensure_ascii=False,
+        {heading: [asdict(item) for item in items] for heading, items in sections.items()}, indent=2, ensure_ascii=False
     )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="standup",
-        description="Summarize your recent work across local Git repositories.",
+        prog="standup", description="Summarize your recent work across local Git repositories."
     )
     parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="Directory to search (default: current directory)."
@@ -491,9 +445,11 @@ def main() -> int:
         since = (
             now - parse_window(args.window)
             if args.window
-            else parse_datetime(args.since, now.tzinfo, now)
-            if args.since
-            else datetime.combine(now.date(), time.min, tzinfo=now.tzinfo)
+            else (
+                parse_datetime(args.since, now.tzinfo, now)
+                if args.since
+                else datetime.combine(now.date(), time.min, tzinfo=now.tzinfo)
+            )
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -504,11 +460,7 @@ def main() -> int:
 
     repos = discover_repos(root, args.max_depth)
     prior_state = {} if args.no_state else load_state(state_path(root))
-    sections: dict[str, list[Item]] = {
-        "Done": [],
-        "In progress": [],
-        "Blocked": [],
-    }
+    sections: dict[str, list[Item]] = {"Done": [], "In progress": [], "Blocked": []}
     updated_state = dict(prior_state)
 
     if args.redact_paths:

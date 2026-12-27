@@ -1,30 +1,34 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""tokei.py -- count code, quickly. A single-file, stdlib-only reimplementation of tokei.
+"""
+tokei.py -- count code, quickly.
+A single-file, stdlib-only reimplementation of tokei.
 
-tokei (https://github.com/XAMPPRocky/tokei) counts files, lines, code, comments
-and blank lines, grouped by language. This Python 3.11+ port reproduces its
-counting model and terminal table:
+tokei (https://github.com/XAMPPRocky/tokei) counts files, lines, code,
+comments and blank lines, grouped by language.
+This Python 3.11+ port reproduces its counting model and terminal
+table:
 
-  * multi-line and nested block comments (Rust, Haskell, Scala, Kotlin, ...)
-  * comment markers inside string literals are not miscounted
-  * raw/verbatim string prefixes (Python r"", Rust r#"..."#, C# @"...")
-  * column-anchored comments (Ruby =begin/=end, Perl POD)
-  * lines containing both code and comments count as code (tokei's rule)
-  * blank-looking lines inside block comments count as comments, while lines
-    inside multi-line strings count as code -- so Python docstrings are code,
-    exactly like tokei
+* multi-line and nested block comments (Rust, Haskell, Scala, Kotlin,
+...) * comment markers inside string literals are not miscounted *
+raw/verbatim string prefixes (Python r"", Rust r#"..."#, C# @"...") *
+column-anchored comments (Ruby =begin/=end, Perl POD) * lines
+containing both code and comments count as code (tokei's rule) *
+blank-looking lines inside block comments count as comments, while
+lines inside multi-line strings count as code -- so Python docstrings
+are code, exactly like tokei
 
-It respects .gitignore/.ignore/.tokeignore files (including those in parent
-directories up to the repository root), skips hidden files and .git by default,
-detects languages by extension, filename or shebang line, and can count in
-parallel worker processes.
+It respects .gitignore/.ignore/.tokeignore files (including those in
+parent directories up to the repository root), skips hidden files and
+.git by default, detects languages by extension, filename or shebang
+line, and can count in parallel worker processes.
 
 Usage:
     python tokei.py [options] [PATH]...
+    Differences from Rust tokei: ~85 languages instead of 200+, no
+    literate-code child-language accounting (Markdown code blocks),
+    and extra CSV/TOML outputs.
 
-Differences from Rust tokei: ~85 languages instead of 200+, no literate-code
-child-language accounting (Markdown code blocks), and extra CSV/TOML outputs.
 """
 
 from __future__ import annotations
@@ -44,7 +48,6 @@ import sys
 from typing import Any, Literal, TypeAlias
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -189,13 +192,7 @@ class Parser:
                     code += 1
                 else:
                     blanks += 1
-            return Stats(
-                files=1,
-                lines=code + comments + blanks,
-                code=code,
-                comments=comments,
-                blanks=blanks,
-            )
+            return Stats(files=1, lines=code + comments + blanks, code=code, comments=comments, blanks=blanks)
 
         st = _ParseState()
         for ln in _split_lines(text):
@@ -207,13 +204,7 @@ class Parser:
                 comments += 1
             else:
                 blanks += 1
-        return Stats(
-            files=1,
-            lines=code + comments + blanks,
-            code=code,
-            comments=comments,
-            blanks=blanks,
-        )
+        return Stats(files=1, lines=code + comments + blanks, code=code, comments=comments, blanks=blanks)
 
     # -- internals ------------------------------------------------------------ #
 
@@ -386,9 +377,7 @@ _PY_LIKE = Syntax(
     raw_indicator="rR",
 )
 _JS_LIKE = Syntax(
-    line_comment=("//",),
-    block_comment=(_b("/*", "*/"),),
-    quotes=(_q("`", multiline=True), _q('"'), _q("'")),
+    line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q("`", multiline=True), _q('"'), _q("'"))
 )
 _SHELL_LIKE = Syntax(line_comment=("#",), quotes=(_q("'", raw=True), _q('"')))
 _LISP_LIKE = Syntax(line_comment=(";",))
@@ -398,19 +387,7 @@ _GNULIKE = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),))
 _GNULIKE_Q = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'")))
 _PERL_POD = tuple(
     _b(t, "=cut", at_line_start=True)
-    for t in (
-        "=pod",
-        "=head1",
-        "=head2",
-        "=head3",
-        "=head4",
-        "=over",
-        "=item",
-        "=back",
-        "=begin",
-        "=for",
-        "=encoding",
-    )
+    for t in ("=pod", "=head1", "=head2", "=head3", "=head4", "=over", "=item", "=back", "=begin", "=for", "=encoding")
 )
 
 LANGUAGES: dict[LanguageName, Syntax] = {
@@ -426,11 +403,7 @@ LANGUAGES: dict[LanguageName, Syntax] = {
     "C#": Syntax(
         line_comment=("//",),
         block_comment=(_b("/*", "*/"),),
-        quotes=(
-            _q('@"', '"', raw=True, doubled=True, multiline=True),
-            _q('"'),
-            _q("'"),
-        ),
+        quotes=(_q('@"', '"', raw=True, doubled=True, multiline=True), _q('"'), _q("'")),
     ),
     "CMake": Syntax(line_comment=("#",), block_comment=(_b("#[[", "]]"),)),
     "Clojure": _LISP_LIKE,
@@ -467,14 +440,10 @@ LANGUAGES: dict[LanguageName, Syntax] = {
     ),
     "Dockerfile": Syntax(line_comment=("#",)),
     "Elixir": Syntax(
-        line_comment=("#",),
-        quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'")),
+        line_comment=("#",), quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'"))
     ),
     "Elm": Syntax(
-        line_comment=("--",),
-        block_comment=(_b("{-", "-}"),),
-        nested=True,
-        quotes=(_q('"', multiline=True),),
+        line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"', multiline=True),)
     ),
     "Emacs Lisp": _LISP_LIKE,
     "Erlang": Syntax(line_comment=("%",), quotes=(_q('"'),)),
@@ -496,27 +465,15 @@ LANGUAGES: dict[LanguageName, Syntax] = {
         line_comment=("//",),
         block_comment=(_b("/*", "*/"),),
         nested=True,
-        quotes=(
-            _q("'''", multiline=True, raw=True),
-            _q('"""', multiline=True, raw=True),
-            _q("'"),
-            _q('"'),
-        ),
+        quotes=(_q("'''", multiline=True, raw=True), _q('"""', multiline=True, raw=True), _q("'"), _q('"')),
     ),
     "HCL": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)),
     "HTML": _MARKUP,
-    "Haskell": Syntax(
-        line_comment=("--",),
-        block_comment=(_b("{-", "-}"),),
-        nested=True,
-        quotes=(_q('"'), _q("'")),
-    ),
+    "Haskell": Syntax(line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"'), _q("'"))),
     "INI": Syntax(line_comment=(";", "#")),
     "Ignore": Syntax(line_comment=("#",)),
     "Java": Syntax(
-        line_comment=("//",),
-        block_comment=(_b("/*", "*/"),),
-        quotes=(_q('"""', multiline=True), _q('"'), _q("'")),
+        line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"""', multiline=True), _q('"'), _q("'"))
     ),
     "JavaScript": _JS_LIKE,
     "JSON": Syntax(),
@@ -558,24 +515,12 @@ LANGUAGES: dict[LanguageName, Syntax] = {
     "OCaml": Syntax(block_comment=(_b("(*", "*)"),), nested=True, quotes=(_q('"'),)),
     "Objective-C": _C_LIKE,
     "Objective-C++": _C_LIKE,
-    "Pascal": Syntax(
-        line_comment=("//",),
-        block_comment=(
-            _b("{", "}"),
-            _b("(*", "*)"),
-        ),
-    ),
+    "Pascal": Syntax(line_comment=("//",), block_comment=(_b("{", "}"), _b("(*", "*)"))),
     "Perl": Syntax(line_comment=("#",), block_comment=_PERL_POD, quotes=(_q('"'), _q("'"))),
-    "PHP": Syntax(
-        line_comment=("//", "#"),
-        block_comment=(_b("/*", "*/"),),
-        quotes=(_q('"'), _q("'")),
-    ),
+    "PHP": Syntax(line_comment=("//", "#"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'"))),
     "Plain Text": Syntax(),
     "PowerShell": Syntax(
-        line_comment=("#",),
-        block_comment=(_b("<#", "#>"),),
-        quotes=(_q('"', esc="`"), _q("'", raw=True)),
+        line_comment=("#",), block_comment=(_b("<#", "#>"),), quotes=(_q('"', esc="`"), _q("'", raw=True))
     ),
     "Protobuf": _GNULIKE_Q,
     "Python": _PY_LIKE,
@@ -608,12 +553,7 @@ LANGUAGES: dict[LanguageName, Syntax] = {
     "Shell": _SHELL_LIKE,
     "Solidity": _GNULIKE_Q,
     "Svelte": Syntax(
-        line_comment=("//",),
-        block_comment=(
-            _b("<!--", "-->"),
-            _b("/*", "*/"),
-        ),
-        quotes=(_q('"'), _q("'")),
+        line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))
     ),
     "Swift": Syntax(
         line_comment=("//",),
@@ -626,26 +566,14 @@ LANGUAGES: dict[LanguageName, Syntax] = {
     "Terraform": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)),
     "TOML": Syntax(
         line_comment=("#",),
-        quotes=(
-            _q('"""', multiline=True),
-            _q("'''", multiline=True, raw=True),
-            _q('"'),
-            _q("'", raw=True),
-        ),
+        quotes=(_q('"""', multiline=True), _q("'''", multiline=True, raw=True), _q('"'), _q("'", raw=True)),
     ),
     "TSX": _JS_LIKE,
     "TypeScript": _JS_LIKE,
     "Verilog": _GNULIKE,
     "VHDL": Syntax(line_comment=("--",)),
     "Vim Script": Syntax(line_comment=('"',)),
-    "Vue": Syntax(
-        line_comment=("//",),
-        block_comment=(
-            _b("<!--", "-->"),
-            _b("/*", "*/"),
-        ),
-        quotes=(_q('"'), _q("'")),
-    ),
+    "Vue": Syntax(line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))),
     "XML": _MARKUP,
     "YAML": Syntax(line_comment=("#",), quotes=(_q("'", raw=True), _q('"'))),
     "Zig": Syntax(line_comment=("//",)),
@@ -667,21 +595,7 @@ _ext("Bazel", "bzl", "bazel")
 _ext("Batch", "bat", "cmd")
 _ext("C", "c")
 _ext("C Header", "h")
-_ext(
-    "C++",
-    "cpp",
-    "cc",
-    "cxx",
-    "c++",
-    "hpp",
-    "hh",
-    "hxx",
-    "ipp",
-    "tpp",
-    "inl",
-    "cppm",
-    "ixx",
-)
+_ext("C++", "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "ipp", "tpp", "inl", "cppm", "ixx")
 _ext("C#", "cs", "csx")
 _ext("CMake", "cmake")
 _ext("Clojure", "clj", "cljs", "cljc", "edn")
@@ -789,10 +703,7 @@ FILENAMES: dict[str, LanguageName] = {
 }
 
 # Filename prefixes (lowercased) -> language (Dockerfile.prod, Jenkinsfile.ci).
-FILENAME_PREFIXES: tuple[tuple[str, LanguageName], ...] = (
-    ("dockerfile", "Dockerfile"),
-    ("jenkinsfile", "Groovy"),
-)
+FILENAME_PREFIXES: tuple[tuple[str, LanguageName], ...] = (("dockerfile", "Dockerfile"), ("jenkinsfile", "Groovy"))
 
 # Shebang substrings for extensionless scripts; order matters ("pwsh" and
 # "bash" must be tested before "sh", since they contain it).
@@ -1064,13 +975,7 @@ def _walk_dir(root: Path, opts: Options, exclude: ExcludePatterns | None) -> Ite
                     active.append(ig)
         active_by_dir[dirpath] = active
 
-        def keep(
-            name: str,
-            is_dir: bool,
-            *,
-            _dir: Path = dirpath,
-            _active: list[IgnoreFile] = active,
-        ) -> bool:
+        def keep(name: str, is_dir: bool, *, _dir: Path = dirpath, _active: list[IgnoreFile] = active) -> bool:
             if name == ".git":
                 return False
             if not opts.hidden and name.startswith("."):
@@ -1118,9 +1023,7 @@ def _run_jobs(tasks: list[tuple[str, str]], opts: Options) -> list[tuple[str, st
     return [_count_one(t) for t in tasks]
 
 
-def gather(
-    opts: Options,
-) -> tuple[dict[str, Stats], dict[str, list[tuple[str, Stats]]], list[str]]:
+def gather(opts: Options) -> tuple[dict[str, Stats], dict[str, list[tuple[str, Stats]]], list[str]]:
     exclude = ExcludePatterns(opts.exclude) if opts.exclude else None
     tasks: list[tuple[str, str]] = []
     unknown: list[str] = []
@@ -1176,11 +1079,7 @@ def _total(results: dict[str, Stats]) -> Stats:
     return total
 
 
-def render_terminal(
-    results: dict[str, Stats],
-    reports: dict[str, list[tuple[str, Stats]]],
-    opts: Options,
-) -> str:
+def render_terminal(results: dict[str, Stats], reports: dict[str, list[tuple[str, Stats]]], opts: Options) -> str:
     "Render terminal."
     columns = _terminal_columns(opts)
     hdr_lang = columns - 67
@@ -1213,11 +1112,7 @@ def render_terminal(
     return "\n".join(out)
 
 
-def render_json(
-    results: dict[str, Stats],
-    reports: dict[str, list[tuple[str, Stats]]],
-    opts: Options,
-) -> str:
+def render_json(results: dict[str, Stats], reports: dict[str, list[tuple[str, Stats]]], opts: Options) -> str:
     "Render json."
     obj: dict[str, object] = {}
     for name in sorted(results):
@@ -1236,11 +1131,7 @@ def _key(s: str) -> str:
     return s if _BARE_KEY.match(s) else json.dumps(s, ensure_ascii=False)
 
 
-def render_yaml(
-    results: dict[str, Stats],
-    reports: dict[str, list[tuple[str, Stats]]],
-    opts: Options,
-) -> str:
+def render_yaml(results: dict[str, Stats], reports: dict[str, list[tuple[str, Stats]]], opts: Options) -> str:
     "Render yaml."
     lines: list[str] = []
     for name in sorted(results):
@@ -1256,11 +1147,7 @@ def render_yaml(
     return "\n".join(lines)
 
 
-def render_toml(
-    results: dict[str, Stats],
-    reports: dict[str, list[tuple[str, Stats]]],
-    opts: Options,
-) -> str:
+def render_toml(results: dict[str, Stats], reports: dict[str, list[tuple[str, Stats]]], opts: Options) -> str:
     "Render toml."
     blocks = []
     for name in sorted(results):
@@ -1271,11 +1158,7 @@ def render_toml(
     return "\n\n".join(blocks)
 
 
-def render_csv(
-    results: dict[str, Stats],
-    reports: dict[str, list[tuple[str, Stats]]],
-    opts: Options,
-) -> str:
+def render_csv(results: dict[str, Stats], reports: dict[str, list[tuple[str, Stats]]], opts: Options) -> str:
     "Render csv."
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")

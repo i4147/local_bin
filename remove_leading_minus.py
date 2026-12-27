@@ -1,13 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Remove leading '-' characters from every line of the given files, in place.
+"""
+Remove leading '-' characters from every line of the given files, in
+place.
 
 Usage:
-    python strip_plus.py [FILE_OR_DIR ...] [-j N]
+    python strip_plus.py [FILE_OR_DIR ...] [-j N] - With no arguments,
+    the current directory ('.') is walked recursively. - Directories
+    are always searched recursively. - Binary / non-UTF-8 files are
+    skipped with a warning.
 
-- With no arguments, the current directory ('.') is walked recursively.
-- Directories are always searched recursively.
-- Binary / non-UTF-8 files are skipped with a warning.
 """
 
 from __future__ import annotations
@@ -19,10 +21,6 @@ from typing import Iterable, Iterator, Optional
 
 
 def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
-    """Strip one leading '+' from each line of *path*, in place.
-
-    Returns (path, number_of_lines_changed, error_message_or_None).
-    """
     try:
         text = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError) as exc:
@@ -31,10 +29,10 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
     changed = 0
     out: list[str] = []
     for line in text.splitlines(keepends=True):
-        if line.startswith("-"):
+        if line.startswith("+"):
             out.append(line[1:])
             changed += 1
-        elif line.startswith("+"):
+        elif line.startswith("-"):
             print(line)
             continue
         else:
@@ -72,18 +70,8 @@ def iter_files(paths: Iterable[str]) -> Iterator[Path]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Remove leading '+' characters from lines of files (in place).")
-    ap.add_argument(
-        "paths",
-        nargs="*",
-        help="files or directories to process (default: '.')",
-    )
-    ap.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=None,
-        help="number of worker processes (default: CPU count)",
-    )
+    ap.add_argument("paths", nargs="*", help="files or directories to process (default: '.')")
+    ap.add_argument("-j", "--jobs", type=int, default=None, help="number of worker processes (default: CPU count)")
     args = ap.parse_args(argv)
 
     paths = args.paths or ["."]

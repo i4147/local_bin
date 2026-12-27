@@ -22,7 +22,6 @@ import tokenize
 from typing import NamedTuple
 import warnings
 
-
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")
 COOKIE = re.compile(r"^#.*?coding[:=][ \t]*[-\w.]+", re.ASCII)

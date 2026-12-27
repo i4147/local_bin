@@ -1,0 +1,107 @@
+#!/data/data/com.termux/files/usr/bin/env python
+import argparse
+import hashlib
+import sys
+import zlib
+
+
+class Checksum:
+    """Wrapper so zlib's CRC32/Adler-32 use the same update/hexdigest API as hashlib."""
+
+    def __init__(self, func, start):
+        self._func = func
+        self.value = start
+
+    def update(self, data):
+        self.value = self._func(data, self.value)
+
+    def hexdigest(self):
+        return f"{self.value & 0xFFFFFFFF:08x}"
+
+
+HASHERS = {
+    "md5": hashlib.md5,
+    "sha1": hashlib.sha1,
+    "sha224": hashlib.sha224,
+    "sha256": hashlib.sha256,
+    "sha384": hashlib.sha384,
+    "sha512": hashlib.sha512,
+    "sha3-224": hashlib.sha3_224,
+    "sha3-256": hashlib.sha3_256,
+    "sha3-384": hashlib.sha3_384,
+    "sha3-512": hashlib.sha3_512,
+    "blake2b-256": lambda: hashlib.blake2b(digest_size=32),
+    "blake2b-512": hashlib.blake2b,
+    "blake2s-256": hashlib.blake2s,
+    "crc32": lambda: Checksum(zlib.crc32, 0),
+    "adler32": lambda: Checksum(zlib.adler32, 1),
+}
+
+DEFAULT_ALGORITHMS = ["sha256", "blake2b-256"]
+CHUNK_SIZE = 1 << 20  # 1 MiB: fewer read calls than 64 KiB on large files
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Compute one or more file checksums in a single pass.",
+        epilog=(
+            "examples:\n"
+            "  %(prog)s file.iso\n"
+            "  %(prog)s file.iso -a sha512 blake2b-256 crc32\n"
+            "  %(prog)s file.iso --all\n"
+            "  %(prog)s backup.tar -a sha3-256 --chunk-size 4194304\n\n"
+            "notes:\n"
+            "  md5, sha1, and crc32 are fine for detecting accidental corruption\n"
+            "  but should not be used to verify deliberate tampering.\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("file", help="path to the file to hash")
+    parser.add_argument(
+        "-a",
+        "--algorithms",
+        nargs="+",
+        choices=sorted(HASHERS),
+        default=DEFAULT_ALGORITHMS,
+        metavar="ALG",
+        help=f"algorithms to use (default: {' '.join(DEFAULT_ALGORITHMS)})",
+    )
+    parser.add_argument("--all", action="store_true", help="use every supported algorithm")
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=CHUNK_SIZE,
+        metavar="BYTES",
+        help="read buffer size in bytes (default: 1048576)",
+    )
+    args = parser.parse_args()
+    if args.chunk_size <= 0:
+        parser.error("--chunk-size must be a positive integer")
+    if args.all:
+        args.algorithms = list(HASHERS)
+    return args
+
+
+def main():
+    args = parse_args()
+
+    # Create one hasher per selected algorithm, de-duplicated but order-preserving
+    names = list(dict.fromkeys(args.algorithms))
+    hashers = {name: HASHERS[name]() for name in names}
+
+    try:
+        with open(args.file, "rb") as f:
+            # One read per chunk, fed to every hasher
+            for block in iter(lambda: f.read(args.chunk_size), b""):
+                for h in hashers.values():
+                    h.update(block)
+    except OSError as e:
+        print(f"error: cannot read '{args.file}': {e.strerror}", file=sys.stderr)
+        sys.exit(1)
+
+    for name, h in hashers.items():
+        print(f"{name.upper():<13}: {h.hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

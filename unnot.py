@@ -26,7 +26,6 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-
 if sys.version_info >= (3, 12):
     from typing import override
 else:
@@ -166,11 +165,7 @@ def _strip_source(source: str) -> tuple[str, int]:
     return new_tree.code, stripper.stripped_count
 
 
-def _process_single_file(
-    path_str: str,
-    dry_run: bool,
-    cached_src_sha: str | None,
-) -> tuple[str, str, FileResult]:
+def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | None) -> tuple[str, str, FileResult]:
     """Worker function for ProcessPoolExecutor. Returns (file_key, src_sha256, result)."""
     path = Path(path_str)
     file_key = str(path.resolve())
@@ -178,24 +173,14 @@ def _process_single_file(
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        return (
-            file_key,
-            "",
-            FileResult(file=file_key, status="read-error", error=str(exc)),
-        )
+        return (file_key, "", FileResult(file=file_key, status="read-error", error=str(exc)))
 
     src_sha = _sha256_bytes(raw)
     if cached_src_sha is not None and cached_src_sha == src_sha:
         return (
             file_key,
             src_sha,
-            FileResult(
-                file=file_key,
-                status="unchanged-cached",
-                stripped=0,
-                src_sha256=src_sha,
-                out_sha256=src_sha,
-            ),
+            FileResult(file=file_key, status="unchanged-cached", stripped=0, src_sha256=src_sha, out_sha256=src_sha),
         )
 
     encoding = _detect_encoding(raw)
@@ -211,17 +196,9 @@ def _process_single_file(
     try:
         new_text, stripped_count = _strip_source(text)
     except cst.ParserSyntaxError as exc:
-        return (
-            file_key,
-            src_sha,
-            FileResult(file=file_key, status="parse-error", error=str(exc), src_sha256=src_sha),
-        )
+        return (file_key, src_sha, FileResult(file=file_key, status="parse-error", error=str(exc), src_sha256=src_sha))
     except Exception as exc:
-        return (
-            file_key,
-            src_sha,
-            FileResult(file=file_key, status="strip-error", error=str(exc), src_sha256=src_sha),
-        )
+        return (file_key, src_sha, FileResult(file=file_key, status="strip-error", error=str(exc), src_sha256=src_sha))
 
     out_bytes = new_text.encode(encoding)
     out_sha = _sha256_bytes(out_bytes)
@@ -230,13 +207,7 @@ def _process_single_file(
         return (
             file_key,
             src_sha,
-            FileResult(
-                file=file_key,
-                status="unchanged",
-                stripped=0,
-                src_sha256=src_sha,
-                out_sha256=out_sha,
-            ),
+            FileResult(file=file_key, status="unchanged", stripped=0, src_sha256=src_sha, out_sha256=out_sha),
         )
 
     if not dry_run:
@@ -373,13 +344,7 @@ def main() -> int:
                         and not args.dry_run
                         and src_sha
                         and res.status
-                        not in {
-                            "read-error",
-                            "encoding-error",
-                            "parse-error",
-                            "strip-error",
-                            "write-error",
-                        }
+                        not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}
                     ):
                         cache.put(fkey, src_sha, res)
 
@@ -423,13 +388,7 @@ def main() -> int:
                             and not args.dry_run
                             and src_sha
                             and res.status
-                            not in {
-                                "read-error",
-                                "encoding-error",
-                                "parse-error",
-                                "strip-error",
-                                "write-error",
-                            }
+                            not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}
                         ):
                             cache.put(fkey, src_sha, res)
 

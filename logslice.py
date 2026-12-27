@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Extract a time window from timestamped log files without modifying them."""
+"""
+Extract a time window from timestamped log files without modifying
+them.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -15,7 +19,6 @@ import sys
 from typing import Any, Callable, Iterable
 import warnings
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 
 READ_BUFFER: int = 4 * 1024 * 1024
 SAMPLE_LINES: int = 200
@@ -247,13 +250,7 @@ def _format_timestamp(value: datetime) -> str:
     return _to_utc(value).isoformat().replace("+00:00", "Z")
 
 
-def _sorted_seek_offset(
-    path: Path,
-    pattern: Pattern,
-    lower: datetime,
-    tz: timezone | ZoneInfo,
-    year: int,
-) -> int:
+def _sorted_seek_offset(path: Path, pattern: Pattern, lower: datetime, tz: timezone | ZoneInfo, year: int) -> int:
     """Binary-search a sampled-sorted file for the first record at/after lower."""
     size = path.stat().st_size
     lo, hi = 0, size
@@ -299,12 +296,7 @@ def _sorted_seek_offset(
 
 
 def _iter_records(
-    stream: Iterable[Any],
-    path: str,
-    pattern: Pattern,
-    tz: timezone | ZoneInfo,
-    year: int,
-    start_line: int = 1,
+    stream: Iterable[Any], path: str, pattern: Pattern, tz: timezone | ZoneInfo, year: int, start_line: int = 1
 ):
     current: Record | None = None
     line_number = start_line
@@ -437,10 +429,7 @@ def _print_stats(histogram: Counter) -> None:
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(
-        prog="logslice",
-        description="Cut a time window out of timestamped log files.",
-    )
+    parser = argparse.ArgumentParser(prog="logslice", description="Cut a time window out of timestamped log files.")
     parser.add_argument("files", nargs="+", help="log files to read")
     parser.add_argument("-s", "--since", help="inclusive start time (ISO, time-of-day, or relative duration)")
     parser.add_argument("-u", "--until", help="inclusive end time (ISO, time-of-day, or relative duration)")
@@ -508,11 +497,7 @@ def main(argv: list[str] | None = None) -> int:
         upper = None
         if args.since:
             lower = parse_boundary(
-                args.since,
-                pattern=detections[0][1],
-                tz=tz,
-                year=args.assume_year,
-                default_date=assumed_date,
+                args.since, pattern=detections[0][1], tz=tz, year=args.assume_year, default_date=assumed_date
             )
         if args.until:
             upper = parse_boundary(
@@ -527,10 +512,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--until is earlier than --since")
 
         for path, pattern, sample, _scores, _sorted, matches in detections:
-            print(
-                f"{path}: detected: {pattern.name} ({matches}/{len(sample)} sample lines)",
-                file=sys.stderr,
-            )
+            print(f"{path}: detected: {pattern.name} ({matches}/{len(sample)} sample lines)", file=sys.stderr)
 
         # File-level parallelism; results are combined deterministically afterward.
         futures = []

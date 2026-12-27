@@ -18,7 +18,6 @@ import tokenize
 from dh import atomic_write
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -422,11 +421,7 @@ def split_top_level_physical_lines(source: str) -> list[str]:
     return chunks
 
 
-def _find_hashes_outside_strings(
-    line: str,
-    *,
-    final_line_only: bool = False,
-) -> list[int]:
+def _find_hashes_outside_strings(line: str, *, final_line_only: bool = False) -> list[int]:
     """Return character offsets of top-level ``#`` outside string literals in ``line``."""
     positions: list[int] = []
     last_nl = line.rfind("\n") if final_line_only else -1
@@ -486,12 +481,7 @@ def _tokenize_clean(code: str) -> list[tokenize.TokenInfo] | None:
 
 
 def _reconstruct_slice(
-    code: str,
-    toks: Sequence[tokenize.TokenInfo],
-    start_idx: int,
-    end_idx: int,
-    *,
-    lines: Sequence[str] | None = None,
+    code: str, toks: Sequence[tokenize.TokenInfo], start_idx: int, end_idx: int, *, lines: Sequence[str] | None = None
 ) -> str:
     """Extract exact source substring spanning ``toks[start_idx : end_idx]``."""
     if lines is None:
@@ -524,10 +514,7 @@ def _compute_depths(toks: Sequence[tokenize.TokenInfo]) -> tuple[list[int], list
     return before, after
 
 
-def _find_lambda_colons(
-    toks: Sequence[tokenize.TokenInfo],
-    before: Sequence[int],
-) -> set[int]:
+def _find_lambda_colons(toks: Sequence[tokenize.TokenInfo], before: Sequence[int]) -> set[int]:
     """Return token indices of ``:`` that terminate ``lambda`` parameter lists."""
     colons: set[int] = set()
     n = len(toks)
@@ -544,10 +531,7 @@ def _find_lambda_colons(
 
 
 def _is_statement_if(
-    toks: Sequence[tokenize.TokenInfo],
-    before: Sequence[int],
-    lam_colons: set[int],
-    idx: int,
+    toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], idx: int
 ) -> int | None:
     """Return the suite ``:`` index if ``toks[idx]`` is a statement ``if``, else ``None``."""
     balance = 1
@@ -573,10 +557,7 @@ def _is_statement_if(
 
 
 def _find_header_colon(
-    toks: Sequence[tokenize.TokenInfo],
-    before: Sequence[int],
-    lam_colons: set[int],
-    start: int,
+    toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], start: int
 ) -> int | None:
     """Return the index of the first depth-0 non-lambda ``:`` after ``start``."""
     n = len(toks)
@@ -623,12 +604,7 @@ def _parse_header_probe(header_src: str) -> ast.Module | None:
 
 
 @functools.lru_cache(maxsize=8192)
-def _is_valid_simple_line(
-    stmt_src: str,
-    *,
-    is_split: bool = False,
-    from_comment: bool = False,
-) -> bool:
+def _is_valid_simple_line(stmt_src: str, *, is_split: bool = False, from_comment: bool = False) -> bool:
     """Return ``True`` if ``stmt_src`` parses as one or more valid simple statements."""
     if not stmt_src:
         return False
@@ -727,11 +703,7 @@ def _segment_simple_run(
                 continue
             src_ij = _reconstruct_slice(code, toks, i, j, lines=source_lines)
             splitting = (i > start) or (j < end)
-            if not _is_valid_simple_line(
-                src_ij,
-                is_split=splitting,
-                from_comment=(from_comment and first_piece),
-            ):
+            if not _is_valid_simple_line(src_ij, is_split=splitting, from_comment=(from_comment and first_piece)):
                 continue
             rest = solve(j, False)
             if rest is not None:
@@ -765,14 +737,7 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
     def flush_simple(upto: int) -> bool:
         """Segment and append any pending simple-statement tokens before ``upto``."""
         if simple_start < upto:
-            segs = _segment_simple_run(
-                code,
-                toks,
-                after,
-                simple_start,
-                upto,
-                from_comment=(from_comment and not out),
-            )
+            segs = _segment_simple_run(code, toks, after, simple_start, upto, from_comment=(from_comment and not out))
             if segs is None:
                 return False
             out.extend(segs)
@@ -841,12 +806,7 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
                     if _parse_header_probe(hdr_candidate) is not None:
                         if kw == "case":
                             if i == simple_start or flush_simple_possible(
-                                code,
-                                toks,
-                                after,
-                                simple_start,
-                                i,
-                                from_comment and not out,
+                                code, toks, after, simple_start, i, from_comment and not out
                             ):
                                 header_colon = c
                         elif (
@@ -854,14 +814,7 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
                             or c == n - 1
                         ) and (
                             i == simple_start
-                            or flush_simple_possible(
-                                code,
-                                toks,
-                                after,
-                                simple_start,
-                                i,
-                                from_comment and not out,
-                            )
+                            or flush_simple_possible(code, toks, after, simple_start, i, from_comment and not out)
                         ):
                             header_colon = c
 
@@ -884,21 +837,14 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
 
 
 def flush_simple_possible(
-    code: str,
-    toks: Sequence[tokenize.TokenInfo],
-    after: Sequence[int],
-    start: int,
-    upto: int,
-    from_comment: bool,
+    code: str, toks: Sequence[tokenize.TokenInfo], after: Sequence[int], start: int, upto: int, from_comment: bool
 ) -> bool:
     """Return ``True`` if ``toks[start:upto]`` can be segmented into valid simple statements."""
     return _segment_simple_run(code, toks, after, start, upto, from_comment=from_comment) is not None
 
 
 def extract_logical_chunks(
-    source_after_bridges: str,
-    *,
-    split_inline_comments: bool,
+    source_after_bridges: str, *, split_inline_comments: bool
 ) -> tuple[list[LogicalChunk], int] | None:
     """Segment pre-processed source into logical chunks.
 
@@ -924,10 +870,7 @@ def extract_logical_chunks(
             indent_hint = None
 
         def emit(
-            code: str,
-            inline_comment: str = "",
-            blank_lines_before: int = 0,
-            _indent_hint: int | None = indent_hint,
+            code: str, inline_comment: str = "", blank_lines_before: int = 0, _indent_hint: int | None = indent_hint
         ) -> None:
             chunks.append(
                 LogicalChunk(
@@ -951,8 +894,7 @@ def extract_logical_chunks(
 
         is_multiline_chunk = "\n" in stripped
         hashes = _find_hashes_outside_strings(
-            stripped,
-            final_line_only=(is_multiline_chunk and not split_inline_comments),
+            stripped, final_line_only=(is_multiline_chunk and not split_inline_comments)
         )
         if not hashes:
             segs = segment_code_chunk(stripped)
@@ -973,11 +915,7 @@ def extract_logical_chunks(
                     return None
                 for idx_s, s in enumerate(segs[:-1]):
                     emit(s, blank_lines_before=(blanks if idx_s == 0 else 0))
-                emit(
-                    segs[-1],
-                    inline_comment=comment_tail,
-                    blank_lines_before=(blanks if len(segs) == 1 else 0),
-                )
+                emit(segs[-1], inline_comment=comment_tail, blank_lines_before=(blanks if len(segs) == 1 else 0))
             continue
 
         # Collapsed-comment recovery mode
@@ -1117,11 +1055,7 @@ def _extract_expr_reads_and_attrs(
     return frozenset(loads), frozenset(attrs), frozenset(calls)
 
 
-def _extract_target_stores(
-    target: ast.AST,
-    stores: set[str],
-    expr_roots: list[ast.expr],
-) -> None:
+def _extract_target_stores(target: ast.AST, stores: set[str], expr_roots: list[ast.expr]) -> None:
     """Record stored names in ``stores`` and receiver expressions in ``expr_roots``."""
     if isinstance(target, ast.Name):
         stores.add(target.id)
@@ -1574,9 +1508,7 @@ def _can_pop_frame(frame: BlockFrame) -> bool:
 
 
 def _pop_frames_with_try_lift(
-    module_vars: frozenset[str],
-    stack: tuple[BlockFrame, ...],
-    target_depth: int,
+    module_vars: frozenset[str], stack: tuple[BlockFrame, ...], target_depth: int
 ) -> tuple[frozenset[str], tuple[BlockFrame, ...]]:
     """Pop frames down to ``target_depth``, lifting ``try`` variables to their parent frame."""
     cur_list = list(stack)
@@ -1588,30 +1520,20 @@ def _pop_frames_with_try_lift(
             if cur_list:
                 pf = cur_list[-1]
                 outer = _same_lexical_scope_vars(frozenset(mod_set), cur_list, len(cur_list) - 1)
-                cur_list[-1] = replace(
-                    pf,
-                    local_vars=pf.local_vars | (lifted - outer - pf.global_vars),
-                )
+                cur_list[-1] = replace(pf, local_vars=pf.local_vars | (lifted - outer - pf.global_vars))
             else:
                 mod_set.update(lifted)
     return frozenset(mod_set), tuple(cur_list)
 
 
-def _clear_read_vars(
-    stack: Sequence[BlockFrame],
-    reads: frozenset[str],
-) -> list[BlockFrame]:
+def _clear_read_vars(stack: Sequence[BlockFrame], reads: frozenset[str]) -> list[BlockFrame]:
     """Remove variables in ``reads`` from ``unread_writes`` across ``stack`` frames."""
     if not reads:
         return list(stack)
     return [replace(f, unread_writes=f.unread_writes - reads) if (f.unread_writes & reads) else f for f in stack]
 
 
-def _same_lexical_scope_vars(
-    module_vars: frozenset[str],
-    stack: Sequence[BlockFrame],
-    frame_idx: int,
-) -> set[str]:
+def _same_lexical_scope_vars(module_vars: frozenset[str], stack: Sequence[BlockFrame], frame_idx: int) -> set[str]:
     """Return variables already defined in the same Python lexical scope above ``stack[frame_idx]``."""
     pf = stack[frame_idx]
     if pf.kind in ("def", "async_def", "class"):
@@ -1628,11 +1550,7 @@ def _same_lexical_scope_vars(
     return res
 
 
-def _outer_defined_vars(
-    module_vars: frozenset[str],
-    stack: Sequence[BlockFrame],
-    upto: int,
-) -> set[str]:
+def _outer_defined_vars(module_vars: frozenset[str], stack: Sequence[BlockFrame], upto: int) -> set[str]:
     """Collect all variable names accessible in module + ``stack[:upto]``."""
     res = set(module_vars)
     for idx in range(upto):
@@ -1705,8 +1623,7 @@ def render_chunks(chunks: Sequence[LogicalChunk], indents: Sequence[int]) -> str
 
 
 def _build_lookahead_requirements(
-    parsed: Sequence[ParsedLine],
-    code_indices: Sequence[int],
+    parsed: Sequence[ParsedLine], code_indices: Sequence[int]
 ) -> tuple[list[bool], list[bool], list[bool], list[bool], list[bool]]:
     """Compute exact backward grammar-legality lookahead flags for each code step."""
     k_len = len(code_indices)
@@ -1773,13 +1690,7 @@ def infer_indents(
     if not code_indices:
         return [0] * len(chunks)
 
-    (
-        fut_func,
-        fut_async,
-        fut_loop,
-        fut_try,
-        fut_match,
-    ) = _build_lookahead_requirements(parsed, code_indices)
+    fut_func, fut_async, fut_loop, fut_try, fut_match = _build_lookahead_requirements(parsed, code_indices)
 
     init = SearchState(
         stack=(),
@@ -1869,11 +1780,7 @@ def infer_indents(
                             indents=st.indents + (d_dec,),
                         )
                     )
-                elif pl.kind == "primary" and pl.subkind in (
-                    "def",
-                    "async_def",
-                    "class",
-                ):
+                elif pl.kind == "primary" and pl.subkind in ("def", "async_def", "class"):
                     dec_bonus = 10.0
                     if pl.subkind in ("def", "async_def") and d_dec > 0 and st.stack[d_dec - 1].kind == "class":
                         if pl.is_method_def or st.pending_method_dec:
@@ -1925,11 +1832,7 @@ def infer_indents(
             if depth > 0 and st.stack[-1].kind == "match" and st.stack[-1].stmt_count == 0:
                 if pl.kind == "clause" and pl.subkind == "case":
                     cleaned = tuple(replace(f, unread_writes=f.unread_writes - pl.reads) for f in st.stack[:-1])
-                    mf = replace(
-                        st.stack[-1],
-                        unread_writes=st.stack[-1].unread_writes - pl.reads,
-                        stmt_count=1,
-                    )
+                    mf = replace(st.stack[-1], unread_writes=st.stack[-1].unread_writes - pl.reads, stmt_count=1)
                     cf = BlockFrame(kind="case", clause="case", bound_vars=pl.frame_bound)
                     register(
                         replace(
@@ -1962,15 +1865,9 @@ def infer_indents(
                                 replace(f, unread_writes=f.unread_writes - pl.reads) for f in stack_upto_target[:d]
                             )
                             mf = replace(
-                                target,
-                                unread_writes=target.unread_writes - pl.reads,
-                                stmt_count=target.stmt_count + 1,
+                                target, unread_writes=target.unread_writes - pl.reads, stmt_count=target.stmt_count + 1
                             )
-                            cf = BlockFrame(
-                                kind="case",
-                                clause="case",
-                                bound_vars=pl.frame_bound,
-                            )
+                            cf = BlockFrame(kind="case", clause="case", bound_vars=pl.frame_bound)
                             register(
                                 replace(
                                     st,
@@ -1995,11 +1892,7 @@ def infer_indents(
                     )
 
                     for pf in popped_clauses:
-                        if pf.only_docstring and pf.kind in (
-                            "def",
-                            "async_def",
-                            "class",
-                        ):
+                        if pf.only_docstring and pf.kind in ("def", "async_def", "class"):
                             bonus -= 55.0
 
                     if kw == "elif":
@@ -2028,16 +1921,7 @@ def infer_indents(
                             compatible = True
                             new_had_exc = True
                             bonus += 30.0
-                    elif (
-                        kw == "finally"
-                        and target.kind == "try"
-                        and target.clause
-                        in (
-                            "body",
-                            "except",
-                            "else",
-                        )
-                    ):
+                    elif kw == "finally" and target.kind == "try" and target.clause in ("body", "except", "else"):
                         compatible = True
                         bonus += 30.0
 
@@ -2292,25 +2176,14 @@ def infer_indents(
                     if kf.kind in ("for", "async_for", "while"):
                         delta -= 15.0
                     elif kf.kind == "if":
-                        if pl.kind == "primary" and pl.subkind in (
-                            "if",
-                            "for",
-                            "async_for",
-                            "while",
-                            "def",
-                            "class",
-                        ):
+                        if pl.kind == "primary" and pl.subkind in ("if", "for", "async_for", "while", "def", "class"):
                             delta -= 18.0
                         else:
                             delta -= 10.0
                     elif kf.kind in ("with", "async_with"):
                         delta -= 8.0
                     elif kf.kind == "try":
-                        if pl.kind == "primary" and pl.subkind in (
-                            "def",
-                            "async_def",
-                            "class",
-                        ):
+                        if pl.kind == "primary" and pl.subkind in ("def", "async_def", "class"):
                             delta -= 22.0
                         elif kf.clause == "body":
                             delta -= 6.0
@@ -2438,17 +2311,10 @@ def infer_indents(
             selected: list[SearchState] = ranked[:core_limit]
             seen_ids = {id(s) for s in selected}
             seen_buckets: set[tuple[int, int]] = {
-                (
-                    len(s.stack),
-                    sum(1 for f in s.stack if f.kind in ("def", "async_def")),
-                )
-                for s in selected
+                (len(s.stack), sum(1 for f in s.stack if f.kind in ("def", "async_def"))) for s in selected
             }
             for cand in ranked[core_limit:]:
-                bkt = (
-                    len(cand.stack),
-                    sum(1 for f in cand.stack if f.kind in ("def", "async_def")),
-                )
+                bkt = (len(cand.stack), sum(1 for f in cand.stack if f.kind in ("def", "async_def")))
                 if bkt not in seen_buckets:
                     seen_buckets.add(bkt)
                     seen_ids.add(id(cand))
@@ -2491,12 +2357,7 @@ def infer_indents(
 
 
 def reformat_source(
-    source: str,
-    *,
-    filename: str = "<source>",
-    force: bool = False,
-    beam_width: int = 64,
-    indent_hints: bool = True,
+    source: str, *, filename: str = "<source>", force: bool = False, beam_width: int = 64, indent_hints: bool = True
 ) -> ReformatResult:
     """Reconstruct newlines and 4-space indentations for a Python source string.
 
@@ -2564,12 +2425,7 @@ def reformat_source(
         if extracted is None:
             continue
         chunks, split_cnt = extracted
-        indents = infer_indents(
-            chunks,
-            beam_width=beam_width,
-            filename=filename,
-            indent_hints=indent_hints,
-        )
+        indents = infer_indents(chunks, beam_width=beam_width, filename=filename, indent_hints=indent_hints)
         if indents is not None:
             chosen_chunks = chunks
             chosen_indents = indents
@@ -2602,12 +2458,7 @@ def reformat_source(
 
 
 def reformat_file(
-    path: pathlib.Path,
-    *,
-    in_place: bool = True,
-    force: bool = False,
-    beam_width: int = 64,
-    indent_hints: bool = True,
+    path: pathlib.Path, *, in_place: bool = True, force: bool = False, beam_width: int = 64, indent_hints: bool = True
 ) -> FileStats:
     """Repair a single Python file (in-place by default) and return :class:`FileStats`."""
     t0 = time.perf_counter()
@@ -2616,13 +2467,7 @@ def reformat_file(
     orig_bytes = len(raw.encode("utf-8"))
 
     try:
-        res = reformat_source(
-            raw,
-            filename=str(path),
-            force=force,
-            beam_width=beam_width,
-            indent_hints=indent_hints,
-        )
+        res = reformat_source(raw, filename=str(path), force=force, beam_width=beam_width, indent_hints=indent_hints)
     except ReformatterError as exc:
         elapsed = (time.perf_counter() - t0) * 1000.0
         return FileStats(
@@ -2696,9 +2541,7 @@ def _natural_sort_key(path: pathlib.Path) -> tuple[tuple[int, int | str], ...]:
 
 
 def discover_python_files(
-    targets: Sequence[pathlib.Path],
-    *,
-    excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS,
+    targets: Sequence[pathlib.Path], *, excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS
 ) -> list[pathlib.Path]:
     """Find naturally sorted Python files while pruning excluded subtrees early."""
     found: list[pathlib.Path] = []
@@ -2739,13 +2582,7 @@ def reformat_paths(
     """Process multiple files or directories and return aggregate :class:`BatchStats`."""
     files = discover_python_files(targets, excluded_dirs=excluded_dirs)
     file_stats: list[FileStats] = [
-        reformat_file(
-            file_path,
-            in_place=in_place,
-            force=force,
-            beam_width=beam_width,
-            indent_hints=indent_hints,
-        )
+        reformat_file(file_path, in_place=in_place, force=force, beam_width=beam_width, indent_hints=indent_hints)
         for file_path in files
     ]
 
@@ -2843,7 +2680,7 @@ def _positive_int(value: str) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build the standard-library argparse command-line interface."""
     parser = argparse.ArgumentParser(
-        description=("Reconstruct missing newlines and 4-space indentation in broken Python files."),
+        description=("Reconstruct missing newlines and 4-space indentation in broken Python files.")
     )
     parser.add_argument(
         "paths",
@@ -2852,16 +2689,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Python files or directories; defaults to broken*.py in the current directory.",
     )
     parser.add_argument(
-        "--dry-run",
-        "--check",
-        action="store_true",
-        help="Analyze and report changes without writing files.",
+        "--dry-run", "--check", action="store_true", help="Analyze and report changes without writing files."
     )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Re-infer indentation even when a file already compiles.",
-    )
+    parser.add_argument("--force", action="store_true", help="Re-infer indentation even when a file already compiles.")
     parser.add_argument(
         "--beam-width",
         type=_positive_int,
@@ -2869,12 +2699,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Beam width for dataflow-guided indentation search (default: 64).",
     )
-    parser.add_argument(
-        "--json",
-        dest="json_output",
-        action="store_true",
-        help="Output batch statistics as JSON.",
-    )
+    parser.add_argument("--json", dest="json_output", action="store_true", help="Output batch statistics as JSON.")
     hint_group = parser.add_mutually_exclusive_group()
     hint_group.add_argument(
         "--indent-hints",
@@ -2916,10 +2741,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         target_paths = sorted(pathlib.Path().glob("broken*.py"), key=_natural_sort_key)
         if not target_paths:
-            print(
-                "No paths specified and no broken*.py files found in current directory.",
-                file=sys.stderr,
-            )
+            print("No paths specified and no broken*.py files found in current directory.", file=sys.stderr)
             return 2
 
     excluded_dirs = EXCLUDED_SCAN_DIRS | frozenset(args.exclude_dir)

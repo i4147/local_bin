@@ -29,7 +29,6 @@ from libcst.metadata.scope_provider import (
 )
 from loguru import logger
 
-
 OwnerNode = cst.FunctionDef | cst.ClassDef
 OwnerScope = FunctionScope | ClassScope
 SmallImport = cst.Import | cst.ImportFrom
@@ -171,20 +170,14 @@ def contains_comment(node: cst.CSTNode) -> bool:
     return finder.found
 
 
-def subset_import(
-    original: SmallImport,
-    aliases: Iterable[cst.ImportAlias],
-    *,
-    inserted: bool,
-) -> SmallImport:
+def subset_import(original: SmallImport, aliases: Iterable[cst.ImportAlias], *, inserted: bool) -> SmallImport:
     names = list(aliases)
     if not names:
         raise ValueError("subset_import requires at least one alias")
     if isinstance(original, cst.Import):
         names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
         return original.with_changes(
-            names=names,
-            semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon,
+            names=names, semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon
         )
     if isinstance(original.names, cst.ImportStar):
         raise ValueError("Cannot subset wildcard import")
@@ -193,10 +186,7 @@ def subset_import(
         names[-1] = names[-1].with_changes(comma=original_last.comma)
     else:
         names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
-    return original.with_changes(
-        names=names,
-        semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon,
-    )
+    return original.with_changes(names=names, semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon)
 
 
 @lru_cache(maxsize=None)
@@ -247,12 +237,7 @@ def is_docstring(stmt: cst.BaseStatement) -> bool:
 def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -> cst.IndentedBlock:
     if isinstance(body, cst.SimpleStatementSuite):
         indented = cst.IndentedBlock(
-            body=[
-                cst.SimpleStatementLine(
-                    body=list(body.body),
-                    trailing_whitespace=body.trailing_whitespace,
-                )
-            ]
+            body=[cst.SimpleStatementLine(body=list(body.body), trailing_whitespace=body.trailing_whitespace)]
         )
     elif isinstance(body, cst.IndentedBlock):
         indented = body
@@ -287,11 +272,7 @@ class GlobalDeclarations(cst.CSTVisitor):
 
 
 def analyze(
-    module: cst.Module,
-    wrapper: MetadataWrapper,
-    *,
-    third_party_only: bool = False,
-    local: frozenset[str] = frozenset(),
+    module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: bool = False, local: frozenset[str] = frozenset()
 ) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
     scopes = cast(dict[cst.CSTNode, Scope], wrapper.resolve(ScopeProvider))
     global_scope = scopes.get(module)
@@ -393,8 +374,7 @@ def analyze(
                     statement.leading_lines if any(line.comment is not None for line in statement.leading_lines) else ()
                 )
                 moved_line: cst.SimpleStatementLine = statement.with_changes(
-                    body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)],
-                    leading_lines=leading,
+                    body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)], leading_lines=leading
                 )
                 if (
                     isinstance(small.semicolon, cst.Semicolon)
@@ -424,39 +404,25 @@ def analyze(
 
 class ImportMover(cst.CSTTransformer):
     def __init__(
-        self,
-        plan: dict[tuple[int, int], SmallImport | None],
-        inserts: dict[int, list[cst.BaseStatement]],
+        self, plan: dict[tuple[int, int], SmallImport | None], inserts: dict[int, list[cst.BaseStatement]]
     ) -> None:
         super().__init__()
         self.plan = plan
         self.inserts = inserts
 
-    def leave_FunctionDef(
-        self,
-        original_node: cst.FunctionDef,
-        updated_node: cst.FunctionDef,
-    ) -> cst.FunctionDef:
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
         lines = self.inserts.get(id(original_node))
         if not lines:
             return updated_node
         return updated_node.with_changes(body=block_for_insertion(updated_node.body, lines))
 
-    def leave_ClassDef(
-        self,
-        original_node: cst.ClassDef,
-        updated_node: cst.ClassDef,
-    ) -> cst.ClassDef:
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
         lines = self.inserts.get(id(original_node))
         if not lines:
             return updated_node
         return updated_node.with_changes(body=block_for_insertion(updated_node.body, lines))
 
-    def leave_Module(
-        self,
-        original_node: cst.Module,
-        updated_node: cst.Module,
-    ) -> cst.Module:
+    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
         new_body: list[cst.BaseStatement] = []
         first_original_index: int | None = None
         for i, (original, updated) in enumerate(zip(original_node.body, updated_node.body)):
@@ -519,11 +485,7 @@ def _make_diff(path: Path, before: str, after: str) -> str:
     return "".join(
         line + "\n"
         for line in difflib.unified_diff(
-            before.splitlines(),
-            after.splitlines(),
-            fromfile=str(path),
-            tofile=str(path),
-            lineterm="",
+            before.splitlines(), after.splitlines(), fromfile=str(path), tofile=str(path), lineterm=""
         )
     )
 
@@ -560,15 +522,7 @@ def color_diff(diff: str, *, enabled: bool) -> str:
 
 
 def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
-    return (
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-        info.st_mode,
-        info.st_nlink,
-    )
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode, info.st_nlink)
 
 
 def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
@@ -578,11 +532,7 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="wb",
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            dir=target.parent,
-            delete=False,
+            mode="wb", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False
         ) as stream:
             temporary = Path(stream.name)
             stream.write(data)
@@ -597,13 +547,7 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _process_one(
-    path: Path,
-    *,
-    dry_run: bool,
-    include_diff: bool,
-    third_party_only: bool = False,
-) -> FileResult:
+def _process_one(path: Path, *, dry_run: bool, include_diff: bool, third_party_only: bool = False) -> FileResult:
     try:
         original = path.stat()
         raw = path.read_bytes()
@@ -644,9 +588,7 @@ def process_file(path: Path, *, third_party_only: bool = False) -> FileResult:
 
 
 def discover_files(
-    paths: list[Path],
-    state: DiscoveryState,
-    extra_excludes: frozenset[str] = frozenset(),
+    paths: list[Path], state: DiscoveryState, extra_excludes: frozenset[str] = frozenset()
 ) -> Iterator[Path]:
     excluded = SKIP_DIRS | extra_excludes
 
@@ -674,10 +616,7 @@ def discover_files(
                 yield from unique(raw_path)
             elif raw_path.is_dir():
                 for root, directories, names in os.walk(
-                    raw_path,
-                    topdown=True,
-                    followlinks=False,
-                    onerror=on_walk_error,
+                    raw_path, topdown=True, followlinks=False, onerror=on_walk_error
                 ):
                     directories[:] = sorted(name for name in directories if name not in excluded)
                     root_path = Path(root)
@@ -747,16 +686,10 @@ def build_parser() -> LoggingArgumentParser:
         help="exit with status 1 if any files would be modified without writing changes",
     )
     parser.add_argument(
-        "-d",
-        "--diff",
-        action="store_true",
-        help="show a colored unified diff without changing any files",
+        "-d", "--diff", action="store_true", help="show a colored unified diff without changing any files"
     )
     parser.add_argument(
-        "-D",
-        "--dry-run",
-        action="store_true",
-        help="report files that would change without changing them",
+        "-D", "--dry-run", action="store_true", help="report files that would change without changing them"
     )
     parser.add_argument(
         "--third-party-only",
@@ -765,11 +698,7 @@ def build_parser() -> LoggingArgumentParser:
         help="move only third-party imports; stdlib, relative and local imports stay at top level",
     )
     parser.add_argument(
-        "--jobs",
-        "-j",
-        default="auto",
-        metavar="N|auto",
-        help="worker count or 'auto' (default: auto; Termux-aware)",
+        "--jobs", "-j", default="auto", metavar="N|auto", help="worker count or 'auto' (default: auto; Termux-aware)"
     )
     parser.add_argument(
         "-e",
@@ -827,11 +756,7 @@ def main(argv: list[str] | None = None) -> int:
         with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = [
                 executor.submit(
-                    _process_one,
-                    first,
-                    dry_run=dry_run,
-                    include_diff=diff_requested,
-                    third_party_only=third_party_only,
+                    _process_one, first, dry_run=dry_run, include_diff=diff_requested, third_party_only=third_party_only
                 )
             ]
             for path in files_iter:
@@ -862,16 +787,10 @@ def main(argv: list[str] | None = None) -> int:
                     if not diff_requested:
                         print(_style(f"No changes for {result.path}", "36", color))
     except KeyboardInterrupt:
-        logger.error(
-            "Interrupted after {} changes; completed file writes remain applied",
-            changed,
-        )
+        logger.error("Interrupted after {} changes; completed file writes remain applied", changed)
         return 130
     except Exception:
-        logger.exception(
-            "Parallel processing failed after {} changes; completed writes remain",
-            changed,
-        )
+        logger.exception("Parallel processing failed after {} changes; completed writes remain", changed)
         return 1
 
     errors = state.errors + file_errors

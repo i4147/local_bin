@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Strip comments and docstrings from Python files in place using libcst.
+"""
+Strip comments and docstrings from Python files in place using libcst.
 
-CLI entry point; walks files or directories recursively and dispatches work
-through a multiprocessing pool."""
+CLI entry point; walks files or directories recursively and dispatches
+work through a multiprocessing pool.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -30,7 +33,6 @@ from typing import Final, Literal, get_args
 
 import libcst as cst
 from loguru import logger
-
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -241,9 +243,7 @@ class StripCommentsAndDocstrings(cst.CSTTransformer):
         return cst.RemoveFromParent()
 
     def leave_TrailingWhitespace(
-        self,
-        original_node: cst.TrailingWhitespace,
-        updated_node: cst.TrailingWhitespace,
+        self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
     ) -> cst.TrailingWhitespace:
         """Clear an end-of-line comment together with the spaces before it."""
         comment = updated_node.comment
@@ -366,10 +366,7 @@ def _make_diff(path: Path, old: str, new: str) -> str:
 
     diff = "".join(
         difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
+            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"
         )
     )
     return diff if not diff or diff.endswith("\n") else diff + "\n"
@@ -423,11 +420,7 @@ def _process_file(path: Path, options: Options) -> FileResult:
     try:  # Safety net: never write something Python cannot parse.
         ast.parse(new_source, filename=str(path), feature_version=TARGET_VERSION)
     except (SyntaxError, ValueError, RecursionError) as exc:
-        return FileResult(
-            path,
-            Status.FAILED,
-            message=f"transformed code failed validation, file untouched: {exc}",
-        )
+        return FileResult(path, Status.FAILED, message=f"transformed code failed validation, file untouched: {exc}")
     new_raw = bom + new_source.encode(encoding)
     diff = _make_diff(path, source, new_source) if options.want_diff else ""
     changed = FileResult(
@@ -618,10 +611,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Kept: shebang, module docstring, '# type:' and '# fmt:' comments.",
     )
     parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        help="files or directories to process recursively (default: current directory)",
+        "paths", nargs="*", type=Path, help="files or directories to process recursively (default: current directory)"
     )
     parser.add_argument(
         "-p",
@@ -631,17 +621,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="multiprocessing.Pool dispatch method (default: %(default)s)",
     )
     parser.add_argument(
-        "-n",
-        "--stats",
-        action="store_true",
-        help="report the number of comments and docstrings removed per file",
+        "-n", "--stats", action="store_true", help="report the number of comments and docstrings removed per file"
     )
-    parser.add_argument(
-        "-d",
-        "--dry-run",
-        action="store_true",
-        help="show what would change without writing anything",
-    )
+    parser.add_argument("-d", "--dry-run", action="store_true", help="show what would change without writing anything")
     parser.add_argument("-D", "--diff", action="store_true", help="print a unified diff of every change")
     parser.add_argument(
         "-b",
@@ -687,10 +669,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging(verbose=args.verbose, quiet=args.quiet)
     options = Options(
-        dry_run=args.dry_run,
-        backup=args.backup,
-        want_diff=args.diff,
-        fallback_encoding=args.fallback_encoding,
+        dry_run=args.dry_run, backup=args.backup, want_diff=args.diff, fallback_encoding=args.fallback_encoding
     )
     summary = Summary()
     targets: list[Path] = []

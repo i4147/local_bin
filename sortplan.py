@@ -1,51 +1,73 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""sortplan: plan, apply and undo rule-based file organization (Python 3.12+).
+"""
+sortplan: plan, apply and undo rule-based file organization (Python
+3.12+).
 
-The standard-library-only core never deletes duplicate content: duplicates are
-moved into a journaled quarantine. Optional: python-magic, pypdf and Pillow.
-See ``python sortplan.py --help`` and ``sortplan-demo.py`` for runnable usage.
+The standard-library-only core never deletes duplicate content:
+duplicates are moved into a journaled quarantine.
+Optional: python-magic, pypdf and Pillow.
+See python sortplan.py --help and sortplan-demo.py for
+runnable usage.
 
-Configuration: TOML ``[general]`` accepts root, min_age_days (default 1), and
-on_conflict (rename, skip, conflicts_dir). Each ``[[rule]]`` has name, dest and
-match. The match table supports glob, ext, filename (regex), mime, min_size,
-max_size and text (PDF first-page regex); all conditions are ANDed. Rules are
-first-match-wins, in file order. Glob and ext accept strings or lists. Regex
-named groups and {year}, {month}, {day}, {ext} are destination placeholders.
-Date comes from the filename/captured year, then supported metadata, then mtime;
-partial dates may borrow fields from lower-priority sources, as labeled in plan.
-Metadata readers use killable processes; a timeout can return no metadata. The
-budget does not bound disk I/O, hashing, libmagic, process startup or cleanup.
-Filename/content metadata parsing is best-effort, not a security sandbox.
+Configuration: TOML [general] accepts root, min_age_days (default
+1), and on_conflict (rename, skip, conflicts_dir).
+Each [[rule]] has name, dest and match.
+The match table supports glob, ext, filename (regex), mime, min_size,
+max_size and text (PDF first-page regex); all conditions are ANDed.
+Rules are first-match-wins, in file order.
+Glob and ext accept strings or lists.
+Regex named groups and {year}, {month}, {day}, {ext} are destination
+placeholders.
+Date comes from the filename/captured year, then supported metadata,
+then mtime; partial dates may borrow fields from lower-priority
+sources, as labeled in plan.
+Metadata readers use killable processes; a timeout can return no
+metadata.
+The budget does not bound disk I/O, hashing, libmagic, process startup
+or cleanup.
+Filename/content metadata parsing is best-effort, not a security
+sandbox.
 
-Plans hash all eligible bytes (including files later left unsorted), so neither a
-fixed five-second limit nor fast hashing of tens of gigabytes can be guaranteed.
-Duplicate copies go into state/quarantine and use disk space until independently
-removed; deleting them destroys the ability to undo. Default state is
-~/.sortplan; use the same --state-dir for undo. Planning writes state only.
+Plans hash all eligible bytes (including files later left unsorted),
+so neither a fixed five-second limit nor fast hashing of tens of
+gigabytes can be guaranteed.
+Duplicate copies go into state/quarantine and use disk space until
+independently removed; deleting them destroys the ability to undo.
+Default state is ~/.sortplan; use the same --state-dir for undo.
+Planning writes state only.
 
-Apply requires --yes, exclusively creates a journal, and fsyncs each intent
-before a move. Same-filesystem hardlink+unlink and cross-device exclusive copy
-avoid the overwrite race in os.rename/shutil.move; source and output are hashed
-before source removal. Undo refuses changed content and never overwrites. If
-both paths exist after an interrupted copy/link, manual review is required. An
-interruption after creating a directory but before logging its creation may
-leave an empty directory. Hardlink+unlink temporarily adds a link. These steps
-are not transactions against other programs modifying the same files; run on a
-quiescent tree. Network/unusual filesystems and power-loss durability vary.
-Undo restores file bytes, paths and mtime, not original inode, atime, owner,
-ACLs, xattrs, hard-link relationships or every directory timestamp. Symlink
-opt-in moves the link itself; relative links may not resolve at their new path.
-The journal and plan contain full paths and hashes; protect them from tampering.
-Case-insensitive collisions are conservatively checked at planning and apply,
-but case-fold races cannot be prevented on case-sensitive filesystems.
+Apply requires --yes, exclusively creates a journal, and fsyncs each
+intent before a move.
+Same-filesystem hardlink+unlink and cross-device exclusive copy avoid
+the overwrite race in os.rename/shutil.move; source and output are
+hashed before source removal.
+Undo refuses changed content and never overwrites.
+If both paths exist after an interrupted copy/link, manual review is
+required.
+An interruption after creating a directory but before logging its
+creation may leave an empty directory.
+Hardlink+unlink temporarily adds a link.
+These steps are not transactions against other programs modifying the
+same files; run on a quiescent tree.
+Network/unusual filesystems and power-loss durability vary.
+Undo restores file bytes, paths and mtime, not original inode, atime,
+owner, ACLs, xattrs, hard-link relationships or every directory
+timestamp.
+Symlink opt-in moves the link itself; relative links may not resolve
+at their new path.
+The journal and plan contain full paths and hashes; protect them from
+tampering.
+Case-insensitive collisions are conservatively checked at planning and
+apply, but case-fold races cannot be prevented on case-sensitive
+filesystems.
 
-CLI examples (state defaults to ~/.sortplan):
-    python sortplan.py plan ~/Downloads --config sort.toml
-    python sortplan.py apply --plan ~/.sortplan/plans/PLAN_ID.json --yes
-    python sortplan.py undo --last
-    python sortplan.py dedupe ~/Downloads --by content --keep oldest
-    python sortplan.py explain ~/Downloads/example.pdf --config sort.toml
+CLI examples (state defaults to ~/.sortplan): python sortplan.py plan
+~/Downloads --config sort.toml python sortplan.py apply --plan
+~/.sortplan/plans/PLAN_ID.json --yes python sortplan.py undo --last
+python sortplan.py dedupe ~/Downloads --by content --keep oldest
+python sortplan.py explain ~/Downloads/example.pdf --config sort.toml
+
 """
 
 from __future__ import annotations
@@ -74,7 +96,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -139,12 +160,7 @@ def fingerprint(path: Path) -> dict[str, Any]:
     ):
         msg = f"file changed while hashing: {path}"
         raise RuntimeError(msg)
-    return {
-        "sha256": sha,
-        "size": after.st_size,
-        "mtime_ns": after.st_mtime_ns,
-        "kind": kind,
-    }
+    return {"sha256": sha, "size": after.st_size, "mtime_ns": after.st_mtime_ns, "kind": kind}
 
 
 def same_content(path: Path, item: Mapping[str, Any], *, mtime: bool = False) -> bool:
@@ -168,11 +184,7 @@ def size_value(value: str | float) -> int:
             msg = "negative size"
             raise ValueError(msg)
         return int(value)
-    m = re.fullmatch(
-        r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB|KIB|MIB|GIB|TIB)?\s*",
-        value,
-        re.IGNORECASE,
-    )
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB|KIB|MIB|GIB|TIB)?\s*", value, re.IGNORECASE)
     if not m:
         msg = f"invalid size: {value!r}"
         raise ValueError(msg)
@@ -218,15 +230,7 @@ def load_config(path: str | Path | None) -> dict[str, Any]:
             msg = "every rule requires name, dest and a match table"
             raise ValueError(msg)
         match = rule["match"]
-        if not match or set(match) - {
-            "glob",
-            "ext",
-            "filename",
-            "mime",
-            "min_size",
-            "max_size",
-            "text",
-        }:
+        if not match or set(match) - {"glob", "ext", "filename", "mime", "min_size", "max_size", "text"}:
             msg = f"unsupported or empty match in {rule['name']!r}"
             raise ValueError(msg)
         for key in ("filename", "text"):
@@ -355,12 +359,7 @@ def _metadata_worker(path: str, conn: Any) -> None:
                         break
                     raw = data[pos + 10 : pos + 10 + n]
                     if key in (b"TDRC", b"TYER") and raw:
-                        encoding = {
-                            0: "latin-1",
-                            1: "utf-16",
-                            2: "utf-16-be",
-                            3: "utf-8",
-                        }.get(raw[0], "utf-8")
+                        encoding = {0: "latin-1", 1: "utf-16", 2: "utf-16-be", 3: "utf-8"}.get(raw[0], "utf-8")
                         result["date"] = raw[1:].decode(encoding, errors="replace").strip("\x00")
                         break
                     pos += 10 + n
@@ -432,11 +431,7 @@ def parsed_date(value: str) -> dict[str, str]:
         day = dt.date(*(int(x) for x in m.groups()))
     except ValueError:
         return {}
-    return {
-        "year": f"{day.year:04d}",
-        "month": f"{day.month:02d}",
-        "day": f"{day.day:02d}",
-    }
+    return {"year": f"{day.year:04d}", "month": f"{day.month:02d}", "day": f"{day.day:02d}"}
 
 
 def _values(value: Any) -> list[str]:
@@ -505,12 +500,7 @@ def classify(path: Path, config: Mapping[str, Any], budget_ms: int) -> dict[str,
             date_source = "mtime fallback"
         elif {"year", "month", "day"} - date.keys():
             date_source += " (missing fields from mtime)"
-        date = {
-            "year": f"{fallback.year:04d}",
-            "month": f"{fallback.month:02d}",
-            "day": f"{fallback.day:02d}",
-            **date,
-        }
+        date = {"year": f"{fallback.year:04d}", "month": f"{fallback.month:02d}", "day": f"{fallback.day:02d}", **date}
         return {
             "rule": rule["name"],
             "dest_template": rule["dest"],
@@ -521,22 +511,12 @@ def classify(path: Path, config: Mapping[str, Any], budget_ms: int) -> dict[str,
             "inspection": meta_status,
             "matched": dict(match),
         }
-    return {
-        "rule": None,
-        "groups": {},
-        "reason": "no matching rule",
-        "mime": mime,
-        "inspection": meta_status,
-    }
+    return {"rule": None, "groups": {}, "reason": "no matching rule", "mime": mime, "inspection": meta_status}
 
 
 def destination(path: Path, result: Mapping[str, Any]) -> Path:
     """Render a destination directory with path-safe capture groups and date fields."""
-    fields = {
-        "ext": path.suffix.lower().lstrip(".") or "no-extension",
-        **result["date"],
-        **result["groups"],
-    }
+    fields = {"ext": path.suffix.lower().lstrip(".") or "no-extension", **result["date"], **result["groups"]}
     for key, value in fields.items():
         if not isinstance(value, str) or value in ("", ".", "..") or "/" in value or "\\" in value or "\x00" in value:
             msg = f"unsafe template value for {key}"
@@ -724,11 +704,7 @@ def build_plan(
             if f["path"] in dupe_paths:
                 rel = path.relative_to(root)
                 target = state / "quarantine" / plan_id / rel
-                reason: dict[str, Any] = {
-                    "rule": "duplicate-quarantine",
-                    "date_source": None,
-                    "groups": {},
-                }
+                reason: dict[str, Any] = {"rule": "duplicate-quarantine", "date_source": None, "groups": {}}
             elif dedupe_only:
                 continue
             else:
@@ -844,10 +820,7 @@ def make_destination_dirs(path: Path, journal: Path) -> None:
             if not directory.is_dir():
                 raise
         else:
-            append_record(
-                journal,
-                {"ts": utc_now(), "op": "mkdir_created", "path": str(directory)},
-            )
+            append_record(journal, {"ts": utc_now(), "op": "mkdir_created", "path": str(directory)})
             sync_dir(directory.parent)
 
 
@@ -867,22 +840,12 @@ def move_noreplace(src: Path, dst: Path, expected: Mapping[str, Any]) -> None:
     try:
         os.link(src, dst, follow_symlinks=False)
     except OSError as exc:
-        if exc.errno not in (
-            errno.EXDEV,
-            errno.EPERM,
-            errno.EACCES,
-            errno.ENOTSUP,
-            errno.EOPNOTSUPP,
-        ):
+        if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP):
             raise
         if expected["kind"] == "symlink":
             os.symlink(os.readlink(src), dst)
             with contextlib.suppress(OSError, NotImplementedError):
-                os.utime(
-                    dst,
-                    ns=(src.lstat().st_atime_ns, expected["mtime_ns"]),
-                    follow_symlinks=False,
-                )
+                os.utime(dst, ns=(src.lstat().st_atime_ns, expected["mtime_ns"]), follow_symlinks=False)
         else:
             fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
@@ -981,23 +944,12 @@ def _apply_plan_unlocked(plan_path: str | Path, *, yes: bool = False, fail_after
             append_record(journal, {"ts": utc_now(), "op": "moved", "index": i})
         except (OSError, RuntimeError) as exc:
             errors.append({"src": str(src), "error": str(exc)})
-            append_record(
-                journal,
-                {"ts": utc_now(), "op": "move_error", "index": i, "error": str(exc)},
-            )
+            append_record(journal, {"ts": utc_now(), "op": "move_error", "index": i, "error": str(exc)})
         if fail_after is not None and completed >= fail_after:
             msg = "simulated interruption"
             raise RuntimeError(msg)
-    append_record(
-        journal,
-        {"ts": utc_now(), "op": "apply_end", "completed": completed, "errors": errors},
-    )
-    return {
-        "plan_id": plan_id,
-        "journal": str(journal),
-        "completed": completed,
-        "errors": errors,
-    }
+    append_record(journal, {"ts": utc_now(), "op": "apply_end", "completed": completed, "errors": errors})
+    return {"plan_id": plan_id, "journal": str(journal), "completed": completed, "errors": errors}
 
 
 def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> dict[str, Any]:
@@ -1016,24 +968,15 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
     errors: list[dict[str, str]] = []
     for item in reversed(moves):
         src, dst = Path(item["src"]), Path(item["dst"])
-        src_exists, dst_exists = (
-            (src.is_symlink() or src.exists()),
-            (dst.is_symlink() or dst.exists()),
-        )
+        src_exists, dst_exists = ((src.is_symlink() or src.exists()), (dst.is_symlink() or dst.exists()))
         if src_exists and not dst_exists:
             if same_content(src, item):
                 already += 1
             else:
-                errors.append({
-                    "src": str(src),
-                    "error": "original path exists but differs; refusing",
-                })
+                errors.append({"src": str(src), "error": "original path exists but differs; refusing"})
             continue
         if src_exists and dst_exists:
-            errors.append({
-                "src": str(src),
-                "error": "both paths exist; manual resolution required",
-            })
+            errors.append({"src": str(src), "error": "both paths exist; manual resolution required"})
             continue
         if not src_exists and not dst_exists:
             errors.append({"src": str(src), "error": "both paths missing"})
@@ -1042,14 +985,7 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
             errors.append({"src": str(src), "error": "destination modified; refusing to undo"})
             continue
         append_record(
-            journal,
-            {
-                "ts": utc_now(),
-                "op": "undo_intent",
-                "index": item["index"],
-                "src": str(dst),
-                "dst": str(src),
-            },
+            journal, {"ts": utc_now(), "op": "undo_intent", "index": item["index"], "src": str(dst), "dst": str(src)}
         )
         try:
             # Use the destination's current mtime for safe move verification, then restore original.
@@ -1072,21 +1008,9 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
             except OSError:
                 pass  # nonempty, already gone, or inaccessible: never force-remove
     append_record(
-        journal,
-        {
-            "ts": utc_now(),
-            "op": "undo_end",
-            "restored": restored,
-            "already": already,
-            "errors": errors,
-        },
+        journal, {"ts": utc_now(), "op": "undo_end", "restored": restored, "already": already, "errors": errors}
     )
-    return {
-        "plan_id": plan_id,
-        "restored": restored,
-        "already": already,
-        "errors": errors,
-    }
+    return {"plan_id": plan_id, "restored": restored, "already": already, "errors": errors}
 
 
 @contextlib.contextmanager
@@ -1168,18 +1092,12 @@ def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
 
     def state_arg(p: argparse.ArgumentParser) -> None:
-        p.add_argument(
-            "--state-dir",
-            default=str(DEFAULT_STATE),
-            help="state/journal directory (default: ~/.sortplan)",
-        )
+        p.add_argument("--state-dir", default=str(DEFAULT_STATE), help="state/journal directory (default: ~/.sortplan)")
 
     def scan_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--config", help="TOML config")
         p.add_argument(
-            "--recursive",
-            action="store_true",
-            help="scan subdirectories, never traverse directory symlinks",
+            "--recursive", action="store_true", help="scan subdirectories, never traverse directory symlinks"
         )
         p.add_argument(
             "--follow-symlinks",
@@ -1187,12 +1105,7 @@ def make_parser() -> argparse.ArgumentParser:
             help="inspect file symlinks and move the link itself, never its target",
         )
         p.add_argument("--keep", choices=("oldest", "newest", "shallowest"), default="oldest")
-        p.add_argument(
-            "--max-inspect-ms",
-            type=int,
-            default=200,
-            help="metadata worker timeout; 0 disables metadata",
-        )
+        p.add_argument("--max-inspect-ms", type=int, default=200, help="metadata worker timeout; 0 disables metadata")
         p.add_argument("--json", action="store_true", help="print machine-readable result")
         state_arg(p)
 
@@ -1258,14 +1171,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result["destination"] = str(destination(path, result))
             print(json.dumps(result, indent=2, ensure_ascii=True))
             return 0
-    except (
-        OSError,
-        ValueError,
-        RuntimeError,
-        KeyError,
-        TypeError,
-        tomllib.TOMLDecodeError,
-    ) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, tomllib.TOMLDecodeError) as exc:
         print(f"sortplan: {exc}", file=sys.stderr)
         return 2
     return 2

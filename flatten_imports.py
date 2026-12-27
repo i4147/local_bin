@@ -1,23 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Move imports out of ``if TYPE_CHECKING:`` blocks to top-level imports.
+"""
+Move imports out of if TYPE_CHECKING: blocks to top-level imports.
 
-Uses libcst to safely rewrite Python sources, verifies the resulting code
-still compiles, then (optionally) writes it back.
+Uses libcst to safely rewrite Python sources, verifies the resulting
+code still compiles, then (optionally) writes it back.
 
-Examples
---------
-    # Preview changes for the whole tree (default mode is --dry-run)
-    move-type-checking-imports.py
+Examples -------- # Preview changes for the whole tree (default mode
+is --dry-run) move-type-checking-imports.py
 
-    # Check only; exit 1 if any file would change
-    move-type-checking-imports.py --check src/
+# Check only; exit 1 if any file would change
+move-type-checking-imports.py --check src/
 
-    # Rewrite files in place, keeping .bak backups
-    move-type-checking-imports.py --write --backup src/ pkg/mod.py
+# Rewrite files in place, keeping .bak backups
+move-type-checking-imports.py --write --backup src/ pkg/mod.py
 
-    # Restore the original files from their .bak backups
-    move-type-checking-imports.py --undo src/
+# Restore the original files from their .bak backups
+move-type-checking-imports.py --undo src/
+
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ import sys
 from typing import Any
 
 import libcst as cst
-
 
 # ---------------------------------------------------------------------------
 # Directory traversal
@@ -169,11 +168,8 @@ def transform_source(source: str) -> str | None:
     new_body: list[cst.CSTNode] = []
 
     for stmt in module.body:
-        if (
-            isinstance(stmt, cst.If)
-            and _is_type_checking(stmt.test)
-            and stmt.orelse is None  # keep the if/else form intact
-        ):
+        # keep the if/else form intact
+        if isinstance(stmt, cst.If) and _is_type_checking(stmt.test) and stmt.orelse is None:
             new_body.extend(_extract_from_if(stmt, collected))
         else:
             new_body.append(stmt)
@@ -284,43 +280,15 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="move-type-checking-imports",
         description=("Move imports out of `if TYPE_CHECKING:` blocks to top-level imports. Safe default is --dry-run."),
     )
-    p.add_argument(
-        "paths",
-        nargs="*",
-        help="Files or directories to scan (default: current directory)",
-    )
+    p.add_argument("paths", nargs="*", help="Files or directories to scan (default: current directory)")
     g = p.add_mutually_exclusive_group()
-    g.add_argument(
-        "-c",
-        "--check",
-        action="store_true",
-        help="List files that would change; exit 1 if any",
-    )
-    g.add_argument(
-        "-d",
-        "--dry-run",
-        action="store_true",
-        help="Print unified diff of changes; do not write",
-    )
+    g.add_argument("-c", "--check", action="store_true", help="List files that would change; exit 1 if any")
+    g.add_argument("-d", "--dry-run", action="store_true", help="Print unified diff of changes; do not write")
     g.add_argument("-w", "--write", action="store_true", help="Rewrite files in place")
-    g.add_argument(
-        "-u",
-        "--undo",
-        action="store_true",
-        help="Restore files from their .bak backups",
-    )
+    g.add_argument("-u", "--undo", action="store_true", help="Restore files from their .bak backups")
+    p.add_argument("-b", "--backup", action="store_true", help="Create .bak backups before writing (implies --write)")
     p.add_argument(
-        "-b",
-        "--backup",
-        action="store_true",
-        help="Create .bak backups before writing (implies --write)",
-    )
-    p.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=None,
-        help="Number of parallel worker processes (default: CPU count)",
+        "-j", "--jobs", type=int, default=None, help="Number of parallel worker processes (default: CPU count)"
     )
     return p
 

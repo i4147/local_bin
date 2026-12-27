@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Filter and follow structured log files."""
+"""
+Filter and follow structured log files.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +19,6 @@ import shlex
 import sys
 import time
 from typing import Any, BinaryIO
-
 
 # ---------------------------------------------------------------------------
 # Predicate parser: field=value and duration_ms>500 and (level=ERROR or ...)
@@ -294,15 +296,7 @@ def parse_duration(value: str) -> timedelta:
 
     amount = float(match.group(1))
     unit = match.group(2).lower()
-    seconds = (
-        amount
-        * {
-            "s": 1,
-            "m": 60,
-            "h": 3600,
-            "d": 86400,
-        }[unit]
-    )
+    seconds = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
     return timedelta(seconds=seconds)
 
 
@@ -687,35 +681,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "-f",
-        "--follow",
-        action="store_true",
-        help="follow files by name, retry missing files, and handle rotation",
+        "-f", "--follow", action="store_true", help="follow files by name, retry missing files, and handle rotation"
+    )
+    parser.add_argument("files", nargs="+", metavar="FILE", help="log files to read")
+    parser.add_argument("-w", "--where", metavar="EXPR", help="predicate, e.g. 'level=ERROR and duration_ms>500'")
+    parser.add_argument(
+        "-d", "--dedupe", metavar="FIELD", help="suppress repeated values of this field (falls back to the full line)"
     )
     parser.add_argument(
-        "files",
-        nargs="+",
-        metavar="FILE",
-        help="log files to read",
-    )
-    parser.add_argument(
-        "-w",
-        "--where",
-        metavar="EXPR",
-        help="predicate, e.g. 'level=ERROR and duration_ms>500'",
-    )
-    parser.add_argument(
-        "-d",
-        "--dedupe",
-        metavar="FIELD",
-        help="suppress repeated values of this field (falls back to the full line)",
-    )
-    parser.add_argument(
-        "-r",
-        "--rate",
-        type=parse_rate,
-        metavar="N/UNIT",
-        help="maximum output rate, e.g. 20/s, 100/m, or 1000/h",
+        "-r", "--rate", type=parse_rate, metavar="N/UNIT", help="maximum output rate, e.g. 20/s, 100/m, or 1000/h"
     )
     parser.add_argument(
         "-s",

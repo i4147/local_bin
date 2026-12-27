@@ -1,17 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""pip-search: fast substring search over PyPI package names.
+"""
+pip-search: fast substring search over PyPI package names.
 
-Placate-style minimal SQLite DB (stdlib only):
-- Plain WITHOUT ROWID table, no FTS5 trigram index (trigram index is
-  ~5-10x the table size; a LIKE full-scan over ~500k short names is
-  ~20ms in C and far smaller/faster to build).
-- name TEXT PRIMARY KEY: names stored once, sorted, deduped for free.
-- Counts as compact INTEGERs; ranking done in SQL (ORDER BY + LIMIT),
-  no Python heapq over all matches.
-- Build with small page_size, journal/sync off, sorted inserts, VACUUM.
-- PEP 503 normalization on write and search (case + -_. equivalent).
-- Old 3-column FTS5 DBs are auto-migrated on first search/--optimize.
+Placate-style minimal SQLite DB (stdlib only): - Plain WITHOUT ROWID
+table, no FTS5 trigram index (trigram index is ~5-10x the table size;
+a LIKE full-scan over ~500k short names is ~20ms in C and far
+smaller/faster to build). - name TEXT PRIMARY KEY: names stored once,
+sorted, deduped for free. - Counts as compact INTEGERs; ranking done
+in SQL (ORDER BY + LIMIT), no Python heapq over all matches. - Build
+with small page_size, journal/sync off, sorted inserts, VACUUM. - PEP
+503 normalization on write and search (case + -_. equivalent). - Old
+3-column FTS5 DBs are auto-migrated on first search/--optimize.
+
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ import urllib.error
 import urllib.request
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -69,21 +69,12 @@ def connect_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
 
 def detect_table(con: sqlite3.Connection) -> tuple[str, str, str, str, bool] | None:
     """Return (table, name_col, month_col, all_col, is_fts5) or None."""
-    row = con.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-        (DEFAULT_TABLE,),
-    ).fetchone()
+    row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (DEFAULT_TABLE,)).fetchone()
     if row is not None:
         cols = con.execute(f'PRAGMA table_info("{DEFAULT_TABLE}")').fetchall()
         if len(cols) == 3:
             is_fts = bool(row[0] and "fts5" in str(row[0]).lower())
-            return (
-                DEFAULT_TABLE,
-                str(cols[0][1]),
-                str(cols[1][1]),
-                str(cols[2][1]),
-                is_fts,
-            )
+            return (DEFAULT_TABLE, str(cols[0][1]), str(cols[1][1]), str(cols[2][1]), is_fts)
     rows = con.execute("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
     for name, sql in rows:
         t = str(name)
@@ -110,10 +101,7 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
         and not is_fts
     ):
         return
-    print(
-        "Migrating old schema to compact format (run -u for full rebuild)...",
-        file=sys.stderr,
-    )
+    print("Migrating old schema to compact format (run -u for full rebuild)...", file=sys.stderr)
     con.execute("PRAGMA page_size=1024")
     q_table = f'"{table}"'
     rows = con.execute(f"SELECT {name_col}, {month_col}, {all_col} FROM {q_table}").fetchall()
@@ -202,10 +190,7 @@ def fetch_online_names(timeout: int = 30) -> list[str]:
 
     req = urllib.request.Request(
         SIMPLE_API_URL,
-        headers={
-            "Accept": "application/vnd.pypi.simple.v1+json",
-            "User-Agent": "pip-search/1.0 (stdlib)",
-        },
+        headers={"Accept": "application/vnd.pypi.simple.v1+json", "User-Agent": "pip-search/1.0 (stdlib)"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -256,12 +241,7 @@ def update_database(con: sqlite3.Connection, records: list[tuple[str, int, int]]
 
 
 def _where_clause(
-    keyword: str,
-    *,
-    exact: bool,
-    prefix: bool,
-    nonzero_only: bool,
-    min_downloads: int,
+    keyword: str, *, exact: bool, prefix: bool, nonzero_only: bool, min_downloads: int
 ) -> tuple[str, list[str | int]]:
     kw = normalize_name(keyword)
     clauses: list[str] = []
@@ -298,11 +278,7 @@ def search_db(
     if not normalize_name(keyword):
         return []
     where, params = _where_clause(
-        keyword,
-        exact=exact,
-        prefix=prefix,
-        nonzero_only=nonzero_only,
-        min_downloads=min_downloads,
+        keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads
     )
     order = "name ASC" if sort == "name" else "all_time DESC, name ASC"
     sql = f"SELECT name, monthly, all_time FROM packages WHERE {where} ORDER BY {order} LIMIT ?"
@@ -323,11 +299,7 @@ def count_db(
     if not normalize_name(keyword):
         return 0
     where, params = _where_clause(
-        keyword,
-        exact=exact,
-        prefix=prefix,
-        nonzero_only=nonzero_only,
-        min_downloads=min_downloads,
+        keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads
     )
     row = con.execute(f"SELECT COUNT(*) FROM packages WHERE {where}", params).fetchone()
     return int(row[0]) if row else 0
@@ -422,30 +394,13 @@ def main() -> int:
         epilog="Examples: pip-search django | pip-search --exact django | "
         "pip-search --prefix dja | pip-search --online django | pip-search -u | pip-search --stats",
     )
+    ap.add_argument("keyword", nargs="?", help="substring to search for (case-insensitive, PEP 503 normalized)")
+    ap.add_argument("-n", "--limit", type=int, default=DEFAULT_LIMIT, help=f"max results (default: {DEFAULT_LIMIT})")
     ap.add_argument(
-        "keyword",
-        nargs="?",
-        help="substring to search for (case-insensitive, PEP 503 normalized)",
+        "-z", "--nonzero", action="store_true", help="exclude packages with 0 monthly and 0 all-time downloads"
     )
     ap.add_argument(
-        "-n",
-        "--limit",
-        type=int,
-        default=DEFAULT_LIMIT,
-        help=f"max results (default: {DEFAULT_LIMIT})",
-    )
-    ap.add_argument(
-        "-z",
-        "--nonzero",
-        action="store_true",
-        help="exclude packages with 0 monthly and 0 all-time downloads",
-    )
-    ap.add_argument(
-        "-u",
-        "--updatedb",
-        "--update",
-        action="store_true",
-        help="rebuild database from JSON (or online with --online)",
+        "-u", "--updatedb", "--update", action="store_true", help="rebuild database from JSON (or online with --online)"
     )
     ap.add_argument(
         "-o",
@@ -453,13 +408,7 @@ def main() -> int:
         action="store_true",
         help="search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)",
     )
-    ap.add_argument(
-        "-d",
-        "--db",
-        type=Path,
-        default=DB_PATH,
-        help=f"database path (default: {DB_PATH}; env PIP_DB)",
-    )
+    ap.add_argument("-d", "--db", type=Path, default=DB_PATH, help=f"database path (default: {DB_PATH}; env PIP_DB)")
     ap.add_argument(
         "-j",
         "--json-file",
@@ -469,36 +418,15 @@ def main() -> int:
     )
     ap.add_argument("-e", "--exact", action="store_true", help="exact name match only")
     ap.add_argument("-p", "--prefix", action="store_true", help="prefix match only")
+    ap.add_argument("-m", "--min-downloads", type=int, default=0, help="only packages with all-time downloads >= N")
     ap.add_argument(
-        "-m",
-        "--min-downloads",
-        type=int,
-        default=0,
-        help="only packages with all-time downloads >= N",
-    )
-    ap.add_argument(
-        "-s",
-        "--sort",
-        choices=["downloads", "name"],
-        default="downloads",
-        help="sort order (default: downloads)",
+        "-s", "--sort", choices=["downloads", "name"], default="downloads", help="sort order (default: downloads)"
     )
     ap.add_argument("-c", "--count", action="store_true", help="print match count only")
     ap.add_argument("-J", "--json", action="store_true", dest="json_output", help="output as JSON")
     ap.add_argument("-S", "--stats", action="store_true", help="show database stats and exit")
-    ap.add_argument(
-        "-O",
-        "--optimize",
-        action="store_true",
-        help="VACUUM database to reclaim space and exit",
-    )
-    ap.add_argument(
-        "-t",
-        "--timeout",
-        type=int,
-        default=30,
-        help="online fetch timeout in seconds (default: 30)",
-    )
+    ap.add_argument("-O", "--optimize", action="store_true", help="VACUUM database to reclaim space and exit")
+    ap.add_argument("-t", "--timeout", type=int, default=30, help="online fetch timeout in seconds (default: 30)")
     args = ap.parse_args()
     if args.limit < 0:
         ap.error("--limit must be >= 0")

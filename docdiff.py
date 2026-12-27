@@ -1,12 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Compare Markdown documents at the instruction level.
+"""
+Compare Markdown documents at the instruction level.
 
 Examples:
-    doc-diff old.md new.md
-    doc-diff --ref v1.4 --ref v1.5 docs/ --format json
-    doc-diff --ref v1.4 docs/ --breaking-only
-    doc-diff --check-code --cli acme old.md new.md
+    doc-diff old.md new.md doc-diff --ref v1.4 --ref v1.5 docs/
+    --format json doc-diff --ref v1.4 docs/ --breaking-only doc-diff
+    --check-code --cli acme old.md new.md
+
 """
 
 from __future__ import annotations
@@ -21,14 +22,10 @@ import subprocess
 import sys
 from typing import Any, Iterable
 
-
 try:
     from markdown_it import MarkdownIt
 except ImportError:
-    print(
-        "doc-diff requires markdown-it-py. Install it with: python -m pip install markdown-it-py",
-        file=sys.stderr,
-    )
+    print("doc-diff requires markdown-it-py. Install it with: python -m pip install markdown-it-py", file=sys.stderr)
     raise SystemExit(2)
 
 
@@ -287,10 +284,7 @@ def heading_similarity(a: tuple[str, ...], b: tuple[str, ...]) -> float:
 
 
 def match_steps(
-    old_steps: list[Step],
-    new_steps: list[Step],
-    threshold: float,
-    ignored_words: Iterable[str],
+    old_steps: list[Step], new_steps: list[Step], threshold: float, ignored_words: Iterable[str]
 ) -> tuple[list[tuple[Step, Step, float]], list[Step], list[Step]]:
     """Match exact text first, then fuzzy text, then short positional steps."""
     unmatched_old = set(range(len(old_steps)))
@@ -374,10 +368,7 @@ ACTION_VERBS: set[str] = {
     "verify",
     "visit",
 }
-PREREQUISITE_RE = re.compile(
-    r"\b(before|first|prerequisite|requires?|must have|only after)\b",
-    re.IGNORECASE,
-)
+PREREQUISITE_RE = re.compile(r"\b(before|first|prerequisite|requires?|must have|only after)\b", re.IGNORECASE)
 
 
 def first_action(text: str) -> str | None:
@@ -417,10 +408,7 @@ def classify_pair(old: Step, new: Step, score: float) -> Change | None:
             impact=["moved"],
             severity="informational",
             score=score,
-            details={
-                "from_section": " / ".join(old.section),
-                "to_section": " / ".join(new.section),
-            },
+            details={"from_section": " / ".join(old.section), "to_section": " / ".join(new.section)},
         )
 
     if not impacts:
@@ -440,10 +428,7 @@ def classify_pair(old: Step, new: Step, score: float) -> Change | None:
 
 
 def compare_documents(
-    old_doc: Document,
-    new_doc: Document,
-    threshold: float = 0.75,
-    ignored_words: Iterable[str] = (),
+    old_doc: Document, new_doc: Document, threshold: float = 0.75, ignored_words: Iterable[str] = ()
 ) -> list[Change]:
     old_steps = flatten_steps(old_doc)
     new_steps = flatten_steps(new_doc)
@@ -601,13 +586,7 @@ def render_markdown(changes: list[Change]) -> str:
 
 def git(*args: str) -> str:
 
-    result = subprocess.run(
-        ["git", *args],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    result = subprocess.run(["git", *args], check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return result.stdout
 
 
@@ -626,18 +605,11 @@ def read_working_file(path: str) -> str:
 
 
 def compare_file_pair(
-    old_text: str,
-    new_text: str,
-    threshold: float,
-    ignored_words: Iterable[str],
+    old_text: str, new_text: str, threshold: float, ignored_words: Iterable[str]
 ) -> tuple[list[Change], Document, Document]:
     old_doc = parse_markdown(old_text)
     new_doc = parse_markdown(new_text)
-    return (
-        compare_documents(old_doc, new_doc, threshold, ignored_words),
-        old_doc,
-        new_doc,
-    )
+    return (compare_documents(old_doc, new_doc, threshold, ignored_words), old_doc, new_doc)
 
 
 def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
@@ -645,12 +617,7 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
 
     try:
         result = subprocess.run(
-            [cli, "--help"],
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=10,
+            [cli, "--help"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [{"command": cli, "status": f"could not read CLI help: {exc}"}]
@@ -673,18 +640,14 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
             if words and words[0] == cli and len(words) > 1:
                 command = words[1]
                 if known and command not in known:
-                    findings.append({
-                        "command": f"{cli} {command}",
-                        "status": "not found in top-level --help output",
-                    })
+                    findings.append({"command": f"{cli} {command}", "status": "not found in top-level --help output"})
     return findings
 
 
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
-        prog="doc-diff",
-        description="Compare Markdown instructions, not just Markdown lines.",
+        prog="doc-diff", description="Compare Markdown instructions, not just Markdown lines."
     )
     parser.add_argument("paths", nargs="+", help="Two Markdown files, or a path with --ref")
     parser.add_argument("-r", "--ref", action="append", default=[], help="Git ref; specify twice to compare refs")
@@ -760,10 +723,7 @@ def main(argv: list[str] | None = None) -> int:
                 check_findings.extend(check_cli_commands(changes, args.cli))
 
         if args.format == "json":
-            result: dict[str, Any] = {
-                "similarity_threshold": args.similarity,
-                "changes": all_changes,
-            }
+            result: dict[str, Any] = {"similarity_threshold": args.similarity, "changes": all_changes}
             if args.check_code:
                 result["code_check"] = check_findings
             print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Detect the natural language of text files with gcld3, pycld2 and langdetect."""
+"""
+Detect the natural language of text files with gcld3, pycld2 and
+langdetect.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ from dh import is_binary
 import gcld3
 from langdetect import DetectorFactory, detect_langs
 import pycld2 as cld2
-
 
 DetectorFactory.seed = 0
 

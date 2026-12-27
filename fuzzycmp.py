@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Fuzzy text comparison CLI"
+"""
+Fuzzy text comparison CLI
+
+"""
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
@@ -17,7 +20,6 @@ import re
 import sys
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -71,12 +73,7 @@ def default_tokenize(text: str) -> list[str]:
 
 
 def normalize_text(
-    text: str,
-    *,
-    lowercase: bool = True,
-    strip_punct: bool = True,
-    collapse_ws: bool = True,
-    strip: bool = True,
+    text: str, *, lowercase: bool = True, strip_punct: bool = True, collapse_ws: bool = True, strip: bool = True
 ) -> str:
     "Normalize text."
     if lowercase:
@@ -290,9 +287,7 @@ class Cosine(SimilarityMetric):
     name = "cosine"
 
     def __init__(
-        self,
-        tokenizer: Callable[[str], list[str]] = default_tokenize,
-        idf: dict[str, float] | None = None,
+        self, tokenizer: Callable[[str], list[str]] = default_tokenize, idf: dict[str, float] | None = None
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.tokenizer = tokenizer
@@ -420,26 +415,11 @@ def nysiis(name: str) -> str:
     name = re.sub(r"[^A-Z]", "", name.upper())
     if not name:
         return ""
-    for pre, rep in (
-        ("MAC", "MCC"),
-        ("KN", "NN"),
-        ("K", "C"),
-        ("PH", "FF"),
-        ("PF", "FF"),
-        ("SCH", "SSS"),
-    ):
+    for pre, rep in (("MAC", "MCC"), ("KN", "NN"), ("K", "C"), ("PH", "FF"), ("PF", "FF"), ("SCH", "SSS")):
         if name.startswith(pre):
             name = rep + name[len(pre) :]
             break
-    for suf, rep in (
-        ("EE", "Y"),
-        ("IE", "Y"),
-        ("DT", "D"),
-        ("RT", "D"),
-        ("RD", "D"),
-        ("NT", "D"),
-        ("ND", "D"),
-    ):
+    for suf, rep in (("EE", "Y"), ("IE", "Y"), ("DT", "D"), ("RT", "D"), ("RD", "D"), ("NT", "D"), ("ND", "D")):
         if name.endswith(suf):
             name = name[: -len(suf)] + rep
             break
@@ -733,9 +713,7 @@ class TokenSort(SimilarityMetric):
     name = "token_sort"
 
     def __init__(
-        self,
-        base: SimilarityMetric | None = None,
-        tokenizer: Callable[[str], list[str]] = default_tokenize,
+        self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.base = base or Levenshtein()
@@ -753,9 +731,7 @@ class TokenSet(SimilarityMetric):
     name = "token_set"
 
     def __init__(
-        self,
-        base: SimilarityMetric | None = None,
-        tokenizer: Callable[[str], list[str]] = default_tokenize,
+        self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.base = base or Levenshtein()
@@ -772,9 +748,7 @@ class TokenSet(SimilarityMetric):
         s_a = " ".join(sorted(inter | (ta - tb)))
         s_b = " ".join(sorted(inter | (tb - ta)))
         return max(
-            self.base.similarity(s_inter, s_a),
-            self.base.similarity(s_inter, s_b),
-            self.base.similarity(s_a, s_b),
+            self.base.similarity(s_inter, s_a), self.base.similarity(s_inter, s_b), self.base.similarity(s_a, s_b)
         )
 
 
@@ -824,11 +798,7 @@ DEFAULT_METRICS: dict[str, Callable[..., SimilarityMetric]] = {
 
 class FuzzyComparator:
     def __init__(
-        self,
-        metric: str | SimilarityMetric = "jaro_winkler",
-        *,
-        normalize: bool = False,
-        **metric_kwargs: object,
+        self, metric: str | SimilarityMetric = "jaro_winkler", *, normalize: bool = False, **metric_kwargs: object
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.normalize = normalize
@@ -855,11 +825,7 @@ class FuzzyComparator:
         return self.metric.distance(self._prep(a), self._prep(b))
 
     def compare_all(
-        self,
-        a: str,
-        b: str,
-        metrics: Sequence[str] | None = None,
-        **overrides: dict[str, object],
+        self, a: str, b: str, metrics: Sequence[str] | None = None, **overrides: dict[str, object]
     ) -> dict[str, float]:
         "Compare all."
         names = list(metrics) if metrics else list(DEFAULT_METRICS)
@@ -869,11 +835,7 @@ class FuzzyComparator:
             results[name] = m.similarity(self._prep(a), self._prep(b))
         return results
 
-    def best_match(
-        self,
-        query: str,
-        candidates: Iterable[str],
-    ) -> tuple[str | None, float]:
+    def best_match(self, query: str, candidates: Iterable[str]) -> tuple[str | None, float]:
         best, best_score = None, -1.0
         for cand in candidates:
             s = self.similarity(query, cand)
@@ -881,24 +843,11 @@ class FuzzyComparator:
                 best, best_score = cand, s
         return best, max(best_score, 0.0)
 
-    def matches_above(
-        self,
-        query: str,
-        candidates: Iterable[str],
-        threshold: float = 0.8,
-    ) -> list[tuple[str, float]]:
+    def matches_above(self, query: str, candidates: Iterable[str], threshold: float = 0.8) -> list[tuple[str, float]]:
         scored = [(c, self.similarity(query, c)) for c in candidates]
-        return sorted(
-            ((c, s) for c, s in scored if s >= threshold),
-            key=lambda t: t[1],
-            reverse=True,
-        )
+        return sorted(((c, s) for c, s in scored if s >= threshold), key=lambda t: t[1], reverse=True)
 
-    def rank(
-        self,
-        query: str,
-        candidates: Iterable[str],
-    ) -> list[tuple[str, float]]:
+    def rank(self, query: str, candidates: Iterable[str]) -> list[tuple[str, float]]:
         scored = [(c, self.similarity(query, c)) for c in candidates]
         return sorted(scored, key=lambda t: t[1], reverse=True)
 
@@ -980,11 +929,7 @@ class FileComparison:
 
 
 def align_lines(
-    lines_a: Sequence[str],
-    lines_b: Sequence[str],
-    metric: SimilarityMetric,
-    threshold: float = 0.6,
-    window: int = 200,
+    lines_a: Sequence[str], lines_b: Sequence[str], metric: SimilarityMetric, threshold: float = 0.6, window: int = 200
 ) -> list[DiffOp]:
     """Align lines."""
     n, m = len(lines_a), len(lines_b)
@@ -1065,12 +1010,7 @@ class FileComparator:
         return Path(path).read_text(encoding=self.encoding, errors=self.errors)
 
     def compare(
-        self,
-        path_a: str | Path,
-        path_b: str | Path,
-        *,
-        threshold: float = 0.6,
-        window: int = 200,
+        self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200
     ) -> FileComparison:
         path_a, path_b = Path(path_a), Path(path_b)
         text_a = self._read(path_a)
@@ -1102,22 +1042,11 @@ class FileComparator:
         )
 
     def diff_lines(
-        self,
-        path_a: str | Path,
-        path_b: str | Path,
-        *,
-        threshold: float = 0.6,
-        window: int = 200,
+        self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200
     ) -> list[DiffOp]:
         return self.compare(path_a, path_b, threshold=threshold, window=window).ops
 
-    def fuzzy_grep(
-        self,
-        path: str | Path,
-        query: str,
-        *,
-        threshold: float = 0.7,
-    ) -> list[tuple[int, str, float]]:
+    def fuzzy_grep(self, path: str | Path, query: str, *, threshold: float = 0.7) -> list[tuple[int, str, float]]:
         hits: list[tuple[int, str, float]] = []
         for i, line in enumerate(self._read(path).splitlines(), 1):
             s = self.comparator.similarity(query, line)
@@ -1203,10 +1132,7 @@ def _cmd_best_match(args: argparse.Namespace) -> int:
 
 def _cmd_files(args: argparse.Namespace) -> int:
     fc = FileComparator(
-        args.metric,
-        normalize=args.normalize,
-        normalize_lines=args.normalize_lines,
-        encoding=args.encoding,
+        args.metric, normalize=args.normalize, normalize_lines=args.normalize_lines, encoding=args.encoding
     )
     result = fc.compare(args.a, args.b, threshold=args.threshold, window=args.window)
     if args.json:

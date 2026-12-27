@@ -11,7 +11,6 @@ import shutil
 import sys
 import time
 
-
 # ---------------------------------------------------------------------------
 # ssdeep binding: official package if present, else ctypes on libfuzzy
 # ---------------------------------------------------------------------------
@@ -156,11 +155,7 @@ def compare_pairs(recs, hasher, threshold):
                 continue
             score = hasher.compare(h1, h2)
             if score > threshold:
-                matches.append({
-                    "a": recs[i]["path"],
-                    "b": recs[j]["path"],
-                    "similarity": score,
-                })
+                matches.append({"a": recs[i]["path"], "b": recs[j]["path"], "similarity": score})
     return matches
 
 
@@ -506,13 +501,7 @@ def main(argv=None):
         "matches": matches,
         "moves": moves,
         "files": [
-            {
-                "name": r["name"],
-                "original_path": r["orig"],
-                "path": r["path"],
-                "size": r["size"],
-                "ssdeep": r["ssdeep"],
-            }
+            {"name": r["name"], "original_path": r["orig"], "path": r["path"], "size": r["size"], "ssdeep": r["ssdeep"]}
             for r in recs
         ],
     }

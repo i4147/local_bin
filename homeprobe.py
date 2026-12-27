@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Homeprobe: a small, concurrent health checker for homelab services."""
+"""
+Homeprobe: a small, concurrent health checker for homelab services.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -129,12 +132,7 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
     return (not_after - time.time()) / 86400
 
 
-def _http_request(
-    url: str,
-    timeout: float,
-    headers: dict[str, str],
-    insecure: bool,
-) -> tuple[int, bytes, float]:
+def _http_request(url: str, timeout: float, headers: dict[str, str], insecure: bool) -> tuple[int, bytes, float]:
 
     context = ssl.create_default_context()
     if insecure:
@@ -142,10 +140,7 @@ def _http_request(
         context.verify_mode = ssl.CERT_NONE
 
     request = urllib.request.Request(url, headers=headers, method="GET")
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=context),
-        urllib.request.HTTPHandler(),
-    )
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), urllib.request.HTTPHandler())
     started = time.monotonic()
     try:
         response = opener.open(request, timeout=timeout)
@@ -325,13 +320,7 @@ def _run_command(check: dict[str, Any]) -> Result:
 
     try:
         completed = subprocess.run(
-            command,
-            shell=True,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            check=False,
+            command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired:
         elapsed = (time.monotonic() - started) * 1000
@@ -457,13 +446,7 @@ async def _run_one(check: dict[str, Any], index: int, insecure: bool, sni: str |
         return _config_error(check if isinstance(check, dict) else {}, index, exc)
 
 
-async def run_checks(
-    checks: list[dict[str, Any]],
-    *,
-    insecure: bool,
-    sni: str | None,
-    deadline: float,
-) -> list[Result]:
+async def run_checks(checks: list[dict[str, Any]], *, insecure: bool, sni: str | None, deadline: float) -> list[Result]:
 
     now = time.time()
     tasks = [asyncio.create_task(_run_one(check, i, insecure, sni, now)) for i, check in enumerate(checks)]

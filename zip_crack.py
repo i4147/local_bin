@@ -17,7 +17,6 @@ import zlib
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -171,32 +170,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Optimized Zip Brute-Forcer for Python 3.11+")
     parser.add_argument("zip_file", type=Path, help="Path to the protected zip file")
     parser.add_argument(
-        "-w",
-        "--wordlist",
-        type=Path,
-        default=Path("wordlist.txt"),
-        help="Path to the password wordlist",
+        "-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist"
     )
     parser.add_argument(
-        "-p",
-        "--processes",
-        type=int,
-        default=None,
-        help="Number of parallel processes (default: CPU count)",
+        "-p", "--processes", type=int, default=None, help="Number of parallel processes (default: CPU count)"
     )
+    parser.add_argument("-b", "--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Passwords per worker batch")
     parser.add_argument(
-        "-b",
-        "--batch-size",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
-        help="Passwords per worker batch",
-    )
-    parser.add_argument(
-        "-i",
-        "--interval",
-        type=float,
-        default=DEFAULT_UPDATE_INTERVAL,
-        help="Status update interval in seconds",
+        "-i", "--interval", type=float, default=DEFAULT_UPDATE_INTERVAL, help="Status update interval in seconds"
     )
     return parser
 

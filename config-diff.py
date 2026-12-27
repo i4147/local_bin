@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Compare behavior-relevant configuration between machine snapshots.
+"""
+Compare behavior-relevant configuration between machine snapshots.
 
-Standard-library only. Shell rc files are inspected, never executed.
+Standard-library only.
+Shell rc files are inspected, never executed.
 Snapshot files contain redacted values; review them before sharing.
+
 """
 
 from __future__ import annotations
@@ -21,7 +24,6 @@ import sys
 import tomllib
 from typing import Any
 
-
 SNAPSHOT_VERSION: int = 1
 EFFECTS_VERSION: str = "v1"
 MAX_REPORT_LINES: int = 30
@@ -30,76 +32,25 @@ MAX_GIT_INCLUDE_DEPTH: int = 10
 # Curated, deliberately conservative starter catalog. Extend and review this
 # table as product knowledge grows; unknown keys are never assigned guessed effects.
 EFFECTS: dict[str, tuple[str, str]] = {
-    "user.signingkey": (
-        "behavioral",
-        "Commits may be signed with a different key; signature checks can fail.",
-    ),
-    "commit.gpgsign": (
-        "behavioral",
-        "Commits may be signed on one machine but not the other.",
-    ),
-    "core.autocrlf": (
-        "behavioral",
-        "Git may convert line endings differently, causing checkout or diff churn.",
-    ),
-    "pull.rebase": (
-        "behavioral",
-        "Pulls may rebase on one machine and merge on the other.",
-    ),
-    "init.defaultbranch": (
-        "behavioral",
-        "New repositories may use different initial branch names.",
-    ),
+    "user.signingkey": ("behavioral", "Commits may be signed with a different key; signature checks can fail."),
+    "commit.gpgsign": ("behavioral", "Commits may be signed on one machine but not the other."),
+    "core.autocrlf": ("behavioral", "Git may convert line endings differently, causing checkout or diff churn."),
+    "pull.rebase": ("behavioral", "Pulls may rebase on one machine and merge on the other."),
+    "init.defaultbranch": ("behavioral", "New repositories may use different initial branch names."),
     "core.editor": ("behavioral", "Git may launch a different editor."),
-    "index-url": (
-        "behavioral",
-        "Packages may resolve from different Python package indexes.",
-    ),
-    "extra-index-url": (
-        "behavioral",
-        "Package lookup may include a different Python package index.",
-    ),
-    "addopts": (
-        "behavioral",
-        "Pytest may enable different options, plugins, or marker validation.",
-    ),
-    "pythonhashseed": (
-        "behavioral",
-        "Hash randomization differs; ordering-dependent bugs may be masked or exposed.",
-    ),
-    "pythonpath": (
-        "behavioral",
-        "Python may import modules from different paths.",
-    ),
-    "tz": (
-        "behavioral",
-        "Programs may observe different local time zones.",
-    ),
-    "lang": (
-        "behavioral",
-        "Programs may use different locale and character encoding behavior.",
-    ),
-    "lc_all": (
-        "behavioral",
-        "Programs may use different locale and character encoding behavior.",
-    ),
+    "index-url": ("behavioral", "Packages may resolve from different Python package indexes."),
+    "extra-index-url": ("behavioral", "Package lookup may include a different Python package index."),
+    "addopts": ("behavioral", "Pytest may enable different options, plugins, or marker validation."),
+    "pythonhashseed": ("behavioral", "Hash randomization differs; ordering-dependent bugs may be masked or exposed."),
+    "pythonpath": ("behavioral", "Python may import modules from different paths."),
+    "tz": ("behavioral", "Programs may observe different local time zones."),
+    "lang": ("behavioral", "Programs may use different locale and character encoding behavior."),
+    "lc_all": ("behavioral", "Programs may use different locale and character encoding behavior."),
     "no_color": ("cosmetic", "Colorized output may be disabled."),
-    "http_proxy": (
-        "behavioral",
-        "HTTP requests may use a different proxy.",
-    ),
-    "https_proxy": (
-        "behavioral",
-        "HTTPS requests may use a different proxy.",
-    ),
-    "all_proxy": (
-        "behavioral",
-        "Network requests may use a different proxy.",
-    ),
-    "no_proxy": (
-        "behavioral",
-        "A different set of hosts may bypass the proxy.",
-    ),
+    "http_proxy": ("behavioral", "HTTP requests may use a different proxy."),
+    "https_proxy": ("behavioral", "HTTPS requests may use a different proxy."),
+    "all_proxy": ("behavioral", "Network requests may use a different proxy."),
+    "no_proxy": ("behavioral", "A different set of hosts may bypass the proxy."),
     "ruff.line-length": ("behavioral", "Ruff may report different lint or format results."),
     "ruff.target-version": ("behavioral", "Ruff may apply different Python syntax rules."),
     "mypy.python_version": ("behavioral", "Mypy may check against a different Python version."),
@@ -109,8 +60,7 @@ EFFECTS: dict[str, tuple[str, str]] = {
 }
 
 SECRET_KEY_RE = re.compile(
-    r"(password|passwd|token|secret|api[_-]?key|private[_-]?key|"
-    r"credential|authorization|access[_-]?key)",
+    r"(password|passwd|token|secret|api[_-]?key|private[_-]?key|" r"credential|authorization|access[_-]?key)",
     re.IGNORECASE,
 )
 SECRET_VALUE_RE = re.compile(
@@ -423,10 +373,7 @@ def capture_tool_sources(tool: str, home: Path, repo: Path) -> list[dict[str, An
             source(Path("/etc/docker/daemon.json"), "system", "json"),
         ]
     if tool == "ssh":
-        return [
-            source(Path("/etc/ssh/ssh_config"), "system", "ssh"),
-            source(home / ".ssh" / "config", "user", "ssh"),
-        ]
+        return [source(Path("/etc/ssh/ssh_config"), "system", "ssh"), source(home / ".ssh" / "config", "user", "ssh")]
     if tool == "shell":
         return [
             source(home / ".bashrc", "user", "shell"),
@@ -437,10 +384,7 @@ def capture_tool_sources(tool: str, home: Path, repo: Path) -> list[dict[str, An
     if tool == "editor":
         # Conservative settings-only extraction from Vim files.
         result = []
-        for path, label in [
-            (home / ".vimrc", "user"),
-            (home / ".config" / "nvim" / "init.lua", "user"),
-        ]:
+        for path, label in [(home / ".vimrc", "user"), (home / ".config" / "nvim" / "init.lua", "user")]:
             entry = source(path, label, "none")
             if path.is_file():
                 values: dict[str, str] = {}
@@ -459,13 +403,7 @@ def capture_tool_sources(tool: str, home: Path, repo: Path) -> list[dict[str, An
                 if item.is_symlink() or item.is_file():
                     values[item.name] = "enabled"
         return [
-            {
-                "label": "user enabled units",
-                "exists": enabled.exists(),
-                "mode": None,
-                "active": True,
-                "values": values,
-            }
+            {"label": "user enabled units", "exists": enabled.exists(), "mode": None, "active": True, "values": values}
         ]
     return []
 
@@ -510,11 +448,7 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
     if ssh_dir.is_dir():
         for path in sorted(ssh_dir.glob("id_*")):
             if path.is_file() and not path.name.endswith((".pub", ".known_hosts")):
-                ssh_keys.append({
-                    "name": path.name,
-                    "exists": True,
-                    "mode": path.stat().st_mode & 0o777,
-                })
+                ssh_keys.append({"name": path.name, "exists": True, "mode": path.stat().st_mode & 0o777})
 
     return {
         "snapshot_version": SNAPSHOT_VERSION,
@@ -665,8 +599,7 @@ def remote_snapshot(host: str, tools: str | None) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="config-diff",
-        description="Compare behavior-relevant machine configuration snapshots.",
+        prog="config-diff", description="Compare behavior-relevant machine configuration snapshots."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

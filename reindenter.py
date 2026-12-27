@@ -48,7 +48,6 @@ import sys
 
 import libcst as cst
 
-
 INDENT_STYLES = {
     "hard": "\t",
     "soft4": "    ",

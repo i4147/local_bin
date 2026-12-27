@@ -1,21 +1,26 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Bundle a regular Python package into a portable single Python file.
+"""
+Bundle a regular Python package into a portable single Python file.
 
 Usage:
-    python consolidate.py path/to/package
-    python consolidate.py path/to/package --verify
-    python consolidate.py path/to/package -o /somewhere/package.py
+    python consolidate.py path/to/package python consolidate.py
+    path/to/package --verify python consolidate.py path/to/package -o
+    /somewhere/package.py The output retains separate module
+    namespaces.
+    This is essential for correct Python name resolution: flattening
+    definitions and hoisting conditional imports can silently change
+    behavior.
+    Relative imports are rewritten as absolute imports in embedded
+    Python sources; imports inside those sources retain their original
+    execution points.
+    Package resources are embedded and extracted on first import.
+    Requires libcst (python -m pip install libcst).
+    Uses four worker processes.
+    The input must be trusted. --verify imports and executes both
+    copies in fresh Python processes.
+    See --help for limitations.
 
-The output retains separate module namespaces. This is essential for correct
-Python name resolution: flattening definitions and hoisting conditional imports
-can silently change behavior. Relative imports are rewritten as absolute imports
-in embedded Python sources; imports inside those sources retain their original
-execution points. Package resources are embedded and extracted on first import.
-
-Requires libcst (python -m pip install libcst). Uses four worker processes.
-The input must be trusted. --verify imports and executes both copies in fresh
-Python processes. See --help for limitations.
 """
 
 from __future__ import annotations
@@ -30,7 +35,6 @@ import tempfile
 from typing import Any
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -244,12 +248,7 @@ def render(name: str, modules: dict[str, Any], data: str) -> str:
     ]
     for mod, entry in modules.items():
         lines.extend(["", f"# ===== {mod} =====", f"_bundle_modules[{mod!r}] = {entry!r}"])
-    lines += [
-        "",
-        "# ===== package data (base64) =====",
-        f"_bundle_data = {data!r}",
-        RUNTIME,
-    ]
+    lines += ["", "# ===== package data (base64) =====", f"_bundle_data = {data!r}", RUNTIME]
     return "\n".join(lines) + "\n"
 
 
@@ -270,12 +269,7 @@ print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in d
             env = os.environ.copy()
             env["PYTHONPATH"] = str(location)
             p = subprocess.run(
-                [sys.executable, "-c", probe, root.name],
-                cwd=td,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
+                [sys.executable, "-c", probe, root.name], cwd=td, env=env, capture_output=True, text=True, timeout=60
             )
             if p.returncode:
                 msg = f"Verification import failed for {location}:\n{p.stderr}"
@@ -284,14 +278,8 @@ print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in d
         if results[0] != results[1]:
             msg = f"Verification mismatch:\noriginal: {results[0]}\nbundle: {results[1]}"
             raise RuntimeError(msg)
-    print(
-        "Verification passed: initializer import and public-name smoke test.",
-        file=sys.stderr,
-    )
-    print(
-        "Run the package’s own test suite against the bundle for stronger verification.",
-        file=sys.stderr,
-    )
+    print("Verification passed: initializer import and public-name smoke test.", file=sys.stderr)
+    print("Run the package’s own test suite against the bundle for stronger verification.", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -309,16 +297,10 @@ def main(argv: list[str] | None = None) -> int:
         help="path to the regular package directory (default: current directory)",
     )
     parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="output file, named <package>.py (default: ./output/<package>.py)",
+        "-o", "--output", type=Path, help="output file, named <package>.py (default: ./output/<package>.py)"
     )
     parser.add_argument(
-        "-v",
-        "--verify",
-        action="store_true",
-        help="compare root import and public names in subprocesses",
+        "-v", "--verify", action="store_true", help="compare root import and public names in subprocesses"
     )
     args = parser.parse_args(argv)
     try:

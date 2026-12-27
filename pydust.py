@@ -1,8 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""dust.py — a dependency-free Python implementation of the useful core of dust.
+"""
+dust.py — a dependency-free Python implementation of the useful core
+of dust.
 
-Python 3.14+, Linux/POSIX.  Install as ~/bin/dust and chmod +x.
-Disk usage is measured in allocated blocks by default; -s selects apparent size.
+Python 3.14+, Linux/POSIX.
+Install as ~/bin/dust and chmod +x.
+Disk usage is measured in allocated blocks by default; -s selects
+apparent size.
+
 """
 
 from __future__ import annotations
@@ -17,7 +22,6 @@ import shutil
 import stat
 import sys
 from typing import Any, Iterator
-
 
 __version__ = "0.1.0"
 

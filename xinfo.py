@@ -1,16 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-archive_tree.py - print the folder tree inside an archive without extracting it.
+archive_tree.py - print the folder tree inside an archive without
+extracting it.
 
-Supported:
-  .tar, .zip, .whl, .7z (py7zr)
-  .gz, .bz2, .xz, .zst, .lz4, .br, .sz (snappy, via cramjam)
-  Compressed tars: .tar.gz/.tgz, .tar.bz2, .tar.xz, .tar.zst, .tar.lz4,
-                   .tar.br, .tar.sz (and any other name, detected by content)
+Supported: .tar, .zip, .whl, .7z (py7zr) .gz, .bz2, .xz, .zst, .lz4,
+.br, .sz (snappy, via cramjam) Compressed tars: .tar.gz/.tgz,
+.tar.bz2, .tar.xz, .tar.zst, .tar.lz4, .tar.br, .tar.sz (and any other
+name, detected by content)
 
 Usage:
-  python3 archive_tree.py ARCHIVE [-s] [-L DEPTH]
+    python3 archive_tree.py ARCHIVE [-s] [-L DEPTH]
+
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ import tarfile
 from typing import Any
 import zipfile
 
-
 # Compression wrappers recognised by extension (used when there is no magic).
 CODEC_EXT: dict[str, str] = {
     ".gz": "gzip",
@@ -40,13 +40,14 @@ CODEC_EXT: dict[str, str] = {
 }
 
 # Magic bytes for codecs that have a reliable signature.
+# snappy framing format
 MAGIC: list[tuple[bytes, str]] = [
     (b"\x1f\x8b", "gzip"),
     (b"BZh", "bz2"),
     (b"\xfd7zXZ\x00", "xz"),
     (b"\x28\xb5\x2f\xfd", "zstd"),
     (b"\x04\x22\x4d\x18", "lz4"),
-    (b"\xff\x06\x00\x00sNaPpY", "snappy"),  # snappy framing format
+    (b"\xff\x06\x00\x00sNaPpY", "snappy"),
 ]
 
 SEVENZIP_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"

@@ -17,7 +17,6 @@ from typing import Any
 import warnings
 import zlib
 
-
 __version__: str = "0.1.0"
 
 __all__: list[str] = ["tape", "main", "BuildError", "__version__"]
@@ -86,16 +85,7 @@ _DENIED_DIR_PATTERNS: tuple[str, ...] = (
     "venv",
 )
 
-_DENIED_FILE_PATTERNS: tuple[str, ...] = (
-    "*.pyc",
-    "*.pyo",
-    "*.so",
-    "*.pyd",
-    "*.pth",
-    "*.egg",
-    ".DS_Store",
-    "Thumbs.db",
-)
+_DENIED_FILE_PATTERNS: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.pth", "*.egg", ".DS_Store", "Thumbs.db")
 
 _NATIVE_SUFFIXES: tuple[str, str] = (".so", ".pyd")
 

@@ -8,7 +8,6 @@ from tree_sitter import Language, Node, Parser
 import tree_sitter_html
 import tree_sitter_xml
 
-
 HTML_LANGUAGE = Language(tree_sitter_html.language())
 XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
 
@@ -16,7 +15,6 @@ XML_EXTENSIONS: set[str] = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
 HTML_EXTENSIONS: set[str] = {".html", ".htm"}
 
 RAW_TEXT_TAGS: set[str] = {"script", "style"}
-
 
 
 HTML_LANGUAGE = Language(tree_sitter_html.language())
@@ -50,6 +48,7 @@ def _has_error(node: Node) -> bool:
     if node.type == "ERROR" or node.is_missing:
         return True
     return any(_has_error(c) for c in node.children)
+
 
 class UnsafeOutput(Exception):
     pass
@@ -168,6 +167,7 @@ class Formatter:
             for c in inner:
                 self._walk(c, raw, depth + 1, lines)
 
+
 def process_file(path: Path) -> None:
     from loguru import logger
 
@@ -202,6 +202,7 @@ def collect_files(paths: list[Path]) -> list[Path]:
         elif path.is_file():
             files.append(path)
     return sorted(files)
+
 
 def _squash(text: str) -> str:
     """Remove ALL whitespace — used to prove output is a pure re-indentation."""

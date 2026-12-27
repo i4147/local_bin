@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Static reconciliation of dotenv files, Python environment usage, and CI config."""
+"""
+Static reconciliation of dotenv files, Python environment usage, and
+CI config.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
-
 
 DEFAULT_IGNORES: set[str] = {
     "CI",
@@ -152,15 +155,7 @@ class UsageVisitor(ast.NodeVisitor):
         if key is None:
             self.dynamic.append({"path": self.path, "line": getattr(node, "lineno", 0)})
             return
-        self.uses.append(
-            Use(
-                key=key,
-                kind=kind,
-                path=self.path,
-                line=getattr(node, "lineno", 0),
-                default=default,
-            )
-        )
+        self.uses.append(Use(key=key, kind=kind, path=self.path, line=getattr(node, "lineno", 0), default=default))
 
     @staticmethod
     def _string(node: ast.AST | None) -> str | None:
@@ -653,11 +648,7 @@ def _scan_command(args: argparse.Namespace) -> int:
     if args.format == "json":
         print(
             json.dumps(
-                {
-                    "uses": [asdict(use) for use in result.uses],
-                    "dynamic": result.dynamic,
-                    "warnings": result.warnings,
-                },
+                {"uses": [asdict(use) for use in result.uses], "dynamic": result.dynamic, "warnings": result.warnings},
                 indent=2,
             )
         )

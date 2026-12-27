@@ -1,7 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-#!/usr/bin/env python3
-"""Save Termux clipboard contents to a file."""
+"""
+Save Termux clipboard contents to a file.
+
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -13,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-
 
 PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))
 HOME = Path.home()
@@ -54,12 +56,7 @@ LANGUAGES = {
 
 def get_clipboard():
     try:
-        result = subprocess.run(
-            ["termux-clipboard-get"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        result = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, check=True)
         return result.stdout
     except FileNotFoundError:
         sys.exit("Error: termux-clipboard-get not found. Install Termux:API.")
@@ -189,19 +186,9 @@ def main():
 
     parser.add_argument("filename", help="Destination filename")
 
-    parser.add_argument(
-        "-a",
-        "--archive",
-        action="store_true",
-        help="Archive existing file before overwriting",
-    )
+    parser.add_argument("-a", "--archive", action="store_true", help="Archive existing file before overwriting")
 
-    parser.add_argument(
-        "-v",
-        "--verify",
-        action="store_true",
-        help="Verify syntax before saving",
-    )
+    parser.add_argument("-v", "--verify", action="store_true", help="Verify syntax before saving")
 
     args = parser.parse_args()
 

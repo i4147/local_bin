@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Count commands in Bash and/or Zsh history files and write a CSV.
+"""
+Count commands in Bash and/or Zsh history files and write a CSV.
 
-By default, the CSV is rebuilt from the selected history files. Use -u/--update
-to add this run's counts to any counts already in the CSV.
+By default, the CSV is rebuilt from the selected history files.
+Use -u/--update to add this run's counts to any counts already in the
+CSV.
+
 """
 
 from __future__ import annotations
@@ -15,7 +18,6 @@ import re
 import shlex
 import sys
 from typing import Sequence
-
 
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
@@ -63,18 +65,14 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def history_paths(
-    requested: Sequence[Path] | None,
-) -> list[Path]:
+def history_paths(requested: Sequence[Path] | None) -> list[Path]:
     if requested:
         return list(requested)
 
     return [Path.home() / ".bash_history", Path.home() / ".zsh_history"]
 
 
-def command_from_history_line(
-    line: str,
-) -> str | None:
+def command_from_history_line(line: str) -> str | None:
     """Return the first token, stripping Zsh extended-history timestamps."""
     line = ZSH_EXTENDED_HISTORY_PREFIX.sub("", line.strip(), count=1).strip()
 
@@ -90,9 +88,7 @@ def command_from_history_line(
     return tokens[0] if tokens else None
 
 
-def count_commands(
-    paths: Sequence[Path],
-) -> Counter[str]:
+def count_commands(paths: Sequence[Path]) -> Counter[str]:
     counts: Counter[str] = Counter()
 
     for path in paths:
@@ -112,10 +108,7 @@ def count_commands(
     return counts
 
 
-def merge_existing_csv(
-    output: Path,
-    new_counts: Counter[str],
-) -> Counter[str]:
+def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
     """Add counts from an existing CSV to the counts collected this run."""
     combined = Counter(new_counts)
 
@@ -158,11 +151,7 @@ def merge_existing_csv(
 
 
 def make_rows(
-    counts: Counter[str],
-    sort_by: str,
-    ascending: bool,
-    min_count: int,
-    top: int | None,
+    counts: Counter[str], sort_by: str, ascending: bool, min_count: int, top: int | None
 ) -> list[tuple[str, int]]:
     rows = [(command, count) for command, count in counts.items() if count >= min_count]
 
@@ -177,10 +166,7 @@ def make_rows(
     return rows
 
 
-def write_csv(
-    output: Path,
-    rows: Sequence[tuple[str, int]],
-) -> None:
+def write_csv(output: Path, rows: Sequence[tuple[str, int]]) -> None:
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", newline="", encoding="utf-8") as csv_file:

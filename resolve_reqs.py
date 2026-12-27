@@ -1,24 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-resolve_reqs.py — resolve the full dependency tree for one or more packages
-and emit a lock file (requirements.txt, uv-lock-style TOML, JSON, poetry,
-conda, markdown, or a custom Jinja2 template).
+resolve_reqs.py — resolve the full dependency tree for one or more
+packages and emit a lock file (requirements.txt, uv-lock-style TOML,
+JSON, poetry, conda, markdown, or a custom Jinja2 template).
 
 Usage:
-    python resolve_reqs.py libretranslate
-    python resolve_reqs.py libretranslate[test] --format uv --with-hashes all
-    python resolve_reqs.py -f pkgs.txt -o reqs.txt --audit --check
-    python resolve_reqs.py flask --diff requirements.old.txt
-    python resolve_reqs.py flask --explain werkzeug
-    python resolve_reqs.py flask --backend uv --python-version 3.11
+    python resolve_reqs.py libretranslate python resolve_reqs.py
+    libretranslate[test] --format uv --with-hashes all python
+    resolve_reqs.py -f pkgs.txt -o reqs.txt --audit --check python
+    resolve_reqs.py flask --diff requirements.old.txt python
+    resolve_reqs.py flask --explain werkzeug python resolve_reqs.py
+    flask --backend uv --python-version 3.11 Exit codes: 0 success 1
+    resolution error 2 argument error 3 drift detected (--check) 4
+    vulnerability / license violation
 
-Exit codes:
-    0 success
-    1 resolution error
-    2 argument error
-    3 drift detected (--check)
-    4 vulnerability / license violation
 """
 
 from __future__ import annotations
@@ -40,7 +36,6 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -313,16 +308,7 @@ def resolve_via_uv(
     uv = shutil.which("uv")
     if not uv:
         raise SystemExit("backend 'uv' requested but 'uv' is not on PATH")
-    cmd = [
-        uv,
-        "pip",
-        "install",
-        "--dry-run",
-        "--ignore-installed",
-        "--quiet",
-        "--report",
-        "-",
-    ]
+    cmd = [uv, "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report", "-"]
     if pre:
         cmd.append("--prerelease=allow")
     for c in constraints:
@@ -346,11 +332,7 @@ def resolve_via_uv(
 
 
 def resolve_via_pip_tools(
-    specs: Sequence[str],
-    *,
-    python_version: str | None = None,
-    upgrade: bool = False,
-    verbose: bool = False,
+    specs: Sequence[str], *, python_version: str | None = None, upgrade: bool = False, verbose: bool = False
 ) -> list[Package]:
     """Resolve via pip tools."""
     pc = shutil.which("pip-compile")
@@ -864,10 +846,7 @@ def do_resolve(args: argparse.Namespace, specs: Sequence[str]) -> ResolveResult:
         pkgs = parse_pip_report(data)
     elif args.backend == "pip-tools":
         pkgs = resolve_via_pip_tools(
-            specs,
-            python_version=args.python_version or args.min_python,
-            upgrade=args.upgrade,
-            verbose=args.verbose,
+            specs, python_version=args.python_version or args.min_python, upgrade=args.upgrade, verbose=args.verbose
         )
     else:
         extra_env: dict[str, str] = {}
@@ -1060,12 +1039,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # summary JSON
     if args.json_out:
-        payload = {
-            "resolved": len(res.packages),
-            "specs": res.specs,
-            "backend": res.backend,
-            "output": str(output),
-        }
+        payload = {"resolved": len(res.packages), "specs": res.specs, "backend": res.backend, "output": str(output)}
         if args.json_out == "-":
             print(json.dumps(payload))
         else:

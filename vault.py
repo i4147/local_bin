@@ -1,39 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-===============================================================================
-WARNING: UN-AUDITED CRYPTOGRAPHIC PROTOTYPE — DO NOT USE FOR REAL SECRETS
-===============================================================================
-This file is an educational reference implementation of a versioned AEAD vault
-format and CLI prototype. Because Python manages memory via garbage collection
-and uses immutable `str` objects, master passwords and decrypted secrets can
-persist in RAM, swap files, or core dumps. For real credentials, use audited
-tools such as KeePassXC, `pass` (GPG + Git), or `age`.
-===============================================================================
-
-Vault Binary Wire Format Specification (v1):
-+-------------------+--------+------------------------------------------------+
-
-| Field             | Size   | Description                                    |
-+-------------------+--------+------------------------------------------------+
-
-| Magic             | 8 B    | ASCII b"VLT1FMT\x00"                           |
-| Version           | 1 B    | uint8: 0x01                                    |
-| Cipher ID         | 1 B    | uint8: 0x01 = AES-256-GCM                      |
-| KDF ID            | 1 B    | uint8: 0x01 = Argon2id                         |
-| Reserved          | 1 B    | uint8: 0x00 (must be zero)                     |
-| Argon2 Time Cost  | 4 B    | uint32 big-endian (iterations)                 |
-| Argon2 Mem Cost   | 4 B    | uint32 big-endian (KiB)                        |
-| Argon2 Parallel   | 4 B    | uint32 big-endian (lanes/threads)              |
-| Salt              | 16 B   | CSPRNG random bytes                            |
-| Nonce             | 12 B   | CSPRNG random bytes (96-bit GCM nonce)         |
-+-------------------+--------+------------------------------------------------+
-
-| Total Header      | 52 B   | Authenticated in full as AEAD Associated Data  |
-+-------------------+--------+------------------------------------------------+
-
-| Ciphertext + Tag  | Var    | AES-256-GCM ciphertext + 16-byte GCM auth tag  |
-+-------------------+--------+------------------------------------------------+
-"""
 
 from __future__ import annotations
 import argparse
@@ -57,7 +22,6 @@ from typing import Any, Iterator
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 
 try:
     import pyperclip
@@ -119,11 +83,7 @@ def zero_bytearray(buf: bytearray | None) -> None:
 
 
 def derive_key_argon2id(
-    password: bytearray,
-    salt: bytes,
-    time_cost: int,
-    memory_cost: int,
-    parallelism: int,
+    password: bytearray, salt: bytes, time_cost: int, memory_cost: int, parallelism: int
 ) -> bytearray:
     """Derive a 32-byte key using Argon2id into a mutable bytearray."""
     if not (1 <= time_cost <= MAX_TIME_COST):
@@ -164,12 +124,13 @@ class VaultHeader:
     def pack(self) -> bytes:
         if len(self.salt) != SALT_LEN or len(self.nonce) != NONCE_LEN:
             raise VaultCorruptError("Invalid salt or nonce length.")
+        # reserved
         return HEADER_STRUCT.pack(
             MAGIC,
             self.version,
             self.cipher_id,
             self.kdf_id,
-            0,  # reserved
+            0,
             self.time_cost,
             self.memory_cost,
             self.parallelism,
@@ -181,18 +142,9 @@ class VaultHeader:
     def unpack(cls, data: bytes) -> VaultHeader:
         if len(data) < HEADER_SIZE:
             raise VaultCorruptError("File truncated: shorter than 52-byte header.")
-        (
-            magic,
-            version,
-            cipher_id,
-            kdf_id,
-            reserved,
-            time_cost,
-            memory_cost,
-            parallelism,
-            salt,
-            nonce,
-        ) = HEADER_STRUCT.unpack(data[:HEADER_SIZE])
+        magic, version, cipher_id, kdf_id, reserved, time_cost, memory_cost, parallelism, salt, nonce = (
+            HEADER_STRUCT.unpack(data[:HEADER_SIZE])
+        )
 
         if magic != MAGIC:
             raise VaultCorruptError("Invalid vault magic bytes.")
@@ -226,11 +178,7 @@ def seal_vault(
     parallelism: int = DEFAULT_PARALLELISM,
 ) -> bytes:
     """Serialize and encrypt entries with full header bound as AEAD AAD."""
-    header = VaultHeader(
-        time_cost=time_cost,
-        memory_cost=memory_cost,
-        parallelism=parallelism,
-    )
+    header = VaultHeader(time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism)
     aad = header.pack()
     plaintext = bytearray(json.dumps({"v": 1, "entries": entries}, separators=(",", ":")).encode("utf-8"))
     key: bytearray | None = None

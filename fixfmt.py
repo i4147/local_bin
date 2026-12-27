@@ -1,66 +1,80 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""reformat_python -- restore indentation to a flattened Python source file.
+"""
+reformat_python -- restore indentation to a flattened Python source
+file.
 
-Some tools (bad formatters, mail transports that strip leading whitespace,
-copy/paste through markdown, editors with a broken "trim whitespace" filter)
-produce a "flattened" Python file: every logical statement is still present
-and in the right *order*, but all leading whitespace has been removed.  Such
-a file can no longer be parsed by Python, because the block structure is
-gone.
+Some tools (bad formatters, mail transports that strip leading
+whitespace, copy/paste through markdown, editors with a broken "trim
+whitespace" filter) produce a "flattened" Python file: every logical
+statement is still present and in the right *order*, but all leading
+whitespace has been removed.
+Such a file can no longer be parsed by Python, because the block
+structure is gone.
 
-This script reconstructs the indentation.  It works on the *token* level, so
-it never has to guess whether a piece of text is a string, a comment or code.
+This script reconstructs the indentation.
+It works on the *token* level, so it never has to guess whether a
+piece of text is a string, a comment or code.
 
-How it works
-------------
+How it works ------------
 
-1.  The file is tokenised with :mod:`tokenize`.  Since the file carries no
-    indentation at all, the tokeniser happily produces a flat token stream.
+1.
+The file is tokenised with :mod:`tokenize`.
+Since the file carries no indentation at all, the tokeniser happily
+produces a flat token stream.
 
-2.  Tokens are grouped into *logical lines*.  A logical line ends at a
-    ``NEWLINE`` token; the physical lines in between are continuation lines
-    belonging to the same logical line.  Physical lines that carry no code
-    (blank lines, comment-only lines) become logical lines of their own.
+2.
+Tokens are grouped into *logical lines*.
+A logical line ends at a NEWLINE token; the physical lines in
+between are continuation lines belonging to the same logical line.
+Physical lines that carry no code (blank lines, comment-only lines)
+become logical lines of their own.
 
-3.  Every logical line is classified:
-      * *block opener* -- the line ends with ``:`` at bracket depth zero and
-        is not a one-liner suite (``if x: return 1``).
-      * *clause*       -- the line starts with ``else``/``elif``/``except``/
-        ``finally``/``case`` and therefore continues an enclosing construct.
-      * *terminator*  -- ``return``/``raise``/``break``/``continue``/``pass``,
-        which end the suite they appear in.
-      * *decorator*   -- a line starting with ``@``; it belongs to the
-        definition that follows it.
+3.
+Every logical line is classified: * *block opener* -- the line ends
+with : at bracket depth zero and is not a one-liner suite (if x:
+return 1). * *clause* -- the line starts with
+else/elif/except/ finally/case and therefore
+continues an enclosing construct. * *terminator* --
+return/raise/break/continue/pass, which end the
+suite they appear in. * *decorator* -- a line starting with @; it
+belongs to the definition that follows it.
 
-4.  A stack machine rebuilds the suite nesting.  The rules mirror the way
-    Python itself decides where a suite ends:
+4.
+A stack machine rebuilds the suite nesting.
+The rules mirror the way Python itself decides where a suite ends:
 
-      * a clause keyword attaches to the innermost matching construct that is
-        still open and closes every suite opened inside it;
-      * a terminating statement ends the suite it belongs to -- a ``return``
-        only ends the block it is written in, the block around it goes on;
-      * a definition (``def``/``class``) normally lives next to the
-        enclosing definition; the exception is a method and a nested
-        function, which the script finds by looking at the names;
-      * a block header that follows a finished suite starts a new suite next
-        to it.
+* a clause keyword attaches to the innermost matching construct that
+is still open and closes every suite opened inside it; * a terminating
+statement ends the suite it belongs to -- a return only ends the
+block it is written in, the block around it goes on; * a definition
+(def/class) normally lives next to the enclosing definition;
+the exception is a method and a nested function, which the script
+finds by looking at the names; * a block header that follows a
+finished suite starts a new suite next to it.
 
-5.  A few places in a flattened file are genuinely ambiguous: only the
-    original indentation could tell whether a block header belongs to the
-    suite above it or opens a nested one, and which construct a clause
-    keyword continues.  The script resolves such places with two oracles:
+5.
+A few places in a flattened file are genuinely ambiguous: only the
+original indentation could tell whether a block header belongs to the
+suite above it or opens a nested one, and which construct a clause
+keyword continues.
+The script resolves such places with two oracles:
 
-      * CPython's own parser is the ground truth for what is and what is not
-        valid Python.  The alternatives are tried until the file parses;
-      * the *meaning* of the program decides the rest.  A name that is read
-        has to be bound before it is read, in the scope that reads it, so
-        the reading that leaves no name unbound is the right one.  The scope
-        checker in this file reports the names that are read too early.
+* CPython's own parser is the ground truth for what is and what is not
+valid Python.
+The alternatives are tried until the file parses; * the *meaning* of
+the program decides the rest.
+A name that is read has to be bound before it is read, in the scope
+that reads it, so the reading that leaves no name unbound is the right
+one.
+The scope checker in this file reports the names that are read too
+early.
 
-6.  The computed indentation is written back.  Continuation lines are
-    indented one level deeper than their logical line so the result is both
-    parseable and readable.
+6.
+The computed indentation is written back.
+Continuation lines are indented one level deeper than their logical
+line so the result is both parseable and readable.
+
 """
 
 from __future__ import annotations
@@ -78,7 +92,6 @@ import tokenize
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -762,12 +775,7 @@ class Indenter:
                 self.owner_keywords[i] = frames[-1].keyword
 
             if is_header:
-                frame = Frame(
-                    level=level + 1,
-                    keyword=keyword,
-                    header_level=level,
-                    opened_at=i,
-                )
+                frame = Frame(level=level + 1, keyword=keyword, header_level=level, opened_at=i)
                 known[i] = frame
                 frames.append(frame)
             elif self._is_terminator(ll) and frames:
@@ -813,13 +821,7 @@ class Indenter:
         return self.levels
 
     # -- decorator handling -----------------------------------------------
-    def _handle_decorator(
-        self,
-        lines: list[LogicalLine],
-        i: int,
-        frames: list[Frame],
-        nested: set[int],
-    ) -> int:
+    def _handle_decorator(self, lines: list[LogicalLine], i: int, frames: list[Frame], nested: set[int]) -> int:
         """Give a decorator the level of the definition it decorates."""
         # Find the definition the decorator belongs to.
         j = i + 1
@@ -1452,11 +1454,7 @@ def _depth(levels: Sequence[int]) -> int:
     return max(levels) if levels else 0
 
 
-def _escape_candidates(
-    lines: Sequence[LogicalLine],
-    indenter: Indenter,
-    levels: Sequence[int],
-) -> list[int]:
+def _escape_candidates(lines: Sequence[LogicalLine], indenter: Indenter, levels: Sequence[int]) -> list[int]:
     """The statements that could leave the body of a definition.
 
     A constant that follows the body of a class may well belong to the
@@ -1875,37 +1873,15 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Restore indentation to a flattened Python source file.")
     parser.add_argument(
-        "source",
-        nargs="?",
-        type=Path,
-        default=None,
-        help="the Python file whose indentation should be restored",
+        "source", nargs="?", type=Path, default=None, help="the Python file whose indentation should be restored"
     )
     parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        help="write the result to this file instead of stdout",
+        "-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout"
     )
+    parser.add_argument("-i", "--in-place", action="store_true", help="overwrite the input file with the result")
+    parser.add_argument("-n", "--no-validate", action="store_true", help="skip the final ast.parse() check")
     parser.add_argument(
-        "-i",
-        "--in-place",
-        action="store_true",
-        help="overwrite the input file with the result",
-    )
-    parser.add_argument(
-        "-n",
-        "--no-validate",
-        action="store_true",
-        help="skip the final ast.parse() check",
-    )
-    parser.add_argument(
-        "-v",
-        "--version",
-        action="version",
-        version=__version__,
-        help="show program's version number and exit",
+        "-v", "--version", action="version", version=__version__, help="show program's version number and exit"
     )
     return parser
 

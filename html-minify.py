@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Minify HTML files in the current directory in place."
+"""
+Minify HTML files in the current directory in place.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -14,7 +17,6 @@ from typing import NamedTuple
 
 from dh import get_files, runcmd
 from loguru import logger
-
 
 logger.remove()
 logger.add(

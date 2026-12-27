@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Utilities for scraper."
+"""
+Utilities for scraper.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -32,7 +35,6 @@ from bs4 import BeautifulSoup, Tag
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 import requests
-
 
 DEFAULT_UA: str = "Mozilla/5.0 (compatible; MergedTools/1.0)"
 _COLORS: dict[str, str] = {
@@ -141,10 +143,7 @@ def _latest_from_mirror(pkg: str, mirror: str, timeout: float) -> str | None:
         body = requests.get(url, timeout=timeout).text
     except Exception:
         return None
-    pat = re.compile(
-        rf"{re.escape(pkg)}-([0-9][A-Za-z0-9\.\-_]*?)\.(?:whl|tar\.gz|zip)",
-        re.IGNORECASE,
-    )
+    pat = re.compile(rf"{re.escape(pkg)}-([0-9][A-Za-z0-9\.\-_]*?)\.(?:whl|tar\.gz|zip)", re.IGNORECASE)
     versions: list[Any] = []
     for m in pat.finditer(body):
         with contextlib.suppress(Exception):
@@ -169,10 +168,7 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
         try:
             prev = json.loads(state_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
-            cprint(
-                f"Warning: Corrupted results file '{state_path}'. Starting fresh.",
-                color="red",
-            )
+            cprint(f"Warning: Corrupted results file '{state_path}'. Starting fresh.", color="red")
     results: dict[str, dict] = {}
     to_check: list[tuple[str, str]] = []
     for name, ver in installed.items():
@@ -197,25 +193,13 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
             try:
                 if Version(ver) < Version(latest):
                     updatable.append((name, ver, latest))
-                    cprint(
-                        f"[{i}/{len(to_check)}] {name}: {ver} -> {latest} (Updatable!)",
-                        color="green",
-                    )
+                    cprint(f"[{i}/{len(to_check)}] {name}: {ver} -> {latest} (Updatable!)", color="green")
                 else:
-                    cprint(
-                        f"[{i}/{len(to_check)}] {name}: {ver} (Latest: {latest})",
-                        color="white",
-                    )
+                    cprint(f"[{i}/{len(to_check)}] {name}: {ver} (Latest: {latest})", color="white")
             except Exception as e:
-                cprint(
-                    f"[{i}/{len(to_check)}] {name}: version parse error: {e}",
-                    color="yellow",
-                )
+                cprint(f"[{i}/{len(to_check)}] {name}: version parse error: {e}", color="yellow")
         else:
-            cprint(
-                f"[{i}/{len(to_check)}] {name}: Could not get latest version.",
-                color="yellow",
-            )
+            cprint(f"[{i}/{len(to_check)}] {name}: Could not get latest version.", color="yellow")
         if i % 10 == 0 or i == len(to_check):
             atomic_write(state_path, json.dumps(results, indent=4), encoding="utf-8")
             cprint("Results saved periodically.", color="blue")
@@ -228,10 +212,7 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
             color="yellow",
         )
     else:
-        cprint(
-            "All installed packages are up to date or could not be checked.",
-            color="green",
-        )
+        cprint("All installed packages are up to date or could not be checked.", color="green")
     cprint(f"\nFinished in {time.time() - start:.2f} seconds.", color="blue")
     return 0
 
@@ -357,9 +338,7 @@ def _scrape_th18_from_site(url: str, timeout: float, keywords: list[str]) -> lis
     found: list[dict] = []
     try:
         r = http_get(
-            url,
-            timeout=timeout,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         )
         soup = BeautifulSoup(r.content, "html.parser")
         for a in soup.find_all("a", href=True):
@@ -450,12 +429,7 @@ def _yt_recent_videos(yt: Any, channel_id: str, days: int = 30, max_videos: int 
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
     out: list[dict] = []
     req = yt.search().list(
-        part="snippet",
-        channelId=channel_id,
-        publishedAfter=cutoff,
-        maxResults=50,
-        order="date",
-        type="video",
+        part="snippet", channelId=channel_id, publishedAfter=cutoff, maxResults=50, order="date", type="video"
     )
     while req:
         resp = req.execute()
@@ -541,11 +515,7 @@ def cmd_coc_youtube(args: argparse.Namespace) -> int:
         for v in vids:
             links = _extract_th18_links(v["description"])
             if links:
-                collected.append({
-                    "title": v["title"],
-                    "video_url": v["url"],
-                    "links": list(set(links)),
-                })
+                collected.append({"title": v["title"], "video_url": v["url"], "links": list(set(links))})
         if collected:
             _write_coc_youtube_report(name, collected, out_dir)
         else:
@@ -583,11 +553,7 @@ def _quality_of(name: str) -> str | None:
 
 
 def _wanted_movie(
-    name: str,
-    size_mb: float | None,
-    max_mb: float,
-    extensions: tuple[str, ...],
-    qualities: tuple[str, ...],
+    name: str, size_mb: float | None, max_mb: float, extensions: tuple[str, ...], qualities: tuple[str, ...]
 ) -> bool:
     low = name.lower()
     if not any(low.endswith(e) for e in extensions):
@@ -621,9 +587,7 @@ def _movie_basic(args: argparse.Namespace) -> int:
     def save_state() -> None:
         "Save state."
         atomic_write(
-            state_file,
-            json.dumps({"visited": list(visited), "found_movies": found}, indent=2),
-            encoding="utf-8",
+            state_file, json.dumps({"visited": list(visited), "found_movies": found}, indent=2), encoding="utf-8"
         )
 
     def add_movie(url: str) -> None:
@@ -828,11 +792,7 @@ def _movie_parallel(args: argparse.Namespace) -> int:
 
     def save_state(q: Iterable[Any], v: Iterable[Any]) -> None:
         "Save state."
-        atomic_write(
-            state_file,
-            json.dumps({"queue": list(q), "visited": list(v)}),
-            encoding="utf-8",
-        )
+        atomic_write(state_file, json.dumps({"queue": list(q), "visited": list(v)}), encoding="utf-8")
 
     def append(matches: list[Any]) -> None:
         with movies_file.open("a", encoding="utf-8") as f:
@@ -955,13 +915,7 @@ def _download_image(item: Any) -> str | None:
 
 
 def _hunt_images(
-    start_url: str,
-    max_pages: int,
-    min_w: int,
-    min_h: int,
-    print_urls: bool,
-    download: bool,
-    urls_file: Path,
+    start_url: str, max_pages: int, min_w: int, min_h: int, print_urls: bool, download: bool, urls_file: Path
 ) -> None:
     start_url = strip_fragment(start_url)
     host = urlparse(start_url).netloc
@@ -1016,13 +970,7 @@ def cmd_image_hunt(args: argparse.Namespace) -> int:
         print("Error: use -p and/or -d to select an action.")
         return 2
     _hunt_images(
-        args.url,
-        args.max_pages,
-        args.min_width,
-        args.min_height,
-        args.print_urls,
-        args.download,
-        Path(args.urls_file),
+        args.url, args.max_pages, args.min_width, args.min_height, args.print_urls, args.download, Path(args.urls_file)
     )
     return 0
 
@@ -1055,14 +1003,7 @@ def cmd_image_save(args: argparse.Namespace) -> int:
 
 
 def _crawl_site(
-    start_url: str,
-    *,
-    mode: str,
-    ext: str,
-    keyword: str,
-    max_pages: int,
-    delay: float,
-    timeout: float,
+    start_url: str, *, mode: str, ext: str, keyword: str, max_pages: int, delay: float, timeout: float
 ) -> list[str]:
     if not start_url.startswith(("http://", "https://")):
         start_url = "https://" + start_url
@@ -1170,9 +1111,7 @@ _ZZZ_ID_RE = re.compile(r"zzztube\.com/(\d+)")
 def _inspect_video_page(url: str, timeout: float) -> dict:
     try:
         r = http_get(
-            url,
-            timeout=timeout,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         )
     except requests.RequestException as e:
         return {"error": f"Failed to fetch URL: {e}"}
@@ -1330,7 +1269,7 @@ def cmd_web_size(args: argparse.Namespace) -> int:
     print(f"Sub-resources:      {sub_count}")
     print(f"HTML total:         {fmt_bytes(html_total)}")
     print(f"TOTAL DOWNLOAD:     {fmt_bytes(total)}")
-    print("=" * 60)
+    print("=" * 40)
     print("\nBreakdown by content-type:")
     for ctype, size in sorted(by_type.items(), key=lambda kv: -kv[1]):
         print(f"  {ctype:<30} {fmt_bytes(size):>12}")

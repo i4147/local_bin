@@ -1,14 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Conservative Docker cleanup with compose-project attribution.
+"""
+Conservative Docker cleanup with compose-project attribution.
 
-Python 3.11+, standard library only. Destructive actions are dry-run by default;
-pass --yes to execute. Volumes are only removed when explicitly selected by
---project or --volume.
+Python 3.11+, standard library only.
+Destructive actions are dry-run by default; pass --yes to execute.
+Volumes are only removed when explicitly selected by --project or
+--volume.
 
-The tool intentionally fails closed when it cannot verify resource references.
-It reports conservative image sizes (UniqueSize when available) and does not
-estimate volume sizes.
+The tool intentionally fails closed when it cannot verify resource
+references.
+It reports conservative image sizes (UniqueSize when available) and
+does not estimate volume sizes.
+
 """
 
 from __future__ import annotations
@@ -23,7 +27,6 @@ import sys
 import tomllib
 from typing import Any
 
-
 PROJECT_LABEL: str = "com.docker.compose.project"
 CONFIG_PATH = Path.home() / ".config" / "docker-cleanup" / "keep.toml"
 
@@ -32,21 +35,11 @@ class CleanupError(RuntimeError):
     pass
 
 
-def run(
-    args: list[str],
-    *,
-    check: bool = True,
-    stdin: Any = subprocess.DEVNULL,
-) -> subprocess.CompletedProcess[str]:
+def run(args: list[str], *, check: bool = True, stdin: Any = subprocess.DEVNULL) -> subprocess.CompletedProcess[str]:
     """Run Docker without a shell or inherited stdin."""
     try:
         result = subprocess.run(
-            args,
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
+            args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
         )
     except FileNotFoundError as exc:
         raise CleanupError("Docker CLI not found. Install Docker and ensure `docker` is on PATH.") from exc
@@ -163,11 +156,7 @@ def load_config() -> list[dict[str, str]]:
             continue
         kind, name = entry.get("type"), entry.get("name")
         if kind in {"image", "project", "volume"} and isinstance(name, str):
-            result.append({
-                "type": kind,
-                "name": name,
-                "why": str(entry.get("why", "")),
-            })
+            result.append({"type": kind, "name": name, "why": str(entry.get("why", ""))})
     return result
 
 
@@ -178,11 +167,7 @@ def keep_image_names(args: argparse.Namespace) -> set[str]:
 
 
 def is_kept(
-    kind: str,
-    name: str,
-    project: str | None,
-    config: list[dict[str, str]],
-    cli_images: set[str],
+    kind: str, name: str, project: str | None, config: list[dict[str, str]], cli_images: set[str]
 ) -> str | None:
     if kind == "image" and name in cli_images:
         return "kept by --keep-image or config"
@@ -207,11 +192,7 @@ def snapshot() -> dict[str, Any]:
             continue
         info = inspect("container", cid, size=True)
         state = info.get("State", {}).get("Status", "unknown")
-        refs = {
-            "images": {str(info.get("Image", ""))},
-            "volumes": set(),
-            "networks": set(),
-        }
+        refs = {"images": {str(info.get("Image", ""))}, "volumes": set(), "networks": set()}
         for mount in info.get("Mounts", []) or []:
             if mount.get("Type") == "volume" and mount.get("Name"):
                 refs["volumes"].add(str(mount["Name"]))
@@ -266,11 +247,7 @@ def snapshot() -> dict[str, Any]:
         if not name:
             continue
         info = inspect("volume", name)
-        volumes.append({
-            "name": name,
-            "project": project_of(info),
-            "protected_by_container": name in protected_volumes,
-        })
+        volumes.append({"name": name, "project": project_of(info), "protected_by_container": name in protected_volumes})
 
     networks: list[dict[str, Any]] = []
     for raw in networks_raw:
@@ -286,12 +263,7 @@ def snapshot() -> dict[str, Any]:
             "builtin": name in {"bridge", "host", "none"},
         })
 
-    return {
-        "containers": containers,
-        "images": images,
-        "volumes": volumes,
-        "networks": networks,
-    }
+    return {"containers": containers, "images": images, "volumes": volumes, "networks": networks}
 
 
 def preview_data(args: argparse.Namespace) -> dict[str, Any]:
@@ -330,12 +302,7 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
             if not reason:
                 reason = is_kept("image", image["id"], image["project"], config, kept_images)
         if reason:
-            protected.append({
-                "type": "image",
-                "name": display,
-                "bytes": image["size"],
-                "why": reason,
-            })
+            protected.append({"type": "image", "name": display, "bytes": image["size"], "why": reason})
             continue
 
         category = (
@@ -352,12 +319,7 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
         if volume["project"]:
             reason = is_kept("project", volume["project"], volume["project"], config, kept_images)
             if reason:
-                protected.append({
-                    "type": "volume",
-                    "name": volume["name"],
-                    "bytes": None,
-                    "why": reason,
-                })
+                protected.append({"type": "volume", "name": volume["name"], "bytes": None, "why": reason})
                 continue
             groups[f'compose project "{volume["project"]}"']["volumes"].append(volume["name"])
 
@@ -365,12 +327,7 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
         if network["project"] and not network["builtin"]:
             reason = is_kept("project", network["project"], network["project"], config, kept_images)
             if reason:
-                protected.append({
-                    "type": "network",
-                    "name": network["name"],
-                    "bytes": None,
-                    "why": reason,
-                })
+                protected.append({"type": "network", "name": network["name"], "bytes": None, "why": reason})
                 continue
             groups[f'compose project "{network["project"]}"']["networks"].append(network["name"])
 
@@ -511,8 +468,7 @@ def apply_volumes(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="docker-cleanup",
-        description="Preview and safely remove Docker resources with compose attribution.",
+        prog="docker-cleanup", description="Preview and safely remove Docker resources with compose attribution."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -527,10 +483,7 @@ def build_parser() -> argparse.ArgumentParser:
     selection.add_argument("-v", "--volume", action="append", help="remove this exact volume (repeatable)")
     apply_parser.add_argument("-k", "--keep-image", action="append", default=[], help="protect exact image name/tag")
     apply_parser.add_argument(
-        "-y",
-        "--yes",
-        action="store_true",
-        help="execute actions; without this flag, print commands only",
+        "-y", "--yes", action="store_true", help="execute actions; without this flag, print commands only"
     )
     return parser
 

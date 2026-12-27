@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Consolidate a pure-Python package or script into a single self-contained file."
+"""
+Consolidate a pure-Python package or script into a single
+self-contained file.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -22,7 +26,6 @@ from typing import Any
 import zipfile
 
 from loguru import logger
-
 
 __version__: str = "1.4.7"
 __all__: list[str] = [
@@ -318,21 +321,11 @@ class _ImportScanner(ast.NodeVisitor):
         if level == 0:
             return module
         if not self.package:
-            self.notes.append(
-                PlanWarning(
-                    "dynamic",
-                    f"relative import outside a package in {self.filename}",
-                )
-            )
+            self.notes.append(PlanWarning("dynamic", f"relative import outside a package in {self.filename}"))
             return None
         parts = self.package.split(".")
         if level > 1 and level - 1 >= len(parts):
-            self.notes.append(
-                PlanWarning(
-                    "dynamic",
-                    f"relative import beyond top-level package in {self.filename}",
-                )
-            )
+            self.notes.append(PlanWarning("dynamic", f"relative import beyond top-level package in {self.filename}"))
             return None
         base = parts if level == 1 else parts[: -(level - 1)]
         if module:
@@ -643,10 +636,7 @@ def analyze(
         existing = modules.get(name)
         if existing is not None:
             if existing.source != file:
-                warn(
-                    "conflict",
-                    f"module {name!r}: keeping {existing.source}, ignoring duplicate at {file}",
-                )
+                warn("conflict", f"module {name!r}: keeping {existing.source}, ignoring duplicate at {file}")
             return
         modules[name] = BundledModule(name, file, is_package)
         scan_queue.append(name)
@@ -672,10 +662,7 @@ def analyze(
                 if _is_excluded(name, exclude_modules):
                     continue
                 embed_module(name, file, is_package)
-        merged = (
-            *package_dirs.get(top_name, ()),
-            *[d for d in dirs if d not in package_dirs.get(top_name, ())],
-        )
+        merged = (*package_dirs.get(top_name, ()), *[d for d in dirs if d not in package_dirs.get(top_name, ())])
         package_dirs[top_name] = tuple(dict.fromkeys(merged))
         if offenders:
             listing = ", ".join(str(p) for p in offenders[:5])
@@ -884,10 +871,7 @@ def _parse_data_spec(
     path = Path(prefix)
     if path.is_dir():
         return [(path, path.name)], pattern
-    warn(
-        "note",
-        f"--include-data {spec!r}: {prefix!r} is neither a bundled package nor an existing directory",
-    )
+    warn("note", f"--include-data {spec!r}: {prefix!r} is neither a bundled package nor an existing directory")
     return None
 
 
@@ -913,18 +897,12 @@ def _collect_data(
         if excluded(archive):
             return
         if archive in module_archives:
-            warn(
-                "conflict",
-                f"data file {source} collides with bundled module {archive}; the module wins",
-            )
+            warn("conflict", f"data file {source} collides with bundled module {archive}; the module wins")
             return
         existing = out.get(archive)
         if existing is not None:
             if existing != source:
-                warn(
-                    "conflict",
-                    f"bundle path {archive!r} already provided by {existing}; ignoring {source}",
-                )
+                warn("conflict", f"bundle path {archive!r} already provided by {existing}; ignoring {source}")
             return
         out[archive] = source
 
@@ -934,10 +912,7 @@ def _collect_data(
         targets = sorted((name, package_dirs[name]) for name in set(package_data) if name in package_dirs)
         for name in package_data:
             if name != "*" and name not in package_dirs:
-                warn(
-                    "note",
-                    f"--include-package-data {name!r}: not a bundled package directory",
-                )
+                warn("note", f"--include-package-data {name!r}: not a bundled package directory")
     for pkg_name, dirs in targets:
         for base in dirs:
 
@@ -1073,31 +1048,15 @@ if __name__ == "__main__":
 """
 
 
-def _zip_timestamp(
-    deterministic: bool,
-) -> tuple[int, int, int, int, int, int]:
+def _zip_timestamp(deterministic: bool) -> tuple[int, int, int, int, int, int]:
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
     if epoch.isdigit():
         moment = time.gmtime(int(epoch))
-        return (
-            max(moment.tm_year, 1980),
-            moment.tm_mon,
-            moment.tm_mday,
-            moment.tm_hour,
-            moment.tm_min,
-            moment.tm_sec,
-        )
+        return (max(moment.tm_year, 1980), moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec)
     if deterministic:
         return _DETERMINISTIC_TIMESTAMP
     moment = time.localtime()
-    return (
-        moment.tm_year,
-        moment.tm_mon,
-        moment.tm_mday,
-        moment.tm_hour,
-        moment.tm_min,
-        moment.tm_sec,
-    )
+    return (moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec)
 
 
 def _archive_members(plan: ConsolidationPlan) -> dict[str, Path | bytes]:
@@ -1225,11 +1184,7 @@ _ANALYZE_KEYS: frozenset[str] = frozenset({
 _RENDER_KEYS: frozenset[str] = frozenset({"python", "compression", "runtime_debug", "keep_tmpdir", "deterministic"})
 
 
-def consolidate(
-    entry: str | Path,
-    output: str | Path | None = None,
-    **options: Any,
-) -> Path | None:
+def consolidate(entry: str | Path, output: str | Path | None = None, **options: Any) -> Path | None:
     unknown = set(options) - _ANALYZE_KEYS - _RENDER_KEYS
     if unknown:
         msg = f"unknown consolidate() arguments: {sorted(unknown)}"

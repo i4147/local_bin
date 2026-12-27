@@ -1,10 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Relocate `from pathlib import Path` to module top level.
+"""
+Relocate `from pathlib import Path` to module top level.
 
 Usage:
-    python fix_path_imports.py          # report + colored diff only
-    python fix_path_imports.py -a       # apply changes
+    python fix_path_imports.py # report + colored diff only python
+    fix_path_imports.py -a # apply changes
+
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
-
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4
@@ -162,12 +163,7 @@ class PathImportFixer(cst.CSTTransformer):
             index = 0
 
         path_import = cst.SimpleStatementLine(
-            body=[
-                cst.ImportFrom(
-                    module=cst.Name("pathlib"),
-                    names=[cst.ImportAlias(name=cst.Name("Path"))],
-                )
-            ]
+            body=[cst.ImportFrom(module=cst.Name("pathlib"), names=[cst.ImportAlias(name=cst.Name("Path"))])]
         )
         body = list(updated.body)
         body.insert(index, path_import)

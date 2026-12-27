@@ -1,8 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Find and triage SQLite databases without modifying the source tree.
+"""
+Find and triage SQLite databases without modifying the source tree.
 
 Python 3.11+, standard library only.
+
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ import tempfile
 import time
 from typing import Any
 from urllib.parse import quote
-
 
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
 COUNT_LIMIT: int = 5_000_000
@@ -156,13 +157,7 @@ def dbstat_row_estimates(conn: sqlite3.Connection) -> dict[str, int] | None:
     return {str(name): int(count or 0) for name, count in rows}
 
 
-def count_rows(
-    conn: sqlite3.Connection,
-    table: str,
-    *,
-    estimate: int | None,
-    fast: bool,
-) -> tuple[int | None, str]:
+def count_rows(conn: sqlite3.Connection, table: str, *, estimate: int | None, fast: bool) -> tuple[int | None, str]:
     """Count rows with a time limit; use a bounded sample as a fallback."""
     if fast:
         if estimate is not None:
@@ -214,11 +209,7 @@ def get_timestamps(conn: sqlite3.Connection, table: str, columns: list[str]) -> 
 
 
 def inspect_database(
-    path: Path,
-    *,
-    fast: bool = False,
-    integrity_check: bool = False,
-    copy_wal: bool = False,
+    path: Path, *, fast: bool = False, integrity_check: bool = False, copy_wal: bool = False
 ) -> dict[str, Any]:
     stat = path.stat()
     result: dict[str, Any] = {
@@ -245,8 +236,7 @@ def inspect_database(
     live_wal = wal_path.exists() and file_size(wal_path) > 0
     if live_wal and not copy_wal:
         result.update(
-            status="sqlite_wal",
-            notes=["SQLite header valid; WAL present; skipped (use --copy-wal to inspect a copy)"],
+            status="sqlite_wal", notes=["SQLite header valid; WAL present; skipped (use --copy-wal to inspect a copy)"]
         )
         return result
 
@@ -279,14 +269,7 @@ def inspect_database(
         conn.row_factory = sqlite3.Row
 
         pragmas: dict[str, Any] = {}
-        for name in (
-            "user_version",
-            "application_id",
-            "page_size",
-            "journal_mode",
-            "encoding",
-            "freelist_count",
-        ):
+        for name in ("user_version", "application_id", "page_size", "journal_mode", "encoding", "freelist_count"):
             try:
                 pragmas[name] = conn.execute(f"PRAGMA {name}").fetchone()[0]
             except sqlite3.DatabaseError as exc:
@@ -310,12 +293,7 @@ def inspect_database(
         )
         result["schema_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         result["schema"] = [
-            {
-                "type": row["type"],
-                "name": row["name"],
-                "table": row["tbl_name"],
-                "sql": row["sql"],
-            }
+            {"type": row["type"], "name": row["name"], "table": row["tbl_name"], "sql": row["sql"]}
             for row in schema_rows
         ]
 
@@ -517,10 +495,7 @@ def duplicate_groups(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
             continue
         if any(value is None for value in item.get("row_counts", {}).values()):
             continue
-        key = (
-            item["schema_hash"],
-            tuple(sorted(item.get("row_counts", {}).items())),
-        )
+        key = (item["schema_hash"], tuple(sorted(item.get("row_counts", {}).items())))
         groups.setdefault(key, []).append(item)
     return [group for group in groups.values() if len(group) > 1]
 
@@ -574,8 +549,7 @@ def explain_database(path: Path, *, fast: bool, integrity_check: bool, copy_wal:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="sqlite-scout",
-        description="Find and triage stray SQLite databases without modifying them.",
+        prog="sqlite-scout", description="Find and triage stray SQLite databases without modifying them."
     )
     parser.add_argument("path", nargs="?", default=".", help="directory to scan (default: .)")
     parser.add_argument(
@@ -595,9 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         help="show full database details as JSON; optionally provide a database path",
     )
     parser.add_argument(
-        "--find-tables",
-        metavar="NAMES",
-        help="only show databases containing any comma-separated table names",
+        "--find-tables", metavar="NAMES", help="only show databases containing any comma-separated table names"
     )
     parser.add_argument("--copy-wal", action="store_true", help="inspect a temporary copy when a WAL exists")
     parser.add_argument("--fast", action="store_true", help="use dbstat estimates instead of full row counts")
@@ -609,10 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.explain == "" and args.path == ".":
             parser.error("--explain needs a database path")
         return explain_database(
-            explain_path,
-            fast=args.fast,
-            integrity_check=args.integrity_check,
-            copy_wal=args.copy_wal,
+            explain_path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal
         )
 
     root = Path(args.path).expanduser()
@@ -630,10 +599,7 @@ def main(argv: list[str] | None = None) -> int:
                 item = wal_only_result(path)
             else:
                 item = inspect_database(
-                    path,
-                    fast=args.fast,
-                    integrity_check=args.integrity_check,
-                    copy_wal=args.copy_wal,
+                    path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal
                 )
             items.append(item)
         except OSError as exc:

@@ -23,7 +23,6 @@ import libcst as cst
 from libcst.helpers import filter_node_fields
 from loguru import logger
 
-
 if sys.version_info >= (3, 12):
     from typing import NotRequired, override
 else:
@@ -140,30 +139,12 @@ STR_ATTRS: dict[str, int] = {
     "removesuffix": 4,
     "removeprefix": 4,
 }
-RICH_STR_ATTRS: dict[str, int] = {
-    "replace": 3,
-    "join": 4,
-    "encode": 5,
-    "format": 2,
-    "partition": 3,
-    "rpartition": 3,
-}
+RICH_STR_ATTRS: dict[str, int] = {"replace": 3, "join": 4, "encode": 5, "format": 2, "partition": 3, "rpartition": 3}
 BYTES_ATTRS: dict[str, int] = {"decode": 8}
 DICT_ATTRS: dict[str, int] = {"keys": 5, "setdefault": 6, "popitem": 5, "get": 2}
 RICH_DICT_ATTRS: dict[str, int] = {"items": 3, "values": 2, "update": 2}
-LIST_ATTRS: dict[str, int] = {
-    "append": 5,
-    "extend": 4,
-    "insert": 4,
-    "sort": 4,
-    "reverse": 4,
-}
-SET_ATTRS: dict[str, int] = {
-    "discard": 5,
-    "issubset": 5,
-    "issuperset": 5,
-    "symmetric_difference": 5,
-}
+LIST_ATTRS: dict[str, int] = {"append": 5, "extend": 4, "insert": 4, "sort": 4, "reverse": 4}
+SET_ATTRS: dict[str, int] = {"discard": 5, "issubset": 5, "issuperset": 5, "symmetric_difference": 5}
 FILE_ATTRS: dict[str, int] = {
     "readlines": 8,
     "readline": 6,
@@ -902,15 +883,7 @@ ITERABLE_NAMES: tuple[str, ...] = (
     "rows",
 )
 BYTES_SUFFIXES: tuple[str, ...] = ("_bytes", "_blob", "_buf", "_buffer", "_raw")
-BYTES_NAMES: tuple[str, ...] = (
-    "data_bytes",
-    "byte_content",
-    "src_bytes",
-    "raw_bytes",
-    "blob",
-    "buf",
-    "buffer",
-)
+BYTES_NAMES: tuple[str, ...] = ("data_bytes", "byte_content", "src_bytes", "raw_bytes", "blob", "buf", "buffer")
 STR_SUFFIXES: tuple[str, ...] = (
     "_name",
     "_text",
@@ -963,15 +936,7 @@ INT_SUFFIXES: tuple[str, ...] = (
     "_n",
 )
 BOOL_SUFFIXES: tuple[str, str, str] = ("_flag", "_enabled", "_allowed")
-BOOL_PREFIXES: tuple[str, ...] = (
-    "is_",
-    "has_",
-    "should_",
-    "use_",
-    "allow_",
-    "can_",
-    "enable_",
-)
+BOOL_PREFIXES: tuple[str, ...] = ("is_", "has_", "should_", "use_", "allow_", "can_", "enable_")
 CALL_EVIDENCE: dict[str, tuple[Any, ...]] = {
     "Path": ("Path", 12, True),
     "open": ("Path", 6, True),
@@ -984,29 +949,8 @@ CALL_EVIDENCE: dict[str, tuple[Any, ...]] = {
     "repr": ("str", 2, False),
     "range": ("int", 4, False),
 }
-SEQUENCE_CALLS: set[str] = {
-    "len",
-    "sorted",
-    "list",
-    "tuple",
-    "set",
-    "enumerate",
-    "iter",
-    "reversed",
-    "any",
-    "all",
-}
-ITER_CALLS: set[str] = {
-    "iter",
-    "list",
-    "sorted",
-    "set",
-    "tuple",
-    "enumerate",
-    "reversed",
-    "any",
-    "all",
-}
+SEQUENCE_CALLS: set[str] = {"len", "sorted", "list", "tuple", "set", "enumerate", "iter", "reversed", "any", "all"}
+ITER_CALLS: set[str] = {"iter", "list", "sorted", "set", "tuple", "enumerate", "reversed", "any", "all"}
 STR_PASS_CALLS: set[str] = {
     "os.path.join",
     "os.path.basename",
@@ -1014,18 +958,8 @@ STR_PASS_CALLS: set[str] = {
     "os.path.abspath",
     "os.path.normpath",
 }
-FILE_PASS_CALLS: set[str] = {
-    "json.dump",
-    "json.load",
-    "pickle.dump",
-    "pickle.load",
-}
-PATH_PASS_CALLS: set[str] = {
-    "shutil.copy",
-    "shutil.copy2",
-    "shutil.copyfile",
-    "shutil.move",
-}
+FILE_PASS_CALLS: set[str] = {"json.dump", "json.load", "pickle.dump", "pickle.load"}
+PATH_PASS_CALLS: set[str] = {"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move"}
 COMMAND_PASS_CALLS: set[str] = {
     "subprocess.run",
     "subprocess.check_output",
@@ -1051,18 +985,8 @@ RISKY_BASES: tuple[str, ...] = (
     "str",
 )
 DUNDER_CONST_OK: set[str] = {"__version__", "__all__"}
-ANNOTATION_DRIVEN_DECORATORS = frozenset({
-    "dataclass",
-    "define",
-    "frozen",
-    "attrs",
-})
-ANNOTATION_DRIVEN_BASES = frozenset({
-    "NamedTuple",
-    "TypedDict",
-    "BaseModel",
-    "DeclarativeBase",
-})
+ANNOTATION_DRIVEN_DECORATORS = frozenset({"dataclass", "define", "frozen", "attrs"})
+ANNOTATION_DRIVEN_BASES = frozenset({"NamedTuple", "TypedDict", "BaseModel", "DeclarativeBase"})
 ERROR_STATUSES: set[str] = {
     "rejected",
     "compile-error",
@@ -1188,10 +1112,7 @@ def _collect_target_names(node: cst.CSTNode):
 
 
 def iter_params(params: dict[str, Any]) -> list[Iterator[tuple[str,]]]:
-    ordered = [
-        *((p, "pos") for p in params.posonly_params),
-        *((p, "pos") for p in params.params),
-    ]
+    ordered = [*((p, "pos") for p in params.posonly_params), *((p, "pos") for p in params.params)]
     if isinstance(params.star_arg, cst.Param):
         ordered.append((params.star_arg, "vararg"))
     ordered.extend((p, "kwonly") for p in params.kwonly_params)
@@ -1395,12 +1316,7 @@ def collect_module_consts(ctx: Any) -> None:
 
 
 def build_ctx(
-    path: Path,
-    text: str,
-    encoding: str,
-    *,
-    style_override: str = "auto",
-    tree: cst.Module | None = None,
+    path: Path, text: str, encoding: str, *, style_override: str = "auto", tree: cst.Module | None = None
 ) -> FileCtx:
     parsed = cst.parse_module(text) if tree is None else tree
     future = _has_future_annotations(parsed)
@@ -1410,14 +1326,7 @@ def build_ctx(
         n_opt = text.count("Optional[") + text.count("Union[")
         n_604 = len(PEP604_RE.findall(text))
         style = "pep604" if future or n_604 >= n_opt else "optional"
-    ctx = FileCtx(
-        path=path,
-        text=text,
-        encoding=encoding,
-        tree=parsed,
-        future_annotations=future,
-        style=style,
-    )
+    ctx = FileCtx(path=path, text=text, encoding=encoding, tree=parsed, future_annotations=future, style=style)
     collect_names(ctx)
     collect_module_consts(ctx)
     ctx.module_classes = collect_module_classes(ctx)
@@ -1429,13 +1338,7 @@ def build_ctx(
 def load_ctx(path: Path, *, style_override: str = "auto"):
     raw = path.read_bytes()
     parsed = cst.parse_module(raw)
-    return build_ctx(
-        path,
-        parsed.code,
-        parsed.encoding,
-        style_override=style_override,
-        tree=parsed,
-    )
+    return build_ctx(path, parsed.code, parsed.encoding, style_override=style_override, tree=parsed)
 
 
 def split_top_level(typ: Iterable[Any]):
@@ -1564,21 +1467,10 @@ def _infer_name_expr(ctx: Any, node: cst.CSTNode):
     return ""
 
 
-def _infer_sequence_expr(
-    ctx: Any,
-    node: cst.CSTNode,
-    depth: int,
-) -> str:
+def _infer_sequence_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
     elts = [
         e
-        for e in (
-            infer_expr(
-                ctx,
-                el.value if isinstance(el, cst.Element) else el,
-                depth + 1,
-            )
-            for el in node.elements
-        )
+        for e in (infer_expr(ctx, el.value if isinstance(el, cst.Element) else el, depth + 1) for el in node.elements)
         if e
     ]
     if isinstance(node, cst.Tuple):
@@ -1614,11 +1506,7 @@ def _infer_dict_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
     return f"dict[{kt}, {vt}]"
 
 
-def _infer_comp_expr(
-    ctx: Any,
-    node: cst.CSTNode,
-    depth: int,
-) -> str:
+def _infer_comp_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
     if isinstance(node, cst.DictComp):
         k = infer_expr(ctx, node.key, depth + 1) or "Any"
         v = infer_expr(ctx, node.value, depth + 1) or "Any"
@@ -1633,11 +1521,7 @@ def _infer_comp_expr(
     return f"Iterator[{inner}]" if inner else "Iterator[Any]"
 
 
-def _infer_op_expr(
-    ctx: Any,
-    node: cst.CSTNode,
-    depth: int,
-):
+def _infer_op_expr(ctx: Any, node: cst.CSTNode, depth: int):
     if isinstance(node, cst.BinaryOperation):
         left = infer_expr(ctx, node.left, depth + 1)
         right = infer_expr(ctx, node.right, depth + 1)
@@ -1655,14 +1539,7 @@ def _infer_op_expr(
             return "bool"
         inner = infer_expr(ctx, node.expression, depth + 1)
         return inner if inner in NUMERIC else ""
-    parts = [
-        p
-        for p in (
-            infer_expr(ctx, node.left, depth + 1),
-            infer_expr(ctx, node.right, depth + 1),
-        )
-        if p
-    ]
+    parts = [p for p in (infer_expr(ctx, node.left, depth + 1), infer_expr(ctx, node.right, depth + 1)) if p]
     if parts and all(p == "bool" for p in parts):
         return "bool"
     return join_types(ctx, parts)
@@ -1718,24 +1595,14 @@ def infer_expr(ctx: Any, node: cst.CSTNode, depth: int = 0):
     if isinstance(node, cst.Comparison):
         return "bool"
     if isinstance(node, cst.IfExp):
-        return join_types(
-            ctx,
-            [
-                infer_expr(ctx, node.body, depth + 1),
-                infer_expr(ctx, node.orelse, depth + 1),
-            ],
-        )
+        return join_types(ctx, [infer_expr(ctx, node.body, depth + 1), infer_expr(ctx, node.orelse, depth + 1)])
     if isinstance(node, cst.NamedExpr):
         return infer_expr(ctx, node.value, depth + 1)
     if isinstance(node, cst.Await):
         return infer_expr(ctx, node.expression, depth + 1)
     if isinstance(node, cst.Subscript):
         return _infer_subscript_expr(ctx, node, depth)
-    if isinstance(node, cst.Attribute) and dotted_name(node) in (
-        "sys.stderr",
-        "sys.stdout",
-        "sys.stdin",
-    ):
+    if isinstance(node, cst.Attribute) and dotted_name(node) in ("sys.stderr", "sys.stdout", "sys.stdin"):
         return "TextIO"
     if isinstance(node, cst.Call):
         has_pos = any(a.keyword is None for a in node.args)
@@ -1773,13 +1640,7 @@ def _infer_match_method(attr: str) -> str:
     return ""
 
 
-def _infer_receiver_method(
-    ctx: Any,
-    node: cst.CSTNode,
-    func: Callable[..., Any],
-    recv: str,
-    attr: str,
-):
+def _infer_receiver_method(ctx: Any, node: cst.CSTNode, func: Callable[..., Any], recv: str, attr: str):
     if recv == "Path" and attr in METHOD_RETURNS:
         return METHOD_RETURNS[attr]
     if recv.startswith("str") and attr in METHOD_RETURNS:
@@ -1849,14 +1710,7 @@ def infer_attr(ctx: Any, node: cst.CSTNode, depth: int):
     dotted = dotted_name(node)
     if dotted in ctx.module_consts:
         return ctx.module_consts[dotted]
-    if dotted in (
-        "os.sep",
-        "os.linesep",
-        "os.pathsep",
-        "sys.platform",
-        "sys.executable",
-        "sys.version",
-    ):
+    if dotted in ("os.sep", "os.linesep", "os.pathsep", "sys.platform", "sys.executable", "sys.version"):
         return "str"
     if dotted == "sys.argv":
         return "list[str]"
@@ -2106,11 +1960,7 @@ def evidence_to_type(ev: Any, ctx: Any):
     if not pool:
         return ""
     best = min(
-        pool.items(),
-        key=lambda kv: (
-            -kv[1],
-            PRIORITIES.index(kv[0]) if kv[0] in PRIORITIES else FALLBACK_PRIORITY,
-        ),
+        pool.items(), key=lambda kv: (-kv[1], PRIORITIES.index(kv[0]) if kv[0] in PRIORITIES else FALLBACK_PRIORITY)
     )[0]
     typ = EVIDENCE_TYPES.get(best, best)
     if typ == "Path" and not ctx.has_name("Path"):
@@ -2121,16 +1971,7 @@ def evidence_to_type(ev: Any, ctx: Any):
 
 
 def _name_path_hint(ctx: Any, lname: str) -> str:
-    if lname in (
-        "paths",
-        "dirs",
-        "files",
-        "folders",
-        "repos",
-        "archives",
-        "sources",
-        "destinations",
-    ):
+    if lname in ("paths", "dirs", "files", "folders", "repos", "archives", "sources", "destinations"):
         return "list[Path]" if ctx.has_name("Path") else "list[str]"
     if lname in (
         "filename",
@@ -2180,17 +2021,7 @@ def name_based_type(ctx: Any, name: str):
         return "list[str]" if lname == "argv" else "list[Any]"
     if lname in NAME_HINTS:
         return NAME_HINTS[lname]
-    if lname in (
-        "pypi_index",
-        "index",
-        "cache",
-        "lookup",
-        "table",
-        "registry",
-        "packages",
-        "imports",
-        "deps",
-    ):
+    if lname in ("pypi_index", "index", "cache", "lookup", "table", "registry", "packages", "imports", "deps"):
         return "dict[str, Any]"
     if lname.endswith(STR_SUFFIXES):
         return "str"
@@ -2305,14 +2136,7 @@ def looks_like_ts_node(func: Callable[..., Any], name: str) -> bool:
 
 
 def infer_param_type(
-    ctx: Any,
-    func: Callable[..., Any],
-    param: Any,
-    default: None,
-    default_repr: Any,
-    *,
-    is_first: bool,
-    in_class: Any,
+    ctx: Any, func: Callable[..., Any], param: Any, default: None, default_repr: Any, *, is_first: bool, in_class: Any
 ):
     name = param.name.value
     if name in ("self", "cls", "mcs") and (in_class or is_first):
@@ -2343,14 +2167,7 @@ def infer_param_type(
     container_default = (
         default_type
         if default_type
-        in (
-            "list[Any]",
-            "dict[str, Any]",
-            "set[Any]",
-            "tuple[Any, ...]",
-            "frozenset[Any]",
-            "dict[Any, Any]",
-        )
+        in ("list[Any]", "dict[str, Any]", "set[Any]", "tuple[Any, ...]", "frozenset[Any]", "dict[Any, Any]")
         else ""
     )
     if default_type.startswith("dict[") and default_type != "dict[str, Any]":
@@ -2434,12 +2251,7 @@ def _is_exit_call(node: cst.CSTNode) -> bool:
     if not isinstance(node, cst.Call):
         return False
     dotted = dotted_name(node.func)
-    return dotted in (
-        "sys.exit",
-        "os._exit",
-        "parser.error",
-        "ap.error",
-    ) or dotted.endswith((".exit", ".error"))
+    return dotted in ("sys.exit", "os._exit", "parser.error", "ap.error") or dotted.endswith((".exit", ".error"))
 
 
 class _BreakFinder(cst.CSTVisitor):
@@ -2697,12 +2509,7 @@ def infer_return_type(ctx: Any, func: Callable[..., Any], *, in_class: Any):
     return typ
 
 
-def param_annotations(
-    ctx: Any,
-    func: Callable[..., Any],
-    *,
-    in_class: Any,
-):
+def param_annotations(ctx: Any, func: Callable[..., Any], *, in_class: Any):
     types_for_params = {}
     seen = set()
     for param, kind in iter_params(func.params):
@@ -2715,15 +2522,7 @@ def param_annotations(
         is_first = len(seen) == 1 and kind == "pos"
         dflt = None if kind in ("vararg", "kwarg") else param.default
         dflt_repr = VARARG if kind == "vararg" else (KWARG if kind == "kwarg" else "")
-        typ = infer_param_type(
-            ctx,
-            func,
-            param,
-            dflt,
-            dflt_repr,
-            is_first=is_first,
-            in_class=in_class,
-        )
+        typ = infer_param_type(ctx, func, param, dflt, dflt_repr, is_first=is_first, in_class=in_class)
         if typ:
             prefix = "*" if kind == "vararg" else ("**" if kind == "kwarg" else "")
             types_for_params[prefix + pname] = typ
@@ -2776,14 +2575,7 @@ def ctor_heavy(ctx: Any, cls_node: None) -> bool:
             break
     if init is None:
         return False
-    params = {
-        p.name.value
-        for p in (
-            *init.params.posonly_params,
-            *init.params.params,
-            *init.params.kwonly_params,
-        )
-    }
+    params = {p.name.value for p in (*init.params.posonly_params, *init.params.params, *init.params.kwonly_params)}
     counter = _SelfStoreCounter(params)
     init.body.visit(counter)
     return counter.stores > 0 and counter.param_stores / counter.stores >= MIN_CTOR_STORE_RATIO
@@ -3062,11 +2854,7 @@ def _spaced_equal(equal: Any):
     return equal.with_changes(whitespace_before=before, whitespace_after=after)
 
 
-def _assign_to_annassign(
-    ctx: Any,
-    assign: Any,
-    typ: Any,
-):
+def _assign_to_annassign(ctx: Any, assign: Any, typ: Any):
     tgt = assign.targets[0]
     before = cst.SimpleWhitespace(" ") if not tgt.whitespace_before_equal.value else tgt.whitespace_before_equal
     after = cst.SimpleWhitespace(" ") if not tgt.whitespace_after_equal.value else tgt.whitespace_after_equal
@@ -3080,12 +2868,7 @@ def _assign_to_annassign(
 
 
 class _InitAssignCollector(cst.CSTVisitor):
-    def __init__(
-        self,
-        ctx: Any,
-        annotated: Any,
-        out: Path,
-    ) -> None:
+    def __init__(self, ctx: Any, annotated: Any, out: Path) -> None:
         self._ctx = ctx
         self._annotated = annotated
         self._out = out
@@ -3223,13 +3006,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
             node.body.visit(_InitAssignCollector(self.ctx, annotated, self._attr_annots))
         return True
 
-    def _annotate_param(
-        self,
-        param: Any,
-        key: str,
-        func_name: str,
-        p_annots: dict[str, Any],
-    ):
+    def _annotate_param(self, param: Any, key: str, func_name: str, p_annots: dict[str, Any]):
         if param.annotation is not None:
             return param
         typ = p_annots.get(key, "")
@@ -3242,10 +3019,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
             if param.default is not None and isinstance(param.equal, cst.AssignEqual)
             else param.equal
         )
-        return param.with_changes(
-            annotation=cst.Annotation(annotation=ann_expr),
-            equal=equal,
-        )
+        return param.with_changes(annotation=cst.Annotation(annotation=ann_expr), equal=equal)
 
     @override
     def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.CSTNode:
@@ -3260,23 +3034,13 @@ class _AnnotateTransformer(cst.CSTTransformer):
         new_posonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.posonly_params]
         new_pos = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.params]
         new_star_arg = (
-            self._annotate_param(
-                params.star_arg,
-                f"*{params.star_arg.name.value}",
-                fname,
-                p_annots,
-            )
+            self._annotate_param(params.star_arg, f"*{params.star_arg.name.value}", fname, p_annots)
             if isinstance(params.star_arg, cst.Param)
             else params.star_arg
         )
         new_kwonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.kwonly_params]
         new_star_kwarg = (
-            self._annotate_param(
-                params.star_kwarg,
-                f"**{params.star_kwarg.name.value}",
-                fname,
-                p_annots,
-            )
+            self._annotate_param(params.star_kwarg, f"**{params.star_kwarg.name.value}", fname, p_annots)
             if params.star_kwarg is not None
             else None
         )
@@ -3290,8 +3054,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
         updated_returns = updated_node.returns
         if original_node.returns is None and state.return_annot:
             ret_expr = cst.parse_expression(
-                self.ctx.request(state.return_annot),
-                config=self.ctx.tree.config_for_parsing,
+                self.ctx.request(state.return_annot), config=self.ctx.tree.config_for_parsing
             )
             updated_returns = cst.Annotation(annotation=ret_expr)
             self.edits.append(Edit("return", f"{fname} -> {state.return_annot}"))
@@ -3312,12 +3075,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
 
 
 def _apply_needed_imports(
-    tree: cst.Module,
-    *,
-    typing_names: Iterable[Any],
-    need_re: Any,
-    need_path: Path,
-    need_future: Any,
+    tree: cst.Module, *, typing_names: Iterable[Any], need_re: Any, need_path: Path, need_future: Any
 ):
     from libcst.codemod import CodemodContext
     from libcst.codemod.visitors import AddImportsVisitor
@@ -3428,20 +3186,12 @@ def repair_imports(text: str):
     need_path = "Path" in used and "Path" not in defined
     need_re = "re" not in defined and uses_re
     updated, added = _apply_needed_imports(
-        tree,
-        typing_names=missing,
-        need_re=need_re,
-        need_path=need_path,
-        need_future=False,
+        tree, typing_names=missing, need_re=need_re, need_path=need_path, need_future=False
     )
     return updated.code, added
 
 
-def annotate_source(
-    ctx: Any,
-    *,
-    add_future: bool = True,
-):
+def annotate_source(ctx: Any, *, add_future: bool = True):
     transformer = _AnnotateTransformer(ctx)
     updated_tree = ctx.tree.visit(transformer)
     edits = transformer.edits
@@ -3525,10 +3275,7 @@ class _AnnotationRemover(cst.CSTTransformer):
         self.edits.append(Edit("strip-ann", f"{name}: {old}"))
         if original_node.value is None:
             return updated_node
-        return cst.Assign(
-            targets=[cst.AssignTarget(target=original_node.target)],
-            value=original_node.value,
-        )
+        return cst.Assign(targets=[cst.AssignTarget(target=original_node.target)], value=original_node.value)
 
 
 def strip_annotations(text: str):
@@ -3649,10 +3396,7 @@ class _AnnotationStripper(cst.CSTTransformer):
         del original_node
         if updated_node.value is None:
             return cst.RemoveFromParent()
-        return cst.Assign(
-            targets=[cst.AssignTarget(target=updated_node.target)],
-            value=updated_node.value,
-        )
+        return cst.Assign(targets=[cst.AssignTarget(target=updated_node.target)], value=updated_node.value)
 
     @override
     def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.CSTNode:
@@ -3758,13 +3502,7 @@ def validate_result(old_tree: cst.Module, path: Path, encoding: str, new_text: s
 def _diff_lines(old: str, new: str, path: Path):
     old_lines = old.splitlines(keepends=True)
     new_lines = new.splitlines(keepends=True)
-    yield from difflib.unified_diff(
-        old_lines,
-        new_lines,
-        fromfile=str(path),
-        tofile=str(path),
-        n=3,
-    )
+    yield from difflib.unified_diff(old_lines, new_lines, fromfile=str(path), tofile=str(path), n=3)
 
 
 def _annotate_file(path: Path, opts: dict[str, Any], started: Any) -> dict[str, str]:
@@ -4033,14 +3771,7 @@ def _collect_python_files(paths: list[Path]):
     return result
 
 
-def _run_batch(
-    files: list[Path],
-    opts: dict[str, Any],
-    cache: dict[str, Any],
-    interrupt: Any,
-    *,
-    verbose: bool,
-):
+def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], interrupt: Any, *, verbose: bool):
     results = []
     jobs = int(opts.get("jobs", DEFAULT_JOBS))
     if jobs <= 1 or len(files) <= 1:
@@ -4115,10 +3846,7 @@ def _summarize(results: list[Any], *, check: bool) -> int:
 
 
 def main(argv: list[str] | None = None):
-    parser = argparse.ArgumentParser(
-        prog="annot",
-        description="Infer and insert type annotations into Python files.",
-    )
+    parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
     parser.add_argument("paths", nargs="+", type=Path, help="Files or directories to process.")
     parser.add_argument(
         "--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS})."

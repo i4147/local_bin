@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Utilities for remove pages of pdf."
+"""
+Utilities for remove pages of pdf.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -13,7 +16,6 @@ import sys
 import tempfile
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(

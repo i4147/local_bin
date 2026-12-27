@@ -11,7 +11,6 @@ from typing import Callable
 
 import networkx as nx
 
-
 # --------------------------------------------------
 # Configuration
 # --------------------------------------------------
@@ -56,10 +55,7 @@ class Sentence:
 # --------------------------------------------------
 
 
-def parse_text_into_sentences(
-    text: str,
-    tokenizer: Tokenizer = default_tokenizer,
-) -> list[Sentence]:
+def parse_text_into_sentences(text: str, tokenizer: Tokenizer = default_tokenizer) -> list[Sentence]:
     """Split text into unique sentences and tokenize them."""
 
     candidates = re.split(r"(?<=[.!?])\s+|\n+", text)
@@ -86,13 +82,7 @@ def parse_text_into_sentences(
 
         seen.add(normalized)
 
-        sentences.append(
-            Sentence(
-                index=len(sentences),
-                text=sentence_text,
-                bow=Counter(tokens),
-            )
-        )
+        sentences.append(Sentence(index=len(sentences), text=sentence_text, bow=Counter(tokens)))
 
     return sentences
 
@@ -102,10 +92,7 @@ def parse_text_into_sentences(
 # --------------------------------------------------
 
 
-def multiset_jaccard_index(
-    counter1: Counter[str],
-    counter2: Counter[str],
-) -> float:
+def multiset_jaccard_index(counter1: Counter[str], counter2: Counter[str]) -> float:
     """
     Calculate multiset Jaccard similarity.
 
@@ -124,27 +111,17 @@ def multiset_jaccard_index(
 # --------------------------------------------------
 
 
-def build_sentence_graph(
-    sentences: list[Sentence],
-    tolerance: float = DEFAULT_TOLERANCE,
-) -> nx.Graph:
+def build_sentence_graph(sentences: list[Sentence], tolerance: float = DEFAULT_TOLERANCE) -> nx.Graph:
     """Build a weighted sentence similarity graph."""
 
     graph = nx.Graph()
     graph.add_nodes_from(sentences)
 
     for sentence1, sentence2 in combinations(sentences, 2):
-        similarity = multiset_jaccard_index(
-            sentence1.bow,
-            sentence2.bow,
-        )
+        similarity = multiset_jaccard_index(sentence1.bow, sentence2.bow)
 
         if similarity > tolerance:
-            graph.add_edge(
-                sentence1,
-                sentence2,
-                weight=similarity,
-            )
+            graph.add_edge(sentence1, sentence2, weight=similarity)
 
     return graph
 
@@ -155,11 +132,7 @@ def build_sentence_graph(
 
 
 class TextRank:
-    def __init__(
-        self,
-        tokenizer: Tokenizer = default_tokenizer,
-        tolerance: float = DEFAULT_TOLERANCE,
-    ) -> None:
+    def __init__(self, tokenizer: Tokenizer = default_tokenizer, tolerance: float = DEFAULT_TOLERANCE) -> None:
 
         if not 0 <= tolerance <= 1:
             raise ValueError("Tolerance must be between 0 and 1.")
@@ -167,12 +140,7 @@ class TextRank:
         self.tokenizer = tokenizer
         self.tolerance = tolerance
 
-    def summarize(
-        self,
-        text: str,
-        num_sentences: int = DEFAULT_SENTENCES,
-        verbose: bool = True,
-    ) -> str | list[str]:
+    def summarize(self, text: str, num_sentences: int = DEFAULT_SENTENCES, verbose: bool = True) -> str | list[str]:
         """Generate an extractive summary."""
 
         if num_sentences < 0:
@@ -181,32 +149,17 @@ class TextRank:
         if num_sentences == 0:
             return "" if verbose else []
 
-        sentences = parse_text_into_sentences(
-            text,
-            self.tokenizer,
-        )
+        sentences = parse_text_into_sentences(text, self.tokenizer)
 
         if not sentences:
             return "" if verbose else []
 
-        graph = build_sentence_graph(
-            sentences,
-            tolerance=self.tolerance,
-        )
+        graph = build_sentence_graph(sentences, tolerance=self.tolerance)
 
-        scores = nx.pagerank(
-            graph,
-            weight="weight",
-        )
+        scores = nx.pagerank(graph, weight="weight")
 
         # Select the highest-ranking sentences.
-        ranked_sentences = sorted(
-            sentences,
-            key=lambda sentence: (
-                -scores[sentence],
-                sentence.index,
-            ),
-        )
+        ranked_sentences = sorted(sentences, key=lambda sentence: (-scores[sentence], sentence.index))
 
         selected = ranked_sentences[:num_sentences]
 
@@ -251,21 +204,12 @@ def summarize_file(
 
     summarizer = TextRank(tolerance=tolerance)
 
-    summary = summarizer.summarize(
-        text,
-        num_sentences=num_sentences,
-    )
+    summary = summarizer.summarize(text, num_sentences=num_sentences)
 
     # Create output directories if necessary.
-    destination.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
 
-    destination.write_text(
-        summary,
-        encoding=encoding,
-    )
+    destination.write_text(summary, encoding=encoding)
 
     return destination
 
@@ -279,41 +223,19 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Summarize text files using TextRank.")
 
+    parser.add_argument("input", type=Path, help="Path to the input text file.")
+
+    parser.add_argument("-o", "--output", type=Path, default=None, help="Output summary file.")
+
     parser.add_argument(
-        "input",
-        type=Path,
-        help="Path to the input text file.",
+        "-n", "--sentences", type=int, default=DEFAULT_SENTENCES, help="Number of sentences in the summary."
     )
 
     parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        help="Output summary file.",
+        "-t", "--tolerance", type=float, default=DEFAULT_TOLERANCE, help="Minimum sentence similarity threshold."
     )
 
-    parser.add_argument(
-        "-n",
-        "--sentences",
-        type=int,
-        default=DEFAULT_SENTENCES,
-        help="Number of sentences in the summary.",
-    )
-
-    parser.add_argument(
-        "-t",
-        "--tolerance",
-        type=float,
-        default=DEFAULT_TOLERANCE,
-        help="Minimum sentence similarity threshold.",
-    )
-
-    parser.add_argument(
-        "--encoding",
-        default=DEFAULT_ENCODING,
-        help="Input and output file encoding.",
-    )
+    parser.add_argument("--encoding", default=DEFAULT_ENCODING, help="Input and output file encoding.")
 
     args = parser.parse_args()
 

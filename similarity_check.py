@@ -1,9 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Group similar files under a directory tree by pairwise similarity score.
+"""
+Group similar files under a directory tree by pairwise similarity
+score.
 
-CLI entry point; writes Markdown and SVG reports to the output directory unless
-disabled."""
+CLI entry point; writes Markdown and SVG reports to the output
+directory unless disabled.
+
+"""
 
 from __future__ import annotations
 import ast
@@ -29,7 +33,6 @@ import zlib
 
 from dh import atomic_write, should_skip
 import typer
-
 
 ROOT = Path.cwd().resolve()
 MAX_FILE_BYTES: int = 2 * 1024 * 1024
@@ -1057,10 +1060,7 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
         cos_api = cosine_pairs(f_api, n, 0.12, 400)
         cos_purpose = cosine_pairs(f_purp, n, 0.12, 400)
         approx = approx_containment_pairs(lex_sets, 0.30)
-    print(
-        f"      cos_all: {len(cos_all)}, cos_api: {len(cos_api)}, cos_purpose: {len(cos_purpose)} pairs",
-        flush=True,
-    )
+    print(f"      cos_all: {len(cos_all)}, cos_api: {len(cos_api)}, cos_purpose: {len(cos_purpose)} pairs", flush=True)
 
     print("[3/5] building candidate pairs and scoring ...", flush=True)
     name_pairs = name_candidates(infos)
@@ -1106,11 +1106,7 @@ def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
         shared_defs = sorted(set.intersection(*[set(m["defs"]) for m in mem_infos])) if len(g) > 1 else []
         members = []
         for i in g:
-            nearest, ns = max(
-                ((j, score_of(i, j)) for j in g if j != i),
-                key=lambda x: x[1],
-                default=(None, 0.0),
-            )
+            nearest, ns = max(((j, score_of(i, j)) for j in g if j != i), key=lambda x: x[1], default=(None, 0.0))
             members.append({
                 "file": infos[i]["name"],
                 "lines": infos[i]["lines"],
@@ -1408,13 +1404,7 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
             )
         L += ["", "</details>", ""]
 
-    L += [
-        "",
-        "## Strongest pairs overall",
-        "",
-        "| A | B | score | containment | name |",
-        "|---|---|---:|---:|---:|",
-    ]
+    L += ["", "## Strongest pairs overall", "", "| A | B | score | containment | name |", "|---|---|---:|---:|---:|"]
     for p in rep["top_pairs"][:30]:
         L.append(f"| `{p['a']}` | `{p['b']}` | {p['score']:.3f} | {p['containment']:.3f} | {p['name_sim']:.3f} |")
     L += [
@@ -1462,15 +1452,7 @@ def rect(x: float, y: float, w: float, h: float, fill: str, **kw: Any) -> str:
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{max(0, w):.1f}" height="{max(0, h):.1f}" fill="{fill}" {extra}/>'
 
 
-def text(
-    x: float,
-    y: float,
-    s: str,
-    size: int = 12,
-    fill: str = "#cbd5e1",
-    anchor: str = "start",
-    **kw: Any,
-) -> str:
+def text(x: float, y: float, s: str, size: int = 12, fill: str = "#cbd5e1", anchor: str = "start", **kw: Any) -> str:
     extra = " ".join(f'{k.replace("_", "-")}="{E(v)}"' for k, v in kw.items())
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{E(s)}</text>'
@@ -1559,14 +1541,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             15,
             "#94a3b8",
         ),
-        text(
-            W - 48,
-            62,
-            rep["generated_at"].replace("+00:00", "Z"),
-            14,
-            "#64748b",
-            anchor="end",
-        ),
+        text(W - 48, 62, rep["generated_at"].replace("+00:00", "Z"), 14, "#64748b", anchor="end"),
         text(
             W - 48,
             86,
@@ -1603,12 +1578,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
 
     groups = rep["groups"]
     frame(
-        48,
-        250,
-        1100,
-        690,
-        "Cluster map",
-        "each block = one group of files doing the same job · area ≈ number of files",
+        48, 250, 1100, 690, "Cluster map", "each block = one group of files doing the same job · area ≈ number of files"
     )
     frame(
         1172,
@@ -1626,14 +1596,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
         "Similarity heatmap",
         "pairwise scores for the largest groups · blocks along the diagonal are the groups",
     )
-    frame(
-        1172,
-        962,
-        700,
-        700,
-        "Strongest pairs & largest groups",
-        "score = combined similarity",
-    )
+    frame(1172, 962, 700, 700, "Strongest pairs & largest groups", "score = combined similarity")
     frame(
         48,
         1680,
@@ -1660,46 +1623,18 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     for key, x, y, w, h in cells:
         col = "#334155" if key < 0 else PALETTE[key % len(PALETTE)]
         dark = "#152238" if key < 0 else "#132038"
-        svg.append(
-            rect(
-                x + 2,
-                y + 2,
-                w - 4,
-                h - 4,
-                dark,
-                rx=7,
-                stroke=col,
-                stroke_opacity="0.55",
-            )
-        )
+        svg.append(rect(x + 2, y + 2, w - 4, h - 4, dark, rx=7, stroke=col, stroke_opacity="0.55"))
         svg.append(rect(x + 2, y + 2, 5, h - 4, col, rx=2))
         if key == -1:
             svg.append(text(x + 16, y + 26, f"{s['singletons']} singletons", 15, "#94a3b8"))
             svg.append(text(x + 16, y + 46, "no close counterpart found", 11, "#64748b"))
         elif key == -2:
             svg.append(text(x + 16, y + 26, f"{len(other)} smaller groups", 15, "#94a3b8"))
-            svg.append(
-                text(
-                    x + 16,
-                    y + 46,
-                    f"{sum(g['size'] for g in other)} files · see JSON",
-                    11,
-                    "#64748b",
-                )
-            )
+            svg.append(text(x + 16, y + 46, f"{sum(g['size'] for g in other)} files · see JSON", 11, "#64748b"))
         else:
             g = shown[key]
             header = f"{g['id']} · {g['size']}" if w < 150 else f"{g['id']} · {g['size']} files"
-            svg.append(
-                text(
-                    x + 14,
-                    y + 25,
-                    header,
-                    13 if w < 150 else 14,
-                    col,
-                    font_weight="700",
-                )
-            )
+            svg.append(text(x + 14, y + 25, header, 13 if w < 150 else 14, col, font_weight="700"))
             if w < 118 or h < 62:
                 continue
             maxrows = max(0, int((h - 36) // 15))
@@ -1711,15 +1646,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
                     nm = nm[: maxcols - 1] + "…"
                 svg.append(text(x + 14, y + 45 + k * 15, nm, fontsize, "#cbd5e1"))
             if len(g["members"]) > maxrows:
-                svg.append(
-                    text(
-                        x + 14,
-                        y + 45 + maxrows * 15,
-                        f"+{len(g['members']) - maxrows} more",
-                        10,
-                        "#64748b",
-                    )
-                )
+                svg.append(text(x + 14, y + 45 + maxrows * 15, f"+{len(g['members']) - maxrows} more", 10, "#64748b"))
 
     net_groups = groups[:14]
     node_names: list[str] = []
@@ -1788,17 +1715,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     m = len(order)
     hx, hy = 300, 1058
     cell = min(9.0, 824 / max(1, m), 590 / max(1, m))
-    svg.append(
-        rect(
-            hx - 6,
-            hy - 6,
-            m * cell + 12,
-            m * cell + 12,
-            "#0a1322",
-            rx=4,
-            stroke="#1e293b",
-        )
-    )
+    svg.append(rect(hx - 6, hy - 6, m * cell + 12, m * cell + 12, "#0a1322", rx=4, stroke="#1e293b"))
     for i in range(m):
         for j in range(m):
             if i == j:
@@ -1876,17 +1793,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
         label = g["label"][:46]
         svg.append(rect(px, y - 11, 11, 11, PALETTE[k % len(PALETTE)], rx=2))
         svg.append(text(px + 20, y, f"{g['id']}  {label}"[:60], 11, "#cbd5e1"))
-        svg.append(
-            text(
-                px + 640,
-                y,
-                str(g["size"]),
-                12,
-                PALETTE[k % len(PALETTE)],
-                anchor="end",
-                font_weight="700",
-            )
-        )
+        svg.append(text(px + 640, y, str(g["size"]), 12, PALETTE[k % len(PALETTE)], anchor="end", font_weight="700"))
 
     fams = rep["functional_families"][:24]
     if fams:
@@ -1901,15 +1808,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             svg.append(rect(bx + 108, by, total_w, 13, "#2b3b55", rx=3))
             if grouped_w > 0:
                 svg.append(rect(bx + 108, by, grouped_w, 13, PALETTE[col % len(PALETTE)], rx=3))
-            svg.append(
-                text(
-                    bx + 416,
-                    by + 11,
-                    f"{d['scripts']:>2} files · {d['in_groups']} grouped",
-                    10,
-                    "#94a3b8",
-                )
-            )
+            svg.append(text(bx + 416, by + 11, f"{d['scripts']:>2} files · {d['in_groups']} grouped", 10, "#94a3b8"))
 
     svg.append(rect(48, H - 52, W - 96, 1, "#1e293b"))
     svg.append(
@@ -1928,9 +1827,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
 
 
 app = typer.Typer(
-    add_completion=False,
-    context_settings={"help_option_names": ["--help"]},
-    pretty_exceptions_show_locals=False,
+    add_completion=False, context_settings={"help_option_names": ["--help"]}, pretty_exceptions_show_locals=False
 )
 
 
@@ -1939,25 +1836,16 @@ def main(
     root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT,
     out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(),
     threshold: Annotated[
-        float,
-        typer.Option("--threshold", help="minimum score for two files to share a group"),
+        float, typer.Option("--threshold", help="minimum score for two files to share a group")
     ] = 0.25,
     workers: Annotated[
-        int,
-        typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)"),
+        int, typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)")
     ] = 0,
     no_svg: Annotated[bool, typer.Option("--no-svg")] = False,
     no_md: Annotated[bool, typer.Option("--no-md")] = True,
 ) -> None:
     """Run the command-line interface."""
-    args = SimpleNamespace(
-        root=root,
-        out_dir=out_dir,
-        threshold=threshold,
-        workers=workers,
-        no_svg=no_svg,
-        no_md=no_md,
-    )
+    args = SimpleNamespace(root=root, out_dir=out_dir, threshold=threshold, workers=workers, no_svg=no_svg, no_md=no_md)
 
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)

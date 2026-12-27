@@ -1,17 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Compare Python environments and dependency snapshots without changing them.
+"""
+Compare Python environments and dependency snapshots without changing
+them.
 
-Supported file inputs:
-- Requirements-style files with blank lines, full-line comments, and exact
-  ``package==version`` pins. Package extras are accepted and ignored.
-- Poetry ``poetry.lock`` files containing a ``[[package]]`` array with
-  ``name`` and ``version`` fields.
+Supported file inputs: - Requirements-style files with blank lines,
+full-line comments, and exact package==version pins.
+Package extras are accepted and ignored. - Poetry poetry.lock
+files containing a [[package]] array with name and version
+fields.
 
-Requirements options, URLs, editable installs, markers, ranges, and other
-un-pinned requirements syntax are intentionally unsupported. This tool reports
-differences as evidence to investigate; it does not determine the cause of a
-failure.
+Requirements options, URLs, editable installs, markers, ranges, and
+other un-pinned requirements syntax are intentionally unsupported.
+This tool reports differences as evidence to investigate; it does not
+determine the cause of a failure.
+
 """
 
 from __future__ import annotations
@@ -98,11 +101,7 @@ print(json.dumps({
 }))
 """
 
-_REQUIREMENT_RE = re.compile(
-    r"^([A-Za-z0-9][A-Za-z0-9._-]*)"
-    r"(?:\[[A-Za-z0-9._,-]+\])?"
-    r"\s*==\s*([^\s;#]+)$"
-)
+_REQUIREMENT_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)" r"(?:\[[A-Za-z0-9._,-]+\])?" r"\s*==\s*([^\s;#]+)$")
 
 
 def normalize_package_name(name: str) -> str:
@@ -323,34 +322,21 @@ def _json_result(comparison: Comparison) -> dict[str, Any]:
 
     def changes(items: tuple[PackageChange, ...]) -> list[dict[str, str | None]]:
         return [
-            {
-                "name": item.name,
-                "left_version": item.left_version,
-                "right_version": item.right_version,
-            }
+            {"name": item.name, "left_version": item.left_version, "right_version": item.right_version}
             for item in items
         ]
 
     return {
         "schema_version": 1,
-        "inputs": {
-            "left": comparison.left.source,
-            "right": comparison.right.source,
-        },
+        "inputs": {"left": comparison.left.source, "right": comparison.right.source},
         "python": {
             "left": (
-                {
-                    "implementation": comparison.left.python.implementation,
-                    "version": comparison.left.python.version,
-                }
+                {"implementation": comparison.left.python.implementation, "version": comparison.left.python.version}
                 if comparison.left.python
                 else None
             ),
             "right": (
-                {
-                    "implementation": comparison.right.python.implementation,
-                    "version": comparison.right.python.version,
-                }
+                {"implementation": comparison.right.python.implementation, "version": comparison.right.python.version}
                 if comparison.right.python
                 else None
             ),
@@ -371,18 +357,12 @@ def _json_result(comparison: Comparison) -> dict[str, Any]:
             "These differences are candidates to investigate; the comparison "
             "does not establish that any difference caused a failure."
         ),
-        "limitations": {
-            "left": list(comparison.left.limitations),
-            "right": list(comparison.right.limitations),
-        },
+        "limitations": {"left": list(comparison.left.limitations), "right": list(comparison.right.limitations)},
     }
 
 
 def _format_text(comparison: Comparison) -> str:
-    lines = [
-        f"Left:  {comparison.left.source}",
-        f"Right: {comparison.right.source}",
-    ]
+    lines = [f"Left:  {comparison.left.source}", f"Right: {comparison.right.source}"]
     python_differs = _python_differs(comparison)
 
     if comparison.left.python and comparison.right.python:
@@ -465,12 +445,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="maximum time for each interpreter inspection (default: 10)",
     )
-    compare_parser.add_argument(
-        "-j",
-        "--json",
-        action="store_true",
-        help="print schema-versioned JSON only to stdout",
-    )
+    compare_parser.add_argument("-j", "--json", action="store_true", help="print schema-versioned JSON only to stdout")
     return parser
 
 

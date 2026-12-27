@@ -13,7 +13,6 @@ import time
 from typing import TYPE_CHECKING, Optional
 import zipfile
 
-
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -150,12 +149,7 @@ class DirResult:
 # ---------------------------------------------------------------------------
 
 
-def process_dir(
-    directory: str,
-    size: int,
-    args: argparse.Namespace,
-    state: set[str],
-) -> DirResult:
+def process_dir(directory: str, size: int, args: argparse.Namespace, state: set[str]) -> DirResult:
     """Build a wheel for *directory*. Does NOT remove the directory.
 
     Removal is handled in a separate pass (see main) so that in multi-dir
@@ -249,12 +243,7 @@ def main() -> int:
     )
 
     # ---- selection ----
-    parser.add_argument(
-        "-a",
-        "--all",
-        action="store_true",
-        help="process every top-level directory in '.' one by one",
-    )
+    parser.add_argument("-a", "--all", action="store_true", help="process every top-level directory in '.' one by one")
     parser.add_argument("dirs", nargs="*", metavar="DIR", help="directories to pack (relative to '.')")
     parser.add_argument("-s", "--skip-hidden", action="store_true", help="in -a mode, skip dotfiles/dot-dirs")
     parser.add_argument(
@@ -282,37 +271,20 @@ def main() -> int:
         help="skip dirs smaller than SIZE (e.g. 100M; -a mode)",
     )
     parser.add_argument(
-        "-M",
-        "--max-size",
-        type=parse_size,
-        default=None,
-        metavar="SIZE",
-        help="skip dirs larger than SIZE (-a mode)",
+        "-M", "--max-size", type=parse_size, default=None, metavar="SIZE", help="skip dirs larger than SIZE (-a mode)"
     )
     parser.add_argument("-S", "--skip-symlinks", action="store_true", help="skip top-level symlinks (-a mode)")
 
     # ---- sorting ----
     parser.add_argument(
-        "-o",
-        "--sort",
-        choices=["size", "name", "mtime"],
-        default="name",
-        help="sort key for -a mode (default: size)",
+        "-o", "--sort", choices=["size", "name", "mtime"], default="name", help="sort key for -a mode (default: size)"
     )
     parser.add_argument(
-        "-r",
-        "--reverse",
-        action="store_true",
-        help="reverse default order (default: size desc, name asc, mtime desc)",
+        "-r", "--reverse", action="store_true", help="reverse default order (default: size desc, name asc, mtime desc)"
     )
 
     # ---- behavior ----
-    parser.add_argument(
-        "-n",
-        "--dry-run",
-        action="store_true",
-        help="show what would happen; do nothing",
-    )
+    parser.add_argument("-n", "--dry-run", action="store_true", help="show what would happen; do nothing")
     parser.add_argument("-k", "--keep", action="store_true", help="pack but do not remove directories")
     parser.add_argument("-N", "--no-verify", action="store_true", help="skip verifying the produced wheel")
     parser.add_argument(
@@ -326,34 +298,15 @@ def main() -> int:
     )
     parser.add_argument("-f", "--fail-fast", action="store_true", help="stop at first failure")
     parser.add_argument(
-        "-A",
-        "--max-delete",
-        type=int,
-        default=None,
-        metavar="N",
-        help="refuse to remove more than N dirs in one run",
+        "-A", "--max-delete", type=int, default=None, metavar="N", help="refuse to remove more than N dirs in one run"
     )
     parser.add_argument(
-        "-K",
-        "--skip-existing",
-        action="store_true",
-        help="skip dirs whose wheel already exists in dest",
+        "-K", "--skip-existing", action="store_true", help="skip dirs whose wheel already exists in dest"
     )
-    parser.add_argument(
-        "-T",
-        "--state-file",
-        default=None,
-        metavar="FILE",
-        help="resume-able state file (JSON)",
-    )
+    parser.add_argument("-T", "--state-file", default=None, metavar="FILE", help="resume-able state file (JSON)")
     parser.add_argument("-d", "--dest", default=None, metavar="DIR", help="pass -d DIR to `wheel pack`")
     parser.add_argument(
-        "-b",
-        "--build-number",
-        type=int,
-        default=None,
-        metavar="N",
-        help="pass --build-number N to `wheel pack`",
+        "-b", "--build-number", type=int, default=None, metavar="N", help="pass --build-number N to `wheel pack`"
     )
     parser.add_argument(
         "-w",
@@ -368,13 +321,7 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true", help="show wheel pack stdout")
     parser.add_argument("-q", "--quiet", action="store_true", help="only print errors")
     parser.add_argument("-l", "--log", default=None, metavar="FILE", help="append per-dir log lines to FILE")
-    parser.add_argument(
-        "-R",
-        "--report",
-        default=None,
-        metavar="FILE",
-        help="write JSON summary report to FILE",
-    )
+    parser.add_argument("-R", "--report", default=None, metavar="FILE", help="write JSON summary report to FILE")
 
     args = parser.parse_args()
 
@@ -437,20 +384,14 @@ def main() -> int:
         if not args.quiet:
             order = ", ".join(f"{n} ({fsz(sizes[n])})" for n in dirs)
             direction = "desc" if reverse else "asc"
-            print(
-                f"processing order (sort={args.sort}, {direction}): {order}",
-                file=sys.stderr,
-            )
+            print(f"processing order (sort={args.sort}, {direction}): {order}", file=sys.stderr)
     else:
         dirs = list(args.dirs)
         sizes = {d: gsz(d) for d in dirs}
 
     # ---- safety: max-delete ----
     if not args.dry_run and args.max_delete is not None and len(dirs) > args.max_delete:
-        print(
-            f"refusing: {len(dirs)} directories selected, exceeds --max-delete {args.max_delete}",
-            file=sys.stderr,
-        )
+        print(f"refusing: {len(dirs)} directories selected, exceeds --max-delete {args.max_delete}", file=sys.stderr)
         return 1
 
     # ---- state ----

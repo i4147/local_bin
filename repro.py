@@ -1,15 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Create a redacted, shareable Markdown or ZIP report from a local command.
+"""
+Create a redacted, shareable Markdown or ZIP report from a local
+command.
 
-Exit codes:
-  0          The command succeeded.
-  1–125      The command's exit code, unchanged.
-  126        The command could not be started (for example, permission denied).
-  127        The command executable was not found.
-  128+N      The command was terminated by signal N.
-  130        The run was interrupted with Ctrl-C.
-  2          repro encountered invalid arguments or an output/inspection error.
+Exit codes: 0 The command succeeded.
+1–125 The command's exit code, unchanged.
+126 The command could not be started (for example, permission denied).
+127 The command executable was not found.
+128+N The command was terminated by signal N.
+130 The run was interrupted with Ctrl-C.
+2 repro encountered invalid arguments or an output/inspection error.
+
 """
 
 from __future__ import annotations
@@ -31,7 +33,6 @@ import threading
 import time
 from typing import BinaryIO, Sequence
 import zipfile
-
 
 # Output is capped independently for stdout and stderr. The child process keeps
 # running after the cap is reached; excess bytes are drained but not retained.
@@ -174,19 +175,11 @@ def _capture_command(arguments: Sequence[str]) -> CommandResult:
 
     try:
         process = subprocess.Popen(
-            list(arguments),
-            stdin=None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=False,
+            list(arguments), stdin=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False
         )
     except FileNotFoundError:
         return CommandResult(
-            127,
-            CapturedStream(b"", 0),
-            CapturedStream(b"", 0),
-            "Command executable was not found.",
-            False,
+            127, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command executable was not found.", False
         )
     except PermissionError:
         return CommandResult(
@@ -198,25 +191,17 @@ def _capture_command(arguments: Sequence[str]) -> CommandResult:
         )
     except OSError:
         return CommandResult(
-            126,
-            CapturedStream(b"", 0),
-            CapturedStream(b"", 0),
-            "Command could not be started.",
-            False,
+            126, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command could not be started.", False
         )
 
     assert process.stdout is not None
     assert process.stderr is not None
 
     stdout_thread = threading.Thread(
-        target=_read_capped,
-        args=(process.stdout, OUTPUT_LIMIT_BYTES, stdout_bytes, stdout_discarded),
-        daemon=True,
+        target=_read_capped, args=(process.stdout, OUTPUT_LIMIT_BYTES, stdout_bytes, stdout_discarded), daemon=True
     )
     stderr_thread = threading.Thread(
-        target=_read_capped,
-        args=(process.stderr, OUTPUT_LIMIT_BYTES, stderr_bytes, stderr_discarded),
-        daemon=True,
+        target=_read_capped, args=(process.stderr, OUTPUT_LIMIT_BYTES, stderr_bytes, stderr_discarded), daemon=True
     )
     stdout_thread.start()
     stderr_thread.start()
@@ -281,10 +266,7 @@ def _stream_section(name: str, captured: CapturedStream, redact: bool) -> str:
 def _git_context(cwd: Path) -> str:
     """Collect small, non-secret Git summaries where Git is available."""
     details: list[str] = []
-    commands: tuple[tuple[str, ...], ...] = (
-        ("git", "branch", "--show-current"),
-        ("git", "rev-parse", "HEAD"),
-    )
+    commands: tuple[tuple[str, ...], ...] = (("git", "branch", "--show-current"), ("git", "rev-parse", "HEAD"))
 
     for command in commands:
         try:
@@ -426,19 +408,9 @@ def _build_report(
     ]
 
     if result.launch_error:
-        sections.extend([
-            "## Launch note",
-            "",
-            redact_text(result.launch_error, redact),
-            "",
-        ])
+        sections.extend(["## Launch note", "", redact_text(result.launch_error, redact), ""])
     if result.interrupted:
-        sections.extend([
-            "## Interruption",
-            "",
-            "The run was interrupted. The child process was asked to stop.",
-            "",
-        ])
+        sections.extend(["## Interruption", "", "The run was interrupted. The child process was asked to stop.", ""])
 
     return "\n".join(sections).rstrip() + "\n"
 
@@ -533,23 +505,13 @@ def run_command(args: argparse.Namespace) -> int:
     result = _capture_command(command)
     elapsed = time.monotonic() - start_clock
 
-    report = _build_report(
-        command,
-        result,
-        started_at,
-        elapsed,
-        include_env,
-        redact=not args.no_redact,
-    )
+    report = _build_report(command, result, started_at, elapsed, include_env, redact=not args.no_redact)
     output_data = _make_archive(report) if args.format == "zip" else report.encode("utf-8")
 
     try:
         _write_output(output, output_data, force=args.force)
     except FileExistsError:
-        print(
-            f"repro: {output} already exists; choose another path or pass --force.",
-            file=sys.stderr,
-        )
+        print(f"repro: {output} already exists; choose another path or pass --force.", file=sys.stderr)
         return 2
     except OSError as error:
         # Do not echo arbitrary exception details that could contain sensitive paths.
@@ -573,10 +535,7 @@ def inspect_archive(args: argparse.Namespace) -> int:
                 mode = member.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     raise ValueError("symlinks are not allowed")
-            report_info = next(
-                (member for member in members if member.filename == "report.md"),
-                None,
-            )
+            report_info = next((member for member in members if member.filename == "report.md"), None)
             if report_info is None:
                 raise ValueError("archive does not contain report.md")
             if report_info.file_size > MAX_ARCHIVE_REPORT_BYTES:
@@ -586,10 +545,7 @@ def inspect_archive(args: argparse.Namespace) -> int:
             if len(report_bytes) > MAX_ARCHIVE_REPORT_BYTES:
                 raise ValueError("report.md exceeds the inspection size limit")
     except (OSError, zipfile.BadZipFile, RuntimeError, ValueError):
-        print(
-            "repro: cannot inspect this archive. It may be invalid, unsafe, or missing report.md.",
-            file=sys.stderr,
-        )
+        print("repro: cannot inspect this archive. It may be invalid, unsafe, or missing report.md.", file=sys.stderr)
         return 2
 
     sys.stdout.write(report_bytes.decode("utf-8", errors="replace"))
@@ -612,11 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="run a command and create a report")
     run_parser.add_argument("-o", "--output", help="report path (default: repro-report.md/.zip)")
     run_parser.add_argument(
-        "-f",
-        "--format",
-        choices=("markdown", "zip"),
-        default="markdown",
-        help="report format (default: markdown)",
+        "-f", "--format", choices=("markdown", "zip"), default="markdown", help="report format (default: markdown)"
     )
     run_parser.add_argument("-F", "--force", action="store_true", help="allow overwriting the output")
     run_parser.add_argument(
@@ -627,16 +579,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="include only these environment variables (values are still redacted)",
     )
     run_parser.add_argument(
-        "-n",
-        "--no-redact",
-        action="store_true",
-        help="disable automatic secret redaction (explicit privacy opt-out)",
+        "-n", "--no-redact", action="store_true", help="disable automatic secret redaction (explicit privacy opt-out)"
     )
-    run_parser.add_argument(
-        "command",
-        nargs=argparse.REMAINDER,
-        help="command and arguments; place them after `--`",
-    )
+    run_parser.add_argument("command", nargs=argparse.REMAINDER, help="command and arguments; place them after `--`")
     run_parser.set_defaults(handler=run_command)
 
     inspect_parser = subparsers.add_parser("inspect", help="display report.md from a ZIP")

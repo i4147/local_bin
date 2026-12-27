@@ -18,7 +18,6 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 import urllib.parse
 from xml.parsers import expat
 
-
 __version__: str = "4.1.0"
 VERSION: str = __version__
 EXIT_SUCCESS: int = 0
@@ -65,11 +64,7 @@ class SvgoParserError(SvgoError):
             gutter = f" {number:>{line_number_width}} | "
             if number == self.line:
                 gutter_spacing = re.sub(r"[^|]", " ", gutter)
-                line_spacing = re.sub(
-                    r"[^\t]",
-                    " ",
-                    ellipsis_prefix + line_text[start_column : self.column - 1],
-                )
+                line_spacing = re.sub(r"[^\t]", " ", ellipsis_prefix + line_text[start_column : self.column - 1])
                 spacing = gutter_spacing + line_spacing
                 rendered.append(f">{gutter}{ellipsis_prefix}{line_slice}{ellipsis_suffix}\n {spacing}^")
             else:
@@ -1846,14 +1841,7 @@ COLORS_SHORT_NAMES: dict[str, str] = {
     "#ee82ee": "violet",
     "#f5deb3": "wheat",
 }
-COLORS_PROPS: frozenset[str] = frozenset((
-    "color",
-    "fill",
-    "flood-color",
-    "lighting-color",
-    "stop-color",
-    "stroke",
-))
+COLORS_PROPS: frozenset[str] = frozenset(("color", "fill", "flood-color", "lighting-color", "stop-color", "stroke"))
 PSEUDO_CLASSES: dict[str, frozenset[str]] = {
     "displayState": frozenset(("fullscreen", "modal", "picture-in-picture")),
     "input": frozenset((
@@ -2165,9 +2153,7 @@ def js2path(
         path_data.append(PathDataItem(command=item.command, args=list(item.args)))
     node._path_js = list(data)
     node.attributes["d"] = stringify_path_data(
-        path_data,
-        precision=float_precision,
-        disable_space_after_flags=no_space_after_flags,
+        path_data, precision=float_precision, disable_space_after_flags=no_space_after_flags
     )
 
 
@@ -2234,14 +2220,7 @@ def a2c(
     t = math.tan(df / 4)
     hx = 4 / 3 * rx * t
     hy = 4 / 3 * ry * t
-    m = [
-        -hx * s1,
-        hy * c1,
-        x2 + hx * s2 - x1,
-        y2 - hy * c2 - y1,
-        x2 - x1,
-        y2 - y1,
-    ]
+    m = [-hx * s1, hy * c1, x2 + hx * s2 - x1, y2 - hy * c2 - y1, x2 - x1, y2 - y1]
     if recursive:
         return m + res
     res = m + res
@@ -2254,9 +2233,7 @@ def a2c(
     return newres
 
 
-def _convert_relative_to_absolute(
-    data: Sequence[PathDataItem],
-) -> list[PathDataItem]:
+def _convert_relative_to_absolute(data: Sequence[PathDataItem]) -> list[PathDataItem]:
     new_data: list[PathDataItem] = []
     start = [0.0, 0.0]
     cursor = [0.0, 0.0]
@@ -2404,13 +2381,7 @@ def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
                 prev_ctrl_point = [data[0] - ctrl_point[0], data[1] - ctrl_point[1]]
         elif command == "C":
             if base_point is not None:
-                add_point(
-                    current,
-                    [
-                        0.5 * (base_point[0] + data[0]),
-                        0.5 * (base_point[1] + data[1]),
-                    ],
-                )
+                add_point(current, [0.5 * (base_point[0] + data[0]), 0.5 * (base_point[1] + data[1])])
             add_point(current, [0.5 * (data[0] + data[2]), 0.5 * (data[1] + data[3])])
             add_point(current, [0.5 * (data[2] + data[4]), 0.5 * (data[3] + data[5])])
             prev_ctrl_point = [data[4] - data[2], data[5] - data[3]]
@@ -2428,13 +2399,7 @@ def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
                     base_point[1] + (prev_ctrl_point or [0, 0])[1],
                 ]
             if ctrl_point is not None:
-                add_point(
-                    current,
-                    [
-                        0.5 * (ctrl_point[0] + data[0]),
-                        0.5 * (ctrl_point[1] + data[1]),
-                    ],
-                )
+                add_point(current, [0.5 * (ctrl_point[0] + data[0]), 0.5 * (ctrl_point[1] + data[1])])
             add_point(current, [0.5 * (data[0] + data[2]), 0.5 * (data[1] + data[3])])
             prev_ctrl_point = [data[2] - data[0], data[3] - data[1]]
         elif command == "A" and base_point is not None:
@@ -2445,13 +2410,7 @@ def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
                 if len(chunk) < 6:
                     break
                 c_data = [to_absolute(v, k) for k, v in enumerate(chunk)]
-                add_point(
-                    current,
-                    [
-                        0.5 * (base_point[0] + c_data[0]),
-                        0.5 * (base_point[1] + c_data[1]),
-                    ],
-                )
+                add_point(current, [0.5 * (base_point[0] + c_data[0]), 0.5 * (base_point[1] + c_data[1])])
                 add_point(current, [0.5 * (c_data[0] + c_data[2]), 0.5 * (c_data[1] + c_data[3])])
                 add_point(current, [0.5 * (c_data[2] + c_data[4]), 0.5 * (c_data[3] + c_data[5])])
                 if curves:
@@ -2938,8 +2897,7 @@ def _decompose_qrab(matrix: TransformItem) -> list[TransformItem] | None:
         rotation_angle_rads = math.acos(cos_of_rotation_angle)
         decomposition.append(
             TransformItem(
-                name="rotate",
-                data=[_mth_deg(-rotation_angle_rads if b < 0 else rotation_angle_rads), 0.0, 0.0],
+                name="rotate", data=[_mth_deg(-rotation_angle_rads if b < 0 else rotation_angle_rads), 0.0, 0.0]
             )
         )
     sx = r
@@ -2948,12 +2906,7 @@ def _decompose_qrab(matrix: TransformItem) -> list[TransformItem] | None:
         decomposition.append(TransformItem(name="scale", data=[sx, sy]))
     ac_plus_bd = a * c + b * d
     if ac_plus_bd:
-        decomposition.append(
-            TransformItem(
-                name="skewX",
-                data=[_mth_deg(math.atan(ac_plus_bd / (a * a + b * b)))],
-            )
-        )
+        decomposition.append(TransformItem(name="skewX", data=[_mth_deg(math.atan(ac_plus_bd / (a * a + b * b)))]))
     return decomposition
 
 
@@ -2978,12 +2931,7 @@ def _decompose_qrcd(matrix: TransformItem) -> list[TransformItem] | None:
         decomposition.append(TransformItem(name="scale", data=[sx, sy]))
     ac_plus_bd = a * c + b * d
     if ac_plus_bd:
-        decomposition.append(
-            TransformItem(
-                name="skewY",
-                data=[_mth_deg(math.atan(ac_plus_bd / (c * c + d * d)))],
-            )
-        )
+        decomposition.append(TransformItem(name="skewY", data=[_mth_deg(math.atan(ac_plus_bd / (c * c + d * d)))]))
     return decomposition
 
 
@@ -3309,13 +3257,7 @@ def parse_svg(data: str, from_file: str | None = None) -> Document:
                 line = data.count("\n", 0, byte_index) + 1
                 last_newline = data.rfind("\n", 0, byte_index)
                 column = end - last_newline
-                raise SvgoParserError(
-                    f'Unbound namespace prefix: "{prefix}"',
-                    line,
-                    column,
-                    data,
-                    from_file,
-                )
+                raise SvgoParserError(f'Unbound namespace prefix: "{prefix}"', line, column, data, from_file)
 
     _namespace_stack: list[set[str]] = []
 
@@ -4092,10 +4034,7 @@ def parse_stylesheet(css: str, dynamic: bool = False) -> list[CssRule]:
             specificity = _selector_specificity(selector)
             rules.append(
                 CssRule(
-                    selector=cleaned,
-                    specificity=specificity,
-                    dynamic=dynamic or has_pseudo,
-                    declarations=declarations,
+                    selector=cleaned, specificity=specificity, dynamic=dynamic or has_pseudo, declarations=declarations
                 )
             )
     return rules
@@ -4145,11 +4084,7 @@ _REG_REFERENCES_BEGIN = re.compile(r"(\w+)\.[a-zA-Z]")
 def _decode_uri(value: str) -> str:
 
     try:
-        return urllib.parse.unquote(
-            value,
-            errors="surrogateescape",
-            safe="#$&+,;:=?@/'!*()-~",
-        )
+        return urllib.parse.unquote(value, errors="surrogateescape", safe="#$&+,;:=?@/'!*()-~")
     except Exception:
         return value
 
@@ -4297,11 +4232,7 @@ def compute_own_style(
                     computed[declaration.name] = {"type": "dynamic", "inherited": False}
                     continue
                 if existing is None or declaration.important or important_styles.get(declaration.name) is False:
-                    computed[declaration.name] = {
-                        "type": "static",
-                        "inherited": False,
-                        "value": declaration.value,
-                    }
+                    computed[declaration.name] = {"type": "static", "inherited": False, "value": declaration.value}
                     important_styles[declaration.name] = declaration.important
     inline_style = node.attributes.get("style")
     if inline_style is not None:
@@ -4310,11 +4241,7 @@ def compute_own_style(
             if existing is not None and existing["type"] == "dynamic":
                 continue
             if existing is None or declaration.important or important_styles.get(declaration.name) is False:
-                computed[declaration.name] = {
-                    "type": "static",
-                    "inherited": False,
-                    "value": declaration.value,
-                }
+                computed[declaration.name] = {"type": "static", "inherited": False, "value": declaration.value}
                 important_styles[declaration.name] = declaration.important
     return computed
 
@@ -4601,17 +4528,8 @@ def _inline_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
                     pseudo_part = _extract_pseudo_string(rule.selector)
                     if pseudo_part not in use_pseudos:
                         continue
-                selectors.append({
-                    "node": cleaned,
-                    "rule": rule,
-                    "matched": None,
-                    "removed": False,
-                })
-        ordered = sorted(
-            selectors,
-            key=lambda item: _selector_specificity(item["node"]),
-            reverse=True,
-        )
+                selectors.append({"node": cleaned, "rule": rule, "matched": None, "removed": False})
+        ordered = sorted(selectors, key=lambda item: _selector_specificity(item["node"]), reverse=True)
         for selector in ordered:
             matched_elements = query_selector_all(root, selector["node"])
             if not matched_elements:
@@ -4673,10 +4591,7 @@ def _inline_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
                 if style_node.children and style_node.children[0].type in ("text", "cdata"):
                     style_node.children[0].value = css
 
-    return {
-        "element": {"enter": enter},
-        "root": {"exit": lambda node, parent: exit_root()},
-    }
+    return {"element": {"enter": enter}, "root": {"exit": lambda node, parent: exit_root()}}
 
 
 def _extract_pseudo_string(selector: str) -> str:
@@ -4892,10 +4807,7 @@ def _minify_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
         for node in elements_with_style:
             node.attributes["style"] = minify_css_block(node.attributes["style"])
 
-    return {
-        "element": {"enter": enter},
-        "root": {"exit": lambda node, parent: exit_root()},
-    }
+    return {"element": {"enter": enter}, "root": {"exit": lambda node, parent: exit_root()}}
 
 
 _GENERATE_ID_CHARS: tuple[str, ...] = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -5001,10 +4913,7 @@ def _cleanup_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) -
                 if not is_id_preserved(id_value):
                     del node.attributes["id"]
 
-    return {
-        "element": {"enter": enter},
-        "root": {"exit": lambda node, parent: exit_root()},
-    }
+    return {"element": {"enter": enter}, "root": {"exit": lambda node, parent: exit_root()}}
 
 
 def _collect_useful_nodes(node: Element, useful: list[Element]) -> None:
@@ -5035,14 +4944,7 @@ def _remove_useless_defs(root: Document, params: dict[str, Any], info: dict[str,
 
 
 _REG_NUMERIC_VALUE = re.compile(r"^([-+]?\d*\.?\d+([eE][-+]?\d+)?)(px|pt|pc|mm|cm|m|in|ft|em|ex|%)?$")
-_ABSOLUTE_LENGTHS: dict[str, float] = {
-    "cm": 96 / 2.54,
-    "mm": 96 / 25.4,
-    "in": 96.0,
-    "pt": 4 / 3,
-    "pc": 16.0,
-    "px": 1.0,
-}
+_ABSOLUTE_LENGTHS: dict[str, float] = {"cm": 96 / 2.54, "mm": 96 / 25.4, "in": 96.0, "pt": 4 / 3, "pc": 16.0, "px": 1.0}
 
 
 def _round_value(
@@ -5296,16 +5198,7 @@ def _get_intersection(coords: Sequence[float]) -> list[float] | None:
 
 
 def _is_convex(data: Sequence[float]) -> bool:
-    center = _get_intersection([
-        0,
-        0,
-        data[2],
-        data[3],
-        data[0],
-        data[1],
-        data[4],
-        data[5],
-    ])
+    center = _get_intersection([0, 0, data[2], data[3], data[0], data[1], data[4], data[5]])
     if center is None:
         return False
     return (
@@ -5653,10 +5546,7 @@ def _filters(
                     arc.args[5] = arc.coords[0] - arc.base[0]
                     arc.args[6] = arc.coords[1] - arc.base[1]
                     prev_data = prev.args
-                    prev_angle = _find_arc_angle(
-                        prev_data,
-                        [prev_data[4] + center[0], prev_data[5] + center[1]],
-                    )
+                    prev_angle = _find_arc_angle(prev_data, [prev_data[4] + center[0], prev_data[5] + center[1]])
                     angle += prev_angle
                     if angle > math.pi:
                         arc.args[3] = 1.0
@@ -5672,8 +5562,7 @@ def _filters(
                     next_data = next_item.args
                     if next_item.command == "s":
                         longhand = _make_longhand(
-                            PathDataItem(command="s", args=list(next_item.args)),
-                            source[j - 1].args,
+                            PathDataItem(command="s", args=list(next_item.args)), source[j - 1].args
                         )
                         next_data = longhand.args
                         suffix = (
@@ -6045,18 +5934,10 @@ def _convert_path_data(root: Document, params: dict[str, Any], info: dict[str, A
         else:
             error = js_to_fixed(0.1**precision, int(precision))
         if isinstance(precision, int) and 0 < precision < 20:
-            state = _ConvertPathState(
-                precision=precision,
-                error=error,
-                round_data=lambda data: data,
-            )
+            state = _ConvertPathState(precision=precision, error=error, round_data=lambda data: data)
             state.round_data = _strong_round(state)
         else:
-            state = _ConvertPathState(
-                precision=precision,
-                error=error,
-                round_data=_plain_round_fn,
-            )
+            state = _ConvertPathState(precision=precision, error=error, round_data=_plain_round_fn)
         has_marker_mid = computed_style.get("marker-mid") is not None
         stroke_style = computed_style.get("stroke")
         maybe_has_stroke = bool(stroke_style) and (
@@ -6092,14 +5973,7 @@ def _convert_path_data(root: Document, params: dict[str, Any], info: dict[str, A
             return
         includes_vertices = any(item.command not in ("m", "M") for item in data)
         data = _convert_to_relative(data)
-        data = _filters(
-            data,
-            new_params,
-            state,
-            is_safe_to_use_z,
-            is_safe_to_remove,
-            has_marker_mid,
-        )
+        data = _filters(data, new_params, state, is_safe_to_use_z, is_safe_to_remove, has_marker_mid)
         if new_params["utilizeAbsolute"]:
             data = _convert_to_mixed(data, state, new_params)
         has_marker = (
@@ -6220,10 +6094,7 @@ def _remove_unknowns_and_defaults(root: Document, params: dict[str, Any], info: 
                     del element.attributes[name]
         return None
 
-    return {
-        "instruction": {"enter": lambda node, parent: enter(node, parent)},
-        "element": {"enter": enter},
-    }
+    return {"instruction": {"enter": lambda node, parent: enter(node, parent)}, "element": {"enter": enter}}
 
 
 def _remove_non_inheritable_group_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -6321,8 +6192,7 @@ def _remove_useless_stroke_and_fill(
 
 
 _REG_ENABLE_BACKGROUND = re.compile(
-    r"^new\s0\s0\s([-+]?\d*\.?\d+([eE][-+]?\d+)?)\s"
-    r"([-+]?\d*\.?\d+([eE][-+]?\d+)?)$"
+    r"^new\s0\s0\s([-+]?\d*\.?\d+([eE][-+]?\d+)?)\s" r"([-+]?\d*\.?\d+([eE][-+]?\d+)?)$"
 )
 
 
@@ -6362,10 +6232,7 @@ def _cleanup_enable_background(root: Document, params: dict[str, Any], info: dic
             attr_value = element.attributes.get("enable-background")
             if attr_value is not None:
                 cleaned = cleanup_value(
-                    attr_value,
-                    element.name,
-                    element.attributes["width"],
-                    element.attributes["height"],
+                    attr_value, element.name, element.attributes["width"], element.attributes["height"]
                 )
                 if cleaned is None:
                     del element.attributes["enable-background"]
@@ -6378,10 +6245,7 @@ def _cleanup_enable_background(root: Document, params: dict[str, Any], info: dic
                 for declaration in declarations:
                     if declaration.name == "enable-background":
                         cleaned = cleanup_value(
-                            declaration.value,
-                            element.name,
-                            element.attributes["width"],
-                            element.attributes["height"],
+                            declaration.value, element.name, element.attributes["width"], element.attributes["height"]
                         )
                         if cleaned is not None:
                             kept.append(CssDeclaration(declaration.name, cleaned, declaration.important))
@@ -6557,10 +6421,7 @@ def _remove_hidden_elems(root: Document, params: dict[str, Any], info: dict[str,
             if not node.children:
                 detach_node_from_parent(node, parent)
 
-    return {
-        "element": {"enter": enter},
-        "root": {"exit": lambda node, parent: exit_root()},
-    }
+    return {"element": {"enter": enter}, "root": {"exit": lambda node, parent: exit_root()}}
 
 
 def _remove_empty_text(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -6625,10 +6486,7 @@ def _convert_shape_to_path(root: Document, params: dict[str, Any], info: dict[st
             y2 = _js_number_or_nan(attrs.get("y2") or "0")
             if _any_nan(x1, y1, x2, y2):
                 return
-            path_data = [
-                PathDataItem(command="M", args=[x1, y1]),
-                PathDataItem(command="L", args=[x2, y2]),
-            ]
+            path_data = [PathDataItem(command="M", args=[x1, y1]), PathDataItem(command="L", args=[x2, y2])]
             element.name = "path"
             attrs["d"] = stringify_path_data(path_data, precision=precision)
             for name in ("x1", "y1", "x2", "y2"):
@@ -6640,12 +6498,7 @@ def _convert_shape_to_path(root: Document, params: dict[str, Any], info: dict[st
                 return
             path_data: list[PathDataItem] = []
             for i in range(0, len(coords), 2):
-                path_data.append(
-                    PathDataItem(
-                        command="M" if i == 0 else "L",
-                        args=coords[i : i + 2],
-                    )
-                )
+                path_data.append(PathDataItem(command="M" if i == 0 else "L", args=coords[i : i + 2]))
             if element.name == "polygon":
                 path_data.append(PathDataItem(command="z", args=[]))
             element.name = "path"
@@ -6919,8 +6772,7 @@ def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, A
         if matrix_data:
             digits = [_float_digits(n) for n in matrix_data]
             params_local.transform_precision = min(
-                params_local.transform_precision,
-                max(digits) if digits else params_local.transform_precision,
+                params_local.transform_precision, max(digits) if digits else params_local.transform_precision
             )
             number_of_digits = max(len(re.sub(r"\D+", "", js_number_string(n))) for n in matrix_data)
         if params_local.deg_precision is None:
@@ -7076,10 +6928,7 @@ def _remove_empty_containers(root: Document, params: dict[str, Any], info: dict[
             for node, parent in uses_by_id.get(id_value, []):
                 detach_node_from_parent(node, parent)
 
-    return {
-        "element": {"enter": enter, "exit": exit},
-        "root": {"exit": lambda node, parent: exit_root()},
-    }
+    return {"element": {"enter": enter, "exit": exit}, "root": {"exit": lambda node, parent: exit_root()}}
 
 
 def _merge_paths(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -7372,11 +7221,7 @@ def _remove_scripts(root: Document, params: dict[str, Any], info: dict[str, Any]
                 prefixes.setdefault(prefix, []).append(value)
         if is_namespace_aware_elem(node.name, "foreignObject", ("http://www.w3.org/2000/svg",)):
             foreign_object_depth += 1
-        if is_namespace_aware_elem(
-            node.name,
-            "script",
-            ("http://www.w3.org/2000/svg", "http://www.w3.org/1999/xhtml"),
-        ):
+        if is_namespace_aware_elem(node.name, "script", ("http://www.w3.org/2000/svg", "http://www.w3.org/1999/xhtml")):
             detach_node_from_parent(node, parent)
             return
         for attr, value in list(node.attributes.items()):
@@ -7608,10 +7453,7 @@ def _cleanup_list_of_values(root: Document, params: dict[str, Any], info: dict[s
                 num = js_to_fixed(float(match.group(1)), float_precision)
                 units = match.group(3) or ""
                 if convert_to_px and units and units in _ABSOLUTE_LENGTHS:
-                    px_num = js_to_fixed(
-                        _ABSOLUTE_LENGTHS[units] * float(match.group(1)),
-                        float_precision,
-                    )
+                    px_num = js_to_fixed(_ABSOLUTE_LENGTHS[units] * float(match.group(1)), float_precision)
                     if len(js_number_string(px_num)) < len(elem):
                         num = px_num
                         units = "px"
@@ -7686,8 +7528,7 @@ def _convert_one_stop_gradients(root: Document, params: dict[str, Any], info: di
         for matched in query_selector_all(root, f"[style*={selector_val}]"):
             style = matched.attributes.get("style") or ""
             matched.attributes["style"] = style.replace(
-                selector_val,
-                color or ATTRS_GROUPS_DEFAULTS["presentation"]["stop-color"],
+                selector_val, color or ATTRS_GROUPS_DEFAULTS["presentation"]["stop-color"]
             )
 
     def exit(node: Node, parent: Node) -> None:
@@ -7710,10 +7551,7 @@ def _convert_one_stop_gradients(root: Document, params: dict[str, Any], info: di
 def _convert_style_to_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     keep_important = params.get("keepImportant", False)
     styling_props = ATTRS_GROUPS["presentation"]
-    reg_declaration = re.compile(
-        r"\s*([A-Za-z_:][-A-Za-z0-9_:.]*)\s*:\s*"
-        r"([^;]*?)\s*(\s*!important\s*)?(;|$)"
-    )
+    reg_declaration = re.compile(r"\s*([A-Za-z_:][-A-Za-z0-9_:.]*)\s*:\s*" r"([^;]*?)\s*(\s*!important\s*)?(;|$)")
 
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element":
@@ -7958,10 +7796,7 @@ def _remove_off_canvas_paths(root: Document, params: dict[str, Any], info: dict[
                 view_box = ""
             view_box = re.sub(r"[,+]|px", " ", view_box)
             view_box = re.sub(r"\s+", " ", view_box).strip()
-            match = re.match(
-                r"(-?\d*\.?\d+) (-?\d*\.?\d+) (\d*\.?\d+) (\d*\.?\d+)",
-                view_box,
-            )
+            match = re.match(r"(-?\d*\.?\d+) (-?\d*\.?\d+) (\d*\.?\d+) (\d*\.?\d+)", view_box)
             if match is None:
                 return None
             left = float(match.group(1))
@@ -8733,14 +8568,7 @@ _VALUE_OPTIONS: dict[str, str] = {
     "eol": "EOL",
     "exclude": "PATTERN",
 }
-_BOOL_OPTIONS: tuple[str, ...] = (
-    "multipass",
-    "pretty",
-    "final-newline",
-    "recursive",
-    "quiet",
-    "show-plugins",
-)
+_BOOL_OPTIONS: tuple[str, ...] = ("multipass", "pretty", "final-newline", "recursive", "quiet", "show-plugins")
 _SHORT_TO_LONG: dict[str, str] = {
     "i": "input",
     "s": "string",
@@ -8977,9 +8805,7 @@ def _check_is_dir(path: str) -> bool:
 
 
 def _iter_svg_file_descriptions(
-    config: Mapping[str, Any],
-    directory: Path,
-    output: Path,
+    config: Mapping[str, Any], directory: Path, output: Path
 ) -> Iterator[tuple[Path, Path]]:
 
     exclude: list[re.Pattern[str]] = list(config.get("exclude") or [])
@@ -9006,9 +8832,7 @@ def _format_os_error(path: str, exc: OSError) -> str:
     return f"Error: {code_name}: {exc.strerror or str(exc)}, open '{path}'"
 
 
-def _optimize_file_task(
-    payload: tuple[str, str, str],
-) -> tuple[str, str, int, int, str | None, int, str | None]:
+def _optimize_file_task(payload: tuple[str, str, str]) -> tuple[str, str, int, int, str | None, int, str | None]:
 
     input_path, output_path, config_json = payload
     start_time = time.monotonic()
@@ -9080,12 +8904,10 @@ class _RunState:
 
 
 def _handle_task_result(
-    task: tuple[str, str, int, int, str | None, int, str | None],
-    config: Mapping[str, Any],
-    state: _RunState,
+    task: tuple[str, str, int, int, str | None, int, str | None], config: Mapping[str, Any], state: _RunState
 ) -> None:
 
-    (input_path, output_path, input_size, output_size, error, elapsed_ms, stdout_data) = task
+    input_path, output_path, input_size, output_size, error, elapsed_ms, stdout_data = task
     if error is not None:
         if error == "EISDIR":
             _optimize_folder(config, input_path, input_path, state)
@@ -9120,20 +8942,14 @@ def _print_profit(input_size: int, output_size: int, color: bool) -> None:
 
 
 def _process_file_descriptions(
-    config: dict[str, Any],
-    descriptions: Iterator[tuple[Path, Path]],
-    state: _RunState,
+    config: dict[str, Any], descriptions: Iterator[tuple[Path, Path]], state: _RunState
 ) -> None:
 
     pool_config = {key: value for key, value in config.items() if key not in ("quiet", "recursive", "exclude")}
     config_json = json.dumps(pool_config)
 
     def run_task(input_path: Path, output_path: Path) -> None:
-        _handle_task_result(
-            _optimize_file_task((str(input_path), str(output_path), config_json)),
-            config,
-            state,
-        )
+        _handle_task_result(_optimize_file_task((str(input_path), str(output_path), config_json)), config, state)
 
     buffered: list[tuple[Path, Path]] = []
 
@@ -9148,10 +8964,7 @@ def _process_file_descriptions(
             executor = _get_executor()
             batch = buffered[:]
             futures = [
-                executor.submit(
-                    _optimize_file_task,
-                    (str(input_path), str(output_path), config_json),
-                )
+                executor.submit(_optimize_file_task, (str(input_path), str(output_path), config_json))
                 for input_path, output_path in batch
             ]
             for future in futures:
@@ -9249,10 +9062,7 @@ def _run_cli(argv: Sequence[str]) -> int:
     if options.indent is not None:
         number = js_parse_int(options.indent)
         if number != number:
-            _print_error(
-                "error: option '--indent' argument must be an integer number",
-                False,
-            )
+            _print_error("error: option '--indent' argument must be an integer number", False)
             return EXIT_FAILURE
         options.indent = str(int(number))
     if options.eol is not None and options.eol not in ("lf", "crlf"):
@@ -9272,10 +9082,7 @@ def _run_cli(argv: Sequence[str]) -> int:
     if options.precision is not None:
         number = js_parse_int(options.precision)
         if number != number:
-            _print_error(
-                "error: option '-p, --precision' argument must be an integer number",
-                False,
-            )
+            _print_error("error: option '-p, --precision' argument must be an integer number", False)
             return EXIT_FAILURE
         config["floatPrecision"] = min(max(0, int(number)), 20)
     if options.multipass:
@@ -9324,10 +9131,7 @@ def _run_cli(argv: Sequence[str]) -> int:
                 _process_svg_data(config, None, data, output[0] if output else "-", state)
             else:
                 descriptions = iter([
-                    (
-                        Path(input_list[i]),
-                        Path(output[i] if i < len(output) else input_list[i]),
-                    )
+                    (Path(input_list[i]), Path(output[i] if i < len(output) else input_list[i]))
                     for i in range(len(input_list))
                 ])
                 _process_file_descriptions(config, descriptions, state)

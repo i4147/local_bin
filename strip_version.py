@@ -1,21 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Remove version-related code from Python files using libcst.
+"""
+Remove version-related code from Python files using libcst.
 
-Removes:
-  * Assignments to `version` / `__version__` (case-insensitive)
-  * Function / class definitions named `version` / `__version__`
-  * argparse `--version` / `action='version'` calls
-  * print() calls whose arguments reference version names
+Removes: * Assignments to `version` / `__version__` (case-insensitive)
+* Function / class definitions named `version` / `__version__` *
+argparse `--version` / `action='version'` calls * print() calls whose
+arguments reference version names
 
 Usage:
-    python remove_version.py [--check] [--dry-run] [--diff] [--undo] [PATH]
+    python remove_version.py [--check] [--dry-run] [--diff] [--undo]
+    [PATH] Flags: --check Only report; exit code 1 if changes are
+    needed --dry-run Print the resulting source instead of modifying
+    files --diff Show a colored unified diff --undo Restore files from
+    backups created on previous run
 
-Flags:
-    --check     Only report; exit code 1 if changes are needed
-    --dry-run   Print the resulting source instead of modifying files
-    --diff      Show a colored unified diff
-    --undo      Restore files from backups created on previous run
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +27,6 @@ import sys
 
 import libcst as cst
 
-
 VERSION_NAMES = {"version", "__version__"}
 BACKUP_DIR = ".version_removal_backups"
 
@@ -35,6 +34,7 @@ BACKUP_DIR = ".version_removal_backups"
 # --------------------------------------------------------------------------
 # helpers
 # --------------------------------------------------------------------------
+
 
 def is_version_name(name: str) -> bool:
     return name.lower() in VERSION_NAMES
@@ -52,8 +52,7 @@ def target_is_version(target) -> bool:
 
 def is_argparse_version_call(call: cst.Call) -> bool:
     """Detect parser.add_argument('--version', ...) or action='version'."""
-    if not (isinstance(call.func, cst.Attribute)
-            and call.func.attr.value == "add_argument"):
+    if not (isinstance(call.func, cst.Attribute) and call.func.attr.value == "add_argument"):
         return False
     for arg in call.args:
         # action='version'
@@ -79,6 +78,7 @@ def is_argparse_version_call(call: cst.Call) -> bool:
 # libcst transformer
 # --------------------------------------------------------------------------
 
+
 class VersionRemover(cst.CSTTransformer):
     def __init__(self) -> None:
         super().__init__()
@@ -88,9 +88,7 @@ class VersionRemover(cst.CSTTransformer):
 
     def _small_stmt_is_version(self, stmt) -> bool:
         if isinstance(stmt, cst.Assign):
-            return bool(stmt.targets) and all(
-                target_is_version(t.target) for t in stmt.targets
-            )
+            return bool(stmt.targets) and all(target_is_version(t.target) for t in stmt.targets)
         if isinstance(stmt, cst.AnnAssign):
             return target_is_version(stmt.target)
         if isinstance(stmt, cst.AugAssign):
@@ -120,9 +118,7 @@ class VersionRemover(cst.CSTTransformer):
     # -- statements -------------------------------------------------------
 
     def leave_SimpleStatementLine(self, original_node, updated_node):
-        new_body = tuple(
-            s for s in updated_node.body if not self._small_stmt_is_version(s)
-        )
+        new_body = tuple(s for s in updated_node.body if not self._small_stmt_is_version(s))
         if not new_body:
             self.changed = True
             return cst.RemoveFromParent()
@@ -133,9 +129,7 @@ class VersionRemover(cst.CSTTransformer):
 
     def leave_SimpleStatementSuite(self, original_node, updated_node):
         """Single-line compound-statement body, e.g. `def f(): version = 1`."""
-        new_body = tuple(
-            s for s in updated_node.body if not self._small_stmt_is_version(s)
-        )
+        new_body = tuple(s for s in updated_node.body if not self._small_stmt_is_version(s))
         if not new_body:
             self.changed = True
             return updated_node.with_changes(body=(cst.Pass(),))
@@ -160,15 +154,14 @@ class VersionRemover(cst.CSTTransformer):
         # Never produce an empty block — replace with `pass`.
         if not updated_node.body:
             self.changed = True
-            return updated_node.with_changes(
-                body=(cst.SimpleStatementLine((cst.Pass(),)),)
-            )
+            return updated_node.with_changes(body=(cst.SimpleStatementLine((cst.Pass(),)),))
         return updated_node
 
 
 # --------------------------------------------------------------------------
 # diff coloring
 # --------------------------------------------------------------------------
+
 
 def colorize_diff(diff_lines):
     for line in diff_lines:
@@ -187,6 +180,7 @@ def colorize_diff(diff_lines):
 # --------------------------------------------------------------------------
 # file processing
 # --------------------------------------------------------------------------
+
 
 def backup_path_for(file_path: Path) -> Path:
     try:
@@ -243,10 +237,7 @@ def process_file(path: Path, mode: str) -> bool:
 
     if mode == "diff":
         diff = difflib.unified_diff(
-            source.splitlines(keepends=True),
-            new_source.splitlines(keepends=True),
-            fromfile=str(path),
-            tofile=str(path),
+            source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
         )
         sys.stdout.writelines(colorize_diff(diff))
         return True
@@ -264,20 +255,14 @@ def process_file(path: Path, mode: str) -> bool:
 # entry point
 # --------------------------------------------------------------------------
 
+
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Remove version-related code from Python files using libcst."
-    )
-    parser.add_argument("--check", action="store_true",
-                        help="Only check; exit 1 if changes are needed")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Print the resulting source, don't modify")
-    parser.add_argument("--diff", action="store_true",
-                        help="Show a colored unified diff")
-    parser.add_argument("--undo", action="store_true",
-                        help="Restore files from backups")
-    parser.add_argument("path", nargs="?", default=".",
-                        help="Directory or file to process (default: .)")
+    parser = argparse.ArgumentParser(description="Remove version-related code from Python files using libcst.")
+    parser.add_argument("--check", action="store_true", help="Only check; exit 1 if changes are needed")
+    parser.add_argument("--dry-run", action="store_true", help="Print the resulting source, don't modify")
+    parser.add_argument("--diff", action="store_true", help="Show a colored unified diff")
+    parser.add_argument("--undo", action="store_true", help="Restore files from backups")
+    parser.add_argument("path", nargs="?", default=".", help="Directory or file to process (default: .)")
     args = parser.parse_args()
 
     flags = [args.check, args.dry_run, args.diff, args.undo]
@@ -305,9 +290,9 @@ def main() -> int:
     else:
         files = sorted(root.rglob("*.py"))
         files = [
-            f for f in files
-            if not any(part.startswith(".") for part in f.relative_to(root).parts)
-            and BACKUP_DIR not in f.parts
+            f
+            for f in files
+            if not any(part.startswith(".") for part in f.relative_to(root).parts) and BACKUP_DIR not in f.parts
         ]
 
     changed = sum(1 for f in files if process_file(f, mode))

@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"download subtitles easily"
+"""
+download subtitles easily
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -27,7 +30,6 @@ from loguru import logger
 import rarfile
 import requests
 from requests import exceptions
-
 
 logger.remove()
 logger.add(
@@ -377,10 +379,7 @@ class Video:
         "Initialize the instance state from the supplied arguments."
         self.name: str
         self.type: str
-        self.name, self.type = (
-            str(Path(Path(video_path).name).with_suffix("")),
-            Path(Path(video_path).name).suffix,
-        )
+        self.name, self.type = (str(Path(Path(video_path).name).with_suffix("")), Path(Path(video_path).name).suffix)
         self.path: str = str(Path(Path(video_path).parent).absolute())
         self.sub_store_path: str = str(Path(sub_store_path).absolute()) if sub_store_path else self.path
         self.sub_identifier: str = identifier
@@ -441,10 +440,7 @@ class Downloader:
         raise NotImplementedError
 
     def download_file(
-        self,
-        file_name: str,
-        sub_url: str,
-        session: requests.Session | None = None,
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
     ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         raise NotImplementedError
@@ -459,20 +455,13 @@ class ZimukuDownloader(Downloader):
     def get_keywords(self, video: Video) -> list[str]:
         "Return keywords."
         if video.info["type"] == "episode":
-            keywords: list[str] = [
-                video.info["title"],
-                "s{}".format(str(video.info["season"]).zfill(2)),
-            ]
+            keywords: list[str] = [video.info["title"], "s{}".format(str(video.info["season"]).zfill(2))]
             return keywords
         else:
             return super().get_keywords(video)
 
     def _parse_episode_page(
-        self,
-        session: requests.Session,
-        link: str,
-        info: dict[str, Any],
-        match_episode: bool = True,
+        self, session: requests.Session, link: str, info: dict[str, Any], match_episode: bool = True
     ) -> dict[str, Any]:
 
         def _get_archive_dowload_link(sub_page_link: str) -> str:
@@ -621,10 +610,7 @@ class ZimukuDownloader(Downloader):
         return {key: sub_dict[key] for key in keys}
 
     def download_file(
-        self,
-        file_name: str,
-        sub_url: str,
-        session: requests.Session | None = None,
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
     ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         try:
@@ -671,11 +657,7 @@ class ZimuzuDownloader(Downloader):
         sub_dict: dict[str, Any] = OrderedDict()
         s: requests.Session = requests.session()
         while True:
-            r = s.get(
-                ZimuzuDownloader.search_url.format(keyword),
-                headers=Downloader.header,
-                timeout=10,
-            )
+            r = s.get(ZimuzuDownloader.search_url.format(keyword), headers=Downloader.header, timeout=10)
             bs_obj = BeautifulSoup(r.text, "html.parser")
             tab = bs_obj.find("div", {"class": "article-tab"})
             assert isinstance(tab, Tag)
@@ -695,11 +677,7 @@ class ZimuzuDownloader(Downloader):
                     type_score += ("繁体" in text) * 2
                     type_score += ("简体" in text) * 4
                     type_score += ("中英" in text) * 8
-                    sub_dict[sub_name] = {
-                        "lan": type_score,
-                        "link": sub_url,
-                        "session": None,
-                    }
+                    sub_dict[sub_name] = {"lan": type_score, "link": sub_url, "session": None}
                     if len(sub_dict) >= sub_num:
                         del keywords[:]
                         break
@@ -713,10 +691,7 @@ class ZimuzuDownloader(Downloader):
         return sub_dict
 
     def download_file(
-        self,
-        file_name: str,
-        sub_url: str,
-        session: requests.Session | None = None,
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
     ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         s: requests.Session = requests.session()
@@ -827,10 +802,7 @@ class GetSubtitles:
         else:
             if downloader not in DownloaderManager.downloader_names:
                 print(
-                    "\nNO SUCH DOWNLOADER:",
-                    "PLEASE CHOOSE FROM",
-                    ", ".join(DownloaderManager.downloader_names),
-                    "\n",
+                    "\nNO SUCH DOWNLOADER:", "PLEASE CHOOSE FROM", ", ".join(DownloaderManager.downloader_names), "\n"
                 )
                 sys.exit(1)
             found: Downloader | None = DownloaderManager.get_downloader_by_name(downloader)
@@ -857,19 +829,13 @@ class GetSubtitles:
                     if v_type not in VIDEO_FORMATS:
                         continue
                     video: Video = Video(
-                        Path(root).joinpath(file),
-                        sub_store_path=self.sub_store_path,
-                        identifier=self.sub_identifier,
+                        Path(root).joinpath(file), sub_store_path=self.sub_store_path, identifier=self.sub_identifier
                     )
                     videos.append(video)
         elif Path(raw_path).is_absolute():
             v_type = (str(Path(raw_path).with_suffix("")), Path(raw_path).suffix)[-1]
             if v_type in VIDEO_FORMATS:
-                video = Video(
-                    raw_path,
-                    sub_store_path=self.sub_store_path,
-                    identifier=self.sub_identifier,
-                )
+                video = Video(raw_path, sub_store_path=self.sub_store_path, identifier=self.sub_identifier)
                 videos.append(video)
         else:
             s_path: str = os.getcwd() if not self.sub_store_path else self.sub_store_path
@@ -897,12 +863,7 @@ class GetSubtitles:
                 break
         return results
 
-    def process_archive(
-        self,
-        video: Video,
-        archive_data: bytes,
-        datatype: str,
-    ) -> tuple[str, list[list[str]]]:
+    def process_archive(self, video: Video, archive_data: bytes, datatype: str) -> tuple[str, list[list[str]]]:
         "Process archive."
         error: str = ""
         if datatype not in ARCHIVE_TYPES:
@@ -923,10 +884,7 @@ class GetSubtitles:
             sub_name = choose_subtitle(list(sub_lists_dict.keys()))
         sub_title: str
         sub_type: str
-        _sub_title, sub_type = (
-            str(Path(sub_name).with_suffix("")),
-            Path(sub_name).suffix,
-        )
+        _sub_title, sub_type = (str(Path(sub_name).with_suffix("")), Path(sub_name).suffix)
         extract_subs: list[list[str]] = [[sub_name, sub_type]]
         if self.both:
             another_sub_type: str = ".srt" if sub_type == ".ass" else ".ass"
@@ -958,11 +916,7 @@ class GetSubtitles:
         return "", extract_subs
 
     def process_result(
-        self,
-        video: Video,
-        chosen_sub: str,
-        link: str,
-        session: requests.Session | None,
+        self, video: Video, chosen_sub: str, link: str, session: requests.Session | None
     ) -> tuple[str, list[list[str]]]:
         "Process result."
         choice_prefix: str = chosen_sub[: chosen_sub.find("]") + 1]
@@ -1016,10 +970,7 @@ class GetSubtitles:
                 break
             try:
                 error, extract_subs = self.process_result(
-                    video,
-                    chosen_sub,
-                    sub_dict[chosen_sub]["link"],
-                    sub_dict[chosen_sub]["session"],
+                    video, chosen_sub, sub_dict[chosen_sub]["link"], sub_dict[chosen_sub]["session"]
                 )
                 if error:
                     print("error: " + error + "\n")

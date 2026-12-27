@@ -2,21 +2,22 @@
 """
 replace_flags.py - Replace -a/--apply argparse flags with -w/--write.
 
-Rules (applied per add_argument(...) call):
-  * "--apply"  -> "--write"   always (unambiguous)
-  * "-a"       -> "-w"        ONLY if "--apply" is in the same call
-                              (i.e. -a is confirmed to be the short form
-                               of --apply, not e.g. --attach)
+Rules (applied per add_argument(...) call): * "--apply" -> "--write"
+always (unambiguous) * "-a" -> "-w" ONLY if "--apply" is in the same
+call (i.e. -a is confirmed to be the short form of --apply, not e.g.
+--attach)
 
-Non-argparse occurrences (-a in strings, comments, docstrings, substrings
-like 'data-a', other add_argument flags) are never touched.
+Non-argparse occurrences (-a in strings, comments, docstrings,
+substrings like 'data-a', other add_argument flags) are never touched.
 
 Usage:
-    python replace_flags.py              # apply changes in-place
-    python replace_flags.py --check      # exit 1 if changes needed, 0 otherwise
-    python replace_flags.py --dry-run    # show what would change, no writes
-    python replace_flags.py --diff       # show colored unified diff
+    python replace_flags.py # apply changes in-place python
+    replace_flags.py --check # exit 1 if changes needed, 0 otherwise
+    python replace_flags.py --dry-run # show what would change, no
+    writes python replace_flags.py --diff # show colored unified diff
+
 """
+
 from __future__ import annotations
 
 import argparse
@@ -87,11 +88,7 @@ def transform(source: str) -> str:
 def colored_diff(old: str, new: str, filename: Path) -> str:
     RED, GREEN, CYAN, BOLD, RESET = ("\033[31m", "\033[32m", "\033[36m", "\033[1m", "\033[0m")
     lines = difflib.unified_diff(
-        old.splitlines(keepends=True),
-        new.splitlines(keepends=True),
-        fromfile=str(filename),
-        tofile=str(filename),
-        n=3,
+        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(filename), tofile=str(filename), n=3
     )
     out = []
     for line in lines:

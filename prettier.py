@@ -12,7 +12,6 @@ import sys
 import time
 from typing import Any, Iterable, Sequence
 
-
 __version__: str = "1.1.0"
 
 EXT_PARSERS: dict[str, str] = {
@@ -650,13 +649,7 @@ def _html_tokenize(text: str):
                 })
                 i = m.end()
                 continue
-        events.append({
-            "type": "start",
-            "name": name,
-            "raw": raw,
-            "attrs": parsed["attrs"],
-            "selfclosing": selfclosing,
-        })
+        events.append({"type": "start", "name": name, "raw": raw, "attrs": parsed["attrs"], "selfclosing": selfclosing})
         i = end
     return events
 

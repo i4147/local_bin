@@ -17,7 +17,6 @@ import zlib
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -274,11 +273,7 @@ def _pattern_trigram_sets(cfg: MatcherConfig, bloom_bits: int) -> list[list[tupl
     return per_pattern
 
 
-def _chunk_might_match(
-    filter_blob: bytes,
-    per_pattern: list[list[tuple[int, int]]],
-    expected_bytes: int,
-) -> bool:
+def _chunk_might_match(filter_blob: bytes, per_pattern: list[list[tuple[int, int]]], expected_bytes: int) -> bool:
     """Return True if at least one pattern's trigrams are all present in the chunk filter."""
     raw_filter = zlib.decompress(filter_blob)
     if len(raw_filter) != expected_bytes:
@@ -453,81 +448,34 @@ def cmd_locate(args: argparse.Namespace) -> None:
 
 
 def _add_db_arg(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "-d",
-        "--db",
-        default=_default_db(),
-        help="database file (default: %(default)s)",
-    )
+    parser.add_argument("-d", "--db", default=_default_db(), help="database file (default: %(default)s)")
 
 
 def _parse_updatedb(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="locate.py updatedb",
-        description="Build or rebuild the compressed file-name database.",
+        prog="locate.py updatedb", description="Build or rebuild the compressed file-name database."
     )
     _add_db_arg(parser)
     parser.add_argument(
-        "-r",
-        "--root",
-        dest="roots",
-        action="append",
-        default=[],
-        metavar="DIR",
-        help="directory to index (repeatable)",
+        "-r", "--root", dest="roots", action="append", default=[], metavar="DIR", help="directory to index (repeatable)"
     )
     parser.add_argument(
-        "-p",
-        "--prune",
-        action="append",
-        default=[],
-        metavar="DIR",
-        help="directory to skip (repeatable)",
+        "-p", "--prune", action="append", default=[], metavar="DIR", help="directory to skip (repeatable)"
     )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="suppress the summary line",
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress the summary line")
     return parser.parse_args(argv)
 
 
 def _parse_locate(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="locate.py",
-        description="Find files by name in a compressed database.",
-    )
+    parser = argparse.ArgumentParser(prog="locate.py", description="Find files by name in a compressed database.")
     _add_db_arg(parser)
     parser.add_argument("-i", "--ignore-case", action="store_true")
     parser.add_argument("-b", "--basename", action="store_true", help="match against the basename only")
     parser.add_argument("-r", "--regex", action="store_true", help="PATTERN is a Python regex")
-    parser.add_argument(
-        "-l",
-        "--limit",
-        type=int,
-        default=None,
-        metavar="N",
-        help="stop after N matches",
-    )
-    parser.add_argument(
-        "-c",
-        "--count",
-        action="store_true",
-        help="print the number of matches instead of paths",
-    )
-    parser.add_argument(
-        "-0",
-        "--null",
-        action="store_true",
-        help="separate results with NUL instead of newline",
-    )
-    parser.add_argument(
-        "-e",
-        "--existing",
-        action="store_true",
-        help="only print paths that currently exist",
-    )
+    parser.add_argument("-l", "--limit", type=int, default=None, metavar="N", help="stop after N matches")
+    parser.add_argument("-c", "--count", action="store_true", help="print the number of matches instead of paths")
+    parser.add_argument("-0", "--null", action="store_true", help="separate results with NUL instead of newline")
+    parser.add_argument("-e", "--existing", action="store_true", help="only print paths that currently exist")
     parser.add_argument("patterns", nargs="+", metavar="PATTERN")
     return parser.parse_args(argv)
 

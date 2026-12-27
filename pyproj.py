@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects."
+"""
+Scaffold a new Python project or rename an existing one.
+Dry-run by default; use --apply / -g for side effects.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -20,7 +24,6 @@ import urllib.request
 from dh import atomic_write
 from dotenv import load_dotenv
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -84,25 +87,13 @@ SKIP_DIRS: Final[set[str]] = {
     "dist",
     ".eggs",
 }
-VALID_BACKENDS: Final[tuple[str, ...]] = (
-    "setuptools",
-    "hatchling",
-    "flit",
-    "poetry-core",
-    "pdm-backend",
-)
+VALID_BACKENDS: Final[tuple[str, ...]] = ("setuptools", "hatchling", "flit", "poetry-core", "pdm-backend")
 VALID_CI: Final[tuple[str, ...]] = ("github", "gitlab", "none")
 VALID_DOCS: Final[tuple[str, ...]] = ("mkdocs", "sphinx", "none")
 VALID_CLI: Final[tuple[str, ...]] = ("typer", "argparse", "click", "none")
 VALID_TEST_FRAMEWORKS: Final[tuple[str, ...]] = ("pytest", "unittest")
 VALID_LAYOUTS: Final[tuple[str, ...]] = ("package", "single", "cython")
-VALID_LICENSES: Final[tuple[str, ...]] = (
-    "MIT",
-    "Apache-2.0",
-    "BSD-3-Clause",
-    "GPL-3.0-only",
-    "proprietary",
-)
+VALID_LICENSES: Final[tuple[str, ...]] = ("MIT", "Apache-2.0", "BSD-3-Clause", "GPL-3.0-only", "proprietary")
 
 GITIGNORE: Final[str] = """\
 __pycache__/
@@ -252,21 +243,10 @@ def run(cmd: list[str], cwd: Path, *, quiet: bool = False) -> None:
 
 
 def git_quiet(cmd: list[str], cwd: Path) -> str:
-    return subprocess.run(
-        cmd,
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def github_request(
-    method: str,
-    url: str,
-    token: str,
-    payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+def github_request(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     data: bytes | None = json.dumps(payload).encode() if payload is not None else None
     req: urllib.request.Request = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
@@ -303,21 +283,11 @@ def set_github_topics(token: str, owner: str, name: str, topics: list[str]) -> N
     "Set github topics."
     if not topics:
         return
-    github_request(
-        "PUT",
-        f"{GITHUB_API}/repos/{owner}/{name}/topics",
-        token,
-        {"names": topics},
-    )
+    github_request("PUT", f"{GITHUB_API}/repos/{owner}/{name}/topics", token, {"names": topics})
 
 
 def create_github_repo(
-    token: str,
-    name: str,
-    *,
-    private: bool = True,
-    description: str = "",
-    org: str = "",
+    token: str, name: str, *, private: bool = True, description: str = "", org: str = ""
 ) -> dict[str, Any]:
     "Create github repo."
     if org:
@@ -325,26 +295,12 @@ def create_github_repo(
     else:
         url = f"{GITHUB_API}/user/repos"
     return github_request(
-        "POST",
-        url,
-        token,
-        {
-            "name": name,
-            "private": private,
-            "description": description,
-            "auto_init": False,
-        },
+        "POST", url, token, {"name": name, "private": private, "description": description, "auto_init": False}
     )
 
 
 def get_or_create_github_repo(
-    token: str,
-    owner: str,
-    name: str,
-    *,
-    private: bool = True,
-    description: str = "",
-    org: str = "",
+    token: str, owner: str, name: str, *, private: bool = True, description: str = "", org: str = ""
 ) -> dict[str, Any]:
     "Return or create github repo."
     try:
@@ -353,13 +309,7 @@ def get_or_create_github_repo(
         if "404" not in str(exc):
             raise
     print(f"Repo {owner}/{name} not found, creating ...")
-    return create_github_repo(
-        token,
-        name,
-        private=private,
-        description=description,
-        org=org,
-    )
+    return create_github_repo(token, name, private=private, description=description, org=org)
 
 
 def parse_py_version(spec: str) -> str | None:
@@ -374,35 +324,15 @@ def render_pyproject(cfg: ProjectConfig) -> str:
     "Render pyproject."
     lines: list[str] = []
     if cfg.backend == "setuptools":
-        lines += [
-            "[build-system]",
-            'requires = ["setuptools"]',
-            'build-backend = "setuptools.build_meta"',
-        ]
+        lines += ["[build-system]", 'requires = ["setuptools"]', 'build-backend = "setuptools.build_meta"']
     elif cfg.backend == "hatchling":
-        lines += [
-            "[build-system]",
-            'requires = ["hatchling"]',
-            'build-backend = "hatchling.build"',
-        ]
+        lines += ["[build-system]", 'requires = ["hatchling"]', 'build-backend = "hatchling.build"']
     elif cfg.backend == "flit":
-        lines += [
-            "[build-system]",
-            'requires = ["flit_core>=3.2,<4"]',
-            'build-backend = "flit_core.buildapi"',
-        ]
+        lines += ["[build-system]", 'requires = ["flit_core>=3.2,<4"]', 'build-backend = "flit_core.buildapi"']
     elif cfg.backend == "poetry-core":
-        lines += [
-            "[build-system]",
-            'requires = ["poetry-core"]',
-            'build-backend = "poetry.core.masonry.api"',
-        ]
+        lines += ["[build-system]", 'requires = ["poetry-core"]', 'build-backend = "poetry.core.masonry.api"']
     elif cfg.backend == "pdm-backend":
-        lines += [
-            "[build-system]",
-            'requires = ["pdm-backend"]',
-            'build-backend = "pdm.backend"',
-        ]
+        lines += ["[build-system]", 'requires = ["pdm-backend"]', 'build-backend = "pdm.backend"']
 
     lines += ["", "[project]", f'name = "{cfg.name}"', f'version = "{cfg.version}"']
     if cfg.description:
@@ -433,11 +363,7 @@ def render_pyproject(cfg: ProjectConfig) -> str:
     lines += ["", "[project.optional-dependencies]", 'dev = ["ruff", "mypy", "pytest"]']
 
     if cfg.backend == "hatchling" and cfg.layout == "package":
-        lines += [
-            "",
-            "[tool.hatch.build.targets.wheel]",
-            f'packages = ["src/{cfg.name}"]',
-        ]
+        lines += ["", "[tool.hatch.build.targets.wheel]", f'packages = ["src/{cfg.name}"]']
 
     if cfg.backend == "flit" and cfg.layout == "package":
         lines += ["", "[tool.flit.module]", f'name = "{cfg.name}"']
@@ -460,12 +386,7 @@ def render_pyproject(cfg: ProjectConfig) -> str:
     else:
         lines.append(f'files = ["{cfg.name}.py"]')
 
-    lines += [
-        "",
-        "[tool.pytest.ini_options]",
-        'testpaths = ["tests"]',
-        'addopts = "-ra -q"',
-    ]
+    lines += ["", "[tool.pytest.ini_options]", 'testpaths = ["tests"]', 'addopts = "-ra -q"']
     return "\n".join(lines) + "\n"
 
 
@@ -601,12 +522,7 @@ def render_single_file_py(cfg: ProjectConfig) -> str:
     lines.append(f'__version__ = "{cfg.version}"')
     if cfg.with_cli or cfg.module_vars:
         if cfg.with_cli and cfg.cli_framework == "argparse":
-            lines += [
-                "",
-                "",
-                "def main() -> None:",
-                '    print("Hello from ' + cfg.name + '")',
-            ]
+            lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
         elif cfg.with_cli and cfg.cli_framework == "click":
             lines += [
                 "",
@@ -633,18 +549,8 @@ def render_single_file_py(cfg: ProjectConfig) -> str:
                 '    print("Hello from ' + cfg.name + '")',
             ]
         else:
-            lines += [
-                "",
-                "",
-                "def main() -> None:",
-                '    print("Hello from ' + cfg.name + '")',
-            ]
-        lines += [
-            "",
-            "",
-            'if __name__ == "__main__":',
-            "        raise SystemExit(main())",
-        ]
+            lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
+        lines += ["", "", 'if __name__ == "__main__":', "        raise SystemExit(main())"]
     elif cfg.executable:
         pass
     return "\n".join(lines) + "\n"
@@ -656,19 +562,9 @@ def render_cython_pyx(cfg: ProjectConfig) -> str:
     lines.append(f'"""{cfg.name} -- a Cython extension module."""')
     lines.append(f'__version__ = "{cfg.version}"')
     if cfg.cython_package and cfg.with_cli:
-        lines += [
-            "",
-            "",
-            "def main() -> None:",
-            '    print("Hello from ' + cfg.name + '")',
-        ]
+        lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
     else:
-        lines += [
-            "",
-            "",
-            "def main() -> None:",
-            '    print("Hello from ' + cfg.name + '")',
-        ]
+        lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
     return "\n".join(lines) + "\n"
 
 
@@ -936,22 +832,13 @@ def check_pypi_availability(name: str) -> bool:
 def check_git_clean(cwd: Path) -> None:
     "Check git clean."
     try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-        )
+        out = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=cwd, capture_output=True, text=True)
     except FileNotFoundError:
         msg = "Error: git not installed"
         raise SystemExit(msg)
     if out.returncode == 0 and out.stdout.strip() == "true":
         status = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
+            ["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, check=True
         ).stdout
         if status.strip():
             msg = "Error: git working tree is not clean"
@@ -996,24 +883,14 @@ def git_init_and_push(cfg: ProjectConfig, root: Path, remote_url: str, quiet: bo
     run(["git", "init", "-b", DEFAULT_BRANCH], cwd=root, quiet=quiet)
     run(["git", "add", "."], cwd=root, quiet=quiet)
     run(["git", "commit", "--allow-empty", "-m", cfg.git_message], cwd=root, quiet=quiet)
-    existing = subprocess.run(
-        ["git", "remote"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+    existing = subprocess.run(["git", "remote"], cwd=root, check=True, capture_output=True, text=True).stdout.split()
     if "origin" in existing:
         run(["git", "remote", "set-url", "origin", remote_url], cwd=root, quiet=quiet)
     else:
         run(["git", "remote", "add", "origin", remote_url], cwd=root, quiet=quiet)
     run(["git", "push", "-u", "origin", DEFAULT_BRANCH], cwd=root, quiet=quiet)
     if cfg.initial_tag:
-        run(
-            ["git", "tag", "-a", cfg.initial_tag, "-m", cfg.initial_tag],
-            cwd=root,
-            quiet=quiet,
-        )
+        run(["git", "tag", "-a", cfg.initial_tag, "-m", cfg.initial_tag], cwd=root, quiet=quiet)
         run(["git", "push", "origin", cfg.initial_tag], cwd=root, quiet=quiet)
 
 
@@ -1232,10 +1109,7 @@ def print_tree(path: Path, prefix: str = "", is_last: bool = True, root: bool = 
     label = path.name + ("/" if path.is_dir() else "")
     print(f"{prefix}{connector}{label}")
     if path.is_dir():
-        children = sorted(
-            [c for c in path.iterdir() if c.name not in SKIP_DIRS],
-            key=lambda p: (p.is_file(), p.name),
-        )
+        children = sorted([c for c in path.iterdir() if c.name not in SKIP_DIRS], key=lambda p: (p.is_file(), p.name))
         for i, child in enumerate(children):
             extension = "" if root else ("    " if is_last else "│   ")
             print_tree(child, prefix + extension, i == len(children) - 1, root=False)
@@ -1477,10 +1351,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.quiet:
         print(f"Scaffolding {cfg.layout} layout for {cfg.name!r}")
     result: dict[str, Any] = scaffold_project(
-        cfg,
-        force=bool(args.force),
-        dry_run=bool(args.dry_run),
-        quiet=bool(args.quiet),
+        cfg, force=bool(args.force), dry_run=bool(args.dry_run), quiet=bool(args.quiet)
     )
     root: Path = Path(result["root"])
 

@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Audit and safely apply a plain dotfiles repository."""
+"""
+Audit and safely apply a plain dotfiles repository.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -19,23 +22,12 @@ import time
 import tomllib
 from typing import Any, Iterable
 
-
 MANIFEST_NAME: str = ".dotsync.toml"
 MAX_FILE_SIZE: int = 5 * 1024 * 1024
-SKIP_DIRS: set[str] = {
-    ".cache",
-    ".local/share",
-    ".mozilla",
-    ".config/google-chrome",
-    ".config/chromium",
-    "Library",
-}
+SKIP_DIRS: set[str] = {".cache", ".local/share", ".mozilla", ".config/google-chrome", ".config/chromium", "Library"}
 SECRET_NAME_RE = re.compile(r"(?i)(token|secret|key|pass)")
 TEMPLATE_RE = re.compile(r"\{\{\s*\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
-PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
-    re.DOTALL,
-)
+PRIVATE_KEY_RE = re.compile(r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----", re.DOTALL)
 WORD_RE = re.compile(r"\w+|[^\w\s]|\s+", re.UNICODE)
 
 
@@ -336,14 +328,7 @@ def unified_diff(source: Path, target: Path, mode: str, word_diff: bool = False)
                 output.append("  word: " + "".join(marked_old) + " => " + "".join(marked_new) + "\n")
         return "".join(output)
 
-    return "".join(
-        difflib.unified_diff(
-            old_lines,
-            new_lines,
-            fromfile=f"repo/{source}",
-            tofile=str(target),
-        )
-    )
+    return "".join(difflib.unified_diff(old_lines, new_lines, fromfile=f"repo/{source}", tofile=str(target)))
 
 
 def backup_root(repo: Path) -> Path:
@@ -606,8 +591,7 @@ def discover_repo(value: str | None) -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dotsync",
-        description="Audit dotfiles for drift, then apply one selected target safely.",
+        prog="dotsync", description="Audit dotfiles for drift, then apply one selected target safely."
     )
     parser.add_argument("-r", "--repo", help="dotfiles repo root (defaults to current/ancestor)")
     parser.add_argument("--home", default=str(Path.home()), help="home directory (default: %(default)s)")

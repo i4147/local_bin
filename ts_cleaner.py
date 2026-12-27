@@ -18,7 +18,6 @@ from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -70,10 +69,7 @@ _GRAMMAR_FACTORIES: Final[dict[str, tuple[str, str]]] = {
     "zsh": ("tree_sitter_zsh", "language"),
 }
 _SHEBANG_PATTERNS: Final[tuple[tuple[re.Pattern[bytes], str], ...]] = (
-    (
-        re.compile(rb"(?:^|[/ ])(?:ba|da|k|mk|pdk|a)?sh(?:[\s-]|$)", re.IGNORECASE),
-        "bash",
-    ),
+    (re.compile(rb"(?:^|[/ ])(?:ba|da|k|mk|pdk|a)?sh(?:[\s-]|$)", re.IGNORECASE), "bash"),
     (re.compile(rb"(?:^|[/ ])zsh(?:[\s-]|$)", re.IGNORECASE), "zsh"),
 )
 # ``js_comment`` is what tree-sitter-css calls a ``//`` comment; without it,
@@ -100,10 +96,7 @@ _SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {
     "text/tsx": "tsx",
     "text/ts": "typescript",
 }
-_STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {
-    "": "css",
-    "text/css": "css",
-}
+_STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "css", "text/css": "css"}
 # Node types whose bytes are literal data: blank-line stripping must not touch them.
 _PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({
     "template_string",
@@ -241,10 +234,7 @@ def _attribute_text(node: Node) -> bytes:
     """Return an HTML attribute's value bytes without surrounding quotes."""
     for child in node.children:
         if child.type == "quoted_attribute_value":
-            inner = next(
-                (item for item in child.children if item.type == "attribute_value"),
-                None,
-            )
+            inner = next((item for item in child.children if item.type == "attribute_value"), None)
             return inner.text or b"" if inner is not None else b""
         if child.type == "attribute_value":
             return child.text or b""
@@ -260,10 +250,7 @@ def _embedded_language(start_tag: Node | None, kind: str) -> str | None:
     for attribute in start_tag.children:
         if attribute.type != "attribute":
             continue
-        name = next(
-            (child for child in attribute.children if child.type == "attribute_name"),
-            None,
-        )
+        name = next((child for child in attribute.children if child.type == "attribute_name"), None)
         if name is None or (name.text or b"").lower() != b"type":
             continue
         value = _attribute_text(attribute)
@@ -306,13 +293,7 @@ def _html_raw_text_blocks(root: Node, source: bytes) -> list[_EmbeddedBlock]:
                 following = node.children[index + 1] if index + 1 < len(node.children) else None
                 if following is None or following.type != "raw_text":
                     continue
-                blocks.append(
-                    _EmbeddedBlock(
-                        _embedded_language(child, kind),
-                        following.start_byte,
-                        following.end_byte,
-                    )
-                )
+                blocks.append(_EmbeddedBlock(_embedded_language(child, kind), following.start_byte, following.end_byte))
             stack.extend(reversed(node.children))
             continue
         stack.extend(reversed(node.children))
@@ -359,12 +340,7 @@ def _html_embedded_comments(
             embedded_ranges.extend(_legacy_html_comment_ranges(embedded, embedded_tree.root_node))
         if embedded_ranges:
             ranges.extend((block.start + left, block.start + right) for left, right in embedded_ranges)
-            blocks_to_validate.append((
-                block_index,
-                block.language,
-                embedded,
-                not embedded_tree.root_node.has_error,
-            ))
+            blocks_to_validate.append((block_index, block.language, embedded, not embedded_tree.root_node.has_error))
     return ranges, blocks_to_validate
 
 
@@ -495,62 +471,27 @@ def process_file(path: Path, *, check_only: bool = False) -> ProcessResult:
         comment_free = remove_comment_ranges(source, comments)
         stripped_tree = parser.parse(comment_free)
         cleaned = remove_blank_lines(
-            comment_free,
-            _protected_regions(stripped_tree.root_node, comment_free, language_key),
+            comment_free, _protected_regions(stripped_tree.root_node, comment_free, language_key)
         )
         if _significant_bytes(cleaned) != _significant_bytes(comment_free):
-            return ProcessResult(
-                path,
-                len(source),
-                0,
-                "invalid",
-                "cleanup would have dropped non-whitespace bytes",
-            )
+            return ProcessResult(path, len(source), 0, "invalid", "cleanup would have dropped non-whitespace bytes")
         cleaned_tree = parser.parse(cleaned)
         if _regressed(original_tree.root_node, cleaned_tree.root_node):
-            return ProcessResult(
-                path,
-                len(source),
-                0,
-                "invalid",
-                "cleaned output failed tree-sitter validation",
-            )
+            return ProcessResult(path, len(source), 0, "invalid", "cleaned output failed tree-sitter validation")
         if embedded_blocks:
             original_block_count = len(_html_raw_text_blocks(original_tree.root_node, source))
             cleaned_blocks = _html_raw_text_blocks(cleaned_tree.root_node, cleaned)
             if len(cleaned_blocks) != original_block_count:
-                return ProcessResult(
-                    path,
-                    len(source),
-                    0,
-                    "invalid",
-                    "HTML embedded block changed during cleanup",
-                )
+                return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block changed during cleanup")
             for block_index, embedded_language, _original, was_valid in embedded_blocks:
                 if block_index >= len(cleaned_blocks):
-                    return ProcessResult(
-                        path,
-                        len(source),
-                        0,
-                        "invalid",
-                        "HTML embedded block changed during cleanup",
-                    )
+                    return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block changed during cleanup")
                 block = cleaned_blocks[block_index]
                 if block.language != embedded_language:
-                    return ProcessResult(
-                        path,
-                        len(source),
-                        0,
-                        "invalid",
-                        "HTML embedded block changed during cleanup",
-                    )
+                    return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block changed during cleanup")
                 if was_valid and not is_valid(get_parser(embedded_language), cleaned[block.start : block.end]):
                     return ProcessResult(
-                        path,
-                        len(source),
-                        0,
-                        "invalid",
-                        "cleaned embedded code failed tree-sitter validation",
+                        path, len(source), 0, "invalid", "cleaned embedded code failed tree-sitter validation"
                     )
         reduced = max(0, len(source) - len(cleaned))
         changed = cleaned != source
@@ -601,11 +542,7 @@ def build_table(results: list[ProcessResult], total: int, width: int) -> Table:
     table.add_column("bytes", justify="right", no_wrap=True, width=10)
     for index, result in enumerate(results, start=1):
         style = "green" if result.reduced_bytes > 0 else "dim"
-        table.add_row(
-            f"[{index}/{total}]",
-            str(result.path),
-            Text(str(result.reduced_bytes), style=style),
-        )
+        table.add_row(f"[{index}/{total}]", str(result.path), Text(str(result.reduced_bytes), style=style))
     return table
 
 
@@ -629,11 +566,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     results: list[ProcessResult] = []
     total_freed = 0
-    with Live(
-        build_table(results, len(files), console.width),
-        console=console,
-        refresh_per_second=12,
-    ) as live:
+    with Live(build_table(results, len(files), console.width), console=console, refresh_per_second=12) as live:
         for path in files:
             result = process_file(path, check_only=check)
             results.append(result)

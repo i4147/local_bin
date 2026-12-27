@@ -29,7 +29,6 @@ from rich.console import Console
 from rich.progress import Progress, TaskID
 import typer
 
-
 __version__: str = "2.0.0-onefile"
 
 EXIT_OK: int = 0
@@ -125,12 +124,7 @@ class HTTPStatusError(Wget2Error):
     exit_code = EXIT_HTTP
 
     def __init__(
-        self,
-        message: str,
-        *,
-        status_code: int | None = None,
-        url: str | None = None,
-        retryable: bool | None = None,
+        self, message: str, *, status_code: int | None = None, url: str | None = None, retryable: bool | None = None
     ) -> None:
         super().__init__(message, url=url, retryable=retryable)
         self.status_code = status_code
@@ -220,12 +214,7 @@ _LEVEL_LABEL: dict[int, str] = {10: "debug", 20: "info", 30: "warning", 40: "err
 
 class Logger:
     def __init__(
-        self,
-        level: str = "info",
-        *,
-        path: Path | None = None,
-        quiet: bool = False,
-        json_logs: bool = False,
+        self, level: str = "info", *, path: Path | None = None, quiet: bool = False, json_logs: bool = False
     ) -> None:
         self.threshold = _LEVELS.get(level.lower(), 20)
         self.quiet = quiet
@@ -450,8 +439,7 @@ def validate_url(url: str, *, allow_extra_schemes: bool = False) -> str:
     allowed = ALLOWED_SCHEMES | (OPT_IN_SCHEMES if allow_extra_schemes else frozenset())
     if scheme not in allowed:
         raise PolicyError(
-            f"scheme '{scheme}://' is not allowed (allowed: {', '.join(sorted(allowed))})",
-            url=redact_url(text),
+            f"scheme '{scheme}://' is not allowed (allowed: {', '.join(sorted(allowed))})", url=redact_url(text)
         )
     if not parsed.netloc:
         raise UsageError(f"URL without a host: {text!r}")
@@ -764,12 +752,7 @@ class PartState:
             return covered_bytes(self.covered)
 
     def matches_remote(
-        self,
-        *,
-        size: int | None,
-        etag: str | None,
-        last_modified: str | None,
-        allow_unvalidated: bool = False,
+        self, *, size: int | None, etag: str | None, last_modified: str | None, allow_unvalidated: bool = False
     ) -> tuple[bool, str]:
         if self.size is None:
             return False, "previous download had unknown size"
@@ -1163,17 +1146,10 @@ def _map_curl_error(exc: pycurl.error, url: str, *, max_filesize: int | None = N
     code = int(args[0]) if args else -1
     message = str(args[1]) if len(args) > 1 else str(exc)
     if code == 63:
-        return PolicyError(
-            f"resource exceeds --max-filesize ({human_size(max_filesize)})",
-            url=redact_url(url),
-        )
+        return PolicyError(f"resource exceeds --max-filesize ({human_size(max_filesize)})", url=redact_url(url))
     if code == 28:
         return RequestTimeout(f"timeout: {message}", url=redact_url(url))
-    return TransportError(
-        f"curl error {code}: {message}",
-        url=redact_url(url),
-        retryable=code in RETRYABLE_CURL_CODES,
-    )
+    return TransportError(f"curl error {code}: {message}", url=redact_url(url), retryable=code in RETRYABLE_CURL_CODES)
 
 
 class HttpClient:
@@ -1363,12 +1339,7 @@ class HttpClient:
                 size = parsed[2]
             final_url = info.url
         elif not accept_ranges and (size or 0) > 0:
-            range_info = self.request(
-                url,
-                method="GET",
-                headers=[("Range", "bytes=0-0")],
-                sink=lambda _data: None,
-            )
+            range_info = self.request(url, method="GET", headers=[("Range", "bytes=0-0")], sink=lambda _data: None)
             if range_info.status == 206:
                 accept_ranges = True
                 parsed = parse_content_range(range_info.header("content-range"))
@@ -1442,12 +1413,7 @@ class DiskSink:
 
 class MemorySink:
     def __init__(
-        self,
-        *,
-        progress: ProgressReporter,
-        handle: int,
-        limiters: MultiLimiter,
-        interrupt: InterruptFlag,
+        self, *, progress: ProgressReporter, handle: int, limiters: MultiLimiter, interrupt: InterruptFlag
     ) -> None:
         self.buffer = bytearray()
         self.written = 0
@@ -1473,12 +1439,7 @@ class MemorySink:
 
 class ProgressReporter:
     def __init__(self, mode: str = "rich", *, quiet: bool = False, overall: bool = False) -> None:
-        from rich.progress import (
-            BarColumn,
-            TextColumn,
-            TimeElapsedColumn,
-            TransferSpeedColumn,
-        )
+        from rich.progress import BarColumn, TextColumn, TimeElapsedColumn, TransferSpeedColumn
 
         self.mode = "none" if quiet else mode
         self._lock = threading.Lock()
@@ -1966,11 +1927,7 @@ class Downloader:
                         raise
                     delay = policy.delay_for(attempt)
                     self.log.warning(
-                        "retrying probe",
-                        url=redact_url(url),
-                        attempt=attempt,
-                        error=str(exc),
-                        delay=f"{delay:.2f}s",
+                        "retrying probe", url=redact_url(url), attempt=attempt, error=str(exc), delay=f"{delay:.2f}s"
                     )
                     self._sleep(delay)
                     attempt += 1
@@ -1993,12 +1950,7 @@ class Downloader:
                 result.error = str(exc)
                 result.error_kind = exc.kind
                 result.exit_code = exc.exit_code
-                self.log.error(
-                    "download failed",
-                    url=redact_url(candidate),
-                    error=str(exc),
-                    kind=exc.kind,
-                )
+                self.log.error("download failed", url=redact_url(candidate), error=str(exc), kind=exc.kind)
         except OSError as exc:
             result.status = "failed"
             result.error = f"{exc.__class__.__name__}: {exc}"
@@ -2030,11 +1982,7 @@ class Downloader:
                 f"{planned.path} ({'ranges' if probe.accept_ranges else 'single stream'})"
             )
             self.log.info(
-                "probe complete",
-                url=redact_url(url),
-                path=str(planned.path),
-                size=size,
-                ranges=probe.accept_ranges,
+                "probe complete", url=redact_url(url), path=str(planned.path), size=size, ranges=probe.accept_ranges
             )
             self.progress.log(result.detail)
             return
@@ -2048,23 +1996,12 @@ class Downloader:
                 result.status = resolution.skip_reason or "skipped"
                 result.detail = resolution.detail
                 result.exit_code = EXIT_OK
-                self.log.info(
-                    "skipping file",
-                    url=redact_url(url),
-                    path=str(resolution.path),
-                    reason=resolution.detail,
-                )
+                self.log.info("skipping file", url=redact_url(url), path=str(resolution.path), reason=resolution.detail)
                 return
             self._transfer(url, probe, result, started, resolution.path, size)
 
     def _transfer(
-        self,
-        url: str,
-        probe: ProbeResult,
-        result: Result,
-        started: float,
-        final_path: Path,
-        size: int | None,
+        self, url: str, probe: ProbeResult, result: Result, started: float, final_path: Path, size: int | None
     ) -> None:
 
         settings = self.settings
@@ -2081,10 +2018,7 @@ class Downloader:
             and settings.request.data is None
         )
         if use_ranges and size:
-            count = min(
-                max(connections, connections * SEGMENTS_PER_CONNECTION),
-                max(1, size // (256 * 1024)),
-            )
+            count = min(max(connections, connections * SEGMENTS_PER_CONNECTION), max(1, size // (256 * 1024)))
             plan = plan_ranges(size, max(1, count))
         else:
             plan = [(0, size)] if size else []
@@ -2216,11 +2150,7 @@ class Downloader:
         if state.done_bytes() > 0:
             with suppress(Wget2Error, OSError):
                 state.save()
-            self.log.info(
-                "kept partial file for resume",
-                path=str(part_path),
-                hint="use --continue/-C to resume",
-            )
+            self.log.info("kept partial file for resume", path=str(part_path), hint="use --continue/-C to resume")
 
     def _download_segments(
         self,
@@ -2292,12 +2222,7 @@ class Downloader:
             limiters = self._limiters(connection_limiter)
             sink: MemorySink | DiskSink
             if buffered:
-                sink = MemorySink(
-                    progress=self.progress,
-                    handle=handle,
-                    limiters=limiters,
-                    interrupt=self.interrupt,
-                )
+                sink = MemorySink(progress=self.progress, handle=handle, limiters=limiters, interrupt=self.interrupt)
             else:
                 sink = DiskSink(
                     fd,
@@ -2310,12 +2235,7 @@ class Downloader:
                 )
             try:
                 with self.host_limiter.slot(url):
-                    info = client.request(
-                        url,
-                        sink=sink.feed,
-                        byte_range=(offset, end - 1),
-                        enforce_max_filesize=True,
-                    )
+                    info = client.request(url, sink=sink.feed, byte_range=(offset, end - 1), enforce_max_filesize=True)
                 self._check_ranged_response(info, offset, end, size)
                 expected = end - offset
                 if sink.written < expected:
@@ -2361,13 +2281,7 @@ class Downloader:
         state.save()
 
     def _download_single(
-        self,
-        client: HttpClient,
-        url: str,
-        state: PartState,
-        size: int | None,
-        fd: int,
-        handle: int,
+        self, client: HttpClient, url: str, state: PartState, size: int | None, fd: int, handle: int
     ) -> None:
 
         policy = self.settings.retry_policy()
@@ -2391,10 +2305,7 @@ class Downloader:
             try:
                 with self.host_limiter.slot(url):
                     info = client.request(
-                        url,
-                        sink=sink.feed,
-                        byte_range=(offset, None) if offset else None,
-                        enforce_max_filesize=True,
+                        url, sink=sink.feed, byte_range=(offset, None) if offset else None, enforce_max_filesize=True
                     )
                 if info.status == 200:
                     declared = info.int_header("content-length")
@@ -2404,17 +2315,14 @@ class Downloader:
                         state.plan = [(0, size)]
                     if size is not None and sink.written < size - offset:
                         raise IntegrityError(
-                            f"incomplete body: expected {size - offset} bytes, got {sink.written}",
-                            url=redact_url(url),
+                            f"incomplete body: expected {size - offset} bytes, got {sink.written}", url=redact_url(url)
                         )
                 return
             except RangeNotSupportedError as exc:
                 if restarted or offset == 0:
                     raise
                 self.log.warning(
-                    "server does not support resume; restarting from byte 0",
-                    url=redact_url(url),
-                    error=str(exc),
+                    "server does not support resume; restarting from byte 0", url=redact_url(url), error=str(exc)
                 )
                 state.covered = []
                 state.save()
@@ -2427,11 +2335,7 @@ class Downloader:
                     raise
                 delay = policy.delay_for(attempt)
                 self.log.warning(
-                    "retrying download",
-                    url=redact_url(url),
-                    attempt=attempt,
-                    error=str(exc),
-                    delay=f"{delay:.2f}s",
+                    "retrying download", url=redact_url(url), attempt=attempt, error=str(exc), delay=f"{delay:.2f}s"
                 )
                 self._sleep(delay)
                 attempt += 1
@@ -2449,14 +2353,10 @@ class Downloader:
         range_start, _range_end, total = parsed
         if range_start != start:
             raise IntegrityError(
-                f"server returned range starting at {range_start}, expected {start}",
-                url=redact_url(info.url),
+                f"server returned range starting at {range_start}, expected {start}", url=redact_url(info.url)
             )
         if total is not None and size is not None and total != size:
-            raise IntegrityError(
-                f"resource size changed during download ({size} -> {total})",
-                url=redact_url(info.url),
-            )
+            raise IntegrityError(f"resource size changed during download ({size} -> {total})", url=redact_url(info.url))
 
     def _verify_complete(self, state: PartState, size: int | None, part_path: Path) -> None:
         if size is None:
@@ -2470,19 +2370,12 @@ class Downloader:
             raise FilesystemError(f"cannot stat {part_path}: {exc}") from exc
         if actual != size:
             raise IntegrityError(
-                f"size mismatch for {part_path.name}: expected {size}, got {actual}",
-                url=redact_url(state.url),
+                f"size mismatch for {part_path.name}: expected {size}, got {actual}", url=redact_url(state.url)
             )
 
 
 class Crawler:
-    def __init__(
-        self,
-        settings: Settings,
-        log: Logger,
-        client_factory: Callable[[], HttpClient],
-        level: int,
-    ) -> None:
+    def __init__(self, settings: Settings, log: Logger, client_factory: Callable[[], HttpClient], level: int) -> None:
         self.settings = settings
         self.log = log
         self.client_factory = client_factory
@@ -2533,11 +2426,7 @@ class Crawler:
 
             try:
                 response = client.request(
-                    url,
-                    method="GET",
-                    headers=[("Range", "bytes=0-1048575")],
-                    sink=collect,
-                    byte_range=(0, 1048575),
+                    url, method="GET", headers=[("Range", "bytes=0-1048575")], sink=collect, byte_range=(0, 1048575)
                 )
             except Wget2Error as exc:
                 self.log.debug("crawl fetch failed", url=redact_url(url), error=str(exc))
@@ -2559,13 +2448,7 @@ class Crawler:
 
 
 class Runner:
-    def __init__(
-        self,
-        settings: Settings,
-        log: Logger,
-        progress: ProgressReporter,
-        interrupt: InterruptFlag,
-    ) -> None:
+    def __init__(self, settings: Settings, log: Logger, progress: ProgressReporter, interrupt: InterruptFlag) -> None:
         self.settings = settings
         self.log = log
         self.progress = progress
@@ -2578,12 +2461,7 @@ class Runner:
     def run(self, urls: Sequence[str]) -> list[Result]:
         settings = self.settings
         workers = max(1, min(len(urls), settings.max_active, max(1, settings.jobs)))
-        self.log.info(
-            "batch started",
-            urls=len(urls),
-            workers=workers,
-            per_file_connections=settings.connections,
-        )
+        self.log.info("batch started", urls=len(urls), workers=workers, per_file_connections=settings.connections)
         downloader = Downloader(
             settings,
             self.log,
@@ -2698,11 +2576,7 @@ def _install_interrupt(flag: InterruptFlag) -> Callable[[], None]:
         count = flag.set()
         if count >= 2:
             raise KeyboardInterrupt
-        print(
-            "\ninterrupt received: stopping safely (press Ctrl+C again to force quit)",
-            file=sys.stderr,
-            flush=True,
-        )
+        print("\ninterrupt received: stopping safely (press Ctrl+C again to force quit)", file=sys.stderr, flush=True)
 
     previous = signal.signal(signal.SIGINT, handler)
 
@@ -2962,8 +2836,7 @@ def run_check(settings: Settings, log: Logger) -> int:
 
 
 app = typer.Typer(
-    add_completion=False,
-    context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 130},
+    add_completion=False, context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 130}
 )
 
 
@@ -3057,9 +2930,7 @@ def main(
     http1: bool = typer.Option(_d("http1", False), "--http1", help="Disable HTTP/2."),
     output: Optional[str] = typer.Option(_d("output", None), "--output", "-O", help="Exact output path (single URL)."),
     output_template: Optional[str] = typer.Option(
-        _d("output_template", None),
-        "--output-template",
-        help="Per-file path template, e.g. {host}/{filename}.",
+        _d("output_template", None), "--output-template", help="Per-file path template, e.g. {host}/{filename}."
     ),
     output_dir: str = typer.Option(_d("output_dir", "."), "--output-dir", "-P", help="Destination directory."),
     no_clobber: bool = typer.Option(_d("no_clobber", False), "--no-clobber", "-nc", help="Skip existing files."),
@@ -3079,17 +2950,13 @@ def main(
         _d("rate_limit", None), "--rate-limit", help="Global rate limit, e.g. 5M."
     ),
     rate_limit_per_connection: Optional[str] = typer.Option(
-        _d("rate_limit_per_connection", None),
-        "--rate-limit-per-connection",
-        help="Per-connection rate limit.",
+        _d("rate_limit_per_connection", None), "--rate-limit-per-connection", help="Per-connection rate limit."
     ),
     buffer_threshold: Optional[str] = typer.Option(
         _d("buffer_threshold", None), "--buffer-threshold", help="Buffer files up to this size."
     ),
     mirror_list: Optional[list[str]] = typer.Option(
-        _d("mirror_list", None),
-        "--mirror-list",
-        help="Fallback URL(s) tried in order on failure.",
+        _d("mirror_list", None), "--mirror-list", help="Fallback URL(s) tried in order on failure."
     ),
     recursive: bool = typer.Option(_d("recursive", False), "--recursive", "-r", help="Follow links on HTML pages."),
     mirror: bool = typer.Option(_d("mirror", False), "--mirror", "-m", help="Recursive mirroring (implies -r -N)."),
@@ -3109,9 +2976,7 @@ def main(
     log_level: str = typer.Option(_d("log_level", "info"), "--log-level", help="debug|info|warning|error"),
     json_logs: bool = typer.Option(_d("json_logs", False), "--json-logs", help="Emit log lines as JSON."),
     allow_unsafe_schemes: bool = typer.Option(
-        _d("allow_unsafe_schemes", False),
-        "--allow-unsafe-schemes",
-        help="Permit file://, ftp:// and ftps://.",
+        _d("allow_unsafe_schemes", False), "--allow-unsafe-schemes", help="Permit file://, ftp:// and ftps://."
     ),
     config: Optional[str] = typer.Option(None, "--config", help="TOML config file (defaults are auto-discovered)."),
     no_config: bool = typer.Option(False, "--no-config", help="Ignore config files and WGET2_*."),
@@ -3124,12 +2989,7 @@ def main(
         raise typer.Exit(EXIT_OK)
     del config, no_config
     effective_level = "debug" if verbose else log_level
-    log = Logger(
-        effective_level,
-        path=Path(log_file) if log_file else None,
-        quiet=quiet,
-        json_logs=json_logs,
-    )
+    log = Logger(effective_level, path=Path(log_file) if log_file else None, quiet=quiet, json_logs=json_logs)
     interrupt = InterruptFlag()
     cookies: list[str] = [item for item in (cookie or ()) if item]
     options: dict[str, Any] = {
@@ -3200,16 +3060,10 @@ def main(
         if cookie:
             settings = replace(
                 settings,
-                request=replace(
-                    settings.request,
-                    headers=settings.request.headers + (("Cookie", "; ".join(cookies)),),
-                ),
+                request=replace(settings.request, headers=settings.request.headers + (("Cookie", "; ".join(cookies)),)),
             )
         if mirror:
-            settings = replace(
-                settings,
-                output=replace(settings.output, timestamping=True),
-            )
+            settings = replace(settings, output=replace(settings.output, timestamping=True))
         if checksum_file:
             log.debug("loaded checksum file", entries=len(settings.checksum_table))
     except (UsageError, ConfigError, ValueError) as exc:
@@ -3240,10 +3094,7 @@ def main(
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(exc.exit_code) from exc
     if output and len(target_urls) > 1 and not output_template:
-        print(
-            "error: --output/-O can only be used with a single URL; use --output-template",
-            file=sys.stderr,
-        )
+        print("error: --output/-O can only be used with a single URL; use --output-template", file=sys.stderr)
         raise typer.Exit(EXIT_USAGE)
     jar = CookieJar()
     if cookie_jar and Path(cookie_jar).exists():

@@ -1,24 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Manage pre-commit hook configurations across multiple repositories.
+"""
+Manage pre-commit hook configurations across multiple repositories.
 
-Requires Python 3.11+ and ruamel.yaml:
-    python -m pip install ruamel.yaml
+Requires Python 3.11+ and ruamel.yaml: python -m pip install
+ruamel.yaml
 
-Optional policy file (hookfleet.toml):
-    [hooks.ruff]
-    required = true
-    allowed_revs = ["v0.7.4"]
+Optional policy file (hookfleet.toml): [hooks.ruff] required = true
+allowed_revs = ["v0.7.4"]
 
-    [hooks.check-yaml]
-    forbidden = true
+[hooks.check-yaml] forbidden = true
 
 Examples:
-    python hookfleet.py scan ~/code
-    python hookfleet.py drift --root ~/code
-    python hookfleet.py sync --all --root ~/code --yes
-    python hookfleet.py pin --hook ruff --rev v0.7.4 --root ~/code --yes
+    python hookfleet.py scan ~/code python hookfleet.py drift --root
+    ~/code python hookfleet.py sync --all --root ~/code --yes python
+    hookfleet.py pin --hook ruff --rev v0.7.4 --root ~/code --yes
     python hookfleet.py report --root ~/code --format markdown
+
 """
 
 from __future__ import annotations
@@ -36,15 +34,11 @@ from typing import Any
 import urllib.error
 import urllib.request
 
-
 try:
     from ruamel.yaml import YAML
     from ruamel.yaml.comments import CommentedMap, CommentedSeq
 except ImportError:
-    print(
-        "hookfleet requires ruamel.yaml; install it with: python -m pip install ruamel.yaml",
-        file=sys.stderr,
-    )
+    print("hookfleet requires ruamel.yaml; install it with: python -m pip install ruamel.yaml", file=sys.stderr)
     raise SystemExit(2)
 
 CONFIG_NAME: str = ".pre-commit-config.yaml"
@@ -208,10 +202,7 @@ def load_policy(root: Path) -> dict[str, Any]:
 
 
 def compare(
-    path: Path,
-    document: dict[str, Any],
-    baseline_hooks: list[Hook],
-    policy: dict[str, Any] | None = None,
+    path: Path, document: dict[str, Any], baseline_hooks: list[Hook], policy: dict[str, Any] | None = None
 ) -> list[Finding]:
     local = {hook.key: hook for hook in extract_hooks(document)}
     baseline = {hook.key: hook for hook in baseline_hooks}
@@ -307,9 +298,7 @@ def _merge_mapping(existing: Any, desired: Any) -> Any:
 
 
 def merge_config(
-    target: dict[str, Any],
-    baseline: dict[str, Any],
-    prune: bool = False,
+    target: dict[str, Any], baseline: dict[str, Any], prune: bool = False
 ) -> tuple[dict[str, Any], list[str]]:
     """Apply baseline-managed hooks while retaining local hooks and, by default, extras."""
     target_repos = target.setdefault("repos", CommentedSeq())
@@ -422,15 +411,7 @@ def write_config(path: Path, document: dict[str, Any]) -> None:
 def verify_tag(remote: str, rev: str) -> tuple[bool, str]:
     """Check that the requested revision exists as a remote Git tag."""
 
-    command = [
-        "git",
-        "ls-remote",
-        "--exit-code",
-        "--tags",
-        remote,
-        f"refs/tags/{rev}",
-        f"refs/tags/{rev}^{{}}",
-    ]
+    command = ["git", "ls-remote", "--exit-code", "--tags", remote, f"refs/tags/{rev}", f"refs/tags/{rev}^{{}}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -472,12 +453,7 @@ def run_precommit(path: Path, autoupdate: bool) -> list[str]:
         label = " ".join(["pre-commit", *args])
         try:
             result = subprocess.run(
-                [executable, *args],
-                cwd=path.parent,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
+                [executable, *args], cwd=path.parent, capture_output=True, text=True, timeout=300, check=False
             )
         except subprocess.TimeoutExpired:
             problems.append(f"{label} timed out")
@@ -497,10 +473,7 @@ def format_findings(findings: list[Finding], output_format: str) -> str:
         return json.dumps([asdict(item) for item in findings], indent=2)
 
     if output_format == "markdown":
-        lines = [
-            "| Repository config | Finding | Hook | Details |",
-            "|---|---|---|---|",
-        ]
+        lines = ["| Repository config | Finding | Hook | Details |", "|---|---|---|---|"]
         for item in findings:
             hook = f"`{item.repo}` / `{item.hook_id}`"
             detail = item.message.replace("|", r"\|")
@@ -514,11 +487,7 @@ def format_findings(findings: list[Finding], output_format: str) -> str:
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "-r",
-        "--root",
-        type=Path,
-        default=Path.cwd(),
-        help="directory to scan (default: current directory)",
+        "-r", "--root", type=Path, default=Path.cwd(), help="directory to scan (default: current directory)"
     )
     parser.add_argument(
         "-b",
@@ -527,17 +496,13 @@ def add_common_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("-d", "--depth", type=int, default=8, help="maximum discovery depth")
     parser.add_argument(
-        "-f",
-        "--follow",
-        action="store_true",
-        help="follow symlinked directories and include symlinked configs",
+        "-f", "--follow", action="store_true", help="follow symlinked directories and include symlinked configs"
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="hookfleet",
-        description="Manage pre-commit hooks across multiple repositories.",
+        prog="hookfleet", description="Manage pre-commit hooks across multiple repositories."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

@@ -1,13 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Remove leading '+' characters from every line of the given files, in place.
+"""
+Remove leading '+' characters from every line of the given files, in
+place.
 
 Usage:
-    python strip_plus.py [FILE_OR_DIR ...] [-j N]
+    python strip_plus.py [FILE_OR_DIR ...] [-j N] - With no arguments,
+    the current directory ('.') is walked recursively. - Directories
+    are always searched recursively. - Binary / non-UTF-8 files are
+    skipped with a warning.
 
-- With no arguments, the current directory ('.') is walked recursively.
-- Directories are always searched recursively.
-- Binary / non-UTF-8 files are skipped with a warning.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
         if line.startswith("+"):
             out.append(line[1:])
             changed += 1
+            continue
         if line.startswith("-"):
             changed += 1
             continue
@@ -72,18 +75,8 @@ def iter_files(paths: Iterable[str]) -> Iterator[Path]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Remove leading '+' characters from lines of files (in place).")
-    ap.add_argument(
-        "paths",
-        nargs="*",
-        help="files or directories to process (default: '.')",
-    )
-    ap.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=None,
-        help="number of worker processes (default: CPU count)",
-    )
+    ap.add_argument("paths", nargs="*", help="files or directories to process (default: '.')")
+    ap.add_argument("-j", "--jobs", type=int, default=None, help="number of worker processes (default: CPU count)")
     args = ap.parse_args(argv)
 
     paths = args.paths or ["."]

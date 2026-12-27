@@ -1,26 +1,38 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Small, dependency-free content classifier for Python 3.11+.
+"""
+Small, dependency-free content classifier for Python 3.11+.
 
-This is NOT a libmagic replacement or a security/file-validation boundary.
-The corrupt historical signature database has been replaced with a curated one;
-obscure legacy formats are not all retained. No filename-extension guessing,
-archive extraction, decompression, or unbounded reads are performed.
+This is NOT a libmagic replacement or a security/file-validation
+boundary.
+The corrupt historical signature database has been replaced with a
+curated one; obscure legacy formats are not all retained.
+No filename-extension guessing, archive extraction, decompression, or
+unbounded reads are performed.
 
 Custom magic syntax (a deliberately limited subset of file(5)):
-    [>...]offset type[&mask] [operator]value description
-Types: string, byte, short, long, quad; le/be and optional u numeric prefixes.
-Unqualified numbers are unsigned, native-endian, FIXED-width (1/2/4/8 bytes).
+[>...]offset type[&mask] [operator]value description Types: string,
+byte, short, long, quad; le/be and optional u numeric prefixes.
+Unqualified numbers are unsigned, native-endian, FIXED-width (1/2/4/8
+bytes).
 Operators: = != < > & ^; x is a numeric wildcard. & requires all bits;
-^ requires not all bits. Strings support = and != only. Numeric literals support
-0x, 0o, 0b, historical leading-zero octal, and backslash-prefixed octal.
-Escapes: \\xHH, up to three octal digits, \\n, \\r, \\t, \\b, \\f, \\v,
-\\\\ and escaped spaces/punctuation. Strings are literal Latin-1 bytes.
-Continuation offsets are absolute. Indirect/relative offsets, directives,
-search/regex types, string modifiers and libmagic formatting are unsupported
-and rejected with a filename/line-number diagnostic. Messages are literal.
-A matched root and all matched descendants contribute space-separated messages.
-Use libmagic with a maintained database for comprehensive format coverage.
+^ requires not all bits.
+Strings support = and != only.
+Numeric literals support 0x, 0o, 0b, historical leading-zero octal,
+and backslash-prefixed octal.
+Escapes: \\xHH, up to three octal digits, \\n, \\r, \\t, \\b, \\f, \\v, \\\\
+and escaped spaces/punctuation.
+Strings are literal Latin-1 bytes.
+Continuation offsets are absolute.
+Indirect/relative offsets, directives, search/regex types, string
+modifiers and libmagic formatting are unsupported and rejected with a
+filename/line-number diagnostic.
+Messages are literal.
+A matched root and all matched descendants contribute space-separated
+messages.
+Use libmagic with a maintained database for comprehensive format
+coverage.
+
 """
 
 from __future__ import annotations
@@ -37,7 +49,6 @@ import sys
 from typing import Any, Literal
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -229,11 +240,7 @@ class MagicRule:
         if not match:
             raise ValueError(f"unsupported type: {self.kind!r}")
         self.size = _SIZES[match["kind"]]
-        endian_map: dict[str | None, Literal["little", "big"]] = {
-            "le": "little",
-            "be": "big",
-            None: sys.byteorder,
-        }
+        endian_map: dict[str | None, Literal["little", "big"]] = {"le": "little", "be": "big", None: sys.byteorder}
         self.byteorder = endian_map[match["endian"]]
         limit = (1 << (8 * self.size)) - 1
         if self.value is not None:

@@ -1,16 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 """
-Report Python files that only use the standard library (no 3rd-party deps).
+Report Python files that only use the standard library (no 3rd-party
+deps).
 
 Usage:
     python only_stdlib.py [PATH ...] [-s]
 
 Arguments:
-    PATH ...   One or more files or directories to scan (default: current dir).
+    PATH ...
+    One or more files or directories to scan (default: current dir).
 
 Options:
-    -s         Save the list of stdlib-only files to onlystdlib.txt
+    -s Save the list of stdlib-only files to onlystdlib.txt
+
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +23,6 @@ from pathlib import Path
 import sys
 import sysconfig
 from typing import Iterator
-
 
 # Modules that are always available (built into the interpreter, not on disk).
 BUILTIN_MODULES = set(sys.builtin_module_names)
@@ -90,16 +93,10 @@ def iter_python_files(paths: list[Path]) -> Iterator[Path]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Report Python files that only use the standard library.")
     parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        help="Files or directories to scan (default: current directory)",
+        "paths", nargs="*", default=["."], help="Files or directories to scan (default: current directory)"
     )
     parser.add_argument(
-        "-s",
-        "--save",
-        action="store_true",
-        help="Save the list of stdlib-only files to onlystdlib.txt",
+        "-s", "--save", action="store_true", help="Save the list of stdlib-only files to onlystdlib.txt"
     )
     args = parser.parse_args()
 

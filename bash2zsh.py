@@ -1,11 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Convert Bash/sh scripts to Zsh and back (Termux-oriented).
+"""
+Convert Bash/sh scripts to Zsh and back (Termux-oriented).
 
-Modes (mutually exclusive, default --check):
-    --check      verify the tree (shebangs, Bash-only syntax, symlinks, `-n` syntax)
-    --dry-run    show what --apply would do without touching anything
-    --apply      perform the migration (atomic writes, rollback on failure)
+Modes (mutually exclusive, default --check): --check verify the tree
+(shebangs, Bash-only syntax, symlinks, `-n` syntax) --dry-run show
+what --apply would do without touching anything --apply perform the
+migration (atomic writes, rollback on failure)
+
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ import subprocess
 import sys
 import tempfile
 from typing import Final, Literal, TypeAlias, cast
-
 
 Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
@@ -107,33 +108,19 @@ class Log:
 
     __slots__ = ("quiet", "verbose")
 
-    def __init__(
-        self,
-        *,
-        verbose: bool,
-        quiet: bool,
-    ) -> None:
+    def __init__(self, *, verbose: bool, quiet: bool) -> None:
         self.verbose = verbose
         self.quiet = quiet
 
-    def info(
-        self,
-        message: str,
-    ) -> None:
+    def info(self, message: str) -> None:
         if not self.quiet:
             print(message)
 
-    def debug(
-        self,
-        message: str,
-    ) -> None:
+    def debug(self, message: str) -> None:
         if self.verbose and not self.quiet:
             print(message)
 
-    def warn(
-        self,
-        message: str,
-    ) -> None:
+    def warn(self, message: str) -> None:
         print(f"WARNING: {message}", file=sys.stderr)
 
 
@@ -186,27 +173,19 @@ class RefMaps:
 # --------------------------------------------------------------------------- #
 # Discovery
 # --------------------------------------------------------------------------- #
-def resolve_input(
-    raw: str,
-    base_dir: Path,
-) -> Path:
+def resolve_input(raw: str, base_dir: Path) -> Path:
     target = Path(raw).expanduser()
     return target if target.is_absolute() else base_dir / target
 
 
-def display(
-    path: Path,
-    base_dir: Path,
-) -> str:
+def display(path: Path, base_dir: Path) -> str:
     try:
         return str(path.relative_to(base_dir))
     except ValueError:
         return str(path)
 
 
-def parse_shebang(
-    line: str,
-) -> tuple[str, list[str]] | None:
+def parse_shebang(line: str) -> tuple[str, list[str]] | None:
     """Return (interpreter basename, extra args) or None if not a shebang."""
     if not line.startswith("#!"):
         return None
@@ -223,9 +202,7 @@ def parse_shebang(
     return name, args
 
 
-def kind_from_interpreter(
-    name: str,
-) -> Kind | None:
+def kind_from_interpreter(name: str) -> Kind | None:
     if name.startswith("zsh"):
         return "zsh"
     if name in {"sh", "bash", "dash", "ash"}:
@@ -233,17 +210,13 @@ def kind_from_interpreter(
     return None
 
 
-def read_first_line(
-    path: Path,
-) -> str:
+def read_first_line(path: Path) -> str:
     with path.open("rb") as handle:
         head = handle.readline(512)
     return head.decode("utf-8", "replace").rstrip("\r\n")
 
 
-def detect_script_kind(
-    path: Path,
-) -> Kind | None:
+def detect_script_kind(path: Path) -> Kind | None:
     suffix = path.suffix.lower()
     if suffix == ".sh":
         return "sh"
@@ -256,17 +229,11 @@ def detect_script_kind(
     return kind_from_interpreter(parsed[0]) if parsed else None
 
 
-def is_excluded(
-    path: Path,
-    patterns: Sequence[str],
-) -> bool:
+def is_excluded(path: Path, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatch(path.name, pattern) or fnmatch.fnmatch(str(path), pattern) for pattern in patterns)
 
 
-def iter_entries(
-    root: Path,
-    excludes: Sequence[str],
-) -> Iterator[Path]:
+def iter_entries(root: Path, excludes: Sequence[str]) -> Iterator[Path]:
     """Walk `root` once, pruning noise dirs; symlinked dirs are yielded as entries."""
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(dirpath)
@@ -278,10 +245,7 @@ def iter_entries(
                 yield path
 
 
-def discover(
-    opts: Options,
-    base_dir: Path,
-) -> tuple[list[Script], list[Path]]:
+def discover(opts: Options, base_dir: Path) -> tuple[list[Script], list[Path]]:
     scripts: list[Script] = []
     links: list[Path] = []
     seen_scripts: set[Path] = set()
@@ -320,23 +284,16 @@ def discover(
 # --------------------------------------------------------------------------- #
 # Text rewriting
 # --------------------------------------------------------------------------- #
-def split_eol(
-    line: str,
-) -> tuple[str, str]:
+def split_eol(line: str) -> tuple[str, str]:
     body = line.rstrip("\r\n")
     return body, line[len(body) :]
 
 
-def detect_newline(
-    lines: Sequence[str],
-) -> str:
+def detect_newline(lines: Sequence[str]) -> str:
     return "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
 
 
-def replace_shebang(
-    lines: list[str],
-    shebang: str,
-) -> list[str]:
+def replace_shebang(lines: list[str], shebang: str) -> list[str]:
     newline = detect_newline(lines)
     if lines and lines[0].startswith("#!"):
         body, eol = split_eol(lines[0])
@@ -348,24 +305,17 @@ def replace_shebang(
     return lines
 
 
-def has_prologue(
-    lines: Sequence[str],
-) -> bool:
+def has_prologue(lines: Sequence[str]) -> bool:
     return tuple(split_eol(line)[0] for line in lines[1:3]) == ZSH_PROLOGUE_LINES
 
 
-def _with_tail(
-    out: list[str],
-    tail: str,
-) -> list[str]:
+def _with_tail(out: list[str], tail: str) -> list[str]:
     if tail and out:
         out[-1] = f"{out[-1]}  {tail}"
     return out
 
 
-def shopt_to_setopt(
-    body: str,
-) -> list[str]:
+def shopt_to_setopt(body: str) -> list[str]:
     match = SHOPT_RE.match(body)
     if match is None:
         return [body]
@@ -385,9 +335,7 @@ def shopt_to_setopt(
     return _with_tail(out, match["tail"] or "")
 
 
-def setopt_to_shopt(
-    body: str,
-) -> list[str]:
+def setopt_to_shopt(body: str) -> list[str]:
     match = SETOPT_RE.match(body)
     if match is None:
         return [body]
@@ -410,11 +358,7 @@ def setopt_to_shopt(
     return _with_tail(out, match["tail"] or "")
 
 
-def transform_lines(
-    text: str,
-    convert: Callable[[str], list[str]],
-    subs: Subs,
-) -> list[str]:
+def transform_lines(text: str, convert: Callable[[str], list[str]], subs: Subs) -> list[str]:
     result: list[str] = []
     for line in text.splitlines(keepends=True):
         body, eol = split_eol(line)
@@ -427,9 +371,7 @@ def transform_lines(
     return result
 
 
-def rewrite_sh_to_zsh(
-    text: str,
-) -> str:
+def rewrite_sh_to_zsh(text: str) -> str:
     lines = transform_lines(text, shopt_to_setopt, SH_TO_ZSH_SUBS)
     lines = replace_shebang(lines, ZSH_SHEBANG)
     if not has_prologue(lines):
@@ -438,9 +380,7 @@ def rewrite_sh_to_zsh(
     return "".join(lines)
 
 
-def rewrite_zsh_to_sh(
-    text: str,
-) -> str:
+def rewrite_zsh_to_sh(text: str) -> str:
     lines = transform_lines(text, setopt_to_shopt, ZSH_TO_SH_SUBS)
     lines = replace_shebang(lines, SH_SHEBANG)
     if has_prologue(lines):
@@ -451,11 +391,7 @@ def rewrite_zsh_to_sh(
 # --------------------------------------------------------------------------- #
 # Filesystem / git helpers
 # --------------------------------------------------------------------------- #
-def atomic_write(
-    dest: Path,
-    data: bytes,
-    mode: int | None = None,
-) -> None:
+def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -471,9 +407,7 @@ def atomic_write(
         raise
 
 
-def find_git_root(
-    start: Path,
-) -> Path | None:
+def find_git_root(start: Path) -> Path | None:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], cwd=start, text=True, capture_output=True, check=False
@@ -484,11 +418,7 @@ def find_git_root(
     return Path(output) if result.returncode == 0 and output else None
 
 
-def git_move(
-    root: Path,
-    source: Path,
-    dest: Path,
-) -> bool:
+def git_move(root: Path, source: Path, dest: Path) -> bool:
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "mv", "--", str(source), str(dest)], capture_output=True, check=False
@@ -498,11 +428,7 @@ def git_move(
     return result.returncode == 0
 
 
-def list_repo_files(
-    root: Path,
-    use_git: bool,
-    excludes: Sequence[str],
-) -> list[Path]:
+def list_repo_files(root: Path, use_git: bool, excludes: Sequence[str]) -> list[Path]:
     if not use_git:
         return list(iter_entries(root, excludes))
     try:
@@ -519,18 +445,11 @@ def list_repo_files(
 # --------------------------------------------------------------------------- #
 # Migration
 # --------------------------------------------------------------------------- #
-def migration_target(
-    source: Path,
-    kind: Kind,
-) -> Path:
+def migration_target(source: Path, kind: Kind) -> Path:
     return source.with_suffix(".zsh" if kind == "sh" else ".sh")
 
 
-def build_plans(
-    scripts: Sequence[Script],
-    kinds: frozenset[Kind],
-    log: Log,
-) -> list[Plan]:
+def build_plans(scripts: Sequence[Script], kinds: frozenset[Kind], log: Log) -> list[Plan]:
     plans: list[Plan] = []
     for script in scripts:
         if script.kind not in kinds:
@@ -556,9 +475,7 @@ def build_plans(
     return plans
 
 
-def ensure_no_conflicts(
-    plans: Sequence[Plan],
-) -> None:
+def ensure_no_conflicts(plans: Sequence[Plan]) -> None:
     counts: dict[Path, int] = {}
     for plan in plans:
         counts[plan.dest] = counts.get(plan.dest, 0) + 1
@@ -567,11 +484,7 @@ def ensure_no_conflicts(
         raise RuntimeError("refusing to overwrite existing destinations: " + ", ".join(conflicts))
 
 
-def plan_symlink_changes(
-    links: Sequence[Path],
-    moved: dict[str, Plan],
-    log: Log,
-) -> list[tuple[Path, str, str]]:
+def plan_symlink_changes(links: Sequence[Path], moved: dict[str, Plan], log: Log) -> list[tuple[Path, str, str]]:
     changes: list[tuple[Path, str, str]] = []
     for link in links:
         try:
@@ -589,10 +502,7 @@ def plan_symlink_changes(
     return changes
 
 
-def retarget_symlink(
-    link: Path,
-    new_target: str,
-) -> None:
+def retarget_symlink(link: Path, new_target: str) -> None:
     tmp = link.with_name(f".{link.name}.shconv-tmp")
     tmp.unlink(missing_ok=True)
     tmp.symlink_to(new_target)
@@ -603,12 +513,7 @@ def retarget_symlink(
         raise
 
 
-def _add_ref(
-    mapping: dict[str, str],
-    conflicts: set[str],
-    old: str,
-    new: str,
-) -> None:
+def _add_ref(mapping: dict[str, str], conflicts: set[str], old: str, new: str) -> None:
     if old in conflicts:
         return
     if mapping.get(old, new) != new:
@@ -618,10 +523,7 @@ def _add_ref(
         mapping[old] = new
 
 
-def build_ref_maps(
-    plans: Sequence[Plan],
-    bare: bool,
-) -> RefMaps:
+def build_ref_maps(plans: Sequence[Plan], bare: bool) -> RefMaps:
     named: dict[str, str] = {}
     bare_map: dict[str, str] = {}
     named_conflicts: set[str] = set()
@@ -633,12 +535,7 @@ def build_ref_maps(
     return RefMaps(named, bare_map)
 
 
-def drop_ambiguous(
-    maps: RefMaps,
-    repo_files: Iterable[Path],
-    plans: Sequence[Plan],
-    log: Log,
-) -> RefMaps:
+def drop_ambiguous(maps: RefMaps, repo_files: Iterable[Path], plans: Sequence[Plan], log: Log) -> RefMaps:
     """Skip names that also belong to unrelated files, since refs are basename-based."""
     wanted = set(maps.named) | set(maps.bare)
     source_real = {os.path.realpath(p.source) for p in plans}
@@ -651,9 +548,7 @@ def drop_ambiguous(
     )
 
 
-def build_patterns(
-    maps: RefMaps,
-) -> list[tuple[re.Pattern[str], dict[str, str]]]:
+def build_patterns(maps: RefMaps) -> list[tuple[re.Pattern[str], dict[str, str]]]:
     patterns: list[tuple[re.Pattern[str], dict[str, str]]] = []
     for mapping, lookbehind in ((maps.named, r"(?<![\w.-])"), (maps.bare, r"(?<=/)")):
         if not mapping:
@@ -663,33 +558,22 @@ def build_patterns(
     return patterns
 
 
-def _replacer(
-    mapping: dict[str, str],
-) -> Callable[[re.Match[str]], str]:
+def _replacer(mapping: dict[str, str]) -> Callable[[re.Match[str]], str]:
 
-    def replace(
-        match: re.Match[str],
-    ) -> str:
+    def replace(match: re.Match[str]) -> str:
         return mapping[match.group(0)]
 
     return replace
 
 
-def apply_patterns(
-    text: str,
-    patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]],
-) -> str:
+def apply_patterns(text: str, patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]]) -> str:
     for pattern, mapping in patterns:
         text = pattern.sub(_replacer(mapping), text)
     return text
 
 
 def rewrite_references(
-    files: Iterable[Path],
-    patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]],
-    opts: Options,
-    *,
-    dry_run: bool,
+    files: Iterable[Path], patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]], opts: Options, *, dry_run: bool
 ) -> int:
     if not patterns:
         return 0
@@ -726,11 +610,7 @@ def rewrite_references(
     return changed
 
 
-def rollback(
-    done: Sequence[tuple[Plan, bool]],
-    git_root: Path | None,
-    log: Log,
-) -> None:
+def rollback(done: Sequence[tuple[Plan, bool]], git_root: Path | None, log: Log) -> None:
     for plan, git_moved in reversed(done):
         try:
             if git_moved and git_root is not None:
@@ -743,12 +623,7 @@ def rollback(
 
 
 def migrate(
-    opts: Options,
-    scripts: Sequence[Script],
-    links: Sequence[Path],
-    base_dir: Path,
-    *,
-    dry_run: bool,
+    opts: Options, scripts: Sequence[Script], links: Sequence[Path], base_dir: Path, *, dry_run: bool
 ) -> MigrationResult:
     log = opts.log
     plans = build_plans(scripts, KINDS_BY_DIRECTION[opts.direction], log)
@@ -814,10 +689,7 @@ def migrate(
 # --------------------------------------------------------------------------- #
 # Check
 # --------------------------------------------------------------------------- #
-def find_bash_only_syntax(
-    path: Path,
-    text: str,
-) -> list[str]:
+def find_bash_only_syntax(path: Path, text: str) -> list[str]:
     problems: list[str] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         if line.lstrip().startswith("#"):
@@ -829,9 +701,7 @@ def find_bash_only_syntax(
     return problems
 
 
-def run_syntax_check(
-    task: tuple[str, Path, str],
-) -> list[str]:
+def run_syntax_check(task: tuple[str, Path, str]) -> list[str]:
     interpreter, path, shell_name = task
     try:
         result = subprocess.run([interpreter, "-n", str(path)], text=True, capture_output=True, check=False)
@@ -843,11 +713,7 @@ def run_syntax_check(
     return [f"{path}: {shell_name} syntax check failed: {details}"]
 
 
-def validate_syntax(
-    scripts: Sequence[Script],
-    jobs: int,
-    log: Log,
-) -> list[str]:
+def validate_syntax(scripts: Sequence[Script], jobs: int, log: Log) -> list[str]:
     zsh = shutil.which("zsh")
     bash = shutil.which("bash")
     tasks: list[tuple[str, Path, str]] = []
@@ -864,11 +730,7 @@ def validate_syntax(
         return [problem for batch in pool.map(run_syntax_check, tasks) for problem in batch]
 
 
-def check(
-    opts: Options,
-    scripts: Sequence[Script],
-    links: Sequence[Path],
-) -> tuple[list[str], int]:
+def check(opts: Options, scripts: Sequence[Script], links: Sequence[Path]) -> tuple[list[str], int]:
     problems: list[str] = []
     direction = opts.direction
     if direction == "sh2zsh":
@@ -972,9 +834,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_options(
-    args: argparse.Namespace,
-) -> Options:
+def build_options(args: argparse.Namespace) -> Options:
     refs_root = Path(str(args.refs_root)).expanduser().resolve() if args.refs_root else None
     return Options(
         paths=tuple(cast("list[str]", args.paths)),
@@ -992,9 +852,7 @@ def build_options(
     )
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     opts = build_options(args)
     mode = str(args.mode)

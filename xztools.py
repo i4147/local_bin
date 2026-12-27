@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Unified compression / decompression CLI."
+"""
+Unified compression / decompression CLI.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -22,7 +25,6 @@ from typing import Any
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -53,45 +55,25 @@ except ImportError:
     _HAS_LOGURU = False
 
     class _FallbackLogger:
-        def info(
-            self,
-            m: str,
-        ) -> None:
+        def info(self, m: str) -> None:
             print(m)
 
-        def warning(
-            self,
-            m: str,
-        ) -> None:
+        def warning(self, m: str) -> None:
             print(f"WARN: {m}", file=sys.stderr)
 
-        def error(
-            self,
-            m: str,
-        ) -> None:
+        def error(self, m: str) -> None:
             print(f"ERROR: {m}", file=sys.stderr)
 
-        def exception(
-            self,
-            m: str,
-        ) -> None:
+        def exception(self, m: str) -> None:
             print(f"ERROR: {m}", file=sys.stderr)
 
-        def success(
-            self,
-            m: str,
-        ) -> None:
+        def success(self, m: str) -> None:
             print(m)
 
-        def debug(
-            self,
-            m: str,
-        ) -> None:
+        def debug(self, m: str) -> None:
             pass
 
-        def remove(
-            self,
-        ) -> None:
+        def remove(self) -> None:
             pass
 
         def add(self, *a: Any, **k: Any) -> None:
@@ -185,9 +167,7 @@ else:
     _PYLZMA_FILTERS = []
 
 
-def format_size(
-    n: float,
-) -> str:
+def format_size(n: float) -> str:
     "Format size."
     n = float(n)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -197,9 +177,7 @@ def format_size(
     return f"{n:.2f} PB"
 
 
-def dir_size(
-    path: Path,
-) -> int:
+def dir_size(path: Path) -> int:
     total = 0
     for p in path.rglob("*"):
         try:
@@ -210,17 +188,11 @@ def dir_size(
     return total
 
 
-def _is_skipped_dir(
-    path: Path,
-    skip_dirs: set[str] | frozenset[str],
-) -> bool:
+def _is_skipped_dir(path: Path, skip_dirs: set[str] | frozenset[str]) -> bool:
     return any(part in skip_dirs for part in path.parts)
 
 
-def _matches_exclude(
-    path: Path,
-    patterns: Sequence[str],
-) -> bool:
+def _matches_exclude(path: Path, patterns: Sequence[str]) -> bool:
     if not patterns:
         return False
     s = str(path)
@@ -270,11 +242,7 @@ def discover_files(
 
 
 def compress_bytes(
-    data: bytes,
-    *,
-    preset: int = DEFAULT_PRESET,
-    threads: int = DEFAULT_THREADS,
-    backend: str = "auto",
+    data: bytes, *, preset: int = DEFAULT_PRESET, threads: int = DEFAULT_THREADS, backend: str = "auto"
 ) -> bytes:
     """Compress bytes."""
     if backend in ("auto", "lzma_mt", "lzmamt") and _HAS_LZMA_MT and lzma_mt is not None:
@@ -286,11 +254,7 @@ def compress_bytes(
     return lzma.compress(data, format=lzma.FORMAT_XZ, preset=lvl)
 
 
-def decompress_bytes(
-    data: bytes,
-    *,
-    backend: str = "auto",
-) -> bytes:
+def decompress_bytes(data: bytes, *, backend: str = "auto") -> bytes:
     if backend in ("auto", "lzma_mt", "lzmamt") and _HAS_LZMA_MT and lzma_mt is not None:
         return lzma_mt.decompress(data)
     if backend in ("lzma_mt", "lzmamt"):
@@ -312,9 +276,7 @@ class FileResult:
     was_tarred: bool = False
 
 
-def _worker_compress_xz(
-    args: tuple[str, int, int, str, bool, bool],
-) -> FileResult:
+def _worker_compress_xz(args: tuple[str, int, int, str, bool, bool]) -> FileResult:
     path_str, preset, threads, backend, remove_orig, dry_run = args
     src = Path(path_str)
     dst = src.with_name(src.name + XZ_SUFFIX)
@@ -344,9 +306,7 @@ def _worker_compress_xz(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _worker_decompress_xz(
-    args: tuple[str, bool, bool],
-) -> FileResult:
+def _worker_decompress_xz(args: tuple[str, bool, bool]) -> FileResult:
     path_str, remove_orig, handle_tar_xz = args
     src = Path(path_str)
     t0 = time.monotonic()
@@ -387,9 +347,7 @@ def _worker_decompress_xz(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _worker_tar_dir(
-    args: tuple[str, int, bool, bool],
-) -> dict[str, Any]:
+def _worker_tar_dir(args: tuple[str, int, bool, bool]) -> dict[str, Any]:
     dir_str, preset, verify, remove_orig = args
     src = Path(dir_str)
     dst = src.with_name(src.name + TAR_XZ_SUFFIX)
@@ -449,34 +407,26 @@ def _worker_tar_dir(
         }
 
 
-def _read_file_bytes(
-    args: tuple[str],
-) -> tuple[str, bytes]:
+def _read_file_bytes(args: tuple[str]) -> tuple[str, bytes]:
     (path_str,) = args
     return (path_str, Path(path_str).read_bytes())
 
 
-def _pylzma_compress_blob(
-    data: bytes,
-) -> bytes:
+def _pylzma_compress_blob(data: bytes) -> bytes:
     if not _HAS_PYLZMA or pylzma is None:
         msg = "pylzma is not installed (`pip install pylzma`)."
         raise RuntimeError(msg)
     return pylzma.compress(data, filters=_PYLZMA_FILTERS)
 
 
-def _pylzma_decompress_blob(
-    data: bytes,
-) -> bytes:
+def _pylzma_decompress_blob(data: bytes) -> bytes:
     if not _HAS_PYLZMA or pylzma is None:
         msg = "pylzma is not installed."
         raise RuntimeError(msg)
     return pylzma.decompress(data)
 
 
-def _worker_pylzma_7z(
-    args: tuple[str, bool, str | None, bool],
-) -> FileResult:
+def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
     path_str, keep, out_dir_str, _tar_subdirs = args
     src = Path(path_str)
     out_dir = Path(out_dir_str) if out_dir_str else None
@@ -523,9 +473,7 @@ def _worker_pylzma_7z(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _worker_pylzma_un7z(
-    args: tuple[str, bool, str | None, bool],
-) -> FileResult:
+def _worker_pylzma_un7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
     path_str, keep, out_dir_str, _ = args
     src = Path(path_str)
     out_dir = Path(out_dir_str) if out_dir_str else None
@@ -566,18 +514,11 @@ def _worker_pylzma_un7z(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _pylzma_compress_chunk(
-    chunk: bytes,
-) -> bytes:
+def _pylzma_compress_chunk(chunk: bytes) -> bytes:
     return _pylzma_compress_blob(chunk)
 
 
-def _chunked_compress_file(
-    src: Path,
-    dst: Path,
-    chunk_size: int,
-    workers: int,
-) -> bool:
+def _chunked_compress_file(src: Path, dst: Path, chunk_size: int, workers: int) -> bool:
     data = src.read_bytes()
     total = len(data)
     n_chunks = (total + chunk_size - 1) // chunk_size
@@ -592,10 +533,7 @@ def _chunked_compress_file(
     return True
 
 
-def _chunked_decompress_file(
-    src: Path,
-    dst: Path,
-) -> bool:
+def _chunked_decompress_file(src: Path, dst: Path) -> bool:
     with src.open("rb") as fin, dst.open("wb") as fout:
         header = fin.read(4)
         if len(header) != 4:
@@ -616,9 +554,7 @@ def _chunked_decompress_file(
     return True
 
 
-def _worker_lzma_chunk_compress(
-    args: tuple[str, int, int, bool],
-) -> FileResult:
+def _worker_lzma_chunk_compress(args: tuple[str, int, int, bool]) -> FileResult:
     path_str, chunk_size, workers, remove_orig = args
     src = Path(path_str)
     dst = src.with_suffix(src.suffix + LZMA_SUFFIX)
@@ -651,9 +587,7 @@ def _worker_lzma_chunk_compress(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _worker_lzma_chunk_decompress(
-    args: tuple[str, bool],
-) -> FileResult:
+def _worker_lzma_chunk_decompress(args: tuple[str, bool]) -> FileResult:
     path_str, remove_orig = args
     src = Path(path_str)
     if not src.name.endswith(LZMA_SUFFIX):
@@ -689,12 +623,7 @@ def _worker_lzma_chunk_decompress(
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
 
-def _print_file_result(
-    root: Path,
-    r: FileResult,
-    index: int = 0,
-    total: int = 0,
-) -> None:
+def _print_file_result(root: Path, r: FileResult, index: int = 0, total: int = 0) -> None:
     prefix = ""
     if total:
         pct = index / total * 100
@@ -711,12 +640,10 @@ def _print_file_result(
     print(f"{prefix}{mark} {rel}: {r.message}{extra}")
 
 
-def _print_summary(
-    results: Sequence[FileResult],
-) -> None:
+def _print_summary(results: Sequence[FileResult]) -> None:
     ok = [r for r in results if r.success]
     fail = [r for r in results if not r.success]
-    print("─" * 60)
+    print("─" * 40)
     print(f"Total successful: {len(ok)}")
     print(f"Total failed:     {len(fail)}")
     if ok:
@@ -731,11 +658,7 @@ def _print_summary(
                 print(f"Size increase:         {format_size(proc - orig)} ({(proc - orig) / orig * 100:.1f}%)")
 
 
-def _tar_top_level_dirs(
-    root: Path,
-    preset: int,
-    workers: int,
-) -> list[dict[str, Any]]:
+def _tar_top_level_dirs(root: Path, preset: int, workers: int) -> list[dict[str, Any]]:
     subdirs = [
         p
         for p in root.iterdir()
@@ -753,9 +676,7 @@ def _tar_top_level_dirs(
     return results
 
 
-def cmd_compress(
-    args: argparse.Namespace,
-) -> int:
+def cmd_compress(args: argparse.Namespace) -> int:
     """Run the compress subcommand."""
     root = Path(args.directory).resolve()
     if not root.is_dir():
@@ -807,9 +728,7 @@ def cmd_compress(
     return 0
 
 
-def cmd_decompress(
-    args: argparse.Namespace,
-) -> int:
+def cmd_decompress(args: argparse.Namespace) -> int:
     """Run the decompress subcommand."""
     root = Path(args.directory).resolve()
     if not root.is_dir():
@@ -838,9 +757,7 @@ def cmd_decompress(
     return 0
 
 
-def cmd_tar_dirs(
-    args: argparse.Namespace,
-) -> int:
+def cmd_tar_dirs(args: argparse.Namespace) -> int:
     """Run the tar dirs subcommand."""
     root = Path(args.directory).expanduser().resolve()
     if not root.is_dir():
@@ -882,9 +799,7 @@ def cmd_tar_dirs(
     return 0 if fail == 0 else 1
 
 
-def cmd_archive_cwd(
-    args: argparse.Namespace,
-) -> int:
+def cmd_archive_cwd(args: argparse.Namespace) -> int:
     """Run the archive cwd subcommand."""
     cwd = Path.cwd().resolve()
     parent = cwd.parent
@@ -950,25 +865,16 @@ def cmd_archive_cwd(
     return 0
 
 
-def _collect_7z_targets(
-    paths: Sequence[str],
-    mode: str,
-    cwd: Path,
-    output_dir: Path | None,
-) -> list[Path]:
+def _collect_7z_targets(paths: Sequence[str], mode: str, cwd: Path, output_dir: Path | None) -> list[Path]:
     targets: list[Path] = []
 
-    def add_compress_tree(
-        base: Path,
-    ) -> None:
+    def add_compress_tree(base: Path) -> None:
         "Add compress tree."
         for p in base.rglob("*"):
             if p.is_file() and not p.name.endswith(SEVENZ_SUFFIX):
                 targets.append(p.resolve())
 
-    def add_decompress_tree(
-        base: Path,
-    ) -> None:
+    def add_decompress_tree(base: Path) -> None:
         "Add decompress tree."
         for p in base.rglob(f"*{SEVENZ_SUFFIX}"):
             if p.is_file():
@@ -1007,9 +913,7 @@ def _collect_7z_targets(
     return ordered
 
 
-def cmd_7z(
-    args: argparse.Namespace,
-) -> int:
+def cmd_7z(args: argparse.Namespace) -> int:
     """Run the 7z subcommand."""
     if not _HAS_PYLZMA:
         logger.error("pylzma is required for the `7z` subcommand. Install it with `pip install pylzma`.")
@@ -1035,9 +939,7 @@ def cmd_7z(
     return 0
 
 
-def cmd_lzma_chunk(
-    args: argparse.Namespace,
-) -> int:
+def cmd_lzma_chunk(args: argparse.Namespace) -> int:
     """Run the lzma chunk subcommand."""
     if not _HAS_PYLZMA:
         logger.error("pylzma is required for the `lzma-chunk` subcommand.")
@@ -1083,7 +985,7 @@ def cmd_lzma_chunk(
                 ok += 1
                 total_orig += r.original_size
                 total_new += r.processed_size
-    print("─" * 60)
+    print("─" * 40)
     print(f"Succeeded: {ok} / {len(files)}")
     if ok and total_orig:
         saved = total_orig - total_new
@@ -1094,9 +996,7 @@ def cmd_lzma_chunk(
     return 0
 
 
-def _add_common_xz_opts(
-    p: argparse.ArgumentParser,
-) -> None:
+def _add_common_xz_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("directory", nargs="?", default=".", help="Directory to process (default: current directory)")
     p.add_argument("--sequential", action="store_true", help="Disable multiprocessing (run in-process)")
     p.add_argument("--keep-orig", action="store_true", help="Keep original files after processing")
@@ -1201,9 +1101,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     "Run the command-line interface."
     parser = build_parser()
     args = parser.parse_args(argv)

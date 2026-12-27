@@ -1,32 +1,34 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
-from __future__ import annotations
 import argparse
 import ast
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
-from difflib import unified_diff
+from difflib import get_close_matches, unified_diff
 import errno
 import fnmatch
+import functools
 import gc
+import hashlib
 import io
+import json
 import multiprocessing as mp
 import os
 import re
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 import token
 import tokenize
+import tomllib
 import types
 from typing import NamedTuple
 import warnings
 
-
-__version__ = "2.0.0"
-
+__version__ = "2.2.0"
 SKIP_DIRS = frozenset({
     "__pycache__",
     ".git",
@@ -44,17 +46,17 @@ SKIP_DIRS = frozenset({
     "node_modules",
 })
 SUFFIXES: tuple[str, ...] = (".py", ".pyi")
+CACHE_NAME = ".ifmt-cache.json"
 PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")
-
+FMT_TOGGLE = re.compile(r"#\s*fmt:\s*(off|on)\b")
+HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+ERROR_TOKEN = re.compile(r"\w+|\S")
 FSTRING_STARTS = frozenset(getattr(token, name) for name in ("FSTRING_START", "TSTRING_START") if hasattr(token, name))
 FSTRING_ENDS = frozenset(getattr(token, name) for name in ("FSTRING_END", "TSTRING_END") if hasattr(token, name))
-
 OPEN = "([{"
 CLOSE = ")]}"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 _TIGHT_BEFORE = frozenset(")]},;")
-
-# Operators that make a following star or sign unary.
 OPERATORS = frozenset({
     "+",
     "-",
@@ -79,10 +81,6 @@ OPERATORS = frozenset({
     "->",
     ":=",
 })
-
-# Hard keywords that may show up inside a bracket group.  ``None`` and friends
-# are included only so that they are surrounded by spaces, which is always
-# safe.
 KEYWORDS = frozenset({
     "and",
     "as",
@@ -120,16 +118,16 @@ KEYWORDS = frozenset({
     "True",
     "False",
 })
-
 _SKIP_RENDER = frozenset({token.COMMENT, token.NL, token.NEWLINE, token.INDENT, token.DEDENT})
+_LAYOUT = _SKIP_RENDER | {token.ENDMARKER}
 
 
 class InvalidPython(ValueError):
-    """The input is not valid Python."""
+    pass
 
 
 class VerificationError(RuntimeError):
-    """The formatted result does not preserve the input."""
+    pass
 
 
 class Token(NamedTuple):
@@ -146,6 +144,22 @@ class Target(NamedTuple):
     size: int
 
 
+class Changes(NamedTuple):
+    lines: frozenset[int]
+    gaps: frozenset[int]
+
+    def touches(self, first: int, last: int) -> bool:
+        return any(first <= n <= last for n in self.lines) or any(first <= n < last for n in self.gaps)
+
+
+class Entity(NamedTuple):
+    is_def: bool
+    name: str
+    row: int
+    end_row: int
+    indent: str
+
+
 class Result(NamedTuple):
     index: int
     changed: bool = False
@@ -153,12 +167,11 @@ class Result(NamedTuple):
     diff: str = ""
     error: str = ""
     long_lines: tuple[int, ...] = ()
-    elapsed_ms: float = 0.0
-
-
-# --------------------------------------------------------------------------
-# helpers
-# --------------------------------------------------------------------------
+    data: bytes = b""
+    before: os.stat_result | None = None
+    reasons: tuple[tuple[int, str], ...] = ()
+    entry: dict | None = None
+    cached: bool = False
 
 
 def display(path: str) -> str:
@@ -247,13 +260,35 @@ def discover(
     return [Target(path, found[path]) for path in sorted(found)]
 
 
-# --------------------------------------------------------------------------
-# tokenizing
-# --------------------------------------------------------------------------
+def _error_report(
+    source: str, message: str, line: int | None, column: int | None, end_column: int | None = None
+) -> str:
+    lines = io.StringIO(source, newline="").readlines()
+    if not line or line > len(lines):
+        where = f" at line {line}" if line else ""
+        return f"{where}: {message}"
+    text = lines[line - 1].rstrip("\r\n")
+    index = min(max((column or 1) - 1, 0), len(text))
+    match = ERROR_TOKEN.search(text, index)
+    if match is None:
+        found, width = "<end of line>", 1
+    else:
+        index = match.start()
+        found = match.group()
+        if end_column and end_column - 1 > index:
+            found = text[index : end_column - 1]
+        width = len(found)
+        found = repr(found)
+    pad = re.sub(r"[^\t]", " ", text[:index])
+    return f" at line {line}, column {index + 1}: {message}\n    {text}\n    {pad}{'^' * width}\n    token: {found}"
+
+
+def _syntax_report(source: str, exc: SyntaxError) -> str:
+    end_column = exc.end_offset if exc.end_lineno == exc.lineno else None
+    return _error_report(source, exc.msg, exc.lineno, exc.offset, end_column)
 
 
 def _tokenize(source: str) -> tuple[list[Token], list[int]]:
-    """Return tokens with absolute character offsets plus the line start table."""
     buffer = io.StringIO(source, newline="")
     lines = buffer.readlines()
     buffer.seek(0)
@@ -262,7 +297,6 @@ def _tokenize(source: str) -> tuple[list[Token], list[int]]:
     for line in lines:
         starts.append(position)
         position += len(line)
-    # One sentinel entry keeps ``starts[row - 1]`` valid for ENDMARKER rows.
     starts.append(len(source))
     tokens: list[Token] = []
     append = tokens.append
@@ -271,15 +305,15 @@ def _tokenize(source: str) -> tuple[list[Token], list[int]]:
             row, col = info.start
             end_row, end_col = info.end
             append(Token(info.type, info.string, starts[row - 1] + col, starts[end_row - 1] + end_col, row, end_row))
-    except (tokenize.TokenError, IndentationError, SyntaxError) as exc:
-        raise InvalidPython(f"Cannot tokenize input: {exc}") from exc
-    # ``starts`` has one extra sentinel entry, so the last statement line is
-    # still addressable.
+    except SyntaxError as exc:
+        raise InvalidPython(f"Cannot tokenize input{_syntax_report(source, exc)}") from exc
+    except tokenize.TokenError as exc:
+        message, (line, column) = exc.args
+        raise InvalidPython(f"Cannot tokenize input{_error_report(source, message, line, column)}") from exc
     return tokens, starts
 
 
 def _fstring_end(tokens: Sequence[Token], index: int) -> int:
-    """Index of the FSTRING_END matching the FSTRING_START at ``index``."""
     depth = 0
     total = len(tokens)
     i = index
@@ -309,7 +343,6 @@ def _fstring_indices(tokens: Sequence[Token], lo: int, hi: int) -> set[int]:
 
 
 def _unary_context(prev: Token | None) -> bool:
-    """True when a star/sign after ``prev`` must be unary."""
     if prev is None:
         return True
     text = prev.string
@@ -317,12 +350,6 @@ def _unary_context(prev: Token | None) -> bool:
 
 
 def _annotation_defaults(tokens: Sequence[Token], lo: int, hi: int) -> set[int]:
-    """Offsets of ``=`` tokens that assign a default to an annotated parameter.
-
-    ``def f(x: int = 1)`` keeps spaces around ``=`` while ``f(x=1)`` does not.
-    The scan walks back to the previous comma or opening bracket at the same
-    nesting level looking for a parameter annotation colon.
-    """
     result: set[int] = set()
     fstrings = _fstring_indices(tokens, lo, hi)
     for i in range(lo, hi + 1):
@@ -352,18 +379,7 @@ def _annotation_defaults(tokens: Sequence[Token], lo: int, hi: int) -> set[int]:
     return result
 
 
-# --------------------------------------------------------------------------
-# rendering
-# --------------------------------------------------------------------------
-
-
 def _separator(prev: Token | None, tok: Token, prev_unary: bool, annotations: set[int]) -> str:
-    """Whitespace to place between ``prev`` and ``tok``.
-
-    Extra spaces between tokens are always valid Python, so the default is a
-    single space; the rules below only remove spaces where they would look
-    wrong (after ``(``, around ``.``, in keyword arguments, ...).
-    """
     text = tok.string
     if prev is None:
         return ""
@@ -375,7 +391,6 @@ def _separator(prev: Token | None, tok: Token, prev_unary: bool, annotations: se
     if before == ".":
         return ""
     if text == ".":
-        # ``1 .real`` must keep its space, ``a.b`` must not have one.
         return " " if prev.type == token.NUMBER else ""
     if text == ":":
         return ""
@@ -403,7 +418,6 @@ def _separator(prev: Token | None, tok: Token, prev_unary: bool, annotations: se
 
 
 def _call_like(before: Token | None) -> bool:
-    """True when the token before a ``(`` region makes it a call, not a tuple."""
     if before is None:
         return False
     if before.string in CLOSE:
@@ -414,7 +428,6 @@ def _call_like(before: Token | None) -> bool:
 
 
 def _type_params(tokens: Sequence[Token], open_index: int) -> bool:
-    """True when the bracket at ``open_index`` opens a PEP 695 type parameter list."""
     if open_index < 2 or tokens[open_index - 1].type != token.NAME:
         return False
     keyword = tokens[open_index - 2]
@@ -424,12 +437,6 @@ def _type_params(tokens: Sequence[Token], open_index: int) -> bool:
 
 
 def _keep_trailing_comma(frame: list, tokens: Sequence[Token]) -> bool:
-    """Whether a trailing comma right before ``frame``'s bracket must stay.
-
-    A trailing comma only changes meaning when it is the sole reason the
-    value is a tuple: ``(1,)`` and ``x[1,]``.  Calls, lists, sets and dicts can
-    always lose it, and so can tuples with more than one element.
-    """
     open_char, open_index, commas = frame
     before_open = tokens[open_index - 1] if open_index > 0 else None
     call_like = _call_like(before_open)
@@ -438,19 +445,14 @@ def _keep_trailing_comma(frame: list, tokens: Sequence[Token]) -> bool:
     if open_char == "[":
         if _type_params(tokens, open_index):
             return False
-        # Subscripts keep a one-element tuple key; list literals do not need it.
         return call_like and commas == 1
     if before_open is not None and before_open.string in ("import", "with"):
-        # ``from x import (a,)`` and ``with (open(f) as g,)`` are grouping
-        # parentheses, not tuples.
         return False
     return commas == 1 and not call_like
 
 
 def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
-    """Re-emit tokens ``lo..hi`` on one line, preserving every token's text."""
     parts: list[str] = []
-    # Each frame is [open_char, open_index, comma_count].
     stack: list[list] = []
     lambdas: list[int] = []
     annotations = _annotation_defaults(tokens, lo, hi)
@@ -471,7 +473,6 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
                 separator = pending
             else:
                 separator = _separator(prev, tok, prev_unary, annotations)
-            # F-strings are copied verbatim: their braces are not ours to space.
             parts.append(separator)
             parts.append(source[tok.start : tokens[end].end])
             prev = tokens[end]
@@ -493,7 +494,6 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
                 and comma_depth.get(last_emitted) == len(stack)
                 and not _keep_trailing_comma(frame, tokens)
             ):
-                # Drop the comma and the (always empty) separator before it.
                 del parts[-2:]
         if i == lo:
             separator = ""
@@ -505,7 +505,6 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
             separator = ""
         parts.append(separator)
         parts.append(text)
-
         if text in OPEN:
             stack.append([text, i, 0])
         elif closing:
@@ -513,7 +512,6 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
         elif text == "," and stack:
             stack[-1][2] += 1
             comma_depth[i] = len(stack)
-
         if text == "lambda":
             lambdas.append(len(stack))
             pending = None
@@ -539,7 +537,6 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
                 pending = " "
         else:
             pending = None
-
         if text in ("*", "**"):
             prev_unary = _unary_context(prev)
         elif text == "~":
@@ -552,13 +549,7 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
     return "".join(parts)
 
 
-# --------------------------------------------------------------------------
-# edit planning
-# --------------------------------------------------------------------------
-
-
 def _statement_first(tokens: Sequence[Token], index: int) -> Token:
-    """First token of the logical line that owns the token at ``index``."""
     j = index - 1
     while j >= 0 and tokens[j].type not in (token.NEWLINE, token.NL, token.INDENT, token.DEDENT, token.ENDMARKER):
         j -= 1
@@ -588,7 +579,6 @@ def _emit_region(
 
 
 def _plan(source: str, tokens: Sequence[Token], starts: Sequence[int]) -> list[tuple[int, int, str, int]]:
-    """Collect the replacements (and comment insertions) for one source."""
     edits: list[tuple[int, int, str, int]] = []
     inserts: dict[int, str] = {}
     stack: list[tuple[str, int]] = []
@@ -627,17 +617,191 @@ def _plan(source: str, tokens: Sequence[Token], starts: Sequence[int]) -> list[t
             if kind in (token.NEWLINE, token.NL, token.INDENT, token.DEDENT, token.ENDMARKER):
                 prev = None
             elif kind == token.COMMENT:
-                # A comment ends its logical line; the following NL resets.
                 pass
             else:
                 if prev is not None and tok.row > prev.end_row:
-                    # Backslash continuation: join the physical lines.
                     edits.append((prev.end, tok.start, " ", 0))
                 prev = tok
         i += 1
     for offset, text in inserts.items():
         edits.append((offset, offset, text, 1))
     return edits
+
+
+def _statements(tokens: Sequence[Token]) -> Iterator[tuple[int, int]]:
+    first: Token | None = None
+    for tok in tokens:
+        if tok.type == token.NEWLINE and first is not None:
+            yield first.row, tok.row
+            first = None
+        elif first is None and tok.type not in _LAYOUT:
+            first = tok
+
+
+def _entities(source: str, tree: ast.AST, tokens: Sequence[Token], starts: Sequence[int]) -> list[Entity]:
+    first_on_row: dict[int, Token] = {}
+    for tok in tokens:
+        if tok.type not in _LAYOUT:
+            first_on_row.setdefault(tok.row, tok)
+    ends = [tok.row for tok in tokens if tok.type == token.NEWLINE]
+    found: list[Entity] = []
+    stack: list[tuple[ast.AST, bool]] = [(tree, False)]
+    while stack:
+        parent, in_function = stack.pop()
+        for node in ast.iter_child_nodes(parent):
+            is_def = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            stack.append((node, in_function or is_def))
+            is_constant = not in_function and isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+            if not (is_def or is_constant):
+                continue
+            first = first_on_row.get(node.lineno)
+            if first is None:
+                continue
+            indent = source[starts[node.lineno - 1] : first.start]
+            if len(indent.encode()) != node.col_offset:
+                continue
+            row = node.lineno
+            if is_def:
+                name = node.name
+                row = min([row, *(decorator.lineno for decorator in node.decorator_list)])
+            else:
+                name = ast.unparse(node.targets[0] if isinstance(node, ast.Assign) else node.target)
+            position = bisect_left(ends, node.lineno)
+            if position < len(ends):
+                found.append(Entity(is_def, name, row, ends[position], indent))
+    return found
+
+
+def _select(
+    edits: Sequence[tuple[int, int, str, int]],
+    starts: Sequence[int],
+    tokens: Sequence[Token],
+    entities: Sequence[Entity],
+    changes: Changes,
+) -> tuple[list[tuple[int, int, str, int]], list[Entity]]:
+    ranges = [(e.row, e.end_row) for e in entities if e.is_def]
+    ranges.extend(_statements(tokens))
+    ranges = [(first, last) for first, last in ranges if changes.touches(first, last)]
+
+    def inside(row: int) -> bool:
+        return any(first <= row <= last for first, last in ranges)
+
+    kept = [edit for edit in edits if inside(bisect_right(starts, edit[0]))]
+    return kept, [e for e in entities if changes.touches(e.row, e.end_row)]
+
+
+def _markers(
+    source: str,
+    tokens: Sequence[Token],
+    starts: Sequence[int],
+    edits: list[tuple[int, int, str, int]],
+    entities: Sequence[Entity],
+    reasons: list[tuple[int, str]] | None,
+) -> list[tuple[int, int, str, int]]:
+    newline = "\r\n" if "\r\n" in source else "\n"
+    toggles: list[tuple[int, bool]] = []
+    for tok in tokens:
+        if tok.type == token.COMMENT:
+            match = FMT_TOGGLE.match(tok.string)
+            if match:
+                toggles.append((tok.start, match.group(1) == "off"))
+    offsets = [offset for offset, _ in toggles]
+    changed = sorted(start for start, end, text, insert in edits if not insert and source[start:end] != text)
+    openers: dict[int, str] = {}
+    closers: dict[int, str] = {}
+    for entity in sorted(entities, key=lambda e: e.row):
+        begin = starts[entity.row - 1]
+        end = starts[entity.end_row]
+        previous = bisect_left(offsets, begin)
+        if previous and toggles[previous - 1][1]:
+            continue
+        if not entity.is_def:
+            position = bisect_left(changed, begin)
+            if position == len(changed) or changed[position] >= end:
+                continue
+        openers[begin] = f"{entity.indent}# fmt: off{newline}"
+        lead = newline if end == len(source) and not source.endswith(("\n", "\r")) else ""
+        closers[end] = f"{lead}{entity.indent}# fmt: on{newline}"
+        if reasons is not None:
+            kind = "function definition" if entity.is_def else "flattened constant"
+            reasons.append((entity.row, f"added # fmt: off/on around {kind} '{entity.name}'"))
+    if not openers:
+        return edits
+    comments = {start: text for start, _, text, insert in edits if insert}
+    merged = [edit for edit in edits if not edit[3]]
+    for offset in sorted({*openers, *closers, *comments}):
+        text = closers.get(offset, "") + comments.get(offset, "") + openers.get(offset, "")
+        merged.append((offset, offset, text, 1))
+    return merged
+
+
+def _dropped_commas(tokens: Sequence[Token], lo: int, hi: int) -> int:
+    stack: list[list] = []
+    previous = ""
+    dropped = 0
+    i = lo
+    while i <= hi:
+        tok = tokens[i]
+        if tok.type in FSTRING_STARTS:
+            i = _fstring_end(tokens, i) + 1
+            previous = ""
+            continue
+        if tok.type not in _SKIP_RENDER:
+            if tok.string in OPEN:
+                stack.append([tok.string, i, 0])
+            elif tok.string in CLOSE and stack:
+                frame = stack.pop()
+                if previous == "," and not _keep_trailing_comma(frame, tokens):
+                    dropped += 1
+            elif tok.string == "," and stack:
+                stack[-1][2] += 1
+            previous = tok.string
+        i += 1
+    return dropped
+
+
+def _describe(tokens: Sequence[Token], index: int) -> str:
+    opener = tokens[index].string
+    before = tokens[index - 1] if index else None
+    if opener == "{":
+        return "dict/set display"
+    if opener == "[":
+        return "subscript" if _call_like(before) else "list display"
+    if index >= 2 and tokens[index - 2].string == "def":
+        return "parameter list"
+    return "call arguments" if _call_like(before) else "parenthesized expression or tuple"
+
+
+def _explain(
+    source: str, tokens: Sequence[Token], starts: Sequence[int], edits: Sequence[tuple[int, int, str, int]]
+) -> list[tuple[int, str]]:
+    openers = {tok.start: i for i, tok in enumerate(tokens) if tok.type == token.OP and tok.string in OPEN}
+    closers: dict[int, int] = {}
+    stack: list[int] = []
+    for i, tok in enumerate(tokens):
+        if tok.type == token.OP and tok.string in OPEN:
+            stack.append(i)
+        elif tok.type == token.OP and tok.string in CLOSE and stack:
+            closers[stack.pop()] = i
+    reasons: list[tuple[int, str]] = []
+    for start, end, text, insert in edits:
+        row = bisect_right(starts, start)
+        if insert:
+            reasons.append((row, "moved comment(s) above the statement so joining would not swallow code"))
+            continue
+        if source[start:end] == text:
+            continue
+        index = openers.get(start)
+        if index is None:
+            reasons.append((row, "joined a continued line (backslash or wrapped header)"))
+            continue
+        close = closers[index]
+        message = f"joined multi-line {_describe(tokens, index)} (lines {row}-{tokens[close].row})"
+        dropped = _dropped_commas(tokens, index, close)
+        if dropped:
+            message += f", removed {dropped} redundant trailing comma(s)"
+        reasons.append((row, message))
+    return reasons
 
 
 def _apply(source: str, edits: Sequence[tuple[int, int, str, int]]) -> str:
@@ -657,11 +821,6 @@ def _apply(source: str, edits: Sequence[tuple[int, int, str, int]]) -> str:
     return "".join(parts)
 
 
-# --------------------------------------------------------------------------
-# verification
-# --------------------------------------------------------------------------
-
-
 def same_ast(a: object, b: object) -> bool:
     if type(a) is not type(b):
         return False
@@ -673,12 +832,6 @@ def same_ast(a: object, b: object) -> bool:
 
 
 def _code_equal(a: object, b: object) -> bool:
-    """Structural code object comparison, ignoring line numbers.
-
-    Two modules with the same bytecode behave identically, which is exactly
-    the invariant a formatter must preserve.  ``co_code`` excludes line
-    tables, so moving code between lines does not affect the comparison.
-    """
     if type(a) is not type(b):
         return False
     if isinstance(a, types.CodeType):
@@ -704,8 +857,7 @@ def _compile(source: str, name: str, stage: str) -> types.CodeType:
     try:
         return compile(source, name, "exec", dont_inherit=True)
     except SyntaxError as exc:
-        where = f" at line {exc.lineno}" if exc.lineno else ""
-        raise InvalidPython(f"Invalid {stage}{where}: {exc.msg}") from exc
+        raise InvalidPython(f"Invalid {stage}{_syntax_report(source, exc)}") from exc
     except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
         raise InvalidPython(f"Cannot validate {stage}: {type(exc).__name__}: {exc}") from exc
 
@@ -714,35 +866,39 @@ def _verify(source: str, original: types.CodeType, formatted: str, name: str) ->
     try:
         new_code = compile(formatted, name, "exec", dont_inherit=True)
     except SyntaxError as exc:
-        where = f" at line {exc.lineno}" if exc.lineno else ""
-        raise VerificationError(f"Formatted code is invalid{where}: {exc.msg}") from exc
+        raise VerificationError(f"Formatted code is invalid{_syntax_report(formatted, exc)}") from exc
     except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
         raise VerificationError(f"Cannot validate formatted code: {type(exc).__name__}: {exc}") from exc
     if _code_equal(original, new_code):
         return
-    # Identical ASTs can compile differently when code moves between lines:
-    # the compiler pads multi-line definitions with NOPs and jump offsets
-    # shift.  Fall back to an AST comparison before rejecting the rewrite.
     new_tree = ast.parse(formatted, filename=name)
     if not same_ast(ast.parse(source, filename=name), new_tree):
         raise VerificationError("Formatted code does not match the original AST")
 
 
-# --------------------------------------------------------------------------
-# public formatting API
-# --------------------------------------------------------------------------
-
-
-def format_source(source: str, *, verify: bool = True, name: str = "<source>") -> str:
-    """Flatten ``source`` and return the result.
-
-    When ``verify`` is true the input must compile, and the result must compile
-    to the same bytecode (or, when the compiler pads line changes, to the same
-    AST).  Otherwise ``VerificationError`` is raised and nothing is written.
-    """
+def format_source(
+    source: str,
+    *,
+    verify: bool = True,
+    name: str = "<source>",
+    changes: Changes | None = None,
+    reasons: list[tuple[int, str]] | None = None,
+    fmt_comments: bool = False,
+) -> str:
     original = _compile(source, name, "input") if verify else None
     tokens, starts = _tokenize(source)
     edits = _plan(source, tokens, starts)
+    try:
+        tree = ast.parse(source, filename=name)
+    except SyntaxError as exc:
+        raise InvalidPython(f"Invalid input{_syntax_report(source, exc)}") from exc
+    entities = _entities(source, tree, tokens, starts)
+    if changes is not None:
+        edits, entities = _select(edits, starts, tokens, entities, changes)
+    if reasons is not None:
+        reasons.extend(_explain(source, tokens, starts, edits))
+    if fmt_comments:
+        edits = _markers(source, tokens, starts, edits, entities, reasons)
     if not edits:
         return source
     formatted = _apply(source, edits)
@@ -753,13 +909,22 @@ def format_source(source: str, *, verify: bool = True, name: str = "<source>") -
     return formatted
 
 
-def format_bytes(raw: bytes, *, verify: bool = True, name: str = "<file>") -> bytes:
-    """Byte level entry point: honours the PEP 263 encoding and any BOM."""
+def format_bytes(
+    raw: bytes,
+    *,
+    verify: bool = True,
+    name: str = "<file>",
+    changes: Changes | None = None,
+    reasons: list[tuple[int, str]] | None = None,
+    fmt_comments: bool = False,
+) -> bytes:
     if not raw:
         return raw
     encoding = detect_encoding(raw)
     source = raw.decode(encoding)
-    formatted = format_source(source, verify=verify, name=name)
+    formatted = format_source(
+        source, verify=verify, name=name, changes=changes, reasons=reasons, fmt_comments=fmt_comments
+    )
     if formatted == source:
         return raw
     data = formatted.encode(encoding)
@@ -768,9 +933,35 @@ def format_bytes(raw: bytes, *, verify: bool = True, name: str = "<file>") -> by
     return data
 
 
-# --------------------------------------------------------------------------
-# file processing
-# --------------------------------------------------------------------------
+def _git(directory: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", directory, "--literal-pathspecs", *args], capture_output=True, check=False)
+
+
+@functools.lru_cache(maxsize=None)
+def check_ref(directory: str, ref: str) -> None:
+    spec = f"{ref}^{{commit}}"
+    if ref.startswith("-") or _git(directory, "rev-parse", "--verify", "--quiet", spec).returncode:
+        raise ValueError(f"--ratchet: {ref!r} is not a commit here (or this is not a git repository)")
+
+
+def changed_since(path: str, ref: str) -> Changes | None:
+    directory, name = os.path.split(path)
+    check_ref(directory, ref)
+    if _git(directory, "cat-file", "-e", f"{ref}:./{name}").returncode:
+        return None
+    done = _git(directory, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", ref, "--", name)
+    if done.returncode:
+        raise OSError(f"git diff failed: {done.stderr.decode('utf-8', 'replace').strip()}")
+    lines: set[int] = set()
+    gaps: set[int] = set()
+    for match in HUNK.finditer(done.stdout):
+        first = int(match.group(1))
+        count = int(match.group(2) or 1)
+        if count:
+            lines.update(range(first, first + count))
+        else:
+            gaps.add(first)
+    return Changes(frozenset(lines), frozenset(gaps))
 
 
 def signature(stat_result: os.stat_result) -> tuple[int, ...]:
@@ -812,7 +1003,132 @@ def paint(text: str, code: str, enabled: bool) -> str:
 
 TARGETS: list[Target] = []
 OPTIONS = argparse.Namespace()
+CACHE: dict[str, dict] = {}
 COLOR_OUT = COLOR_ERR = False
+
+
+def cache_fingerprint() -> str:
+    try:
+        with open(__file__, "rb") as handle:
+            own = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        own = ""
+    return f"{__version__}:{sys.version_info[0]}.{sys.version_info[1]}:{not OPTIONS.no_verify}:{OPTIONS.fmt_comments}:{own}"
+
+
+def cache_entry(stat_result: os.stat_result, data: bytes) -> dict:
+    return {"mtime_ns": stat_result.st_mtime_ns, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def load_cache(path: str) -> dict[str, dict]:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if payload["fingerprint"] == cache_fingerprint():
+            return dict(payload["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def save_cache(path: str, files: dict[str, dict]) -> None:
+    payload = {"fingerprint": cache_fingerprint(), "files": {k: v for k, v in files.items() if os.path.exists(k)}}
+    tmp = ""
+    try:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ifmt-")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, separators=(",", ":"))
+        os.replace(tmp, path)
+        tmp = ""
+    except OSError as exc:
+        say(f"[warn] cache not saved: {exc.strerror}", "33")
+    finally:
+        if tmp:
+            os.unlink(tmp)
+
+
+def _positive(value: object) -> bool:
+    return type(value) is int and value > 0
+
+
+def _boolean(value: object) -> bool:
+    return type(value) is bool
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+CONFIG_KEYS = {
+    "exclude": (_strings, "a list of strings"),
+    "extensions": (_strings, "a list of strings"),
+    "max-line-length": (_positive, "a positive integer"),
+    "warn-line-length": (_boolean, "true or false"),
+    "workers": (_positive, "a positive integer"),
+    "color": (lambda value: value in ("auto", "always", "never"), '"auto", "always" or "never"'),
+    "quiet": (_boolean, "true or false"),
+    "verify": (_boolean, "true or false"),
+    "cache": (_boolean, "true or false"),
+    "fmt-comments": (_boolean, "true or false"),
+}
+
+
+def _load_toml(path: str) -> dict:
+    with open(path, "rb") as handle:
+        return tomllib.load(handle)
+
+
+def find_config(start: str) -> tuple[str, dict, str]:
+    current = start if os.path.isdir(start) else os.path.dirname(start)
+    origin = current
+    while True:
+        own = os.path.join(current, "ifmt.toml")
+        if os.path.isfile(own):
+            try:
+                data = _load_toml(own)
+            except ValueError as exc:
+                raise ValueError(f"ifmt.toml: {exc}") from exc
+            tool = data.get("tool")
+            return own, tool.get("ifmt", {}) if isinstance(tool, dict) else data, current
+        project = os.path.join(current, "pyproject.toml")
+        if os.path.isfile(project):
+            try:
+                tool = _load_toml(project).get("tool", {})
+            except ValueError as exc:
+                print(f"[warn] ignoring unreadable pyproject.toml: {exc}", file=sys.stderr)
+                tool = {}
+            if "ifmt" in tool:
+                return project, tool["ifmt"], current
+        if os.path.exists(os.path.join(current, ".git")):
+            return "", {}, current
+        parent = os.path.dirname(current)
+        if parent == current:
+            return "", {}, origin
+        current = parent
+
+
+def validate_config(table: object, path: str) -> tuple[dict, list[str]]:
+    name = os.path.basename(path)
+    if not isinstance(table, dict):
+        raise ValueError(f"{name}: [tool.ifmt] must be a table")
+    defaults: dict = {}
+    notes: list[str] = []
+    for key, value in table.items():
+        if key not in CONFIG_KEYS:
+            close = get_close_matches(key.lower().replace("_", "-"), CONFIG_KEYS, n=1)
+            hint = f"did you mean '{close[0]}'?" if close else f"valid keys: {', '.join(CONFIG_KEYS)}"
+            notes.append(f"[warn] {name}: unknown key '{key}' ignored; {hint}")
+            continue
+        valid, expected = CONFIG_KEYS[key]
+        if not valid(value):
+            raise ValueError(f"{name}: '{key}' must be {expected}, got {value!r}")
+        if key == "verify":
+            defaults["no_verify"] = not value
+        elif key == "extensions":
+            defaults[key] = ",".join(value)
+        else:
+            defaults[key.replace("-", "_")] = value
+    return defaults, notes
 
 
 def _long_lines(data: bytes, limit: int) -> tuple[int, ...]:
@@ -836,32 +1152,57 @@ def _diff_text(old: bytes, new: bytes, name: str) -> str:
 def process(index: int) -> Result:
     target = TARGETS[index]
     path = target.path
-    started = time.perf_counter()
     try:
         with open(path, "rb") as handle:
             before = os.fstat(handle.fileno())
             raw = handle.read()
         if not raw:
-            return Result(index, elapsed_ms=(time.perf_counter() - started) * 1000.0)
+            return Result(index)
         name = display(path)
-        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name=name)
-        elapsed = (time.perf_counter() - started) * 1000.0
+        known = CACHE.get(path)
+        if known:
+            current = cache_entry(before, raw)
+            if known.get("size") == current["size"] and known.get("sha256") == current["sha256"]:
+                long_lines = _long_lines(raw, OPTIONS.max_line_length) if OPTIONS.warn_line_length else ()
+                return Result(index, long_lines=long_lines, entry=current, cached=True)
+        changes = None
+        if OPTIONS.ratchet:
+            changes = changed_since(path, OPTIONS.ratchet)
+            if changes is not None and not (changes.lines or changes.gaps):
+                return Result(index)
+        reasons: list[tuple[int, str]] | None = [] if OPTIONS.explain else None
+        formatted = format_bytes(
+            raw,
+            verify=not OPTIONS.no_verify,
+            name=name,
+            changes=changes,
+            reasons=reasons,
+            fmt_comments=OPTIONS.fmt_comments,
+        )
         long_lines = _long_lines(formatted, OPTIONS.max_line_length) if OPTIONS.warn_line_length else ()
         if formatted == raw:
-            return Result(index, elapsed_ms=elapsed, long_lines=long_lines)
-        diff = _diff_text(raw, formatted, name) if OPTIONS.diff else ""
-        if not OPTIONS.check and not OPTIONS.diff:
+            return Result(index, long_lines=long_lines, entry=cache_entry(before, raw))
+        diff = _diff_text(raw, formatted, name) if OPTIONS.diff or OPTIONS.interactive else ""
+        entry = None
+        if not (OPTIONS.check or OPTIONS.diff or OPTIONS.interactive):
             replace_file(path, formatted, before)
+            entry = cache_entry(os.stat(path), formatted)
         return Result(
-            index, changed=True, saved=len(raw) - len(formatted), diff=diff, long_lines=long_lines, elapsed_ms=elapsed
+            index,
+            changed=True,
+            saved=len(raw) - len(formatted),
+            diff=diff,
+            long_lines=long_lines,
+            data=formatted if OPTIONS.interactive else b"",
+            before=before if OPTIONS.interactive else None,
+            reasons=tuple(sorted(reasons or ())),
+            entry=entry,
         )
     except InvalidPython as exc:
-        return Result(index, error=str(exc), elapsed_ms=(time.perf_counter() - started) * 1000.0)
-    except Exception as exc:  # noqa: BLE001 - reported per file
+        return Result(index, error=str(exc))
+    except Exception as exc:
         message = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        return Result(
-            index, error=f"{type(exc).__name__}: {message}", elapsed_ms=(time.perf_counter() - started) * 1000.0
-        )
+        return Result(index, error=f"{type(exc).__name__}: {message}")
 
 
 def say(text: str, code: str = "") -> None:
@@ -869,35 +1210,25 @@ def say(text: str, code: str = "") -> None:
     sys.stderr.flush()
 
 
-def row(done: int, total: int, result: Result, width: int) -> None:
+def row(done: int, total: int, result: Result, name_width: int) -> None:
     digits = len(str(total))
     counter = f"[{done:>{digits}}/{total}]"
     name = display(TARGETS[result.index].path)
+    if len(name) > name_width:
+        name = "…" + name[-(name_width - 1) :]
+    delta = -result.saved
     if result.error:
-        status, code = "error", "31"
-    elif result.changed:
-        status, code = ("would flatten", "33") if (OPTIONS.check or OPTIONS.diff) else ("flattened", "32")
+        value, code = "error", "31"
     else:
-        status, code = "unchanged", "2"
-    room = max(8, width - len(counter) - 26)
-    if len(name) > room:
-        name = "…" + name[-(room - 1) :]
-    elapsed = f"{result.elapsed_ms:.1f}ms"
-    say(
-        paint(counter, "2", COLOR_ERR)
-        + " "
-        + f"{name:<{room}}"
-        + " "
-        + paint(f"{elapsed:>8}", "2", COLOR_ERR)
-        + " "
-        + paint(status, code, COLOR_ERR)
-    )
+        value = str(abs(delta)) if COLOR_ERR or not delta else f"{delta:+d}"
+        code = "32" if delta > 0 else "33" if delta < 0 else "2"
+    say(f"{paint(counter, '2', COLOR_ERR)}    {name:<{name_width}}    {paint(f'{value:>6}', code, COLOR_ERR)}")
 
 
 def results(workers: int) -> Iterator[Result]:
     total = len(TARGETS)
     count = min(total, workers)
-    if total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():
+    if OPTIONS.interactive or total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():
         yield from map(process, range(total))
         return
     order = sorted(range(total), key=lambda i: TARGETS[i].size, reverse=True)
@@ -918,6 +1249,18 @@ def _terminal_width() -> int:
         return 80
 
 
+def ask(name: str) -> str:
+    while True:
+        sys.stderr.write(paint(f"Apply changes to {name}? [y]es/[n]o/[a]ll/[q]uit: ", "1", COLOR_ERR))
+        sys.stderr.flush()
+        line = sys.stdin.readline()
+        if not line:
+            return "q"
+        answer = line.strip().lower()[:1] or "n"
+        if answer in ("y", "n", "a", "q"):
+            return answer
+
+
 def run(roots: Sequence[str]) -> int:
     started = time.perf_counter()
     TARGETS[:] = discover(roots, exclude=tuple(OPTIONS.exclude), extensions=OPTIONS.extensions)
@@ -925,46 +1268,94 @@ def run(roots: Sequence[str]) -> int:
     if not total:
         say("No Python files found.", "33")
         return 0
+    if OPTIONS.ratchet:
+        for root in roots:
+            check_ref(root if os.path.isdir(root) else os.path.dirname(root), OPTIONS.ratchet)
+    cache_path = os.path.join(OPTIONS.project, CACHE_NAME)
+    use_cache = OPTIONS.cache and not OPTIONS.ratchet
+    CACHE.clear()
+    if use_cache:
+        CACHE.update(load_cache(cache_path))
+    stored = dict(CACHE)
     size = sum(target.size for target in TARGETS)
     workers = min(OPTIONS.workers, total)
     if not OPTIONS.quiet:
         say(f"ifmt {__version__}: {total:,} file(s), {human(size)}, {workers} worker(s)", "1")
-    changed = errors = saved = 0
+    changed = errors = saved = cached = skipped = 0
+    apply_all = False
     failures: list[Result] = []
-    width = _terminal_width()
-    for done, result in enumerate(results(OPTIONS.workers), 1):
-        if not OPTIONS.quiet:
-            row(done, total, result, width)
-        if result.error:
-            errors += 1
-            failures.append(result)
-            continue
-        if result.changed:
-            changed += 1
-            saved += result.saved
-        if result.diff:
-            sys.stdout.write(result.diff)
-            sys.stdout.flush()
-        if result.long_lines and not OPTIONS.quiet:
-            numbers = ", ".join(str(number) for number in result.long_lines)
-            say(
-                f"  {paint('[warn]', '33', COLOR_ERR)} "
-                f"{display(TARGETS[result.index].path)}: lines exceeding "
-                f"{OPTIONS.max_line_length} chars: {numbers}",
-                "33",
-            )
+    fixed = 2 * len(str(total)) + 3 + 8 + 6
+    longest = max(len(display(target.path)) for target in TARGETS)
+    name_width = max(8, min(longest, _terminal_width() - fixed - 1))
+    try:
+        for done, result in enumerate(results(OPTIONS.workers), 1):
+            path = TARGETS[result.index].path
+            if result.data:
+                sys.stdout.write(result.diff)
+                sys.stdout.flush()
+                answer = "y" if apply_all else ask(display(path))
+                if answer == "q":
+                    say("Stopped; remaining files left untouched.", "33")
+                    break
+                apply_all = apply_all or answer == "a"
+                if answer == "n":
+                    skipped += 1
+                    result = Result(result.index)
+                else:
+                    try:
+                        replace_file(path, result.data, result.before)
+                        result = result._replace(entry=cache_entry(os.stat(path), result.data))
+                    except OSError as exc:
+                        result = Result(result.index, error=f"{type(exc).__name__}: {exc.strerror or exc}")
+            if not OPTIONS.quiet:
+                row(done, total, result, name_width)
+            for line, reason in result.reasons:
+                say(f"    line {line}: {reason}", "2")
+            if result.error:
+                errors += 1
+                failures.append(result)
+                stored.pop(path, None)
+                continue
+            if result.entry:
+                stored[path] = result.entry
+            cached += result.cached
+            if result.changed:
+                changed += 1
+                saved += result.saved
+            if result.diff and not OPTIONS.interactive:
+                sys.stdout.write(result.diff)
+                sys.stdout.flush()
+            if result.long_lines and not OPTIONS.quiet:
+                numbers = ", ".join(str(number) for number in result.long_lines)
+                say(
+                    f"  {paint('[warn]', '33', COLOR_ERR)} "
+                    f"{display(path)}: lines exceeding "
+                    f"{OPTIONS.max_line_length} chars: {numbers}",
+                    "33",
+                )
+    finally:
+        if use_cache and stored != CACHE:
+            save_cache(cache_path, stored)
     if failures:
         say(f"\n{len(failures)} file(s) not written:", "1;31")
         for result in sorted(failures, key=lambda item: TARGETS[item.index].path):
-            say(f"  {os.path.relpath(TARGETS[result.index].path)!r}: {result.error}", "31")
+            say(f"  {display(TARGETS[result.index].path)}: {result.error}", "31")
     elapsed = time.perf_counter() - started
+    dry = OPTIONS.check or OPTIONS.diff
     if not OPTIONS.quiet:
-        verb = "Would flatten" if (OPTIONS.check or OPTIONS.diff) else "Flattened"
+        verb = "Would flatten" if dry else "Flattened"
         summary = f"{verb} {changed:,}/{total:,} file(s) in {elapsed:.2f}s"
         if elapsed > 0:
             summary += f" ({total / elapsed:.1f} file(s)/s)"
         if saved:
-            summary += f", {human(saved)} saved" if not (OPTIONS.check or OPTIONS.diff) else f", {human(saved)} to save"
+            direction = "freed" if saved > 0 else "added"
+            summary += f", {human(abs(saved))} {'would be ' if dry else ''}{direction}"
+        else:
+            summary += ", no net size change"
+        if cached:
+            summary += f", {cached} cached"
+        if skipped:
+            summary += f", {skipped} skipped"
         if errors:
             summary += f", {errors} error(s)"
         say(summary + ".", "1")
@@ -973,11 +1364,6 @@ def run(roots: Sequence[str]) -> int:
     if OPTIONS.check and changed:
         return 1
     return 0
-
-
-# --------------------------------------------------------------------------
-# command line
-# --------------------------------------------------------------------------
 
 
 def positive_int(value: str) -> int:
@@ -998,9 +1384,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("paths", nargs="*", metavar="PATH", help="Python files or directories; default: .")
     parser.add_argument(
-        "-c", "--check", action="store_true", help="Report files that would change without writing anything."
+        "-c", "--check", action="store_true", help="Report files that would change without writing any source."
     )
     parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff instead of writing files.")
+    parser.add_argument(
+        "-i", "--interactive", action="store_true", help="Show each file's diff and ask before writing it."
+    )
+    parser.add_argument("--ratchet", metavar="REF", help="Only reformat statements changed since this git ref.")
+    parser.add_argument(
+        "--fmt-comments",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Add # fmt: off/on around functions and flattened constants (default: off).",
+    )
+    parser.add_argument("--explain", action="store_true", help="Say why each line was changed.")
+    parser.add_argument(
+        "--cache",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=f"Skip files already known to be clean, using {CACHE_NAME} (default: on).",
+    )
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors."
     )
@@ -1067,31 +1470,53 @@ def _color_enabled(mode: str, stream: object, plain: bool) -> bool:
 
 def _run_stdin() -> int:
     raw = sys.stdin.buffer.read()
+    reasons: list[tuple[int, str]] | None = [] if OPTIONS.explain else None
     try:
-        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name="<stdin>")
+        formatted = format_bytes(
+            raw, verify=not OPTIONS.no_verify, name="<stdin>", reasons=reasons, fmt_comments=OPTIONS.fmt_comments
+        )
     except (InvalidPython, VerificationError) as exc:
         say(f"[error] stdin: {exc}", "1;31")
         return 1
     sys.stdout.buffer.write(formatted)
     sys.stdout.buffer.flush()
+    for line, reason in sorted(reasons or ()):
+        say(f"    line {line}: {reason}", "2")
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     global OPTIONS, COLOR_OUT, COLOR_ERR
-    OPTIONS = build_parser().parse_args(argv)
+    parser = build_parser()
+    OPTIONS = parser.parse_args(argv)
     plain = "NO_COLOR" in os.environ
+    warnings.simplefilter("ignore", SyntaxWarning)
+    COLOR_ERR = _color_enabled(OPTIONS.color, sys.stderr, plain)
+    if OPTIONS.stdin and (OPTIONS.paths or OPTIONS.interactive or OPTIONS.ratchet):
+        say("[error] --stdin cannot be combined with paths, --interactive or --ratchet", "1;31")
+        return 2
+    if OPTIONS.interactive and (OPTIONS.check or OPTIONS.diff):
+        say("[error] --interactive cannot be combined with --check or --diff", "1;31")
+        return 2
+    try:
+        paths = [] if OPTIONS.stdin else OPTIONS.paths or ["."]
+        roots = sorted({os.path.realpath(path, strict=True) for path in paths})
+        config_path, table, project = find_config(os.path.commonpath(roots) if roots else os.getcwd())
+        defaults, notes = validate_config(table, config_path)
+    except (OSError, ValueError) as exc:
+        say(str(exc), "1;31")
+        return 2
+    parser.set_defaults(**defaults)
+    OPTIONS = parser.parse_args(argv)
+    OPTIONS.project = project
     COLOR_OUT = _color_enabled(OPTIONS.color, sys.stdout, plain)
     COLOR_ERR = _color_enabled(OPTIONS.color, sys.stderr, plain)
-    warnings.simplefilter("ignore", SyntaxWarning)
+    for note in notes:
+        say(note, "33")
     OPTIONS.extensions = tuple(ext.strip() for ext in OPTIONS.extensions.split(",") if ext.strip()) or SUFFIXES
     if OPTIONS.stdin:
-        if OPTIONS.paths:
-            say("[error] --stdin cannot be combined with positional paths", "1;31")
-            return 2
         return _run_stdin()
     try:
-        roots = sorted({os.path.realpath(path, strict=True) for path in OPTIONS.paths or ["."]})
         return run(roots)
     except KeyboardInterrupt:
         say("Interrupted.", "1;33")

@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"📦 Recursively compress/decompress files using Brotli with parallel processing (deletes originals by default)"
+"""
+📦 Recursively compress/decompress files using Brotli with parallel
+processing (deletes originals by default)
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -20,7 +24,6 @@ import time
 
 import brotli
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -149,11 +152,7 @@ class ParallelBrotliCompressor:
         self.mode: int = mode
         self.progress_callback: Callable[[int, int], None] | None = progress_callback
 
-    def compress_file(
-        self,
-        input_path: str,
-        output_path: str,
-    ) -> None:
+    def compress_file(self, input_path: str, output_path: str) -> None:
         """Compress file."""
 
         in_path: Path = Path(input_path)
@@ -181,10 +180,7 @@ class ParallelBrotliCompressor:
             f_out.seek(end_pos)
 
     @staticmethod
-    def decompress_file(
-        input_path: str,
-        output_path: str,
-    ) -> None:
+    def decompress_file(input_path: str, output_path: str) -> None:
 
         with open(input_path, "rb") as f_in, open(output_path, "wb") as f_out:
             magic: bytes = f_in.read(len(ParallelBrotliCompressor.MAGIC))
@@ -201,10 +197,7 @@ class ParallelBrotliCompressor:
                     raise OSError(msg)
                 f_out.write(brotli.decompress(payload))
 
-    def compress_bytes(
-        self,
-        data: bytes,
-    ) -> bytes:
+    def compress_bytes(self, data: bytes) -> bytes:
         """Compress bytes."""
 
         with tempfile.NamedTemporaryFile(delete=False) as tmp_in:
@@ -220,10 +213,7 @@ class ParallelBrotliCompressor:
             os.unlink(tmp_in_path)
             os.unlink(tmp_out_path)
 
-    def _iter_chunk_tasks(
-        self,
-        input_path: Path,
-    ) -> Iterator[tuple[int, bytes, int, int]]:
+    def _iter_chunk_tasks(self, input_path: Path) -> Iterator[tuple[int, bytes, int, int]]:
         index: int = 0
         with open(input_path, "rb") as f:
             while True:
@@ -234,9 +224,7 @@ class ParallelBrotliCompressor:
                 index += 1
 
 
-def _compress_worker(
-    task: tuple[int, bytes, int, int],
-) -> tuple[int, bytes, int]:
+def _compress_worker(task: tuple[int, bytes, int, int]) -> tuple[int, bytes, int]:
     index, chunk, quality, mode = task
     compressed: bytes = brotli.compress(chunk, quality=quality, mode=mode)
     return index, compressed, len(chunk)
@@ -258,9 +246,7 @@ class CompressionResult:
     verified: bool = False
 
 
-def format_size(
-    size_bytes: float,
-) -> str:
+def format_size(size_bytes: float) -> str:
     "Format size."
     size: float = float(size_bytes)
     for unit in ["B", "KB", "MB", "GB", "TB"]:
@@ -270,9 +256,7 @@ def format_size(
     return f"{size:.2f} PB"
 
 
-def directory_size(
-    directory: Path,
-) -> int:
+def directory_size(directory: Path) -> int:
     total: int = 0
     for item in directory.rglob("*"):
         if item.is_file() and not item.is_symlink():
@@ -280,33 +264,24 @@ def directory_size(
     return total
 
 
-def compressed_output_path(
-    path: Path,
-) -> Path:
+def compressed_output_path(path: Path) -> Path:
     return path.with_name(path.name + ".br")
 
 
-def decompressed_output_path(
-    path: Path,
-) -> Path:
+def decompressed_output_path(path: Path) -> Path:
     if path.name.endswith(".br") and len(path.name) > 3:
         return path.with_name(path.name[:-3])
     return path.with_name(path.name + ".out")
 
 
-def relative_display(
-    path: Path,
-    directory: Path,
-) -> str:
+def relative_display(path: Path, directory: Path) -> str:
     try:
         return str(path.relative_to(directory))
     except ValueError:
         return str(path)
 
 
-def _hash_file(
-    path: Path,
-) -> str:
+def _hash_file(path: Path) -> str:
 
     hasher = hashlib.sha256()
     with open(path, "rb") as f:
@@ -316,12 +291,7 @@ def _hash_file(
 
 
 def compress_with_parallel(
-    input_path: Path,
-    output_path: Path,
-    quality: int,
-    chunk_size: int,
-    workers: int,
-    hash_input: bool,
+    input_path: Path, output_path: Path, quality: int, chunk_size: int, workers: int, hash_input: bool
 ) -> tuple[int, str | None]:
     """Compress with parallel."""
     compressor: ParallelBrotliCompressor = ParallelBrotliCompressor(
@@ -336,10 +306,7 @@ def compress_with_parallel(
 
 
 def decompress_with_parallel(
-    input_path: Path,
-    output_path: Path | None,
-    hash_output: bool,
-    allow_truncated: bool = False,
+    input_path: Path, output_path: Path | None, hash_output: bool, allow_truncated: bool = False
 ) -> tuple[int, str | None]:
 
     tmp_path: Path | None = None
@@ -367,11 +334,7 @@ def decompress_with_parallel(
             tmp_path.unlink()
 
 
-def tar_directory(
-    directory: Path,
-    output_path: Path,
-    delete_original: bool = False,
-) -> tuple[int, bool]:
+def tar_directory(directory: Path, output_path: Path, delete_original: bool = False) -> tuple[int, bool]:
 
     try:
         with tarfile.open(output_path, "w") as tar:
@@ -500,11 +463,7 @@ def decompress_file_streaming(
         )
 
 
-def untar_file(
-    tar_path: Path,
-    extract_dir: Path,
-    delete_tar: bool = False,
-) -> bool:
+def untar_file(tar_path: Path, extract_dir: Path, delete_tar: bool = False) -> bool:
     """Return whether untar file."""
 
     try:
@@ -521,10 +480,7 @@ def untar_file(
         return False
 
 
-def find_subdirs_to_tar(
-    directories: Sequence[Path],
-    exclude_patterns: list[str] | None = None,
-) -> list[Path]:
+def find_subdirs_to_tar(directories: Sequence[Path], exclude_patterns: list[str] | None = None) -> list[Path]:
     "Find subdirs to tar."
     from dh import SKIP_DIRS
 
@@ -544,11 +500,7 @@ def find_subdirs_to_tar(
     return sorted(set(subdirs))
 
 
-def report_tar_result(
-    result: CompressionResult,
-    index: int,
-    total: int,
-) -> None:
+def report_tar_result(result: CompressionResult, index: int, total: int) -> None:
     "Report tar result."
     if result.success:
         ratio: float = (1 - result.processed_size / result.original_size) * 100 if result.original_size else 0.0
@@ -626,11 +578,7 @@ def process_subdirs_with_tar(
     return results
 
 
-def should_compress_file(
-    file_path: Path,
-    exclude_extensions: set[str],
-    exclude_patterns: list[str],
-) -> bool:
+def should_compress_file(file_path: Path, exclude_extensions: set[str], exclude_patterns: list[str]) -> bool:
     """Return whether should compress file."""
     if file_path.is_symlink():
         return False
@@ -677,10 +625,7 @@ def find_files_to_compress(
     return sorted(set(files))
 
 
-def find_files_to_decompress(
-    directory: Path,
-    exclude_patterns: list[str] | None = None,
-) -> list[Path]:
+def find_files_to_decompress(directory: Path, exclude_patterns: list[str] | None = None) -> list[Path]:
     "Find files to decompress."
     patterns: list[str] = exclude_patterns or []
     files: list[Path] = []
@@ -726,10 +671,7 @@ def collect_compress_targets(
     return sorted(set(files)), sorted(set(subdirs))
 
 
-def collect_decompress_targets(
-    input_paths: Sequence[Path],
-    exclude_patterns: list[str],
-) -> list[Path]:
+def collect_decompress_targets(input_paths: Sequence[Path], exclude_patterns: list[str]) -> list[Path]:
     "Collect decompress targets."
     files: list[Path] = []
     for p in input_paths:
@@ -742,9 +684,7 @@ def collect_decompress_targets(
     return sorted(set(files))
 
 
-def get_file_type_stats(
-    files: list[Path],
-) -> dict[str, int]:
+def get_file_type_stats(files: list[Path]) -> dict[str, int]:
     "Return file type stats."
     type_stats: dict[str, int] = {}
     for file_path in files:
@@ -849,10 +789,7 @@ def process_files(
     return results
 
 
-def extract_decompressed_tars(
-    results: list[CompressionResult],
-    keep_tar: bool,
-) -> tuple[int, int, int]:
+def extract_decompressed_tars(results: list[CompressionResult], keep_tar: bool) -> tuple[int, int, int]:
     "Extract decompressed tars."
     extracted: int = 0
     failed: int = 0
@@ -874,11 +811,7 @@ def extract_decompressed_tars(
     return extracted, failed, processed
 
 
-def print_results_rich(
-    results: list[CompressionResult],
-    base_dir: Path,
-    operation: str,
-) -> None:
+def print_results_rich(results: list[CompressionResult], base_dir: Path, operation: str) -> None:
     "Print results rich."
     console = Console()
     successful: list[CompressionResult] = [r for r in results if r.success]
@@ -995,11 +928,7 @@ def print_results_rich(
     console.print(Panel(summary_text, border_style="cyan"))
 
 
-def print_results_basic(
-    results: list[CompressionResult],
-    base_dir: Path,
-    operation: str,
-) -> None:
+def print_results_basic(results: list[CompressionResult], base_dir: Path, operation: str) -> None:
     "Print results basic."
     successful: list[CompressionResult] = [r for r in results if r.success]
     failed: list[CompressionResult] = [r for r in results if not r.success]
@@ -1030,9 +959,9 @@ def print_results_basic(
     print("\n" + "=" * 80)
     print(f"📦 Brotli {operation_name} Results")
     print(f"📁 Base: {base_dir}")
-    print("=" * 80)
+    print("=" * 40)
     print(f"\n{'File':<40} {'Original':>12} {size_label:>12} {'Ratio':>8} {'Time':>8}")
-    print("-" * 80)
+    print("-" * 40)
     for result in sorted(successful, key=lambda x,: x.original_size, reverse=True)[:20]:
         if operation == "compress":
             ratio: float = (1 - result.processed_size / result.original_size) * 100 if result.original_size > 0 else 0.0
@@ -1055,7 +984,7 @@ def print_results_basic(
             print(f"  ... and {len(failed) - 10} more failures")
     print("\n" + "=" * 80)
     print(f"📊 {operation_name} Summary")
-    print("=" * 80)
+    print("=" * 40)
     print(f"Total files processed: {len(results)}")
     print(f"✅ Successful: {len(successful)}")
     print(f"❌ Failed: {len(failed)}")
@@ -1080,12 +1009,7 @@ def print_results_basic(
     print("=" * 80 + "\n")
 
 
-def print_dry_run(
-    files: list[Path],
-    base_dir: Path,
-    operation: str,
-    subdirs: list[Path] | None = None,
-) -> None:
+def print_dry_run(files: list[Path], base_dir: Path, operation: str, subdirs: list[Path] | None = None) -> None:
     "Print dry run."
     total_size: int = 0
     for file_path in files:
@@ -1097,7 +1021,7 @@ def print_dry_run(
     print("\n" + "=" * 80)
     print(f"🔍 DRY RUN — nothing will be modified ({operation})")
     print(f"📁 Base: {base_dir}")
-    print("=" * 80)
+    print("=" * 40)
     if subdirs:
         print(
             f"\n📦 Subdirectories to tar first: {len(subdirs)} ({format_size(sum(directory_size(d) for d in subdirs))})"
@@ -1147,12 +1071,10 @@ def print_header(
         print("\n" + "=" * 80)
         print(header)
         print(details)
-        print("=" * 80)
+        print("=" * 40)
 
 
-def swallowed_directory(
-    args: argparse.Namespace,
-) -> str | None:
+def swallowed_directory(args: argparse.Namespace) -> str | None:
     if args.paths:
         return None
     for values in (args.exclude, args.extensions):

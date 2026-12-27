@@ -24,7 +24,6 @@ import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
 
-
 VERSION: str = "2.0.0"
 STATE_DIR: str = ".cache"
 CACHE_FILE: str = "unused-imports.json"
@@ -175,12 +174,7 @@ def setup_logging(debug: bool = False, log_file: Path | None = None) -> None:
         format="<dim>{time:HH:mm:ss}</dim> | <level>{level:<8}</level> | <level>{message}</level>",
     )
     if log_file:
-        logger.add(
-            log_file,
-            level="DEBUG",
-            rotation="10 MB",
-            encoding="utf-8",
-        )
+        logger.add(log_file, level="DEBUG", rotation="10 MB", encoding="utf-8")
 
 
 def get_style(enabled: bool = True) -> Style:
@@ -194,10 +188,7 @@ def get_style(enabled: bool = True) -> Style:
 
 def atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        dir=path.parent,
-    )
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -232,10 +223,7 @@ def decode_source(data: bytes) -> tuple[str,]:
 def make_diff(path: Path, old: str, new: str) -> str:
     return "".join(
         difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
+            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"
         )
     )
 
@@ -390,12 +378,7 @@ def import_display(node: ast.AST) -> str:
     return f"from {prefix} import {', '.join(parts)}"
 
 
-def analyze_source(
-    source: str,
-    *,
-    is_init: bool = False,
-    scan_strings: bool = False,
-) -> tuple[list[Any], list[Any]]:
+def analyze_source(source: str, *, is_init: bool = False, scan_strings: bool = False) -> tuple[list[Any], list[Any]]:
     tree = ast.parse(source)
     visitor = UsageVisitor(scan_strings)
     visitor.visit(tree)
@@ -414,52 +397,20 @@ def analyze_source(
         display = import_display(node)
 
         if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
-            findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    "*",
-                    False,
-                    "wildcard import",
-                )
-            )
+            findings.append(Finding(node.lineno, display, "*", False, "wildcard import"))
             continue
 
         end = node.end_lineno or node.lineno
         if any("noqa" in line.lower() for line in lines[node.lineno - 1 : end]):
-            findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    "",
-                    False,
-                    "marked with noqa",
-                )
-            )
+            findings.append(Finding(node.lineno, display, "", False, "marked with noqa"))
             continue
 
         if inside_try(node, parents):
-            findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    "",
-                    False,
-                    "inside try/except",
-                )
-            )
+            findings.append(Finding(node.lineno, display, "", False, "inside try/except"))
             continue
 
         if is_init and isinstance(node, ast.ImportFrom) and node.level > 0:
-            findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    "",
-                    False,
-                    "relative re-export in __init__.py",
-                )
-            )
+            findings.append(Finding(node.lineno, display, "", False, "relative re-export in __init__.py"))
             continue
 
         unused = [alias for alias in node.names if alias_binding(node, alias) not in used]
@@ -471,22 +422,12 @@ def analyze_source(
 
         plans.append(
             ImportPlan(
-                lineno=node.lineno,
-                col=node.col_offset,
-                drop_all=len(unused) == len(node.names),
-                drop_names=drop_names,
+                lineno=node.lineno, col=node.col_offset, drop_all=len(unused) == len(node.names), drop_names=drop_names
             )
         )
 
         for alias in unused:
-            findings.append(
-                Finding(
-                    node.lineno,
-                    display,
-                    alias_binding(node, alias),
-                    True,
-                )
-            )
+            findings.append(Finding(node.lineno, display, alias_binding(node, alias), True))
 
     findings.sort(key=lambda item: (item.lineno, item.bound))
     return findings, plans
@@ -515,14 +456,8 @@ class ImportRemover(cst.CSTTransformer):
         self.pending = set(self.plans)
 
     def match(self, node: cst.CSTNode):
-        position = self.get_metadata(
-            PositionProvider,
-            node,
-        )
-        key = (
-            position.start.line,
-            position.start.column,
-        )
+        position = self.get_metadata(PositionProvider, node)
+        key = (position.start.line, position.start.column)
         plan = self.plans.get(key)
         if plan:
             self.pending.discard(key)
@@ -564,10 +499,7 @@ def transform_source(source: str, plans: Any):
         remover = ImportRemover(plans)
         transformed = MetadataWrapper(module).visit(remover)
         if remover.pending:
-            logger.warning(
-                "{} import transformation(s) did not match",
-                len(remover.pending),
-            )
+            logger.warning("{} import transformation(s) did not match", len(remover.pending))
         result = transformed.code
         if result == source:
             return None, "No changes produced"
@@ -579,11 +511,7 @@ def transform_source(source: str, plans: Any):
 def validate_source(source: str, is_init: bool, scan_strings: Any) -> str | None:
     try:
         compile(source, "<transformed>", "exec")
-        findings, _ = analyze_source(
-            source,
-            is_init=is_init,
-            scan_strings=scan_strings,
-        )
+        findings, _ = analyze_source(source, is_init=is_init, scan_strings=scan_strings)
         remaining = [item for item in findings if item.fixable]
         if remaining:
             return f"{len(remaining)} unused import(s) remain"
@@ -626,15 +554,7 @@ def discover_files(targets: list[Any], patterns: Any):
             continue
         for directory, dirs, filenames in os.walk(target):
             current = Path(directory)
-            dirs[:] = sorted(
-                name
-                for name in dirs
-                if not excluded(
-                    current / name,
-                    target,
-                    patterns,
-                )
-            )
+            dirs[:] = sorted(name for name in dirs if not excluded(current / name, target, patterns))
             for filename in sorted(filenames):
                 if not filename.endswith(".py"):
                     continue
@@ -669,37 +589,22 @@ def process_file(path: Path, cfg: Any) -> FileResult:
         if is_init and not cfg.include_init:
             return result
 
-        findings, plans = analyze_source(
-            source,
-            is_init=is_init,
-            scan_strings=cfg.scan_strings,
-        )
+        findings, plans = analyze_source(source, is_init=is_init, scan_strings=cfg.scan_strings)
         result.findings = findings
 
         if not plans:
             return result
 
-        new_source, error = transform_source(
-            source,
-            plans,
-        )
+        new_source, error = transform_source(source, plans)
         if error or new_source is None:
             raise ValueError(error or "Transformation failed")
 
-        error = validate_source(
-            new_source,
-            is_init,
-            cfg.scan_strings,
-        )
+        error = validate_source(new_source, is_init, cfg.scan_strings)
         if error:
             raise ValueError(error)
 
         result.modified_source = new_source
-        result.diff = make_diff(
-            str(path),
-            source,
-            new_source,
-        )
+        result.diff = make_diff(str(path), source, new_source)
 
     except Exception as exc:
         result.error = str(exc)
@@ -764,15 +669,9 @@ class AnalysisCache:
             return
 
         self.entries = {key: value for key, value in self.entries.items() if Path(key).exists()}
-        payload = {
-            "version": self.VERSION,
-            "entries": self.entries,
-        }
+        payload = {"version": self.VERSION, "entries": self.entries}
         try:
-            atomic_write(
-                self.path,
-                json.dumps(payload, indent=2).encode(),
-            )
+            atomic_write(self.path, json.dumps(payload, indent=2).encode())
             self.dirty = False
         except OSError as exc:
             logger.warning("Cache save failed: {}", exc)
@@ -798,19 +697,10 @@ class UndoJournal:
         if not self.sessions:
             self.path.unlink(missing_ok=True)
             return
-        atomic_write(
-            self.path,
-            json.dumps(
-                {"sessions": self.sessions},
-                indent=2,
-            ).encode(),
-        )
+        atomic_write(self.path, json.dumps({"sessions": self.sessions}, indent=2).encode())
 
     def record(self, records: list[Any]) -> None:
-        self.sessions.append({
-            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "files": records,
-        })
+        self.sessions.append({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "files": records})
         self.sessions = self.sessions[-JOURNAL_KEEP:]
         self.save()
 
@@ -842,10 +732,7 @@ def apply_results(results: list[Any], cfg: Any, cache: dict[str, Any]):
                     else Path(path.name)
                 )
                 backup_path = backup_root / relative
-                backup_path.parent.mkdir(
-                    parents=True,
-                    exist_ok=True,
-                )
+                backup_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, backup_path)
 
             atomic_write(path, new_bytes)
@@ -1029,21 +916,11 @@ def scan(cfg: Any, targets: list[Any]) -> int:
     for path in files:
         findings = cache.lookup(path) if cfg.cache else None
         if findings is not None and cfg.mode != "apply":
-            results.append(
-                FileResult(
-                    path=str(path),
-                    findings=findings,
-                )
-            )
+            results.append(FileResult(path=str(path), findings=findings))
         else:
             pending.append(path)
 
-    logger.info(
-        "Scanning {} files; {} cached; {} pending",
-        len(files),
-        len(results),
-        len(pending),
-    )
+    logger.info("Scanning {} files; {} cached; {} pending", len(files), len(results), len(pending))
 
     with ThreadPoolExecutor(max_workers=cfg.workers) as executor:
         futures = {executor.submit(process_file, path, cfg): path for path in pending}
@@ -1052,10 +929,7 @@ def scan(cfg: Any, targets: list[Any]) -> int:
             try:
                 result = future.result()
             except Exception as exc:
-                result = FileResult(
-                    path=str(path),
-                    error=str(exc),
-                )
+                result = FileResult(path=str(path), error=str(exc))
             results.append(result)
             if cfg.cache and not result.error:
                 cache.store(path, result)
@@ -1064,19 +938,10 @@ def scan(cfg: Any, targets: list[Any]) -> int:
 
     summary = Summary()
     for result in results:
-        report_result(
-            result,
-            summary,
-            style,
-            cfg,
-        )
+        report_result(result, summary, style, cfg)
 
     if cfg.mode == "apply":
-        records = apply_results(
-            results,
-            cfg,
-            cache,
-        )
+        records = apply_results(results, cfg, cache)
         summary.modified = len(records)
         summary.errors = sum(1 for result in results if result.error)
 
@@ -1106,119 +971,31 @@ def build_parser():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        metavar="PATH",
-    )
+    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH")
 
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument(
-        "-d",
-        "--dry-run",
-        dest="mode",
-        action="store_const",
-        const="dry",
-    )
-    modes.add_argument(
-        "-w",
-        "--write",
-        dest="mode",
-        action="store_const",
-        const="apply",
-    )
-    modes.add_argument(
-        "-c",
-        "--check",
-        dest="mode",
-        action="store_const",
-        const="check",
-    )
-    modes.add_argument(
-        "-u",
-        "--undo",
-        dest="mode",
-        action="store_const",
-        const="undo",
-    )
+    modes.add_argument("-d", "--dry-run", dest="mode", action="store_const", const="dry")
+    modes.add_argument("-w", "--write", dest="mode", action="store_const", const="apply")
+    modes.add_argument("-c", "--check", dest="mode", action="store_const", const="check")
+    modes.add_argument("-u", "--undo", dest="mode", action="store_const", const="undo")
     parser.set_defaults(mode="dry")
 
-    parser.add_argument(
-        "--diff",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--backup",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="DIR",
-    )
-    parser.add_argument(
-        "-j",
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-    )
-    parser.add_argument(
-        "-m",
-        "--max-file-size",
-        type=int,
-        default=MAX_FILE_SIZE,
-    )
-    parser.add_argument(
-        "-x",
-        "--exclude",
-        action="append",
-        default=[],
-    )
-    parser.add_argument(
-        "--no-default-excludes",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--include-init",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--scan-strings",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--no-cache",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--state-dir",
-        default=STATE_DIR,
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-    )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--log-file",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"%(prog)s {VERSION}",
-    )
+    parser.add_argument("--diff", action="store_true")
+    parser.add_argument("--backup", nargs="?", const="", default=None, metavar="DIR")
+    parser.add_argument("-j", "--workers", type=int, default=DEFAULT_WORKERS)
+    parser.add_argument("-m", "--max-file-size", type=int, default=MAX_FILE_SIZE)
+    parser.add_argument("-x", "--exclude", action="append", default=[])
+    parser.add_argument("--no-default-excludes", action="store_true")
+    parser.add_argument("--include-init", action="store_true")
+    parser.add_argument("--scan-strings", action="store_true")
+    parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument("--state-dir", default=STATE_DIR)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("-q", "--quiet", action="store_true")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--log-file")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
 
     return parser
 
@@ -1252,10 +1029,7 @@ def main(argv: list[str] | None = None):
         verbose=args.verbose,
     )
 
-    setup_logging(
-        args.debug,
-        args.log_file,
-    )
+    setup_logging(args.debug, args.log_file)
 
     cache = AnalysisCache(Path(cfg.state_dir) / CACHE_FILE if cfg.cache else None)
 

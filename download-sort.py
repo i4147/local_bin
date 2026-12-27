@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Rule-based file organization with planning, journaling, and undo."""
+"""
+Rule-based file organization with planning, journaling, and undo.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -20,7 +23,6 @@ import tomllib
 from typing import Any
 import uuid
 import zipfile
-
 
 APP_DIR: str = ".download-sort"
 CHUNK_SIZE: int = 1024 * 1024
@@ -73,10 +75,7 @@ def iter_files(root: Path, recursive: bool, include_symlinks: bool):
         return
 
     for directory, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(
-            (name for name in dirnames if not (Path(directory) / name).is_symlink()),
-            key=str.casefold,
-        )
+        dirnames[:] = sorted((name for name in dirnames if not (Path(directory) / name).is_symlink()), key=str.casefold)
         for name in sorted(filenames, key=str.casefold):
             path = Path(directory) / name
             try:
@@ -134,13 +133,9 @@ def parse_size(value: Any) -> int | None:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?\s*", str(value), re.I)
     if not match:
         raise ValueError(f"Invalid size: {value!r}")
-    multiplier = {
-        "B": 1,
-        "KB": 1000,
-        "MB": 1000**2,
-        "GB": 1000**3,
-        "TB": 1000**4,
-    }.get((match.group(2) or "B").upper(), 1)
+    multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get(
+        (match.group(2) or "B").upper(), 1
+    )
     return int(float(match.group(1)) * multiplier)
 
 
@@ -171,10 +166,8 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         elif suffix in {".jpg", ".jpeg", ".tif", ".tiff"}:
             try:
-                from PIL import (
-                    ExifTags,  # type: ignore[import-not-found]
-                    Image,
-                )
+                # type: ignore[import-not-found]
+                from PIL import ExifTags, Image
 
                 with Image.open(path) as image:
                     exif = image.getexif()
@@ -273,10 +266,7 @@ def rule_priority(rule: dict[str, Any]) -> int:
 
 
 def evaluate_rule(
-    path: Path,
-    rules: list[dict[str, Any]],
-    mime: str,
-    size: int,
+    path: Path, rules: list[dict[str, Any]], mime: str, size: int
 ) -> tuple[dict[str, Any] | None, dict[str, str]]:
     indexed = sorted(enumerate(rules), key=lambda item: (rule_priority(item[1]), item[0]))
 

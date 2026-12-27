@@ -1,125 +1,104 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""turbo-text-editor — a single-file Turbo-style text editor for Linux.
+"""
+turbo-text-editor — a single-file Turbo-style text editor for Linux.
 
-A self-contained, dependency-free (standard library only) terminal text
-editor in the spirit of Borland's Turbo editors (Turbo Pascal / Turbo C /
-Turbo Vision): a blue color scheme, a drop-down menu bar, block commands,
-and the classic F-key bindings.
+A self-contained, dependency-free (standard library only) terminal
+text editor in the spirit of Borland's Turbo editors (Turbo Pascal /
+Turbo C / Turbo Vision): a blue color scheme, a drop-down menu bar,
+block commands, and the classic F-key bindings.
 
 Environment: Linux, Python 3.11+ (tested on 3.12/3.13; works on 3.14).
 Run:
 
-    python3 turbo-text-editor.py [FILE...]
+python3 turbo-text-editor.py [FILE...]
 
-Everything is drawn with the ``curses`` module over a real terminal; no
-external programs are invoked.  The file can also be imported as a module
-(``import turbo_text_editor``) — the helper classes (Buffer, etc.) are
+Everything is drawn with the curses module over a real terminal;
+no external programs are invoked.
+The file can also be imported as a module (import
+turbo_text_editor) — the helper classes (Buffer, etc.) are
 unit-testable without a terminal.
 
-╔══════════════════════════════════════════════════════════════════╗
-║                          USER MANUAL                              ║
+╔══════════════════════════════════════════════════════════════════╗ ║
+USER MANUAL ║
 ╚══════════════════════════════════════════════════════════════════╝
 
-Starting up
------------
-    turbo-text-editor.py file1.txt file2.txt ...
-    turbo-text-editor.py            (starts with an empty UNTITLED buffer)
+Starting up ----------- turbo-text-editor.py file1.txt file2.txt ...
+turbo-text-editor.py (starts with an empty UNTITLED buffer)
 
-Each file gets its own buffer; switch between them with F6 (next) or by
-picking Windows ▸ Buffer list (Alt+W then B).  Only the current buffer's
-text is shown; the title bar always names the active file.
+Each file gets its own buffer; switch between them with F6 (next) or
+by picking Windows ▸ Buffer list (Alt+W then B).
+Only the current buffer's text is shown; the title bar always names
+the active file.
 
-The screen layout (Turbo colors)
---------------------------------
-    ┌ Menu bar:  ≡ File Edit Search Undo Move Windows Help        (Alt+letter)
-    ├ Ruler line: column numbers every 10 columns
-    ├ Text area: the file being edited
-    ├ Status line: cursor position, insert/overwrite, file name
-    └ Bottom line: key hints
-    "Drop shadow" rows and a blue-on-cyan palette mimic the Turbo look.
+The screen layout (Turbo colors) -------------------------------- ┌
+Menu bar: ≡ File Edit Search Undo Move Windows Help (Alt+letter) ├
+Ruler line: column numbers every 10 columns ├ Text area: the file
+being edited ├ Status line: cursor position, insert/overwrite, file
+name └ Bottom line: key hints "Drop shadow" rows and a blue-on-cyan
+palette mimic the Turbo look.
 
-Menus and commands
-------------------
-    Alt+F  File    : New, Open..., Save F2, Save as..., Save all,
-                     Change dir..., DOS/Shell out (opens a pause window),
-                     Quit Alt+X
-    Alt+E  Edit    : Cut Shift+Del, Copy Ctrl+Ins, Paste Shift+Ins,
-                     Clear Del, Copy to clip, Paste from clip,
-                     Show clipboard
-    Alt+S  Search  : Find Ctrl+Q F, Replace Ctrl+Q A, Search again F3
-                     (Alt+S then key also repeats last search)
-    Alt+U  Undo    : Undo Alt+Backspace, Redo Alt+Shift+Backspace,
-                     Clear undo history
-    Alt+M  Move    : Go to line..., Go to column..., Go to top Ctrl+Q R,
-                     Go to bottom Ctrl+Q C, Toggle bookmark Ctrl+K 0-9,
-                     Go to bookmark Ctrl+Q 0-9
-    Alt+W  Windows : Buffer list, Next buffer F6, Close buffer Alt+F3,
-                     Split window toggle, Zoom window Ctrl+F5
-    Alt+H  Help    : Editor help F1, About turbo-text-editor
+Menus and commands ------------------ Alt+F File : New, Open..., Save
+F2, Save as..., Save all, Change dir..., DOS/Shell out (opens a pause
+window), Quit Alt+X Alt+E Edit : Cut Shift+Del, Copy Ctrl+Ins, Paste
+Shift+Ins, Clear Del, Copy to clip, Paste from clip, Show clipboard
+Alt+S Search : Find Ctrl+Q F, Replace Ctrl+Q A, Search again F3 (Alt+S
+then key also repeats last search) Alt+U Undo : Undo Alt+Backspace,
+Redo Alt+Shift+Backspace, Clear undo history Alt+M Move : Go to
+line..., Go to column..., Go to top Ctrl+Q R, Go to bottom Ctrl+Q C,
+Toggle bookmark Ctrl+K 0-9, Go to bookmark Ctrl+Q 0-9 Alt+W Windows :
+Buffer list, Next buffer F6, Close buffer Alt+F3, Split window toggle,
+Zoom window Ctrl+F5 Alt+H Help : Editor help F1, About
+turbo-text-editor
 
 Block commands (classic Turbo two-key sequences)
-------------------------------------------------
-    Ctrl+K B / Ctrl+K K   mark block begin / end (mark end = cursor)
-    Ctrl+K C              copy block to cursor
-    Ctrl+K V              move block to cursor
-    Ctrl+K Y              delete block
-    Ctrl+K R              read a file into the block area
-    Ctrl+K W              write block to a file
-    Ctrl+K P              print block (writes BLOCK.PRN; no printer spooler
-                          is spawned — the "printout" is a file, see notes)
-    Ctrl+K H              hide/show block highlight
-    Ctrl+K T              mark a single word as a block
-    Ctrl+K I / Ctrl+K O   indent / outdent block by one tab
-    Ctrl+K F / Ctrl+K L   mark single word / to end of line (aliases)
-    Shift+arrows                           select text (modern style)
-    Shift+Del etc. act on the selection like a modern editor too.
-    Typing replaces a Shift-selection, but keeps a ^K-marked block
-    (Turbo semantics); plain arrows also keep ^K marks.
+------------------------------------------------ Ctrl+K B / Ctrl+K K
+mark block begin / end (mark end = cursor) Ctrl+K C copy block to
+cursor Ctrl+K V move block to cursor Ctrl+K Y delete block Ctrl+K R
+read a file into the block area Ctrl+K W write block to a file Ctrl+K
+P print block (writes BLOCK.PRN; no printer spooler is spawned — the
+"printout" is a file, see notes) Ctrl+K H hide/show block highlight
+Ctrl+K T mark a single word as a block Ctrl+K I / Ctrl+K O indent /
+outdent block by one tab Ctrl+K F / Ctrl+K L mark single word / to end
+of line (aliases) Shift+arrows select text (modern style) Shift+Del
+etc. act on the selection like a modern editor too.
+Typing replaces a Shift-selection, but keeps a ^K-marked block (Turbo
+semantics); plain arrows also keep ^K marks.
 
-Cursor and editing keys
------------------------
-    Arrows, Home/End (line), Ctrl+Q S / Ctrl+Q D (line start/end),
-    Ctrl+Q E / Ctrl+Q X (screen top/bottom), Ctrl+PgUp / Ctrl+PgDn
-    (file start/end), Ctrl+Home / Ctrl+End (same),
-    PgUp/PgDn, Ctrl+Y delete line, Ctrl+Q Y delete to end of line,
-    Ctrl+Backspace / Ctrl+T delete word left/right,
-    Tab / Shift+Tab (indent/outdent selection), Ins toggle insert mode,
-    Del/Backspace; chars typed in overwrite mode replace.
-    Alt+G goto-line prompt, Ctrl+L repeat last search.
+Cursor and editing keys ----------------------- Arrows, Home/End
+(line), Ctrl+Q S / Ctrl+Q D (line start/end), Ctrl+Q E / Ctrl+Q X
+(screen top/bottom), Ctrl+PgUp / Ctrl+PgDn (file start/end), Ctrl+Home
+/ Ctrl+End (same), PgUp/PgDn, Ctrl+Y delete line, Ctrl+Q Y delete to
+end of line, Ctrl+Backspace / Ctrl+T delete word left/right, Tab /
+Shift+Tab (indent/outdent selection), Ins toggle insert mode,
+Del/Backspace; chars typed in overwrite mode replace.
+Alt+G goto-line prompt, Ctrl+L repeat last search.
 
-Search and replace
-------------------
-    Ctrl+Q F find, Ctrl+Q A replace (prompts support options:
-      U = case-insensitive, B = backwards, W = whole word, G = entire file
-      from the top, N = replace without asking),
-    F3 search again, Ctrl+L repeat search/replace.  Replace uses the same
-    prompt set; Esc cancels; when asked, Y/N/All/A/Stop answer.
+Search and replace ------------------ Ctrl+Q F find, Ctrl+Q A replace
+(prompts support options: U = case-insensitive, B = backwards, W =
+whole word, G = entire file from the top, N = replace without asking),
+F3 search again, Ctrl+L repeat search/replace.
+Replace uses the same prompt set; Esc cancels; when asked,
+Y/N/All/A/Stop answer.
 
-Undo / redo
------------
-    Alt+Backspace (or Ctrl+Z feel-alike) undo; Alt+Shift+Backspace redo;
-    unlimited-ish undo stack per buffer (bounded to 10,000 steps);
-    Ctrl+A toggles undo recording.
-    Ctrl+C copies the marked block (raw mode, so it reaches the editor).
+Undo / redo ----------- Alt+Backspace (or Ctrl+Z feel-alike) undo;
+Alt+Shift+Backspace redo; unlimited-ish undo stack per buffer (bounded
+to 10,000 steps); Ctrl+A toggles undo recording.
+Ctrl+C copies the marked block (raw mode, so it reaches the editor).
 
-Exit codes
-----------
-    0  normal exit
-    1  usage error (bad arguments)
-    2  an error prevented a file load (edito still runs with empty buffer)
-    3  terminal init failed / not a terminal
+Exit codes ---------- 0 normal exit 1 usage error (bad arguments) 2 an
+error prevented a file load (edito still runs with empty buffer) 3
+terminal init failed / not a terminal
 
-Notes
------
- * "DOS/Shell out" opens an informational pause window instead of
-   spawning a shell: this editor never spawns processes (single-file,
-   stdlib-only design).
- * Printing writes the block to BLOCK.PRN in the current directory.
- * Tabs stop every 8 columns, matching Turbo's default.
- * The editor never modifies a file on disk until you save (F2).
- * Wide/CJK characters are measured with unicodedata.east_asian_width,
-   so cursor motion and column math stay correct for CJK text.
+Notes ----- * "DOS/Shell out" opens an informational pause window
+instead of spawning a shell: this editor never spawns processes
+(single-file, stdlib-only design). * Printing writes the block to
+BLOCK.PRN in the current directory. * Tabs stop every 8 columns,
+matching Turbo's default. * The editor never modifies a file on disk
+until you save (F2). * Wide/CJK characters are measured with
+unicodedata.east_asian_width, so cursor motion and column math stay
+correct for CJK text.
+
 """
 
 from __future__ import annotations
@@ -133,7 +112,6 @@ import sys
 from textwrap import dedent
 from typing import List, Optional, Tuple
 import unicodedata
-
 
 __version__: str = "1.0.0"
 __all__: list[str] = ["Buffer", "main", "char_width", "line_width", "visual_col"]
@@ -740,24 +718,11 @@ class Editor:
                 ("Show clipboard", "S", "showclip"),
             ],
         ),
-        (
-            "Search",
-            "S",
-            [
-                ("Find", "F", "find"),
-                ("Replace", "R", "replace"),
-                ("Search again", "A", "search_again"),
-            ],
-        ),
+        ("Search", "S", [("Find", "F", "find"), ("Replace", "R", "replace"), ("Search again", "A", "search_again")]),
         (
             "Undo",
             "U",
-            [
-                ("Undo", "U", "undo"),
-                ("Redo", "R", "redo"),
-                ("-", "", ""),
-                ("Clear history", "C", "clearundo"),
-            ],
+            [("Undo", "U", "undo"), ("Redo", "R", "redo"), ("-", "", ""), ("Clear history", "C", "clearundo")],
         ),
         (
             "Move",
@@ -785,14 +750,7 @@ class Editor:
                 ("Zoom window", "Z", "zoom"),
             ],
         ),
-        (
-            "Help",
-            "H",
-            [
-                ("Editor help", "E", "help"),
-                ("About", "A", "about"),
-            ],
-        ),
+        ("Help", "H", [("Editor help", "E", "help"), ("About", "A", "about")]),
     ]
 
     STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu  Alt+X Quit"
@@ -1315,7 +1273,8 @@ OTHER
         "7~": "KEY_HOME",
         "8~": "KEY_END",
     }
-    _CSI_MOD = {  # modifier = param - 1; 2 = Shift
+    # modifier = param - 1; 2 = Shift
+    _CSI_MOD = {
         ("A", 2): "KEY_SR",
         ("B", 2): "KEY_SF",
         ("C", 2): "KEY_SRIGHT",

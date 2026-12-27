@@ -9,7 +9,6 @@ from typing import Iterable, Iterator, Optional
 
 from dh import cprint
 
-
 SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
 
 

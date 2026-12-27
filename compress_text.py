@@ -1,9 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Compress a file or directory with several algorithms and verify each round-trip.
+"""
+Compress a file or directory with several algorithms and verify each
+round-trip.
 
-CLI entry point; writes archives plus a JSON report to the output directory, using
-optional codecs (brotli, pyppmd, zstd, py7zr) alongside bz2/xz."""
+CLI entry point; writes archives plus a JSON report to the output
+directory, using optional codecs (brotli, pyppmd, zstd, py7zr)
+alongside bz2/xz.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -47,7 +52,6 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -79,30 +83,9 @@ MODULE: Final[dict[str, str]] = {
     "pyppmd": "pyppmd",
 }
 LEVELS: Final[dict[str, dict[str, int]]] = {
-    "max": {
-        "zstd": 20,
-        "brotli": 11,
-        "xz": 9 | EXTREME,
-        "bz2": 9,
-        "py7zr": 9 | EXTREME,
-        "pyppmd": 16,
-    },
-    "balanced": {
-        "zstd": 19,
-        "brotli": 9,
-        "xz": 6,
-        "bz2": 9,
-        "py7zr": 6,
-        "pyppmd": 8,
-    },
-    "fast": {
-        "zstd": 3,
-        "brotli": 5,
-        "xz": 3,
-        "bz2": 6,
-        "py7zr": 3,
-        "pyppmd": 6,
-    },
+    "max": {"zstd": 20, "brotli": 11, "xz": 9 | EXTREME, "bz2": 9, "py7zr": 9 | EXTREME, "pyppmd": 16},
+    "balanced": {"zstd": 19, "brotli": 9, "xz": 6, "bz2": 9, "py7zr": 6, "pyppmd": 8},
+    "fast": {"zstd": 3, "brotli": 5, "xz": 3, "bz2": 6, "py7zr": 3, "pyppmd": 6},
 }
 Message: TypeAlias = tuple[str, int, int | None, str]
 _queue: MPQueue[Message] | None = None
@@ -157,13 +140,7 @@ class Reporter:
         self.name = name
         self._last = 0.0
 
-    def __call__(
-        self,
-        done: int,
-        total: int | None,
-        status: str = "running",
-        force: bool = False,
-    ) -> None:
+    def __call__(self, done: int, total: int | None, status: str = "running", force: bool = False) -> None:
         "Invoke the behavior represented by this object."
         now = time.perf_counter()
         if force or now - self._last >= REPORT_INTERVAL:
@@ -354,21 +331,12 @@ def run_job(job: Job) -> Result:
     except Exception:
         part.unlink(missing_ok=True)
         return Result(
-            job.name,
-            str(job.dst),
-            0,
-            elapsed or time.perf_counter() - start,
-            verified,
-            traceback.format_exc(),
+            job.name, str(job.dst), 0, elapsed or time.perf_counter() - start, verified, traceback.format_exc()
         )
 
 
 def drain(
-    q: MPQueue[Message],
-    progress: Progress,
-    tasks: dict[str, TaskID],
-    started: set[str],
-    finished: set[str],
+    q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID], started: set[str], finished: set[str]
 ) -> None:
     while True:
         try:
@@ -393,22 +361,14 @@ def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
     q: MPQueue[Message] = ctx.Queue()
     tasks: dict[str, TaskID] = {
         j.name: progress.add_task(
-            j.name,
-            total=None if j.name == "py7zr" else j.size,
-            start=False,
-            status="[dim]queued[/]",
+            j.name, total=None if j.name == "py7zr" else j.size, start=False, status="[dim]queued[/]"
         )
         for j in jobs
     }
     started: set[str] = set()
     finished: set[str] = set()
     results: dict[str, Result] = {}
-    executor = ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=ctx,
-        initializer=_init_worker,
-        initargs=(q,),
-    )
+    executor = ProcessPoolExecutor(max_workers=workers, mp_context=ctx, initializer=_init_worker, initargs=(q,))
     pending: dict[Future[Result], Job] = {executor.submit(run_job, j): j for j in jobs}
     try:
         while pending:
@@ -430,12 +390,7 @@ def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
                     progress.update(tid, status="[red]failed[/]")
                 else:
                     tag = " + verified" if res.verified else ""
-                    progress.update(
-                        tid,
-                        completed=job.size,
-                        total=job.size,
-                        status=f"[green]done{tag}[/]",
-                    )
+                    progress.update(tid, completed=job.size, total=job.size, status=f"[green]done{tag}[/]")
                 progress.stop_task(tid)
     except KeyboardInterrupt:
         executor.shutdown(wait=False, cancel_futures=True)
@@ -534,15 +489,7 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
             time_cell = f"[bold green]{time_cell}[/]"
         mark = "-" if r.verified is None else ("[green]yes[/]" if r.verified else "[red]no[/]")
         table.add_row(
-            str(rank),
-            r.name,
-            size_cell,
-            f"{ratio:.2f}x",
-            f"{saved:.1f}%",
-            time_cell,
-            f"{speed:.1f} MB/s",
-            mark,
-            r.path,
+            str(rank), r.name, size_cell, f"{ratio:.2f}x", f"{saved:.1f}%", time_cell, f"{speed:.1f} MB/s", mark, r.path
         )
     for r in bad:
         table.add_row("-", r.name, "[red]ERROR[/]", "", "", f"{r.seconds:.1f}s", "", "", "")

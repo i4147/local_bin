@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-cclean — command-line code-quality and cleanup tool for Python source trees.
+cclean — command-line code-quality and cleanup tool for Python source
+trees.
 
-Scans files and directories recursively for Python sources, reports hygiene
-problems, optionally rewrites them safely, and can act as a CI gate.
+Scans files and directories recursively for Python sources, reports
+hygiene problems, optionally rewrites them safely, and can act as a CI
+gate.
+
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ import tempfile
 import tokenize
 from typing import Any, Iterable, Optional, Sequence
 import zipfile
-
 
 __version__: str = "1.0.0"
 

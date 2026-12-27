@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Convert JSON from a file or stdin into a Markdown table or list."""
+"""
+Convert JSON from a file or stdin into a Markdown table or list.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -15,7 +18,6 @@ from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -61,26 +63,13 @@ def expand_arrays(value: Any, array_mode: str) -> list[Any]:
     return [value]
 
 
-def flatten_object(
-    value: Any,
-    *,
-    separator: str,
-    array_mode: str,
-    prefix: str = "",
-) -> dict[str, Any]:
+def flatten_object(value: Any, *, separator: str, array_mode: str, prefix: str = "") -> dict[str, Any]:
     """Flatten nested objects into path/value pairs."""
     if isinstance(value, dict):
         flattened: dict[str, Any] = {}
         for key, child in value.items():
             path = f"{prefix}{separator}{key}" if prefix else str(key)
-            flattened.update(
-                flatten_object(
-                    child,
-                    separator=separator,
-                    array_mode=array_mode,
-                    prefix=path,
-                )
-            )
+            flattened.update(flatten_object(child, separator=separator, array_mode=array_mode, prefix=path))
         if not value and prefix:
             flattened[prefix] = value
         return flattened
@@ -89,24 +78,13 @@ def flatten_object(
     return {"value": value}
 
 
-def make_rows(
-    data: Any,
-    *,
-    separator: str,
-    array_mode: str,
-) -> list[dict[str, Any]]:
+def make_rows(data: Any, *, separator: str, array_mode: str) -> list[dict[str, Any]]:
     """Turn a JSON value into rows, flattening objects and optionally expanding arrays."""
     source_items = data if isinstance(data, list) else [data]
     rows: list[dict[str, Any]] = []
     for item in source_items:
         for expanded in expand_arrays(item, array_mode):
-            rows.append(
-                flatten_object(
-                    expanded,
-                    separator=separator,
-                    array_mode=array_mode,
-                )
-            )
+            rows.append(flatten_object(expanded, separator=separator, array_mode=array_mode))
     return rows
 
 
@@ -136,11 +114,7 @@ def escape_markdown_cell(value: str) -> str:
 
 
 def get_columns(
-    rows: Sequence[dict[str, Any]],
-    *,
-    headers: dict[str, str],
-    excludes: Sequence[str],
-    sort_columns: bool,
+    rows: Sequence[dict[str, Any]], *, headers: dict[str, str], excludes: Sequence[str], sort_columns: bool
 ) -> list[str]:
     """Collect columns in first-seen order, optionally sorting and excluding them."""
     columns: list[str] = []
@@ -183,12 +157,7 @@ def render_table(
 
 
 def render_list(
-    rows: Sequence[dict[str, Any]],
-    columns: Sequence[str],
-    *,
-    headers: dict[str, str],
-    array_mode: str,
-    null_text: str,
+    rows: Sequence[dict[str, Any]], columns: Sequence[str], *, headers: dict[str, str], array_mode: str, null_text: str
 ) -> str:
     """Render each row as a Markdown bullet list."""
     output: list[str] = []
@@ -255,17 +224,8 @@ def run(args: argparse.Namespace, *, stdout: TextIO) -> None:
     """Convert the input and write the resulting Markdown."""
     data = read_json(args.input)
     headers = dict(args.header)
-    rows = make_rows(
-        data,
-        separator=args.separator,
-        array_mode=args.array_mode,
-    )
-    columns = get_columns(
-        rows,
-        headers=headers,
-        excludes=args.exclude,
-        sort_columns=args.sort_columns,
-    )
+    rows = make_rows(data, separator=args.separator, array_mode=args.array_mode)
+    columns = get_columns(rows, headers=headers, excludes=args.exclude, sort_columns=args.sort_columns)
     if args.format == "table":
         markdown = render_table(
             rows,
@@ -276,13 +236,7 @@ def run(args: argparse.Namespace, *, stdout: TextIO) -> None:
             no_header=args.no_header,
         )
     else:
-        markdown = render_list(
-            rows,
-            columns,
-            headers=headers,
-            array_mode=args.array_mode,
-            null_text=args.null_text,
-        )
+        markdown = render_list(rows, columns, headers=headers, array_mode=args.array_mode, null_text=args.null_text)
     if args.output:
         atomic_write(Path(args.output), markdown + "\n", encoding="utf-8")
     else:

@@ -1,14 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Recursively minify JavaScript files in place using Terser."""
+"""
+Recursively minify JavaScript files in place using Terser.
+
+"""
 
 from __future__ import annotations
 import argparse
-from collections.abc import (
-    Iterator,
-    Sequence,
-    Set as AbstractSet,
-)
+from collections.abc import Iterator, Sequence, Set as AbstractSet
 import contextlib
 from dataclasses import dataclass
 import fnmatch
@@ -28,7 +27,6 @@ from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
-
 
 logger.remove()
 logger.add(
@@ -57,13 +55,7 @@ EXIT_OK: Final[int] = 0
 EXIT_ERROR: Final[int] = 1
 EXIT_SIGINT: Final[int] = 130
 
-STATUS_TAGS: Final[tuple[StatusTag, ...]] = (
-    "OK",
-    "DRY-RUN",
-    "NOCHG",
-    "SKIP",
-    "ERROR",
-)
+STATUS_TAGS: Final[tuple[StatusTag, ...]] = ("OK", "DRY-RUN", "NOCHG", "SKIP", "ERROR")
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,9 +165,7 @@ def _positive_float(raw: str) -> float:
 
 
 def walk_files(
-    directory: Path,
-    skip_dirs: AbstractSet[str] = SKIP_DIRS,
-    err_console: Console | None = None,
+    directory: Path, skip_dirs: AbstractSet[str] = SKIP_DIRS, err_console: Console | None = None
 ) -> Iterator[Path]:
     """Yield files beneath ``directory`` without following directory symlinks."""
     err_out = err_console or Console(stderr=True)
@@ -183,12 +173,7 @@ def walk_files(
     def on_walk_error(error: OSError) -> None:
         err_out.print(f"[yellow]warning:[/yellow] walk failed for {directory}: {error}")
 
-    for root, directories, files in os.walk(
-        directory,
-        topdown=True,
-        onerror=on_walk_error,
-        followlinks=False,
-    ):
+    for root, directories, files in os.walk(directory, topdown=True, onerror=on_walk_error, followlinks=False):
         root_path = Path(root)
         directories[:] = [name for name in directories if name not in skip_dirs and not (root_path / name).is_symlink()]
         for name in files:
@@ -262,11 +247,7 @@ def _is_excluded_by_glob(path: Path, root: Path, patterns: Sequence[str]) -> boo
 
 
 def _should_accept_candidate(
-    path: Path,
-    root: Path,
-    options: DiscoveryOptions,
-    seen: set[Path],
-    err_console: Console,
+    path: Path, root: Path, options: DiscoveryOptions, seen: set[Path], err_console: Console
 ) -> bool:
     if path.suffix.lower() not in options.suffixes:
         return False
@@ -293,17 +274,8 @@ def _should_accept_candidate(
     return _dedupe(path, seen)
 
 
-def _iter_directory(
-    root: Path,
-    seen: set[Path],
-    options: DiscoveryOptions,
-    err_console: Console,
-) -> Iterator[Path]:
-    for path in walk_files(
-        root,
-        skip_dirs=options.skip_dirs,
-        err_console=err_console,
-    ):
+def _iter_directory(root: Path, seen: set[Path], options: DiscoveryOptions, err_console: Console) -> Iterator[Path]:
+    for path in walk_files(root, skip_dirs=options.skip_dirs, err_console=err_console):
         try:
             relative = path.relative_to(root)
         except ValueError:
@@ -312,21 +284,12 @@ def _iter_directory(
         if any(part in options.skip_dirs for part in relative.parts[:-1]):
             continue
 
-        if _should_accept_candidate(
-            path,
-            root,
-            options,
-            seen,
-            err_console,
-        ):
+        if _should_accept_candidate(path, root, options, seen, err_console):
             yield path
 
 
 def _inspect_explicit_root(
-    raw_root: Path,
-    seen: set[Path],
-    options: DiscoveryOptions,
-    err_console: Console,
+    raw_root: Path, seen: set[Path], options: DiscoveryOptions, err_console: Console
 ) -> Iterator[Path]:
     try:
         if raw_root.is_symlink():
@@ -338,13 +301,7 @@ def _inspect_explicit_root(
             return
 
         if raw_root.is_file():
-            if _should_accept_candidate(
-                raw_root,
-                raw_root.parent,
-                options,
-                seen,
-                err_console,
-            ):
+            if _should_accept_candidate(raw_root, raw_root.parent, options, seen, err_console):
                 yield raw_root
             return
 
@@ -355,12 +312,7 @@ def _inspect_explicit_root(
                 err_console.print(f"[yellow]warning:[/yellow] cannot resolve {raw_root}: {exc}")
                 return
 
-            yield from _iter_directory(
-                resolved_root,
-                seen,
-                options,
-                err_console,
-            )
+            yield from _iter_directory(resolved_root, seen, options, err_console)
             return
 
         err_console.print(f"[yellow]warning:[/yellow] not a file or directory: {raw_root}")
@@ -369,21 +321,14 @@ def _inspect_explicit_root(
 
 
 def iter_js_files(
-    roots: Sequence[Path],
-    options: DiscoveryOptions = DEFAULT_DISCOVERY_OPTIONS,
-    err_console: Console | None = None,
+    roots: Sequence[Path], options: DiscoveryOptions = DEFAULT_DISCOVERY_OPTIONS, err_console: Console | None = None
 ) -> Iterator[Path]:
     """Yield unique candidate JavaScript files below the supplied roots."""
     err_out = err_console or Console(stderr=True)
     seen: set[Path] = set()
 
     for raw_root in roots:
-        yield from _inspect_explicit_root(
-            raw_root,
-            seen,
-            options,
-            err_out,
-        )
+        yield from _inspect_explicit_root(raw_root, seen, options, err_out)
 
 
 def _is_single_line_file(path: Path) -> bool:
@@ -399,12 +344,7 @@ def _is_single_line_file(path: Path) -> bool:
     return True
 
 
-def _files_identical(
-    source: Path,
-    candidate: Path,
-    source_size: int,
-    candidate_size: int,
-) -> bool:
+def _files_identical(source: Path, candidate: Path, source_size: int, candidate_size: int) -> bool:
     if source_size != candidate_size:
         return False
 
@@ -419,18 +359,9 @@ def _files_identical(
                 return True
 
 
-def _run_terser(
-    command: Sequence[str],
-    timeout: float,
-) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
+def _run_terser(command: Sequence[str], timeout: float) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
     try:
-        completed = subprocess.run(
-            list(command),
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-            close_fds=True,
-        )
+        completed = subprocess.run(list(command), capture_output=True, timeout=timeout, check=False, close_fds=True)
     except subprocess.TimeoutExpired:
         return None, f"terser timed out after {timeout:g}s"
     except FileNotFoundError:
@@ -452,18 +383,11 @@ class _CandidateContext:
     stderr: str
 
 
-def _build_terser_command(
-    target: Path,
-    tmp_path: Path,
-    options: MinifyOptions,
-) -> list[str]:
+def _build_terser_command(target: Path, tmp_path: Path, options: MinifyOptions) -> list[str]:
     command: list[str] = [options.terser]
 
     value_flags: tuple[tuple[str, str | None], ...] = (
-        (
-            "--config-file",
-            str(options.config_file) if options.config_file is not None else None,
-        ),
+        ("--config-file", str(options.config_file) if options.config_file is not None else None),
         ("--ecma", str(options.ecma) if options.ecma is not None else None),
         ("--comments", options.comments),
     )
@@ -475,10 +399,7 @@ def _build_terser_command(
     bool_flags: tuple[tuple[str, bool], ...] = (
         ("--mangle", options.mangle),
         ("--compress", options.compress),
-        (
-            "--toplevel",
-            options.toplevel and (options.mangle or options.compress),
-        ),
+        ("--toplevel", options.toplevel and (options.mangle or options.compress)),
         ("--module", options.module),
         ("--keep-fnames", options.keep_fnames),
         ("--keep-classnames", options.keep_classnames),
@@ -493,9 +414,7 @@ def _build_terser_command(
 
 def _create_temp_file(target: Path) -> Path:
     file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f"{target.stem}.",
-        suffix=f"{target.suffix}.tmp",
-        dir=str(target.parent),
+        prefix=f"{target.stem}.", suffix=f"{target.suffix}.tmp", dir=str(target.parent)
     )
 
     with contextlib.suppress(OSError):
@@ -504,55 +423,25 @@ def _create_temp_file(target: Path) -> Path:
     return Path(temporary_name)
 
 
-def _error_result(
-    context: _CandidateContext,
-    message: str,
-    *,
-    new_size: int = 0,
-) -> ProcessResult:
+def _error_result(context: _CandidateContext, message: str, *, new_size: int = 0) -> ProcessResult:
     return ProcessResult(
-        context.path,
-        context.original_size,
-        new_size,
-        context.stdout,
-        context.stderr,
-        False,
-        False,
-        message,
+        context.path, context.original_size, new_size, context.stdout, context.stderr, False, False, message
     )
 
 
-def _validate_candidate(
-    context: _CandidateContext,
-    options: MinifyOptions,
-) -> int | ProcessResult:
+def _validate_candidate(context: _CandidateContext, options: MinifyOptions) -> int | ProcessResult:
     try:
         new_size = context.tmp_path.stat().st_size
     except OSError as exc:
-        return _error_result(
-            context,
-            f"terser produced no output: {exc}",
-        )
+        return _error_result(context, f"terser produced no output: {exc}")
 
     if new_size == 0:
-        return _error_result(
-            context,
-            "terser produced an empty file",
-        )
+        return _error_result(context, "terser produced an empty file")
 
     try:
-        identical = _files_identical(
-            context.target,
-            context.tmp_path,
-            context.original_size,
-            new_size,
-        )
+        identical = _files_identical(context.target, context.tmp_path, context.original_size, new_size)
     except OSError as exc:
-        return _error_result(
-            context,
-            f"cannot compare files: {exc}",
-            new_size=new_size,
-        )
+        return _error_result(context, f"cannot compare files: {exc}", new_size=new_size)
 
     if identical:
         return ProcessResult(
@@ -568,14 +457,7 @@ def _validate_candidate(
 
     if new_size > context.original_size:
         return ProcessResult(
-            context.path,
-            context.original_size,
-            new_size,
-            context.stdout,
-            context.stderr,
-            True,
-            False,
-            None,
+            context.path, context.original_size, new_size, context.stdout, context.stderr, True, False, None
         )
 
     if context.original_size - new_size < options.min_savings:
@@ -599,23 +481,12 @@ def _create_backup(target: Path) -> None:
 
 
 def _commit_candidate(
-    context: _CandidateContext,
-    new_size: int,
-    *,
-    dry_run: bool,
-    backup: bool,
+    context: _CandidateContext, new_size: int, *, dry_run: bool, backup: bool
 ) -> tuple[ProcessResult, bool]:
     if dry_run:
         return (
             ProcessResult(
-                context.path,
-                context.original_size,
-                new_size,
-                context.stdout,
-                context.stderr,
-                False,
-                False,
-                None,
+                context.path, context.original_size, new_size, context.stdout, context.stderr, False, False, None
             ),
             False,
         )
@@ -644,99 +515,41 @@ def _commit_candidate(
 
     return (
         ProcessResult(
-            context.path,
-            context.original_size,
-            new_size,
-            context.stdout,
-            context.stderr,
-            False,
-            False,
-            None,
+            context.path, context.original_size, new_size, context.stdout, context.stderr, False, False, None
         ),
         True,
     )
 
 
-def _check_preconditions(
-    path: Path,
-    options: MinifyOptions,
-) -> tuple[Path, int, int] | ProcessResult:
+def _check_preconditions(path: Path, options: MinifyOptions) -> tuple[Path, int, int] | ProcessResult:
     try:
         target = path.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        return ProcessResult(
-            path,
-            0,
-            0,
-            "",
-            "",
-            False,
-            False,
-            f"cannot resolve: {exc}",
-        )
+        return ProcessResult(path, 0, 0, "", "", False, False, f"cannot resolve: {exc}")
 
     try:
         target_stat = target.stat()
     except OSError as exc:
-        return ProcessResult(
-            path,
-            0,
-            0,
-            "",
-            "",
-            False,
-            False,
-            f"cannot stat: {exc}",
-        )
+        return ProcessResult(path, 0, 0, "", "", False, False, f"cannot stat: {exc}")
 
     original_size = target_stat.st_size
 
     if original_size == 0:
-        return ProcessResult(
-            path,
-            0,
-            0,
-            "",
-            "",
-            False,
-            True,
-            None,
-        )
+        return ProcessResult(path, 0, 0, "", "", False, True, None)
 
     if options.skip_single_line:
         try:
             is_single_line = _is_single_line_file(target)
         except OSError as exc:
-            return ProcessResult(
-                path,
-                original_size,
-                0,
-                "",
-                "",
-                False,
-                False,
-                f"cannot read: {exc}",
-            )
+            return ProcessResult(path, original_size, 0, "", "", False, False, f"cannot read: {exc}")
 
         if is_single_line:
-            return ProcessResult(
-                path,
-                original_size,
-                original_size,
-                "",
-                "",
-                False,
-                True,
-                None,
-            )
+            return ProcessResult(path, original_size, original_size, "", "", False, True, None)
 
     return target, original_size, stat.S_IMODE(target_stat.st_mode)
 
 
-def process_file(
-    path: Path,
-    options: MinifyOptions = DEFAULT_MINIFY_OPTIONS,
-) -> ProcessResult:
+def process_file(path: Path, options: MinifyOptions = DEFAULT_MINIFY_OPTIONS) -> ProcessResult:
     """Minify one JavaScript file in place, safely and atomically."""
     precheck = _check_preconditions(path, options)
 
@@ -748,16 +561,7 @@ def process_file(
     try:
         temporary_path = _create_temp_file(target)
     except OSError as exc:
-        return ProcessResult(
-            path,
-            original_size,
-            0,
-            "",
-            "",
-            False,
-            False,
-            f"cannot create temp file: {exc}",
-        )
+        return ProcessResult(path, original_size, 0, "", "", False, False, f"cannot create temp file: {exc}")
 
     replaced = False
 
@@ -766,16 +570,7 @@ def process_file(
         completed, run_error = _run_terser(command, options.timeout)
 
         if completed is None:
-            return ProcessResult(
-                path,
-                original_size,
-                0,
-                "",
-                "",
-                False,
-                False,
-                run_error,
-            )
+            return ProcessResult(path, original_size, 0, "", "", False, False, run_error)
 
         stdout = completed.stdout.decode("utf-8", errors="replace")
         stderr = completed.stderr.decode("utf-8", errors="replace")
@@ -807,12 +602,7 @@ def process_file(
         if isinstance(validated, ProcessResult):
             return validated
 
-        result, replaced = _commit_candidate(
-            context,
-            validated,
-            dry_run=options.dry_run,
-            backup=options.backup,
-        )
+        result, replaced = _commit_candidate(context, validated, dry_run=options.dry_run, backup=options.backup)
         return result
     finally:
         if not replaced:
@@ -832,11 +622,7 @@ def _classify(result: ProcessResult, *, dry_run: bool) -> StatusTag:
     return "OK"
 
 
-def _emit_terser_output(
-    result: ProcessResult,
-    console: Console,
-    err_console: Console,
-) -> None:
+def _emit_terser_output(result: ProcessResult, console: Console, err_console: Console) -> None:
     if result.stdout:
         text = result.stdout
         if not text.endswith("\n"):
@@ -949,13 +735,7 @@ def _print_summary(
         lines.append(f"Size total: {format_bytes(total_before)} -> {format_bytes(total_after)}")
 
     console.print()
-    console.print(
-        Panel(
-            "\n".join(lines),
-            title="Run Summary",
-            expand=False,
-        )
-    )
+    console.print(Panel("\n".join(lines), title="Run Summary", expand=False))
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -968,16 +748,9 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help="Files or directories to process (default: current directory).",
+        "paths", nargs="*", metavar="PATH", help="Files or directories to process (default: current directory)."
     )
     parser.add_argument(
         "-j",
@@ -988,53 +761,27 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(f"Number of parallel worker processes (default: {MAX_WORKERS})."),
     )
     parser.add_argument(
-        "--no-parallel",
-        action="store_true",
-        help="Process files sequentially; useful on low-memory Termux devices.",
+        "--no-parallel", action="store_true", help="Process files sequentially; useful on low-memory Termux devices."
     )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Suppress terser's own stdout/stderr streams.",
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress terser's own stdout/stderr streams.")
     parser.add_argument(
         "--summary-only",
         action="store_true",
         help="Suppress per-file non-error status lines and show only the summary.",
     )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Print diagnostic details for skipped files.")
     parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Print diagnostic details for skipped files.",
+        "--dry-run", action="store_true", help="Run and validate minification without modifying any files."
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Run and validate minification without modifying any files.",
+        "--backup", action="store_true", help="Keep a <file>.bak copy before replacing each changed file."
     )
     parser.add_argument(
-        "--backup",
-        action="store_true",
-        help="Keep a <file>.bak copy before replacing each changed file.",
+        "--human-bytes", action="store_true", help="Format byte deltas and totals with binary IEC units."
     )
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors in Rich console output.")
     parser.add_argument(
-        "--human-bytes",
-        action="store_true",
-        help="Format byte deltas and totals with binary IEC units.",
-    )
-    parser.add_argument(
-        "--no-color",
-        action="store_true",
-        help="Disable ANSI colors in Rich console output.",
-    )
-    parser.add_argument(
-        "--max-errors",
-        type=_positive_int,
-        default=None,
-        metavar="N",
-        help="Stop processing after N file errors.",
+        "--max-errors", type=_positive_int, default=None, metavar="N", help="Stop processing after N file errors."
     )
     parser.add_argument(
         "--ext",
@@ -1095,17 +842,9 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=("Pass --toplevel to terser. Requires --mangle or --compress to have any effect."),
     )
+    parser.add_argument("--module", action="store_true", help="Pass --module to terser (treat input as an ES module).")
     parser.add_argument(
-        "--module",
-        action="store_true",
-        help="Pass --module to terser (treat input as an ES module).",
-    )
-    parser.add_argument(
-        "--ecma",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Pass --ecma N to terser (for example: 5, 2015, 2020).",
+        "--ecma", type=int, default=None, metavar="N", help="Pass --ecma N to terser (for example: 5, 2015, 2020)."
     )
     parser.add_argument(
         "--comments",
@@ -1120,21 +859,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Pass --keep-fnames to terser to preserve function names.",
     )
     parser.add_argument(
-        "--keep-classnames",
-        action="store_true",
-        help="Pass --keep-classnames to terser to preserve class names.",
+        "--keep-classnames", action="store_true", help="Pass --keep-classnames to terser to preserve class names."
     )
     parser.add_argument(
-        "--safari10",
-        action="store_true",
-        help="Pass --safari10 to terser to work around Safari 10/11 loop bugs.",
+        "--safari10", action="store_true", help="Pass --safari10 to terser to work around Safari 10/11 loop bugs."
     )
     parser.add_argument(
-        "--config-file",
-        type=Path,
-        default=None,
-        metavar="FILE",
-        help="Pass --config-file FILE to terser.",
+        "--config-file", type=Path, default=None, metavar="FILE", help="Pass --config-file FILE to terser."
     )
     parser.add_argument(
         "--terser",
@@ -1160,11 +891,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _iter_results(
-    files: Sequence[Path],
-    options: MinifyOptions,
-    jobs: int,
-) -> Iterator[ProcessResult]:
+def _iter_results(files: Sequence[Path], options: MinifyOptions, jobs: int) -> Iterator[ProcessResult]:
 
     if not files:
         return
@@ -1177,11 +904,7 @@ def _iter_results(
     worker = partial(process_file, options=options)
 
     with Pool(processes=jobs) as pool:
-        yield from pool.imap_unordered(
-            worker,
-            iter(files),
-            chunksize=IMAP_CHUNKSIZE,
-        )
+        yield from pool.imap_unordered(worker, iter(files), chunksize=IMAP_CHUNKSIZE)
 
 
 class _CLIArgs(argparse.Namespace):
@@ -1217,9 +940,7 @@ class _CLIArgs(argparse.Namespace):
     timeout: float
 
 
-def _options_from_namespace(
-    args: _CLIArgs,
-) -> tuple[list[Path], DiscoveryOptions, MinifyOptions, DisplayOptions]:
+def _options_from_namespace(args: _CLIArgs) -> tuple[list[Path], DiscoveryOptions, MinifyOptions, DisplayOptions]:
     roots = [Path(path) for path in args.paths] if args.paths else [Path()]
 
     suffixes = frozenset(args.ext) if args.ext is not None else DEFAULT_SUFFIXES
@@ -1257,36 +978,21 @@ def _options_from_namespace(
     )
 
     display = DisplayOptions(
-        summary_only=args.summary_only,
-        human_bytes=args.human_bytes,
-        no_color=args.no_color,
-        max_errors=args.max_errors,
+        summary_only=args.summary_only, human_bytes=args.human_bytes, no_color=args.no_color, max_errors=args.max_errors
     )
 
     return roots, discovery, minify, display
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(
-        argv,
-        namespace=_CLIArgs(),
-    )
+    args = _build_parser().parse_args(argv, namespace=_CLIArgs())
 
     roots, discovery_options, minify_options, display_options = _options_from_namespace(args)
 
     console = Console(no_color=display_options.no_color)
-    err_console = Console(
-        stderr=True,
-        no_color=display_options.no_color,
-    )
+    err_console = Console(stderr=True, no_color=display_options.no_color)
 
-    discovered_files = list(
-        iter_js_files(
-            roots,
-            discovery_options,
-            err_console=err_console,
-        )
-    )
+    discovered_files = list(iter_js_files(roots, discovery_options, err_console=err_console))
 
     total_files = len(discovered_files)
     counters: dict[StatusTag, int] = dict.fromkeys(STATUS_TAGS, 0)
@@ -1296,21 +1002,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     jobs = 1 if args.no_parallel else args.jobs
 
     try:
-        for index, result in enumerate(
-            _iter_results(
-                discovered_files,
-                minify_options,
-                jobs=jobs,
-            ),
-            start=1,
-        ):
+        for index, result in enumerate(_iter_results(discovered_files, minify_options, jobs=jobs), start=1):
             if not args.quiet:
                 _emit_terser_output(result, console, err_console)
 
-            tag = _classify(
-                result,
-                dry_run=minify_options.dry_run,
-            )
+            tag = _classify(result, dry_run=minify_options.dry_run)
             counters[tag] += 1
 
             delta = _byte_delta(result, tag)
@@ -1323,15 +1019,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 total_before += result.original_size
                 total_after += result.original_size
 
-            _print_status(
-                result,
-                tag,
-                index,
-                total_files,
-                console,
-                err_console,
-                display_options,
-            )
+            _print_status(result, tag, index, total_files, console, err_console, display_options)
 
             if display_options.max_errors is not None and counters["ERROR"] >= display_options.max_errors:
                 err_console.print(
@@ -1344,12 +1032,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_SIGINT
 
     _print_summary(
-        counters,
-        net_delta_bytes,
-        total_before,
-        total_after,
-        console,
-        human_bytes=display_options.human_bytes,
+        counters, net_delta_bytes, total_before, total_after, console, human_bytes=display_options.human_bytes
     )
 
     return EXIT_ERROR if counters["ERROR"] else EXIT_OK

@@ -2,16 +2,15 @@
 """
 font_converter.py — Convert font files between ttf/otf/woff/woff2.
 
-Usage examples
---------------
-# Convert every font under the current dir (recursive) to woff2 (default)
-python font_converter.py
+Usage examples -------------- # Convert every font under the current
+dir (recursive) to woff2 (default) python font_converter.py
 
-# Convert specific files to woff
-python font_converter.py a.ttf b.otf --to woff
+# Convert specific files to woff python font_converter.py a.ttf b.otf
+--to woff
 
-# Convert whole dirs in parallel, removing originals on success
-python font_converter.py dir1/ dir2/ --to ttf -r --max-workers 8
+# Convert whole dirs in parallel, removing originals on success python
+font_converter.py dir1/ dir2/ --to ttf -r --max-workers 8
+
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ from typing import Iterable
 
 from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.woff2 import WOFF2FlavorData  # noqa: F401  (ensures woff2 support)
-
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -130,11 +128,7 @@ def gather_inputs(inputs: list[Path]) -> list[Path]:
 # --------------------------------------------------------------------------- #
 # Conversion core
 # --------------------------------------------------------------------------- #
-def convert_one(
-    src: Path,
-    out_ext: str,
-    remove_original: bool,
-) -> WorkerResult:
+def convert_one(src: Path, out_ext: str, remove_original: bool) -> WorkerResult:
     """Convert a single font file. Never raises — returns WorkerResult."""
     t0 = time.perf_counter()
     src_size = src.stat().st_size
@@ -206,12 +200,7 @@ def convert_one(
 # --------------------------------------------------------------------------- #
 # Parallel orchestration
 # --------------------------------------------------------------------------- #
-def run(
-    files: list[Path],
-    out_ext: str,
-    max_workers: int,
-    remove_original: bool,
-) -> tuple[list[WorkerResult], float]:
+def run(files: list[Path], out_ext: str, max_workers: int, remove_original: bool) -> tuple[list[WorkerResult], float]:
     if not files:
         return [], 0.0
 
@@ -278,7 +267,7 @@ def print_summary(results: Iterable[WorkerResult], total_time: float) -> Summary
 
     print("\n" + "=" * 72)
     print("Summary")
-    print("=" * 72)
+    print("=" * 40)
     print(f"  Total files processed : {stats.total}")
     print(f"  Converted            : {stats.converted}")
     print(f"  Skipped              : {stats.skipped}")
@@ -293,7 +282,7 @@ def print_summary(results: Iterable[WorkerResult], total_time: float) -> Summary
     if stats.per_format:
         fmts = ", ".join(f"{k}={v}" for k, v in sorted(stats.per_format.items()))
         print(f"  Output formats       : {fmts}")
-    print("=" * 72)
+    print("=" * 40)
     return stats
 
 
@@ -333,11 +322,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Maximum parallel workers (default: {DEFAULT_WORKERS}).",
     )
     p.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="Increase logging verbosity (-v=INFO, -vv=DEBUG).",
+        "-v", "--verbose", action="count", default=0, help="Increase logging verbosity (-v=INFO, -vv=DEBUG)."
     )
     return p.parse_args(argv)
 
@@ -348,11 +333,7 @@ def setup_logging(verbosity: int) -> None:
         level = logging.INFO
     elif verbosity >= 2:
         level = logging.DEBUG
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -369,18 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     log.info(
-        "Converting %d file(s) to .%s using up to %d workers.",
-        len(files),
-        args.to,
-        min(args.max_workers, len(files)),
+        "Converting %d file(s) to .%s using up to %d workers.", len(files), args.to, min(args.max_workers, len(files))
     )
 
-    results, wall = run(
-        files,
-        out_ext=args.to,
-        max_workers=args.max_workers,
-        remove_original=args.remove_original,
-    )
+    results, wall = run(files, out_ext=args.to, max_workers=args.max_workers, remove_original=args.remove_original)
     stats = print_summary(results, wall)
 
     if stats.failed:

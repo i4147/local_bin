@@ -1,12 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-Recursively strip all shared libraries (.so, .so.N, .so.N.N.N, ...) in the
-current directory, in parallel, using `rich` for nicely aligned output.
+Recursively strip all shared libraries (.so, .so.N, .so.N.N.N, ...) in
+the current directory, in parallel, using `rich` for nicely aligned
+output.
 
-Requires:
-    - binutils `strip` on PATH
-    - rich   (pip install rich)
+Requires: - binutils `strip` on PATH - rich (pip install rich)
+
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ import sys
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -32,9 +31,7 @@ SO_PATTERN = re.compile(r"\.so(\.\d+)*$")
 NUM_WORKERS: int = 4
 
 
-def walk_so_files(
-    root: Path,
-) -> Iterator[Path]:
+def walk_so_files(root: Path) -> Iterator[Path]:
     """Generator: yield every .so* regular file, skipping symlinks."""
     for p in root.rglob("*"):
         if p.is_symlink():
@@ -43,9 +40,7 @@ def walk_so_files(
             yield p
 
 
-def strip_one(
-    path_str: str,
-):
+def strip_one(path_str: str):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
 
     p = Path(path_str)
@@ -63,9 +58,7 @@ def strip_one(
         return (path_str, 0, 0, False, f"{type(e).__name__}: {e}")
 
 
-def fmt_bytes(
-    n: int,
-) -> str:
+def fmt_bytes(n: int) -> str:
     if n == 0:
         return "0 B"
     sign = "-" if n < 0 else ""

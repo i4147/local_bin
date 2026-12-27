@@ -1,137 +1,140 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""env-stamp: reproducible environment fingerprints -- capture, diff, bisect.
+"""
+env-stamp: reproducible environment fingerprints -- capture, diff,
+bisect.
 
-"It works on my machine" usually starts with "here is my ``pip freeze``" --
-200 lines that nobody diffs.  The interesting facts (Python build, glibc,
-locale, which env vars *differ*) are invisible, and when you do diff you get
-60 changes and no idea which one matters.
+"It works on my machine" usually starts with "here is my pip
+freeze" -- 200 lines that nobody diffs.
+The interesting facts (Python build, glibc, locale, which env vars
+*differ*) are invisible, and when you do diff you get 60 changes and
+no idea which one matters.
 
-``env-stamp`` turns an environment into a small, redacted, hash-stamped JSON
-"fingerprint", ranks the differences between two of them, and -- going one
-step beyond a diff -- *bisects* them: it rebuilds candidate environments in a
-throwaway venv and searches for the smallest change set that flips a test
-from pass to fail.
+env-stamp turns an environment into a small, redacted,
+hash-stamped JSON "fingerprint", ranks the differences between two of
+them, and -- going one step beyond a diff -- *bisects* them: it
+rebuilds candidate environments in a throwaway venv and searches for
+the smallest change set that flips a test from pass to fail.
 
-Prior art
----------
-* ``pip freeze`` / ``uv pip list``: versions only; no OS, no env, no redaction.
-* ``envstamp`` (PyPI, https://pypi.org/project/envstamp/): atomic SHA-256
-  fingerprints of installed *packages*; does not capture env vars, OS/libc
-  info, or offer a diff/bisect workflow.
-* ``script-bisect`` (https://github.com/ianhi/script-bisect): bisects *git
-  commits* of a dependency; not environment deltas.
-* CPython's ``test.bisect``: finds failing tests in the CPython suite.
+Prior art --------- * pip freeze / uv pip list: versions only;
+no OS, no env, no redaction. * envstamp (PyPI,
+https://pypi.org/project/envstamp/): atomic SHA-256 fingerprints of
+installed *packages*; does not capture env vars, OS/libc info, or
+offer a diff/bisect workflow. * script-bisect
+(https://github.com/ianhi/script-bisect): bisects *git commits* of a
+dependency; not environment deltas. * CPython's test.bisect: finds
+failing tests in the CPython suite.
 
-The capture -> ranked-diff -> environment-bisect pipeline implemented here
-is, to the author's knowledge, not available elsewhere on PyPI.
+The capture -> ranked-diff -> environment-bisect pipeline implemented
+here is, to the author's knowledge, not available elsewhere on PyPI.
 
-Quick start (CLI)
------------------
-::
+Quick start (CLI) ----------------- ::
 
-    env-stamp capture --out good.json          # on the machine where it works
-    env-stamp capture --out broken.json        # on the machine where it fails
-    env-stamp diff good.json broken.json       # ranked, grouped by relevance
-    cat broken.json | env-stamp diff good.json --stdin
+env-stamp capture --out good.json # on the machine where it works
+env-stamp capture --out broken.json # on the machine where it fails
+env-stamp diff good.json broken.json # ranked, grouped by relevance
+cat broken.json | env-stamp diff good.json --stdin
 
-    env-stamp bisect --baseline good.json \\
-        --test "pytest -x tests/test_x.py" --venv .venv
+env-stamp bisect --baseline good.json \\ --test "pytest -x
+tests/test_x.py" --venv .venv
 
-Quick start (library)
----------------------
->>> import env_stamp
->>> stamp = env_stamp.capture()                       # current environment
->>> other = env_stamp.Stamp.from_dict(json.loads(path.read_text()))
->>> for change in env_stamp.diff_stamps(other, stamp):
-...     print(change.rank, change.detail)
+Quick start (library) --------------------- >>> import env_stamp >>>
+stamp = env_stamp.capture() # current environment >>> other =
+env_stamp.Stamp.from_dict(json.loads(path.read_text())) >>> for change
+in env_stamp.diff_stamps(other, stamp): ... print(change.rank,
+change.detail)
 
-Capture format (schema 1)
--------------------------
-A JSON document shaped like::
+Capture format (schema 1) ------------------------- A JSON document
+shaped like::
 
-    {"schema": 1, "captured_at": "2026-11-09T14:02:11Z", "host": "build-07",
-     "python": {"version": "3.12.7", "implementation": "cpython",
-                "abiflags": "", "executable_kind": "venv",
-                "platform_tag": "manylinux_2_39_x86_64"},
-     "os": {"name": "linux", "distro": "ubuntu 24.04", "kernel": "6.8.0-45",
-            "libc": "glibc 2.39", "locale": "en_US.UTF-8",
-            "fs_case_sensitive": true, "umask": "0o022"},
-     "packages": [{"name": "numpy", "version": "2.1.3", "direct": true,
-                   "installer": "uv", "wheel_tag": "...", "origin": ""}],
-     "env_keys": ["DATABASE_URL", "TZ"],
-     "env_redacted": {"TZ": "UTC"},
-     "tools": {"pip": "24.2", "uv": "0.5.2", "gcc": "13.2.0"},
-     "hash": "blake2b:9f2c..."}
+{"schema": 1, "captured_at": "2026-11-09T14:02:11Z", "host":
+"build-07", "python": {"version": "3.12.7", "implementation":
+"cpython", "abiflags": "", "executable_kind": "venv", "platform_tag":
+"manylinux_2_39_x86_64"}, "os": {"name": "linux", "distro": "ubuntu
+24.04", "kernel": "6.8.0-45", "libc": "glibc 2.39", "locale":
+"en_US.UTF-8", "fs_case_sensitive": true, "umask": "0o022"},
+"packages": [{"name": "numpy", "version": "2.1.3", "direct": true,
+"installer": "uv", "wheel_tag": "...", "origin": ""}], "env_keys":
+["DATABASE_URL", "TZ"], "env_redacted": {"TZ": "UTC"}, "tools":
+{"pip": "24.2", "uv": "0.5.2", "gcc": "13.2.0"}, "hash":
+"blake2b:9f2c..."}
 
-``env_keys`` always records env-var *names* only.  Values are recorded in
-``env_redacted`` only for explicitly allow-listed, non-sensitive keys (by
-default ``TZ``, ``LANG``, ``PYTHONHASHSEED``).  ``hash`` is a BLAKE2b digest
-over the semantic content (everything except ``captured_at``/``host``), so
-two captures of the same environment hash identically.
+env_keys always records env-var *names* only.
+Values are recorded in env_redacted only for explicitly
+allow-listed, non-sensitive keys (by default TZ, LANG,
+PYTHONHASHSEED).
+hash is a BLAKE2b digest over the semantic content (everything
+except captured_at/host), so two captures of the same
+environment hash identically.
 
-Redaction policy (default on)
------------------------------
-* Any key whose *name* matches ``(?i)key|token|secret|pass|cred|auth|dsn|url``
-  never has its value recorded -- regardless of allow-lists.
-* Values that look like well-known token prefixes (``ghp_``, ``sk-``,
-  ``AKIA...``) are dropped.
-* High-entropy values (>= 4.5 bits/char over >= 16 chars) are dropped even
-  under innocent names.
-* Values that survive and contain ``scheme://user:pass@host`` have the
-  password masked as ``***``.
-* ``--no-redact`` records everything, but must be given explicitly and prints
-  a loud warning.  ``--no-paths`` strips editable/``file://`` origins.
+Redaction policy (default on) ----------------------------- * Any key
+whose *name* matches (?i)key|token|secret|pass|cred|auth|dsn|url
+never has its value recorded -- regardless of allow-lists. * Values
+that look like well-known token prefixes (ghp_, sk-,
+AKIA...) are dropped. * High-entropy values (>= 4.5 bits/char over
+>= 16 chars) are dropped even under innocent names. * Values that
+survive and contain scheme://user:pass@host have the password
+masked as ***. * --no-redact records everything, but must be
+given explicitly and prints a loud warning.
+--no-paths strips editable/file:// origins.
 
 Diff ranking heuristic (rank 1 = most likely relevant)
-------------------------------------------------------
-1. Interpreter major/minor/build, ``sys.abiflags``, glibc/musl version.
-2. Packages present/absent -- binary/C-extension packages (numpy,
-   cryptography, pydantic-core, lxml, ...) first; same version with a
-   different wheel tag counts here too.
-3. Packages with a changed version (major changes first); distro/kernel.
-4. Locale, ``LANG``, ``TZ``/``PYTHONHASHSEED`` values, filesystem
-   case-sensitivity, umask, build-tool versions.
-5. Env-var *names* only -- values are never recorded, so never diffed.
+------------------------------------------------------ 1.
+Interpreter major/minor/build, sys.abiflags, glibc/musl version.
+2.
+Packages present/absent -- binary/C-extension packages (numpy,
+cryptography, pydantic-core, lxml, ...) first; same version with a
+different wheel tag counts here too.
+3.
+Packages with a changed version (major changes first); distro/kernel.
+4.
+Locale, LANG, TZ/PYTHONHASHSEED values, filesystem
+case-sensitivity, umask, build-tool versions.
+5.
+Env-var *names* only -- values are never recorded, so never diffed.
 
-Bisect algorithm
-----------------
-``env-stamp bisect`` compares a *baseline* stamp (the known-good machine)
-with the current environment (or ``--venv``), then:
+Bisect algorithm ---------------- env-stamp bisect compares a
+*baseline* stamp (the known-good machine) with the current environment
+(or --venv), then:
 
-1. Refuses outright when the difference is C-level/system-level (libc,
-   interpreter major/minor, OS) -- it would rather say "cannot do this"
-   than produce a wrong answer.
-2. Rebuilds the baseline package set in a throwaway venv (never activating
-   it; packages are read via ``importlib.metadata.distributions(path=...)``)
-   and verifies the test passes there.
-3. Probes one axis at a time -- packages, then interpreter patch version
-   (only if a matching interpreter is on PATH), then env vars.
-4. Delta-debugs (ddmin) the culprit axis down to the minimal change set
-   that flips the test to FAIL, with results cached by candidate hash and
-   a hard cap of ``--max-runs`` test executions.
-5. If no single axis reproduces, falls back to a combined minimisation and
-   reports an interaction.
+1.
+Refuses outright when the difference is C-level/system-level (libc,
+interpreter major/minor, OS) -- it would rather say "cannot do this"
+than produce a wrong answer.
+2.
+Rebuilds the baseline package set in a throwaway venv (never
+activating it; packages are read via
+importlib.metadata.distributions(path=...)) and verifies the test
+passes there.
+3.
+Probes one axis at a time -- packages, then interpreter patch version
+(only if a matching interpreter is on PATH), then env vars.
+4.
+Delta-debugs (ddmin) the culprit axis down to the minimal change set
+that flips the test to FAIL, with results cached by candidate hash and
+a hard cap of --max-runs test executions.
+5.
+If no single axis reproduces, falls back to a combined minimisation
+and reports an interaction.
 
-``--parallel`` parallelises *only* the axis-level probes (each in its own
-venv); within-axis minimisation always runs sequentially against a single
-shared venv.  Nothing is ever uploaded: ``diff`` reads local files and
-``bisect`` only talks to the local pip/uv.
+--parallel parallelises *only* the axis-level probes (each in its
+own venv); within-axis minimisation always runs sequentially against a
+single shared venv.
+Nothing is ever uploaded: diff reads local files and bisect
+only talks to the local pip/uv.
 
-Exit codes
-----------
-* ``capture``: 0 ok, 2 error.
-* ``diff``: 0 identical, 1 differences found, 2 error.
-* ``bisect``: 0 culprit found, 1 not found / not reproducible, 2 refused
-  (system-level difference), 3 baseline fails, 4 run budget exhausted.
+Exit codes ---------- * capture: 0 ok, 2 error. * diff: 0
+identical, 1 differences found, 2 error. * bisect: 0 culprit
+found, 1 not found / not reproducible, 2 refused (system-level
+difference), 3 baseline fails, 4 run budget exhausted.
 
-Limitations
------------
-* Bisect pins packages as ``name==version``; editable/``file://`` origins
-  are noted but not reproduced.
-* Env-var bisection can only *set* values that were recorded (the safe,
-  allow-listed ones).  Unknown values are documented blind spots.
-* The interpreter axis needs a matching interpreter binary on PATH.
+Limitations ----------- * Bisect pins packages as name==version;
+editable/file:// origins are noted but not reproduced. * Env-var
+bisection can only *set* values that were recorded (the safe,
+allow-listed ones).
+Unknown values are documented blind spots. * The interpreter axis
+needs a matching interpreter binary on PATH.
+
 """
 
 from __future__ import annotations
@@ -161,7 +164,6 @@ from venv import create as _venv_create
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -331,10 +333,7 @@ def mask_url_credentials(value: str) -> str:
 
 
 def redact_env(
-    environ: Mapping[str, str],
-    *,
-    allow_values: Iterable[str] = SAFE_VALUE_KEYS,
-    no_redact: bool = False,
+    environ: Mapping[str, str], *, allow_values: Iterable[str] = SAFE_VALUE_KEYS, no_redact: bool = False
 ) -> tuple[list[str], dict[str, str]]:
     """Split ``environ`` into ``(all names, safe values)``.
 
@@ -463,12 +462,7 @@ class Stamp:
         environments always produce equal hashes.
         """
         core = cls._core_dict(
-            python=python,
-            os=os,
-            packages=packages,
-            env_keys=env_keys,
-            env_redacted=env_redacted,
-            tools=tools,
+            python=python, os=os, packages=packages, env_keys=env_keys, env_redacted=env_redacted, tools=tools
         )
         return cls(
             schema=SCHEMA_VERSION,
@@ -563,6 +557,7 @@ class Stamp:
                 fs_case_sensitive=bool(os_raw.get("fs_case_sensitive", True)),
                 umask=str(os_raw.get("umask", "0o022")),
             )
+            # type: ignore[union-attr]
             packages = [
                 PackageInfo(
                     name=str(p["name"]),
@@ -572,8 +567,11 @@ class Stamp:
                     wheel_tag=str(p.get("wheel_tag", "")),
                     origin=str(p.get("origin", "")),
                 )
-                for p in data.get("packages", [])  # type: ignore[union-attr]
+                for p in data.get("packages", [])
             ]
+            # type: ignore[union-attr]
+            # type: ignore[union-attr]
+            # type: ignore[union-attr]
             stamp = cls(
                 schema=schema,
                 captured_at=str(data.get("captured_at", "")),
@@ -581,9 +579,9 @@ class Stamp:
                 python=python,
                 os=os_info,
                 packages=packages,
-                env_keys=[str(k) for k in data.get("env_keys", [])],  # type: ignore[union-attr]
-                env_redacted={str(k): str(v) for k, v in data.get("env_redacted", {}).items()},  # type: ignore[union-attr]
-                tools={str(k): str(v) for k, v in data.get("tools", {}).items()},  # type: ignore[union-attr]
+                env_keys=[str(k) for k in data.get("env_keys", [])],
+                env_redacted={str(k): str(v) for k, v in data.get("env_redacted", {}).items()},
+                tools={str(k): str(v) for k, v in data.get("tools", {}).items()},
                 hash=str(data.get("hash", "")),
             )
         except (KeyError, TypeError) as exc:
@@ -1048,37 +1046,16 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
         )
     if pa.abiflags != pb.abiflags:
         changes.append(
-            Change(
-                "interpreter",
-                1,
-                "changed",
-                "abiflags",
-                f"abiflags {pa.abiflags!r} -> {pb.abiflags!r}",
-                5,
-            )
+            Change("interpreter", 1, "changed", "abiflags", f"abiflags {pa.abiflags!r} -> {pb.abiflags!r}", 5)
         )
     if pa.platform_tag != pb.platform_tag:
         changes.append(
             Change(
-                "interpreter",
-                1,
-                "changed",
-                "platform_tag",
-                f"platform tag {pa.platform_tag} -> {pb.platform_tag}",
-                8,
+                "interpreter", 1, "changed", "platform_tag", f"platform tag {pa.platform_tag} -> {pb.platform_tag}", 8
             )
         )
     if a.os.libc != b.os.libc and "unknown" not in (a.os.libc, b.os.libc):
-        changes.append(
-            Change(
-                "os",
-                1,
-                "changed",
-                "libc",
-                f"libc {a.os.libc} -> {b.os.libc}",
-                15,
-            )
-        )
+        changes.append(Change("os", 1, "changed", "libc", f"libc {a.os.libc} -> {b.os.libc}", 15))
     ma = {p.name: p for p in a.packages}
     mb = {p.name: p for p in b.packages}
     for name in sorted(ma.keys() - mb.keys()):
@@ -1135,37 +1112,12 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
                 )
             )
     if a.os.distro != b.os.distro and "unknown" not in (a.os.distro, b.os.distro):
-        changes.append(
-            Change(
-                "os",
-                3,
-                "changed",
-                "distro",
-                f"distro {a.os.distro} -> {b.os.distro}",
-                2,
-            )
-        )
+        changes.append(Change("os", 3, "changed", "distro", f"distro {a.os.distro} -> {b.os.distro}", 2))
     if a.os.kernel != b.os.kernel:
-        changes.append(
-            Change(
-                "os",
-                3,
-                "changed",
-                "kernel",
-                f"kernel {a.os.kernel} -> {b.os.kernel}",
-                1,
-            )
-        )
+        changes.append(Change("os", 3, "changed", "kernel", f"kernel {a.os.kernel} -> {b.os.kernel}", 1))
     if a.os.locale != b.os.locale:
         changes.append(
-            Change(
-                "os",
-                4,
-                "changed",
-                "locale",
-                f"locale {a.os.locale or 'n/a'} -> {b.os.locale or 'n/a'}",
-                3,
-            )
+            Change("os", 4, "changed", "locale", f"locale {a.os.locale or 'n/a'} -> {b.os.locale or 'n/a'}", 3)
         )
     if a.os.fs_case_sensitive != b.os.fs_case_sensitive:
         changes.append(
@@ -1181,75 +1133,27 @@ def diff_stamps(a: Stamp, b: Stamp) -> list[Change]:
             )
         )
     if a.os.umask != b.os.umask:
-        changes.append(
-            Change(
-                "os",
-                4,
-                "changed",
-                "umask",
-                f"umask {a.os.umask} -> {b.os.umask}",
-                3,
-            )
-        )
+        changes.append(Change("os", 4, "changed", "umask", f"umask {a.os.umask} -> {b.os.umask}", 3))
     for key in sorted(a.env_redacted.keys() & b.env_redacted.keys()):
         if a.env_redacted[key] != b.env_redacted[key]:
-            changes.append(
-                Change(
-                    "env",
-                    4,
-                    "value",
-                    key,
-                    f"{key}: {a.env_redacted[key]} -> {b.env_redacted[key]}",
-                    2,
-                )
-            )
+            changes.append(Change("env", 4, "value", key, f"{key}: {a.env_redacted[key]} -> {b.env_redacted[key]}", 2))
     for tool in sorted(a.tools.keys() | b.tools.keys()):
         va, vb = a.tools.get(tool), b.tools.get(tool)
         if va != vb:
             kind = "changed" if (va and vb) else ("removed" if va else "added")
-            changes.append(
-                Change(
-                    "tools",
-                    4,
-                    kind,
-                    tool,
-                    f"tool {tool}: {va or 'absent'} -> {vb or 'absent'}",
-                    1,
-                )
-            )
+            changes.append(Change("tools", 4, kind, tool, f"tool {tool}: {va or 'absent'} -> {vb or 'absent'}", 1))
     env_added = sorted(set(b.env_keys) - set(a.env_keys))
     env_removed = sorted(set(a.env_keys) - set(b.env_keys))
     if env_added:
-        changes.append(
-            Change(
-                "env",
-                5,
-                "names",
-                "env:+",
-                _name_list(env_added, "present only in suspect"),
-                0,
-            )
-        )
+        changes.append(Change("env", 5, "names", "env:+", _name_list(env_added, "present only in suspect"), 0))
     if env_removed:
-        changes.append(
-            Change(
-                "env",
-                5,
-                "names",
-                "env:-",
-                _name_list(env_removed, "present only in baseline"),
-                0,
-            )
-        )
+        changes.append(Change("env", 5, "names", "env:-", _name_list(env_removed, "present only in baseline"), 0))
     changes.sort(key=lambda c: (c.rank, -c.severity, c.name, c.detail))
     return changes
 
 
 def render_terminal(
-    changes: Sequence[Change],
-    *,
-    max_lines: int | None = DEFAULT_MAX_DIFF_LINES,
-    header: str | None = None,
+    changes: Sequence[Change], *, max_lines: int | None = DEFAULT_MAX_DIFF_LINES, header: str | None = None
 ) -> str:
     """Render ranked changes as plain terminal text (default: top 10 lines)."""
     lines: list[str] = []
@@ -1267,19 +1171,12 @@ def render_terminal(
     return "\n".join(lines)
 
 
-def render_markdown(
-    changes: Sequence[Change],
-    *,
-    max_lines: int | None = DEFAULT_MAX_DIFF_LINES,
-) -> str:
+def render_markdown(changes: Sequence[Change], *, max_lines: int | None = DEFAULT_MAX_DIFF_LINES) -> str:
     """Render ranked changes as a Markdown bullet list for pasting into issues."""
     if not changes:
         return "_No differences between the two environment stamps._"
     shown = list(changes) if max_lines is None else list(changes[:max_lines])
-    out = [
-        f"**{len(changes)} environment difference(s)** (rank 1 = most likely relevant):",
-        "",
-    ]
+    out = [f"**{len(changes)} environment difference(s)** (rank 1 = most likely relevant):", ""]
     for c in shown:
         out.append(f"- `[{c.rank}]` **{c.axis}** {c.name} -- {c.detail}")
     hidden = len(changes) - len(shown)
@@ -1460,10 +1357,7 @@ def _refusal_reasons(baseline: Stamp, suspect: Stamp) -> list[str]:
             f"({baseline.python.version} vs {suspect.python.version}); "
             "only patch-level differences can be bisected"
         )
-    if baseline.os.libc != suspect.os.libc and "unknown" not in (
-        baseline.os.libc,
-        suspect.os.libc,
-    ):
+    if baseline.os.libc != suspect.os.libc and "unknown" not in (baseline.os.libc, suspect.os.libc):
         reasons.append(
             f"C library differs ({baseline.os.libc} vs {suspect.os.libc}) -- system-level, outside env-stamp's control"
         )
@@ -1478,31 +1372,15 @@ def _changes_from_items(items: Sequence[_Atomic]) -> list[Change]:
     for item in items:
         if item.axis == "packages":
             if item.kind == "add-pkg":
-                rank, kind, detail = (
-                    2,
-                    "added",
-                    f"{item.name} {item.payload} present only in suspect",
-                )
+                rank, kind, detail = (2, "added", f"{item.name} {item.payload} present only in suspect")
             elif item.kind == "remove-pkg":
-                rank, kind, detail = (
-                    2,
-                    "removed",
-                    f"{item.name} {item.payload} present only in baseline",
-                )
+                rank, kind, detail = (2, "removed", f"{item.name} {item.payload} present only in baseline")
             else:
                 rank, kind, detail = 3, "changed", f"{item.name} -> {item.payload}"
         elif item.kind == "set-env":
-            rank, kind, detail = (
-                4,
-                "value",
-                f"{item.name}={item.payload} (safe value from suspect)",
-            )
+            rank, kind, detail = (4, "value", f"{item.name}={item.payload} (safe value from suspect)")
         else:
-            rank, kind, detail = (
-                5,
-                "names",
-                f"unsetting {item.name} (absent in suspect)",
-            )
+            rank, kind, detail = (5, "names", f"unsetting {item.name} (absent in suspect)")
         out.append(Change(item.axis, rank, kind, item.name, detail))
     return sorted(out, key=lambda c: (c.rank, c.name))
 
@@ -1771,15 +1649,7 @@ class Bisector:
                             "the exact change could not be reconstructed (uncaptured "
                             "values are blind spots)"
                         )
-                        culprits.append(
-                            Change(
-                                ax,
-                                5,
-                                "names",
-                                ax,
-                                f"{ax} axis difference flips the test",
-                            )
-                        )
+                        culprits.append(Change(ax, 5, "names", ax, f"{ax} axis difference flips the test"))
                     else:
                         culprits.extend(_changes_from_items(minimal))
                 if len(failing_axes) > 1:
@@ -1837,13 +1707,7 @@ class Bisector:
         started = time.monotonic()
         try:
             proc = subprocess.run(
-                self.test_cmd,
-                shell=True,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                check=False,
+                self.test_cmd, shell=True, env=env, capture_output=True, text=True, timeout=self.timeout, check=False
             )
             passed = proc.returncode == 0
             output = (proc.stdout or "") + (proc.stderr or "")
@@ -1972,12 +1836,7 @@ class Bisector:
         env["VIRTUAL_ENV"] = str(venv_dir)
         return env
 
-    def _ddmin(
-        self,
-        items: list[_Atomic],
-        base_pins: frozenset[Pin],
-        base_profile: EnvProfile,
-    ) -> list[_Atomic]:
+    def _ddmin(self, items: list[_Atomic], base_pins: frozenset[Pin], base_profile: EnvProfile) -> list[_Atomic]:
         """Minimise a failure-inducing transition set (ddmin).
 
         Precondition: the caller verified that applying *all* items fails.
@@ -1993,10 +1852,7 @@ class Bisector:
         while len(work) >= 2:
             try:
                 chunks = _partition(work, granularity)
-                shrink = next(
-                    (c for c in chunks if c and not self._run_subset(c, base_pins, base_profile)),
-                    None,
-                )
+                shrink = next((c for c in chunks if c and not self._run_subset(c, base_pins, base_profile)), None)
                 if shrink is not None:
                     work = shrink
                     granularity = 2
@@ -2021,12 +1877,7 @@ class Bisector:
                 raise _BudgetExhausted(msg, partial=work) from None
         return work
 
-    def _run_subset(
-        self,
-        subset: Sequence[_Atomic],
-        base_pins: frozenset[Pin],
-        base_profile: EnvProfile,
-    ) -> bool:
+    def _run_subset(self, subset: Sequence[_Atomic], base_pins: frozenset[Pin], base_profile: EnvProfile) -> bool:
         """Apply ``subset`` to the baseline and run the test (True = PASS)."""
         pins = _apply_package_items(base_pins, [i for i in subset if i.axis == "packages"])
         profile = _apply_env_items(base_profile, [i for i in subset if i.axis == "env"])
@@ -2091,20 +1942,14 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     baseline = _load_stamp(args.baseline)
     if args.stdin:
         if args.suspect:
-            print(
-                "env-stamp: error: --stdin cannot be combined with a second file",
-                file=sys.stderr,
-            )
+            print("env-stamp: error: --stdin cannot be combined with a second file", file=sys.stderr)
             return 2
         suspect = _load_stamp(None, stdin=True)
     elif args.suspect == "-":
         suspect = _load_stamp(None, stdin=True)
     else:
         if not args.suspect:
-            print(
-                "env-stamp: error: expected two stamp files (or --stdin)",
-                file=sys.stderr,
-            )
+            print("env-stamp: error: expected two stamp files (or --stdin)", file=sys.stderr)
             return 2
         suspect = _load_stamp(args.suspect)
     changes = diff_stamps(baseline, suspect)

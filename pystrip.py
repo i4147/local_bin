@@ -14,10 +14,7 @@ import importlib.util
 import io
 import json
 import multiprocessing as mp
-from multiprocessing.pool import (
-    Pool as MpPool,
-    ThreadPool,
-)
+from multiprocessing.pool import Pool as MpPool, ThreadPool
 import os
 from pathlib import Path
 import re
@@ -32,7 +29,6 @@ import traceback
 from typing import TYPE_CHECKING, Protocol, cast
 
 from loguru import logger
-
 
 if TYPE_CHECKING:
     from libcst import CSTTransformer
@@ -56,18 +52,11 @@ class StripFileResult:
 
 
 class ASTStripper:
-    _DIRECTIVE_RE = re.compile(
-        r"^#\s*(?:type|fmt|ruff|editor)\b",
-        re.IGNORECASE,
-    )
+    _DIRECTIVE_RE = re.compile(r"^#\s*(?:type|fmt|ruff|editor)\b", re.IGNORECASE)
     _COOKIE_RE = re.compile(rb"coding[:=]\s*[-\w.]+")
 
     def __init__(
-        self,
-        strip_comments: bool,
-        strip_docstrings: bool,
-        remove_blank_lines: bool = False,
-        strip_all: bool = False,
+        self, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool = False, strip_all: bool = False
     ) -> None:
         self.strip_comments = strip_comments or strip_all
         self.strip_docstrings = strip_docstrings or strip_all
@@ -193,13 +182,7 @@ class ASTStripper:
         return bytes(out)
 
     @staticmethod
-    def _atomic_write(
-        path: Path,
-        data: bytes,
-        original: bytes,
-        *,
-        no_fsync: bool = False,
-    ) -> None:
+    def _atomic_write(path: Path, data: bytes, original: bytes, *, no_fsync: bool = False) -> None:
         mode = stat.S_IMODE(path.stat().st_mode)
         fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
         temp = Path(name)
@@ -280,10 +263,7 @@ class ASTStripper:
 def make_diff(before: str, after: str, name: str) -> str:
     output: list[str] = []
     for line in difflib.unified_diff(
-        before.splitlines(keepends=True),
-        after.splitlines(keepends=True),
-        fromfile=f"a/{name}",
-        tofile=f"b/{name}",
+        before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{name}", tofile=f"b/{name}"
     ):
         output.append(line)
         if not line.endswith("\n"):
@@ -334,11 +314,7 @@ def remove_blank_lines(source: str) -> str:
 
 class TSStripper(ASTStripper):
     def __init__(
-        self,
-        strip_comments: bool,
-        strip_docstrings: bool,
-        remove_blank_lines: bool = False,
-        strip_all: bool = False,
+        self, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool = False, strip_all: bool = False
     ) -> None:
         super().__init__(strip_comments, strip_docstrings, remove_blank_lines, strip_all)
         import tree_sitter
@@ -369,9 +345,7 @@ class TSStripper(ASTStripper):
         return edits
 
 
-def _cst_transformer_types(
-    strip_all: bool,
-) -> tuple[type[CSTTransformer], type[CSTTransformer]]:
+def _cst_transformer_types(strip_all: bool) -> tuple[type[CSTTransformer], type[CSTTransformer]]:
     import libcst as cst
 
     thread = threading.current_thread()
@@ -410,9 +384,7 @@ def _cst_transformer_types(
             return updated_node
 
         def leave_TrailingWhitespace(
-            self,
-            original_node: cst.TrailingWhitespace,
-            updated_node: cst.TrailingWhitespace,
+            self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
         ) -> cst.TrailingWhitespace:
             if original_node.comment is not None and not self._keep(original_node.comment):
                 return updated_node.with_changes(comment=None, whitespace=cst.SimpleWhitespace(""))
@@ -549,20 +521,10 @@ def get_worker_stripper(options: FileOptions) -> ASTStripper:
     if state is None:
         state = _WorkerState()
         setattr(thread, "_strip_python_worker_state_v1", state)
-    key = (
-        options.backend,
-        options.comments,
-        options.docstrings,
-        options.blank_lines,
-        options.strip_all,
-    )
+    key = (options.backend, options.comments, options.docstrings, options.blank_lines, options.strip_all)
     cached = state.strippers.get(key)
     if cached is None:
-        stripper_type = {
-            "tree-sitter": TSStripper,
-            "libcst": CSTStripper,
-            "ast": ASTStripper,
-        }[options.backend]
+        stripper_type = {"tree-sitter": TSStripper, "libcst": CSTStripper, "ast": ASTStripper}[options.backend]
         cached = stripper_type(options.comments, options.docstrings, options.blank_lines, options.strip_all)
         state.strippers[key] = cached
     return cast(ASTStripper, cached)
@@ -692,10 +654,7 @@ def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bo
                 candidates.extend(shlex.split(word))
         except ValueError:
             return False
-        interpreter = next(
-            (word for word in candidates if not word.startswith("-") and "=" not in word),
-            "",
-        )
+        interpreter = next((word for word in candidates if not word.startswith("-") and "=" not in word), "")
         interpreter = Path(interpreter).name
     return re.fullmatch(r"(?:python|pypy)(?:[23](?:\.\d+)*)?", interpreter) is not None
 
@@ -844,11 +803,7 @@ def iter_input_files(
     for input_path in inputs:
         try:
             for path in iter_python_files(
-                input_path,
-                use_fastwalk=use_fastwalk,
-                exclude_dirs=exclude_dirs,
-                excludes=excludes,
-                issues=issues,
+                input_path, use_fastwalk=use_fastwalk, exclude_dirs=exclude_dirs, excludes=excludes, issues=issues
             ):
                 if path not in seen:
                     seen.add(path)
@@ -982,13 +937,15 @@ def colorize_diff(diff: str, color: bool) -> str:
         code = (
             "1"
             if line.startswith(("---", "+++"))
-            else "32"
-            if line.startswith("+")
-            else "31"
-            if line.startswith("-")
-            else "36"
-            if line.startswith("@@")
-            else ""
+            else (
+                "32"
+                if line.startswith("+")
+                else "31"
+                if line.startswith("-")
+                else "36"
+                if line.startswith("@@")
+                else ""
+            )
         )
         output.append(f"\033[{code}m{line}\033[0m" if code else line)
     return "".join(output)
@@ -1003,23 +960,12 @@ def main() -> int:
         metavar="PATH",
         help="Files/directories to process (default: current directory recursively)",
     )
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
-    )
-    parser.add_argument(
-        "--fastwalk",
-        action="store_true",
-        help="Use your optional Rust fastwalk walker instead of pathlib",
+        "--fastwalk", action="store_true", help="Use your optional Rust fastwalk walker instead of pathlib"
     )
     parser.add_argument("-c", action="store_true", help="Strip comments; keep directives and headers")
-    parser.add_argument(
-        "-d",
-        action="store_true",
-        help="Strip function/class docstrings; keep module docstrings",
-    )
+    parser.add_argument("-d", action="store_true", help="Strip function/class docstrings; keep module docstrings")
     parser.add_argument(
         "-a",
         "--all",
@@ -1034,24 +980,11 @@ def main() -> int:
         help="Stripping backend (default: tree-sitter)",
     )
     parser.add_argument(
-        "--remove-blank-lines",
-        action="store_true",
-        help="Remove blank lines outside strings (usable alone)",
+        "--remove-blank-lines", action="store_true", help="Remove blank lines outside strings (usable alone)"
     )
+    parser.add_argument("--pool-method", choices=METHODS, default="mp.map", help="Execution backend (default: mp.map)")
     parser.add_argument(
-        "--pool-method",
-        choices=METHODS,
-        default="mp.map",
-        help="Execution backend (default: mp.map)",
-    )
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        "--workers",
-        dest="workers",
-        type=int,
-        default=4,
-        help="Worker count (default: 4)",
+        "-j", "--jobs", "--workers", dest="workers", type=int, default=4, help="Worker count (default: 4)"
     )
     parser.add_argument("--chunksize", type=int, help="Pool batch size (default: adaptive, up to 64)")
     parser.add_argument(
@@ -1075,54 +1008,29 @@ def main() -> int:
         metavar="EXT",
         help="Exclude files with the given extension (repeatable, dot optional)",
     )
-    parser.add_argument(
-        "--max-size",
-        type=int,
-        metavar="BYTES",
-        help="Skip files larger than BYTES bytes",
-    )
-    parser.add_argument(
-        "--report-json",
-        type=Path,
-        metavar="PATH",
-        help="Write an atomic machine-readable run report",
-    )
+    parser.add_argument("--max-size", type=int, metavar="BYTES", help="Skip files larger than BYTES bytes")
+    parser.add_argument("--report-json", type=Path, metavar="PATH", help="Write an atomic machine-readable run report")
     parser.add_argument(
         "--error-log",
         type=Path,
         default=Path("strip_python.errors.log"),
         help="Error log with tracebacks (default: strip_python.errors.log; created only on error)",
     )
+    parser.add_argument("--diff", action="store_true", help="Show unified diffs; combine with --dryrun to preview only")
     parser.add_argument(
-        "--diff",
-        action="store_true",
-        help="Show unified diffs; combine with --dryrun to preview only",
+        "--backup", action="store_true", help="Save originals as NAME.bak; refuse to overwrite existing backups"
     )
     parser.add_argument(
-        "--backup",
-        action="store_true",
-        help="Save originals as NAME.bak; refuse to overwrite existing backups",
+        "--dryrun", "--dry-run", action="store_true", help="Preview changes without writing files or backups"
     )
     parser.add_argument(
-        "--dryrun",
-        "--dry-run",
-        action="store_true",
-        help="Preview changes without writing files or backups",
+        "--check", action="store_true", help="Like --dryrun, but exit status is 1 if any file would change"
     )
     parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Like --dryrun, but exit status is 1 if any file would change",
+        "--preserve-mtime", action="store_true", help="Restore original modification time after writing"
     )
     parser.add_argument(
-        "--preserve-mtime",
-        action="store_true",
-        help="Restore original modification time after writing",
-    )
-    parser.add_argument(
-        "--no-fsync",
-        action="store_true",
-        help="Skip fsync (useful on Termux / FUSE / network filesystems)",
+        "--no-fsync", action="store_true", help="Skip fsync (useful on Termux / FUSE / network filesystems)"
     )
     parser.add_argument(
         "--follow-symlinks",
@@ -1130,16 +1038,9 @@ def main() -> int:
         help="Resolve top-level input symlinks (nested symlinks are still refused)",
     )
     parser.add_argument("-t", "--time", action="store_true", help="Show processing time for every file")
+    parser.add_argument("--rich", action="store_true", help="Rich progress instead of per-file byte reports")
     parser.add_argument(
-        "--rich",
-        action="store_true",
-        help="Rich progress instead of per-file byte reports",
-    )
-    parser.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="Color output (default: auto)",
+        "--color", choices=("auto", "always", "never"), default="auto", help="Color output (default: auto)"
     )
     parser.add_argument("--log-file", type=Path, help="Also append DEBUG-level Loguru logs to this file")
     parser.add_argument(
@@ -1298,10 +1199,7 @@ def main() -> int:
                 filtered.append(path)
             paths = filtered
     except (ImportError, AttributeError) as exc:
-        logger.exception(
-            "Cannot load your fastwalk.walk_files API: {}. Install your custom fastwalk package.",
-            exc,
-        )
+        logger.exception("Cannot load your fastwalk.walk_files API: {}. Install your custom fastwalk package.", exc)
         return 1
     except Exception as exc:
         logger.exception("File discovery failed: {}", exc)
@@ -1380,19 +1278,13 @@ def main() -> int:
                             print(diff, end="", flush=True)
                     if progress is None:
                         timing = f"  {result.elapsed:.4f}s" if args.time else ""
-                        print(
-                            f"{result.path.name:<{width}}  {green(result.saved)}{timing}",
-                            flush=True,
-                        )
+                        print(f"{result.path.name:<{width}}  {green(result.saved)}{timing}", flush=True)
                 if progress is not None and progress_id is not None:
                     progress.update(progress_id, advance=1, description=result.path.name)
                     if args.time:
                         progress.console.print(Text(f"{result.path.name}  {result.elapsed:.4f}s"))
                 elif result.error and args.time:
-                    print(
-                        f"{result.path.name:<{width}}  {result.elapsed:.4f}s",
-                        flush=True,
-                    )
+                    print(f"{result.path.name:<{width}}  {result.elapsed:.4f}s", flush=True)
         except Exception as exc:
             errors += 1
             logger.exception("Execution backend failed: {}", exc)
@@ -1442,10 +1334,7 @@ def main() -> int:
     if args.backup and not args.dryrun:
         print("Backup copies consume additional space; byte totals count source files only.")
     if errors:
-        print(
-            f"Errors: {errors}; details logged to {args.error_log.name}",
-            file=sys.stderr,
-        )
+        print(f"Errors: {errors}; details logged to {args.error_log.name}", file=sys.stderr)
     if args.time:
         print(f"Total elapsed: {perf_counter() - started:.4f}s")
 

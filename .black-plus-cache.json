@@ -1,0 +1,853 @@
+{
+  "entries": {
+    "/data/data/com.termux/files/home/.local/bin/addshortflags.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "f95e53e99736b16c8452c1c544a178943575916a606ac9c40bac9e3f2a9b3b57"
+    },
+    "/data/data/com.termux/files/home/.local/bin/afk.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "4522fc02c9e62bbebe382582413bb9eb845d90fbcb5da14df6145fd1030a5d4d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ai-log-rca.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e942f9055784a22c00ab633377ef0176ca0e4a3f0dd22baa39a9f0805e6648b7"
+    },
+    "/data/data/com.termux/files/home/.local/bin/annot.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e5961056cd947a4216c760cdbe6158aa25fe2109cafaef2d9113e8764a1a3a6b"
+    },
+    "/data/data/com.termux/files/home/.local/bin/api2csv.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "305e1d13347174b31135140af0e0bb7564ddb12e9c52e1ae406de02cb5b51af5"
+    },
+    "/data/data/com.termux/files/home/.local/bin/apply_patch.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "192da8dfda2ab000a788d0451ae1e1dcb85982da349580faa7d1e682acbc6928"
+    },
+    "/data/data/com.termux/files/home/.local/bin/archdiff.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b9e6c31dcc6cd4e4003ce417b39e2415dec9069b22e89eb2326dafd834b53d8f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/archive_converter.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d116351ab0bea28a489611979d620de35f98b9bda20bffce0a92158478f5f2fd"
+    },
+    "/data/data/com.termux/files/home/.local/bin/archivex.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "dbeb011b421c8ac3d53d4b93361270c185b2a4095b36e6573f78dbb7e9f958f5"
+    },
+    "/data/data/com.termux/files/home/.local/bin/aws-cost-estimator.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5077e67c681703c3cac74f0b6f2e655ce0ee061a4b3e2ec6706a6385ad789ac2"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ax.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1fce50b201d3145674dd96a97c83df068b8a0394ab3acf74f9f520917a3dd9a0"
+    },
+    "/data/data/com.termux/files/home/.local/bin/azia.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "866a64c82ba5d44f8f7c7fcd058fb2b00e0ffca5d253436096c36358590c7935"
+    },
+    "/data/data/com.termux/files/home/.local/bin/azic.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "88044aceeaa045f59f9f545542345677f23a3b489d3687651f340925541e2ed2"
+    },
+    "/data/data/com.termux/files/home/.local/bin/azig.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5fa3d8f6004d4fb95ea722210ce681a373b8515580e6c91a47c1462d72f7f26e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/aziz.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8384fd13c1ec55d10b470e1c12628cd4915bb932533ddcc743b337df5b77d869"
+    },
+    "/data/data/com.termux/files/home/.local/bin/backup-validator.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e7e80c37f9b2989f4d9032274c9e0ce7f2328980dff2b47adc7db76c721e2b7e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/bash2zsh.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ce8b3775580eb58010bec5d57ca7c2d28a54aa28a83171dc6e00b1c37ade7ad8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/bbc.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6afa7b0777cbb98ef63e7c27946c713105d1b9bab2c2498e525939dc6650c24c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/blackplus.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "988a82c2dcc907343e0a635301b2d68dea38e5751267bc013c51470d761b6485"
+    },
+    "/data/data/com.termux/files/home/.local/bin/br.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ca6711e38a9c4b153ec118898b3e883b1849f449df126c188de31e802c69c5ad"
+    },
+    "/data/data/com.termux/files/home/.local/bin/build_stdlib_docs.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "810e6bc14c2a2198428af943816ed5e53a30b705c9e380fa9c39c322395c26c1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cannot.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "75f0579495c173b4538c7aa774254b4a7d3800cebe3d86f53e46476470b85793"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cccpp.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "71bfbbd72c5a7debbda6af6b702354093639a6d2ad55d510e9a4248b82d8b6aa"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cclean.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1a8a12b484df3db626f02989d6aec7ed3bc27323c2ed471edcf18af55b5edf38"
+    },
+    "/data/data/com.termux/files/home/.local/bin/chafa.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1e24d78dfb9d1674bd13077d75ae227e56ef134a14be56ab31fb1d5abde7b9ac"
+    },
+    "/data/data/com.termux/files/home/.local/bin/check_pypi_name.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "fb152cf0ba60c5244d1df68df4b7d65807c36bdec11fa5d91b252413c10ea195"
+    },
+    "/data/data/com.termux/files/home/.local/bin/checksum_verifier.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "213ef36562c9bd06ec8be4d33ae526693ce48e93dc82dd106d81306f9e293e87"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cmdstats.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "91f125d982681a5d6b0a7b7f0182ffc8454d0ebf59fd0be4f98df84f3fc9a239"
+    },
+    "/data/data/com.termux/files/home/.local/bin/codeslim.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7e97e472b7c9b981d93b17e7fc0f409a4eb66bbeff955fd3942ab32a4f2ec32d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/compress_text.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "33fd2f37e23a74bf8af74d2c2743e26b3af89b682f4114eac627dbef00c549ec"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cond.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1a0873b6dbf9df32ed23ed92d1c040af72ce58ef9bd88b9bb70bf3da0ec8fb6c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/config-diff.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "bf0d0e13332938787255031c41cae81a3fff053e3d880daea184ea7613581717"
+    },
+    "/data/data/com.termux/files/home/.local/bin/consolidate.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "335fdceaf12cc4023295910352be8dc4f8940819fa71bd92caaec50a934dab53"
+    },
+    "/data/data/com.termux/files/home/.local/bin/consolidate2.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ed8afc78a5df414d88cf61e64f4f197d0230ac99c8ed4b3bbeb88c23d4f38db7"
+    },
+    "/data/data/com.termux/files/home/.local/bin/consolidator.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "dd2627b9b47939a4ded1b47796d10da3b3653b74c97abe9a7d5916080e25a3e5"
+    },
+    "/data/data/com.termux/files/home/.local/bin/context-switch.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1f18152a003266dcd6688d89c1ec4085879b48ea014460878e56ce052b0ef7d7"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cron-explain.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "87bbf24308cc17707dfdc6bca94401d8fcd7e794b565f32307aa39e02093e839"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cron_explain.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7703dfd25b0d73694e51e0021948d5a393966bc49995992e370134f27d0df55d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/cronwhy.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2f01f77e5aca42d4ed7b881ef9a04b9959baa048a4cb140ee5a896968ce4d651"
+    },
+    "/data/data/com.termux/files/home/.local/bin/csv-contract.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e781557f631eefb255e68b6379200b96b928c8033a78df7670c61695cde25f79"
+    },
+    "/data/data/com.termux/files/home/.local/bin/db-query.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "576ba5ed80615ef2873f6db7e17ea77d4be9216840d3292186caced4c3791073"
+    },
+    "/data/data/com.termux/files/home/.local/bin/dedupe-py.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d64805b5cd82b47dd85b2f203ea4c7f5b796eb8897af3312320c56d4f1e9bef6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/dfk.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7e48a0311057a6c37a671c22af385d266429c09a553970caa03629d660cf5f1b"
+    },
+    "/data/data/com.termux/files/home/.local/bin/docdiff.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "bae3af14075613edec90c9059229e129ef494a5291abfb9b39fa250be401e36e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/docker-cleanup.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c61c05992aa92bdbd57d761e76db2ae910988d907aaddf3f7d5c217623bac656"
+    },
+    "/data/data/com.termux/files/home/.local/bin/dotsync.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "49f42a52fb5804f20f8f759366e5e47f8280ea4038a4cd9ccf7dd1eebf38110a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/double_defs.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "dc75eb2075b50a939fa6a16a031c6720679818f9a1d91786e927d6bd89228c14"
+    },
+    "/data/data/com.termux/files/home/.local/bin/download-sort.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "502ab0928ef9a87622b6e4f1e2f3222da35f9e7b20a8d317ab87a63a620a2eca"
+    },
+    "/data/data/com.termux/files/home/.local/bin/env-audit.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9bf74fa481d7de257e2d71b00dbc27e7b320547aa98356c748fee59ac9474afc"
+    },
+    "/data/data/com.termux/files/home/.local/bin/env-stamp.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "514543cc20b995c4f6240ab7d3fcd9c75c3b9b46578769462b14e924767030ca"
+    },
+    "/data/data/com.termux/files/home/.local/bin/env_audit.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "08080a533dba854340a332443370ab684299c47140c34f777266e03237ec94c1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/env_stamp.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ac2b5af94348c2ce11a7fddd0eaca772be67868a0f0611ef3a2ec907f02ee6d9"
+    },
+    "/data/data/com.termux/files/home/.local/bin/envdiff.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1a41da340867b5c06464e61951ec186f00e07c173495cbdaf4ee512d6f55f2fc"
+    },
+    "/data/data/com.termux/files/home/.local/bin/excss.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "25e6f87470e4426edc2c7d2cc7c2a880ad224c69572314803f9cde057c243ba1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/exjs.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c6018712ca06c51e0112f3dbbe0a8972365c872f049c9b67561e1a2dad71a042"
+    },
+    "/data/data/com.termux/files/home/.local/bin/file-encryptor.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "a829e00093b2e21c12ace5d0f9d444468f58f4a0776ad9dfb5c9f2900835e7e1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/filemagic.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "474439c4ce599b31cede525c7deee6dede1979982b766fae10009acdf73525b8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fix_diff_files.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "24cbb4932c95d31d4fa41cac64ce697bdaaf706e5557fc73252022b146185427"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fix_main_exit.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "84808135382273be6a018dcb937cd4ded927bd31586966afda5a28a7daa61348"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fix_pathlib.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "851ef1b4e61ec4287f8b402003726bdfcef7acf61600f258a7f8ebf56f6f3969"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fixfmt.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "85271902d9665dc66364ab2a64f8e8241688d6d28eeade20b2a93664fb5f4da1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/flatten_imports.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "85e8f250c912d60eb731fdfd0fcc8e8127063ad08fab26a145edf60732a9f5e6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/foldesiz.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "46a84c45e5f64971e658d44e256ca2f19afb8aab36a1487d6896ed6b3c65041a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/font_converter.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "aadd9e4fc18a7d9d99dcf35e515383e2c920fe09b0b3ac7336d0d5da01764b6c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fuzzycmp.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "51c50fad5698639ff85f960fc6994a74419bf3387e9bfdd3a532b949b2a928ea"
+    },
+    "/data/data/com.termux/files/home/.local/bin/fv.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b4b7632c86d098bb1901cf0eb7e0b8d086c2e6afc2c47f06cd6ccd5976bb76e6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/get_sub.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ecf1cf6d4c33cae49d6072c06eb0f00831fd9e6be4a84bcfa6d1dccc64db3a3c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/git-prune-merged.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "325f9e4609b79b458813620fee2c0b872ff13280c501d51f006c3165f79455d6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/git_changelog.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3575cb58c839b8ea15020cbdc69b4ffef9588d9903d4c63ad5117f1e3a97ac09"
+    },
+    "/data/data/com.termux/files/home/.local/bin/git_rewrite_history.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6876cfd564ffd6d4862676f6e0ee45b3ca0ff8a8cdf8c0b297211bdfb02e3b66"
+    },
+    "/data/data/com.termux/files/home/.local/bin/git_trim.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6e8ad083560ce57a4e338e581480c93c347fe46cf0f7ee870effbb1ef6700f3a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/glow.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "0c0b1ddc9d3ec1ca3cd9ed833d1e8883aa2f03bfe954df578ad986211fada779"
+    },
+    "/data/data/com.termux/files/home/.local/bin/gmc.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d8c8e60604d8b968b009000d2340f92e054087e5c296230e90141517fe7512f3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/gtop-py.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "17af30d1675235709708f3f491071503e72be609664319087b438d758acc1e61"
+    },
+    "/data/data/com.termux/files/home/.local/bin/hasdoc.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "419ad4e144bc2a1a4c677a50d306bedc3261386e350a733ac07fe89470dc8294"
+    },
+    "/data/data/com.termux/files/home/.local/bin/hatch2setup.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "89eaa8b020ee2bd5ac85d436bba8ad4436e08733dfb7c24c5e59fe23b1838a7a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/hformat.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c2259b558a6212327c724a42c2b82e475dbab9a5d470161185976a9c4a0f21ea"
+    },
+    "/data/data/com.termux/files/home/.local/bin/homeprobe.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2f29833572eda92e01c9cbe537536232381a44f1201255a0faf7209c65d5e48d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/hookfleet.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "287a2f2e0dd5ca42cca8ebb4d4a44f361878250dff4328d968a9df37f9eac1ee"
+    },
+    "/data/data/com.termux/files/home/.local/bin/html-minify.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "980889cc170fbd2f00de6438cfa1af4b004a62b1bb8393fbde28fb52e51cfbcd"
+    },
+    "/data/data/com.termux/files/home/.local/bin/html_minifier_terser.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e999a7dc6d3de842dbd8489e8551a320a1fced9000a852f4108b35a6106a38ac"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ifmt_test.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1b93da767c38e7e55befebc3251b83977460a515d01bdeffd802f556e9d8004d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/import-graph.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3b3763937be98126c894f848ee3794a0aaf76739ee02433910708b737ccf1ce7"
+    },
+    "/data/data/com.termux/files/home/.local/bin/import_localizer.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ca2841be7fdd89e604fabf4acf642eaad6502cb9ae3a9a6b7d820dd50cd3e0f4"
+    },
+    "/data/data/com.termux/files/home/.local/bin/initer.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "679b50a97ca2cd943587e3b4efd283169d91d4ced269705f4bcd009c34f615bf"
+    },
+    "/data/data/com.termux/files/home/.local/bin/inliner.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9f0f23a096d02882d34a6407cb5979194535b132f8fd5d9063ae9d442a747c17"
+    },
+    "/data/data/com.termux/files/home/.local/bin/jfmt.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "f74f14d14de02ed652cdb2bb7aaa4a1ac1d2eef6af8cf1060d9b32668c296c05"
+    },
+    "/data/data/com.termux/files/home/.local/bin/jira-cli.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5bc4113c7b0e02909a1f317d61fd532938f439cacb14613988601f905cf52a5f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/json-to-markdown.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "99e097063c6e23046fef2b60616d7cc6981288274ad5ea7bac4c27d7680e0e09"
+    },
+    "/data/data/com.termux/files/home/.local/bin/json2md.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "602a5ca54a5ad06b7174df785e2cc305cd696bedd2a53b823353c5cd3779ac24"
+    },
+    "/data/data/com.termux/files/home/.local/bin/json_merger.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e71aa367913d59bf4c00956515a6f7c82be18b63c1d7d565c230fc347423c839"
+    },
+    "/data/data/com.termux/files/home/.local/bin/langscan.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e5f44f7e7803730c93c81ad560424ed23b93bd3f7b627d0f8270838dc5536bc8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ledger-import.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6b6bfaaa8d23d822a5f4664148bbc22bd5d52e6364cf18761a2fc1cddc8b7a6f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/license-diff.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "50d44b9543a6b35a8340c2ab0063286a77bfa9d0bd577349e935c53b95cf3d4f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/log-fold.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "edda8eefa1bbcc21fdb4ed61c691cb6356af9aee74c02306369867933961e607"
+    },
+    "/data/data/com.termux/files/home/.local/bin/logslice.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "15ebdc5c6a4aa1e3281d630a43429f1a0b6d64be34c74acc98e40e6dadf563f7"
+    },
+    "/data/data/com.termux/files/home/.local/bin/logtail.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6df2358733a9eea995cc529febe6f7ab09de5a8ac24af8ec1eb68b94a4654864"
+    },
+    "/data/data/com.termux/files/home/.local/bin/magick_py.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "76447be5504cec557bfc991ba44a1b54852d1ea8625db76b3f07fc4c4958a6df"
+    },
+    "/data/data/com.termux/files/home/.local/bin/malgami.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ac80e0ae93b30c90d2a1301f286ad4dc2ca1d3784eaf5305b1e5c160e607d39b"
+    },
+    "/data/data/com.termux/files/home/.local/bin/markdown-lint.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8b5483ded3068ee6282b7027b1de6da7505513f5099efc4534b802c4fe8be8d3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/metadata_injector.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "396fbafadbc7199ce590ce79f0f0c1e6155986dbef42e6917fbb19267411996f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mhtml.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ebe486e648dfcea8f1199a5fa03e43a1c77f5f6ccb7ca269c734c37516ca5a8b"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mi3.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "08e25a86f0e48696281ece2b9ede9fcb5da1e67fe756edd7aa104213c504a716"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mini_black.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "bb93eba592d6e82d091b8d61aa9cbc0d7d49e569f03fccaa18ca6036e2521119"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mmdc.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "0ecd5457fc12858cfce5d8728fc6239f7cc30f6d5de22f0aedcfd9c3fee4e330"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mockapi.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d7f7a47e235ce44097dc4744c38739667ecd5208d53de43394f1bbfbd1032a61"
+    },
+    "/data/data/com.termux/files/home/.local/bin/mose.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e95d4ea6cc0eb26efbeb04eeeb33241e587219943636460c772abe419c4f6336"
+    },
+    "/data/data/com.termux/files/home/.local/bin/myannot.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1ca2d26728d83aaeaf8b7938b16278061a92ed76e07c08f32416d29e80b0e0ec"
+    },
+    "/data/data/com.termux/files/home/.local/bin/myannot2.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8acc0b0203be66f5164c1bdc5c17a51c86c960e1856fc46535b8207321bfd448"
+    },
+    "/data/data/com.termux/files/home/.local/bin/narrative-summary.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "fad71733af4f53c1104f01037850c66532b78ff6076c531b15b25ce54cfbc509"
+    },
+    "/data/data/com.termux/files/home/.local/bin/netscan.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9d20cd6388ccd132bc69feb42950d5cbcd744729b0d1ccba857cdeccdcd57390"
+    },
+    "/data/data/com.termux/files/home/.local/bin/noneng.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1f99094c874259cf3e5857b42390b308c7e3a90a2a657a648ae4876c592f794e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/onlystdlib.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d6cb787fdd6128d5ea28bda5ec5dd56fbda80fbf0df2eb3e1c96d018b5c7711e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/orphaned-scripts.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "773c37edd116d177d7e6de2e7bf55791e07e5809e1a729362381835e98c08469"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pano.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "0860f9524db545c488ff57916b472d0cb35612c05cef2e8a7fe3027a3893cbbe"
+    },
+    "/data/data/com.termux/files/home/.local/bin/password-manager.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e468aa05e6caf5921e667eeed9dd0fc14648d8db5abcba1138885b29f4682232"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pip_srarch_db.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8769cb95610c6f7dbd2e4e9f8fe6ee0d16363b3b1049293d89f7308fb47b5bdf"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pipdown.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "523a161fc57512c08799633fb8d37b76102ce1f95b7993e5520d0a32dce727b1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pkgname.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c8da9578781ffb7487fa6d4d6b77ab93bad236be2fa4042a5a4a81707d5a3314"
+    },
+    "/data/data/com.termux/files/home/.local/bin/prettier.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "83713b8fa1892a3e5bdd3263c972b7250e664e563a8eeb28189a580a1ebc8bde"
+    },
+    "/data/data/com.termux/files/home/.local/bin/project-first-run.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "45b0cb2e07fe2c17324b6d31f12fec9fb5b1ac9c3adcd2204d0423cecae4e852"
+    },
+    "/data/data/com.termux/files/home/.local/bin/prompt-bench.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "af67347912e8a7db7d928ca04182346bdeee1ccd847102f0037e9ad740a3efc0"
+    },
+    "/data/data/com.termux/files/home/.local/bin/prompt-vault.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "73a340e7507c1d05d75a585386dc3fcc0554baf4eb229ced77a959fb7f0d4eef"
+    },
+    "/data/data/com.termux/files/home/.local/bin/psvgo.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "a8f71eae223823a9637a64213069619973fff11f50ad61e107091d13e9cdda8d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/py-monolith.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "af478fa812117573887ecfbd8854f17269dd16a3fda88441ba83dcddb74c88f1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/py_nano.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5072bdc45f74933596b5e44f99fb46797a6cfce0337d7787e355cf207aa4a7fe"
+    },
+    "/data/data/com.termux/files/home/.local/bin/py_strip.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3699237597a658832d1b4429129d660f1f74f18ff75a7484913ce01907207d9b"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pycleaner.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9e62714ec73ff96fd009d88f25ea11d68dd2c4e01561835a8242681d9c20b2b9"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pycompare.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e12da5644db64ba46714d8d273e145d14bf1239fe69e50c5682ba8e03177b7d6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pydf.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "454070007190d6f811938a58a94ec5c9a1e9e462f25b3385a83dbdd4950af93f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pydocgen.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "748df3eed9ec6ee0cdeb3ce220e8d3d09f50c949fa82c7a603c8c3a9140d4936"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pydup.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7dad01778a046a1a9daff25ada0b69ffdd4a3bb91113813018e7cb8a8cc16467"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pydust.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7e8ea50ddc9e26a4d1569b62ff6a1ed23c07d12d79abe3e9488c6584a69ac548"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pylocate.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c52dc64e03c8ffc4c63bbf35110d3cc9483e15e0e85c2052220aae67a092fcf8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pyocr.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "608dd5f9ead2353821ee79e99e468b000908167af2bce3855b2327ee381449c6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pypkg.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "4e554dcf61a6a71241f61c90dbe651e6a0763b852ef93994ba105972e702cc40"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pyproj.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2633e9e8554e76f659ce025baf1bf791f6753ed5262910bfab6da515cb5fdfb9"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pyrg.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b754e2393772109f2b231d143cc11a4a93be8a5d2e255338cb9aeb5077ed5e26"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pysimcheck.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2beb792a6f4e2add2493e5bda47ce27b0d3269a4e58c35606a9933242c469371"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pystrip.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "cde3195f29bc004f942d71b629bf4842995505f2c9f5a5515fc8773823c6f047"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pytcg.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b0a94db615bf5c27d709645e3ebe86b1658dec9f54d74d56cf5aa10703d53ab3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/pytcs.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "48bdbf9ef1aa0eebdf5ea70e450e5289ebde9cbb14c1e833405cb7820bd2be9c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/qv.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5548d26d90ae4d53f6eeae52597972ecd6ea7886009c736ce8094e4ed509cde5"
+    },
+    "/data/data/com.termux/files/home/.local/bin/refactor_imports.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "a56e9ad62787d0f5e2a9d0665b53fdc5e0198d4c1ab1025de5fa5209d711df4a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/reformatter.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2fbb9ca066580a61bfc57c64043bac7a316ca533182751b52a3cdc394f67f66f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/reindenter.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e6ef870e8e2e23394eb4e0b3e00c345f6267ad21f93f83c379c3c187fb733983"
+    },
+    "/data/data/com.termux/files/home/.local/bin/remove_leading_minus.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2ac87ca263e17fedddc29dde7ccd37a206b741060bc72c0aea4519c863629745"
+    },
+    "/data/data/com.termux/files/home/.local/bin/remove_leading_plus.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6f570aec906f717b5b54829520c575502cde17f1066b24459a2b36066d74ab4a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/remove_pages_of_pdf.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "f637f863c14ce5b9006c3aaeaa16568a994c3c28ef1b4eed3b71bd0456bc2996"
+    },
+    "/data/data/com.termux/files/home/.local/bin/replacer.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "a7b809f626a3e1bcdda53694221f4f7f2137f560a77e38a4864c88e8eba5dda3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/repo-budget.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "81b452856ef86094011dfce3f447164a5d81808e18e2424f5200382c3b650c89"
+    },
+    "/data/data/com.termux/files/home/.local/bin/repro.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "30266d89b094bf411f12a71eb1cfff729a6787623afc1e982dcc7f06f5a95ce8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/resolve_reqs.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "1e16017c071aca0a8bbdd04b36fba749ed09093a7762c2750a6d071041c3271d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/restore_imports.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "91b70b07b8821d2fe5a76858fdaffed9919a4b10659269411444916329d44125"
+    },
+    "/data/data/com.termux/files/home/.local/bin/rlater.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "faa9c4f654d8de3c8d54c3007cc564e8a1d03dd715efdd316deade5169a5ec7f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/rmc.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "90efffeaddfc50efa761e5e027b81f5a7278f7a9fd56b27d31919226ad5f5740"
+    },
+    "/data/data/com.termux/files/home/.local/bin/rmc_grok.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3b2e1e5b01662f6c44e9451b611549c849c1f394a64f5acf945614114b13c557"
+    },
+    "/data/data/com.termux/files/home/.local/bin/schema-faker.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "07d91279279b6714e4d1e18bd6c4680606781aff71cf123cf96b7425d091df19"
+    },
+    "/data/data/com.termux/files/home/.local/bin/scraper.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7367f7dd767f98b189b12361cb299908313e004e493e9da88f2709310e4c9b52"
+    },
+    "/data/data/com.termux/files/home/.local/bin/secret-scan.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7e5bec0baf79073a79491a34f259c1d3de4ea34d5e9c7ce987965c1cc5be8228"
+    },
+    "/data/data/com.termux/files/home/.local/bin/semantic-organizer.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "4e87501be5ae5fcae9395185e5076290f06aa574e48f643b0bdf35445d7b3b1d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/shebang-filter.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "13c4382ae2d35a95b38d88ec7cbff97f7ad8da208b4149503523b01e1aa19fff"
+    },
+    "/data/data/com.termux/files/home/.local/bin/shell-history-redactor.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "c5d526c9d33857a7659ba43f1015919ef47823a34e6ed73b2da02c3dc28d0349"
+    },
+    "/data/data/com.termux/files/home/.local/bin/shorten_names.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3c365ea6872b125da98297f4dfb49f0e953f913a5e88417ffe0325fc0c35613d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/similarity_check.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "cc46d7ecbcf0c2a891bac03849253582bca056d521d6556ed2522f8740e76050"
+    },
+    "/data/data/com.termux/files/home/.local/bin/simreport.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "eb9ee91d1d9d19fce0684e9b0455a7f7a598624176fa22c791b835adabc8e62d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/sonic.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "926b61716004adef946da4383d9a3ecc4f42db54b90186b67bf4ea9bdfa0b254"
+    },
+    "/data/data/com.termux/files/home/.local/bin/sortplan.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3b39da2c20a44f8bfb4e841c639736e3d0644915856e8eea745b5bab513314e1"
+    },
+    "/data/data/com.termux/files/home/.local/bin/soverify.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5a92b20de3cb46b61ceef48c47a2dac69e98a4d8a20c60416fe71a3d57eb43e0"
+    },
+    "/data/data/com.termux/files/home/.local/bin/sqlite-scout.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "39118a60d488dc2689419181dd77ab91b7a4d239193ab0526d51fa3b42c3e582"
+    },
+    "/data/data/com.termux/files/home/.local/bin/sr.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2edc785e6991bd865d25e433ed228e0b3ea367e3bc695cccf81fcebd3229b611"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ssdiper.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8c3f3170b8ebfd21929e52486ae06944fe1beadb441c656bcbc82667465f924d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/st.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "880dea819da807675fe1c92301fe4ccca251ac9d433c447b41074e5c129a6acf"
+    },
+    "/data/data/com.termux/files/home/.local/bin/stampy.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "395fd8a3ec6d2832a5f73c1224eaa804c1e87a1f775de163e3d72eb54676f7d3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/standup.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "6a8e66fb23a4bbfae10601b2408e438189df235d89ded4c760d159dbbcb3fb02"
+    },
+    "/data/data/com.termux/files/home/.local/bin/strep.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "33df995d3fd8e9b8406e42cc008d6c0d7206762672cd8c006568678bbf350c41"
+    },
+    "/data/data/com.termux/files/home/.local/bin/strip_version.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "bca469ad22ed4646de5ea0299852ac2f5c031c14a66862f6d3673f216213a660"
+    },
+    "/data/data/com.termux/files/home/.local/bin/taplo.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9ac848195c02e865b73c436eb7f542d224212a762bd0d797008e7ef0e027765f"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ter_ser.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "870967c8d91c587107de1d69d4c79b581020b9835154803ff7fc2c308251a3f6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/termux_sync.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b5e38746f56bb558a4af9513f1676922f0d5eb211821ea565e1e2c409924af85"
+    },
+    "/data/data/com.termux/files/home/.local/bin/test_magick_py.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9915e2990e755b6a59174ef7eb3895ff5c1a246622f3bac8e994f8575388fd1e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/textrank.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ffbb339e70f357e6cd5162209e8e3729c4f0b21ce609a1edbd2a31a10f63acc2"
+    },
+    "/data/data/com.termux/files/home/.local/bin/todo-age.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "eb13bf56cfbe6bed778b424e735a5471d384d52470a1d5b206a826c3eaa7c098"
+    },
+    "/data/data/com.termux/files/home/.local/bin/tokei.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "53916ff79a290bcbd36f6f9b75039e1bb9f421d6e9b3f4a8bbf5d1f68534cca2"
+    },
+    "/data/data/com.termux/files/home/.local/bin/ts_cleaner.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b074588330e78375a72ca5fb6d583b9f74013a0468a96b1feb460feb4935332c"
+    },
+    "/data/data/com.termux/files/home/.local/bin/tscleaner.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "b96fc9e605a00202b98f82b9d18d35431d26c1fadf5e2c010cc80e86195db0df"
+    },
+    "/data/data/com.termux/files/home/.local/bin/turbo-text-editor.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5b8d7aaff9c8531f3e16b6024f2e256a12b60a35744180eb283f571b54e9a4a3"
+    },
+    "/data/data/com.termux/files/home/.local/bin/uncomment.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "90889890282b2d1903b43b9086e53fa5dd143224549d35e3bd3dbfb294218965"
+    },
+    "/data/data/com.termux/files/home/.local/bin/unify_flags.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "fc793e521dd017de4f4eebb710848dbd303ec9a2bdd8940262e18347e8275697"
+    },
+    "/data/data/com.termux/files/home/.local/bin/unify_print_repeats.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "051b9382126fff04772e8bf3b83fe5d05fd23ae92efa72fc226e0652b81f5da8"
+    },
+    "/data/data/com.termux/files/home/.local/bin/unnot.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "3253e2e4737b14eea5bdd8d5a604145d3abd200a20a59e45e71c91ad17e96652"
+    },
+    "/data/data/com.termux/files/home/.local/bin/unused_imports.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "8c4b5c8f9dab6175ac5e563c26f203cfb6c01d246091d124ceee9b7f6642fdd9"
+    },
+    "/data/data/com.termux/files/home/.local/bin/urllist_checker.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d017a654e9a3606c903017a29c25c3af3fe6124c5d651ea0de30722a63d943bf"
+    },
+    "/data/data/com.termux/files/home/.local/bin/vault.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "ee14262c6b59a7d4e3b921529395c9b15d4f16948b5de0ec7b0e23cdfd3dfdc2"
+    },
+    "/data/data/com.termux/files/home/.local/bin/vcf2json.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "82ed0e4237e30414e657a97adef7da18a29d0f7214a29e4a51d1425864fb294d"
+    },
+    "/data/data/com.termux/files/home/.local/bin/vsvg.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "514499044ba40af4ea9ca19e985f558bd1465ce2daf99152b53bd38ef3116367"
+    },
+    "/data/data/com.termux/files/home/.local/bin/watch_here.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "e589dd74006fd7cb5a62e70d2adf9720289a738be17dbbe5318caa904fec1b84"
+    },
+    "/data/data/com.termux/files/home/.local/bin/wget2.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "2a872dcd5f4ab764d3cea049bf8e259239508db174050ec9cc6e8d29a6e9d12a"
+    },
+    "/data/data/com.termux/files/home/.local/bin/whoiser.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "a02fe7beac24451d4c7f7805d6d13655dfbdb95d737fc2a1f98c2c79e456925e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/whoport.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "4560101ce102a417f1b765daca91758268bdba51b69629c01bfcc37982e965ec"
+    },
+    "/data/data/com.termux/files/home/.local/bin/whydep.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "aeb1732a2d1ee11ae64e6164d50c55bed87e86c2b8a67bdc104899a3f7cc46e5"
+    },
+    "/data/data/com.termux/files/home/.local/bin/wp.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "7147c11735b4e72cdb518767941409eb738427b009099707e2afa0cc16a12ec0"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xentity.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "d7b77fcadfc3497fd9cf2761ea5e7ecad94baf23f5e448605da72a48704d266e"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xinfo.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "0b94f3fc747fd7a534ea7968203e76aae55ca21d3615afdccca5ebcf54ab78af"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xpy_entities.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "f107e30d6116116b4b6e22597c0afa7d2ae4a9ed73dea7258e23a48396fd7519"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xreport.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "613ec1cc16e75fddcc9cdffef0b7fae44aae745ddca5b0924a95a9ae5c243691"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xtar.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "50eb65d2416c7602aaa04c7181b2d5a5d8ac15d6d703ca7e5cd5813c5f6d9917"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xztool.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5d114a9bf2b32257ec0901d194f5774e90c9fdf3eda70c31ccb4262b57c10e42"
+    },
+    "/data/data/com.termux/files/home/.local/bin/xztools.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "5d739e46e64d204cc751ddfa5532544d522bdc8aae664656d1f5a5980ba2bea6"
+    },
+    "/data/data/com.termux/files/home/.local/bin/yap.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "f14982967776db793598cf8d92d087c39993de1fbb24f6c019da3ea5a14efb02"
+    },
+    "/data/data/com.termux/files/home/.local/bin/zfk.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "18bf806bca5755c4dd14f89956720a19bb899e198278afa064ba90a71d5bc096"
+    },
+    "/data/data/com.termux/files/home/.local/bin/zip_crack.py": {
+      "mode_hash": "99a4810b034237bb",
+      "output_hash": "9393a2b74b2017352636ef864e30e5e7b3e728f08462901305a348b61fe31938"
+    }
+  },
+  "version": 1
+}

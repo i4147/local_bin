@@ -4,13 +4,12 @@
 sr — recursive search & replace (modern Python 3.10+ / Typer rewrite).
 
 Examples:
-    sr "TODO"                          # search current dir
-    sr "TODO" src/ tests/              # explicit targets
-    sr "TODO" -r "FIXME" -t python     # replace in .py files
-    sr --python "TODO" -r "FIXME"      # legacy flag style (still works)
-    sr -w -i "hello"                   # whole-word, case-insensitive
-    sr --json "TODO" | jq              # machine-readable
-    sr -C 2 "error" -t py -t js        # grep-style context
+    sr "TODO" # search current dir sr "TODO" src/ tests/ # explicit
+    targets sr "TODO" -r "FIXME" -t python # replace in .py files sr
+    --python "TODO" -r "FIXME" # legacy flag style (still works) sr -w
+    -i "hello" # whole-word, case-insensitive sr --json "TODO" | jq #
+    machine-readable sr -C 2 "error" -t py -t js # grep-style context
+
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ from rich.console import Console
 from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
-
 
 logger.remove()
 logger.add(
@@ -155,43 +153,31 @@ class Config:
 # ------------------------------------------------------------------ helpers
 
 
-def relpath(
-    path: Path,
-) -> str:
+def relpath(path: Path) -> str:
     try:
         return str(path.resolve().relative_to(Path.cwd()))
     except ValueError:
         return str(path)
 
 
-def isbackup(
-    name: str,
-) -> bool:
+def isbackup(name: str) -> bool:
     """Return whether isbackup."""
     return bool(BACKUP_RE.search(name))
 
 
-def line_matches(
-    line: str,
-    cfg: Config,
-) -> bool:
+def line_matches(line: str, cfg: Config) -> bool:
     if cfg.eliminate and cfg.eliminate.search(line):
         return False
     hit = bool(cfg.search.search(line))
     return not hit if cfg.invert else hit
 
 
-def matches_glob(
-    name: str,
-    patterns: list[str],
-) -> bool:
+def matches_glob(name: str, patterns: list[str]) -> bool:
     """Return whether matches glob."""
     return any(fnmatch.fnmatch(name, p) for p in patterns)
 
 
-def make_console(
-    color_mode: str,
-) -> Console:
+def make_console(color_mode: str) -> Console:
     "Create console."
     if color_mode == "never":
         return Console(color_system=None, force_terminal=False, highlight=False)
@@ -200,10 +186,7 @@ def make_console(
     return Console(highlight=False)
 
 
-def highlight_matches(
-    line: str,
-    pattern: re.Pattern,
-) -> Text:
+def highlight_matches(line: str, pattern: re.Pattern) -> Text:
     """Highlight matches."""
     text = Text()
     last = 0
@@ -217,12 +200,7 @@ def highlight_matches(
     return text
 
 
-def print_match_line(
-    lineno: int,
-    line: str,
-    cfg: Config,
-    console: Console,
-) -> None:
+def print_match_line(lineno: int, line: str, cfg: Config, console: Console) -> None:
     "Print match line."
     if len(line) > cfg.output_limit:
         console.print(f"[dim]{lineno}:[/dim]LINE IS TOO LONG (>{cfg.output_limit})")
@@ -236,12 +214,7 @@ def print_match_line(
     console.print(out)
 
 
-def print_context_line(
-    lineno: int,
-    line: str,
-    cfg: Config,
-    console: Console,
-) -> None:
+def print_context_line(lineno: int, line: str, cfg: Config, console: Console) -> None:
     "Print context line."
     if len(line) > cfg.output_limit:
         return
@@ -251,12 +224,7 @@ def print_context_line(
     console.print(out)
 
 
-def print_only_matching(
-    lineno: int,
-    line: str,
-    cfg: Config,
-    console: Console,
-) -> None:
+def print_only_matching(lineno: int, line: str, cfg: Config, console: Console) -> None:
     "Print only matching."
     for m in cfg.search.finditer(line):
         out = Text()
@@ -268,10 +236,7 @@ def print_only_matching(
 # ------------------------------------------------------------- walk / filter
 
 
-def should_process_file(
-    fname: str,
-    cfg: Config,
-) -> bool:
+def should_process_file(fname: str, cfg: Config) -> bool:
     """Return whether should process file."""
     if isbackup(fname):
         return False
@@ -289,10 +254,7 @@ def should_process_file(
     return not (cfg.allow_exts and ext not in cfg.allow_exts)
 
 
-def should_enter_dir(
-    dirname: str,
-    cfg: Config,
-) -> bool:
+def should_enter_dir(dirname: str, cfg: Config) -> bool:
     """Return whether should enter dir."""
     if not cfg.no_ignore and dirname in IGNORE_DIRS:
         return False
@@ -305,9 +267,7 @@ def should_enter_dir(
     return not matches_glob(dirname + "/", cfg.ignore_file_patterns)
 
 
-def iter_files(
-    cfg: Config,
-) -> Iterator[Path]:
+def iter_files(cfg: Config) -> Iterator[Path]:
     "Yield files from the supplied input."
     for target in cfg.targets:
         try:
@@ -323,10 +283,7 @@ def iter_files(
             print(f"Warning: {target} does not exist", file=sys.stderr)
 
 
-def walk_dir(
-    root: Path,
-    cfg: Config,
-):
+def walk_dir(root: Path, cfg: Config):
     "Walk dir."
     for dirpath, dirnames, filenames in os.walk(root, followlinks=cfg.follow):
         if cfg.max_depth is not None:
@@ -351,11 +308,7 @@ def walk_dir(
 # ------------------------------------------------------------------- search
 
 
-def search_file(
-    path: Path,
-    cfg: Config,
-    console: Console,
-) -> tuple[int, bool]:
+def search_file(path: Path, cfg: Config, console: Console) -> tuple[int, bool]:
     "Search for file."
     if cfg.json_output:
         return _search_file_json(path, cfg)
@@ -425,10 +378,7 @@ def search_file(
     return match_count, printed
 
 
-def _search_file_json(
-    path: Path,
-    cfg: Config,
-) -> tuple[int, bool]:
+def _search_file_json(path: Path, cfg: Config) -> tuple[int, bool]:
     match_count = 0
     try:
         with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
@@ -457,11 +407,7 @@ def _search_file_json(
 # ------------------------------------------------------------------ replace
 
 
-def replace_file(
-    path: Path,
-    cfg: Config,
-    console: Console,
-) -> int:
+def replace_file(path: Path, cfg: Config, console: Console) -> int:
     try:
         with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
             data = f.read()
@@ -515,9 +461,7 @@ def replace_file(
     return count
 
 
-def _next_backup_path(
-    path: Path,
-) -> Path | None:
+def _next_backup_path(path: Path) -> Path | None:
     for n in range(1000):
         candidate = path.with_name(f".{path.name}.{n:03d}~")
         if not candidate.exists():
@@ -528,9 +472,7 @@ def _next_backup_path(
 # ---------------------------------------------------------------------- CLI
 
 
-def _preprocess_legacy_flags(
-    argv: list[str],
-) -> list[str]:
+def _preprocess_legacy_flags(argv: list[str]) -> list[str]:
     """Rewrite --python / --nopython → --include-type=python / --exclude-type=python."""
     out = []
     for arg in argv:
@@ -828,9 +770,7 @@ def main(
         raise SystemExit(1)
 
 
-def _compile_or_die(
-    pattern: str,
-) -> re.Pattern:
+def _compile_or_die(pattern: str) -> re.Pattern:
     try:
         return re.compile(pattern)
     except re.error as e:
@@ -838,9 +778,7 @@ def _compile_or_die(
         raise SystemExit(2)
 
 
-def _load_ignore_file(
-    path: Path,
-) -> list[str]:
+def _load_ignore_file(path: Path) -> list[str]:
     patterns: list[str] = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -861,9 +799,7 @@ def _display_file_types() -> None:
         print(f"  {ftype:12s}: {', '.join(FILE_TYPES[ftype])}")
 
 
-def cli(
-    argv: list[str] | None = None,
-) -> None:
+def cli(argv: list[str] | None = None) -> None:
     """Entry point that preprocesses legacy --python / --nopython flags."""
     raw = sys.argv[1:] if argv is None else argv
     ns = build_parser().parse_args(_preprocess_legacy_flags(raw))

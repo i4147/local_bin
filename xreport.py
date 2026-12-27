@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Unified archive scanner and uncompressed-size reporter (merges xreport.py, xreport2.py, zreport.py)."
+"""
+Unified archive scanner and uncompressed-size reporter (merges
+xreport.py, xreport2.py, zreport.py).
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -20,7 +24,6 @@ import zipfile
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -165,11 +168,7 @@ def analyze_archive(path: Path) -> dict[str, Any]:
             except Exception as te:
                 if zstd is not None and ext in (".tar.zst", ".tzst"):
                     dec: Any = zstd.ZstdDecompressor()
-                    with (
-                        open(path, "rb") as f,
-                        dec.stream_reader(f) as sr,
-                        tarfile.open(fileobj=sr, mode="r|*") as tf,
-                    ):
+                    with open(path, "rb") as f, dec.stream_reader(f) as sr, tarfile.open(fileobj=sr, mode="r|*") as tf:
                         for m in tf:
                             if m.isfile():
                                 extracted += m.size
@@ -201,31 +200,13 @@ def analyze_archive(path: Path) -> dict[str, Any]:
                 except Exception as pve:
                     err = str(pve)
             if not success:
-                extracted, integrity, err = (
-                    int(size * 4.1),
-                    False,
-                    err or "7z extraction modules failed",
-                )
+                extracted, integrity, err = (int(size * 4.1), False, err or "7z extraction modules failed")
         elif ext == ".gz":
             extracted, count, integrity = _gzip_stream_size(path), 1, True
         elif ext == ".zst":
             extracted, count, integrity = _zstd_frame_size(path), 1, True
-        elif ext in (
-            ".bz2",
-            ".xz",
-            ".lz4",
-            ".br",
-            ".snappy",
-            ".bz3",
-            ".tar.bz3",
-            ".tar.snappy",
-        ):
-            ratios: dict[str, float] = {
-                ".bz2": 2.9,
-                ".xz": 3.8,
-                ".lz4": 2.4,
-                ".br": 3.1,
-            }
+        elif ext in (".bz2", ".xz", ".lz4", ".br", ".snappy", ".bz3", ".tar.bz3", ".tar.snappy"):
+            ratios: dict[str, float] = {".bz2": 2.9, ".xz": 3.8, ".lz4": 2.4, ".br": 3.1}
             extracted = int(size * ratios.get(ext, 3.0))
             count, integrity = 1, True
         else:
@@ -297,13 +278,7 @@ def extract_archive(path: Path, dest_root: Path) -> tuple[bool, str]:
         return False, str(e)
 
 
-def cmd_scan(
-    directory: str,
-    auto_extract: bool,
-    banner: bool,
-    verbose: bool,
-    as_json: bool,
-) -> int:
+def cmd_scan(directory: str, auto_extract: bool, banner: bool, verbose: bool, as_json: bool) -> int:
     """Run the scan subcommand."""
     root: Path = Path(directory).resolve()
     if as_json:
@@ -444,10 +419,7 @@ def _h_7z(path: Path) -> tuple[int | None, str | None]:
     if py7zr is not None:
         try:
             with py7zr.SevenZipFile(path, "r") as z:
-                return (
-                    sum(f.uncompressed for f in z.list() if f.uncompressed is not None),
-                    None,
-                )
+                return (sum(f.uncompressed for f in z.list() if f.uncompressed is not None), None)
         except Exception:
             pass
     if pylzma is not None:
@@ -500,8 +472,7 @@ def cmd_sizes(directory: str) -> int:
         if any(part in SKIP_DIRS for part in p.parts):
             continue
         handler: tuple[str, _SizeHandler] | None = next(
-            ((name, fn) for ext, (name, fn) in SIZE_HANDLERS.items() if p.name.endswith(ext)),
-            None,
+            ((name, fn) for ext, (name, fn) in SIZE_HANDLERS.items() if p.name.endswith(ext)), None
         )
         if handler is None:
             continue
@@ -542,20 +513,13 @@ def cmd_sizes(directory: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
     parser = argparse.ArgumentParser(
-        prog="xreport",
-        description="Unified archive scanner and uncompressed-size reporter.",
+        prog="xreport", description="Unified archive scanner and uncompressed-size reporter."
     )
     sub: argparse._SubParsersAction[Any] = parser.add_subparsers(dest="command")
     sp_scan: argparse.ArgumentParser = sub.add_parser(
-        "scan",
-        help="Full archive scan with integrity check + auto-extract (≈ xreport.py / xreport2.py).",
+        "scan", help="Full archive scan with integrity check + auto-extract (≈ xreport.py / xreport2.py)."
     )
-    sp_scan.add_argument(
-        "directory",
-        nargs="?",
-        default=".",
-        help="Directory to scan (default: current directory).",
-    )
+    sp_scan.add_argument("directory", nargs="?", default=".", help="Directory to scan (default: current directory).")
     sp_scan.add_argument(
         "-a",
         "--auto-extract-all",
@@ -569,28 +533,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the ASCII banner at the start of the scan (preserved from the original scripts).",
     )
     sp_scan.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Print a detail line for every archive as it is analysed.",
+        "-v", "--verbose", action="store_true", help="Print a detail line for every archive as it is analysed."
     )
-    sp_scan.add_argument(
-        "-j",
-        "--json",
-        action="store_true",
-        help="Emit the scan result as JSON and exit.",
-    )
+    sp_scan.add_argument("-j", "--json", action="store_true", help="Emit the scan result as JSON and exit.")
     sp_scan.set_defaults(func=lambda a: cmd_scan(a.directory, a.auto_extract_all, a.test_integrity, a.verbose, a.json))
     sp_sizes: argparse.ArgumentParser = sub.add_parser(
-        "sizes",
-        help="Report *accurately measured* uncompressed sizes and disk-space headroom (≈ zreport.py).",
+        "sizes", help="Report *accurately measured* uncompressed sizes and disk-space headroom (≈ zreport.py)."
     )
-    sp_sizes.add_argument(
-        "path",
-        nargs="?",
-        default=".",
-        help="Directory to scan (default: current directory).",
-    )
+    sp_sizes.add_argument("path", nargs="?", default=".", help="Directory to scan (default: current directory).")
     sp_sizes.set_defaults(func=lambda a: cmd_sizes(a.path))
     return parser
 

@@ -1,29 +1,26 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 """
-extract_assets.py — Recursively extract CSS/JS/data-URIs and other referenced
-assets from HTML files, with optional HTML rewriting.
-Core (stdlib-only):
-  - Inline <style>/<script> extraction
-  - Remote <script src> / <link rel=stylesheet> download (-r)
-  - data: URI decoding (-b)
-  - srcset parsing, @import, CSS url(), @font-face
-  - HTML rewriting with asset path substitution (--rewrite)
-  - Relative-reference resolution (--resolve-relative)
-  - Content-addressing, dedupe, global remote cache, flat/mirror layouts
-  - SSRF protection, retries, rate limiting, per-host concurrency, max-bytes
-  - Subresource-Integrity (SRI) verification, charset auto-detection
-  - JSON-LD / importmap / noscript / template / service-worker capture
-  - Manifest (JSON), checksums, JSON/CSV reports, zip archive
-Optional 3rd-party (auto-detected, silently skipped if absent):
-  - charset_normalizer / chardet  → robust encoding detection
-  - tomli / tomllib / PyYAML      → config files
-  - tqdm                          → progress bar
-  - brotli / zstandard            → br/zstd content-encoding
-  - rjsmin / rcssmin              → --minify
-  - jsbeautifier / cssbeautifier  → --beautify
-  - pathspec                      → --respect-gitignore
-Run `python extract_assets.py --help-optional` for the 3rd-party status.
+extract_assets.py — Recursively extract CSS/JS/data-URIs and other
+referenced assets from HTML files, with optional HTML rewriting.
+Core (stdlib-only): - Inline <style>/<script> extraction - Remote
+<script src> / <link rel=stylesheet> download (-r) - data: URI
+decoding (-b) - srcset parsing, @import, CSS url(), @font-face - HTML
+rewriting with asset path substitution (--rewrite) -
+Relative-reference resolution (--resolve-relative) -
+Content-addressing, dedupe, global remote cache, flat/mirror layouts -
+SSRF protection, retries, rate limiting, per-host concurrency,
+max-bytes - Subresource-Integrity (SRI) verification, charset
+auto-detection - JSON-LD / importmap / noscript / template /
+service-worker capture - Manifest (JSON), checksums, JSON/CSV reports,
+zip archive Optional 3rd-party (auto-detected, silently skipped if
+absent): - charset_normalizer / chardet → robust encoding detection -
+tomli / tomllib / PyYAML → config files - tqdm → progress bar - brotli
+/ zstandard → br/zstd content-encoding - rjsmin / rcssmin → --minify -
+jsbeautifier / cssbeautifier → --beautify - pathspec →
+--respect-gitignore Run `python extract_assets.py --help-optional` for
+the 3rd-party status.
+
 """
 
 from __future__ import annotations
@@ -56,7 +53,6 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
-
 
 try:
     import tomllib as _toml
@@ -182,9 +178,7 @@ def parse_data_uri(uri: str) -> tuple[str, bytes] | None:
 def find_attr_value_span(tag_text: str, attr_name: str) -> tuple[int, int, str] | None:
     """Return (start, end, quote) of attr_name's value inside tag_text."""
     pat = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(attr_name)}\s*=\s*"
-        r'(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-        re.IGNORECASE,
+        rf"(?<![A-Za-z0-9_-]){re.escape(attr_name)}\s*=\s*" r'(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))', re.IGNORECASE
     )
     m = pat.search(tag_text)
     if not m:
@@ -493,13 +487,7 @@ class AssetStore:
         return self.root / stem
 
     def allocate(
-        self,
-        page_dir: Path,
-        bucket: str,
-        name: str,
-        content: bytes | None = None,
-        *,
-        url: str | None = None,
+        self, page_dir: Path, bucket: str, name: str, content: bytes | None = None, *, url: str | None = None
     ) -> Path:
         if url and self.opts.global_remote_cache:
             with self._lock:
@@ -762,15 +750,7 @@ class HtmlExtractor(HTMLParser):
             return t in allow or (t == "" and "" in allow)
         return t in _JS_LIKE_TYPES or t.startswith("text/") or "/" in t
 
-    def _record_ref(
-        self,
-        tag: str,
-        tag_text: str,
-        tag_start: int,
-        attrs: dict[str, str],
-        attr: str,
-        kind: str,
-    ) -> None:
+    def _record_ref(self, tag: str, tag_text: str, tag_start: int, attrs: dict[str, str], attr: str, kind: str) -> None:
         val = attrs.get(attr)
         if not val:
             return
@@ -795,9 +775,7 @@ class HtmlExtractor(HTMLParser):
 
     def _scan_data_uris(self, tag_text: str, tag_start: int) -> None:
         for m in re.finditer(
-            r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""",
-            tag_text,
-            re.IGNORECASE,
+            r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""", tag_text, re.IGNORECASE
         ):
             uri = m.group("v")
             parsed = parse_data_uri(uri)
@@ -819,11 +797,7 @@ class HtmlExtractor(HTMLParser):
                     quote=m.group("q"),
                 )
             )
-        for m in re.finditer(
-            r"""srcset\s*=\s*(?P<q>["'])(?P<v>[^"']*data:[^"']*)(?P=q)""",
-            tag_text,
-            re.IGNORECASE,
-        ):
+        for m in re.finditer(r"""srcset\s*=\s*(?P<q>["'])(?P<v>[^"']*data:[^"']*)(?P=q)""", tag_text, re.IGNORECASE):
             srcset = m.group("v")
             base = tag_start + m.start("v")
             cursor = 0
@@ -900,12 +874,9 @@ class HtmlExtractor(HTMLParser):
             if "stylesheet" in rel:
                 self._record_ref(tag, tag_text, start, a, "href", "css")
             elif self.opts.preload and any(r in rel for r in ("preload", "modulepreload", "prefetch")):
-                kind = {
-                    "script": "js",
-                    "style": "css",
-                    "font": "font",
-                    "image": "media",
-                }.get((a.get("as") or "").lower(), "other")
+                kind = {"script": "js", "style": "css", "font": "font", "image": "media"}.get(
+                    (a.get("as") or "").lower(), "other"
+                )
                 self._record_ref(tag, tag_text, start, a, "href", kind)
             elif self.opts.favicon and any(r in rel for r in ("icon", "shortcut icon", "apple-touch-icon")):
                 self._record_ref(tag, tag_text, start, a, "href", "favicon")
@@ -961,15 +932,7 @@ class HtmlExtractor(HTMLParser):
                 continue
             cursor = idx + len(url)
             self.refs.append(
-                Ref(
-                    url=url,
-                    kind="media",
-                    tag=tag,
-                    attr=attr,
-                    start=start + idx,
-                    end=start + idx + len(url),
-                    quote='"',
-                )
+                Ref(url=url, kind="media", tag=tag, attr=attr, start=start + idx, end=start + idx + len(url), quote='"')
             )
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -1039,31 +1002,11 @@ class HtmlExtractor(HTMLParser):
                 imports, urls = scan_css_refs(content)
                 if self.opts.css_imports:
                     for u in imports:
-                        self.refs.append(
-                            Ref(
-                                url=u,
-                                kind="css",
-                                tag="style",
-                                attr="url",
-                                start=-1,
-                                end=-1,
-                                quote='"',
-                            )
-                        )
+                        self.refs.append(Ref(url=u, kind="css", tag="style", attr="url", start=-1, end=-1, quote='"'))
                 if self.opts.css_urls or self.opts.webfonts:
                     for u in urls:
                         k = "font" if self.opts.webfonts else "media"
-                        self.refs.append(
-                            Ref(
-                                url=u,
-                                kind=k,
-                                tag="style",
-                                attr="url",
-                                start=-1,
-                                end=-1,
-                                quote='"',
-                            )
-                        )
+                        self.refs.append(Ref(url=u, kind=k, tag="style", attr="url", start=-1, end=-1, quote='"'))
         else:
             self._script_idx += 1
             self.inline_js.append(
@@ -1079,15 +1022,7 @@ class HtmlExtractor(HTMLParser):
             if self.opts.serviceworkers:
                 for m in _SW_REGISTER_RE.finditer(content):
                     self.refs.append(
-                        Ref(
-                            url=m.group("url"),
-                            kind="other",
-                            tag="script",
-                            attr="sw",
-                            start=-1,
-                            end=-1,
-                            quote='"',
-                        )
+                        Ref(url=m.group("url"), kind="other", tag="script", attr="sw", start=-1, end=-1, quote='"')
                     )
             if self.opts.sourcemaps:
                 for m in _SOURCEMAP_RE.finditer(content):
@@ -1146,13 +1081,7 @@ class PageProcessor:
             self.store.write(p, merged.encode("utf-8"))
             first = result.inline_css[0]
             _fill_inline_paths(
-                result.inline_css,
-                p,
-                source,
-                self._out_path_for(html_path),
-                self.opts,
-                edits,
-                concat_anchor=first,
+                result.inline_css, p, source, self._out_path_for(html_path), self.opts, edits, concat_anchor=first
             )
             for blk in result.inline_css[1:]:
                 edits.append(Edit(blk.start, blk.end, ""))
@@ -1272,12 +1201,7 @@ class PageProcessor:
             edits.append(Edit(ref.start, ref.end, href))
 
     def _fetch_remotes(
-        self,
-        refs: list[Ref],
-        html_path: Path,
-        page_dir: Path,
-        edits: list[Edit],
-        result: PageResult,
+        self, refs: list[Ref], html_path: Path, page_dir: Path, edits: list[Edit], result: PageResult
     ) -> None:
         fetcher = self.fetcher
         assert fetcher is not None
@@ -1296,13 +1220,7 @@ class PageProcessor:
                 base = Path(urllib.parse.urlparse(ref.url).path).name
                 if not base:
                     base = f"remote{_ext_for_mime(mime)}"
-                p = self.store.allocate(
-                    page_dir,
-                    "remote",
-                    f"{_short_hash(ref.url)}_{base}",
-                    data,
-                    url=ref.url,
-                )
+                p = self.store.allocate(page_dir, "remote", f"{_short_hash(ref.url)}_{base}", data, url=ref.url)
                 self.store.write(p, data)
                 ref.saved_path = p
             except Exception as e:
@@ -1336,13 +1254,7 @@ def _fill_inline_paths(
     """Used for --concat-style: rewrite the first block, blanks the rest."""
     if opts.rewrite:
         href = rel_href(out_html, path)
-        edits.append(
-            Edit(
-                concat_anchor.start,
-                concat_anchor.end,
-                f'<link rel="stylesheet" href="{href}">',
-            )
-        )
+        edits.append(Edit(concat_anchor.start, concat_anchor.end, f'<link rel="stylesheet" href="{href}">'))
 
 
 def discover_html_files(opts: Options) -> list[Path]:
@@ -1500,19 +1412,7 @@ def write_report(path: Path, fmt: str, pages: list[PageResult]) -> None:
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", newline="") as f:
-            w = csv.DictWriter(
-                f,
-                fieldnames=[
-                    "page",
-                    "kind",
-                    "source",
-                    "url",
-                    "path",
-                    "size",
-                    "sha256",
-                    "error",
-                ],
-            )
+            w = csv.DictWriter(f, fieldnames=["page", "kind", "source", "url", "path", "size", "sha256", "error"])
             w.writeheader()
             for r in rows:
                 w.writerow(r)
@@ -1553,37 +1453,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("root", nargs="?", default=".", help="root directory to scan")
     p.add_argument("-o", "--out", default="assets", help="assets output dir")
-    p.add_argument(
-        "-r",
-        "--remote",
-        action="store_true",
-        help="download remote <script src> / <link rel=stylesheet>",
-    )
-    p.add_argument(
-        "-b",
-        "--base64",
-        dest="extract_b64",
-        action="store_true",
-        help="decode data: URIs into files",
-    )
+    p.add_argument("-r", "--remote", action="store_true", help="download remote <script src> / <link rel=stylesheet>")
+    p.add_argument("-b", "--base64", dest="extract_b64", action="store_true", help="decode data: URIs into files")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument(
-        "--help-optional",
-        action="store_true",
-        help="show optional 3rd-party library status",
-    )
+    p.add_argument("--help-optional", action="store_true", help="show optional 3rd-party library status")
     g = p.add_argument_group("selection")
     g.add_argument("-i", "--include", action="append", default=[], metavar="GLOB")
     g.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB")
     g.add_argument("-m", "--max-depth", type=int, default=0)
     g.add_argument("-E", "--exts", default=".html,.htm,.xhtml,.shtml")
-    g.add_argument(
-        "-n",
-        "--no-follow-symlinks",
-        dest="follow_symlinks",
-        action="store_false",
-        default=True,
-    )
+    g.add_argument("-n", "--no-follow-symlinks", dest="follow_symlinks", action="store_false", default=True)
     g.add_argument("-R", "--respect-gitignore", action="store_true")
     g = p.add_argument_group("inline extraction")
     g.add_argument("-N", "--no-inline-styles", action="store_true")
@@ -1606,12 +1485,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="include JSON-LD blocks in .js extraction",
     )
     g.add_argument("-A", "--extract-importmap", action="store_true")
-    g.add_argument(
-        "-I",
-        "--script-types",
-        default="",
-        help="comma-separated type= allow-list for inline scripts",
-    )
+    g.add_argument("-I", "--script-types", default="", help="comma-separated type= allow-list for inline scripts")
     g = p.add_argument_group("remote fetching")
     g.add_argument("-l", "--allow-host", default="", help="comma-separated host allow-list (blocks SSRF)")
     g.add_argument("-d", "--deny-private-ips", action="store_true")
@@ -1630,13 +1504,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     g.add_argument("-D", "--ca-bundle", default="")
     g.add_argument("-K", "--sri-check", action="store_true")
     g.add_argument("-g", "--strip-integrity", action="store_true")
-    g.add_argument(
-        "-f",
-        "--no-referer-from-page",
-        dest="referer_from_page",
-        action="store_false",
-        default=True,
-    )
+    g.add_argument("-f", "--no-referer-from-page", dest="referer_from_page", action="store_false", default=True)
     g.add_argument("-Q", "--no-quiet-404", dest="quiet_404", action="store_false", default=True)
     g = p.add_argument_group("extra asset classes")
     g.add_argument("-F", "--favicon", action="store_true")
@@ -1655,17 +1523,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("data URIs")
     g.add_argument("--data-min", type=int, default=0)
     g.add_argument("--data-max", type=int, default=0)
-    g.add_argument(
-        "--data-keep-small",
-        action="store_true",
-        help="keep small data URIs inline when --rewrite is used",
-    )
+    g.add_argument("--data-keep-small", action="store_true", help="keep small data URIs inline when --rewrite is used")
     g = p.add_argument_group("HTML rewrite")
-    g.add_argument(
-        "--rewrite",
-        action="store_true",
-        help="emit <stem>.extracted.html with asset paths substituted",
-    )
+    g.add_argument("--rewrite", action="store_true", help="emit <stem>.extracted.html with asset paths substituted")
     g.add_argument("--rewrite-inplace", action="store_true")
     g.add_argument("--rewrite-suffix", default=".extracted")
     g.add_argument("--resolve-relative", action="store_true")
@@ -1847,7 +1707,7 @@ def _print_optional_status() -> None:
         ("pathspec", _pathspec is not None, "--respect-gitignore"),
     ]
     print(f"{'library':<32} {'status':<10} feature")
-    print("-" * 72)
+    print("-" * 40)
     for name, ok, feat in rows:
         print(f"{name:<32} {'OK' if ok else 'missing':<10} {feat}")
 

@@ -1,24 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""A file-first prompt runner and evaluator for Python 3.11+.
+"""
+A file-first prompt runner and evaluator for Python 3.11+.
 
-Prompt directory layout:
-  prompts/<name>/prompt.md
-  prompts/<name>/meta.yaml                 # optional
-  prompts/<name>/cases/<case>.md
-  prompts/<name>/cases/<case>.expected.md  # optional
-  prompts/<name>/cases/<case>.yaml         # optional assertions
+Prompt directory layout: prompts/<name>/prompt.md
+prompts/<name>/meta.yaml # optional prompts/<name>/cases/<case>.md
+prompts/<name>/cases/<case>.expected.md # optional
+prompts/<name>/cases/<case>.yaml # optional assertions
 
-YAML front matter in prompt.md is optional:
-  ---
-  model: ollama:llama3.1:8b-instruct-q4_K_M
-  temperature: 0
-  max_tokens: 512
-  system: You are a helpful assistant.
-  ---
+YAML front matter in prompt.md is optional: --- model:
+ollama:llama3.1:8b-instruct-q4_K_M temperature: 0 max_tokens: 512
+system: You are a helpful assistant. ---
 
-Supported template syntax: {{name}}, {{name:-default}}, {{> include.md}}.
+Supported template syntax: {{name}}, {{name:-default}}, {{>
+include.md}}.
 There is deliberately no conditional template syntax.
+
 """
 
 from __future__ import annotations
@@ -39,7 +36,6 @@ from typing import Any
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-
 
 try:
     import yaml
@@ -277,11 +273,7 @@ def provider_completion(
         request = urllib.request.Request(
             "https://api.anthropic.com/v1/messages",
             data=json.dumps(payload).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "x-api-key": key,
-                "anthropic-version": "2023-06-01",
-            },
+            headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
             method="POST",
         )
     else:
@@ -354,15 +346,7 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
                 passed = not missing and not present
                 detail = f"missing={missing}; forbidden_present={present}"
             elif kind == "refusal":
-                markers = check.get(
-                    "phrases",
-                    [
-                        "as an ai",
-                        "i can't help",
-                        "i cannot help",
-                        "i'm unable to help",
-                    ],
-                )
+                markers = check.get("phrases", ["as an ai", "i can't help", "i cannot help", "i'm unable to help"])
                 found = [p for p in markers if str(p).lower() in output.lower()]
                 should_refuse = bool(check.get("should_refuse", False))
                 passed = bool(found) == should_refuse
@@ -417,11 +401,7 @@ def run_one(
     }
     version = prompt.version
     cache_key = sha(
-        json.dumps(
-            [rendered_system, rendered_user, model, params, version],
-            sort_keys=True,
-            ensure_ascii=False,
-        )
+        json.dumps([rendered_system, rendered_user, model, params, version], sort_keys=True, ensure_ascii=False)
     )
     cache = load_cache(cache_path)
     started = time.perf_counter()
@@ -430,12 +410,7 @@ def run_one(
         result = cache[cache_key]
     else:
         result = provider_completion(
-            model,
-            rendered_system,
-            rendered_user,
-            params["temperature"],
-            params["max_tokens"],
-            params["stop"],
+            model, rendered_system, rendered_user, params["temperature"], params["max_tokens"], params["stop"]
         )
         if use_cache:
             with _cache_lock:
@@ -551,12 +526,7 @@ def execute_eval(
 def git(*args: str, cwd: Path) -> str:
     try:
         result = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            check=True,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            ["git", *args], cwd=cwd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         return result.stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
@@ -665,11 +635,7 @@ def command_diff(args: argparse.Namespace) -> int:
     old_rendered = re.sub(r"{{\s*([A-Za-z_][A-Za-z0-9_]*)\s*}}", r"<\1>", old_rendered)
     new_rendered = re.sub(r"{{\s*([A-Za-z_][A-Za-z0-9_]*)\s*}}", r"<\1>", new_rendered)
     diff = difflib.unified_diff(
-        old_rendered.splitlines(),
-        new_rendered.splitlines(),
-        fromfile=old_ref,
-        tofile=new_ref,
-        lineterm="",
+        old_rendered.splitlines(), new_rendered.splitlines(), fromfile=old_ref, tofile=new_ref, lineterm=""
     )
     print("\n".join(diff) or "(no rendered prompt changes)")
     changed_meta = sorted(k for k in set(old_front) | set(new_front) if old_front.get(k) != new_front.get(k))

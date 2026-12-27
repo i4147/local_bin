@@ -1,83 +1,76 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""monolith.py -- save a complete web page as a single self-contained HTML file.
+"""
+monolith.py -- save a complete web page as a single self-contained
+HTML file.
 
-A pure-stdlib Python 3.12+ port of the Rust ``monolith`` utility
-(https://github.com/Y2Z/monolith). All CSS, JavaScript, images, fonts,
-audio, video, favicons and (recursively) iframe contents are inlined as
-``data:`` URIs or inline elements, producing one portable ``.html`` file
-with no external resource references.
+A pure-stdlib Python 3.12+ port of the Rust monolith utility
+(https://github.com/Y2Z/monolith).
+All CSS, JavaScript, images, fonts, audio, video, favicons and
+(recursively) iframe contents are inlined as data: URIs or inline
+elements, producing one portable .html file with no external
+resource references.
 
-Example usage
--------------
-CLI::
+Example usage ------------- CLI::
 
-    python monolith.py https://example.com -o example.html
-    python monolith.py https://example.com            # -> stdout
-    cat page.html | python monolith.py - -o out.html  # read from stdin
-    python -m monolith https://example.com -o out.html --no-js --no-css
+python monolith.py https://example.com -o example.html python
+monolith.py https://example.com # -> stdout cat page.html | python
+monolith.py - -o out.html # read from stdin python -m monolith
+https://example.com -o out.html --no-js --no-css
 
 Library::
 
-    from monolith import Monolith
+from monolith import Monolith
 
-    m = Monolith("https://example.com").no_js().no_css().timeout(30).user_agent("monolith-py/2.0")
-    if m.ok():
-        m.save("example.html")
-    else:
-        print("failed:", m.error)
+m =
+Monolith("https://example.com").no_js().no_css().timeout(30).user_agent("monolith-py/2.0")
+if m.ok(): m.save("example.html") else: print("failed:", m.error)
 
-    # local HTML, no network:
-    m2 = Monolith.from_string("<html>...</html>", base_url="https://x/")
-    m2.ok()
-    print(m2.html)
+# local HTML, no network: m2 =
+Monolith.from_string("<html>...</html>", base_url="https://x/")
+m2.ok() print(m2.html)
 
 Upstream flag -> argparse flag mapping
---------------------------------------
-    -o/--output        -> -o/--output
-    -i  remove images  -> -i/--no-images
-    -s  exclude styles -> -s/--no-css        (DESIGN NOTE: long renamed)
-    -j  exclude JS     -> -j/--no-js
-    -f  exclude fonts  -> -f/--no-fonts
-    -I  isolate        -> -I/--isolate
-    -M  no timestamp   -> -M/--no-metadata
-    -q  quiet          -> -q/--silent        (DESIGN NOTE: -s taken by styles)
-    -t  timeout        -> -t/--timeout
-    -u  user-agent     -> -u/--user-agent
-    -b  base URL       -> -b/--base-url
-    -E  encoding       -> -E/--encoding      (DESIGN NOTE: -e is ignore-errors)
-    -e  ignore errors  -> -e/--ignore-network-errors
-    -k  insecure TLS   -> -k/--insecure
-    -D  make dirs      -> -D/--make-dirs
-    -V  version        -> -V/--version
-    (extension)        -> -a/--no-audio      (Python extension; -a free upstream)
-    (extension)        -> -F/--no-frames     (Python extension; -F free upstream)
-    (extension)        -> -l/--no-links      (Python extension; -l free upstream)
-    (extension)        -> -v/--no-video      (Python extension; -v free upstream)
-    (extension)        -> --no-color         (long-only; upstream -C is cookies)
+-------------------------------------- -o/--output -> -o/--output -i
+remove images -> -i/--no-images -s exclude styles -> -s/--no-css
+(DESIGN NOTE: long renamed) -j exclude JS -> -j/--no-js -f exclude
+fonts -> -f/--no-fonts -I isolate -> -I/--isolate -M no timestamp ->
+-M/--no-metadata -q quiet -> -q/--silent (DESIGN NOTE: -s taken by
+styles) -t timeout -> -t/--timeout -u user-agent -> -u/--user-agent -b
+base URL -> -b/--base-url -E encoding -> -E/--encoding (DESIGN NOTE:
+-e is ignore-errors) -e ignore errors -> -e/--ignore-network-errors -k
+insecure TLS -> -k/--insecure -D make dirs -> -D/--make-dirs -V
+version -> -V/--version (extension) -> -a/--no-audio (Python
+extension; -a free upstream) (extension) -> -F/--no-frames (Python
+extension; -F free upstream) (extension) -> -l/--no-links (Python
+extension; -l free upstream) (extension) -> -v/--no-video (Python
+extension; -v free upstream) (extension) -> --no-color (long-only;
+upstream -C is cookies)
 
-Not yet ported (require extra deps / a CSS-selector engine / a browser):
-    -B browser render, -C cookies, -d/-W domain allow/deny, -m MHTML,
-    -n noscript extraction, -r/-w selector remove/wipe, -R reader mode.
+Not yet ported (require extra deps / a CSS-selector engine / a
+browser): -B browser render, -C cookies, -d/-W domain allow/deny, -m
+MHTML, -n noscript extraction, -r/-w selector remove/wipe, -R reader
+mode.
 
-Design notes
-------------
-* ``.html`` returns ``str`` (UTF-8 decoded). ``.data`` returns ``bytes``
-  (encoded with ``--encoding`` or UTF-8 by default).
-* Asset fetch failures are fatal by default (mirrors upstream). Pass
-  ``--ignore-network-errors`` / ``.ignore_network_errors(True)`` to skip
-  bad assets and still produce a document. Main-document fetch failure
-  is always fatal.
-* Iframes are recursively inlined up to ``DEPTH_LIMIT`` (5) levels; the
-  iframe element is replaced by the processed content of its document.
-* CSS ``@import`` is inlined recursively (media queries on @import are
-  dropped -- documented limitation). ``url(...)`` in CSS and inline
-  ``style=""`` attributes is rewritten to ``data:`` URIs.
-* Output is deterministic for a fixed input: attribute order is preserved
-  from the source, data URIs are base64 (no whitespace), and the metadata
-  timestamp can be disabled with ``--no-metadata``.
-* Only the Python standard library is used. The fetcher is a swappable
-  callable (``fetcher=``) so tests can inject fakes with no network.
+Design notes ------------ * .html returns str (UTF-8 decoded).
+.data returns bytes (encoded with --encoding or UTF-8 by
+default). * Asset fetch failures are fatal by default (mirrors
+upstream).
+Pass --ignore-network-errors / .ignore_network_errors(True) to
+skip bad assets and still produce a document.
+Main-document fetch failure is always fatal. * Iframes are recursively
+inlined up to DEPTH_LIMIT (5) levels; the iframe element is
+replaced by the processed content of its document. * CSS @import
+is inlined recursively (media queries on @import are dropped --
+documented limitation).
+url(...) in CSS and inline style="" attributes is rewritten to
+data: URIs. * Output is deterministic for a fixed input: attribute
+order is preserved from the source, data URIs are base64 (no
+whitespace), and the metadata timestamp can be disabled with
+--no-metadata. * Only the Python standard library is used.
+The fetcher is a swappable callable (fetcher=) so tests can inject
+fakes with no network.
+
 """
 
 from __future__ import annotations
@@ -100,7 +93,6 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -156,9 +148,7 @@ _EXT_MIME: dict[str, str] = {
 
 # @import "x"; | @import url("x"); | @import url(x);  (optionally w/ media)
 _CSS_IMPORT_RE = re.compile(
-    r'@import\s+(?:url\(\s*["\']?([^"\')\s]+)["\']?\s*\)|["\']([^"\']+)["\'])'
-    r"[^;]*;?",
-    re.IGNORECASE,
+    r'@import\s+(?:url\(\s*["\']?([^"\')\s]+)["\']?\s*\)|["\']([^"\']+)["\'])' r"[^;]*;?", re.IGNORECASE
 )
 # url("x") | url('x') | url(x)
 _CSS_URL_RE = re.compile(r'url\(\s*(["\']?)([^"\')]+)\1\s*\)', re.IGNORECASE)
@@ -182,11 +172,7 @@ def _is_font(mime: str) -> bool:
     return (
         mime.startswith("font/")
         or "font" in mime
-        or mime
-        in (
-            "application/vnd.ms-fontobject",
-            "application/x-font-ttf",
-        )
+        or mime in ("application/vnd.ms-fontobject", "application/x-font-ttf")
     )
 
 
@@ -249,14 +235,7 @@ class AssetFetchError(Exception):
     """Raised when an asset fetch fails and ``ignore_network_errors`` is off."""
 
 
-def default_fetcher(
-    url: str,
-    *,
-    timeout: float,
-    user_agent: str,
-    insecure: bool,
-    ctx: Monolith,
-) -> FetchResult:
+def default_fetcher(url: str, *, timeout: float, user_agent: str, insecure: bool, ctx: Monolith) -> FetchResult:
     """Default network fetcher built on :mod:`urllib.request`."""
     if not url.startswith(("http://", "https://", "file://", "ftp://")):
         # Bare existing file path -> file URI; otherwise assume http.
@@ -479,11 +458,7 @@ class _Rewriter(HTMLParser):
         return f"<style{attr_str}>"
 
     def _handle_media(self, tag: str, attrs: Iterable[Any], sc: Any, kind: Any, url_attrs: Any) -> str | None:
-        flag = {
-            "images": self.ctx._no_images,
-            "video": self.ctx._no_video,
-            "audio": self.ctx._no_audio,
-        }[kind]
+        flag = {"images": self.ctx._no_images, "video": self.ctx._no_video, "audio": self.ctx._no_audio}[kind]
         if flag:
             return None
         new = []
@@ -551,11 +526,7 @@ class _Rewriter(HTMLParser):
         return (" " + " ".join(parts)) if parts else ""
 
     def _render(self, tag: str, attrs: Any, self_closing: bool) -> str:
-        return "<{}{}{}>".format(
-            tag,
-            self._render_attrs(attrs),
-            " /" if self_closing else "",
-        )
+        return "<{}{}{}>".format(tag, self._render_attrs(attrs), " /" if self_closing else "")
 
 
 # --------------------------------------------------------------------------- #
@@ -749,13 +720,7 @@ class Monolith:
             self._ok = False
 
     def _fetch_main(self, url: str) -> FetchResult:
-        return self._fetcher(
-            url,
-            timeout=self._timeout,
-            user_agent=self._user_agent,
-            insecure=self._insecure,
-            ctx=self,
-        )
+        return self._fetcher(url, timeout=self._timeout, user_agent=self._user_agent, insecure=self._insecure, ctx=self)
 
     def _fetch_bytes(self, url: str) -> bytes | None:
         """Fetch ``url`` bytes. Returns ``None`` if skipped (ignore-errors)."""
@@ -763,11 +728,7 @@ class Monolith:
             return self._visited_assets[url]
         try:
             res = self._fetcher(
-                url,
-                timeout=self._timeout,
-                user_agent=self._user_agent,
-                insecure=self._insecure,
-                ctx=self,
+                url, timeout=self._timeout, user_agent=self._user_agent, insecure=self._insecure, ctx=self
             )
         except Exception as exc:
             if self._ignore_network_errors:

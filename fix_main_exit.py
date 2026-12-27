@@ -2,6 +2,7 @@
 # optimize this code for speed & termyx env
 # extend it to cover other syntaxes that develipers use in stead of sys.exit(main()), like main() and
 from __future__ import annotations
+
 with contextlib.suppress(SystemExit):
     SystemExit(main())
 # also report scripts in '.' that dont have main guard
@@ -20,7 +21,6 @@ import libcst.matchers as m
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
-
 
 # Initialize Rich Console
 console = Console()
@@ -93,31 +93,14 @@ class MainGuardTransformer(cst.CSTTransformer):
             m.Expr(
                 value=m.Call(
                     func=m.Attribute(value=m.Name("sys"), attr=m.Name("exit")),
-                    args=[
-                        m.Arg(
-                            value=m.Call(
-                                func=m.Name("main"),
-                                args=[],
-                            )
-                        )
-                    ],
+                    args=[m.Arg(value=m.Call(func=m.Name("main"), args=[]))],
                 )
             ),
         )
 
     def _make_raise_systemexit(self, original: cst.SimpleStatementLine) -> cst.SimpleStatementLine:
         raise_stmt = cst.Raise(
-            exc=cst.Call(
-                func=cst.Name("SystemExit"),
-                args=[
-                    cst.Arg(
-                        value=cst.Call(
-                            func=cst.Name("main"),
-                            args=[],
-                        )
-                    )
-                ],
-            )
+            exc=cst.Call(func=cst.Name("SystemExit"), args=[cst.Arg(value=cst.Call(func=cst.Name("main"), args=[]))])
         )
         return original.with_changes(body=[raise_stmt])
 

@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Back up and restore a Termux environment across devices.
+"""
+Back up and restore a Termux environment across devices.
 
-CLI entry point; creates tar backups, can upload them to Google Drive, and
-installs its dependencies on demand."""
+CLI entry point; creates tar backups, can upload them to Google Drive,
+and installs its dependencies on demand.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -27,7 +30,6 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -233,19 +235,10 @@ def install_packages(pkg_list: list[str], console: Console) -> None:
 
 
 def create_archive(
-    source_path: Path,
-    archive_path: Path,
-    compression: str,
-    excludes: list[str],
-    label: str,
-    progress: Progress,
+    source_path: Path, archive_path: Path, compression: str, excludes: list[str], label: str, progress: Progress
 ) -> Path:
     """Create archive."""
-    mode_map: dict[str, Literal["w:gz", "w:bz2", "w:xz"]] = {
-        "gz": "w:gz",
-        "bz2": "w:bz2",
-        "xz": "w:xz",
-    }
+    mode_map: dict[str, Literal["w:gz", "w:bz2", "w:xz"]] = {"gz": "w:gz", "bz2": "w:bz2", "xz": "w:xz"}
     if compression not in mode_map:
         compression = "gz"
 
@@ -479,32 +472,21 @@ class GDriveStorage:
     def upload(self, backup_dir: Path, backup_name: str, progress: Progress) -> str:
         task = progress.add_task("[cyan]Uploading to Google Drive…", total=None)
         remote = self._remote_path(backup_name)
-        subprocess.run(
-            ["rclone", "copy", str(backup_dir), remote, "--progress"],
-            check=True,
-            capture_output=True,
-        )
+        subprocess.run(["rclone", "copy", str(backup_dir), remote, "--progress"], check=True, capture_output=True)
         progress.update(task, total=1, completed=1, description="[green]Uploaded to Google Drive ✓")
         return remote
 
     def list_backups(self) -> list[dict]:
         try:
             result = subprocess.run(
-                ["rclone", "lsjson", self._remote_path(), "--dirs-only"],
-                capture_output=True,
-                text=True,
-                check=True,
+                ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
             )
             items = json.loads(result.stdout)
             backups = []
             for item in sorted(items, key=lambda x: x.get("ModTime", ""), reverse=True):
                 try:
                     r = subprocess.run(
-                        [
-                            "rclone",
-                            "cat",
-                            self._remote_path(f"{item['Name']}/manifest.json"),
-                        ],
+                        ["rclone", "cat", self._remote_path(f"{item['Name']}/manifest.json")],
                         capture_output=True,
                         text=True,
                         check=True,
@@ -519,42 +501,27 @@ class GDriveStorage:
     def download(self, backup_name: str, dest: Path, progress: Progress) -> None:
         task = progress.add_task("[cyan]Downloading from Google Drive…", total=None)
         dest.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["rclone", "copy", self._remote_path(backup_name), str(dest)],
-            check=True,
-            capture_output=True,
-        )
+        subprocess.run(["rclone", "copy", self._remote_path(backup_name), str(dest)], check=True, capture_output=True)
         progress.update(task, total=1, completed=1, description="[green]Downloaded ✓")
 
     def delete_old(self, max_keep: int) -> None:
         """Delete old."""
         try:
             result = subprocess.run(
-                ["rclone", "lsjson", self._remote_path(), "--dirs-only"],
-                capture_output=True,
-                text=True,
-                check=True,
+                ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
             )
             items = json.loads(result.stdout)
             items.sort(key=lambda x: x.get("ModTime", ""), reverse=True)
             for old in items[max_keep:]:
                 with contextlib.suppress(Exception):
-                    subprocess.run(
-                        ["rclone", "purge", self._remote_path(old["Name"])],
-                        capture_output=True,
-                        check=True,
-                    )
+                    subprocess.run(["rclone", "purge", self._remote_path(old["Name"])], capture_output=True, check=True)
         except Exception:
             pass
 
     def delete_backup(self, backup_name: str) -> None:
         """Delete backup."""
         try:
-            subprocess.run(
-                ["rclone", "purge", self._remote_path(backup_name)],
-                check=True,
-                capture_output=True,
-            )
+            subprocess.run(["rclone", "purge", self._remote_path(backup_name)], check=True, capture_output=True)
         except subprocess.CalledProcessError as e:
             msg = f"Failed to delete backup from Google Drive: {e}"
             raise RuntimeError(msg) from e
@@ -573,16 +540,10 @@ class GitHubStorage:
             sys.exit(1)
 
     def _headers(self) -> dict:
-        return {
-            "Authorization": f"token {self.token}",
-            "Accept": "application/vnd.github.v3+json",
-        }
+        return {"Authorization": f"token {self.token}", "Accept": "application/vnd.github.v3+json"}
 
     def _asset_headers(self) -> dict:
-        return {
-            "Authorization": f"token {self.token}",
-            "Accept": "application/octet-stream",
-        }
+        return {"Authorization": f"token {self.token}", "Accept": "application/octet-stream"}
 
     def _asset_url(self, asset_id: int) -> str:
         return f"{self.API}/repos/{self.repo}/releases/assets/{asset_id}"
@@ -615,11 +576,7 @@ class GitHubStorage:
         except Exception:
             pass
 
-        payload = {
-            "message": message,
-            "content": content,
-            "branch": self.branch,
-        }
+        payload = {"message": message, "content": content, "branch": self.branch}
         if sha:
             payload["sha"] = sha
 
@@ -694,8 +651,7 @@ class GitHubStorage:
                 last_err = e
                 wait = 15 * (attempt + 1)
                 progress.update(
-                    progress_task,
-                    description=f"[yellow]Retry {attempt + 1}/{self.MAX_RETRIES} ({local_path.name})...",
+                    progress_task, description=f"[yellow]Retry {attempt + 1}/{self.MAX_RETRIES} ({local_path.name})..."
                 )
                 _time.sleep(wait)
             except urllib.error.HTTPError as e:
@@ -765,14 +721,7 @@ class GitHubStorage:
                     except Exception:
                         pass
                     break
-            backups.append(
-                manifest
-                or {
-                    "name": tag,
-                    "date": rel.get("created_at", ""),
-                    "label": rel.get("name", tag),
-                }
-            )
+            backups.append(manifest or {"name": tag, "date": rel.get("created_at", ""), "label": rel.get("name", tag)})
         return backups
 
     def download(self, backup_name: str, dest: Path, progress: Progress) -> None:
@@ -798,19 +747,12 @@ class GitHubStorage:
                     with urllib.request.urlopen(req, timeout=120) as r:
                         data = r.read()
                     atomic_write(out, data)
-                    progress.update(
-                        f_task,
-                        completed=size,
-                        description=f"[green]{asset['name']} done",
-                    )
+                    progress.update(f_task, completed=size, description=f"[green]{asset['name']} done")
                     last_err = None
                     break
                 except Exception as e:
                     last_err = e
-                    progress.update(
-                        f_task,
-                        description=f"[yellow]Retry {attempt + 1}/8 ({asset['name']})...",
-                    )
+                    progress.update(f_task, description=f"[yellow]Retry {attempt + 1}/8 ({asset['name']})...")
                     _time.sleep(15 * (attempt + 1))
             if last_err:
                 msg = f"Failed to download {asset['name']} after 8 attempts: {last_err}"
@@ -833,11 +775,7 @@ class GitHubStorage:
                     for part in parts:
                         fout.write(part.read_bytes())
                         part.unlink()
-                progress.update(
-                    assemble_task,
-                    description=f"[green]Reassembled {original_name}",
-                    advance=1,
-                )
+                progress.update(assemble_task, description=f"[green]Reassembled {original_name}", advance=1)
             progress.update(assemble_task, description="[green]Chunks reassembled")
 
         progress.update(dl_task, description="[green]Downloaded from GitHub")
@@ -952,10 +890,7 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
                     "checksum": checksum,
                     "source": str(src),
                 }
-                log(
-                    "INFO",
-                    f"Archived {src} → {actual_out.name} ({human_size(actual_out.stat().st_size)})",
-                )
+                log("INFO", f"Archived {src} → {actual_out.name} ({human_size(actual_out.stat().st_size)})")
             except Exception as e:
                 console.print(f"  [red]✗ Failed to archive {src}: {e}[/red]")
                 log("ERROR", f"Archive failed for {src}: {e}")
@@ -1199,12 +1134,7 @@ def cmd_list(cfg: dict) -> None:
     console.print(f"  [bold yellow]{len(backups)} Backup(s) Found[/bold yellow]\n")
 
     for i, b in enumerate(backups, 1):
-        tbl = Table(
-            box=box.ROUNDED,
-            show_header=False,
-            padding=(0, 2),
-            title=f"[bold white]Backup #{i}[/bold white]",
-        )
+        tbl = Table(box=box.ROUNDED, show_header=False, padding=(0, 2), title=f"[bold white]Backup #{i}[/bold white]")
         tbl.add_column("Key", style="dim cyan", min_width=20)
         tbl.add_column("Value", style="bold white")
 
@@ -1214,10 +1144,7 @@ def cmd_list(cfg: dict) -> None:
         tbl.add_row("Packages", str(len(b.get("packages", []))))
         tbl.add_row("Files", str(len(b.get("files", {}))))
         tbl.add_row("Version", b.get("version", "—"))
-        tbl.add_row(
-            "Compression",
-            b.get("compression", "—").upper() if b.get("compression") else "—",
-        )
+        tbl.add_row("Compression", b.get("compression", "—").upper() if b.get("compression") else "—")
 
         files_info = b.get("files", {})
         if files_info:
@@ -1252,12 +1179,7 @@ def cmd_delete(cfg: dict, backup_name: str = "") -> None:
     table.add_column("Label", style="yellow")
 
     for i, b in enumerate(backups, 1):
-        table.add_row(
-            str(i),
-            b.get("name", "—"),
-            b.get("date", "—")[:19].replace("T", " "),
-            b.get("label", "") or "—",
-        )
+        table.add_row(str(i), b.get("name", "—"), b.get("date", "—")[:19].replace("T", " "), b.get("label", "") or "—")
 
     console.print(table)
     console.print()
@@ -1319,8 +1241,7 @@ def cmd_setup() -> None:
         console.print("  [dim]Make sure rclone is configured with a remote named[/dim] [bold]termux-sync-gdrive[/bold]")
         console.print("  [dim]Run: [/dim][white]rclone config[/white]")
         cfg["gdrive_folder_id"] = Prompt.ask(
-            "  Google Drive folder ID (leave blank for root)",
-            default=cfg.get("gdrive_folder_id", ""),
+            "  Google Drive folder ID (leave blank for root)", default=cfg.get("gdrive_folder_id", "")
         )
 
     elif cfg["storage"] == "github":
@@ -1336,11 +1257,7 @@ def cmd_setup() -> None:
         if existing_token:
             console.print("  [dim]A token is already saved. Press Enter to keep it, or paste a new one.[/dim]")
         while True:
-            val = Prompt.ask(
-                "  GitHub Personal Access Token",
-                default=existing_token,
-                password=True,
-            ).strip()
+            val = Prompt.ask("  GitHub Personal Access Token", default=existing_token, password=True).strip()
             if val:
                 cfg["github_token"] = val
                 break
@@ -1462,10 +1379,7 @@ def cmd_schedule() -> None:
     else:
         console.print("  [yellow]Auto-backup disabled.[/yellow]")
 
-    log(
-        "INFO",
-        f"Schedule updated: enabled={enable}, time={sched['hour']:02d}:{sched['minute']:02d}",
-    )
+    log("INFO", f"Schedule updated: enabled={enable}, time={sched['hour']:02d}:{sched['minute']:02d}")
 
 
 def _write_daemon_script() -> None:
@@ -1498,10 +1412,7 @@ def cmd_daemon(cfg: dict) -> None:
         if target <= now:
             target += dt.timedelta(days=1)
         sleep_sec = (target - now).total_seconds()
-        log(
-            "INFO",
-            f"Next backup in {sleep_sec / 3600:.1f}h at {target.strftime('%H:%M')}",
-        )
+        log("INFO", f"Next backup in {sleep_sec / 3600:.1f}h at {target.strftime('%H:%M')}")
         time.sleep(sleep_sec)
         log("INFO", "Auto-backup triggered by daemon")
         cfg = load_config()
@@ -1531,10 +1442,7 @@ def cmd_status(cfg: dict) -> None:
         cfg_table.add_row("Branch", cfg.get("github_branch", "main"))
     cfg_table.add_row("Compression", cfg.get("compression", "gz").upper())
     cfg_table.add_row("Max backups", str(cfg.get("max_backups", 5)))
-    cfg_table.add_row(
-        "Auto-backup",
-        "[green]ENABLED[/green]" if sched.get("enabled") else "[red]DISABLED[/red]",
-    )
+    cfg_table.add_row("Auto-backup", "[green]ENABLED[/green]" if sched.get("enabled") else "[red]DISABLED[/red]")
     if sched.get("enabled"):
         cfg_table.add_row("Schedule", f"Daily at {sched['hour']:02d}:{sched['minute']:02d}")
     cfg_table.add_row("App version", f"v{VERSION}")
@@ -1545,10 +1453,7 @@ def cmd_status(cfg: dict) -> None:
     console.print()
 
     env_table = Table(
-        box=box.ROUNDED,
-        show_header=False,
-        padding=(0, 2),
-        title="[bold yellow]Environment[/bold yellow]",
+        box=box.ROUNDED, show_header=False, padding=(0, 2), title="[bold yellow]Environment[/bold yellow]"
     )
     env_table.add_column("Tool", style="dim cyan", min_width=20)
     env_table.add_column("Status")
@@ -1652,11 +1557,7 @@ def cmd_check(target: str = "") -> None:
     TERMUX_ROOT = Path("/data/data/com.termux/files")
 
     if not target:
-        paths = [
-            ("Termux root", TERMUX_ROOT),
-            ("Home (~)", HOME),
-            ("$PREFIX", PREFIX),
-        ]
+        paths = [("Termux root", TERMUX_ROOT), ("Home (~)", HOME), ("$PREFIX", PREFIX)]
     else:
         t = target.strip()
         if t in ("~", "$HOME", "home"):
@@ -1676,10 +1577,7 @@ def cmd_check(target: str = "") -> None:
 
     sizes = {}
     with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-        transient=True,
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True
     ) as prog:
         for label, path in paths:
             task = prog.add_task(f"[dim]Scanning {label}…", total=None)
@@ -1722,10 +1620,7 @@ def _check_subdir_table(path: Path, parent_total: int) -> None:
 
     child_sizes = {}
     with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-        transient=True,
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True
     ) as prog:
         for c in children:
             task = prog.add_task(f"[dim]  {c.name}…", total=None)
@@ -1746,10 +1641,7 @@ def _check_subdir_table(path: Path, parent_total: int) -> None:
 
 
 CACHE_TARGETS: list[tuple[Any, ...]] = [
-    (
-        "$PREFIX/tmp",
-        Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr")) / "tmp",
-    ),
+    ("$PREFIX/tmp", Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr")) / "tmp"),
     ("~/.cache", Path.home() / ".cache"),
     ("~/.npm", Path.home() / ".npm"),
     ("~/.cargo/registry", Path.home() / ".cargo" / "registry"),
@@ -1822,11 +1714,7 @@ def cmd_clear_cache() -> None:
 
     console.print()
 
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    ) as prog:
+    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console) as prog:
         cleared = 0
         for label, path, size in selected:
             task = prog.add_task(f"[cyan]Clearing {label}…", total=None)
@@ -1840,12 +1728,7 @@ def cmd_clear_cache() -> None:
                                 child.unlink(missing_ok=True)
                         except Exception as e:
                             log("WARN", f"Could not remove {child}: {e}")
-                prog.update(
-                    task,
-                    total=1,
-                    completed=1,
-                    description=f"[green]{label} cleared ({human_size(size)}) ✓",
-                )
+                prog.update(task, total=1, completed=1, description=f"[green]{label} cleared ({human_size(size)}) ✓")
                 cleared += size
                 log("INFO", f"Cleared cache: {path} ({human_size(size)})")
             except Exception as e:
@@ -1869,10 +1752,7 @@ def cmd_export_config(output_path: str = "") -> None:
         safe_cfg["encrypt_password"] = "*** REDACTED ***"
 
     if not output_path:
-        output_path = Prompt.ask(
-            "  Save to file",
-            default=str(Path.home() / "termux-sync-config-export.json"),
-        )
+        output_path = Prompt.ask("  Save to file", default=str(Path.home() / "termux-sync-config-export.json"))
 
     out = Path(output_path).expanduser()
     with open(out, "w") as f:

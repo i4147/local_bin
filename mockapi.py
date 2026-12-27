@@ -1,15 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""A small spec-driven mock API server for Python 3.11+.
+"""
+A small spec-driven mock API server for Python 3.11+.
 
-Model mode:
-    python mockapi.py serve myapp.schemas:User myapp.schemas:Order
+Model mode: python mockapi.py serve myapp.schemas:User
+myapp.schemas:Order
 
-OpenAPI mode:
-    python mockapi.py serve --from-openapi openapi.yaml
+OpenAPI mode: python mockapi.py serve --from-openapi openapi.yaml
 
-Record/replay:
-    python mockapi.py serve --record capture.jsonl --proxy https://real-api.example
-    python mockapi.py serve --replay capture.jsonl
+Record/replay: python mockapi.py serve --record capture.jsonl --proxy
+https://real-api.example python mockapi.py serve --replay
+capture.jsonl
+
 """
 
 from __future__ import annotations
@@ -17,12 +18,7 @@ import argparse
 import asyncio
 import base64
 from collections import defaultdict, deque
-from datetime import (
-    date,
-    datetime,
-    time as datetime_time,
-    timezone,
-)
+from datetime import date, datetime, time as datetime_time, timezone
 from enum import Enum
 import hashlib
 import importlib
@@ -43,7 +39,6 @@ import httpx
 from pydantic import BaseModel, ValidationError
 import uvicorn
 import yaml
-
 
 HOP_BY_HOP_HEADERS: set[str] = {
     "connection",
@@ -104,14 +99,7 @@ class SampleGenerator:
                     found[key] = value
         return found
 
-    def value(
-        self,
-        annotation: Any,
-        field: Any = None,
-        *,
-        name: str = "",
-        depth: int = 0,
-    ) -> Any:
+    def value(self, annotation: Any, field: Any = None, *, name: str = "", depth: int = 0) -> Any:
         if depth > 5:
             return None
 
@@ -204,12 +192,7 @@ class SampleGenerator:
         values: dict[str, Any] = {}
         for name, field in model.model_fields.items():
             if field.is_required():
-                values[name] = self.value(
-                    field.annotation,
-                    field,
-                    name=name,
-                    depth=depth + 1,
-                )
+                values[name] = self.value(field.annotation, field, name=name, depth=depth + 1)
         try:
             return model.model_validate(values)
         except ValidationError:
@@ -286,21 +269,14 @@ class MockServer:
 
         @self.app.middleware("http")
         async def mock_middleware(request: Request, call_next: Any) -> Response:
-            if args.auth != "none" and request.url.path not in {
-                "/docs",
-                "/redoc",
-                "/openapi.json",
-            }:
+            if args.auth != "none" and request.url.path not in {"/docs", "/redoc", "/openapi.json"}:
                 if args.auth == "bearer":
                     authorized = request.headers.get("authorization") == "Bearer mock-token"
                 else:
                     header_name = args.auth.split(":", 1)[1]
                     authorized = request.headers.get(header_name) == "mock-token"
                 if not authorized:
-                    return JSONResponse(
-                        {"detail": "Unauthorized; use the mock token"},
-                        status_code=401,
-                    )
+                    return JSONResponse({"detail": "Unauthorized; use the mock token"}, status_code=401)
 
             scenario = request.headers.get("X-Mock-Scenario", self.scenario).lower()
             if scenario == "slow":
@@ -309,10 +285,7 @@ class MockServer:
             response = await call_next(request)
 
             if scenario == "error":
-                response = JSONResponse(
-                    {"detail": "Mock scenario: forced error"},
-                    status_code=503,
-                )
+                response = JSONResponse({"detail": "Mock scenario: forced error"}, status_code=503)
             elif scenario == "empty":
                 response = JSONResponse([])
             elif scenario == "stale":
@@ -322,9 +295,7 @@ class MockServer:
                         payload = json.loads(body)
                         self._make_stale(payload)
                         response = JSONResponse(
-                            payload,
-                            status_code=response.status_code,
-                            headers=dict(response.headers),
+                            payload, status_code=response.status_code, headers=dict(response.headers)
                         )
                     except (ValueError, TypeError):
                         pass
@@ -352,10 +323,7 @@ class MockServer:
             raise FileNotFoundError(f"Seed directory does not exist: {directory}")
 
         for resource, model in self.models.items():
-            candidates = [
-                directory / f"{resource}.json",
-                directory / f"{model.__name__}.json",
-            ]
+            candidates = [directory / f"{resource}.json", directory / f"{model.__name__}.json"]
             file = next((path for path in candidates if path.exists()), None)
             if file is None:
                 continue
@@ -383,12 +351,7 @@ class MockServer:
         temp.write_text(json.dumps(self.store, indent=2), encoding="utf-8")
         temp.replace(self.persist_path)
 
-    def _insert_records(
-        self,
-        resource: str,
-        model: type[BaseModel],
-        records: list[Any],
-    ) -> None:
+    def _insert_records(self, resource: str, model: type[BaseModel], records: list[Any]) -> None:
         id_name = self._id_field(model)
         for record in records:
             parsed = model.model_validate(record)
@@ -479,11 +442,7 @@ class MockServer:
             self.app.add_api_route(f"/{resource}", make_list(resource), methods=["GET"])
             self.app.add_api_route(f"/{resource}", make_post(resource, model, id_field), methods=["POST"])
             self.app.add_api_route(f"/{resource}/{{item_id}}", make_get(resource), methods=["GET"])
-            self.app.add_api_route(
-                f"/{resource}/{{item_id}}",
-                make_patch(resource, model, id_field),
-                methods=["PATCH"],
-            )
+            self.app.add_api_route(f"/{resource}/{{item_id}}", make_patch(resource, model, id_field), methods=["PATCH"])
             self.app.add_api_route(f"/{resource}/{{item_id}}", make_delete(resource), methods=["DELETE"])
 
     @staticmethod
@@ -621,9 +580,7 @@ class MockServer:
                 response_schema = media.get("schema", {}) if isinstance(media, dict) else {}
 
                 def make_openapi_endpoint(
-                    op: dict[str, Any],
-                    response_media: dict[str, Any],
-                    response_schema_value: Any,
+                    op: dict[str, Any], response_media: dict[str, Any], response_schema_value: Any
                 ) -> Any:
                     async def endpoint(request: Request) -> Response:
                         prefer = request.headers.get("Prefer", "")
@@ -684,11 +641,7 @@ class MockServer:
 
         headers = dict(entry.get("headers", {}))
         response_body = base64.b64decode(entry["body"])
-        return Response(
-            content=response_body,
-            status_code=entry["status"],
-            headers=headers,
-        )
+        return Response(content=response_body, status_code=entry["status"], headers=headers)
 
     async def _proxy_request(self, request: Request, path: str) -> Response:
         body = await request.body()
@@ -699,12 +652,7 @@ class MockServer:
         headers = {key: value for key, value in request.headers.items() if key.lower() not in HOP_BY_HOP_HEADERS}
 
         async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
-            upstream_response = await client.request(
-                request.method,
-                upstream,
-                content=body,
-                headers=headers,
-            )
+            upstream_response = await client.request(request.method, upstream, content=body, headers=headers)
 
         response_headers = {
             key: value for key, value in upstream_response.headers.items() if key.lower() not in HOP_BY_HOP_HEADERS
@@ -727,11 +675,7 @@ class MockServer:
             with Path(self.args.record).open("a", encoding="utf-8") as file:
                 file.write(json.dumps(entry, separators=(",", ":")) + "\n")
 
-        return Response(
-            content=response_body,
-            status_code=upstream_response.status_code,
-            headers=response_headers,
-        )
+        return Response(content=response_body, status_code=upstream_response.status_code, headers=response_headers)
 
 
 def parse_args() -> argparse.Namespace:

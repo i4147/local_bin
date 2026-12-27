@@ -1,6 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Command-line utility to query domains in the WhoisXML API WHOIS service similarly to the whois command."
+"""
+Command-line utility to query domains in the WhoisXML API WHOIS
+service similarly to the whois command.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -30,7 +34,6 @@ from pygments import highlight
 from pygments.formatters.terminal import TerminalFormatter
 from pygments.lexers.data import JsonLexer
 import requests
-
 
 logger.remove()
 logger.add(
@@ -64,13 +67,7 @@ CHANGELOG: str = f"""bestwhois {VERSION}
 - Added retries, timeouts, proxy, and TLS controls
 - Added shell completion, manpage, and --version-full
 """
-TEXT_FIELDS: tuple[str, ...] = (
-    "rawText",
-    "strippedText",
-    "cleanText",
-    "header",
-    "footer",
-)
+TEXT_FIELDS: tuple[str, ...] = ("rawText", "strippedText", "cleanText", "header", "footer")
 HISTORY_BASE: str = "https://whois-history-api.whoisxmlapi.com/api/v1"
 WHOIS_BASE: str = "https://www.whoisxmlapi.com/whoisserver/WhoisService"
 DNS_BASE: str = "https://www.whoisxmlapi.com/whoisserver/DNSService"
@@ -283,10 +280,7 @@ def load_config(path: Path | None) -> dict[str, Any]:
         candidates = [path]
     else:
         xdg = Path(os.environ.get("XDG_CONFIG_HOME", Path("~/.config").expanduser()))
-        candidates = [
-            xdg / "bestwhois" / "config.toml",
-            Path("~/.bestwhoisrc.toml").expanduser(),
-        ]
+        candidates = [xdg / "bestwhois" / "config.toml", Path("~/.bestwhoisrc.toml").expanduser()]
     for c in candidates:
         if not c.exists():
             continue
@@ -362,12 +356,7 @@ def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Na
         return f"{WHOIS_BASE}?{urlencode(params)}", False
 
     if mode == "dns":
-        params = {
-            "apiKey": api_key,
-            "domainName": target,
-            "type": "_all",
-            "outputFormat": "JSON",
-        }
+        params = {"apiKey": api_key, "domainName": target, "type": "_all", "outputFormat": "JSON"}
         return f"{DNS_BASE}?{urlencode(params)}", False
 
     history = args.history or any((
@@ -381,12 +370,7 @@ def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Na
     ))
     domain = encode_domain(target)
     if history:
-        params = {
-            "apiKey": api_key,
-            "outputformat": "JSON",
-            "mode": "purchase",
-            "domainName": domain,
-        }
+        params = {"apiKey": api_key, "outputformat": "JSON", "mode": "purchase", "domainName": domain}
         if args.since_date:
             params["sinceDate"] = args.since_date
         if args.created_date_from:
@@ -470,50 +454,26 @@ def postprocess_record(record: dict[str, Any], args: argparse.Namespace) -> dict
 
 
 def parse_response(
-    target: str,
-    data: dict[str, Any],
-    mode: str,
-    is_history: bool,
-    args: argparse.Namespace,
+    target: str, data: dict[str, Any], mode: str, is_history: bool, args: argparse.Namespace
 ) -> QueryResult:
     "Parse response."
     if mode in ("ip", "reverse", "dns"):
         record = data if isinstance(data, dict) else {"value": data}
-        return QueryResult(
-            domain=target,
-            records=[postprocess_record(record, args)],
-            record_count=1,
-            is_history=False,
-        )
+        return QueryResult(domain=target, records=[postprocess_record(record, args)], record_count=1, is_history=False)
 
     if is_history:
         count = int(data.get("recordsCount", 0) or 0)
         if count == 0:
-            return QueryResult(
-                domain=target,
-                records=[],
-                record_count=0,
-                is_history=True,
-                error="no history records",
-            )
+            return QueryResult(domain=target, records=[], record_count=0, is_history=True, error="no history records")
         records = [postprocess_record(r, args) for r in data.get("records", [])]
         return QueryResult(domain=target, records=records, record_count=count, is_history=True)
 
     raw = data.get("WhoisRecord")
     if raw is None:
         return QueryResult(
-            domain=target,
-            records=[],
-            record_count=0,
-            is_history=False,
-            error="no WhoisRecord in response",
+            domain=target, records=[], record_count=0, is_history=False, error="no WhoisRecord in response"
         )
-    return QueryResult(
-        domain=target,
-        records=[postprocess_record(raw, args)],
-        record_count=1,
-        is_history=False,
-    )
+    return QueryResult(domain=target, records=[postprocess_record(raw, args)], record_count=1, is_history=False)
 
 
 def query_one(
@@ -545,13 +505,7 @@ def query_one(
         rate_limiter.wait()
     started = time.monotonic()
     r = fetch(
-        url,
-        timeout=timeout,
-        retries=retries,
-        backoff=retry_backoff,
-        verify=verify,
-        proxies=proxies,
-        headers=headers,
+        url, timeout=timeout, retries=retries, backoff=retry_backoff, verify=verify, proxies=proxies, headers=headers
     )
     if args.verbose:
         sys.stderr.write(
@@ -627,13 +581,7 @@ def render_json(record: dict[str, Any], args: argparse.Namespace, color_on: bool
         separators = (",", ":")
     elif args.indent is not None:
         indent = args.indent
-    s = json.dumps(
-        record,
-        indent=indent,
-        sort_keys=args.sort_keys,
-        ensure_ascii=False,
-        separators=separators,
-    )
+    s = json.dumps(record, indent=indent, sort_keys=args.sort_keys, ensure_ascii=False, separators=separators)
     if color_on and not args.json:
         return highlight(s, JsonLexer(), TerminalFormatter(style=theme))
     return s
@@ -709,12 +657,7 @@ def write_output(results: list[QueryResult], args: argparse.Namespace, color_on:
         return
     if args.pager and sys.stdout.isatty() and sys.platform != "win32" and not args.csv:
         try:
-            proc = subprocess.Popen(
-                os.environ.get("PAGER", "less -R"),
-                shell=True,
-                stdin=subprocess.PIPE,
-                text=True,
-            )
+            proc = subprocess.Popen(os.environ.get("PAGER", "less -R"), shell=True, stdin=subprocess.PIPE, text=True)
             try:
                 _write_to_stream(results, args, color_on, theme, proc.stdin)
             finally:
@@ -728,11 +671,7 @@ def write_output(results: list[QueryResult], args: argparse.Namespace, color_on:
 
 
 def _write_to_stream(
-    results: list[QueryResult],
-    args: argparse.Namespace,
-    color_on: bool,
-    theme: str,
-    stream: Any,
+    results: list[QueryResult], args: argparse.Namespace, color_on: bool, theme: str, stream: Any
 ) -> None:
     if args.csv:
         write_csv_results(results, stream)
@@ -743,11 +682,7 @@ def _write_to_stream(
             if result.error:
                 if not args.quiet:
                     stream.write(
-                        json.dumps(
-                            {"domain": result.domain, "error": result.error},
-                            ensure_ascii=False,
-                        )
-                        + "\n"
+                        json.dumps({"domain": result.domain, "error": result.error}, ensure_ascii=False) + "\n"
                     )
                 continue
             for record in result.records:
@@ -839,13 +774,7 @@ def execute_targets(
         except Exception as exc:
             if args.debug:
                 traceback.print_exc()
-            return QueryResult(
-                domain=target,
-                records=[],
-                record_count=0,
-                is_history=False,
-                error=str(exc),
-            )
+            return QueryResult(domain=target, records=[], record_count=0, is_history=False, error=str(exc))
 
     results: list[QueryResult] = []
     if parallel > 1 and len(targets) > 1:
@@ -890,10 +819,7 @@ def run_check_key(api_key: str, args: argparse.Namespace) -> int:
 
 
 def print_config(
-    args: argparse.Namespace,
-    profile: dict[str, Any],
-    api_key: str | None,
-    key_source: str | None,
+    args: argparse.Namespace, profile: dict[str, Any], api_key: str | None, key_source: str | None
 ) -> None:
     "Print config."
     redacted = "***" if not api_key else ("***" + api_key[-4:] if len(api_key) > 4 else "***")

@@ -15,7 +15,6 @@ import tempfile
 from typing import Any, Iterable, Optional
 import zipfile
 
-
 PROTECTED: set[str] = {
     "pip",
     "setuptools",
@@ -912,13 +911,7 @@ def cleanup_sitecustomize_if_empty(sd: str, pl: str, *, dry_run: bool = False) -
 
 
 def process_package(
-    sd: str,
-    pl: str,
-    pkg: dict[str, Any],
-    use_pyc: bool,
-    optimize: int,
-    *,
-    dry_run: bool = False,
+    sd: str, pl: str, pkg: dict[str, Any], use_pyc: bool, optimize: int, *, dry_run: bool = False
 ) -> bool:
 
     name = pkg["name"]

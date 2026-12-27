@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Convert a vCard (.vcf) file to JSON or CSV.
+"""
+Convert a vCard (.vcf) file to JSON or CSV.
 
-CLI entry point; unescapes vCard property values and splits unquoted separators
-before writing the chosen format."""
+CLI entry point; unescapes vCard property values and splits unquoted
+separators before writing the chosen format.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -17,7 +20,6 @@ from typing import Any
 
 from loguru import logger
 
-
 logger.remove()
 logger.add(
     sys.stderr,
@@ -26,10 +28,7 @@ logger.add(
 )
 
 
-def split_unquoted(
-    value: str,
-    separator: str,
-) -> list[str]:
+def split_unquoted(value: str, separator: str) -> list[str]:
     """Split unquoted."""
     parts: list[str] = []
     start = 0
@@ -50,9 +49,7 @@ def split_unquoted(
     return parts
 
 
-def decode_text(
-    value: str,
-) -> str:
+def decode_text(value: str) -> str:
     """Decode text."""
 
     replacements = {"n": "\n", "N": "\n", ",": ",", ";": ";", ":": ":", "\\": "\\"}
@@ -60,9 +57,7 @@ def decode_text(
     return re.sub(r"\\([nN,;:\\])", lambda match,: replacements[match.group(1)], value)
 
 
-def parse_parameters(
-    tokens: list[str],
-) -> dict[str, list[str]]:
+def parse_parameters(tokens: list[str]) -> dict[str, list[str]]:
     """Parse parameters."""
     parameters: dict[str, list[str]] = {}
     for token in tokens:
@@ -74,10 +69,7 @@ def parse_parameters(
     return parameters
 
 
-def parse_property(
-    line: str,
-    line_number: int,
-) -> tuple[str, dict[str, list[str]], str]:
+def parse_property(line: str, line_number: int) -> tuple[str, dict[str, list[str]], str]:
     """Parse property."""
     if ":" not in line:
         msg = f"Malformed property on line {line_number}: missing ':'"
@@ -91,9 +83,7 @@ def parse_property(
     return property_name, parse_parameters(tokens[1:]), decode_text(value)
 
 
-def parse_vcards(
-    text: str,
-) -> list[dict[str, list[dict[str, Any]]]]:
+def parse_vcards(text: str) -> list[dict[str, list[dict[str, Any]]]]:
     """Parse vcards."""
     cards: list[dict[str, list[dict[str, Any]]]] = []
     current_card: dict[str, list[dict[str, Any]]] | None = None
@@ -132,11 +122,7 @@ def parse_vcards(
     return cards
 
 
-def write_json(
-    cards: list[dict[str, list[dict[str, Any]]]],
-    output_path: Path,
-    compact: bool,
-) -> None:
+def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, compact: bool) -> None:
     """Write json."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
@@ -150,10 +136,7 @@ def write_json(
         output_file.write("\n")
 
 
-def write_csv(
-    cards: list[dict[str, list[dict[str, Any]]]],
-    output_path: Path,
-) -> None:
+def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -> None:
     """Write csv."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
@@ -199,9 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Run the command-line interface."""
     parser = build_parser()
     args = parser.parse_args(argv)

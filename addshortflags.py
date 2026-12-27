@@ -1,5 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""add_short_flags.py — Add/rewrite/strip one-letter short flags on CLI definitions."""
+"""
+add_short_flags.py — Add/rewrite/strip one-letter short flags on CLI
+definitions.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -16,7 +20,6 @@ from typing import Any, Iterator
 
 from dh import SKIP_DIRS
 import libcst as cst
-
 
 __version__: str = "0.3.0"
 DEFAULT_INCLUDES: tuple[str, ...] = ("*.py",)
@@ -89,9 +92,7 @@ class AggregateStats:
 # --------------------------------------------------------------------------- #
 
 
-def _call_name(
-    node: cst.Call,
-) -> str | None:
+def _call_name(node: cst.Call) -> str | None:
     func = node.func
     if isinstance(func, cst.Attribute):
         return func.attr.value
@@ -100,15 +101,11 @@ def _call_name(
     return None
 
 
-def _is_option_call(
-    node: cst.Call,
-) -> bool:
+def _is_option_call(node: cst.Call) -> bool:
     return _call_name(node) in OPTION_CALL_NAMES
 
 
-def _is_typer_option_call(
-    node: cst.Call,
-) -> bool:
+def _is_typer_option_call(node: cst.Call) -> bool:
     return _call_name(node) == "Option"
 
 
@@ -117,9 +114,7 @@ def _is_typer_option_call(
 # ---- replacement for _flag_string_value and _is_short_flag ---------------
 
 
-def _flag_string_value(
-    expr: cst.BaseExpression,
-) -> str | None:
+def _flag_string_value(expr: cst.BaseExpression) -> str | None:
     """Return the flag string if `expr` is a string literal starting with `-`."""
     if isinstance(expr, cst.SimpleString):
         val = expr.evaluated_value
@@ -128,17 +123,11 @@ def _flag_string_value(
     return None
 
 
-def _is_short_flag(
-    flag: str,
-) -> bool:
+def _is_short_flag(flag: str) -> bool:
     return len(flag) == 2 and flag[0] == "-" and flag[1].isalpha()
 
 
-def _flag_pair_matches_short(
-    long_flag: str,
-    short_flag: str,
-    long_name: str,
-) -> bool:
+def _flag_pair_matches_short(long_flag: str, short_flag: str, long_name: str) -> bool:
     """True when `short_flag` is a conventional alias for `long_flag`."""
     cleaned = long_flag.lstrip("-").replace("_", "-").lower()
     if _is_short_flag(short_flag):
@@ -149,9 +138,7 @@ def _flag_pair_matches_short(
 # ---- replacement for _detect_frameworks ---------------------------------
 
 
-def _detect_frameworks_from_module(
-    module: cst.Module,
-) -> set[str]:
+def _detect_frameworks_from_module(module: cst.Module) -> set[str]:
     found: set[str] = set()
     for stmt in module.body:
         if isinstance(stmt, cst.Import):
@@ -170,15 +157,10 @@ def _detect_frameworks_from_module(
     # Fallback: a bare snippet (e.g. piped through --stdin) without imports.
     # Recognise the idioms of each framework.
     class _FrameworkHint(cst.CSTVisitor):
-        def __init__(
-            self,
-        ) -> None:
+        def __init__(self) -> None:
             self.hits: set[str] = set()
 
-        def visit_Call(
-            self,
-            node: cst.Call,
-        ) -> None:
+        def visit_Call(self, node: cst.Call) -> None:
             name = _call_name(node)
             if name == "add_argument":
                 self.hits.add("argparse")
@@ -187,10 +169,7 @@ def _detect_frameworks_from_module(
             elif name == "Option":
                 self.hits.add("typer")
 
-        def visit_Decorator(
-            self,
-            node: cst.Decorator,
-        ) -> None:
+        def visit_Decorator(self, node: cst.Decorator) -> None:
             dec = node.decorator
             if isinstance(dec, cst.Call):
                 name = _call_name(dec)
@@ -204,9 +183,7 @@ def _detect_frameworks_from_module(
     return hint.hits
 
 
-def _uses_supported_cli(
-    source: str,
-) -> bool:
+def _uses_supported_cli(source: str) -> bool:
     return bool(_detect_frameworks(source))
 
 
@@ -216,15 +193,10 @@ def _uses_supported_cli(
 class _UsedFlagCollector(cst.CSTVisitor):
     """Collect every short/long flag string used anywhere in option calls."""
 
-    def __init__(
-        self,
-    ) -> None:
+    def __init__(self) -> None:
         self.flags: set[str] = set()
 
-    def visit_Call(
-        self,
-        node: cst.Call,
-    ) -> None:
+    def visit_Call(self, node: cst.Call) -> None:
         if not _is_option_call(node):
             return
         for arg in node.args:
@@ -249,11 +221,7 @@ class _UsedFlagCollector(cst.CSTVisitor):
 # -----------------------
 
 
-def _pick_short_flag(
-    long_flag: str,
-    used: set[str],
-    strategy: str = "first-letter",
-) -> str | None:
+def _pick_short_flag(long_flag: str, used: set[str], strategy: str = "first-letter") -> str | None:
     cleaned = long_flag.lstrip("-").replace("_", "-")
     letters = [ch for ch in cleaned if ch.isalpha()]
     if strategy == "alphabetical":
@@ -284,18 +252,14 @@ def _pick_short_flag(
     return None
 
 
-def _param_name_to_long_flag(
-    param_name: str,
-) -> str | None:
+def _param_name_to_long_flag(param_name: str) -> str | None:
     stripped = param_name.strip("_")
     if not stripped or not stripped[0].isalpha():
         return None
     return "--" + stripped.replace("_", "-")
 
 
-def _subscript_slice_nodes(
-    sub: cst.Subscript,
-) -> list[cst.BaseExpression]:
+def _subscript_slice_nodes(sub: cst.Subscript) -> list[cst.BaseExpression]:
     items: list[cst.BaseExpression] = []
     for elem in sub.slice:
         if isinstance(elem.slice, cst.Index):
@@ -303,9 +267,7 @@ def _subscript_slice_nodes(
     return items
 
 
-def _is_bool_annotation(
-    param: cst.Param,
-) -> bool:
+def _is_bool_annotation(param: cst.Param) -> bool:
     """Only report True for `bool`, `Optional[bool]`, `Annotated[bool, ...]`."""
     if param.annotation is None:
         return False
@@ -336,11 +298,7 @@ def _make_comma() -> cst.Comma:
 
 class _ShortFlagTransformer(cst.CSTTransformer):
     def __init__(
-        self,
-        used_flags: set[str],
-        strategy: str = "first-letter",
-        require_short: bool = False,
-        mode: str = "add",
+        self, used_flags: set[str], strategy: str = "first-letter", require_short: bool = False, mode: str = "add"
     ) -> None:
         self._used = used_flags
         self._strategy = strategy
@@ -353,10 +311,7 @@ class _ShortFlagTransformer(cst.CSTTransformer):
 
     # ---- helpers -------------------------------------------------------- #
 
-    def _flag_args(
-        self,
-        node: cst.Call,
-    ) -> list[tuple[int, cst.Arg, str]]:
+    def _flag_args(self, node: cst.Call) -> list[tuple[int, cst.Arg, str]]:
         out: list[tuple[int, cst.Arg, str]] = []
         for idx, arg in enumerate(node.args):
             flag = _flag_string_value(arg.value)
@@ -365,19 +320,14 @@ class _ShortFlagTransformer(cst.CSTTransformer):
         return out
 
     @staticmethod
-    def _fix_commas(
-        args: list[cst.Arg],
-    ) -> list[cst.Arg]:
+    def _fix_commas(args: list[cst.Arg]) -> list[cst.Arg]:
         result = list(args)
         for i in range(len(result) - 1):
             if result[i].comma is None:
                 result[i] = result[i].with_changes(comma=_make_comma())
         return result
 
-    def _add_shorts(
-        self,
-        node: cst.Call,
-    ) -> cst.Call:
+    def _add_shorts(self, node: cst.Call) -> cst.Call:
         if self._mode == "strip":
             return node
 
@@ -448,10 +398,7 @@ class _ShortFlagTransformer(cst.CSTTransformer):
 
     # ---- strip / fresh -------------------------------------------------- #
 
-    def _strip_shorts(
-        self,
-        node: cst.Call,
-    ) -> cst.Call:
+    def _strip_shorts(self, node: cst.Call) -> cst.Call:
         if self._mode == "add":
             return node
         flags = self._flag_args(node)
@@ -473,20 +420,13 @@ class _ShortFlagTransformer(cst.CSTTransformer):
 
     # ---- public visitor hooks ------------------------------------------ #
 
-    def leave_Call(
-        self,
-        original_node: cst.Call,
-        updated_node: cst.Call,
-    ) -> cst.BaseExpression:
+    def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
         if not _is_option_call(updated_node):
             return updated_node
         node = self._strip_shorts(updated_node)
         return self._add_shorts(node)
 
-    def _find_flagless_typer_option(
-        self,
-        param: cst.Param,
-    ) -> cst.Call | None:
+    def _find_flagless_typer_option(self, param: cst.Param) -> cst.Call | None:
         default = param.default
         if isinstance(default, cst.Call) and _is_typer_option_call(default):
             if not any(_flag_string_value(arg.value) is not None for arg in default.args):
@@ -500,11 +440,7 @@ class _ShortFlagTransformer(cst.CSTTransformer):
                             return sub_node
         return None
 
-    def leave_Param(
-        self,
-        original_node: cst.Param,
-        updated_node: cst.Param,
-    ) -> cst.Param:
+    def leave_Param(self, original_node: cst.Param, updated_node: cst.Param) -> cst.Param:
         # Only synthesize long+short pairs in plain "add" mode; in fresh/strip
         # the user explicitly wants to operate on existing flags only.
         if self._mode != "add":
@@ -544,9 +480,11 @@ class _ShortFlagTransformer(cst.CSTTransformer):
         if updated_node.annotation is not None and isinstance(updated_node.annotation.annotation, cst.Subscript):
             outer_sub = updated_node.annotation.annotation
             new_slice = [
-                elem.with_changes(slice=cst.Index(value=new_opt_call))
-                if isinstance(elem.slice, cst.Index) and elem.slice.value is opt_call
-                else elem
+                (
+                    elem.with_changes(slice=cst.Index(value=new_opt_call))
+                    if isinstance(elem.slice, cst.Index) and elem.slice.value is opt_call
+                    else elem
+                )
                 for elem in outer_sub.slice
             ]
             new_outer_sub = outer_sub.with_changes(slice=new_slice)
@@ -559,9 +497,7 @@ class _ShortFlagTransformer(cst.CSTTransformer):
 # --------------------------------------------------------------------------- #
 
 
-def _detect_frameworks(
-    source: str,
-) -> set[str]:
+def _detect_frameworks(source: str) -> set[str]:
     try:
         module = cst.parse_module(source)
     except cst.ParserSyntaxError:
@@ -569,9 +505,7 @@ def _detect_frameworks(
     return _detect_frameworks_from_module(module)
 
 
-def _uses_supported_cli(
-    source: str,
-) -> bool:
+def _uses_supported_cli(source: str) -> bool:
     return bool(_detect_frameworks(source))
 
 
@@ -580,9 +514,7 @@ def _uses_supported_cli(
 # --------------------------------------------------------------------------- #
 
 
-def _extract_declared_flags(
-    source: str,
-) -> set[str]:
+def _extract_declared_flags(source: str) -> set[str]:
     try:
         mod = cst.parse_module(source)
     except cst.ParserSyntaxError:
@@ -592,9 +524,7 @@ def _extract_declared_flags(
     return collector.flags
 
 
-def _extract_param_names(
-    source: str,
-) -> set[str]:
+def _extract_param_names(source: str) -> set[str]:
     try:
         mod = cst.parse_module(source)
     except cst.ParserSyntaxError:
@@ -602,21 +532,14 @@ def _extract_param_names(
     names: set[str] = set()
 
     class ParamVisitor(cst.CSTVisitor):
-        def visit_Param(
-            self,
-            node: cst.Param,
-        ) -> None:
+        def visit_Param(self, node: cst.Param) -> None:
             names.add(node.name.value)
 
     mod.visit(ParamVisitor())
     return names
 
 
-def _verify_transform(
-    original_src: str,
-    transformed_src: str,
-    mode: str = "add",
-) -> None:
+def _verify_transform(original_src: str, transformed_src: str, mode: str = "add") -> None:
     cst.parse_module(transformed_src)
     orig_flags = _extract_declared_flags(original_src)
     new_flags = _extract_declared_flags(transformed_src)
@@ -659,12 +582,7 @@ def _verify_transform(
 
 
 def process_source(
-    source: str,
-    path: str,
-    opts: ScanOptions,
-    *,
-    capture_output: bool = False,
-    start: float | None = None,
+    source: str, path: str, opts: ScanOptions, *, capture_output: bool = False, start: float | None = None
 ) -> FileResult:
     if start is None:
         start = time.monotonic()
@@ -743,10 +661,7 @@ def process_source(
     )
 
 
-def process_file(
-    path: str,
-    opts: ScanOptions,
-) -> FileResult:
+def process_file(path: str, opts: ScanOptions) -> FileResult:
     start = time.monotonic()
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -761,10 +676,7 @@ def process_file(
 # --------------------------------------------------------------------------- #
 
 
-def _matches_any(
-    name: str,
-    patterns: list[str] | tuple[str, ...],
-) -> bool:
+def _matches_any(name: str, patterns: list[str] | tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in patterns)
 
 
@@ -861,23 +773,14 @@ def iter_input_paths(
 # --------------------------------------------------------------------------- #
 
 
-def _colorize(
-    text: str,
-    color: str,
-    *,
-    enabled: bool,
-    stream: Any = sys.stderr,
-) -> str:
+def _colorize(text: str, color: str, *, enabled: bool, stream: Any = sys.stderr) -> str:
     if not enabled or os.environ.get("NO_COLOR") or not getattr(stream, "isatty", lambda: False)():
         return text
     code = ANSI_COLORS.get(color, "0")
     return f"\x1b[{code}m{text}\x1b[0m"
 
 
-def _delta_label(
-    added: int,
-    removed: int,
-) -> str:
+def _delta_label(added: int, removed: int) -> str:
     if removed and added:
         return f"+{added}/-{removed}"
     if removed:
@@ -885,10 +788,7 @@ def _delta_label(
     return f"+{added}"
 
 
-def report_result(
-    result: FileResult,
-    opts: ScanOptions,
-) -> None:
+def report_result(result: FileResult, opts: ScanOptions) -> None:
     use_color = opts.color and not opts.quiet
     status = result.status
     if status == "error":
@@ -961,7 +861,6 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help=f"lines of context in unified diffs (default: {DEFAULT_DIFF_CONTEXT})",
     )
-    parser.add_argument("--write", "-w", action="store_true", help="modify files in place (default is dry-run)")
     parser.add_argument("--write", "-w", action="store_true", help="alias for --write (modify files in place)")
     parser.add_argument(
         "--force",
@@ -1082,10 +981,7 @@ def build_parser() -> argparse.ArgumentParser:
 # --------------------------------------------------------------------------- #
 
 
-def _run_sequential(
-    files: list[str],
-    opts: ScanOptions,
-) -> list[FileResult]:
+def _run_sequential(files: list[str], opts: ScanOptions) -> list[FileResult]:
     results: list[FileResult] = []
     for path in files:
         res = process_file(path, opts)
@@ -1096,11 +992,7 @@ def _run_sequential(
     return results
 
 
-def _run_parallel(
-    files: list[str],
-    opts: ScanOptions,
-    workers: int,
-) -> list[FileResult]:
+def _run_parallel(files: list[str], opts: ScanOptions, workers: int) -> list[FileResult]:
     results: list[FileResult] = []
     executor = ProcessPoolExecutor(max_workers=workers)
     try:
@@ -1125,10 +1017,7 @@ def _run_parallel(
     return results
 
 
-def _aggregate(
-    results: list[FileResult],
-    elapsed: float,
-) -> AggregateStats:
+def _aggregate(results: list[FileResult], elapsed: float) -> AggregateStats:
     stats = AggregateStats(total=len(results), elapsed=elapsed)
     for res in results:
         if res.status == "changed":
@@ -1148,12 +1037,7 @@ def _aggregate(
     return stats
 
 
-def _write_json_report(
-    report_path: str,
-    results: list[FileResult],
-    stats: AggregateStats,
-    opts: ScanOptions,
-) -> None:
+def _write_json_report(report_path: str, results: list[FileResult], stats: AggregateStats, opts: ScanOptions) -> None:
     payload = {
         "version": __version__,
         "mode": opts.mode,
@@ -1189,9 +1073,7 @@ def _write_json_report(
         fh.write("\n")
 
 
-def _expand_exts(
-    ext_args: list[str],
-) -> list[str]:
+def _expand_exts(ext_args: list[str]) -> list[str]:
     out: list[str] = []
     for chunk in ext_args:
         for piece in chunk.split(","):
@@ -1209,9 +1091,7 @@ def _expand_exts(
 # --------------------------------------------------------------------------- #
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 

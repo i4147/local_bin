@@ -1,6 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"Find duplicated Python definitions and optionally strip them."
+"""
+Find duplicated Python definitions and optionally strip them.
+
+"""
 
 from __future__ import annotations
 import argparse
@@ -15,7 +18,6 @@ from typing import Any, Final, cast
 from dh import MAX_WORKERS
 from loguru import logger
 from rich.console import Console
-
 
 logger.remove()
 logger.add(
@@ -55,9 +57,7 @@ IGNORED_CONSTANT_BASE_NAMES: Final[frozenset[str]] = frozenset({
 })
 
 
-def _constant_name_variants(
-    name: str,
-) -> set[str]:
+def _constant_name_variants(name: str) -> set[str]:
     parts = name.lower().split("_")
     pascal_case = "".join(part.capitalize() for part in parts)
     camel_case = pascal_case[:1].lower() + pascal_case[1:]
@@ -69,27 +69,19 @@ IGNORED_CONSTANT_NAMES: Final[frozenset[str]] = frozenset(
 )
 
 
-def get_source(
-    node: ast.AST,
-    content: str,
-) -> str | None:
+def get_source(node: ast.AST, content: str) -> str | None:
     "Return source."
     return ast.get_source_segment(content, node)
 
 
-def normalize_source(
-    source: str | None,
-) -> str:
+def normalize_source(source: str | None) -> str:
     "Normalize source."
     if not source:
         return ""
     return "\n".join(line.rstrip() for line in source.strip().splitlines())
 
 
-def _iter_target_py_files(
-    root: Path,
-    exclude: list[str],
-) -> list[Path]:
+def _iter_target_py_files(root: Path, exclude: list[str]) -> list[Path]:
     files: list[Path] = []
     for path in root.rglob("*.py"):
         if ".git" in path.parts:
@@ -100,11 +92,7 @@ def _iter_target_py_files(
     return files
 
 
-def _collect_definitions(
-    file_path: Path,
-    definitions: DefinitionsMap,
-    source_map: SourceMap,
-) -> None:
+def _collect_definitions(file_path: Path, definitions: DefinitionsMap, source_map: SourceMap) -> None:
     try:
         content: str = file_path.read_text(encoding="utf-8")
         tree: ast.Module = ast.parse(content)
@@ -147,11 +135,7 @@ def _collect_definitions(
                 source_map[key] = source
 
 
-def analyze_files(
-    root: Path,
-    min_files: int,
-    exclude: list[str],
-) -> list[dict[str, Any]]:
+def analyze_files(root: Path, min_files: int, exclude: list[str]) -> list[dict[str, Any]]:
     """Analyze files."""
     definitions: DefinitionsMap = collections.defaultdict(list)
     source_map: SourceMap = {}
@@ -172,10 +156,7 @@ def analyze_files(
     return repeated
 
 
-def write_repeated_json(
-    repeated: list[dict[str, Any]],
-    output: Path,
-) -> None:
+def write_repeated_json(repeated: list[dict[str, Any]], output: Path) -> None:
     "Write repeated json."
 
     from dh import atomic_write
@@ -183,9 +164,7 @@ def write_repeated_json(
     atomic_write(output, json.dumps(repeated, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def build_refactor_map(
-    repeated: list[dict[str, Any]],
-) -> FileMap:
+def build_refactor_map(repeated: list[dict[str, Any]]) -> FileMap:
     "Build refactor map."
     file_to_objects: collections.defaultdict[Path, list[str]] = collections.defaultdict(list)
     for item in repeated:
@@ -196,19 +175,13 @@ def build_refactor_map(
 
 
 class ASTStripper(ast.NodeTransformer):
-    def __init__(
-        self,
-        target_names: list[str],
-    ) -> None:
+    def __init__(self, target_names: list[str]) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__()
         self.target_names: set[str] = set(target_names)
         self.removed_something: bool = False
 
-    def visit_FunctionDef(
-        self,
-        node: ast.FunctionDef,
-    ) -> ast.FunctionDef | None:
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef | None:
         """Visit FunctionDef nodes."""
 
         if node.name in self.target_names:
@@ -216,10 +189,7 @@ class ASTStripper(ast.NodeTransformer):
             return None
         return cast("ast.FunctionDef", self.generic_visit(node))
 
-    def visit_AsyncFunctionDef(
-        self,
-        node: ast.AsyncFunctionDef,
-    ) -> ast.AsyncFunctionDef | None:
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AsyncFunctionDef | None:
         """Visit AsyncFunctionDef nodes."""
 
         if node.name in self.target_names:
@@ -227,10 +197,7 @@ class ASTStripper(ast.NodeTransformer):
             return None
         return cast("ast.AsyncFunctionDef", self.generic_visit(node))
 
-    def visit_ClassDef(
-        self,
-        node: ast.ClassDef,
-    ) -> ast.ClassDef | None:
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.ClassDef | None:
         """Visit ClassDef nodes."""
 
         if node.name in self.target_names:
@@ -238,10 +205,7 @@ class ASTStripper(ast.NodeTransformer):
             return None
         return cast("ast.ClassDef", self.generic_visit(node))
 
-    def visit_Assign(
-        self,
-        node: ast.Assign,
-    ) -> ast.Assign | None:
+    def visit_Assign(self, node: ast.Assign) -> ast.Assign | None:
         """Visit Assign nodes."""
 
         for target in node.targets:
@@ -251,10 +215,7 @@ class ASTStripper(ast.NodeTransformer):
         return cast("ast.Assign", self.generic_visit(node))
 
 
-def refactor_single_file(
-    file_path: Path,
-    objects_to_remove: list[str],
-) -> bool:
+def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     """Return whether refactor single file."""
     import astor
     from dh import atomic_write
@@ -296,9 +257,7 @@ def refactor_single_file(
         return False
 
 
-def print_report(
-    repeated: list[dict[str, Any]],
-) -> None:
+def print_report(repeated: list[dict[str, Any]]) -> None:
     "Print report."
     from rich.table import Table
 
@@ -340,7 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Path to write the JSON report (default: {REPEATED_JSON_PATH}).",
     )
     parser.add_argument(
-        "-w",
+        "-k",
         "--workers",
         type=int,
         default=MAX_WORKERS,
@@ -375,9 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: list[str] | None = None,
-) -> int:
+def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
     args = build_parser().parse_args(argv)
     repeated = analyze_files(args.root, args.min_files, args.exclude or [])

@@ -3,47 +3,46 @@
 """
 file-encryptor: file-encryption operations and auditing helpers.
 
-Commands:
-  secret-share split|recover
-  age-rotate
-  age-rollback
-  encfs-audit
+Commands: secret-share split|recover age-rotate age-rollback
+encfs-audit
 
-Secret-share format (version 1)
---------------------------------
-A share file consists of:
+Secret-share format (version 1) -------------------------------- A
+share file consists of:
 
-    8 bytes   magic: b"FESHARE\\0"
-    4 bytes   unsigned big-endian JSON header length
-    N bytes   UTF-8 JSON header, encoded with sorted keys and no extra spaces
-    S bytes   share payload (one GF(256) polynomial evaluation per secret byte)
-    32 bytes  SHA-256(header_bytes || payload)
+8 bytes magic: b"FESHARE\\0" 4 bytes unsigned big-endian JSON header
+length N bytes UTF-8 JSON header, encoded with sorted keys and no
+extra spaces S bytes share payload (one GF(256) polynomial evaluation
+per secret byte) 32 bytes SHA-256(header_bytes || payload)
 
-The JSON header contains:
-    format, version, threshold, total, index, secret_length, secret_sha256
+The JSON header contains: format, version, threshold, total, index,
+secret_length, secret_sha256
 
 GF(256) uses the AES irreducible polynomial x^8 + x^4 + x^3 + x + 1
-(0x11b). The per-share checksum detects accidental damage; it is not an
-authentication mechanism. The secret digest lets recovery detect an incorrect
-reconstruction, but it can enable guessing attacks against low-entropy secrets.
-Use this command for randomly generated recovery keys, not passwords or other
-low-entropy data. Keep shares private and in separate locations.
+(0x11b).
+The per-share checksum detects accidental damage; it is not an
+authentication mechanism.
+The secret digest lets recovery detect an incorrect reconstruction,
+but it can enable guessing attacks against low-entropy secrets.
+Use this command for randomly generated recovery keys, not passwords
+or other low-entropy data.
+Keep shares private and in separate locations.
 
-Age rotation
-------------
-The command processes files ending in .age, decrypts and re-encrypts each with
-the age CLI, and verifies the new ciphertext by decrypting it and comparing
-plaintext hashes. It saves original ciphertexts and a manifest in a new
-.age-rotate-backup-* directory under the target directory. This is not a
-substitute for an independent backup.
+Age rotation ------------ The command processes files ending in .age,
+decrypts and re-encrypts each with the age CLI, and verifies the new
+ciphertext by decrypting it and comparing plaintext hashes.
+It saves original ciphertexts and a manifest in a new
+.age-rotate-backup-* directory under the target directory.
+This is not a substitute for an independent backup.
 
-Encfs audit
------------
-Entropy and magic-byte checks are only heuristics. The optional key-backup
-index is an operator-maintained JSON file of the form:
-    {"files": {"relative/path/file.age": "vault://backup/reference"}}
-A candidate is marked AT_RISK if it has no non-empty entry in this index.
-The tool cannot verify that a listed backup exists or corresponds to the key.
+Encfs audit ----------- Entropy and magic-byte checks are only
+heuristics.
+The optional key-backup index is an operator-maintained JSON file of
+the form: {"files": {"relative/path/file.age":
+"vault://backup/reference"}} A candidate is marked AT_RISK if it has
+no non-empty entry in this index.
+The tool cannot verify that a listed backup exists or corresponds to
+the key.
+
 """
 
 from __future__ import annotations
@@ -62,7 +61,6 @@ import sys
 import tempfile
 import time
 from typing import Any
-
 
 SHARE_MAGIC: bytes = b"FESHARE\x00"
 SHARE_VERSION: int = 1
@@ -203,15 +201,7 @@ def decode_share(path: Path) -> tuple[dict[str, Any], bytes]:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise AppError(f"Invalid share header: {path}") from exc
 
-    required = {
-        "format",
-        "version",
-        "threshold",
-        "total",
-        "index",
-        "secret_length",
-        "secret_sha256",
-    }
+    required = {"format", "version", "threshold", "total", "index", "secret_length", "secret_sha256"}
     if not isinstance(header, dict) or set(header) != required:
         raise AppError(f"Unexpected share header fields: {path}")
     if header["format"] != "file-encryptor-secret-share":
@@ -322,12 +312,7 @@ def command_secret_recover(args: argparse.Namespace) -> None:
         raise AppError("Recovered data digest mismatch; shares may be inconsistent")
 
     output = Path(args.output)
-    atomic_write(
-        output,
-        bytes(result),
-        force=args.force,
-        mode=stat.S_IRUSR | stat.S_IWUSR,
-    )
+    atomic_write(output, bytes(result), force=args.force, mode=stat.S_IRUSR | stat.S_IWUSR)
     print(f"Recovered {len(result)} bytes to {output}")
 
 
@@ -338,11 +323,7 @@ def age_run(age_bin: str, arguments: list[str]) -> None:
 
     try:
         result = subprocess.run(
-            [age_bin, *arguments],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
+            [age_bin, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
         )
     except FileNotFoundError as exc:
         raise AppError(f"Cannot find age executable: {age_bin}") from exc
@@ -548,15 +529,18 @@ def command_age_rollback(args: argparse.Namespace) -> None:
 
 # ---- Heuristic encrypted-file audit ----------------------------------------
 
+# gzip
+# ZIP
+# JPEG
 MAGIC_PREFIXES: tuple[bytes, ...] = (
     b"age-encryption.org/v1\n",
     b"-----BEGIN PGP MESSAGE-----",
     b"-----BEGIN AGE ENCRYPTED FILE-----",
     b"Salted__",
-    b"\x1f\x8b",  # gzip
-    b"PK\x03\x04",  # ZIP
+    b"\x1f\x8b",
+    b"PK\x03\x04",
     b"\x89PNG\r\n\x1a\n",
-    b"\xff\xd8\xff",  # JPEG
+    b"\xff\xd8\xff",
     b"SQLite format 3\x00",
     b"%PDF-",
     b"\x7fELF",
@@ -662,10 +646,7 @@ def command_encfs_audit(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="file-encryptor",
-        description="Password-independent file security utilities.",
-    )
+    parser = argparse.ArgumentParser(prog="file-encryptor", description="Password-independent file security utilities.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     secret = commands.add_parser("secret-share", help="split or recover a secret file")
@@ -688,24 +669,13 @@ def build_parser() -> argparse.ArgumentParser:
     rotate = commands.add_parser("age-rotate", help="re-encrypt .age files for new recipients")
     rotate.add_argument("directory", help="directory to scan recursively")
     rotate.add_argument(
-        "-i",
-        "--identity",
-        action="append",
-        required=True,
-        help="old age identity file; repeat for multiple identities",
+        "-i", "--identity", action="append", required=True, help="old age identity file; repeat for multiple identities"
     )
     rotate.add_argument(
-        "-N",
-        "--new-identity",
-        action="append",
-        help="identity used to verify new ciphertext; defaults to --identity",
+        "-N", "--new-identity", action="append", help="identity used to verify new ciphertext; defaults to --identity"
     )
     rotate.add_argument(
-        "-r",
-        "--recipient",
-        action="append",
-        required=True,
-        help="new age recipient; repeat for multiple recipients",
+        "-r", "--recipient", action="append", required=True, help="new age recipient; repeat for multiple recipients"
     )
     rotate.add_argument("-a", "--age-bin", default="age", help="age executable (default: age)")
     rotate.set_defaults(func=command_age_rotate)
@@ -720,18 +690,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit.add_argument("directory", help="directory to scan recursively")
     audit.add_argument(
-        "-k",
-        "--key-backup-index",
-        help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}',
+        "-k", "--key-backup-index", help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}'
     )
     audit.add_argument("-m", "--min-entropy", type=float, default=7.5, help="entropy threshold (default: 7.5)")
     audit.add_argument("-M", "--min-bytes", type=int, default=256, help="minimum sample size (default: 256)")
     audit.add_argument(
-        "-s",
-        "--sample-bytes",
-        type=int,
-        default=65536,
-        help="maximum leading bytes sampled per file (default: 65536)",
+        "-s", "--sample-bytes", type=int, default=65536, help="maximum leading bytes sampled per file (default: 65536)"
     )
     audit.add_argument("-j", "--json", action="store_true", help="emit JSON report")
     audit.set_defaults(func=command_encfs_audit)

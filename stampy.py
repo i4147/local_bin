@@ -7,7 +7,6 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-
 DEFAULT_FONT = Path.home() / ".termux" / "font.ttf"
 FONT_SIZE = 100
 IMAGE_SIZE = (200, 200)
@@ -41,12 +40,7 @@ def font_path_arg(value: str) -> Path:
     return path
 
 
-def render(
-    text: str,
-    color: tuple[int, int, int] | None,
-    output: str,
-    font_path: Path,
-) -> None:
+def render(text: str, color: tuple[int, int, int] | None, output: str, font_path: Path) -> None:
     color = color or random_color()
     line1, line2 = split_text(text)
 
@@ -69,12 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="R,G,B",
         help="text color, e.g. '255,0,0'. Defaults to a random color.",
     )
-    parser.add_argument(
-        "-o",
-        "--output",
-        default="out.png",
-        help="output image path (default: out.png)",
-    )
+    parser.add_argument("-o", "--output", default="out.png", help="output image path (default: out.png)")
     parser.add_argument(
         "-f",
         "--font",

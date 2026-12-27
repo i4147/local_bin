@@ -25,7 +25,6 @@ from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 from loguru import logger
 
-
 __version__: str = "1.0.0"
 
 # Names that must never be used for a flattened (mangled) global.
@@ -278,13 +277,9 @@ def _walk_package(
                 sub_files = [p for p in path.rglob("*") if p.is_file()]
                 has_py = any(p.suffix in PYTHON_SUFFIXES for p in sub_files)
                 if has_py:
+                    # namespace packages have no source
                     pkg.modules[child_name] = SourceFile(
-                        module_name=child_name,
-                        path=path,
-                        relpath=rel,
-                        is_package=True,
-                        is_data=False,
-                        source="",  # namespace packages have no source
+                        module_name=child_name, path=path, relpath=rel, is_package=True, is_data=False, source=""
                     )
                     _walk_package(pkg, path, child_name, exclude_packages, include_data, data_exclude)
                 elif include_data and not _is_excluded(rel, data_exclude):
@@ -4663,15 +4658,7 @@ def block_info(code: str) -> tuple[set[str], set[str]]:
 # command line interface
 ###############################################################################
 
-DEFAULT_DATA_EXCLUDE: tuple[str, ...] = (
-    "*.pyc",
-    "*.pyo",
-    "*.so",
-    "*.pyd",
-    "*.dylib",
-    "*.dist-info/*",
-    "*.egg-info/*",
-)
+DEFAULT_DATA_EXCLUDE: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.dylib", "*.dist-info/*", "*.egg-info/*")
 
 
 def consolidate(options: "Options") -> Path:

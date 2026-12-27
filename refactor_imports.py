@@ -1,10 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Refactor qualified Python imports into direct attribute imports.
+"""
+Refactor qualified Python imports into direct attribute imports.
 
-By default this tool rewrites files **in place**. With no positional paths it
-recursively processes Python files under the current directory. Typer is used
-when available; otherwise the script falls back to argparse.
+By default this tool rewrites files **in place**.
+With no positional paths it recursively processes Python files under
+the current directory.
+Typer is used when available; otherwise the script falls back to
+argparse.
+
 """
 
 from __future__ import annotations
@@ -28,7 +32,6 @@ import tokenize
 from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -226,11 +229,7 @@ def syntax_sensitive(node: cst.Attribute, parents: Parents) -> bool:
 
 class Planner:
     def __init__(
-        self,
-        wrapper: md.MetadataWrapper,
-        keep_imports: bool,
-        skip: Collection[str],
-        conservative: bool,
+        self, wrapper: md.MetadataWrapper, keep_imports: bool, skip: Collection[str], conservative: bool
     ) -> None:
         self.module: cst.Module = wrapper.module
         self.parents: Parents = wrapper.resolve(md.ParentNodeProvider)
@@ -278,11 +277,7 @@ class Planner:
         }
 
     def plan_alias(
-        self,
-        stmt: Import,
-        alias: cst.ImportAlias,
-        path: str,
-        legacy: Mapping[str, str],
+        self, stmt: Import, alias: cst.ImportAlias, path: str, legacy: Mapping[str, str]
     ) -> tuple[bool, cst.ImportFrom | None] | None:
         spelling = alias.evaluated_alias or alias.evaluated_name
         root = spelling.split(".", 1)[0]
@@ -405,8 +400,7 @@ class Rewrite(cst.CSTTransformer):
         tail: cst.TrailingWhitespace = new.trailing_whitespace
         lines: list[cst.SimpleStatementLine] = [
             cst.SimpleStatementLine(
-                [s.with_changes(semicolon=DEFAULT)],
-                trailing_whitespace=cst.TrailingWhitespace(newline=tail.newline),
+                [s.with_changes(semicolon=DEFAULT)], trailing_whitespace=cst.TrailingWhitespace(newline=tail.newline)
             )
             for before, after in zip(old.body, new.body)
             for s in self.plan.statements.get(before, [after])
@@ -416,9 +410,7 @@ class Rewrite(cst.CSTTransformer):
         return lines
 
     def leave_SimpleStatementLine(
-        self,
-        original_node: cst.SimpleStatementLine,
-        updated_node: cst.SimpleStatementLine,
+        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
     ) -> cst.SimpleStatementLine | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
         parent: cst.CSTNode = self.plan.parents[original_node]
         carry: list[cst.EmptyLine] = self.leading.pop(parent, [])
@@ -443,10 +435,7 @@ class Rewrite(cst.CSTTransformer):
         lines = self.lines(original_node, updated_node)
         if lines is None:
             return updated_node
-        return cst.IndentedBlock(
-            lines,
-            header=cst.TrailingWhitespace(newline=updated_node.trailing_whitespace.newline),
-        )
+        return cst.IndentedBlock(lines, header=cst.TrailingWhitespace(newline=updated_node.trailing_whitespace.newline))
 
 
 def refactor_imports(
@@ -665,17 +654,9 @@ def emit_diff(before: str, after: str, path: Path, context: int, color: Color) -
 
     enabled = color_enabled(color)
     diff: Iterable[str] = difflib.unified_diff(
-        before.splitlines(True),
-        after.splitlines(True),
-        str(path),
-        f"{path} (refactored)",
-        n=context,
+        before.splitlines(True), after.splitlines(True), str(path), f"{path} (refactored)", n=context
     )
-    palette: dict[str, str] = {
-        "+": ANSI_GREEN,
-        "-": ANSI_RED,
-        "@": ANSI_CYAN,
-    }
+    palette: dict[str, str] = {"+": ANSI_GREEN, "-": ANSI_RED, "@": ANSI_CYAN}
     for index, line in enumerate(diff):
         code = ANSI_CYAN if index < 2 else palette.get(line[:1], "")
         text = line.rstrip("\r\n")
@@ -751,12 +732,7 @@ def process_file(path: Path, options: Options) -> FileResult:
         if changed:
             validate_python(candidate, path, stage="Refactored output")
         return FileResult(
-            path=path,
-            changed=changed,
-            before=before,
-            after=after,
-            candidate=candidate,
-            encoding=encoding,
+            path=path, changed=changed, before=before, after=after, candidate=candidate, encoding=encoding
         )
     except Exception as exc:
         return FileResult(path=path, error=f"{type(exc).__name__}: {exc}")
@@ -945,13 +921,7 @@ def run(options: Options) -> int:
         if options.mode is Mode.diff:
             if result.changed:
                 try:
-                    emit_diff(
-                        result.before,
-                        result.after,
-                        result.path,
-                        options.context,
-                        options.color,
-                    )
+                    emit_diff(result.before, result.after, result.path, options.context, options.color)
                 except BrokenPipeError:
                     raise
                 except (OSError, UnicodeError, ValueError) as exc:
@@ -1031,12 +1001,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         metavar="FILE_OR_DIR",
         help="Files/directories to process. If omitted, recursively process Python files under '.'.",
     )
-    parser.add_argument(
-        "--version",
-        "-V",
-        action="store_true",
-        help="Show version and exit.",
-    )
+    parser.add_argument("--version", "-V", action="store_true", help="Show version and exit.")
 
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -1057,12 +1022,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Report what would change without writing (does not print file contents).",
     )
     mode_group.add_argument(
-        "--diff",
-        "-d",
-        dest="mode",
-        action="store_const",
-        const=Mode.diff,
-        help="Show a unified diff without writing.",
+        "--diff", "-d", dest="mode", action="store_const", const=Mode.diff, help="Show a unified diff without writing."
     )
     mode_group.add_argument(
         "--check",
@@ -1091,12 +1051,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Diff coloring: auto, always or never (auto honors NO_COLOR/FORCE_COLOR).",
     )
     parser.add_argument(
-        "--context",
-        "-U",
-        type=nonnegative_int,
-        default=3,
-        metavar="N",
-        help="Unified diff context lines (default: 3).",
+        "--context", "-U", type=nonnegative_int, default=3, metavar="N", help="Unified diff context lines (default: 3)."
     )
     parser.add_argument(
         "--conservative",
@@ -1112,10 +1067,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Do not bind this module/attribute directly (repeatable/comma-separated, e.g. sys.stderr).",
     )
     parser.add_argument(
-        "--keep-imports",
-        "-k",
-        action="store_true",
-        help="Retain module bindings, e.g. for re-exports.",
+        "--keep-imports", "-k", action="store_true", help="Retain module bindings, e.g. for re-exports."
     )
     parser.add_argument(
         "-i",
@@ -1140,10 +1092,7 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         help="Additional path glob to skip during directory discovery (repeatable/comma-separated).",
     )
     parser.add_argument(
-        "-N",
-        "--no-default-excludes",
-        action="store_true",
-        help="Do not apply the built-in directory excludes.",
+        "-N", "--no-default-excludes", action="store_true", help="Do not apply the built-in directory excludes."
     )
     parser.add_argument(
         "--follow-symlinks",
@@ -1168,18 +1117,8 @@ def build_argparse_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Maximum refactoring passes per file (default: 100).",
     )
-    parser.add_argument(
-        "--quiet",
-        "-q",
-        action="store_true",
-        help="Suppress non-error status messages.",
-    )
-    parser.add_argument(
-        "--verbose",
-        "-v",
-        action="store_true",
-        help="Print extra status messages.",
-    )
+    parser.add_argument("--quiet", "-q", action="store_true", help="Suppress non-error status messages.")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Print extra status messages.")
 
     backend_group = parser.add_argument_group("CLI backend")
     backend_group.add_argument(

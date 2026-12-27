@@ -3,33 +3,28 @@
 """
 svgview.py — a self-contained, one-shot terminal SVG viewer.
 
-Renders SVG files straight into your terminal and automatically saves a
-converted PNG next to each source file.
+Renders SVG files straight into your terminal and automatically saves
+a converted PNG next to each source file.
 
 Usage:
-    ./svgview.py file.svg               # render; auto-saves file.svg.png
-    ./svgview.py *.svg                  # render many
-    ./svgview.py --no-save file.svg     # render only
-    ./svgview.py --png out.png file.svg # render + save exactly out.png
-    ./svgview.py --renderer sixel f.svg # force a terminal backend
+    ./svgview.py file.svg # render; auto-saves file.svg.png
+    ./svgview.py *.svg # render many ./svgview.py --no-save file.svg #
+    render only ./svgview.py --png out.png file.svg # render + save
+    exactly out.png ./svgview.py --renderer sixel f.svg # force a
+    terminal backend Output backend is auto-detected: * kitty graphics
+    protocol (kitty, wezterm, ghostty) * DEC sixel (foot, mlterm,
+    xterm -ti vt340, wezterm) * Unicode half-blocks with 24-bit color
+    (everywhere else) Rendering engine: * cairosvg when importable
+    (best fidelity), otherwise * built-in pure-Python engine:
+    rect/circle/ellipse/line/polyline/ polygon/path (bezier + arc),
+    flat fills & strokes, dash patterns, caps & joins, opacity, nested
+    transforms, viewBox + preserveAspectRatio, <use>/<symbol>.
+    Transparency is composited over the terminal's own background
+    color (queried via OSC 11; --bg overrides).
+    Auto-saved PNGs keep the alpha channel unless --bg is given.
+    Environment: Linux, Python 3.12+.
+    No hard dependencies.
 
-Output backend is auto-detected:
-    * kitty graphics protocol  (kitty, wezterm, ghostty)
-    * DEC sixel                (foot, mlterm, xterm -ti vt340, wezterm)
-    * Unicode half-blocks with 24-bit color (everywhere else)
-
-Rendering engine:
-    * cairosvg when importable (best fidelity), otherwise
-    * built-in pure-Python engine: rect/circle/ellipse/line/polyline/
-      polygon/path (bezier + arc), flat fills & strokes, dash patterns,
-      caps & joins, opacity, nested transforms, viewBox +
-      preserveAspectRatio, <use>/<symbol>.
-
-Transparency is composited over the terminal's own background color
-(queried via OSC 11; --bg overrides).  Auto-saved PNGs keep the alpha
-channel unless --bg is given.
-
-Environment: Linux, Python 3.12+.  No hard dependencies.
 """
 
 from __future__ import annotations
@@ -57,7 +52,6 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from loguru import logger
-
 
 logger.remove()
 logger.add(
@@ -175,11 +169,7 @@ def _hsl_to_rgb(h: float, s: float, l: float) -> tuple[int, int, int]:
             return p + (q - p) * (2 / 3 - t) * 6
         return p
 
-    return (
-        round(cu(h + 1 / 3) * 255),
-        round(cu(h) * 255),
-        round(cu(h - 1 / 3) * 255),
-    )
+    return (round(cu(h + 1 / 3) * 255), round(cu(h) * 255), round(cu(h - 1 / 3) * 255))
 
 
 def parse_color(value: str | None, current: tuple[int, int, int] = (0, 0, 0)) -> tuple[int, int, int, float] | None:
@@ -206,21 +196,11 @@ def parse_color(value: str | None, current: tuple[int, int, int] = (0, 0, 0)) ->
         if re.fullmatch(r"[0-9a-f]{3}", h):
             return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), 1.0)
         if re.fullmatch(r"[0-9a-f]{4}", h):
-            return (
-                int(h[0] * 2, 16),
-                int(h[1] * 2, 16),
-                int(h[2] * 2, 16),
-                int(h[3] * 2, 16) / 255.0,
-            )
+            return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), int(h[3] * 2, 16) / 255.0)
         if re.fullmatch(r"[0-9a-f]{6}", h):
             return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 1.0)
         if re.fullmatch(r"[0-9a-f]{8}", h):
-            return (
-                int(h[0:2], 16),
-                int(h[2:4], 16),
-                int(h[4:6], 16),
-                int(h[6:8], 16) / 255.0,
-            )
+            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16) / 255.0)
         msg = f"bad hex color {v!r}"
         raise ValueError(msg)
     m = re.match(r"^rgba?\(\s*([^)]*)\)$", lv)
@@ -236,12 +216,7 @@ def parse_color(value: str | None, current: tuple[int, int, int] = (0, 0, 0)) ->
             else:
                 fv = _f(p) / 255.0 if i < 3 else _f(p)
             out.append(max(0.0, min(1.0, fv)))
-        return (
-            round(out[0] * 255),
-            round(out[1] * 255),
-            round(out[2] * 255),
-            out[3] if len(out) > 3 else 1.0,
-        )
+        return (round(out[0] * 255), round(out[1] * 255), round(out[2] * 255), out[3] if len(out) > 3 else 1.0)
     m = re.match(r"^hsla?\(\s*([^)]*)\)$", lv)
     if m:
         parts = [p for p in re.split(r"[,\s]+", m.group(1).strip()) if p]
@@ -310,13 +285,7 @@ class M:
     __slots__ = ("a", "b", "c", "d", "e", "f")
 
     def __init__(
-        self,
-        a: float = 1.0,
-        b: float = 0.0,
-        c: float = 0.0,
-        d: float = 1.0,
-        e: float = 0.0,
-        f: float = 0.0,
+        self, a: float = 1.0, b: float = 0.0, c: float = 0.0, d: float = 1.0, e: float = 0.0, f: float = 0.0
     ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.a, self.b, self.c, self.d, self.e, self.f = a, b, c, d, e, f
@@ -510,16 +479,7 @@ def _quad(p0: Any, p1: Any, p2: Any, tol: Any, out: list[tuple[float, float]], d
 
 
 def _arc(
-    x0: Any,
-    y0: Any,
-    rx: float,
-    ry: float,
-    phi_deg: float,
-    laf: Any,
-    sf: Any,
-    x1: Any,
-    y1: Any,
-    tol: Any,
+    x0: Any, y0: Any, rx: float, ry: float, phi_deg: float, laf: Any, sf: Any, x1: Any, y1: Any, tol: Any
 ) -> list[tuple[Any, Any]]:
     """Flatten an SVG elliptical arc (endpoint parameterization).
 
@@ -792,16 +752,7 @@ def _rounded_rect_pts(x: Any, y: Any, w: float, h: float, rx: float, ry: float, 
     pts.append((x + w - rx, y))
     cubic(x + w - rx, y, x + w - rx + kx, y, x + w, y + ry - ky, x + w, y + ry)
     pts.append((x + w, y + h - ry))
-    cubic(
-        x + w,
-        y + h - ry,
-        x + w,
-        y + h - ry + ky,
-        x + w - rx + kx,
-        y + h,
-        x + w - rx,
-        y + h,
-    )
+    cubic(x + w, y + h - ry, x + w, y + h - ry + ky, x + w - rx + kx, y + h, x + w - rx, y + h)
     pts.append((x + rx, y + h))
     cubic(x + rx, y + h, x + rx - kx, y + h, x, y + h - ky, x, y + h - ry)
     pts.append((x, y + ry))
@@ -959,12 +910,7 @@ def _stroke_run(pts: Sequence[Any], closed: Any, hw: Any, cap: str, join: str, m
         dirs.append((ux, uy))
         nx, ny = -uy * hw, ux * hw
         norms.append((nx, ny))
-        polys.append([
-            (x0 + nx, y0 + ny),
-            (x1 + nx, y1 + ny),
-            (x1 - nx, y1 - ny),
-            (x0 - nx, y0 - ny),
-        ])
+        polys.append([(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)])
     # joins
     jcount = count if closed else count - 1
     for i in range(max(0, jcount)):
@@ -1028,15 +974,7 @@ def _stroke_run(pts: Sequence[Any], closed: Any, hw: Any, cap: str, join: str, m
     return polys
 
 
-def stroke_polygons(
-    subpaths: Iterable[Any],
-    hw: int,
-    cap: str,
-    join: Any,
-    miter: Any,
-    dash: Any,
-    dashoff: Any,
-):
+def stroke_polygons(subpaths: Iterable[Any], hw: int, cap: str, join: Any, miter: Any, dash: Any, dashoff: Any):
     """All stroke geometry for a shape -> list of polygons (device coords)."""
     polys = []
     if hw <= 0:
@@ -1060,15 +998,7 @@ def stroke_polygons(
 # SVG document model (built-in engine)
 # ---------------------------------------------------------------------------
 
-SHAPE_TAGS: set[str] = {
-    "rect",
-    "circle",
-    "ellipse",
-    "line",
-    "polyline",
-    "polygon",
-    "path",
-}
+SHAPE_TAGS: set[str] = {"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"}
 GROUP_TAGS: set[str] = {"g", "a", "switch"}
 # never rendered directly; silent (library / metadata / animation elements)
 SILENT_TAGS: set[str] = {
@@ -1268,13 +1198,7 @@ class Doc:
         return items, warn
 
     def _walk(
-        self,
-        el: ET.Element,
-        mat: Any,
-        st: dict[str, Any],
-        items: list[Any],
-        warn: Any,
-        use_stack: frozenset[int],
+        self, el: ET.Element, mat: Any, st: dict[str, Any], items: list[Any], warn: Any, use_stack: frozenset[int]
     ) -> None:
         tag = _local(el.tag)
         if tag is None:
@@ -1672,36 +1596,20 @@ def rasterize(items: list[Any], pw: Any, ph: Any, ss: int = 3) -> tuple:
         else:
             sdev = dev
         if fill is not None:
-            cr, cg, cb, ca = (
-                fill[0] / 255.0,
-                fill[1] / 255.0,
-                fill[2] / 255.0,
-                fill[3],
-            )
+            cr, cg, cb, ca = (fill[0] / 255.0, fill[1] / 255.0, fill[2] / 255.0, fill[3])
             if rule == "evenodd":
                 _fill_evenodd(buf, W, H, sdev, cr, cg, cb, ca)
             else:
                 _fill_nonzero(buf, W, H, sdev, cr, cg, cb, ca)
         if stroke is not None:
             polys = stroke_polygons(
-                sdev,
-                hw * ss,
-                cap,
-                join,
-                miter,
-                [d * ss for d in dash] if dash else None,
-                dashoff * ss,
+                sdev, hw * ss, cap, join, miter, [d * ss for d in dash] if dash else None, dashoff * ss
             )
             if polys:
                 mask = bytearray(W * H)
                 for p in polys:
                     _mask_polys(mask, W, H, [(p, True)])
-                sr, sg, sb, sa = (
-                    stroke[0] / 255.0,
-                    stroke[1] / 255.0,
-                    stroke[2] / 255.0,
-                    stroke[3],
-                )
+                sr, sg, sb, sa = (stroke[0] / 255.0, stroke[1] / 255.0, stroke[2] / 255.0, stroke[3])
                 _blend_mask(buf, W, H, mask, sr, sg, sb, sa)
     return pw, ph, _downsample(buf, W, H, ss, pw, ph)
 
@@ -1818,12 +1726,7 @@ def decode_png(data: bytes | bytearray) -> tuple[int, int, bytes]:
                 p = x * nch
                 d = base + x * 4
                 if ct == 2:
-                    out[d], out[d + 1], out[d + 2], out[d + 3] = (
-                        line[p],
-                        line[p + 1],
-                        line[p + 2],
-                        255,
-                    )
+                    out[d], out[d + 1], out[d + 2], out[d + 3] = (line[p], line[p + 1], line[p + 2], 255)
                 elif ct == 0:
                     v = line[p]
                     out[d], out[d + 1], out[d + 2], out[d + 3] = v, v, v, 255
@@ -1858,11 +1761,7 @@ class TermInfo:
         self.cell_w, self.cell_h = 9, 18
         self._probe()
         env_term = os.environ.get("TERM", "")
-        if os.environ.get("KITTY_WINDOW_ID") or env_term in (
-            "xterm-kitty",
-            "xterm-ghostty",
-            "wezterm",
-        ):
+        if os.environ.get("KITTY_WINDOW_ID") or env_term in ("xterm-kitty", "xterm-ghostty", "wezterm"):
             self.kitty = True
         if env_term in ("mlterm", "foot", "foot-extra", "yaft-256color"):
             self.sixel = True
@@ -1915,9 +1814,7 @@ class TermInfo:
             if "4" in attrs:
                 self.sixel = True
         m = re.search(
-            rb"\x1b\]11;rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})"
-            rb"/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)",
-            resp,
+            rb"\x1b\]11;rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})" rb"/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)", resp
         )
         if m:
             chan = []
@@ -2063,10 +1960,7 @@ def render_sixel(w: int, h: int, rgb: Any) -> bytes:
             q = (c[0] >> 3, c[1] >> 3, c[2] >> 3)
             v = qcache.get(q)
             if v is None:
-                v = min(
-                    pal,
-                    key=lambda p: (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2,
-                )
+                v = min(pal, key=lambda p: (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2)
                 qcache[q] = v
             return v
 
@@ -2220,12 +2114,7 @@ def _auto_ss(pw: Any, ph: Any, ss: Any) -> int:
 
 
 def render_file(
-    args: argparse.Namespace,
-    term: Any,
-    renderer: str,
-    data: bytes,
-    name: str,
-    status: dict[str, Any],
+    args: argparse.Namespace, term: Any, renderer: str, data: bytes, name: str, status: dict[str, Any]
 ) -> tuple:
     """Render one file's bytes -> (out_bytes, engine_name, warn_or_None)."""
     cols = args.width or term.cols
@@ -2335,12 +2224,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="COLOR",
         help="background color for transparency (name or hex); 'none' keeps alpha in saved PNGs only",
     )
-    parser.add_argument(
-        "--png",
-        default=None,
-        metavar="PATH",
-        help="save PNG to exactly this path (single input only)",
-    )
+    parser.add_argument("--png", default=None, metavar="PATH", help="save PNG to exactly this path (single input only)")
     parser.add_argument(
         "--png-width",
         type=int,
@@ -2349,25 +2233,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="width of saved PNGs (default: intrinsic, capped at 512 px on the long side)",
     )
     parser.add_argument("--no-save", action="store_true", help="do not auto-save <file>.svg.png")
+    parser.add_argument("--ss", type=int, default=3, metavar="1-5", help="supersampling factor for the built-in engine")
+    parser.add_argument("--width", type=int, default=None, metavar="COLS", help="maximum terminal columns to use")
     parser.add_argument(
-        "--ss",
-        type=int,
-        default=3,
-        metavar="1-5",
-        help="supersampling factor for the built-in engine",
-    )
-    parser.add_argument(
-        "--width",
-        type=int,
-        default=None,
-        metavar="COLS",
-        help="maximum terminal columns to use",
-    )
-    parser.add_argument(
-        "--color",
-        choices=[c.value for c in Color],
-        default=Color.auto.value,
-        help="color depth for half-block output",
+        "--color", choices=[c.value for c in Color], default=Color.auto.value, help="color depth for half-block output"
     )
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress status messages on stderr")
     parser.add_argument("--verbose", action="store_true", help="extra diagnostics on stderr")
@@ -2453,10 +2322,7 @@ def main(argv: list[str] | None = None) -> int | None:
             failures += 1
             continue
         if result is None:
-            print(
-                f"svgview: {path}: cairosvg failed and --engine cairosvg was forced",
-                file=sys.stderr,
-            )
+            print(f"svgview: {path}: cairosvg failed and --engine cairosvg was forced", file=sys.stderr)
             failures += 1
             continue
         img, engine, warn, _pw, _ph = result

@@ -26,7 +26,6 @@ from pygments.lexers import TextLexer, get_lexer_for_filename
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
 
-
 __version__: str = "2.1.0"
 
 DEFAULT_CONFIG: Path = Path.home() / ".config" / "pager" / "config.toml"
@@ -145,44 +144,22 @@ def resolve_colour(mode: str) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Display text files through the system pager, with filtering, colour, and rendering options.",
+        description="Display text files through the system pager, with filtering, colour, and rendering options."
     )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        metavar="FILE",
-        help="Files to display; '-' reads standard input.",
-    )
+    parser.add_argument("paths", nargs="*", metavar="FILE", help="Files to display; '-' reads standard input.")
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
 
     reading = parser.add_argument_group("input")
     reading.add_argument("-e", "--encoding", default="utf-8", help="Text encoding (default: utf-8).")
     reading.add_argument(
-        "-s",
-        "--strict",
-        action="store_true",
-        help="Fail on decoding errors instead of replacing them.",
+        "-s", "--strict", action="store_true", help="Fail on decoding errors instead of replacing them."
+    )
+    reading.add_argument("-m", "--max-bytes", type=positive_int, default=None, help="Read at most N bytes per file.")
+    reading.add_argument(
+        "-w", "--workers", type=positive_int, default=4, help="Worker processes for multiple files (default: 4)."
     )
     reading.add_argument(
-        "-m",
-        "--max-bytes",
-        type=positive_int,
-        default=None,
-        help="Read at most N bytes per file.",
-    )
-    reading.add_argument(
-        "-w",
-        "--workers",
-        type=positive_int,
-        default=4,
-        help="Worker processes for multiple files (default: 4).",
-    )
-    reading.add_argument(
-        "-c",
-        "--config",
-        type=Path,
-        default=DEFAULT_CONFIG,
-        help="TOML config file with default options.",
+        "-c", "--config", type=Path, default=DEFAULT_CONFIG, help="TOML config file with default options."
     )
 
     selection = parser.add_argument_group("selection")
@@ -195,73 +172,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show a line range (1-based, inclusive).",
     )
     selection.add_argument(
-        "-G",
-        "--goto",
-        type=positive_int,
-        default=None,
-        metavar="LINE",
-        help="Start display at LINE.",
+        "-G", "--goto", type=positive_int, default=None, metavar="LINE", help="Start display at LINE."
     )
     selection.add_argument(
-        "--head",
-        type=positive_int,
-        default=None,
-        metavar="N",
-        help="Show the first N selected lines.",
+        "--head", type=positive_int, default=None, metavar="N", help="Show the first N selected lines."
     )
     selection.add_argument(
-        "-t",
-        "--tail",
-        type=positive_int,
-        default=None,
-        metavar="N",
-        help="Show the last N selected lines.",
+        "-t", "--tail", type=positive_int, default=None, metavar="N", help="Show the last N selected lines."
     )
     selection.add_argument(
-        "-g",
-        "--grep",
-        default=None,
-        metavar="PATTERN",
-        help="Show only lines matching a regular expression.",
+        "-g", "--grep", default=None, metavar="PATTERN", help="Show only lines matching a regular expression."
     )
     selection.add_argument("-i", "--ignore-case", action="store_true", help="Case-insensitive grep.")
     selection.add_argument(
-        "-C",
-        "--context",
-        type=non_negative_int,
-        default=0,
-        metavar="N",
-        help="Lines of context around grep matches.",
+        "-C", "--context", type=non_negative_int, default=0, metavar="N", help="Lines of context around grep matches."
     )
     selection.add_argument(
-        "-f",
-        "--follow",
-        action="store_true",
-        help="Keep watching a single file for appended content.",
+        "-f", "--follow", action="store_true", help="Keep watching a single file for appended content."
     )
 
     display = parser.add_argument_group("display")
+    display.add_argument("-n", "--number", action="store_true", help="Prefix each line with its line number.")
     display.add_argument(
-        "-n",
-        "--number",
-        action="store_true",
-        help="Prefix each line with its line number.",
+        "-W", "--wrap", action=argparse.BooleanOptionalAction, default=True, help="Wrap long lines (default: on)."
     )
-    display.add_argument(
-        "-W",
-        "--wrap",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Wrap long lines (default: on).",
-    )
-    display.add_argument(
-        "-T",
-        "--tabs",
-        type=positive_int,
-        default=4,
-        metavar="N",
-        help="Tab width (default: 4).",
-    )
+    display.add_argument("-T", "--tabs", type=positive_int, default=4, metavar="N", help="Tab width (default: 4).")
     display.add_argument("-r", "--raw", action="store_true", help="Keep ANSI escape sequences from the input.")
     display.add_argument(
         "-o",
@@ -271,11 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Syntax colouring (default: auto; honours NO_COLOR).",
     )
     display.add_argument(
-        "-H",
-        "--theme",
-        choices=STYLES,
-        default="monokai",
-        help="Pygments colour style (default: monokai).",
+        "-H", "--theme", choices=STYLES, default="monokai", help="Pygments colour style (default: monokai)."
     )
     display.add_argument("-p", "--pager", default=None, metavar="CMD", help="Pager command, e.g. 'less -R'.")
     display.add_argument("-N", "--no-pager", action="store_true", help="Write to stdout instead of paging.")
@@ -285,12 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     operations.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     operations.add_argument("-j", "--json-logs", action="store_true", help="Emit log records as JSON lines.")
     operations.add_argument(
-        "-L",
-        "--log-file",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Also write logs to a rotating file.",
+        "-L", "--log-file", type=Path, default=None, metavar="PATH", help="Also write logs to a rotating file."
     )
     return parser
 
@@ -311,13 +237,7 @@ def configure_logging(verbose: bool, json_logs: bool, log_file: Path | None) -> 
     else:
         logger.add(sys.stderr, level=level, format="<level>{level: <8}</level> | {message}")
     if log_file is not None:
-        logger.add(
-            str(log_file),
-            level="DEBUG",
-            rotation="10 MB",
-            retention="7 days",
-            encoding="utf-8",
-        )
+        logger.add(str(log_file), level="DEBUG", rotation="10 MB", retention="7 days", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -384,12 +304,7 @@ def select_entries(text: str, opts: Options) -> list[Entry]:
         keep: set[int] = set()
         for index, (_, line) in enumerate(entries):
             if pattern.search(line):
-                keep.update(
-                    range(
-                        max(0, index - opts.context),
-                        min(len(entries), index + opts.context + 1),
-                    )
-                )
+                keep.update(range(max(0, index - opts.context), min(len(entries), index + opts.context + 1)))
         entries = [entries[index] for index in sorted(keep)]
 
     if opts.head is not None:

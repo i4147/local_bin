@@ -15,7 +15,6 @@ import warnings
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 
-
 LOGURU_LOGFORMAT: str = "{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file.name}:{line} {message}"
 MERGED_FILE_HEADER_RE: re.Pattern[str] = re.compile(r"^#\s*File:\s*(.+?)\s*$", re.MULTILINE)
 STDLIB_MODULES: frozenset[str] = frozenset(getattr(sys, "stdlib_module_names", ()))
@@ -89,28 +88,17 @@ class ModuleInfo:
 
 
 class LoadNames(ast.NodeVisitor):
-    def __init__(
-        self,
-    ) -> None:
+    def __init__(self) -> None:
         self.names: set[str] = set()
 
-    def visit_Name(
-        self,
-        node: ast.Name,
-    ) -> None:
+    def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, ast.Load):
             self.names.add(node.id)
 
-    def visit_Lambda(
-        self,
-        node: ast.Lambda,
-    ) -> None:
+    def visit_Lambda(self, node: ast.Lambda) -> None:
         self.scan_defaults(node.args)
 
-    def visit_FunctionDef(
-        self,
-        node: FuncNode,
-    ) -> None:
+    def visit_FunctionDef(self, node: FuncNode) -> None:
         for decorator in node.decorator_list:
             self.visit(decorator)
         self.scan_defaults(node.args)
@@ -123,42 +111,27 @@ class LoadNames(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def scan_defaults(
-        self,
-        args: ast.arguments,
-    ) -> None:
+    def scan_defaults(self, args: ast.arguments) -> None:
         for default in [*args.defaults, *args.kw_defaults]:
             if default is not None:
                 self.visit(default)
 
 
 class LocalImportResolver(ast.NodeTransformer):
-    def __init__(
-        self,
-        info: ModuleInfo,
-        index: dict[ModuleKey, ModuleInfo],
-        root_name: str,
-    ) -> None:
+    def __init__(self, info: ModuleInfo, index: dict[ModuleKey, ModuleInfo], root_name: str) -> None:
         super().__init__()
         self.info = info
         self.index = index
         self.root_name = root_name
 
-    def locate(
-        self,
-        parts: ModuleKey,
-        relative: bool,
-    ) -> ModuleKey | None:
+    def locate(self, parts: ModuleKey, relative: bool) -> ModuleKey | None:
         if parts in self.index:
             return parts
         if not relative and self.root_name and parts[:1] == (self.root_name,) and parts[1:] in self.index:
             return parts[1:]
         return None
 
-    def visit_ImportFrom(
-        self,
-        node: ast.ImportFrom,
-    ) -> ast.AST | None:
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | None:
         tail: ModuleKey = tuple(node.module.split(".")) if node.module else ()
         relative = bool(node.level)
         if relative:
@@ -187,10 +160,7 @@ class LocalImportResolver(ast.NodeTransformer):
                 logger.warning("{}: unresolved local import {}", self.info.label, ast.unparse(node))
         return None
 
-    def visit_Import(
-        self,
-        node: ast.Import,
-    ) -> ast.AST | None:
+    def visit_Import(self, node: ast.Import) -> ast.AST | None:
         kept: list[ast.alias] = []
         for alias in node.names:
             parts: ModuleKey = tuple(alias.name.split("."))
@@ -212,11 +182,7 @@ class LocalImportResolver(ast.NodeTransformer):
 
 class NameRewriter(ast.NodeTransformer):
     def __init__(
-        self,
-        info: ModuleInfo,
-        infos: dict[ModuleKey, ModuleInfo],
-        final: Renames,
-        rewrite: dict[str, str],
+        self, info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames, rewrite: dict[str, str]
     ) -> None:
         super().__init__()
         self.info = info
@@ -224,19 +190,13 @@ class NameRewriter(ast.NodeTransformer):
         self.final = final
         self.rewrite = rewrite
 
-    def visit_Name(
-        self,
-        node: ast.Name,
-    ) -> ast.AST:
+    def visit_Name(self, node: ast.Name) -> ast.AST:
         new = self.rewrite.get(node.id)
         if new is not None:
             node.id = new
         return node
 
-    def visit_Attribute(
-        self,
-        node: ast.Attribute,
-    ) -> ast.AST:
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         value = node.value
         if isinstance(value, ast.Name) and value.id in self.info.modules and isinstance(node.ctx, ast.Load):
             resolved = resolve_name(self.infos, self.info.modules[value.id], node.attr, self.final)
@@ -248,10 +208,7 @@ class NameRewriter(ast.NodeTransformer):
 
 
 class SixImportRewriter(ast.NodeTransformer):
-    def visit_ImportFrom(
-        self,
-        node: ast.ImportFrom,
-    ) -> ast.AST | None:
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | None:
         self.generic_visit(node)
         m = node.module or ""
         if m in SIX_MOVES_MAP:
@@ -264,10 +221,7 @@ class SixImportRewriter(ast.NodeTransformer):
             return None
         return node
 
-    def visit_Import(
-        self,
-        node: ast.Import,
-    ) -> ast.AST | None:
+    def visit_Import(self, node: ast.Import) -> ast.AST | None:
         self.generic_visit(node)
         kept = [a for a in node.names if a.name != "six"]
         if not kept:
@@ -277,10 +231,7 @@ class SixImportRewriter(ast.NodeTransformer):
 
 
 class SixTransformer(ast.NodeTransformer):
-    def visit_Attribute(
-        self,
-        node: ast.Attribute,
-    ) -> ast.AST:
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         self.generic_visit(node)
         if isinstance(node.value, ast.Name) and node.value.id == "six":
             if node.attr == "PY2":
@@ -291,10 +242,7 @@ class SixTransformer(ast.NodeTransformer):
                 return ast.Name(id=SIX_ATTR_MAP[node.attr], ctx=node.ctx)
         return node
 
-    def visit_Call(
-        self,
-        node: ast.Call,
-    ) -> ast.AST:
+    def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         func = node.func
         if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "six"):
@@ -311,17 +259,11 @@ class SixTransformer(ast.NodeTransformer):
 
 
 class OsPathTransformer(ast.NodeTransformer):
-    def __init__(
-        self,
-        bare_path: bool = False,
-    ) -> None:
+    def __init__(self, bare_path: bool = False) -> None:
         super().__init__()
         self.bare_path = bare_path
 
-    def _is_ospath(
-        self,
-        node: ast.expr,
-    ) -> bool:
+    def _is_ospath(self, node: ast.expr) -> bool:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             if node.value.id == "os" and node.attr == "path":
                 return True
@@ -329,10 +271,7 @@ class OsPathTransformer(ast.NodeTransformer):
                 return True
         return False
 
-    def visit_Call(
-        self,
-        node: ast.Call,
-    ) -> ast.AST:
+    def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         func = node.func
         if not isinstance(func, ast.Attribute) or not self._is_ospath(func.value):
@@ -367,10 +306,7 @@ class OsPathTransformer(ast.NodeTransformer):
             return ast.Attribute(value=stat_call, attr="st_size", ctx=ast.Load())
         return node
 
-    def visit_Subscript(
-        self,
-        node: ast.Subscript,
-    ) -> ast.AST:
+    def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
         self.generic_visit(node)
         slice_ = node.slice
         if not (isinstance(slice_, ast.Constant) and slice_.value == 1):
@@ -386,17 +322,11 @@ class OsPathTransformer(ast.NodeTransformer):
 
 
 class _ExecutorMethodRenamer(ast.NodeTransformer):
-    def __init__(
-        self,
-        var: str,
-    ) -> None:
+    def __init__(self, var: str) -> None:
         super().__init__()
         self.var = var
 
-    def visit_Call(
-        self,
-        node: ast.Call,
-    ) -> ast.AST:
+    def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         f = node.func
         if (
@@ -411,10 +341,7 @@ class _ExecutorMethodRenamer(ast.NodeTransformer):
 
 
 class ExecutorTransformer(ast.NodeTransformer):
-    def visit_With(
-        self,
-        node: ast.With,
-    ) -> ast.AST | list[ast.stmt]:
+    def visit_With(self, node: ast.With) -> ast.AST | list[ast.stmt]:
         self.generic_visit(node)
         if len(node.items) != 1:
             return node
@@ -456,10 +383,7 @@ class ExecutorTransformer(ast.NodeTransformer):
 
 
 class LoggingTransformer(ast.NodeTransformer):
-    def visit_Assign(
-        self,
-        node: ast.Assign,
-    ) -> ast.AST | None:
+    def visit_Assign(self, node: ast.Assign) -> ast.AST | None:
         self.generic_visit(node)
         v = node.value
         if (
@@ -472,19 +396,13 @@ class LoggingTransformer(ast.NodeTransformer):
             return None
         return node
 
-    def visit_Attribute(
-        self,
-        node: ast.Attribute,
-    ) -> ast.AST:
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         self.generic_visit(node)
         if isinstance(node.value, ast.Name) and node.value.id == "logging" and node.attr.isupper():
             return ast.Constant(value=node.attr)
         return node
 
-    def visit_Expr(
-        self,
-        node: ast.Expr,
-    ) -> ast.AST | list[ast.stmt]:
+    def visit_Expr(self, node: ast.Expr) -> ast.AST | list[ast.stmt]:
         self.generic_visit(node)
         call = node.value
         if not isinstance(call, ast.Call):
@@ -534,16 +452,12 @@ class LoggingTransformer(ast.NodeTransformer):
         return node
 
 
-def fail(
-    msg: str,
-) -> NoReturn:
+def fail(msg: str) -> NoReturn:
     logger.error(msg)
     raise SystemExit(msg)
 
 
-def unique_path(
-    path: Path,
-) -> Path:
+def unique_path(path: Path) -> Path:
     if not path.exists():
         return path
     counter = 1
@@ -554,10 +468,7 @@ def unique_path(
         counter += 1
 
 
-def parse_source(
-    src: str,
-    filename: str,
-) -> ast.Module:
+def parse_source(src: str, filename: str) -> ast.Module:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -569,10 +480,7 @@ def parse_source(
     return tree
 
 
-def make_info(
-    rel: Path,
-    tree: ast.Module,
-) -> ModuleInfo:
+def make_info(rel: Path, tree: ast.Module) -> ModuleInfo:
     parts = tuple(p for p in rel.with_suffix("").parts if p not in (".", "..", "/", "\\"))
     is_init = bool(parts) and parts[-1] == "__init__"
     key: ModuleKey = parts[:-1] if is_init else parts
@@ -580,9 +488,7 @@ def make_info(
     return ModuleInfo(key=key, label=rel.as_posix(), package=package, tree=tree)
 
 
-def collect_python_files(
-    root: Path,
-) -> list[Path]:
+def collect_python_files(root: Path) -> list[Path]:
     if root.is_file():
         if root.suffix != ".py":
             fail(f"{root} is not a .py file")
@@ -597,9 +503,7 @@ def collect_python_files(
     return sorted(files)
 
 
-def load_directory(
-    root: Path,
-) -> list[ModuleInfo]:
+def load_directory(root: Path) -> list[ModuleInfo]:
     base = root if root.is_dir() else root.parent
     infos: list[ModuleInfo] = []
     for path in collect_python_files(root):
@@ -608,9 +512,7 @@ def load_directory(
     return infos
 
 
-def load_merged(
-    path: Path,
-) -> list[ModuleInfo]:
+def load_merged(path: Path) -> list[ModuleInfo]:
     text = path.read_text(encoding="utf-8")
     matches = list(MERGED_FILE_HEADER_RE.finditer(text))
     if not matches:
@@ -628,15 +530,11 @@ def load_merged(
     return infos
 
 
-def is_future_import(
-    node: ast.AST,
-) -> bool:
+def is_future_import(node: ast.AST) -> bool:
     return isinstance(node, ast.ImportFrom) and node.module == "__future__"
 
 
-def is_six_import(
-    node: ast.AST,
-) -> bool:
+def is_six_import(node: ast.AST) -> bool:
     if isinstance(node, ast.Import):
         return any(a.name == "six" or a.name.startswith("six.") for a in node.names)
     if isinstance(node, ast.ImportFrom):
@@ -645,9 +543,7 @@ def is_six_import(
     return False
 
 
-def is_logging_import(
-    node: ast.AST,
-) -> bool:
+def is_logging_import(node: ast.AST) -> bool:
     if isinstance(node, ast.Import):
         return any(a.name == "logging" for a in node.names)
     if isinstance(node, ast.ImportFrom):
@@ -656,16 +552,11 @@ def is_logging_import(
     return False
 
 
-def is_string_expr(
-    node: ast.AST,
-) -> bool:
+def is_string_expr(node: ast.AST) -> bool:
     return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
 
 
-def _is_named_assign(
-    node: ast.AST,
-    name: str,
-) -> bool:
+def _is_named_assign(node: ast.AST, name: str) -> bool:
     return (
         isinstance(node, ast.Assign)
         and len(node.targets) == 1
@@ -674,22 +565,15 @@ def _is_named_assign(
     )
 
 
-def _make_assign(
-    name: str,
-    value: ast.expr,
-) -> ast.Assign:
+def _make_assign(name: str, value: ast.expr) -> ast.Assign:
     return ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=value)
 
 
-def _wrap_path(
-    arg: ast.expr,
-) -> ast.Call:
+def _wrap_path(arg: ast.expr) -> ast.Call:
     return ast.Call(func=ast.Name(id="Path", ctx=ast.Load()), args=[arg], keywords=[])
 
 
-def _is_executor_ref(
-    node: ast.expr,
-) -> bool:
+def _is_executor_ref(node: ast.expr) -> bool:
     if isinstance(node, ast.Name):
         return node.id in _EXECUTOR_NAMES
     if isinstance(node, ast.Attribute):
@@ -697,9 +581,7 @@ def _is_executor_ref(
     return False
 
 
-def _module_imports_path_bare(
-    module: ast.Module,
-) -> bool:
+def _module_imports_path_bare(module: ast.Module) -> bool:
     for node in module.body:
         if isinstance(node, ast.ImportFrom) and node.module == "os":
             for a in node.names:
@@ -708,9 +590,7 @@ def _module_imports_path_bare(
     return False
 
 
-def strip_docstrings(
-    tree: ast.AST,
-) -> None:
+def strip_docstrings(tree: ast.AST) -> None:
     for node in ast.walk(tree):
         if isinstance(node, _DEF_NODES):
             body = getattr(node, "body", None)
@@ -721,9 +601,7 @@ def strip_docstrings(
                 node.body = body[1:] or [ast.Pass()]
 
 
-def inject_standard_imports(
-    module: ast.Module,
-) -> ast.Module:
+def inject_standard_imports(module: ast.Module) -> ast.Module:
     prefix: list[ast.stmt] = []
     for line in _STANDARD_HEADER:
         prefix.extend(ast.parse(line).body)
@@ -731,9 +609,7 @@ def inject_standard_imports(
     return module
 
 
-def fix_empty_bodies(
-    tree: ast.AST,
-) -> None:
+def fix_empty_bodies(tree: ast.AST) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Module):
             continue
@@ -742,9 +618,7 @@ def fix_empty_bodies(
             body.append(ast.Pass())
 
 
-def defined_names(
-    node: ast.stmt,
-) -> list[str]:
+def defined_names(node: ast.stmt) -> list[str]:
     if isinstance(node, DEFINITION_NODES):
         return [node.name]
     names: list[str] = []
@@ -754,18 +628,14 @@ def defined_names(
     return names
 
 
-def top_level_names(
-    tree: ast.Module,
-) -> set[str]:
+def top_level_names(tree: ast.Module) -> set[str]:
     names: set[str] = set()
     for node in tree.body:
         names.update(defined_names(node))
     return names
 
 
-def bound_import_names(
-    tree: ast.Module,
-) -> set[str]:
+def bound_import_names(tree: ast.Module) -> set[str]:
     names: set[str] = set()
     for node in tree.body:
         if isinstance(node, ast.Import):
@@ -777,10 +647,7 @@ def bound_import_names(
     return names
 
 
-def unique_name(
-    base: str,
-    taken: set[str],
-) -> str:
+def unique_name(base: str, taken: set[str]) -> str:
     candidate = base
     counter = 2
     while candidate in taken:
@@ -790,16 +657,12 @@ def unique_name(
     return candidate
 
 
-def module_prefix(
-    info: ModuleInfo,
-) -> str:
+def module_prefix(info: ModuleInfo) -> str:
     raw = info.key[-1] if info.key else "root"
     return re.sub(r"\W+", "_", raw).strip("_") or "mod"
 
 
-def plan_renames(
-    modules: list[ModuleInfo],
-) -> Renames:
+def plan_renames(modules: list[ModuleInfo]) -> Renames:
     groups: dict[str, list[tuple[ModuleInfo, ast.stmt]]] = {}
     taken: set[str] = set()
     for info in modules:
@@ -848,11 +711,7 @@ def resolve_name(
     return resolve_name(infos, target[0], target[1], final, visited)
 
 
-def apply_renames(
-    info: ModuleInfo,
-    infos: dict[ModuleKey, ModuleInfo],
-    final: Renames,
-) -> None:
+def apply_renames(info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames) -> None:
     rewrite: dict[str, str] = {}
     for node in info.tree.body:
         if isinstance(node, DEFINITION_NODES):
@@ -870,19 +729,14 @@ def apply_renames(
         info.tree = apply_transformer(NameRewriter(info, infos, final, rewrite), info.tree)
 
 
-def apply_transformer(
-    transformer: ast.NodeTransformer,
-    module: ast.Module,
-) -> ast.Module:
+def apply_transformer(transformer: ast.NodeTransformer, module: ast.Module) -> ast.Module:
     result = transformer.visit(module)
     if not isinstance(result, ast.Module):
         fail(f"{type(transformer).__name__} did not return a module")
     return result
 
 
-def merge_modules(
-    modules: list[ModuleInfo],
-) -> list[ast.stmt]:
+def merge_modules(modules: list[ModuleInfo]) -> list[ast.stmt]:
     merged: list[ast.stmt] = []
     for info in modules:
         for node in info.tree.body:
@@ -898,17 +752,13 @@ def merge_modules(
     return merged
 
 
-def dependencies(
-    node: ast.stmt,
-) -> set[str]:
+def dependencies(node: ast.stmt) -> set[str]:
     visitor = LoadNames()
     visitor.visit(node)
     return visitor.names
 
 
-def constant_name(
-    node: ast.stmt,
-) -> str | None:
+def constant_name(node: ast.stmt) -> str | None:
     if (
         isinstance(node, ast.Assign)
         and node.targets
@@ -922,9 +772,7 @@ def constant_name(
     return None
 
 
-def is_main_guard(
-    node: ast.stmt,
-) -> bool:
+def is_main_guard(node: ast.stmt) -> bool:
     return (
         isinstance(node, ast.If)
         and isinstance(node.test, ast.Compare)
@@ -938,9 +786,7 @@ def is_main_guard(
     )
 
 
-def is_import_block(
-    node: ast.stmt,
-) -> bool:
+def is_import_block(node: ast.stmt) -> bool:
     if isinstance(node, ast.Try):
         return bool(node.body) and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body)
     if isinstance(node, ast.If):
@@ -953,15 +799,11 @@ def is_import_block(
     return False
 
 
-def is_stdlib(
-    module: str,
-) -> bool:
+def is_stdlib(module: str) -> bool:
     return module.split(".", maxsplit=1)[0] in STDLIB_MODULES
 
 
-def unique_nodes(
-    body: list[ast.stmt],
-) -> list[ast.stmt]:
+def unique_nodes(body: list[ast.stmt]) -> list[ast.stmt]:
     seen: set[str] = set()
     result: list[ast.stmt] = []
     for node in body:
@@ -973,9 +815,7 @@ def unique_nodes(
     return result
 
 
-def merge_imports(
-    nodes: Sequence[ast.stmt],
-) -> list[list[ast.stmt]]:
+def merge_imports(nodes: Sequence[ast.stmt]) -> list[list[ast.stmt]]:
     plain: dict[str, set[str | None]] = {}
     froms: dict[str, set[tuple[str, str | None]]] = {}
     for node in nodes:
@@ -1007,9 +847,7 @@ def merge_imports(
     return groups
 
 
-def order_by_dependencies(
-    items: list[ast.stmt],
-) -> list[ast.stmt]:
+def order_by_dependencies(items: list[ast.stmt]) -> list[ast.stmt]:
     owners: dict[str, ast.stmt] = {}
     for item in items:
         for name in defined_names(item):
@@ -1019,9 +857,7 @@ def order_by_dependencies(
     active: set[int] = set()
     ordered: list[ast.stmt] = []
 
-    def emit(
-        item: ast.stmt,
-    ) -> None:
+    def emit(item: ast.stmt) -> None:
         if id(item) in done or id(item) in active:
             return
         active.add(id(item))
@@ -1038,9 +874,7 @@ def order_by_dependencies(
     return ordered
 
 
-def render_module(
-    body: list[ast.stmt],
-) -> str:
+def render_module(body: list[ast.stmt]) -> str:
     unique = unique_nodes(body)
     import_nodes = [n for n in unique if isinstance(n, (ast.Import, ast.ImportFrom))]
     import_blocks = [n for n in unique if is_import_block(n)]
@@ -1083,11 +917,7 @@ def render_module(
     return out + "\n"
 
 
-def refactor(
-    modules: list[ModuleInfo],
-    output: Path,
-    root_name: str,
-) -> None:
+def refactor(modules: list[ModuleInfo], output: Path, root_name: str) -> None:
     started = time.perf_counter()
     logger.info("Merging {} module(s) into {}", len(modules), output)
     index: dict[ModuleKey, ModuleInfo] = {info.key: info for info in modules}
@@ -1155,9 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    argv: Sequence[str] | None = None,
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.merged_file is not None and args.input is not None:

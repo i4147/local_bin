@@ -1,21 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""Generate deterministic, schema-validated fixture data.
+"""
+Generate deterministic, schema-validated fixture data.
 
 Examples:
-    python schema_faker.py api.yaml --out fixtures --entities 500 --seed 42
-    python schema_faker.py schema.json --format jsonl --seed 42
-    python schema_faker.py --pydantic myapp.models:User --entities 30
+    python schema_faker.py api.yaml --out fixtures --entities 500
+    --seed 42 python schema_faker.py schema.json --format jsonl --seed
+    42 python schema_faker.py --pydantic myapp.models:User --entities
+    30 Dependencies: pip install jsonschema pip install Faker #
+    optional, improves semantic values For relational fields, either
+    use an x-faker extension: "user_id": {"type": "integer",
+    "x-faker": {"foreignKey": "users.id"}} or use the conventional
+    <entity>_id field name, where the target entity has an "id"
+    property.
+    Every generated row is checked with jsonschema before output.
 
-Dependencies:
-    pip install jsonschema
-    pip install Faker  # optional, improves semantic values
-
-For relational fields, either use an x-faker extension:
-    "user_id": {"type": "integer", "x-faker": {"foreignKey": "users.id"}}
-
-or use the conventional <entity>_id field name, where the target entity has
-an "id" property. Every generated row is checked with jsonschema before output.
 """
 
 from __future__ import annotations
@@ -447,9 +446,7 @@ def entity_id_property(schema: dict[str, Any], document: dict[str, Any]) -> str 
 
 
 def infer_foreign_target(
-    field_name: str,
-    entities: dict[str, dict[str, Any]],
-    pools: dict[str, list[Any]],
+    field_name: str, entities: dict[str, dict[str, Any]], pools: dict[str, list[Any]]
 ) -> str | None:
     normalized = field_name.lower()
     if not normalized.endswith("_id"):
@@ -464,10 +461,7 @@ def infer_foreign_target(
 
 
 def apply_relations(
-    rows: dict[str, list[Any]],
-    entities: dict[str, dict[str, Any]],
-    document: dict[str, Any],
-    rng: random.Random,
+    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], rng: random.Random
 ) -> None:
     """Fill conventional or x-faker-declared FK fields from generated ID pools."""
     pools: dict[str, list[Any]] = {}
@@ -493,16 +487,11 @@ def apply_relations(
 
 
 def validate_rows(
-    rows: dict[str, list[Any]],
-    entities: dict[str, dict[str, Any]],
-    document: dict[str, Any],
-    attempts: int,
+    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int
 ) -> int:
     try:
-        from jsonschema import (  # type: ignore[import-not-found]
-            Draft202012Validator,
-            RefResolver,
-        )
+        # type: ignore[import-not-found]
+        from jsonschema import Draft202012Validator, RefResolver
     except ImportError as exc:
         raise RuntimeError("Validation requires jsonschema: pip install jsonschema") from exc
 
@@ -556,11 +545,7 @@ def generate(
     return rows
 
 
-def write_output(
-    rows: dict[str, list[Any]],
-    out: Path,
-    output_format: str,
-) -> None:
+def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     for entity, documents in rows.items():
@@ -569,10 +554,7 @@ def write_output(
             path.write_text(json_dumps(documents) + "\n", encoding="utf-8")
         elif output_format == "jsonl":
             path = out / f"{entity}.jsonl"
-            path.write_text(
-                "".join(json_dumps(item, indent=None) + "\n" for item in documents),
-                encoding="utf-8",
-            )
+            path.write_text("".join(json_dumps(item, indent=None) + "\n" for item in documents), encoding="utf-8")
         elif output_format == "csv":
             path = out / f"{entity}.csv"
             if not documents or not all(isinstance(item, dict) for item in documents):
@@ -583,9 +565,11 @@ def write_output(
                 writer.writeheader()
                 for item in documents:
                     writer.writerow({
-                        key: json_dumps(item.get(key), indent=None)
-                        if isinstance(item.get(key), (dict, list, decimal.Decimal))
-                        else item.get(key)
+                        key: (
+                            json_dumps(item.get(key), indent=None)
+                            if isinstance(item.get(key), (dict, list, decimal.Decimal))
+                            else item.get(key)
+                        )
                         for key in fieldnames
                     })
         elif output_format == "sql":

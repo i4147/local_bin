@@ -3,17 +3,12 @@
 A parallel file-processing CLI built with Typer, Loguru, and Rich.
 
 Created on: 2026-12-14
+
 """
 
 from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import (
-    FIRST_COMPLETED,
-    Future,
-    ProcessPoolExecutor,
-    ThreadPoolExecutor,
-    wait,
-)
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from itertools import islice
 import os
 from pathlib import Path
@@ -34,7 +29,6 @@ from rich.progress import (
 )
 import typer
 
-
 T = TypeVar(name="T")
 console = Console(stderr=True)
 
@@ -48,11 +42,7 @@ app = typer.Typer(
 def setup_logging(verbose: bool = False) -> None:
     logger.remove()
     level: Literal["DEBUG", "INFO"] = "DEBUG" if verbose else "INFO"
-    logger.add(
-        sink=lambda msg: console.print(msg, end=""),
-        level=level,
-        colorize=True,
-    )
+    logger.add(sink=lambda msg: console.print(msg, end=""), level=level, colorize=True)
 
 
 def walk_files(root: Path, pattern: str = "*.py", recursive: bool = True) -> Iterator[Path]:

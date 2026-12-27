@@ -1,0 +1,654 @@
+#!/data/data/com.termux/files/usr/bin/env python
+"""Summarize internal Python imports, cycles, layers, dead modules, and seams."""
+
+from __future__ import annotations
+import argparse
+import ast
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from collections import defaultdict, deque
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+
+@dataclass(frozen=True)
+class ImportSite:
+    source: str
+    target: str
+    path: str
+    line: int
+    kind: str  # runtime, deferred, type_checking, or dynamic
+
+
+@dataclass
+class Analysis:
+    root: Path
+    modules: dict[str, Path]
+    edges: set[tuple[str, str]]
+    sites: list[ImportSite]
+
+
+warnings: list[str] = field(default_factory=list)
+type_edges: set[tuple[str, str]] = field(default_factory=set)
+string_refs: set[str] = field(default_factory=set)
+entry_points: set[str] = field(default_factory=set)
+engine: str = "ast"
+
+
+def discover_modules(root: Path) -> dict[str, Path]:
+    modules: dict[str, Path] = {}
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root)
+        if any(part.startswith(".") or part in {"__pycache__", "venv", ".venv"} for part in rel.parts):
+            continue
+        parts = list(rel.with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        if not parts:
+            parts = [root.name]
+        modules[".".join([root.name, *parts])] = path
+    return modules
+
+
+def module_package(module: str, path: Path) -> str:
+    return module if path.name == "__init__.py" else module.rpartition(".")[0]
+
+
+def resolve_module(name: str, modules: set[str]) -> str | None:
+    candidate = name
+    while candidate:
+        if candidate in modules:
+            return candidate
+        candidate = candidate.rpartition(".")[0]
+    return None
+
+
+def resolve_from_import(
+    source: str, path: Path, level: int, module: str | None, imported: Iterable[str], known: set[str]
+) -> set[str]:
+    package = module_package(source, path)
+    if level:
+        bits = package.split(".")
+        # A relative import with level 1 starts in the containing package.
+        keep = max(1, len(bits) - level + 1)
+        base = ".".join(bits[:keep])
+        prefix = f"{base}.{module}" if module else base
+    else:
+        prefix = module or ""
+        targets: set[str] = set()
+        resolved_base = resolve_module(prefix, known) if prefix else None
+        if resolved_base:
+            targets.add(resolved_base)
+        for alias in imported:
+            if alias == "*":
+                continue
+            candidate = f"{prefix}.{alias}" if prefix else alias
+            resolved = resolve_module(candidate, known)
+            if resolved:
+                # Prefer the imported submodule when it exists; otherwise the from-module.
+                if candidate in known:
+                    targets.discard(resolved_base) if resolved_base and resolved != resolved_base else None
+                targets.add(candidate)
+            elif not resolved_base:
+                targets.add(resolved)
+        return targets
+
+
+def _is_type_checking_test(test: ast.expr) -> bool:
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute):
+        return test.attr == "TYPE_CHECKING"
+    return False
+
+
+def parse_imports(source: str, path: Path, modules: dict[str, Path]) -> tuple[list[ImportSite], set[str]]:
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError:
+        return [], set()
+    known = set(modules)
+    source_module = next(name for name, module_path in modules.items() if module_path == path)
+    sites: list[ImportSite] = []
+    literals: set[str] = set()
+
+    class Visitor(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.function_depth = 0
+            self.type_depth = 0
+
+        def _kind(self) -> str:
+            if self.type_depth:
+                return "type_checking"
+            if self.function_depth:
+                return "deferred"
+            return "runtime"
+
+        def _add(self, target: str | None, node: ast.AST, kind: str | None = None) -> None:
+            if target and target != source_module:
+                sites.append(
+                    ImportSite(source_module, target, str(path), getattr(node, "lineno", 1), kind or self._kind())
+                )
+
+        def visit_Import(self, node: ast.Import) -> None:
+            for alias in node.names:
+                self._add(resolve_module(alias.name, known), node)
+
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+            targets = resolve_from_import(
+                source_module, path, node.level, node.module, (alias.name for alias in node.names), known
+            )
+            for target in targets:
+                self._add(target, node)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            self.function_depth += 1
+            self.generic_visit(node)
+            self.function_depth -= 1
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_If(self, node: ast.If) -> None:
+            if _is_type_checking_test(node.test):
+                self.type_depth += 1
+            for child in node.body:
+                self.visit(child)
+            self.type_depth -= 1
+            for child in node.orelse:
+                self.visit(child)
+            else:
+                self.generic_visit(node)
+
+        def visit_Call(self, node: ast.Call) -> None:
+            func = node.func
+            dynamic_call = (isinstance(func, ast.Name) and func.id == "__import__") or (
+                isinstance(func, ast.Attribute) and func.attr == "import_module"
+            )
+            if dynamic_call and node.args and isinstance(node.args[0], ast.Constant):
+                value = node.args[0].value
+                if isinstance(value, str):
+                    literals.add(value)
+                    resolved = resolve_module(value, known)
+                    self._add(resolved, node, "dynamic")
+            self.generic_visit(node)
+
+        def visit_Constant(self, node: ast.Constant) -> None:
+            if isinstance(node.value, str):
+                literals.add(node.value)
+
+    Visitor().visit(tree)
+    return sites, literals
+
+
+def load_config(root: Path) -> tuple[list[str], set[str]]:
+    config_path = root / "pyproject.toml"
+    if not config_path.exists():
+        return [], set()
+    try:
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [], set()
+    config = data.get("tool", {}).get("import-graph", {})
+    layers = config.get("layers", [])
+    if isinstance(layers, str):
+        layers = [part.strip() for part in layers.split(">") if part.strip()]
+        scripts = data.get("project", {}).get("scripts", {})
+        entry_points = set()
+        for target in scripts.values():
+            if isinstance(target, str):
+                module = target.split(":", 1)[0].strip()
+                if module:
+                    entry_points.add(module)
+        return [str(layer) for layer in layers], entry_points
+
+
+def grimp_edges(root: Path, modules: dict[str, Path]) -> set[tuple[str, str]]:
+    """Use Grimp when installed; callers retain AST edges as the fallback."""
+    import grimp  # type: ignore[import-not-found]
+
+    parent = str(root.parent)
+    sys.path.insert(0, parent)
+    try:
+        graph = grimp.build(root.name, include_external_packages=False)
+    finally:
+        if sys.path and sys.path[0] == parent:
+            sys.path.pop(0)
+    known = set(modules)
+    edges: set[tuple[str, str]] = set()
+    for source in known:
+        try:
+            imported = graph.find_modules_directly_imported_by(source)
+        except (KeyError, ValueError):
+            continue
+        for target in imported:
+            if target in known and target != source:
+                edges.add((source, target))
+    return edges
+
+
+def analyze(root: Path, include_type_checking: bool) -> Analysis:
+    root = root.resolve()
+    modules = discover_modules(root)
+    if not modules:
+        raise ValueError(f"No Python modules found under {root}")
+    sites: list[ImportSite] = []
+    literals: set[str] = set()
+    for path in modules.values():
+        try:
+            found, strings = parse_imports(path.read_text(encoding="utf-8"), path, modules)
+        except (OSError, UnicodeError) as exc:
+            raise OSError(f"Cannot read {path}: {exc}") from exc
+        sites.extend(found)
+        literals.update(strings)
+    type_edges = {(site.source, site.target) for site in sites if site.kind == "type_checking"}
+    runtime_sites = [site for site in sites if site.kind != "type_checking" or include_type_checking]
+    ast_edges = {(site.source, site.target) for site in runtime_sites}
+    warnings: list[str] = []
+    engine = "ast"
+    edges = ast_edges
+    try:
+        graph_edges = grimp_edges(root, modules)
+        # Respect the AST's type-checking exclusion while using Grimp's resolution.
+        edges = graph_edges | ast_edges
+        if not include_type_checking:
+            edges -= type_edges - {(site.source, site.target) for site in runtime_sites}
+        engine = "grimp + ast sites"
+    except ImportError:
+        warnings.append("Grimp is not installed; using the AST resolver (no __init__ re-export resolution).")
+    except Exception as exc:
+        warnings.append(f"Grimp could not build this package ({exc}); using the AST resolver.")
+    _, script_entries = load_config(root)
+    entry_points = set(script_entries)
+    for module, path in modules.items():
+        rel_parts = path.relative_to(root).parts
+        if "__main__" in rel_parts or "conftest.py" in rel_parts or "migrations" in rel_parts:
+            entry_points.add(module)
+        if path.name == "setup.py":
+            entry_points.add(module)
+    # Include references to a module's dotted or slash-separated name in Python
+    # source/config strings, to avoid calling plugin-loaded modules dead.
+    string_refs: set[str] = set()
+    for target in modules:
+        short = target.removeprefix(root.name + ".")
+        forms = {target, short, target.replace(".", "/"), short.replace(".", "/")}
+        if any(form and form in literal for literal in literals for form in forms):
+            string_refs.add(target)
+    return Analysis(root, modules, edges, runtime_sites, warnings, type_edges, string_refs, entry_points, engine)
+
+
+def tarjan_scc(nodes: Iterable[str], edges: Iterable[tuple[str, str]]) -> list[list[str]]:
+    adjacency: dict[str, list[str]] = defaultdict(list)
+    for source, target in edges:
+        adjacency[source].append(target)
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    components: list[list[str]] = []
+
+    def visit(node: str) -> None:
+        nonlocal index
+        indices[node] = lowlink[node] = index
+
+    index += 1
+    stack.append(node)
+    on_stack.add(node)
+    for neighbor in adjacency[node]:
+        if neighbor not in indices:
+            visit(neighbor)
+            lowlink[node] = min(lowlink[node], lowlink[neighbor])
+        elif neighbor in on_stack:
+            lowlink[node] = min(lowlink[node], indices[neighbor])
+    if lowlink[node] == indices[node]:
+        component: list[str] = []
+        while True:
+            member = stack.pop()
+            on_stack.remove(member)
+            component.append(member)
+            if member == node:
+                break
+        if len(component) > 1 or (node, node) in set(edges):
+            components.append(sorted(component))
+    for node in sorted(nodes):
+        if node not in indices:
+            visit(node)
+    return components
+
+
+def shortest_cycles(nodes: Iterable[str], edges: set[tuple[str, str]]) -> list[list[str]]:
+    components = tarjan_scc(nodes, edges)
+    adjacency: dict[str, set[str]] = defaultdict(set)
+    for source, target in edges:
+        adjacency[source].add(target)
+    cycles: dict[tuple[str, ...], list[str]] = {}
+    for component in components:
+        allowed = set(component)
+        for source, target in edges:
+            if source not in allowed or target not in allowed:
+                continue
+            queue = deque([(target, [target])])
+            seen = {target}
+            found: list[str] | None = None
+            while queue and found is None:
+                node, path = queue.popleft()
+                if node == source:
+                    found = path
+                    break
+                for neighbor in sorted(adjacency[node] & allowed):
+                    if neighbor not in seen:
+                        seen.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+            if found:
+                cycle = [source, *found]
+                ring = cycle[:-1]
+                rotations = [tuple(ring[i:] + ring[:i]) for i in range(len(ring))]
+                canonical = min(rotations)
+                cycles[canonical] = [*canonical, canonical[0]]
+    return sorted(cycles.values(), key=lambda cycle: (len(cycle), cycle))
+
+
+def churn_counts(root: Path, since: str, warnings: list[str]) -> dict[str, int]:
+    try:
+        repo = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        warnings.append("Git history unavailable; churn is reported as zero.")
+        return {}
+    git_root = Path(repo)
+    try:
+        result = subprocess.run(
+            ["git", "-C", repo, "log", f"--since={since}", "--name-only", "--format=%x1e%H", "--"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        warnings.append(f"Could not read Git churn history ({exc}); churn is reported as zero.")
+        return {}
+    counts: dict[str, int] = defaultdict(int)
+    for chunk in result.stdout.split("\\x1e"):
+        lines = [line.strip() for line in chunk.splitlines() if line.strip()]
+        if len(lines) < 2:
+            continue
+        commit, *names = lines
+        if not commit:
+            continue
+        for name in set(names):
+            candidate = (git_root / name).resolve()
+            try:
+                relative = candidate.relative_to(git_root.resolve()).as_posix()
+            except ValueError:
+                continue
+            if candidate.is_file() and candidate.resolve().is_relative_to(root.resolve()):
+                counts[relative] += 1
+    if (git_root / ".git" / "shallow").exists():
+        warnings.append("Shallow clone detected; churn counts may be incomplete.")
+    if not counts:
+        warnings.append(f"No Git commits touching this package found for --since {since}.")
+    return counts
+
+
+def layer_name(module: str, layers: list[str]) -> str | None:
+    parts = module.split(".")
+    return next((layer for layer in layers if layer in parts), None)
+
+
+def layer_violations(edges: set[tuple[str, str]], layers: list[str], sites: list[ImportSite]) -> list[dict[str, Any]]:
+    order = {layer: index for index, layer in enumerate(layers)}
+    grouped: dict[tuple[str, str], list[ImportSite]] = defaultdict(list)
+    for site in sites:
+        if site.kind == "type_checking":
+            continue
+        grouped[(site.source, site.target)].append(site)
+    violations = []
+    for source, target in sorted(edges):
+        src_layer, dst_layer = layer_name(source, layers), layer_name(target, layers)
+        if src_layer in order and dst_layer in order and order[src_layer] > order[dst_layer]:
+            locations = grouped.get((source, target), [])
+            violations.append({
+                "source": source,
+                "target": target,
+                "source_layer": src_layer,
+                "target_layer": dst_layer,
+                "sites": [{"path": site.path, "line": site.line} for site in locations],
+                "count": len(locations),
+            })
+    return violations
+
+
+def cluster_importers(target: str, edges: set[tuple[str, str]], modules: dict[str, Path]) -> dict[str, Any] | None:
+    importers = sorted(source for source, dest in edges if dest == target)
+    if len(importers) < 2:
+        return None
+    outgoing: dict[str, set[str]] = defaultdict(set)
+    for source, dest in edges:
+        outgoing[source].add(dest)
+    weights: dict[str, dict[str, int]] = {node: defaultdict(int) for node in importers}
+    for i, left in enumerate(importers):
+        for right in importers[i + 1 :]:
+            overlap = len((outgoing[left] - {target}) & (outgoing[right] - {target}))
+            if overlap:
+                weights[left][right] = weights[right][left] = overlap
+    labels = {node: node for node in importers}
+    for _ in range(max(1, len(importers))):
+        changed = False
+    for node in importers:
+        scores: dict[str, int] = defaultdict(int)
+        for neighbor, weight in weights[node].items():
+            scores[labels[neighbor]] += weight
+        if scores:
+            best = min(scores, key=lambda label: (-scores[label], label))
+            if best != labels[node]:
+                labels[node] = best
+        changed = True
+        if not changed:
+            break
+    groups: dict[str, list[str]] = defaultdict(list)
+    for node, label in labels.items():
+        groups[label].append(node)
+    clusters = sorted((sorted(group) for group in groups.values()), key=lambda group: (-len(group), group))
+    sizes = [
+        sum(len(modules[module].read_text(encoding="utf-8").splitlines()) for module in group) for group in clusters
+    ]
+    return {
+        "count": len(clusters),
+        "largest_lines": max(sizes, default=0),
+        "largest_modules": clusters[0],
+        "clusters": clusters,
+    }
+
+
+def make_report(analysis: Analysis, since: str, layers: list[str]) -> dict[str, Any]:
+    modules, edges = analysis.modules, analysis.edges
+    incoming: dict[str, set[str]] = defaultdict(set)
+    outgoing: dict[str, set[str]] = defaultdict(set)
+    for source, target in edges:
+        outgoing[source].add(target)
+        incoming[target].add(source)
+    churn = churn_counts(analysis.root, since, analysis.warnings)
+    metrics = []
+    for module in sorted(modules):
+        fan_in, fan_out = len(incoming[module]), len(outgoing[module])
+        instability = fan_out / (fan_in + fan_out) if fan_in + fan_out else 0.0
+        score = fan_in * (1.0 - instability)
+        relative = modules[module].relative_to(analysis.root).as_posix()
+        metrics.append({
+            "module": module,
+            "path": relative,
+            "fan_in": fan_in,
+            "fan_out": fan_out,
+            "instability": round(instability, 3),
+            "god_score": round(score, 3),
+            "churn": churn.get((analysis.root.parent.parent / relative).as_posix(), 0),
+        })
+    # Use the repository-relative file path for churn, including arbitrary root depth.
+    try:
+        repo = Path(
+            subprocess.run(
+                ["git", "-C", str(analysis.root), "rev-parse", "--show-toplevel"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.strip()
+        )
+        for metric in metrics:
+            metric["churn"] = churn.get(
+                (analysis.root / metric["path"]).resolve().relative_to(repo.resolve()).as_posix(), 0
+            )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    god_modules = sorted(
+        (item for item in metrics if item["fan_in"]),
+        key=lambda item: (-item["god_score"], -item["churn"], item["module"]),
+    )[:3]
+    for item in god_modules:
+        item["clusters"] = cluster_importers(item["module"], edges, modules)
+    cycles = shortest_cycles(modules, edges)
+    violations = layer_violations(edges, layers, analysis.sites) if layers else []
+    dead = [
+        item
+        for item in metrics
+        if item["fan_in"] == 0
+        and item["module"] not in analysis.entry_points
+        and not any(part in {"migrations", "conftest"} for part in item["module"].split("."))
+        and not item["module"].endswith(".setup")
+        and item["module"] not in analysis.string_refs
+    ]
+    deferred = [asdict(site) for site in analysis.sites if site.kind == "deferred"]
+    dynamic = [asdict(site) for site in analysis.sites if site.kind == "dynamic"]
+    return {
+        "root": str(analysis.root),
+        "engine": analysis.engine,
+        "since": since,
+        "module_count": len(modules),
+        "edge_count": len(edges),
+        "metrics": metrics,
+        "god_modules": god_modules,
+        "cycles": cycles,
+        "layer_violations": violations,
+        "dead_modules": dead,
+        "deferred_imports": deferred,
+        "dynamic_imports": dynamic,
+        "string_referenced_modules": sorted(analysis.string_refs),
+        "warnings": analysis.warnings,
+        "edges": sorted([list(edge) for edge in edges]),
+    }
+
+
+def graph_nodes(report: dict[str, Any], max_nodes: int) -> tuple[list[str], list[list[str]], bool]:
+    metrics = report["metrics"]
+    ranked = sorted(metrics, key=lambda item: (-item["fan_in"] - item["fan_out"], item["module"]))
+    chosen = {item["module"] for item in ranked[:max_nodes]}
+    edges = [edge for edge in report["edges"] if edge[0] in chosen and edge[1] in chosen]
+    return sorted(chosen), edges, len(metrics) > max_nodes
+
+
+def render(report: dict[str, Any], fmt: str, max_nodes: int) -> str:
+    if fmt == "json":
+        return json.dumps(report, indent=2)
+    if fmt == "markdown":
+        lines = [
+            f"# Import graph: `{Path(report['root']).name}`",
+            "",
+            f"{report['module_count']} modules, {report['edge_count']} internal import edges; engine: {report['engine']}.",
+            "",
+        ]
+        lines += ["## God modules", ""]
+        if not report["god_modules"]:
+            lines.append("None found.")
+        for item in report["god_modules"]:
+            lines.append(
+                f"- `{item['path']}` — fan-in {item['fan_in']}, fan-out {item['fan_out']}, churn {item['churn']} commits/{report['since']}, score {item['god_score']}."
+            )
+            clusters = item.get("clusters")
+            if clusters:
+                names = ", ".join(Path(name.replace(".", "/")).name for name in clusters["largest_modules"])
+                lines.append(
+                    f" Importer seams: {clusters['count']} clusters; largest {clusters['largest_lines']} lines ({names})."
+                )
+        lines += ["", f"## Cycles ({len(report['cycles'])})", ""]
+        lines += ["- " + " → ".join(cycle) for cycle in report["cycles"]] or ["None found."]
+        lines += ["", "## Layer violations", ""]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` ({item['source_layer']} imports higher layer {item['target_layer']}; {item['count']} site(s)): "
+            + ", ".join(f"`{site['path']}:{site['line']}`" for site in item["sites"])
+            for item in report["layer_violations"]
+        ] or ["None found (or no layer configuration)."]
+        lines += ["", "## Dead modules", ""]
+        lines += [f"- `{item['path']}`" for item in report["dead_modules"]] or ["None found."]
+        lines += ["", "## Deferred imports", ""]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`"
+            for item in report["deferred_imports"]
+        ] or ["None found."]
+        lines += ["", "## Dynamic imports", ""]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`"
+            for item in report["dynamic_imports"]
+        ] or ["None found."]
+        if report["warnings"]:
+            lines += ["", "## Warnings", "", *[f"- {warning}" for warning in report["warnings"]]]
+        lines += ["", "Edges mean **source imports target**.", ""]
+        return "\
+".join(lines)
+    nodes, edges, truncated = graph_nodes(report, max_nodes)
+    warning = f"Graph truncated to {max_nodes} of {report['module_count']} modules." if truncated else ""
+    if fmt == "mermaid":
+        lines = ["graph TD"]
+        lines += [f' "{node}"' for node in nodes]
+        lines += [f' "{source}" --> "{target}"' for source, target in edges]
+        if warning:
+            lines.append(f" %% {warning}")
+        return "\
+".join(lines)
+    lines = ["digraph imports {", " rankdir=LR;"]
+    lines += [f' "{node}";' for node in nodes]
+    lines += [f' "{source}" -> "{target}";' for source, target in edges]
+    if warning:
+        lines.append(f" // {warning}")
+    lines.append("}")
+    return "\
+".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Report internal dependencies in a Python package.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    report_parser = subparsers.add_parser("report", help="analyze a package directory")
+    report_parser.add_argument("root", type=Path, help="package root, e.g. src/shop")
+    report_parser.add_argument("--since", default="12mo", help="Git history window (default: 12mo)")
+    report_parser.add_argument("--format", choices=("mermaid", "dot", "json", "markdown"), default="markdown")
+    report_parser.add_argument("--max-nodes", type=int, default=100, help="maximum graph nodes for Mermaid/DOT")
+    report_parser.add_argument("--layers", help='layer order, e.g. "api > services > core"')
+    report_parser.add_argument(
+        "--include-type-checking", action="store_true", help="include TYPE_CHECKING-only imports as edges"
+    )
+    args = parser.parse_args(argv)
+    if args.max_nodes < 1:
+        parser.error("--max-nodes must be at least 1")
+    try:
+        analysis = analyze(args.root, args.include_type_checking)
+        configured_layers, _ = load_config(analysis.root)
+        layers = [part.strip() for part in args.layers.split(">") if part.strip()] if args.layers else configured_layers
+        report = make_report(analysis, args.since, layers)
+        print(render(report, args.format, args.max_nodes))
+    except (OSError, ValueError) as exc:
+        print(f"import-graph: error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
