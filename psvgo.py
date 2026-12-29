@@ -9052,6 +9052,18 @@ def _run_cli(argv: Sequence[str]) -> int:
 
     options = parse_cli_args(list(argv))
     input_list = list(options.inputs) if options.inputs else list(options.positionals)
+    expanded: list[str] = []
+    for item in input_list:
+        if item != "-" and _check_is_dir(item):
+            descriptions = _iter_svg_file_descriptions(
+                {"recursive": True, "exclude": [re.compile(pattern) for pattern in options.exclude]},
+                Path(item),
+                Path(item),
+            )
+            expanded.extend(str(source) for source, _ in descriptions)
+        else:
+            expanded.append(item)
+    input_list = expanded
     output = list(options.outputs)
     config: dict[str, Any] = {}
     if options.datauri is not None and options.datauri not in ("base64", "enc", "unenc"):
@@ -9139,6 +9151,7 @@ def _run_cli(argv: Sequence[str]) -> int:
             data = decode_svg_datauri(options.string)
             _process_svg_data(config, None, data, output[0] if output else "-", state)
         elif not inputs_specified:
+            config["recursive"] = True
             _optimize_folder(config, ".", ".", state)
     except _CliExit as exc:
         _flush_stdout_safe()

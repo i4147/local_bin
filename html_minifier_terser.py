@@ -403,7 +403,11 @@ def build_parser():
         prog="html-minifier-terser", description="Minify HTML, CSS and JavaScript in HTML files."
     )
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("files", nargs="*", help="input HTML files; stdin is used when omitted")
+    p.add_argument(
+        "files",
+        nargs="*",
+        help="input HTML files or directories (default: current directory, recursive); '-' for stdin",
+    )
     p.add_argument("-o", "--output", help="output file (default: stdout)")
     p.add_argument("-c", "--config-file", help="JSON configuration file")
     p.add_argument("-i", "--input-dir", help="input directory")
@@ -455,10 +459,33 @@ def _options(args: Any) -> Options:
 
 
 def _files(args: Any) -> list[Path]:
+    """Expand CLI inputs into a list of HTML files; '-' means standard input."""
     if args.input_dir:
         root = Path(args.input_dir)
         return sorted(p for p in root.rglob(f"*.{args.file_ext.lstrip('.')}") if p.is_file())
-    return [Path(x) for x in args.files]
+    ext = args.file_ext.lstrip(".")
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in [str(x) for x in args.files] or ["."]:
+        if raw == "-":
+            if "-" not in seen:
+                seen.add("-")
+                out.append(Path("-"))
+            continue
+        path = Path(raw)
+        if path.is_dir():
+            candidates = sorted(p for p in path.rglob(f"*.{ext}") if p.is_file())
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"html-minifier-terser: warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate)
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -469,10 +496,17 @@ def main(argv: list[str] | None = None) -> int:
         opts = _options(args)
         files = _files(args)
         if not files:
+            if sys.stdin.isatty():
+                print("html-minifier-terser: no input files found", file=sys.stderr)
+                return 1
             result = minify_sync(sys.stdin.read(), opts)
             (atomic_write(Path(args.output), result, encoding="utf-8") if args.output else sys.stdout.write(result))
             return 0
         for src in files:
+            if str(src) == "-":
+                result = minify_sync(sys.stdin.read(), opts)
+                (atomic_write(Path(args.output), result, encoding="utf-8") if args.output else sys.stdout.write(result))
+                continue
             result = minify_sync(src.read_text(encoding="utf-8"), opts)
             if args.output_dir:
                 dst = Path(args.output_dir) / src.name

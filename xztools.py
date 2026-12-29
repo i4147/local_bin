@@ -676,9 +676,29 @@ def _tar_top_level_dirs(root: Path, preset: int, workers: int) -> list[dict[str,
     return results
 
 
-def cmd_compress(args: argparse.Namespace) -> int:
-    """Run the compress subcommand."""
-    root = Path(args.directory).resolve()
+def _compress_single_file(path: Path, args: argparse.Namespace) -> int:
+    """Compress one explicitly given file with the same filters as discover_files."""
+    suffix = path.suffix.lower()
+    if not args.no_skip_compressed and (suffix == XZ_SUFFIX or suffix in DEFAULT_SKIP_EXTS):
+        print(f"Skipping already-compressed file: {path}")
+        return 0
+    if args.extensions:
+        ext_filter = {(e if e.startswith(".") else "." + e).lower() for e in args.extensions}
+        if suffix not in ext_filter:
+            print(f"Skipping {path} (extension filter)")
+            return 0
+    if args.dry_run:
+        print(f"[dry-run] would compress {path}")
+        return 0
+    r = _worker_compress_xz((str(path), args.preset, args.threads, args.backend, not args.keep_orig, False))
+    _print_file_result(path.parent, r, 1, 1)
+    return 0 if r.success else 1
+
+
+def _compress_one(root: Path, args: argparse.Namespace) -> int:
+    """Run the compress flow for one input path (file or directory)."""
+    if root.is_file():
+        return _compress_single_file(root, args)
     if not root.is_dir():
         logger.error(f"{root} is not a directory")
         return 1
@@ -728,9 +748,23 @@ def cmd_compress(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_decompress(args: argparse.Namespace) -> int:
-    """Run the decompress subcommand."""
-    root = Path(args.directory).resolve()
+def cmd_compress(args: argparse.Namespace) -> int:
+    """Run the compress subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.paths:
+        status = _compress_one(Path(raw).resolve(), args) or status
+    return status
+
+
+def _decompress_one(root: Path, args: argparse.Namespace) -> int:
+    """Run the decompress flow for one input path (file or directory)."""
+    if root.is_file():
+        if root.suffix.lower() != XZ_SUFFIX:
+            print(f"Skipping non-.xz file: {root}")
+            return 0
+        r = _worker_decompress_xz((str(root), not args.keep_orig, args.handle_tar_xz))
+        _print_file_result(root.parent, r, 1, 1)
+        return 0 if r.success else 1
     if not root.is_dir():
         logger.error(f"{root} is not a directory")
         return 1
@@ -757,9 +791,16 @@ def cmd_decompress(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_tar_dirs(args: argparse.Namespace) -> int:
-    """Run the tar dirs subcommand."""
-    root = Path(args.directory).expanduser().resolve()
+def cmd_decompress(args: argparse.Namespace) -> int:
+    """Run the decompress subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.paths:
+        status = _decompress_one(Path(raw).resolve(), args) or status
+    return status
+
+
+def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
+    """Run the tar-dirs flow for one input directory."""
     if not root.is_dir():
         logger.error(f"Not a directory: {root}")
         return 1
@@ -939,16 +980,55 @@ def cmd_7z(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tar_dirs(args: argparse.Namespace) -> int:
+    """Run the tar dirs subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.paths:
+        status = _tar_dirs_one(Path(raw).expanduser().resolve(), args) or status
+    return status
+
+
+def _collect_lzma_chunk_files(paths: list[str], decompress: bool) -> list[Path]:
+    """Collect files for the lzma-chunk subcommand (directories are walked recursively)."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates: list[Path] = sorted(path.rglob("*"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {path}")
+            continue
+        for candidate in candidates:
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            if decompress:
+                if candidate.suffix != LZMA_SUFFIX:
+                    continue
+            elif (
+                any(candidate.name.endswith(s) for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip"))
+                or candidate.stat().st_size < 1024
+            ):
+                continue
+            resolved = str(candidate.resolve())
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(candidate)
+    return out
+
+
 def cmd_lzma_chunk(args: argparse.Namespace) -> int:
     """Run the lzma chunk subcommand."""
     if not _HAS_PYLZMA:
         logger.error("pylzma is required for the `lzma-chunk` subcommand.")
         return 1
-    cwd = Path.cwd()
+    roots = list(args.paths) if getattr(args, "paths", None) else ["."]
     worker_args: list[Any]
     worker: Callable[[Any], FileResult]
     if args.decompress:
-        files = [p for p in cwd.glob(f"*{LZMA_SUFFIX}") if p.is_file() and not p.is_symlink()]
+        files = _collect_lzma_chunk_files(roots, decompress=True)
         if not files:
             print("No .lzma files to decompress")
             return 0
@@ -956,14 +1036,7 @@ def cmd_lzma_chunk(args: argparse.Namespace) -> int:
         worker_args = [(str(f), not args.keep_orig) for f in files]
         worker = _worker_lzma_chunk_decompress
     else:
-        files = [
-            p
-            for p in cwd.glob("*")
-            if p.is_file()
-            and not p.is_symlink()
-            and not any(p.name.endswith(s) for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip"))
-            and p.stat().st_size >= 1024
-        ]
+        files = _collect_lzma_chunk_files(roots, decompress=False)
         if not files:
             print("No files to compress")
             return 0
@@ -997,7 +1070,12 @@ def cmd_lzma_chunk(args: argparse.Namespace) -> int:
 
 
 def _add_common_xz_opts(p: argparse.ArgumentParser) -> None:
-    p.add_argument("directory", nargs="?", default=".", help="Directory to process (default: current directory)")
+    p.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="File(s) and/or director(y/ies) to process (default: current directory, recursive)",
+    )
     p.add_argument("--sequential", action="store_true", help="Disable multiprocessing (run in-process)")
     p.add_argument("--keep-orig", action="store_true", help="Keep original files after processing")
     p.add_argument(
@@ -1050,15 +1128,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CHUNK_SIZE,
         help=f"Chunk size for large files (default: {DEFAULT_CHUNK_SIZE})",
     )
+    _add_common_xz_opts(sub_0)
     sub_0.set_defaults(func=cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="Recursively decompress .xz files")
     sub_1.add_argument(
         "--handle-tar-xz", action="store_true", default=False, help="Extract `*.tar.xz` files into directories"
     )
+    _add_common_xz_opts(sub_1)
     sub_1.set_defaults(func=cmd_decompress)
     sub_2 = subparsers.add_parser("tar-dirs", help="Pack each top-level subdirectory into .tar.xz")
     sub_2.add_argument(
-        "directory", nargs="?", default=".", help="Directory containing the subdirectories (default: cwd)"
+        "paths",
+        nargs="*",
+        default=["."],
+        help="Director(y/ies) containing the subdirectories (default: current directory)",
     )
     sub_2.add_argument(
         "--preset",
@@ -1086,6 +1169,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub_4.set_defaults(func=cmd_7z)
     sub_5 = subparsers.add_parser("lzma-chunk", help="pylzma chunked .lzma codec (max compression)")
+    sub_5.add_argument(
+        "paths", nargs="*", default=["."], help="File(s) and/or director(y/ies) (default: current directory, recursive)"
+    )
     sub_5.add_argument(
         "-c", "--compress", action=argparse.BooleanOptionalAction, default=True, help="Compress (default)"
     )

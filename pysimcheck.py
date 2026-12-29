@@ -647,7 +647,9 @@ def make_markdown(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Similarity and dependency report for Python source files.")
-    parser.add_argument("directory", nargs="?", default=".", help="directory to scan (default: current directory)")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], help="files or directories to scan (default: current directory, recursive)"
+    )
     parser.add_argument(
         "-o", "--output", default=None, help="HTML report path (default: sim_report.html inside directory)"
     )
@@ -697,20 +699,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def run(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    root = Path(args.directory).expanduser().resolve()
-    if not root.is_dir():
-        print(f"error: not a directory: {root}", file=sys.stderr)
-        return 1
+    roots = [Path(p).expanduser().resolve() for p in args.paths]
+    for r in roots:
+        if not r.exists():
+            print(f"error: path not found: {r}", file=sys.stderr)
+            return 1
+    root = next((r for r in roots if r.is_dir()), roots[0].parent)
     started = time.perf_counter()
-    paths = scan_files(
-        root,
-        recursive=args.recursive,
-        include=args.include,
-        excludes=args.exclude,
-        min_size=args.min_size,
-        max_size=args.max_size,
-        follow_symlinks=args.follow_symlinks,
-    )
+    paths: list[Path] = []
+    seen_paths: set[Path] = set()
+    for r in roots:
+        if r.is_dir():
+            candidates: list[Path] = scan_files(
+                r,
+                recursive=True,
+                include=args.include,
+                excludes=args.exclude,
+                min_size=args.min_size,
+                max_size=args.max_size,
+                follow_symlinks=args.follow_symlinks,
+            )
+        else:
+            candidates = [r]
+        for p in candidates:
+            if p.resolve() not in seen_paths:
+                seen_paths.add(p.resolve())
+                paths.append(p)
     # Avoid scanning this tool and generated output reports.
     excluded_names = {Path(__file__).name, Path(args.output).name if args.output else "sim_report.html"}
     generated_names = set(excluded_names)
@@ -726,7 +740,7 @@ def run(argv: list[str] | None = None) -> int:
     local_names = {p.stem for p in paths}
     workers = args.workers if args.workers > 0 else min(os.cpu_count() or 1, 4)
     if not args.quiet:
-        print(f"[pysimcheck] scanning {root} — {len(paths)} file(s), {workers} worker(s)")
+        print(f"[pysimcheck] scanning {', '.join(str(r) for r in roots)} — {len(paths)} file(s), {workers} worker(s)")
     files: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = {pool.submit(analyze_file, path, local_names): path for path in paths}

@@ -501,7 +501,13 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("path", type=Path)
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=[Path(".")],
+        metavar="PATH",
+        help="file(s) or director(y/ies) to compress (default: current directory)",
+    )
     parser.add_argument("-o", "--out-dir", type=Path, default=Path("output"))
     parser.add_argument("-p", "--preset", choices=list(LEVELS), default="max")
     parser.add_argument("-a", "--algos", action="append", default=ORDER, metavar="ALGO")
@@ -519,8 +525,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return _build_parser().parse_args(argv)
 
 
-def run(args: argparse.Namespace, console: Console) -> int:
-    src: Path = args.path.expanduser().resolve()
+def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
+    src = src.expanduser().resolve()
     if not src.exists():
         msg = f"not found: {src}"
         raise CliError(msg)
@@ -590,6 +596,19 @@ def run(args: argparse.Namespace, console: Console) -> int:
         }
         atomic_write(args.json_path, json.dumps(payload, indent=2))
     return 0 if all(r.error is None for r in results) else 2
+
+
+def run(args: argparse.Namespace, console: Console) -> int:
+    exit_code = 0
+    for raw_path in args.paths:
+        try:
+            code = _compress_one(Path(raw_path), args, console)
+        except CliError as exc:
+            console.print(f"[red]error:[/] {exc}")
+            code = 1
+        if code != 0:
+            exit_code = code
+    return exit_code
 
 
 def main(argv: Sequence[str] | None = None) -> int:

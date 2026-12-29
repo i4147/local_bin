@@ -344,10 +344,10 @@ def check_repository(root: Path, slug_choice: str | None = None) -> tuple[list[P
 def main(argv: list[str] | None = None) -> int:
     arg_parser = argparse.ArgumentParser(description="Check local Markdown links and heading anchors.")
     arg_parser.add_argument(
-        "root",
-        nargs="?",
-        default=".",
-        help="repository or documentation directory to scan (default: current directory)",
+        "roots",
+        nargs="*",
+        default=["."],
+        help="repository or documentation director(ies) to scan (default: current directory, recursive)",
     )
     arg_parser.add_argument(
         "-s",
@@ -357,21 +357,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = arg_parser.parse_args(argv)
 
-    root = Path(args.root).resolve()
-    if not root.is_dir():
-        print(f"doclink: not a directory: {root}", file=sys.stderr)
-        return 2
+    total = 0
+    slug_name = None
+    for raw_root in args.roots:
+        root = Path(raw_root).resolve()
+        if not root.is_dir():
+            print(f"doclink: not a directory: {root}", file=sys.stderr)
+            return 2
 
-    problems, slug_name = check_repository(root, args.slug_fn)
-    for problem in problems:
-        try:
-            display_path = problem.source.relative_to(root).as_posix()
-        except ValueError:
-            display_path = str(problem.source)
-        print(f"{display_path}:{problem.line}: {problem.message}")
+        problems, root_slug = check_repository(root, args.slug_fn)
+        slug_name = root_slug
+        for problem in problems:
+            try:
+                display_path = problem.source.relative_to(root).as_posix()
+            except ValueError:
+                display_path = str(problem.source)
+            print(f"{display_path}:{problem.line}: {problem.message}")
+        total += len(problems)
 
-    if problems:
-        print(f"doclink: {len(problems)} problem(s) found (slug algorithm: {slug_name})", file=sys.stderr)
+    if total:
+        print(f"doclink: {total} problem(s) found (slug algorithm: {slug_name})", file=sys.stderr)
         return 1
 
     print(f"doclink: no problems found (slug algorithm: {slug_name})")

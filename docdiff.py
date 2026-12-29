@@ -644,12 +644,27 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
     return findings
 
 
+def _pair_markdown_dirs(old_root: Path, new_root: Path) -> list:
+    """Pair *.md files from two directories by relative path; a missing side becomes empty text."""
+
+    def collect(root: Path) -> dict:
+        return {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*.md")) if p.is_file()}
+
+    old_files, new_files = collect(old_root), collect(new_root)
+    pairs = []
+    for name in sorted(set(old_files) | set(new_files)):
+        old_text = old_files[name].read_text(encoding="utf-8") if name in old_files else ""
+        new_text = new_files[name].read_text(encoding="utf-8") if name in new_files else ""
+        pairs.append((name, old_text, new_text))
+    return pairs
+
+
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="doc-diff", description="Compare Markdown instructions, not just Markdown lines."
     )
-    parser.add_argument("paths", nargs="+", help="Two Markdown files, or a path with --ref")
+    parser.add_argument("paths", nargs="+", help="Two Markdown files/directories, or a path with --ref")
     parser.add_argument("-r", "--ref", action="append", default=[], help="Git ref; specify twice to compare refs")
     parser.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
     parser.add_argument("-b", "--breaking-only", action="store_true")
@@ -698,7 +713,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if len(args.paths) != 2:
                 parser.error("provide OLD and NEW files, or use --ref")
-            pairs = [(args.paths[0], read_working_file(args.paths[0]), read_working_file(args.paths[1]))]
+            old_path, new_path = Path(args.paths[0]), Path(args.paths[1])
+            if old_path.is_dir() and new_path.is_dir():
+                pairs = _pair_markdown_dirs(old_path, new_path)
+            else:
+                pairs = [(args.paths[0], read_working_file(args.paths[0]), read_working_file(args.paths[1]))]
 
         all_changes: list[dict[str, Any]] = []
         text_outputs: list[str] = []

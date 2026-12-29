@@ -424,7 +424,10 @@ def find_compress_targets(root: Path, opts: Options) -> list[Path]:
     only-these-extensions filter and the minimum size threshold.
     """
     targets: list[Path] = []
-    candidates: Iterator[Path] = root.iterdir() if opts.top_level_only else root.rglob("*")
+    if root.is_file():
+        candidates: Iterator[Path] = iter([root])
+    else:
+        candidates = root.iterdir() if opts.top_level_only else root.rglob("*")
     for path in candidates:
         try:
             if not path.is_file() or path.is_symlink():
@@ -451,7 +454,11 @@ def find_compress_targets(root: Path, opts: Options) -> list[Path]:
 def find_decompress_targets(root: Path, opts: Options, suffixes: frozenset[str] = DECOMPRESS_SUFFIXES) -> list[Path]:
     """Return the sorted list of archives under *root* eligible for decompression."""
     targets: list[Path] = []
-    for path in root.rglob("*"):
+    if root.is_file():
+        roots_iter: Iterator[Path] = iter([root])
+    else:
+        roots_iter = root.rglob("*")
+    for path in roots_iter:
         try:
             if not path.is_file() or path.is_symlink():
                 continue
@@ -1256,7 +1263,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("compress", help="compress files recursively")
-    sub_0.add_argument("root", nargs="?", default=".", help="root directory (default: cwd)")
+    sub_0.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        help="file(s) and/or director(y/ies) to process (default: current directory, recursive)",
+    )
     sub_0.add_argument(
         "-f", "--backend", choices=sorted(BACKEND_SUFFIX), default="xz", help="compression backend (default: xz)"
     )
@@ -1314,7 +1326,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub_0.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_0.set_defaults(handler=_cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="decompress archives recursively")
-    sub_1.add_argument("root", nargs="?", default=".", help="root directory (default: cwd)")
+    sub_1.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        help="file(s) and/or director(y/ies) to process (default: current directory, recursive)",
+    )
     sub_1.add_argument(
         "-k", "--keep-original", action="store_true", default=False, help="keep the archive files after decompression"
     )
@@ -1339,7 +1356,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub_1.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_1.set_defaults(handler=_cmd_decompress)
     sub_2 = subparsers.add_parser("archive", help="verified .tar.xz per top-level subdirectory")
-    sub_2.add_argument("root", nargs="?", default=".", help="directory containing subdirs")
+    sub_2.add_argument(
+        "roots", nargs="*", default=["."], help="director(y/ies) containing subdirs (default: current directory)"
+    )
     sub_2.add_argument("-p", "--preset", type=int, choices=range(10), default=9, help="xz preset (default: 9)")
     sub_2.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
     sub_2.add_argument(
@@ -1349,7 +1368,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub_2.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_2.set_defaults(handler=_cmd_archive)
     sub_3 = subparsers.add_parser("pack", help="pack one directory into ../<name>.tar.xz")
-    sub_3.add_argument("root", nargs="?", default=".", help="directory to pack (default: cwd)")
+    sub_3.add_argument("roots", nargs="*", default=["."], help="director(y/ies) to pack (default: current directory)")
     sub_3.add_argument(
         "-p",
         "--preset",
@@ -1371,9 +1390,16 @@ def _configure_logging(verbose: bool) -> None:
 
 
 def _cmd_compress(args: argparse.Namespace) -> int:
-    """Implement the ``compress`` subcommand."""
-    root = Path(args.root).expanduser().resolve()
-    if not root.is_dir():
+    """Implement the ``compress`` subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.roots:
+        status = _compress_root(Path(raw).expanduser().resolve(), args) or status
+    return status
+
+
+def _compress_root(root: Path, args: argparse.Namespace) -> int:
+    """Run the compress flow for one input path (file or directory)."""
+    if not root.is_dir() and not root.is_file():
         LOG.error("not a directory: %s", root)
         return 1
     if args.no_skip_compressed:
@@ -1407,15 +1433,27 @@ def _cmd_compress(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     if args.dry_run:
         print("[dry-run mode - no files will be modified]")
-    results = run_tar_subdirs_then_compress(root, opts) if args.tar_subdirs else run_file_compression(root, opts)
+    if args.tar_subdirs and root.is_dir():
+        results = run_tar_subdirs_then_compress(root, opts)
+    else:
+        if args.tar_subdirs:
+            LOG.warning("--tar-subdirs ignored for a file input: %s", root)
+        results = run_file_compression(root, opts)
     report_file_results(results, root, mode="compress", elapsed=time.perf_counter() - started, report=opts.report)
     return 1 if any(r.status == "error" for r in results) else 0
 
 
 def _cmd_decompress(args: argparse.Namespace) -> int:
-    """Implement the ``decompress`` subcommand."""
-    root = Path(args.root).expanduser().resolve()
-    if not root.is_dir():
+    """Implement the ``decompress`` subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.roots:
+        status = _decompress_root(Path(raw).expanduser().resolve(), args) or status
+    return status
+
+
+def _decompress_root(root: Path, args: argparse.Namespace) -> int:
+    """Run the decompress flow for one input path (file or directory)."""
+    if not root.is_dir() and not root.is_file():
         LOG.error("not a directory: %s", root)
         return 1
     if args.out is not None:
@@ -1441,34 +1479,42 @@ def _cmd_decompress(args: argparse.Namespace) -> int:
 
 
 def _cmd_archive(args: argparse.Namespace) -> int:
-    """Implement the ``archive`` subcommand."""
-    root = Path(args.root).expanduser().resolve()
-    if not root.is_dir():
-        LOG.error("not a directory: %s", root)
-        return 1
-    opts = Options(
-        root=root,
-        preset=args.preset,
-        workers=args.workers,
-        keep_original=args.keep_original,
-        verify=not args.no_verify,
-        verbose=args.verbose,
-    )
-    results = archive_subdirectories(root, opts)
-    return 0 if all(r.success for r in results) else 1
+    """Implement the ``archive`` subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.roots:
+        root = Path(raw).expanduser().resolve()
+        if not root.is_dir():
+            LOG.error("not a directory: %s", root)
+            status = 1
+            continue
+        opts = Options(
+            root=root,
+            preset=args.preset,
+            workers=args.workers,
+            keep_original=args.keep_original,
+            verify=not args.no_verify,
+            verbose=args.verbose,
+        )
+        results = archive_subdirectories(root, opts)
+        if not all(r.success for r in results):
+            status = 1
+    return status
 
 
 def _cmd_pack(args: argparse.Namespace) -> int:
-    """Implement the ``pack`` subcommand."""
-    root = Path(args.root).expanduser().resolve()
-    opts = Options(root=root, preset=args.preset, verbose=args.verbose)
-    try:
-        archive = pack_directory(root, opts)
-    except Exception as exc:  # noqa: BLE001 - single fatal error for pack
-        LOG.error("pack failed: %s", exc)
-        return 1
-    print(f"✅ packed {root.name}/ -> {archive} ({human_size(archive.stat().st_size)})")
-    return 0
+    """Implement the ``pack`` subcommand (one pass per input path)."""
+    status = 0
+    for raw in args.roots:
+        root = Path(raw).expanduser().resolve()
+        opts = Options(root=root, preset=args.preset, verbose=args.verbose)
+        try:
+            archive = pack_directory(root, opts)
+        except Exception as exc:  # noqa: BLE001 - single fatal error for pack
+            LOG.error("pack failed: %s", exc)
+            status = 1
+            continue
+        print(f"✅ packed {root.name}/ -> {archive} ({human_size(archive.stat().st_size)})")
+    return status
 
 
 def main(argv: Sequence[str] | None = None) -> int:

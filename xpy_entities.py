@@ -833,19 +833,50 @@ def render_sexpr(
     return f"({kind} " + " ".join(parts) + ")"
 
 
+def _collect_py_inputs(paths: Sequence[Path]) -> list[Path]:
+    """Collect Python files from the given paths (directories are walked recursively)."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        if path.is_dir():
+            candidates: Sequence[Path] = sorted(path.rglob("*.py"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {path}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            resolved = str(candidate.resolve())
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(candidate)
+    return out
+
+
 def cmd_sexpr(args: argparse.Namespace) -> int:
 
-    try:
-        module = cst.parse_module(args.file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"Error: cannot read '{args.file}': {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:  # noqa: BLE001
-        print(f"Error: cannot parse '{args.file}': {_first_line(exc)}", file=sys.stderr)
+    files = _collect_py_inputs(list(args.paths) if args.paths else [Path.cwd()])
+    if not files:
+        print("No input files.", file=sys.stderr)
         return 1
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
-    print(render_sexpr(module, module, with_trivia=args.with_trivia, max_depth=args.max_depth, pretty=args.pretty))
-    return 0
+    show_name = len(files) > 1
+    status = 0
+    for path in files:
+        try:
+            module = cst.parse_module(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"Error: cannot read '{path}': {exc}", file=sys.stderr)
+            status = 1
+            continue
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: cannot parse '{path}': {_first_line(exc)}", file=sys.stderr)
+            status = 1
+            continue
+        if show_name:
+            print(f"{path}:")
+        print(render_sexpr(module, module, with_trivia=args.with_trivia, max_depth=args.max_depth, pretty=args.pretty))
+    return status
 
 
 class _FuncNameCollector(cst.CSTVisitor):
@@ -865,28 +896,40 @@ class _FuncNameCollector(cst.CSTVisitor):
 def cmd_funcnames(args: argparse.Namespace) -> int:
     from libcst.metadata import MetadataWrapper
 
-    try:
-        module = cst.parse_module(args.file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        print(f"Error: file '{args.file}' not found.", file=sys.stderr)
+    files = _collect_py_inputs(list(args.paths) if args.paths else [Path.cwd()])
+    if not files:
+        print("No input files.", file=sys.stderr)
         return 1
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"Error: cannot read '{args.file}': {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:  # noqa: BLE001
-        print(f"Error: syntax error in '{args.file}': {_first_line(exc)}", file=sys.stderr)
-        return 1
-    collector = _FuncNameCollector(args.include_async)
-    MetadataWrapper(module).visit(collector)
-    items = [(n, ln) for n, ln in collector.items if not (args.skip_main and n == "main")]
-    if not items:
-        print("No functions found.")
-        return 0
-    label = " (excluding 'main')" if args.skip_main else ""
-    print(f"Functions found{label}:")
-    for name, line in items:
-        print(f"  - {name}" + (f" (line {line})" if args.lines else ""))
-    return 0
+    show_name = len(files) > 1
+    status = 0
+    for path in files:
+        try:
+            module = cst.parse_module(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            print(f"Error: file '{path}' not found.", file=sys.stderr)
+            status = 1
+            continue
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"Error: cannot read '{path}': {exc}", file=sys.stderr)
+            status = 1
+            continue
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: syntax error in '{path}': {_first_line(exc)}", file=sys.stderr)
+            status = 1
+            continue
+        collector = _FuncNameCollector(args.include_async)
+        MetadataWrapper(module).visit(collector)
+        items = [(n, ln) for n, ln in collector.items if not (args.skip_main and n == "main")]
+        if show_name:
+            print(f"{path}:")
+        if not items:
+            print("No functions found.")
+            continue
+        label = " (excluding 'main')" if args.skip_main else ""
+        print(f"Functions found{label}:")
+        for name, line in items:
+            print(f"  - {name}" + (f" (line {line})" if args.lines else ""))
+    return status
 
 
 def cmd_constants(args: argparse.Namespace) -> int:
@@ -1017,14 +1060,18 @@ def build_parser() -> argparse.ArgumentParser:
     np_.set_defaults(func=cmd_nodes)
 
     sp = sub.add_parser("sexpr", parents=[common], help="Print libcst S-expression")
-    sp.add_argument("file", type=Path)
+    sp.add_argument(
+        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
+    )
     sp.add_argument("--pretty", action="store_true", help="Indent one node per line")
     sp.add_argument("--max-depth", type=int, default=0, help="Truncate below this depth (0 = unlimited)")
     sp.add_argument("--with-trivia", action="store_true", help="Include whitespace/newline nodes")
     sp.set_defaults(func=cmd_sexpr)
 
     fp = sub.add_parser("funcnames", parents=[common], help="List function names in a file")
-    fp.add_argument("file", type=Path)
+    fp.add_argument(
+        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
+    )
     fp.add_argument(
         "--skip-main",
         action=argparse.BooleanOptionalAction,

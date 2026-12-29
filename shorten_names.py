@@ -979,7 +979,13 @@ def shorten_names(path: str | Path, backup: bool = True, *, dry_run: bool = Fals
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Shorten identifier names in a Python file or package.")
-    parser.add_argument("path", help="a .py file or a package directory")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help="a .py file or a package directory (default: current directory, recursive)",
+    )
     parser.add_argument("--no-backup", action="store_true", help="do not write .bak files")
     parser.add_argument("--dry-run", action="store_true", help="analyze only, write nothing")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file output")
@@ -988,8 +994,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    changed = False
     try:
-        changed = shorten_names(args.path, backup=not args.no_backup, dry_run=args.dry_run, verbose=not args.quiet)
+        for path in args.paths:
+            if shorten_names(path, backup=not args.no_backup, dry_run=args.dry_run, verbose=not args.quiet):
+                changed = True
     except (SyntaxError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

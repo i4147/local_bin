@@ -1038,7 +1038,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("root", nargs="?", default=".", help="root directory to scan")
+    p.add_argument(
+        "paths", nargs="*", default=["."], help="files or directories to view (default: current directory, recursive)"
+    )
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
 
     # Display / mode
@@ -1250,10 +1252,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         show_diff(a, b)
         return 0
 
-    root = Path(args.root).resolve()
-    if not root.is_dir():
-        print(f"error: not a directory: {root}", file=sys.stderr)
-        return 2
+    roots = [Path(p).resolve() for p in args.paths]
+    for r in roots:
+        if not r.exists():
+            print(f"error: path not found: {r}", file=sys.stderr)
+            return 2
+    root = next((r for r in roots if r.is_dir()), roots[0].parent)
     if not args.full and args.head is not None and args.head < 0:
         print("error: --head must be >= 0", file=sys.stderr)
         return 2
@@ -1283,8 +1287,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.stdin or args.files_from:
         files = collect_explicit(root, args)
     else:
+        args.recursive = True  # directory arguments are always walked recursively
         gitignore_pats = load_gitignore(root) if args.gitignore else []
-        files = collect_files(root, args, gitignore_pats)
+        files = []
+        seen_paths: set[str] = set()
+        for r in roots:
+            if r.is_dir():
+                cands = collect_files(r, args, gitignore_pats)
+            else:
+                cands = [r]
+            for f in cands:
+                try:
+                    key = str(f.resolve())
+                except OSError:
+                    key = str(f)
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
+                files.append(f)
+        files = sort_files(files, args.sort, args.reverse)
 
     if not files:
         print("No files found.", file=sys.stderr)

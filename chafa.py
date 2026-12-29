@@ -1937,7 +1937,12 @@ def _parse_color(val: str, what: str) -> tuple[int, int, int]:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Show images in your terminal (single-file chafa clone).")
-    parser.add_argument("files", nargs="*", metavar="FILE", help="image file, or - for stdin")
+    parser.add_argument(
+        "files",
+        nargs="*",
+        metavar="FILE",
+        help="image file(s) or director(ies) to scan recursively (default: current directory), or - for stdin",
+    )
     parser.add_argument("-s", "--size", default=None, metavar="WxH", help="output size in cells")
     parser.add_argument(
         "-c", "--colors", default=None, metavar="MODE", help="none|2|8|16/8|16|240|256|full (default: auto)"
@@ -2040,12 +2045,35 @@ def _detect_colors() -> Mode:
     return Mode.TRUECOLOR
 
 
+def collect_image_files(paths: list[str]) -> list[str]:
+    """Expand directories recursively into image files the loader understands."""
+    exts = {ext.lower() for ext in Image.registered_extensions()}
+    out: list[str] = []
+    for raw in paths:
+        if raw == "-":
+            out.append(raw)
+            continue
+        if os.path.isdir(raw):
+            for dirpath, dirnames, filenames in os.walk(raw):
+                dirnames.sort()
+                for name in sorted(filenames):
+                    if os.path.splitext(name)[1].lower() in exts:
+                        out.append(os.path.join(dirpath, name))
+        elif os.path.isfile(raw):
+            out.append(raw)
+        else:
+            print(f"chafa.py: path not found: {raw}", file=sys.stderr)
+    return out
+
+
 def run(argv: list[str] | None = None) -> int:
 
     args = build_arg_parser().parse_args(argv)
-    files = list(args.files)
+    files = collect_image_files(list(args.files))
     if not files and not sys.stdin.isatty():
         files = ["-"]
+    if not files:
+        files = collect_image_files(["."])
     if not files:
         print(_BRIEF, file=sys.stderr)
         return 1

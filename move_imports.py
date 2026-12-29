@@ -385,7 +385,9 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Hoist misplaced imports, or lazify top-level ones. Reports only, unless --write or -i is given."
     )
-    p.add_argument("files", nargs="+", help="files or directories")
+    p.add_argument(
+        "files", nargs="*", default=["."], help="files or directories (default: current directory, recursive)"
+    )
     p.add_argument("--lazy", action="store_true", help="move top imports into functions")
     group = p.add_mutually_exclusive_group()
     group.add_argument("-3", "--third-party", action="store_true", help="third-party only")

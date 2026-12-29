@@ -413,7 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="black-plus",
         description="Black (line-length 120, py311) + adoption features.",
     )
-    p.add_argument("paths", nargs="+", help="Files or directories")
+    p.add_argument("paths", nargs="*", default=["."], help="Files or directories (default: current directory)")
     p.add_argument("--check", action="store_true", help="Exit 1 if changes are needed; do not write")
     p.add_argument("--diff", action="store_true", help="Print unified diff to stdout; do not write")
     p.add_argument("--interactive", "-i", action="store_true", help="Show diff and prompt before writing each file")

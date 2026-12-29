@@ -156,7 +156,12 @@ def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Convert a vCard (.vcf) file to JSON or CSV.")
-    parser.add_argument("input", type=Path, help="Path to the input .vcf file")
+    parser.add_argument(
+        "input",
+        nargs="*",
+        type=Path,
+        help="Path(s) to the input .vcf file(s); directories are scanned recursively (default: current directory)",
+    )
     format_group = parser.add_mutually_exclusive_group()
     format_group.add_argument(
         "--json",
@@ -182,38 +187,63 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def collect_vcf_files(paths: list[Path]) -> list[Path]:
+    """Collect .vcf files from the given paths (directories are walked recursively)."""
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path.is_dir():
+            candidates: list[Path] = sorted(path.rglob("*.vcf"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {path}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(candidate)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the command-line interface."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    input_path: Path = args.input
-    if not input_path.is_file():
-        parser.error(f"input file does not exist: {input_path}")
+    input_files = collect_vcf_files(list(args.input) if args.input else [Path(".")])
+    if not input_files:
+        parser.error("no .vcf input files found")
+    if args.output is not None and len(input_files) > 1:
+        parser.error("--output can only be used with a single input file")
 
     output_format: str = args.format
     extension = ".json" if output_format == "json" else ".csv"
-    output_path: Path = args.output if args.output is not None else input_path.with_suffix(extension)
+    exit_code = 0
+    for input_path in input_files:
+        output_path: Path = args.output if args.output is not None else input_path.with_suffix(extension)
 
-    if input_path.resolve() == output_path.resolve():
-        parser.error("output path must not be the same as the input path")
+        if input_path.resolve() == output_path.resolve():
+            parser.error("output path must not be the same as the input path")
 
-    try:
-        text = input_path.read_text(encoding=args.encoding)
-        cards = parse_vcards(text)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        if output_format == "json":
-            write_json(cards, output_path, args.compact)
-        else:
-            write_csv(cards, output_path)
-        if args.remove:
-            input_path.unlink()
-    except (OSError, UnicodeError, ValueError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 1
+        try:
+            text = input_path.read_text(encoding=args.encoding)
+            cards = parse_vcards(text)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            if output_format == "json":
+                write_json(cards, output_path, args.compact)
+            else:
+                write_csv(cards, output_path)
+            if args.remove:
+                input_path.unlink()
+        except (OSError, UnicodeError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            exit_code = 1
+            continue
 
-    print(f"Converted {len(cards)} vCard(s) to {output_path}")
-    return 0
+        print(f"Converted {len(cards)} vCard(s) to {output_path}")
+    return exit_code
 
 
 if __name__ == "__main__":

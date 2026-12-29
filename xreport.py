@@ -278,13 +278,20 @@ def extract_archive(path: Path, dest_root: Path) -> tuple[bool, str]:
         return False, str(e)
 
 
-def cmd_scan(directory: str, auto_extract: bool, banner: bool, verbose: bool, as_json: bool) -> int:
-    """Run the scan subcommand."""
+def cmd_scan(paths: list[str], auto_extract: bool, banner: bool, verbose: bool, as_json: bool) -> int:
+    """Run the scan subcommand (one scan per input path)."""
+    status: int = 0
+    for raw in paths:
+        status = _scan_one(raw, auto_extract, banner, verbose, as_json) or status
+    return status
+
+
+def _scan_one(directory: str, auto_extract: bool, banner: bool, verbose: bool, as_json: bool) -> int:
+    """Scan one file or directory for archives."""
     root: Path = Path(directory).resolve()
+    scan_files: list[Path] = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()]
     if as_json:
-        results: list[dict[str, Any]] = [
-            analyze_archive(p) for p in root.rglob("*") if p.is_file() and detect_archive(p)[0]
-        ]
+        results: list[dict[str, Any]] = [analyze_archive(p) for p in scan_files if detect_archive(p)[0]]
         print(json.dumps(results, indent=2))
         return 0
     print(f"\x1b[38;5;39mScanning directory recursively:\x1b[0m {root}")
@@ -292,10 +299,8 @@ def cmd_scan(directory: str, auto_extract: bool, banner: bool, verbose: bool, as
         print(
             "\x1b[38;5;82m\n    ___                 __     _                  _____\n   / _ | ___________ / /_    (_)_  _____  / ___/______ ____  ___ ____\n  / __ |/ __/ __/ -_) __/   / / _ \\/ ___/ / /__/ __/ _ `/ _ \\/ -_) __/\n /_/ |_/_/  \\__/\\__/\\__/   /_/\\___/_/     \\___/\\__/\\_,_/ .__/\\__/_/\n                                                       /_/\n  [ INTEGRITY VALIDATION & EXTRACTED SIZE SCANNER v1.4.2 ]\x1b[0m"
         )
-    results: list[dict[str, Any]] = []
-    for p in root.rglob("*"):
-        if not p.is_file():
-            continue
+    results = []
+    for p in scan_files:
         if not detect_archive(p)[0]:
             continue
         info: dict[str, Any] = analyze_archive(p)
@@ -334,7 +339,7 @@ def cmd_scan(directory: str, auto_extract: bool, banner: bool, verbose: bool, as
     if total_comp > 0:
         print(f"Overall Expansion      : {total_ext / total_comp:.2f}x ({fsz(total_ext - total_comp)} saved)")
     if auto_extract and results:
-        dest_root: Path = root / "extracted_archives"
+        dest_root: Path = (root if root.is_dir() else root.parent) / "extracted_archives"
         print(f"\n\x1b[38;5;214m[-a] Auto-extracting {len(results)} archives into:\x1b[0m {dest_root}")
         for info in results:
             ok: bool
@@ -453,10 +458,22 @@ SIZE_HANDLERS: dict[str, tuple[str, _SizeHandler]] = {
 }
 
 
-def cmd_sizes(directory: str) -> int:
-    """Run the sizes subcommand."""
+def cmd_sizes(paths: list[str]) -> int:
+    """Run the sizes subcommand (one report per input path)."""
+    status: int = 0
+    for raw in paths:
+        status = _sizes_one(raw) or status
+    return status
+
+
+def _sizes_one(directory: str) -> int:
+    """Report uncompressed sizes for one file or directory."""
     root: Path = Path(directory).resolve()
-    if not root.is_dir():
+    if root.is_file():
+        scan_files: list[Path] = [root]
+    elif root.is_dir():
+        scan_files = [p for p in sorted(root.rglob("*")) if p.is_file()]
+    else:
         print(f"Error: {root} is not a directory")
         return 1
     print(f"Scanning {root}...\n")
@@ -466,9 +483,7 @@ def cmd_sizes(directory: str) -> int:
     count: int = 0
     total_comp: int = 0
     total_uncomp: int = 0
-    for p in sorted(root.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in scan_files:
         if any(part in SKIP_DIRS for part in p.parts):
             continue
         handler: tuple[str, _SizeHandler] | None = next(
@@ -519,7 +534,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_scan: argparse.ArgumentParser = sub.add_parser(
         "scan", help="Full archive scan with integrity check + auto-extract (≈ xreport.py / xreport2.py)."
     )
-    sp_scan.add_argument("directory", nargs="?", default=".", help="Directory to scan (default: current directory).")
+    sp_scan.add_argument(
+        "paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive)."
+    )
     sp_scan.add_argument(
         "-a",
         "--auto-extract-all",
@@ -536,12 +553,16 @@ def build_parser() -> argparse.ArgumentParser:
         "-v", "--verbose", action="store_true", help="Print a detail line for every archive as it is analysed."
     )
     sp_scan.add_argument("-j", "--json", action="store_true", help="Emit the scan result as JSON and exit.")
-    sp_scan.set_defaults(func=lambda a: cmd_scan(a.directory, a.auto_extract_all, a.test_integrity, a.verbose, a.json))
+    sp_scan.set_defaults(
+        func=lambda a: cmd_scan(list(a.paths) or ["."], a.auto_extract_all, a.test_integrity, a.verbose, a.json)
+    )
     sp_sizes: argparse.ArgumentParser = sub.add_parser(
         "sizes", help="Report *accurately measured* uncompressed sizes and disk-space headroom (≈ zreport.py)."
     )
-    sp_sizes.add_argument("path", nargs="?", default=".", help="Directory to scan (default: current directory).")
-    sp_sizes.set_defaults(func=lambda a: cmd_sizes(a.path))
+    sp_sizes.add_argument(
+        "paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive)."
+    )
+    sp_sizes.set_defaults(func=lambda a: cmd_sizes(list(a.paths) or ["."]))
     return parser
 
 

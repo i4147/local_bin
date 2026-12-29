@@ -1031,13 +1031,13 @@ def _apply_config(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
 def _expand_paths(paths: Sequence[Path], *, recursive: bool, excludes: Sequence[str]) -> list[Path]:
     if not paths:
-        return [Path("pyproject.toml")]
+        paths = [Path(".")]
     result: list[Path] = []
     for p in paths:
         if str(p) == "-":
             result.append(p)
             continue
-        if recursive and p.is_dir():
+        if p.is_dir():
             for f in sorted(p.rglob("pyproject.toml")):
                 if any(f.match(glob) for glob in excludes):
                     continue
@@ -1057,7 +1057,7 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="*",
         type=Path,
         metavar="PATH",
-        help="pyproject.toml file(s); default: ./pyproject.toml; '-' for stdin",
+        help="pyproject.toml file(s) or directories (default: current directory, recursive); '-' for stdin",
     )
 
     # Backend selection

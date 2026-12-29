@@ -19,6 +19,7 @@ import sys
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 # ---------- Parsing ----------
@@ -637,9 +638,33 @@ def render_report(
     return "\n".join(out)
 
 
+def collect_files(paths):
+    """Expand directories recursively into individual log files; default to the current directory."""
+    out = []
+    seen = set()
+    for p in map(Path, paths):
+        if p.is_dir():
+            cands = sorted(p.rglob("*"))
+        elif p.is_file():
+            cands = [p]
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+            continue
+        for f in cands:
+            if f.is_file() and f.resolve() not in seen:
+                seen.add(f.resolve())
+                out.append(f)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create an inspectable root-cause digest from a large log.")
-    parser.add_argument("log", help="Path to the log file")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="Log file(s) or directories to scan recursively (default: current directory)",
+    )
     parser.add_argument("-f", "--format", choices=("auto", "json", "logfmt", "plain"), default="auto")
     parser.add_argument("-i", "--include-debug", action="store_true")
     parser.add_argument("-b", "--baseline", help="Previous good-run log")
@@ -660,60 +685,81 @@ def main(argv: list[str] | None = None) -> int:
         if args.baseline:
             baseline_reduction = reduce_records(parse_records(args.baseline, args.format, args.tz, args.include_debug))
             baseline_templates = set(baseline_reduction.templates)
-
-        reduction = reduce_records(
-            parse_records(args.log, args.format, args.tz, args.include_debug), baseline_templates
-        )
-        digest, prompt, prompt_tokens = fit_prompt(reduction, baseline_reduction, args.max_tokens, args.model)
-        if args.changes:
-            # Treat change notes as explicitly supplied, unverified context.
-            with open(args.changes, encoding="utf-8", errors="replace") as changes_file:
-                change_text = redact(changes_file.read(20_000), strict=True)
-            addition = "\nUSER-SUPPLIED CHANGE NOTES (unverified):\n" + change_text
-            digest += addition
-            prompt += addition
-            prompt_tokens, method = _token_count(prompt)
-            if prompt_tokens > args.max_tokens:
-                raise ValueError(
-                    f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}."
-                )
-
-        token_count, method = _token_count(prompt)
-        if args.show_prompt:
-            print(f"# Prompt budget: {token_count}/{args.max_tokens} tokens ({method})", file=sys.stderr)
-            print(prompt)
-
-        no_llm = args.no_llm or bool(os.getenv("CI"))
-        claims: list[dict] = []
-        cited = dropped = 0
-        if not no_llm:
-            api_provider = args.provider in {"openai", "anthropic"}
-            strict = args.redact == "strict" or (args.redact == "auto" and api_provider)
-            if api_provider:
-                # Digest content is already redacted; strict mode additionally masks
-                # public IPs and phone-like strings before sending it to a hosted API.
-                sent_digest = redact(digest, strict=strict)
-                prompt = prompt.split("DIGEST:\n", 1)[0] + "DIGEST:\n" + sent_digest
-                print(
-                    "Privacy notice: sending the bounded digest only "
-                    f"(provider={args.provider}, model={args.model}); "
-                    f"redaction={'strict' if strict else 'basic'}; raw log is not sent.",
-                    file=sys.stderr,
-                )
-            try:
-                raw = call_model(args.provider, args.model, prompt)
-                claims, cited, dropped = verify_response(raw, digest)
-            except (OSError, urllib.error.URLError, RuntimeError, ValueError, KeyError) as exc:
-                print(f"LLM unavailable; showing deterministic digest only: {exc}", file=sys.stderr)
-        output = render_report(reduction, digest, claims, cited, dropped, args.as_json)
-        if not args.show_prompt:
-            print(output)
-        elif no_llm:
-            print(output, file=sys.stderr)
-        return 0
     except (OSError, ValueError, KeyError) as exc:
         print(f"log-rca: {exc}", file=sys.stderr)
         return 2
+
+    files = collect_files(args.paths)
+    if not files:
+        if args.paths:
+            print(f"log-rca: [Errno 2] No such file or directory: '{args.paths[0]}'", file=sys.stderr)
+        else:
+            print("log-rca: no log files found in '.'", file=sys.stderr)
+        return 2
+
+    status = 0
+    multi = len(files) > 1
+    for log_path in files:
+        if multi:
+            print(f"==> {log_path} <==")
+        try:
+            _analyze_log(log_path, args, baseline_reduction, baseline_templates)
+        except (OSError, ValueError, KeyError) as exc:
+            prefix = f"log-rca: {log_path}: " if multi else "log-rca: "
+            print(f"{prefix}{exc}", file=sys.stderr)
+            status = 2
+    return status
+
+
+def _analyze_log(log_path, args, baseline_reduction, baseline_templates) -> None:
+    """Produce and print the digest/report for one log file."""
+    reduction = reduce_records(parse_records(log_path, args.format, args.tz, args.include_debug), baseline_templates)
+    digest, prompt, prompt_tokens = fit_prompt(reduction, baseline_reduction, args.max_tokens, args.model)
+    if args.changes:
+        # Treat change notes as explicitly supplied, unverified context.
+        with open(args.changes, encoding="utf-8", errors="replace") as changes_file:
+            change_text = redact(changes_file.read(20_000), strict=True)
+        addition = "\nUSER-SUPPLIED CHANGE NOTES (unverified):\n" + change_text
+        digest += addition
+        prompt += addition
+        prompt_tokens, method = _token_count(prompt)
+        if prompt_tokens > args.max_tokens:
+            raise ValueError(
+                f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}."
+            )
+
+    token_count, method = _token_count(prompt)
+    if args.show_prompt:
+        print(f"# Prompt budget: {token_count}/{args.max_tokens} tokens ({method})", file=sys.stderr)
+        print(prompt)
+
+    no_llm = args.no_llm or bool(os.getenv("CI"))
+    claims: list[dict] = []
+    cited = dropped = 0
+    if not no_llm:
+        api_provider = args.provider in {"openai", "anthropic"}
+        strict = args.redact == "strict" or (args.redact == "auto" and api_provider)
+        if api_provider:
+            # Digest content is already redacted; strict mode additionally masks
+            # public IPs and phone-like strings before sending it to a hosted API.
+            sent_digest = redact(digest, strict=strict)
+            prompt = prompt.split("DIGEST:\n", 1)[0] + "DIGEST:\n" + sent_digest
+            print(
+                "Privacy notice: sending the bounded digest only "
+                f"(provider={args.provider}, model={args.model}); "
+                f"redaction={'strict' if strict else 'basic'}; raw log is not sent.",
+                file=sys.stderr,
+            )
+        try:
+            raw = call_model(args.provider, args.model, prompt)
+            claims, cited, dropped = verify_response(raw, digest)
+        except (OSError, urllib.error.URLError, RuntimeError, ValueError, KeyError) as exc:
+            print(f"LLM unavailable; showing deterministic digest only: {exc}", file=sys.stderr)
+    output = render_report(reduction, digest, claims, cited, dropped, args.as_json)
+    if not args.show_prompt:
+        print(output)
+    elif no_llm:
+        print(output, file=sys.stderr)
 
 
 if __name__ == "__main__":

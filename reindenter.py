@@ -1,46 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-I recommend replacing the custom pylineblocks.py parsing and reindentation logic entirely with LibCST.
-
-LibCST already understands Python's syntax, including:
-
-- Single- and multiline strings.
-- Comments and inline comments.
-- Nested blocks and expressions.
-- Parentheses, brackets, and braces.
-- Explicit line continuations.
-- Formatting and whitespace preservation.
-
-Most importantly, you no longer need to manually track quotes, braces, or multiline strings.
-
-Below is a standalone implementation that combines your __init__.py, cli.py, and pylineblocks.py into one file.
-
-Single-file implementation: pyreindent.py
-
-Writing
-
-python
-
-"""
-
-"""
-pyreindent - Convert Python indentation styles using LibCST.
-
-Supported indentation styles:
-    hard  : Tabs
-    soft4 : Four spaces
-    soft2 : Two spaces
-
-Features:
-    - Syntax-aware indentation conversion.
-    - Preserves multiline string literals.
-    - Preserves comments and formatting.
-    - Optional trailing whitespace cleanup.
-    - Recursive directory processing.
-    - Optional backups and output override.
-"""
 
 from __future__ import annotations
+
 import argparse
 from pathlib import Path
 import shutil
@@ -48,11 +9,7 @@ import sys
 
 import libcst as cst
 
-INDENT_STYLES = {
-    "hard": "\t",
-    "soft4": "    ",
-    "soft2": "  ",
-}
+INDENT_STYLES = {"hard": "\t", "soft4": "    ", "soft2": "  "}
 
 
 class TrailingWhitespaceCleaner(cst.CSTTransformer):
@@ -62,12 +19,7 @@ class TrailingWhitespaceCleaner(cst.CSTTransformer):
         return updated_node.with_changes(whitespace=cst.SimpleWhitespace(""))
 
 
-def reindentCode(
-    source: str,
-    inTabSymbol: str,
-    outTabSymbol: str,
-    cleanTrailingTabsAndSpaces: bool = False,
-) -> str:
+def reindentCode(source: str, inTabSymbol: str, outTabSymbol: str, cleanTrailingTabsAndSpaces: bool = False) -> str:
     """
     Convert indentation in Python source code.
 
@@ -82,20 +34,13 @@ def reindentCode(
     if cleanTrailingTabsAndSpaces:
         module = module.visit(TrailingWhitespaceCleaner())
 
-    module = module.with_changes(
-        default_indent=outTabSymbol,
-    )
+    module = module.with_changes(default_indent=outTabSymbol)
 
     return module.code
 
 
 def reindentFile(
-    filePath,
-    inTabSymbol,
-    outTabSymbol,
-    cleanTrailingTabsAndSpaces=False,
-    backupPostfix=None,
-    outputOverride=None,
+    filePath, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces=False, backupPostfix=None, outputOverride=None
 ):
     """Convert indentation in a Python file."""
 
@@ -104,12 +49,7 @@ def reindentFile(
     try:
         source = filePath.read_text(encoding="utf-8")
 
-        result = reindentCode(
-            source,
-            inTabSymbol,
-            outTabSymbol,
-            cleanTrailingTabsAndSpaces,
-        )
+        result = reindentCode(source, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces)
 
     except (ValueError, UnicodeError) as exc:
         raise ValueError(f"While processing file {filePath}:\n{exc}") from exc
@@ -117,10 +57,7 @@ def reindentFile(
     outPath = Path(outputOverride) if outputOverride else filePath
 
     if not outputOverride and backupPostfix:
-        shutil.copy2(
-            filePath,
-            str(filePath) + backupPostfix,
-        )
+        shutil.copy2(filePath, str(filePath) + backupPostfix)
 
     outPath.write_text(result, encoding="utf-8")
 
@@ -129,35 +66,23 @@ def main():
     parser = argparse.ArgumentParser(description="Freely switch between Python indentation styles")
 
     parser.add_argument(
-        "input_path",
+        "paths",
+        nargs="*",
         type=Path,
-        help="Location of the input",
+        help="Files or directories to process (default: *.py under the current directory, recursive)",
     )
 
     req_grp = parser.add_argument_group(title="required flags")
 
     req_grp.add_argument(
-        "-f",
-        "--from-tabs",
-        choices=INDENT_STYLES,
-        required=True,
-        help="Style of indentation to convert from",
+        "-f", "--from-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert from"
     )
 
     req_grp.add_argument(
-        "-t",
-        "--to-tabs",
-        choices=INDENT_STYLES,
-        required=True,
-        help="Style of indentation to convert to",
+        "-t", "--to-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert to"
     )
 
-    parser.add_argument(
-        "-r",
-        "--recursive",
-        action="store_true",
-        help="Recursively find all .py files",
-    )
+    parser.add_argument("-r", "--recursive", action="store_true", help="Recursively find all .py files")
 
     parser.add_argument(
         "-b",
@@ -169,18 +94,10 @@ def main():
     )
 
     parser.add_argument(
-        "-rt",
-        "--remove-trailing",
-        action="store_true",
-        help="Remove trailing whitespace outside string literals",
+        "-rt", "--remove-trailing", action="store_true", help="Remove trailing whitespace outside string literals"
     )
 
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Suppress messages and prompts except errors",
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress messages and prompts except errors")
 
     parser.add_argument(
         "-o",
@@ -206,29 +123,31 @@ def main():
         except EOFError:
             return False
 
-    inPath = args.input_path
+    files: list[Path] = []
+    seenFiles: set[Path] = set()
+    for inPath in args.paths or [Path(".")]:
+        if inPath.is_dir():
+            candidates: list[Path] = sorted(inPath.rglob("*.py"))
+        elif inPath.is_file():
+            candidates = [inPath]
+        else:
+            print(f"warning: path not found: {inPath}", file=sys.stderr)
+            continue
 
-    # Validate input.
+        for file in candidates:
+            try:
+                key = file.resolve()
+            except OSError:
+                key = file
+            if key not in seenFiles:
+                seenFiles.add(key)
+                files.append(file)
 
-    if args.recursive:
-        if args.output:
-            parser.error("--output cannot be used with --recursive")
+    if args.output and len(files) > 1:
+        parser.error("--output requires exactly one input file")
 
-        if not inPath.is_dir():
-            parser.error(f"Input path {inPath} is not a directory")
-
-        files = sorted(inPath.rglob("*.py"))
-
-        if not files:
-            parser.error(f"Input directory {inPath} contains no .py files")
-
-    else:
-        if not inPath.is_file():
-            parser.error("Input path is not a file")
-
-        files = [inPath]
-
-    # Display operation summary.
+    if not files:
+        parser.error("No .py files found in the given paths")
 
     if args.output:
         printMessage(
@@ -257,8 +176,6 @@ def main():
     if not prompt("Proceed?"):
         printMessage("Exiting")
         return 0
-
-    # Perform conversion.
 
     inSymbol = INDENT_STYLES[args.from_tabs]
     outSymbol = INDENT_STYLES[args.to_tabs]

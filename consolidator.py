@@ -1249,7 +1249,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Consolidate a pure-Python package or script into a single self-contained file."
     )
-    parser.add_argument("entry", help="entry script, package directory, or module name (with -m)")
+    parser.add_argument(
+        "entry",
+        nargs="?",
+        default=None,
+        help="entry script, package directory, or module name (with -m) (default: current directory)",
+    )
     parser.add_argument(
         "-o", "--output", default=None, help="output file ('-' for stdout); default: ./output/<name>_standalone.py"
     )
@@ -1392,50 +1397,57 @@ def main(argv: Sequence[str] | None = None) -> int:
         level = "INFO"
     logger.remove()
     logger.add(sys.stderr, level=level, format="consolidator: {message}")
-    try:
-        if args.dry_run:
-            plan = analyze(
-                args.entry,
-                add_python_path=args.add_python_path,
-                module_mode=args.module,
-                include_packages=args.include_package,
-                site_paths=args.site_path,
-                exclude_modules=args.exclude_module,
-                include_data=args.include_data,
-                include_package_data=args.include_package_data,
-                exclude_data=args.exclude_data,
-                whole_package=args.whole_package,
-                strict=args.strict,
-                main_module=args.main_module,
-            )
-            print(plan.summary())
-            return 0
-        consolidate(
-            args.entry,
-            output=(args.output or _default_output_name(args.entry)),
-            add_python_path=args.add_python_path,
-            module_mode=args.module,
-            include_packages=args.include_package,
-            site_paths=args.site_path,
-            exclude_modules=args.exclude_module,
-            include_data=args.include_data,
-            include_package_data=args.include_package_data,
-            exclude_data=args.exclude_data,
-            whole_package=args.whole_package,
-            strict=args.strict,
-            main_module=args.main_module,
-            python=args.python,
-            compression=args.compression,
-            runtime_debug=args.runtime_debug,
-            keep_tmpdir=args.keep_tmpdir,
-            deterministic=args.deterministic,
-        )
-        return 0
-    except ConsolidatorError as exc:
-        log.error("%s", exc)
+    entries = list(args.entry) if args.entry else ["."]
+    if args.output and len(entries) > 1:
+        log.error("--output cannot be combined with multiple entries")
         return 2
+    exit_code = 0
+    try:
+        for entry in entries:
+            try:
+                if args.dry_run:
+                    plan = analyze(
+                        entry,
+                        add_python_path=args.add_python_path,
+                        module_mode=args.module,
+                        include_packages=args.include_package,
+                        site_paths=args.site_path,
+                        exclude_modules=args.exclude_module,
+                        include_data=args.include_data,
+                        include_package_data=args.include_package_data,
+                        exclude_data=args.exclude_data,
+                        whole_package=args.whole_package,
+                        strict=args.strict,
+                        main_module=args.main_module,
+                    )
+                    print(plan.summary())
+                    continue
+                consolidate(
+                    entry,
+                    output=(args.output or _default_output_name(entry)),
+                    add_python_path=args.add_python_path,
+                    module_mode=args.module,
+                    include_packages=args.include_package,
+                    site_paths=args.site_path,
+                    exclude_modules=args.exclude_module,
+                    include_data=args.include_data,
+                    include_package_data=args.include_package_data,
+                    exclude_data=args.exclude_data,
+                    whole_package=args.whole_package,
+                    strict=args.strict,
+                    main_module=args.main_module,
+                    python=args.python,
+                    compression=args.compression,
+                    runtime_debug=args.runtime_debug,
+                    keep_tmpdir=args.keep_tmpdir,
+                    deterministic=args.deterministic,
+                )
+            except ConsolidatorError as exc:
+                log.error("%s", exc)
+                exit_code = 2
     except KeyboardInterrupt:
         return 130
+    return exit_code
 
 
 if __name__ == "__main__":

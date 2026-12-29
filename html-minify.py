@@ -115,6 +115,27 @@ def find_html_files(directory: Path) -> list[Path]:
     return get_files(directory, ext=[".html"])
 
 
+def collect_files(paths: list[str]) -> list[Path]:
+    "Collect .html files from the given paths, expanding directories recursively."
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = get_files(path, ext=[".html"])
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate)
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Minify HTML files in the current directory in place.")
     parser.add_argument(
@@ -122,6 +143,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "-j", "--workers", type=int, default=max(1, os.cpu_count() or 1), help="number of files to process concurrently"
+    )
+    parser.add_argument(
+        "paths", nargs="*", help="files or directories to process (default: current directory, recursive)"
     )
     return parser
 
@@ -138,7 +162,7 @@ def main() -> int:
         print("Error: --workers must be at least 1.", file=sys.stderr)
         return 2
 
-    files = find_html_files(Path.cwd())
+    files = collect_files(args.paths or ["."])
     if not files:
         print("No .html or .htm files found in the current directory.")
         return 0

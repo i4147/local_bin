@@ -415,6 +415,9 @@ def main() -> int:
         prog="standup", description="Summarize your recent work across local Git repositories."
     )
     parser.add_argument(
+        "roots", nargs="*", type=Path, metavar="ROOT", help="Directories to search (default: current directory)."
+    )
+    parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="Directory to search (default: current directory)."
     )
     parser.add_argument("--since", help="Start time, e.g. 'yesterday', 'yesterday 18:00', or '9am'.")
@@ -436,9 +439,10 @@ def main() -> int:
     if args.since and args.window:
         parser.error("--since and --window cannot be used together")
 
-    root = args.root.expanduser().resolve()
-    if not root.is_dir():
-        parser.error(f"--root is not a directory: {root}")
+    roots = [r.expanduser().resolve() for r in (args.roots or [args.root])]
+    for root in roots:
+        if not root.is_dir():
+            parser.error(f"--root is not a directory: {root}")
 
     now = datetime.now().astimezone()
     try:
@@ -458,8 +462,15 @@ def main() -> int:
     if not author_email:
         parser.error("Could not determine an author email; set git user.email or pass --author EMAIL.")
 
-    repos = discover_repos(root, args.max_depth)
-    prior_state = {} if args.no_state else load_state(state_path(root))
+    repos = []
+    _seen_repos: set[str] = set()
+    for root in roots:
+        for repo in discover_repos(root, args.max_depth):
+            if repo.common_dir not in _seen_repos:
+                _seen_repos.add(repo.common_dir)
+                repos.append(repo)
+    state_root = roots[0]
+    prior_state = {} if args.no_state else load_state(state_path(state_root))
     sections: dict[str, list[Item]] = {"Done": [], "In progress": [], "Blocked": []}
     updated_state = dict(prior_state)
 
@@ -550,7 +561,7 @@ def main() -> int:
     print(output)
 
     if not args.no_state:
-        save_state(state_path(root), updated_state)
+        save_state(state_path(state_root), updated_state)
     return 0
 
 

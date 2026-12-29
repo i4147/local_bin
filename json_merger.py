@@ -122,6 +122,13 @@ def expand_inputs(input_specs: Sequence[str]) -> tuple[list[Path], list[tuple[Pa
     paths: list[Path] = []
     failed: list[tuple[Path, str]] = []
     seen: set[Path] = set()
+
+    def add(path: Path) -> None:
+        identity = path.absolute()
+        if identity not in seen:
+            paths.append(path)
+            seen.add(identity)
+
     for input_spec in input_specs:
         expanded_spec = str(Path(input_spec).expanduser())
         if glob.has_magic(expanded_spec):
@@ -129,14 +136,12 @@ def expand_inputs(input_specs: Sequence[str]) -> tuple[list[Path], list[tuple[Pa
             if not matches:
                 failed.append((Path(input_spec), "no files matched"))
                 continue
+        elif os.path.isdir(expanded_spec):
+            matches = sorted(str(path) for path in Path(expanded_spec).rglob("*.json"))
         else:
             matches = [expanded_spec]
         for match in matches:
-            path = Path(match)
-            identity = path.absolute()
-            if identity not in seen:
-                paths.append(path)
-                seen.add(identity)
+            add(Path(match))
     return paths, failed
 
 
@@ -168,7 +173,10 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Merge JSON files with matching schemas, including bilingual string dictionaries."
     )
     parser.add_argument(
-        "inputs", nargs="+", help="Input JSON files or glob patterns; quote patterns containing wildcards"
+        "inputs",
+        nargs="*",
+        default=["."],
+        help="Input JSON files, directories, or glob patterns (default: current directory, recursive)",
     )
     parser.add_argument(
         "-o",

@@ -40,6 +40,7 @@ import re
 import sys
 import time
 from typing import Any, Iterator, Optional
+import os
 
 # ---------------------------------------------------------------------------
 # Constants / defaults
@@ -500,6 +501,39 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+LOG_EXTENSIONS = (".log", ".out", ".err")
+
+
+def collect_log_files(raw):
+    """Expand path arguments; empty means a recursive walk of the current directory."""
+    if raw and raw == ["-"]:
+        return ["-"]
+    sources = []
+    seen = set()
+    for item in raw or ["."]:
+        if item == "-":
+            sources.append("-")
+            continue
+        if os.path.isdir(item):
+            candidates = []
+            for root, dirs, names in os.walk(item):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for name in sorted(names):
+                    if name.lower().endswith(LOG_EXTENSIONS):
+                        candidates.append(os.path.join(root, name))
+        elif os.path.isfile(item):
+            candidates = [item]
+        else:
+            print(f"warning: path not found: {item}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = os.path.realpath(candidate)
+            if key not in seen:
+                seen.add(key)
+                sources.append(candidate)
+    return sources
+
+
 def main(argv: Optional[list[str]] = None) -> int:
 
     args = parse_args(argv)
@@ -528,13 +562,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     drain = Drain(depth=cfg.depth, sim_th=cfg.sim_th, max_templates=cfg.max_templates, keep_tokens=cfg.keep_tokens)
     seen: set[int] = set()
 
+    source_files = collect_log_files(args.files)
+
     def line_source() -> Iterator[str]:
-        if not args.files:
+        if not source_files:
             yield from sys.stdin
         else:
-            for f in args.files:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    yield from fh
+            for f in source_files:
+                if f == "-":
+                    yield from sys.stdin
+                else:
+                    with open(f, encoding="utf-8", errors="replace") as fh:
+                        yield from fh
 
     start = time.monotonic()
     records = (

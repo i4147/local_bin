@@ -223,7 +223,13 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Summarize text files using TextRank.")
 
-    parser.add_argument("input", type=Path, help="Path to the input text file.")
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        type=Path,
+        metavar="INPUT",
+        help="Input text file(s) or director(y/ies) of *.txt (default: current directory, recursive).",
+    )
 
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output summary file.")
 
@@ -239,16 +245,30 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    try:
-        output = summarize_file(
-            input_path=args.input,
-            output_path=args.output,
-            num_sentences=args.sentences,
-            tolerance=args.tolerance,
-            encoding=args.encoding,
-        )
+    inputs: list[Path] = []
+    for raw in args.inputs:
+        if raw.is_dir():
+            inputs.extend(sorted(p for p in raw.rglob("*.txt") if p.is_file()))
+        else:
+            inputs.append(raw)
+    if not inputs:
+        inputs = sorted(p for p in Path.cwd().rglob("*.txt") if p.is_file())
+        if not inputs:
+            parser.error("no input files given and no *.txt files found in the current directory")
+    if args.output is not None and len(inputs) > 1:
+        parser.error("-o/--output cannot be used with multiple inputs")
 
-        print(f"Summary successfully saved to: {output}")
+    try:
+        for source in inputs:
+            output = summarize_file(
+                input_path=source,
+                output_path=args.output,
+                num_sentences=args.sentences,
+                tolerance=args.tolerance,
+                encoding=args.encoding,
+            )
+
+            print(f"Summary successfully saved to: {output}")
 
     except (OSError, ValueError) as error:
         parser.error(str(error))

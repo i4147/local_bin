@@ -374,8 +374,11 @@ def github_annotation(level: str, message: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from", dest="old_file", required=True, type=Path)
-    parser.add_argument("--to", dest="new_file", required=True, type=Path)
+    parser.add_argument(
+        "paths", nargs="*", type=Path, metavar="OLD NEW", help="old and new license files (alternative to --from/--to)"
+    )
+    parser.add_argument("--from", dest="old_file", required=False, type=Path)
+    parser.add_argument("--to", dest="new_file", required=False, type=Path)
     parser.add_argument("--policy", type=Path)
     parser.add_argument(
         "--installed",
@@ -385,6 +388,12 @@ def main() -> int:
     parser.add_argument("--github-annotations", action="store_true")
     parser.add_argument("--json", action="store_true", help="emit structured JSON")
     args = parser.parse_args()
+    if args.paths:
+        if len(args.paths) != 2 or args.old_file is not None or args.new_file is not None:
+            parser.error("provide exactly two license files, or use --from/--to")
+        args.old_file, args.new_file = args.paths
+    if args.old_file is None or args.new_file is None:
+        parser.error("the following arguments are required: two license files (or --from/--to)")
 
     try:
         old = read_lockfile(args.old_file)

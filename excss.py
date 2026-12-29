@@ -360,6 +360,7 @@ class Options:
 
     root: Path
     out: Path
+    extra_roots: tuple = ()
     clean: bool = False
     dry_run: bool = False
     flat: bool = False
@@ -1259,43 +1260,48 @@ def _fill_inline_paths(
 
 def discover_html_files(opts: Options) -> list[Path]:
     """Discover html files."""
-    root = opts.root
     out_resolved = opts.out.resolve() if opts.out.exists() else opts.out
     results: list[Path] = []
-    ignore_spec = None
-    if opts.respect_gitignore and _pathspec is not None:
-        gi = root / ".gitignore"
-        if gi.exists():
-            try:
-                ignore_spec = _pathspec.PathSpec.from_lines("gitwildmatch", gi.read_text().splitlines())
-            except Exception:
-                ignore_spec = None
-    for p in root.rglob("*"):
-        if not p.is_file():
-            continue
-        if p.suffix.lower() not in opts.exts:
-            continue
-        if opts.max_depth and len(p.relative_to(root).parts) > opts.max_depth:
-            continue
-        if not opts.follow_symlinks and p.is_symlink():
-            continue
-        try:
-            if p.resolve().is_relative_to(out_resolved):
+    seen: set = set()
+    for root in [opts.root, *opts.extra_roots]:
+        ignore_spec = None
+        if opts.respect_gitignore and _pathspec is not None:
+            gi = root / ".gitignore"
+            if gi.exists():
+                try:
+                    ignore_spec = _pathspec.PathSpec.from_lines("gitwildmatch", gi.read_text().splitlines())
+                except Exception:
+                    ignore_spec = None
+        for p in root.rglob("*"):
+            if not p.is_file():
                 continue
-        except (OSError, ValueError):
-            pass
-        rel = str(p.relative_to(root))
-        if opts.include and not any(fnmatch.fnmatch(rel, pat) for pat in opts.include):
-            continue
-        if opts.exclude and any(fnmatch.fnmatch(rel, pat) for pat in opts.exclude):
-            continue
-        if ignore_spec is not None:
+            if p.suffix.lower() not in opts.exts:
+                continue
+            if opts.max_depth and len(p.relative_to(root).parts) > opts.max_depth:
+                continue
+            if not opts.follow_symlinks and p.is_symlink():
+                continue
             try:
-                if ignore_spec.match_file(rel):
+                resolved = p.resolve()
+                if resolved.is_relative_to(out_resolved):
                     continue
-            except Exception:
-                pass
-        results.append(p)
+            except (OSError, ValueError):
+                resolved = p
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            rel = str(p.relative_to(root))
+            if opts.include and not any(fnmatch.fnmatch(rel, pat) for pat in opts.include):
+                continue
+            if opts.exclude and any(fnmatch.fnmatch(rel, pat) for pat in opts.exclude):
+                continue
+            if ignore_spec is not None:
+                try:
+                    if ignore_spec.match_file(rel):
+                        continue
+                except Exception:
+                    pass
+            results.append(p)
     results.sort()
     return results
 
@@ -1451,7 +1457,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Recursively extract CSS/JS/data-URIs and other assets from HTML.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("root", nargs="?", default=".", help="root directory to scan")
+    p.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        metavar="ROOT",
+        help="root director(ies) to scan (default: current directory, recursive)",
+    )
     p.add_argument("-o", "--out", default="assets", help="assets output dir")
     p.add_argument("-r", "--remote", action="store_true", help="download remote <script src> / <link rel=stylesheet>")
     p.add_argument("-b", "--base64", dest="extract_b64", action="store_true", help="decode data: URIs into files")
@@ -1603,8 +1615,10 @@ def _to_options(args: argparse.Namespace) -> Options:
             "sourcemaps",
         ):
             setattr(args, flag, True)
+    roots = [Path(r).resolve() for r in args.roots]
     opts = Options(
-        root=Path(args.root).resolve(),
+        root=roots[0],
+        extra_roots=tuple(roots[1:]),
         out=Path(args.out).resolve(),
         clean=args.clean,
         dry_run=args.dry_run,

@@ -592,7 +592,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clean-py", description="Auto-lint .py and .ipynb files with autoflake, isort and black"
     )
-    parser.add_argument("path", nargs="*", type=Path, default=None, help="File or directory to clean")
+    parser.add_argument(
+        "path",
+        nargs="*",
+        type=Path,
+        default=None,
+        help="File(s) or director(y/ies) to clean (default: current directory, recursive)",
+    )
     parser.add_argument(
         "--stdin", dest="stdin", action="store_true", default=False, help="Read source from stdin, write to stdout"
     )
@@ -768,8 +774,7 @@ def main(
         return
     paths = list(path or [])
     if not paths and not stdin:
-        console.print("[red]Error: No paths provided[/red]")
-        raise SystemExit(1)
+        paths = [Path(".")]
     cfg = Config(
         py=py,
         ipynb=ipynb,

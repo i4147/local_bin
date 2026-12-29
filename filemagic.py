@@ -512,9 +512,31 @@ def file(path: str | os.PathLike[str]) -> str:
     return _DEFAULT.identify_file(path).description
 
 
+def collect_files(paths: list[str]) -> list[str]:
+    """Expand directory arguments to the files they contain, recursively."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        if os.path.isdir(raw):
+            for current, dirs, files in os.walk(raw):
+                for name in sorted(files):
+                    key = os.path.join(current, name)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(key)
+        elif raw not in seen:
+            seen.add(raw)
+            out.append(raw)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
-    parser.add_argument("paths", nargs="*", help="files/directories; '-' reads standard input")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="files/directories; '-' reads standard input (default: current directory, recursive)",
+    )
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "-m",
@@ -538,17 +560,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-n", "--no-text", action="store_true", help="disable text/script heuristics")
     parser.add_argument("-N", "--no-follow-symlinks", action="store_true", help="report links without opening targets")
     args = parser.parse_args(argv)
-    if not args.paths:
-        parser.error("at least one path is required (use '-' for standard input)")
     if args.paths.count("-") > 1:
         parser.error("standard input may only be specified once")
+    paths = collect_files(args.paths or ["."])
+    if not paths:
+        parser.error("no files found in the given path(s)")
     try:
         rules = tuple(rule for path in args.magic for rule in load_rules(path))
         detector = Detector(rules, read_size=args.bytes, text=not args.no_text)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     status = 0
-    for path in args.paths:
+    for path in paths:
         try:
             result = (
                 detector.identify(sys.stdin.buffer.read(detector.read_size))

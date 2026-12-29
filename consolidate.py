@@ -4738,7 +4738,13 @@ def build_parser() -> argparse.ArgumentParser:
                   --module mypkg.utils --module mypkg.cli
             """),
     )
-    parser.add_argument("target", type=Path, help="package directory, module file or project root")
+    parser.add_argument(
+        "target",
+        type=Path,
+        nargs="?",
+        default=Path("."),
+        help="package directory, module file or project root (default: current directory)",
+    )
     parser.add_argument(
         "-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)"
     )

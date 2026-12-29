@@ -432,7 +432,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Detect and optionally fix duplicate definitions in Python files.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("path", nargs="?", default=".", type=Path, help="File or directory to scan")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        type=Path,
+        metavar="PATH",
+        help="File(s) and/or director(ies) to scan (default: current directory)",
+    )
     parser.add_argument("-f", "--fix", action="store_true", help="Remove duplicate definitions in-place")
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="Suppress individual issue lines; print a one-line summary instead"
@@ -484,9 +491,11 @@ def _use_color(choice: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    if not args.path.exists():
-        print(f"Error: path does not exist: {args.path}", file=sys.stderr)
-        return 2
+    scan_paths = [Path(p) for p in args.paths]
+    for scan_path in scan_paths:
+        if not scan_path.exists():
+            print(f"Error: path does not exist: {scan_path}", file=sys.stderr)
+            return 2
 
     excludes = DEFAULT_EXCLUDES | frozenset(args.exclude)
     ignore_names = frozenset(name.strip() for name in args.ignore_names.split(",") if name.strip())
@@ -501,25 +510,28 @@ def main(argv: list[str] | None = None) -> int:
     total_fixed = 0
     max_hit = False
 
-    for filepath in iter_python_files(args.path, excludes, args.include):
-        files_scanned += 1
-        report = process_file(filepath, fix=args.fix, ignore_names=ignore_names)
-        reports.append(report)
+    for scan_path in scan_paths:
+        for filepath in iter_python_files(scan_path, excludes, args.include):
+            files_scanned += 1
+            report = process_file(filepath, fix=args.fix, ignore_names=ignore_names)
+            reports.append(report)
 
-        if report.error:
-            files_with_errors += 1
-            # Parse/write errors are always shown, even in quiet mode.
-            print(report.format_lines(color)[0])
-        elif report.issues:
-            files_with_issues += 1
-            total_issues += len(report.issues)
-            total_fixed += sum(1 for i in report.issues if i.fixed)
-            if not quiet:
-                for line in report.format_lines(color):
-                    print(line)
+            if report.error:
+                files_with_errors += 1
+                # Parse/write errors are always shown, even in quiet mode.
+                print(report.format_lines(color)[0])
+            elif report.issues:
+                files_with_issues += 1
+                total_issues += len(report.issues)
+                total_fixed += sum(1 for i in report.issues if i.fixed)
+                if not quiet:
+                    for line in report.format_lines(color):
+                        print(line)
 
-        if args.max_issues and total_issues >= args.max_issues:
-            max_hit = True
+            if args.max_issues and total_issues >= args.max_issues:
+                max_hit = True
+                break
+        if max_hit:
             break
 
     # -- Output ------------------------------------------------------------

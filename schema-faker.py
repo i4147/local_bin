@@ -598,9 +598,38 @@ def _sql_value(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+SCHEMA_EXTS = (".json", ".yaml", ".yml")
+
+
+def collect_schema_paths(paths: "list[Path]") -> "list[Path]":
+    "Expand directories recursively into schema files; explicit files pass through."
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for p in paths:
+        if p.is_dir():
+            candidates: list[Path] = sorted(q for ext in SCHEMA_EXTS for q in p.rglob(f"*{ext}"))
+        elif p.is_file():
+            candidates = [p]
+        else:
+            print(f"schema-faker: warning: path not found: {p}", file=sys.stderr)
+            continue
+        for f in candidates:
+            rp = f.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                out.append(f)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("schema", nargs="?", type=Path, help="JSON Schema or OpenAPI YAML/JSON")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        metavar="SCHEMA",
+        help="Schema files or directories (default: collect *.json/*.yaml/*.yml recursively from '.').",
+    )
     parser.add_argument("--pydantic", help="Import model as module:ClassName")
     parser.add_argument("--out", type=Path, default=Path("fixtures"))
     parser.add_argument("--entities", type=int, default=10, help="Rows per named schema")
@@ -610,25 +639,48 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--use-examples", action="store_true", help="Prefer schema examples")
     args = parser.parse_args(argv)
 
-    if bool(args.schema) == bool(args.pydantic):
-        parser.error("Provide exactly one schema file or --pydantic module:ClassName.")
+    if args.pydantic and args.paths:
+        parser.error("Provide either --pydantic or schema paths, not both.")
+    if not args.pydantic and not args.paths:
+        args.paths = collect_schema_paths([Path(".")])
+        if not args.paths:
+            parser.error("No schema files (*.json, *.yaml, *.yml) found under '.'; give a path or --pydantic.")
     if args.entities < 0 or args.attempts < 1:
         parser.error("--entities must be non-negative and --attempts must be at least 1.")
 
     try:
-        document = load_pydantic_model(args.pydantic) if args.pydantic else load_document(args.schema)
-        entities = find_entities(document)
-        if not entities:
-            raise ValueError("No schemas were found.")
-        rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
-        write_output(rows, args.out, args.format)
-        total = sum(len(items) for items in rows.values())
-        print(f"Wrote {total} rows across {len(rows)} entities to {args.out}")
-        print(f"Validated {total} documents; 0 schema violations.")
+        if args.pydantic:
+            document = load_pydantic_model(args.pydantic)
+            entities = find_entities(document)
+            if not entities:
+                raise ValueError("No schemas were found.")
+            rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
+            write_output(rows, args.out, args.format)
+            total = sum(len(items) for items in rows.values())
+            print(f"Wrote {total} rows across {len(rows)} entities to {args.out}")
+            print(f"Validated {total} documents; 0 schema violations.")
+            return 0
+        failed = 0
+        for schema_path in args.paths:
+            out_dir = args.out if len(args.paths) == 1 else args.out / schema_path.stem
+            try:
+                document = load_document(schema_path)
+                entities = find_entities(document)
+                if not entities:
+                    raise ValueError("No schemas were found.")
+                rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
+                write_output(rows, out_dir, args.format)
+                total = sum(len(items) for items in rows.values())
+                print(f"Wrote {total} rows across {len(rows)} entities to {out_dir}")
+                print(f"Validated {total} documents; 0 schema violations.")
+            except Exception as exc:
+                failed += 1
+                label = f"{schema_path}: " if len(args.paths) > 1 else ""
+                print(f"schema-faker: error: {label}{exc}", file=sys.stderr)
+        return 2 if failed else 0
     except Exception as exc:
         print(f"schema-faker: error: {exc}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":

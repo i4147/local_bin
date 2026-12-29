@@ -1883,7 +1883,7 @@ def expand_sources(patterns: Sequence[str]) -> list[Source]:
     """Expand sources."""
 
     if not patterns:
-        return [Source("<stdin>", "stdin")]
+        patterns = ["."]
     found: list[Source] = []
     seen: set[str] = set()
 
@@ -1915,7 +1915,7 @@ def expand_sources(patterns: Sequence[str]) -> list[Source]:
             continue
         path = Path(pattern).expanduser()
         if path.is_dir():
-            files = sorted(p for p in path.iterdir() if p.is_file() and p.suffix.lower() in DOC_EXTS)
+            files = sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in DOC_EXTS)
             if not files:
                 msg = f"no Markdown/HTML files in directory: {path}"
                 raise InputError(msg)
@@ -2522,7 +2522,10 @@ def build_parser() -> GlowArgumentParser:
     diag.add_argument("-l", "--log-file", type=Path, default=None, metavar="FILE", help="also log to FILE")
     diag.add_argument("-d", "--doctor", action="store_true", help="print dependency/backend information and exit")
     parser.add_argument(
-        "sources", nargs="*", metavar="SOURCE", help="file, directory, glob, URL, or '-' for stdin (default: stdin)"
+        "sources",
+        nargs="*",
+        metavar="SOURCE",
+        help="file, directory, glob, URL, or '-' for stdin (default: current directory, recursive)",
     )
     return parser
 
@@ -2584,9 +2587,6 @@ def parse_args(argv: Sequence[str]) -> Options:
 def run(opts: Options) -> ExitCode:
     if opts.doctor:
         print_doctor(opts)
-        return ExitCode.OK
-    if not opts.sources and sys.stdin.isatty() and sys.stdout.isatty():
-        build_parser().print_help(sys.stdout)
         return ExitCode.OK
     docs = load_documents(opts)
     if opts.convert == "to-html":

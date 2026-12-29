@@ -683,7 +683,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-f", "--follow", action="store_true", help="follow files by name, retry missing files, and handle rotation"
     )
-    parser.add_argument("files", nargs="+", metavar="FILE", help="log files to read")
+    parser.add_argument(
+        "files", nargs="*", metavar="FILE", help="log files to read (default: current directory, recursive)"
+    )
     parser.add_argument("-w", "--where", metavar="EXPR", help="predicate, e.g. 'level=ERROR and duration_ms>500'")
     parser.add_argument(
         "-d", "--dedupe", metavar="FIELD", help="suppress repeated values of this field (falls back to the full line)"
@@ -708,9 +710,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+LOG_EXTENSIONS = (".log", ".out", ".err")
+
+
+def collect_log_files(raw):
+    """Expand path arguments; empty means a recursive walk of the current directory."""
+    if raw and raw == ["-"]:
+        return ["-"]
+    sources = []
+    seen = set()
+    for item in raw or ["."]:
+        if item == "-":
+            sources.append("-")
+            continue
+        if os.path.isdir(item):
+            candidates = []
+            for root, dirs, names in os.walk(item):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for name in sorted(names):
+                    if name.lower().endswith(LOG_EXTENSIONS):
+                        candidates.append(os.path.join(root, name))
+        elif os.path.isfile(item):
+            candidates = [item]
+        else:
+            print(f"warning: path not found: {item}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = os.path.realpath(candidate)
+            if key not in seen:
+                seen.add(key)
+                sources.append(candidate)
+    return sources
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    args.files = collect_log_files(args.files)
+    if not args.files:
+        parser.error("no log files found")
 
     try:
         predicate = PredicateParser(args.where).parse() if args.where else None

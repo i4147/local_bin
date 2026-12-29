@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from dh import cprint, get_files
+from dh import cprint
 from loguru import logger
 
 
@@ -77,16 +77,21 @@ def verify_single_file(path: Path) -> bool | None:
         return False
 
 
+def _find_so_files(root: Path) -> list[Path]:
+    """All *.so regular files under root, recursively."""
+    return sorted(p for p in root.rglob("*.so") if p.is_file())
+
+
 def collect_files(args: list[str]) -> list[Path]:
     if not args:
-        return get_files(Path.cwd(), ext=[".so"])
+        return _find_so_files(Path.cwd())
     files = []
     for arg in args:
         path = Path(arg)
         if path.is_file():
             files.append(path)
         elif path.is_dir():
-            files.extend(get_files(path, ext=[".so"]))
+            files.extend(_find_so_files(path))
         else:
             cprint(f"Warning: {path} does not exist", "yellow")
     return files

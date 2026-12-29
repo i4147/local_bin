@@ -262,7 +262,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print the resulting source, don't modify")
     parser.add_argument("--diff", action="store_true", help="Show a colored unified diff")
     parser.add_argument("--undo", action="store_true", help="Restore files from backups")
-    parser.add_argument("path", nargs="?", default=".", help="Directory or file to process (default: .)")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], metavar="PATH", help="File(s) or director(y/ies) to process (default: .)"
+    )
     args = parser.parse_args()
 
     flags = [args.check, args.dry_run, args.diff, args.undo]
@@ -280,20 +282,27 @@ def main() -> int:
     else:
         mode = "apply"
 
-    root = Path(args.path).resolve()
-    if not root.exists():
-        print(f"Path does not exist: {root}", file=sys.stderr)
-        return 2
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for raw in args.paths:
+        root = Path(raw).resolve()
+        if not root.exists():
+            print(f"Path does not exist: {root}", file=sys.stderr)
+            return 2
 
-    if root.is_file():
-        files = [root]
-    else:
-        files = sorted(root.rglob("*.py"))
-        files = [
-            f
-            for f in files
-            if not any(part.startswith(".") for part in f.relative_to(root).parts) and BACKUP_DIR not in f.parts
-        ]
+        if root.is_file():
+            found = [root]
+        else:
+            found = sorted(root.rglob("*.py"))
+            found = [
+                f
+                for f in found
+                if not any(part.startswith(".") for part in f.relative_to(root).parts) and BACKUP_DIR not in f.parts
+            ]
+        for f in found:
+            if f not in seen:
+                seen.add(f)
+                files.append(f)
 
     changed = sum(1 for f in files if process_file(f, mode))
 

@@ -2686,7 +2686,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "paths",
         nargs="*",
         type=pathlib.Path,
-        help="Python files or directories; defaults to broken*.py in the current directory.",
+        help="Python files or directories; defaults to a recursive scan of the current directory.",
     )
     parser.add_argument(
         "--dry-run", "--check", action="store_true", help="Analyze and report changes without writing files."
@@ -2739,9 +2739,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"error: path does not exist: {missing_path}", file=sys.stderr)
             return 2
     else:
-        target_paths = sorted(pathlib.Path().glob("broken*.py"), key=_natural_sort_key)
+        target_paths = discover_python_files([pathlib.Path(".")])
         if not target_paths:
-            print("No paths specified and no broken*.py files found in current directory.", file=sys.stderr)
+            print("No paths specified and no Python files found in current directory.", file=sys.stderr)
             return 2
 
     excluded_dirs = EXCLUDED_SCAN_DIRS | frozenset(args.exclude_dir)

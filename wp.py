@@ -329,7 +329,8 @@ def main() -> int:
     if args.all and args.dirs:
         parser.error("-a/--all cannot be combined with explicit directories")
     if not args.all and not args.dirs:
-        parser.error("at least one DIR is required (or use -a)")
+        # no inputs given: process every top-level directory in '.' (same as -a)
+        args.all = True
 
     # ---- build candidate list ----
     if args.all:

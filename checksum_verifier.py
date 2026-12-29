@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import sys
 import zlib
+from pathlib import Path
 
 
 class Checksum:
@@ -41,6 +42,25 @@ DEFAULT_ALGORITHMS = ["sha256", "blake2b-256"]
 CHUNK_SIZE = 1 << 20  # 1 MiB: fewer read calls than 64 KiB on large files
 
 
+def collect_files(paths):
+    """Expand directories recursively; return the list of files to hash."""
+    out = []
+    seen = set()
+    for p in map(Path, paths):
+        if p.is_dir():
+            cands = sorted(p.rglob("*"))
+        elif p.is_file():
+            cands = [p]
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+            continue
+        for f in cands:
+            if f.is_file() and f.resolve() not in seen:
+                seen.add(f.resolve())
+                out.append(f)
+    return out
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Compute one or more file checksums in a single pass.",
@@ -56,7 +76,13 @@ def parse_args():
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("file", help="path to the file to hash")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=None,
+        metavar="PATH",
+        help="file(s) or director(ies) to hash, searched recursively (default: current directory)",
+    )
     parser.add_argument(
         "-a",
         "--algorithms",
@@ -84,24 +110,35 @@ def parse_args():
 
 def main():
     args = parse_args()
+    files = collect_files(args.paths if args.paths else ["."])
+    if not files and args.paths:
+        return 1
+    status = 0
 
-    # Create one hasher per selected algorithm, de-duplicated but order-preserving
-    names = list(dict.fromkeys(args.algorithms))
-    hashers = {name: HASHERS[name]() for name in names}
+    for path in files:
+        if len(files) > 1:
+            print(f"==> {path} <==")
 
-    try:
-        with open(args.file, "rb") as f:
-            # One read per chunk, fed to every hasher
-            for block in iter(lambda: f.read(args.chunk_size), b""):
-                for h in hashers.values():
-                    h.update(block)
-    except OSError as e:
-        print(f"error: cannot read '{args.file}': {e.strerror}", file=sys.stderr)
-        sys.exit(1)
+        # Create one hasher per selected algorithm, de-duplicated but order-preserving
+        names = list(dict.fromkeys(args.algorithms))
+        hashers = {name: HASHERS[name]() for name in names}
 
-    for name, h in hashers.items():
-        print(f"{name.upper():<13}: {h.hexdigest()}")
+        try:
+            with open(path, "rb") as f:
+                # One read per chunk, fed to every hasher
+                for block in iter(lambda: f.read(args.chunk_size), b""):
+                    for h in hashers.values():
+                        h.update(block)
+        except OSError as e:
+            print(f"error: cannot read '{path}': {e.strerror}", file=sys.stderr)
+            status = 1
+            continue
+
+        for name, h in hashers.items():
+            print(f"{name.upper():<13}: {h.hexdigest()}")
+
+    return status
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

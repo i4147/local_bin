@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
+import argparse
 import gzip
 import io
 import lzma
@@ -265,14 +266,31 @@ def find_archives(directory: str = ".") -> list[Path]:
 
 def main() -> None:
 
-    if len(sys.argv) > 1:
-        archives: list[Path] = sorted({Path(arg).resolve() for arg in sys.argv[1:] if Path(arg).is_file()})
-    else:
-        archives = find_archives()
+    parser = argparse.ArgumentParser(
+        description="Extract archive files in place (recursively handles nested archives)."
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help="archive file(s) or director(ies) to scan recursively (default: current directory)",
+    )
+    args = parser.parse_args()
+
+    archives: list[Path] = []
+    for p in map(Path, args.paths):
+        if p.is_dir():
+            archives.extend(scan_archives(p))
+        elif p.is_file():
+            archives.append(p)
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+    archives = sorted({a.resolve() for a in archives})
     if not archives:
         print("No archive files found or specified.")
         print(f"Supported formats: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
-        print("Usage: python extractor.py [archive1.tar archive2.zip ...]")
+        print("Usage: python extractor.py [archive1.tar archive2.zip ...]  (directories are scanned recursively)")
         sys.exit(1)
     print(f"Found {len(archives)} archive(s) to process")
     print(f"Using {MAX_WORKERS} workers")

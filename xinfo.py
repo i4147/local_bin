@@ -22,6 +22,7 @@ import importlib
 import io
 import lzma
 import os
+from pathlib import Path
 import sys
 import tarfile
 from typing import Any
@@ -275,26 +276,77 @@ def print_tree(
             print(f"{prefix}{connector}{name}{label}")
 
 
+# Extensions treated as archives when collecting directories recursively.
+ARCHIVE_EXTS: frozenset[str] = frozenset({
+    ".tar",
+    ".tgz",
+    ".zip",
+    ".whl",
+    ".7z",
+    ".gz",
+    ".bz2",
+    ".xz",
+    ".zst",
+    ".zstd",
+    ".lz4",
+    ".br",
+    ".sz",
+})
+
+
+def collect_archives(paths: list[str]) -> list[str]:
+    """Collect archive paths from the given paths (directories are walked recursively)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = [p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS]
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            resolved = str(candidate.resolve())
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(str(candidate))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Show the folder tree inside an archive.")
-    parser.add_argument("archive", help="path to the archive")
+    parser.add_argument(
+        "archives",
+        nargs="*",
+        help="archive path(s); directories are scanned recursively (default: current directory)",
+    )
     parser.add_argument("-s", "--sizes", action="store_true", help="show file sizes")
     parser.add_argument("-L", "--max-depth", type=int, default=None, help="limit tree depth")
     args = parser.parse_args()
 
-    try:
-        entries = load_entries(args.archive)
-    except (ArchiveError, OSError, zipfile.BadZipFile) as e:
-        print(f"error: {e}", file=sys.stderr)
+    archives = collect_archives(list(args.archives) if args.archives else ["."])
+    if not archives:
+        print("error: no archive files found", file=sys.stderr)
         return 1
 
-    tree = build_tree(entries)
-    print(os.path.basename(args.archive) + "/")
-    print_tree(tree, sizes=args.sizes, max_depth=args.max_depth)
+    failures = 0
+    for archive in archives:
+        try:
+            entries = load_entries(archive)
+        except (ArchiveError, OSError, zipfile.BadZipFile) as e:
+            print(f"error: {e}", file=sys.stderr)
+            failures += 1
+            continue
 
-    dirs, files = count_nodes(tree)
-    print(f"\n{dirs} directories, {files} files")
-    return 0
+        tree = build_tree(entries)
+        print(os.path.basename(archive) + "/")
+        print_tree(tree, sizes=args.sizes, max_depth=args.max_depth)
+
+        dirs, files = count_nodes(tree)
+        print(f"\n{dirs} directories, {files} files")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

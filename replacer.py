@@ -1167,6 +1167,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("search", nargs="?", default="", help="Text to search for")
     p.add_argument("replace", nargs="?", default="", help="Replacement text (defaults to empty)")
+    p.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="Files or directories to process (after SEARCH/REPLACE; use '--' before them when REPLACE is omitted). "
+        "Default: current directory, recursive.",
+    )
     p.add_argument("-r", "--remove", action="store_true", help="Remove the search text")
     p.add_argument("--dry-run", action="store_true", help="Preview changes without applying")
     p.add_argument("--write", action="store_true", help="Invert --dry-run default")
@@ -1379,7 +1386,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         remove=_b(args.remove, "remove"),
         dry_run=effective_dry_run,
         apply=args.write,
-        files=_l(args.files, "files"),
+        files=_l(args.files, "files") + list(args.paths),
         globs=_l(args.globs, "globs"),
         excludes=_l(args.excludes, "excludes"),
         include_hidden=effective_include_hidden,

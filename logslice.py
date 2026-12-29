@@ -19,6 +19,7 @@ import sys
 from typing import Any, Callable, Iterable
 import warnings
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import os
 
 READ_BUFFER: int = 4 * 1024 * 1024
 SAMPLE_LINES: int = 200
@@ -427,10 +428,43 @@ def _print_stats(histogram: Counter) -> None:
         print(f"{minute:%Y-%m-%d %H:%M}  {bar} {count}", file=sys.stderr)
 
 
+LOG_EXTENSIONS = (".log", ".out", ".err")
+
+
+def collect_log_files(raw):
+    """Expand path arguments; empty means a recursive walk of the current directory."""
+    if raw and raw == ["-"]:
+        return ["-"]
+    sources = []
+    seen = set()
+    for item in raw or ["."]:
+        if item == "-":
+            sources.append("-")
+            continue
+        if os.path.isdir(item):
+            candidates = []
+            for root, dirs, names in os.walk(item):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for name in sorted(names):
+                    if name.lower().endswith(LOG_EXTENSIONS):
+                        candidates.append(os.path.join(root, name))
+        elif os.path.isfile(item):
+            candidates = [item]
+        else:
+            print(f"warning: path not found: {item}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = os.path.realpath(candidate)
+            if key not in seen:
+                seen.add(key)
+                sources.append(candidate)
+    return sources
+
+
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="logslice", description="Cut a time window out of timestamped log files.")
-    parser.add_argument("files", nargs="+", help="log files to read")
+    parser.add_argument("files", nargs="*", help="log files to read (default: current directory, recursive)")
     parser.add_argument("-s", "--since", help="inclusive start time (ISO, time-of-day, or relative duration)")
     parser.add_argument("-u", "--until", help="inclusive end time (ISO, time-of-day, or relative duration)")
     parser.add_argument("-d", "--date", help="date to use with time-of-day boundaries (YYYY-MM-DD)")
@@ -447,6 +481,9 @@ def main(argv: list[str] | None = None) -> int:
         "-n", "--no-sort", action="store_true", help="keep file/record scan order instead of sorting by timestamp"
     )
     args = parser.parse_args(argv)
+    args.files = collect_log_files(args.files)
+    if not args.files:
+        parser.error("no log files found")
 
     if args.context < 0:
         parser.error("--context must be zero or greater")

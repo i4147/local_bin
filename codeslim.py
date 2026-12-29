@@ -3700,7 +3700,14 @@ def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[st
 
 
 def _shared_options(sub: argparse.ArgumentParser) -> None:
-    sub.add_argument("entries", nargs="+", metavar="ENTRY", help="entry python file(s) or module sources")
+    sub.add_argument(
+        "entries",
+        nargs="*",
+        default=["."],
+        metavar="ENTRY",
+        help="entry python file(s) or module sources (directories are scanned recursively for *.py; "
+        "default: current directory)",
+    )
     sub.add_argument(
         "-m",
         "--mode",
@@ -3780,15 +3787,39 @@ def _shared_options(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def _collect_entry_files(paths) -> list:
+    """Expand directory entries recursively to *.py files; keep explicit files and source strings as-is."""
+    out = []
+    seen = set()
+    for raw in paths:
+        p = Path(raw)
+        if p.is_dir():
+            cands = sorted(q for q in p.rglob("*.py") if q.is_file() and "__pycache__" not in q.parts)
+        elif p.is_file():
+            cands = [p]
+        else:
+            cands = []
+        if not cands:
+            out.append(raw)
+            continue
+        for q in cands:
+            resolved = str(q.resolve())
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(resolved)
+    return out
+
+
 def _build_entry(args: argparse.Namespace) -> Entry:
-    if args.entry_type == "string":
+    if getattr(args, "entry_type", "file") == "string":
         return StringEntry([
             (f"entry_{i}.py", Path(e).read_text() if Path(e).is_file() else e) for i, e in enumerate(args.entries)
         ])
-    missing = [e for e in args.entries if not Path(e).is_file()]
+    entries = _collect_entry_files(args.entries)
+    missing = [e for e in entries if not Path(e).is_file()]
     if missing:
         raise SystemExit(f"no such entry file(s): {', '.join(missing)}")
-    return FileEntry(args.entries)
+    return FileEntry(entries)
 
 
 def _endpoints_for(args: argparse.Namespace, entry: Entry) -> list[EndPoint]:

@@ -92,11 +92,13 @@ class MetadataInjector:
 
         return "".join(lines).strip() + "\n"
 
-    def process_files(self, dry_run: bool, diff: bool, write: bool):
+    def process_files(self, dry_run: bool, diff: bool, write: bool, roots=None):
         target_files = {"pyproject.toml", "setup.py", "setup.cfg"}
         files_changed = 0
+        root_dirs = [Path(r) for r in (roots or [Path(".")])]
 
-        for path in Path(".").rglob("*"):
+        all_paths = [path for root_dir in root_dirs for path in root_dir.rglob("*")]
+        for path in all_paths:
             if path.name not in target_files:
                 continue
 
@@ -153,10 +155,13 @@ def main():
     group.add_argument("-n", "--dry-run", action="store_true", help="Preview changes")
     parser.add_argument("-d", "--diff", action="store_true", help="Show colored differences")
     parser.add_argument("-c", "--check", action="store_true", help="Exit non-zero if changes needed")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], help="director(ies) to scan (default: current directory, recursive)"
+    )
 
     args = parser.parse_args()
     injector = MetadataInjector(Path.home() / ".myinfo")
-    changes = injector.process_files(args.dry_run, args.diff, args.write)
+    changes = injector.process_files(args.dry_run, args.diff, args.write, roots=args.paths)
 
     if args.check and changes > 0:
         print(f"Check failed: {changes} files need updates.")

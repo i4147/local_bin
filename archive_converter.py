@@ -875,12 +875,38 @@ def main(
     return 1 if counts["failed"] else 0
 
 
+def collect_inputs(paths: list[Path]) -> list[Path]:
+    """Expand directories recursively into supported archive files; default to the current directory."""
+    raw = paths or [Path(".")]
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for path in raw:
+        if path.is_dir():
+            cands = sorted(p for p in path.rglob("*") if p.is_file() and fmt_from_name(p.name))
+        elif path.is_file():
+            cands = [path]
+        else:
+            print(f"warning: path not found: {path}", file=sys.stderr)
+            continue
+        for p in cands:
+            key = p.resolve()
+            if key not in seen:
+                seen.add(key)
+                out.append(p)
+    return out
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description="Convert archives and compressed files between formats with auto-detected input."
     )
-    parser.add_argument("inputs", nargs="*", type=Path, help="Input archive or compressed files.")
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        type=Path,
+        help="Input archive or compressed files, or directories to scan recursively (default: current directory).",
+    )
     parser.add_argument("-t", "--to", default=None, help="Target format, e.g. zip, tar.gz, zst.")
     parser.add_argument("-r", "--remove", action="store_true", help="Remove source after successful conversion.")
     parser.add_argument("-o", "--output-dir", type=Path, default=None, help="Directory for outputs.")
@@ -904,7 +930,7 @@ def cli(argv: list[str] | None = None) -> int:
     if args.verbose and args.quiet:
         parser.error("-v and -q are mutually exclusive")
     return main(
-        inputs=list(args.inputs or []),
+        inputs=collect_inputs(list(args.inputs or [])),
         to=args.to,
         remove=args.remove,
         output_dir=args.output_dir,

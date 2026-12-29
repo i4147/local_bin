@@ -411,7 +411,11 @@ def import_files(args: argparse.Namespace) -> int:
     rules = load_rules(Path(args.rules) if args.rules else None)
     all_transactions: list[Transaction] = []
 
+    expanded: list[str] = []
     for filename in args.files:
+        path = Path(filename)
+        expanded.extend(sorted(str(p) for p in path.rglob("*.csv")) if path.is_dir() else [filename])
+    for filename in expanded:
         path = Path(filename)
         fp, rows = fingerprint(path)
         print(
@@ -647,11 +651,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_scan = sub.add_parser("scan", help="identify CSV layouts")
-    p_scan.add_argument("paths", nargs="+")
+    p_scan.add_argument("paths", nargs="*", default=["."])
     p_scan.set_defaults(func=lambda a: scan(a.paths))
 
     p_import = sub.add_parser("import", help="import CSV files to Beancount")
-    p_import.add_argument("files", nargs="+")
+    p_import.add_argument("files", nargs="*", default=["."])
     p_import.add_argument("-a", "--account", required=True)
     p_import.add_argument("-o", "--out", required=True)
     p_import.add_argument("-r", "--rules")

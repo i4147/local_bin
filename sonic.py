@@ -1260,7 +1260,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics; uses mmap and external merge sort for large files."
     )
-    parser.add_argument("filenames", nargs="+", metavar="FILE", help="Input file(s); use '-' for stdin")
+    parser.add_argument(
+        "filenames",
+        nargs="*",
+        metavar="FILE",
+        help="Input file(s) or director(y/ies) (default: current directory, recursive); use '-' for stdin",
+    )
     parser.add_argument(
         "-o",
         "--output",
@@ -1456,12 +1461,30 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _collect_input_files(paths: list[str]) -> list[str]:
+    """Expand directories recursively into individual files; keep '-' for stdin."""
+    out: list[str] = []
+    for p in paths:
+        if p == "-":
+            out.append(p)
+            continue
+        path = Path(p)
+        if path.is_dir():
+            out.extend(sorted(str(f) for f in path.rglob("*") if f.is_file()))
+        elif path.is_file():
+            out.append(p)
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    files = _collect_input_files(args.filenames or ["."])
     if args.analyze:
         analyzer = FileAnalyzer(verbose=args.verbose)
-        for filename in args.filenames:
+        for filename in files:
             if filename == "-":
                 print("error: --analyze requires file paths, not stdin", file=sys.stderr)
                 return 2
@@ -1477,10 +1500,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.output and args.output_dir:
         print("error: --output and --output-dir are mutually exclusive", file=sys.stderr)
         return 2
-    if args.output and len(args.filenames) > 1:
+    if args.output and len(files) > 1:
         print("error: --output cannot be used with multiple input files", file=sys.stderr)
         return 2
-    if args.output_dir and "-" in args.filenames:
+    if args.output_dir and "-" in files:
         print("error: --output-dir cannot be used with stdin", file=sys.stderr)
         return 2
     if args.sample_rate is not None and not 0.0 <= args.sample_rate <= 1.0:

@@ -512,7 +512,13 @@ def main() -> int:
         description="Similarity report for .py files (HTML + SVG).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    ap.add_argument("root", nargs="?", default=".", help="Root directory to scan recursively")
+    ap.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        metavar="ROOT",
+        help="Root director(y/ies) or .py file(s) to scan recursively (default: .)",
+    )
     ap.add_argument("-o", "--output", default="similarity_report.html", help="Output HTML file")
     ap.add_argument("-b", "--backend", default="difflib", choices=list(BACKENDS), help="Similarity backend")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="Worker processes")
@@ -531,17 +537,27 @@ def main() -> int:
     ap.add_argument("-p", "--progress", action="store_true", help="Show progress bars via rich (pip install rich)")
     args = ap.parse_args()
 
-    root = Path(args.root).resolve()
-    if not root.exists():
-        print(f"root does not exist: {root}", file=sys.stderr)
-        return 2
+    roots = [Path(r).resolve() for r in args.roots]
+    for root in roots:
+        if not root.exists():
+            print(f"root does not exist: {root}", file=sys.stderr)
+            return 2
 
-    files = sorted(p for p in root.rglob("*.py") if should_include(root, p))
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        cands = [root] if root.is_file() else (p for p in root.rglob("*.py") if should_include(root, p))
+        for p in cands:
+            resolved = p.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                files.append(p)
+    files = sorted(files)
     if not files:
         print("No .py files found.", file=sys.stderr)
         return 1
 
-    print(f"Found {len(files)} .py files under {root}", file=sys.stderr)
+    print(f"Found {len(files)} .py files under {', '.join(str(r) for r in roots)}", file=sys.stderr)
 
     with progress_context(args.progress) as progress:
         edges, lines_list = compute_similarity(files, args, progress=progress)

@@ -135,11 +135,13 @@ def _collect_definitions(file_path: Path, definitions: DefinitionsMap, source_ma
                 source_map[key] = source
 
 
-def analyze_files(root: Path, min_files: int, exclude: list[str]) -> list[dict[str, Any]]:
+def analyze_files(
+    root: Path, min_files: int, exclude: list[str], files: list[Path] | None = None
+) -> list[dict[str, Any]]:
     """Analyze files."""
     definitions: DefinitionsMap = collections.defaultdict(list)
     source_map: SourceMap = {}
-    for py_file in _iter_target_py_files(root, exclude):
+    for py_file in files if files is not None else _iter_target_py_files(root, exclude):
         _collect_definitions(py_file, definitions, source_map)
     repeated: list[dict[str, Any]] = []
     for key, paths in definitions.items():
@@ -277,6 +279,13 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Find duplicated Python definitions and optionally strip them.")
     parser.add_argument(
+        "paths",
+        nargs="*",
+        default=None,
+        metavar="PATH",
+        help="File(s) and/or director(ies) to scan (default: --root, currently the working directory)",
+    )
+    parser.add_argument(
         "-w",
         "--write",
         action="store_true",
@@ -337,7 +346,30 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
     args = build_parser().parse_args(argv)
-    repeated = analyze_files(args.root, args.min_files, args.exclude or [])
+    selected: list[Path] = []
+    seen_paths: set = set()
+    roots = [Path(p) for p in args.paths] if args.paths else [args.root]
+    for root in roots:
+        if root.is_file():
+            candidates = [root]
+        elif root.is_dir():
+            candidates = _iter_target_py_files(root, args.exclude or [])
+        else:
+            print(f"warning: path not found: {root}", file=sys.stderr)
+            continue
+        for f in candidates:
+            try:
+                key = f.resolve()
+            except OSError:
+                key = f
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            selected.append(f)
+    if args.paths:
+        repeated = analyze_files(args.root, args.min_files, args.exclude or [], files=selected)
+    else:
+        repeated = analyze_files(args.root, args.min_files, args.exclude or [])
     if not args.quiet:
         print_report(repeated)
     if not args.no_json:

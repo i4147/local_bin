@@ -11,6 +11,7 @@ Requires: - binutils `strip` on PATH - rich (pip install rich)
 
 from __future__ import annotations
 from collections.abc import Iterator
+import argparse
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -73,17 +74,44 @@ def fmt_bytes(n: int) -> str:
     return f"{sign}{value:.2f} EiB"
 
 
+def collect_files(paths: list[str]) -> list[Path]:
+    """Expand paths: explicit files kept (shared objects only), directories walked recursively."""
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for raw in paths:
+        p = Path(raw)
+        if p.is_dir():
+            for f in walk_so_files(p):
+                if f.resolve() not in seen:
+                    seen.add(f.resolve())
+                    files.append(f)
+        elif p.is_file():
+            if SO_PATTERN.search(p.name):
+                if p.resolve() not in seen:
+                    seen.add(p.resolve())
+                    files.append(p)
+            else:
+                print(f"warning: not a shared object: {p}", file=sys.stderr)
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+    return files
+
+
 def main() -> None:
     """Run the command-line interface."""
+    parser = argparse.ArgumentParser(description="Recursively strip all shared libraries (.so*) in the given paths.")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], help="files or directories to strip (default: current directory, recursive)"
+    )
+    args = parser.parse_args()
 
     from rich.console import Console
     from rich.text import Text
 
     console = Console()
     term_width = console.size.width
-    root = Path()
 
-    files = list(walk_so_files(root))
+    files = collect_files(args.paths)
     total = len(files)
     if total == 0:
         console.print("[yellow]No .so files found.[/yellow]")

@@ -2183,7 +2183,9 @@ def build_argparser():
     p.add_argument(
         "path_a",
         metavar="PATH_A",
-        help="folder, file or repository URL (with --self: the single corpus to compare with itself)",
+        nargs="?",
+        default=".",
+        help="folder, file or repository URL (with --self: the single corpus to compare with itself; default: current directory)",
     )
     p.add_argument("path_b", metavar="PATH_B", nargs="?", help="second folder, file or repository URL")
     p.add_argument(

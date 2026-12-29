@@ -389,7 +389,12 @@ def parse_args():
         argument_default="",
         formatter_class=argparse.RawTextHelpFormatter,
     )
-    parser.add_argument("package", help="Package to inline.")
+    parser.add_argument(
+        "packages",
+        nargs="*",
+        default=["."],
+        help="Package directory/directories to inline (default: current directory).",
+    )
     parser.add_argument("outfile", nargs="?", help="Output file (default: stdout).")
     parser.add_argument(
         "--set-except",
@@ -443,7 +448,6 @@ def is_package(path):
 
 def validate_args(cfg):
     missing = False
-    cfg.packages = [cfg.package]
     for package in cfg.packages:
         if not is_package(package):
             sys.stderr.write(f"ERROR: {package} is not a python package\n")
@@ -456,6 +460,9 @@ def validate_args(cfg):
 def main():
     cfg = parse_args()
     cfg.outfile_path = cfg.outfile
+    if not cfg.outfile_path and len(cfg.packages) >= 2 and not is_package(cfg.packages[-1]):
+        # The trailing argument is an output file, not another package to inline.
+        cfg.outfile_path = cfg.packages.pop()
     cfg.outfile = None
     validate_args(cfg)
     if cfg.format == "zip":

@@ -412,12 +412,42 @@ def _write_streaming_table(
             print(f"  {key}: {', '.join(sorted(types))}", file=sys.stderr)
 
 
+def _collect_inputs(paths: Sequence[str]) -> list[str]:
+    """Expand path arguments into JSON/JSONL files, preserving '-' for stdin."""
+    collected: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        if raw == "-":
+            collected.append("-")
+            continue
+        path = Path(raw).expanduser()
+        if path.is_dir():
+            candidates = sorted(child for ext in (".json", ".jsonl", ".ndjson") for child in path.rglob(f"*{ext}"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"mdtable: path not found: {path}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                collected.append(str(candidate))
+    return collected
+
+
 def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table."
     )
-    parser.add_argument("--input", "-i", default="-", help="input path, or - for stdin")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=[],
+        help="JSON/JSONL files or directories (default: current directory, recursive); '-' reads stdin",
+    )
+    parser.add_argument("--input", "-i", default=argparse.SUPPRESS, help="input path, or - for stdin")
     parser.add_argument("-f", "--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")
     parser.add_argument("-c", "--columns", help="comma-separated column names; default: keys from the first row")
     parser.add_argument(
@@ -442,39 +472,54 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         align = _parse_alignments(args.align)
-        path = args.input
+    except ValueError as error:
+        print(f"mdtable: {error}", file=sys.stderr)
+        return 2
+    if args.paths:
+        paths = list(args.paths)
+    elif hasattr(args, "input"):
+        paths = [args.input]
+    else:
+        paths = ["."]
+    sources = _collect_inputs(paths)
+    if not sources:
+        print("mdtable: no JSON input files found", file=sys.stderr)
+        return 2
+    failed = False
+    for path in sources:
         input_format = args.format or (
             "jsonl" if path != "-" and Path(path).suffix.lower() in {".jsonl", ".ndjson"} else "json"
         )
 
-        if path == "-":
-            stream = sys.stdin
-            should_close = False
-        else:
-            stream = open(path, "r", encoding="utf-8", newline="")
-            should_close = True
-
         try:
-            rows = _jsonl_rows(stream) if input_format == "jsonl" else _json_rows(stream)
-            _write_streaming_table(
-                rows,
-                sys.stdout,
-                requested_columns=args.columns.split(",") if args.columns else None,
-                align=align,
-                escape=not args.no_escape,
-                max_width=args.max_width,
-                truncate_marker=args.truncate_marker,
-                sample=args.sample,
-                show_schema=args.schema,
-            )
-        finally:
-            if should_close:
-                stream.close()
-    except (OSError, ValueError, json.JSONDecodeError) as error:
-        print(f"mdtable: {error}", file=sys.stderr)
-        return 2
+            if path == "-":
+                stream = sys.stdin
+                should_close = False
+            else:
+                stream = open(path, "r", encoding="utf-8", newline="")
+                should_close = True
 
-    return 0
+            try:
+                rows = _jsonl_rows(stream) if input_format == "jsonl" else _json_rows(stream)
+                _write_streaming_table(
+                    rows,
+                    sys.stdout,
+                    requested_columns=args.columns.split(",") if args.columns else None,
+                    align=align,
+                    escape=not args.no_escape,
+                    max_width=args.max_width,
+                    truncate_marker=args.truncate_marker,
+                    sample=args.sample,
+                    show_schema=args.schema,
+                )
+            finally:
+                if should_close:
+                    stream.close()
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            print(f"mdtable: {error}", file=sys.stderr)
+            failed = True
+
+    return 2 if failed else 0
 
 
 if __name__ == "__main__":

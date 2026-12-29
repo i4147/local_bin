@@ -28,7 +28,7 @@ from pathlib import Path
 import re
 import tokenize
 from types import SimpleNamespace
-from typing import Annotated, Any
+from typing import Annotated, Any, List, Optional
 import zlib
 
 from dh import atomic_write, should_skip
@@ -1024,9 +1024,10 @@ def group_label(members: list[dict[str, Any]]) -> tuple[str, list[str], str]:
     return label, purpose[:6], base
 
 
-def build_report(root: Path, threshold: float, workers: int) -> dict[str, Any]:
+def build_report(root: Path, threshold: float, workers: int, files: list[Path] | None = None) -> dict[str, Any]:
     """Build report."""
-    files = discover_files(root)
+    if files is None:
+        files = discover_files(root)
     n = len(files)
     print(f"[1/5] extracting features from {n} files ({workers} workers) ...", flush=True)
     lexicon = build_stem_lexicon([p.name for p in files])
@@ -1833,6 +1834,7 @@ app = typer.Typer(
 
 @app.command()
 def main(
+    roots: Annotated[Optional[List[Path]], typer.Argument(help="files/directories to scan (default: --root)")] = None,
     root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT,
     out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(),
     threshold: Annotated[
@@ -1851,7 +1853,26 @@ def main(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     w = args.workers if args.workers and args.workers > 0 else (os.cpu_count() or 1)
-    rep = build_report(args.root.resolve(), args.threshold, w)
+    root_paths = [Path(r) for r in roots] if roots else [root]
+    scan_files: list[Path] | None = None
+    if len(root_paths) > 1 or root_paths[0].is_file():
+        seen: set[Path] = set()
+        merged: list[Path] = []
+        for rp in root_paths:
+            rp = rp.resolve()
+            if rp.is_file():
+                cands = [rp]
+            elif rp.is_dir():
+                cands = discover_files(rp)
+            else:
+                print(f"root does not exist: {rp}", file=sys.stderr)
+                raise typer.Exit(code=2)
+            for f in cands:
+                if f not in seen:
+                    seen.add(f)
+                    merged.append(f)
+        scan_files = sorted(merged)
+    rep = build_report(root_paths[0].resolve(), args.threshold, w, files=scan_files)
 
     jp = out_dir / "similarity_report.json"
     atomic_write(jp, json.dumps(rep, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

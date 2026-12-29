@@ -1327,9 +1327,7 @@ def main(argv=None) -> int:
         version=f"pitchblack {__version__}",
     )
     args = parser.parse_args(argv)
-    if not args.files:
-        parser.error("no paths given; pass file(s), a directory, or -")
-    targets = collect_targets(args.files, args.pyi)
+    targets = collect_targets(args.files or ["."], args.pyi)
     changed = failed = unchanged = 0
     report_stream = sys.stdout
     for path in targets:

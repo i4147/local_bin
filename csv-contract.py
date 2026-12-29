@@ -926,13 +926,21 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     contract = Contract.from_dict(json.loads(contract_path.read_text(encoding="utf-8")))
     files = []
+    seen_paths = set()
     for pattern in args.files:
         p = Path(pattern)
         if p.is_file():
-            files.append(p)
+            candidates = [p]
+        elif p.is_dir():
+            candidates = sorted(p.rglob("*.csv"))
         else:
             # glob
-            files.extend(sorted(Path().glob(pattern)))
+            candidates = sorted(Path().glob(pattern))
+        for cand in candidates:
+            key = cand.resolve()
+            if key not in seen_paths:
+                seen_paths.add(key)
+                files.append(cand)
 
     if not files:
         print("error: no input files matched", file=sys.stderr)
@@ -999,7 +1007,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # check
     p_check = sub.add_parser("check", help="Check CSV(s) against a contract")
-    p_check.add_argument("files", nargs="+", help="CSV file(s) or glob patterns")
+    p_check.add_argument(
+        "files",
+        nargs="*",
+        default=["."],
+        help="CSV file(s), glob patterns or directories (default: current directory, recursive)",
+    )
     p_check.add_argument("--contract", "-c", required=True, help="Contract JSON path")
     p_check.add_argument("-S", "--sample", type=int, default=DEFAULT_SAMPLE, help="Max rows to sample")
     p_check.add_argument("-j", "--json", action="store_true", help="Machine-readable JSON output")

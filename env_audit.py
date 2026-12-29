@@ -401,6 +401,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub_0.add_argument("-E", "--env", default=".env")
     sub_0.add_argument("-s", "--strict", action="store_true", default=False)
     sub_1 = subparsers.add_parser("scan", help="Generate usage table from source code alone")
+    sub_1.add_argument("paths", nargs="*", default=[], metavar="PATH", help="source director(ies) (default: --source)")
     sub_1.add_argument("-S", "--source", default=".")
     sub_1.add_argument("-r", "--redact", action="store_true", default=False)
     sub_2 = subparsers.add_parser("init", help="Propose a .env.example from code + current .env")
@@ -414,13 +415,14 @@ def main() -> None:
     args = parser.parse_args()
     root = pathlib.Path()
     if args.command == "scan":
-        source_dir = root / args.source
+        scan_dirs = [pathlib.Path(p) for p in getattr(args, "paths", [])] or [root / args.source]
         usages = []
-        for py_file in source_dir.rglob("*.py"):
-            if ".venv" in py_file.parts or "venv" in py_file.parts:
-                continue
-            usages.extend(scan_python_file(py_file))
-        print(f"Scanned {source_dir}, found {len(usages)} environment variable usages:")
+        for source_dir in scan_dirs:
+            for py_file in source_dir.rglob("*.py"):
+                if ".venv" in py_file.parts or "venv" in py_file.parts:
+                    continue
+                usages.extend(scan_python_file(py_file))
+        print(f"Scanned {', '.join(str(d) for d in scan_dirs)}, found {len(usages)} environment variable usages:")
         for u in usages:
             val_str = f" (default: {u.default})" if u.default else ""
             print(f" - {u.key} at {u.source_file}:{u.line}{val_str}")

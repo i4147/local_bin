@@ -9,10 +9,10 @@ Created on: 2026-12-14
 from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from itertools import islice
+from itertools import chain, islice
 import os
 from pathlib import Path
-from typing import Annotated, TypeVar
+from typing import Annotated, Optional, TypeVar
 
 from codeutils import Annotator
 from dh import atomic_write
@@ -129,7 +129,9 @@ def process_file(path: Path) -> Path:
 
 @app.command()
 def run(
-    target: Annotated[Path, typer.Argument(exists=True, help="Target file or dir.")],
+    targets: Annotated[
+        Optional[list[Path]], typer.Argument(help="Target file(s) or dir(s) (default: current directory, recursive).")
+    ] = None,
     pattern: Annotated[str, typer.Option("--pattern", "-p")] = "*",
     workers: Annotated[int | None, typer.Option("--workers", "-w", min=1)] = None,
     in_flight: Annotated[int | None, typer.Option("--in-flight", "-b", min=1)] = None,
@@ -138,10 +140,12 @@ def run(
 ) -> None:
     """Walk target files and process them in parallel."""
     setup_logging(verbose)
-    logger.info(f"Scanning {target} with pattern '{pattern}'")
+    if not targets:
+        targets = [Path(".")]
+    logger.info(f"Scanning {targets} with pattern '{pattern}'")
     results: Iterator[Path] = parallel_runner(
         func=process_file,
-        files=walk_files(root=target, pattern=pattern),
+        files=chain.from_iterable(walk_files(root=target, pattern=pattern) for target in targets),
         max_workers=workers,
         use_threads=threads,
         max_in_flight=in_flight,

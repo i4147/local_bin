@@ -21,6 +21,8 @@ from typing import Sequence
 
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
+HISTORY_GLOBS = ("*bash_history", "*zsh_history")
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
@@ -30,6 +32,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         metavar="PATH",
         help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."),
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help=(
+            "History file or directory to read; directories are searched recursively for history files. "
+            "Overrides --history-file. When no path is given, the defaults above apply."
+        ),
     )
     parser.add_argument(
         "-o",
@@ -65,7 +76,25 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def history_paths(requested: Sequence[Path] | None) -> list[Path]:
+def history_paths(requested: Sequence[Path] | None, paths: Sequence[str] = ()) -> list[Path]:
+    if paths:
+        out: list[Path] = []
+        seen: set[Path] = set()
+        for p in map(Path, paths):
+            if p.is_dir():
+                cands = sorted(f for pattern in HISTORY_GLOBS for f in p.rglob(pattern) if f.is_file())
+            elif p.is_file():
+                cands = [p]
+            else:
+                print(f"Warning: path not found; skipping: {p}", file=sys.stderr)
+                continue
+            for f in cands:
+                key = f.resolve()
+                if key not in seen:
+                    seen.add(key)
+                    out.append(f)
+        return out
+
     if requested:
         return list(requested)
 
@@ -185,7 +214,7 @@ def main() -> None:
     if args.min_count < 1:
         raise SystemExit("Error: --min-count must be at least 1.")
 
-    counts = count_commands(history_paths(args.history_file))
+    counts = count_commands(history_paths(args.history_file, args.paths))
 
     # Combine Bash and Zsh history counts first, then optionally merge them
     # into the existing CSV. Filters and sorting apply to the final totals.

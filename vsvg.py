@@ -2205,7 +2205,12 @@ def export_png(args: argparse.Namespace, status: dict[str, Any], data: bytes, na
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="One-shot terminal SVG viewer with PNG auto-save.")
-    parser.add_argument("files", nargs="+", metavar="SVG", help="SVG file(s), glob patterns allowed")
+    parser.add_argument(
+        "files",
+        nargs="*",
+        metavar="SVG",
+        help="SVG file(s) or director(ies), glob patterns allowed (default: current directory, recursive)",
+    )
     parser.add_argument(
         "--renderer",
         choices=[r.value for r in Renderer],
@@ -2260,8 +2265,12 @@ def main(argv: list[str] | None = None) -> int | None:
         if any(ch in pat for ch in "*?["):
             hits = sorted(glob.glob(pat))
             files.extend(hits or [pat])
+        elif os.path.isdir(pat):
+            files.extend(sorted(glob.glob(os.path.join(pat, "**", "*.[sS][vV][gG]"), recursive=True)))
         else:
             files.append(pat)
+    if not files:
+        files = sorted(glob.glob(os.path.join("**", "*.[sS][vV][gG]"), recursive=True))
     if args.png and len(files) > 1:
         parser.error("--png needs exactly one input file")
 

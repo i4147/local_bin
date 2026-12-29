@@ -643,8 +643,18 @@ def _check_command(args: argparse.Namespace) -> int:
     return 1 if any(f.code in failing and f.severity in {"error", "warning"} for f in findings) else 0
 
 
+def _scan_all(sources: list):
+    result = ScanResult()
+    for source in sources:
+        part = scan_python(source)
+        result.uses.extend(part.uses)
+        result.dynamic.extend(part.dynamic)
+        result.warnings.extend(part.warnings)
+    return result
+
+
 def _scan_command(args: argparse.Namespace) -> int:
-    result = scan_python(Path(args.source))
+    result = _scan_all([Path(p) for p in getattr(args, "paths", [])] or [Path(args.source)])
     if args.format == "json":
         print(
             json.dumps(
@@ -693,7 +703,7 @@ def _init_command(args: argparse.Namespace) -> int:
         print(f"{target} already exists; pass --force to replace it.", file=sys.stderr)
         return 2
 
-    scan = scan_python(Path(args.source))
+    scan = _scan_all([Path(p) for p in getattr(args, "paths", [])] or [Path(args.source)])
     current = parse_dotenv(Path(args.env)) if args.env and Path(args.env).exists() else {}
     uses_by_key: dict[str, list[Use]] = {}
     for use in scan.uses:
@@ -750,6 +760,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.set_defaults(func=_check_command)
 
     scan = sub.add_parser("scan", help="extract environment usage from Python")
+    scan.add_argument("paths", nargs="*", default=[], metavar="PATH", help="source director(ies) (default: --source)")
     scan.add_argument("-o", "--source", default=".")
     scan.add_argument("-r", "--redact", action="store_true", help="reserved; values are not emitted")
     scan.add_argument("-F", "--format", choices=("text", "json"), default="text")
@@ -773,6 +784,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.set_defaults(func=_check_command)
 
     init = sub.add_parser("init", help="generate an example dotenv file from code usage")
+    init.add_argument("paths", nargs="*", default=[], metavar="PATH", help="source director(ies) (default: --source)")
     init.add_argument("-U", "--source", default=".")
     init.add_argument("-N", "--env", default=".env")
     init.add_argument("-t", "--output", default=".env.example")

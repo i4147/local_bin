@@ -298,7 +298,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "archives",
         nargs="*",
         type=Path,
-        help="archive files to extract; defaults to a recursive scan of the current directory",
+        help="archive file(s) and/or director(ies) to extract; directories are scanned recursively; defaults to a recursive scan of the current directory",
     )
     return parser
 
@@ -309,7 +309,15 @@ def main() -> None:
     args: argparse.Namespace = parser.parse_args()
     archives: list[Path]
     if args.archives:
-        archives = sorted({path.resolve() for path in args.archives if path.is_file()})
+        candidates: list[Path] = []
+        for path in args.archives:
+            if path.is_dir():
+                candidates.extend(scan_archives(path))
+            elif path.is_file():
+                candidates.append(path)
+            else:
+                print(f"warning: path not found: {path}", file=sys.stderr)
+        archives = sorted({path.resolve() for path in candidates})
     else:
         archives = find_archives()
     if not archives:

@@ -475,10 +475,11 @@ class Stats:
 
 
 def discover_patches(patch_dir: Path, patterns: Sequence[str]) -> list[Path]:
-    """Discover patches."""
+    """Discover patches (bare patterns match recursively)."""
     found: set[Path] = set()
     for pattern in patterns:
-        for path in patch_dir.glob(pattern):
+        matches = patch_dir.rglob(pattern) if "/" not in pattern and "\\" not in pattern else patch_dir.glob(pattern)
+        for path in matches:
             if path.is_file():
                 found.add(path)
     return sorted(found, key=lambda p,: p.name)
@@ -715,7 +716,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    args.explicit_patches = [name for name in args.patch_files if Path(name).suffix.lower() in {".patch", ".diff"}]
+    patch_exts = {".patch", ".diff"}
+    patch_names: list[str] = []
+    for name in args.patch_files:
+        path = Path(name)
+        if path.is_dir():
+            patch_names.extend(
+                str(p) for p in sorted(path.rglob("*")) if p.is_file() and p.suffix.lower() in patch_exts
+            )
+        else:
+            patch_names.append(name)
+    args.explicit_patches = [name for name in patch_names if Path(name).suffix.lower() in patch_exts]
     if not args.patches:
         args.patches = ["*.patch", "*.diff"]
     return run(args)

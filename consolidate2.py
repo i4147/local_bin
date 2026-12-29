@@ -1654,7 +1654,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="consolidate",
         description="Consolidate pure-Python packages into a single-file module.",
     )
-    p.add_argument("source", nargs="?", help="package directory or .py file")
+    p.add_argument(
+        "source",
+        nargs="*",
+        default=None,
+        metavar="SOURCE",
+        help="package director(y/ies) or .py file(s) (default: current directory; extras become additional --packages roots)",
+    )
     p.add_argument("-o", "--output", help="output file")
     p.add_argument("--packages", nargs="*", default=[], help="extra package roots to inline")
     p.add_argument("--include", nargs="*", default=(), help="fnmatch patterns of modules to include")
@@ -1696,6 +1702,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if args.source is None and not args.packages and not args.config_file:
+        args.source = ["."]
+    if args.source and len(args.source) > 1:
+        args.packages = list(args.packages) + list(args.source[1:])
+        args.source = args.source[:1]
+    args.source = args.source[0] if args.source else None
     cfg = Config()
     if args.config_file:
         cfg = Config.load(args.config_file)

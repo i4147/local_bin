@@ -292,9 +292,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "package",
         type=Path,
-        nargs="?",
-        default=Path(),
-        help="path to the regular package directory (default: current directory)",
+        nargs="*",
+        default=[Path()],
+        metavar="PACKAGE",
+        help="path(s) to the regular package director(y/ies) (default: current directory)",
     )
     parser.add_argument(
         "-o", "--output", type=Path, help="output file, named <package>.py (default: ./output/<package>.py)"
@@ -303,27 +304,33 @@ def main(argv: list[str] | None = None) -> int:
         "-v", "--verify", action="store_true", help="compare root import and public names in subprocesses"
     )
     args = parser.parse_args(argv)
-    try:
-        root = args.package.resolve(strict=True)
-        output = (args.output if args.output is not None else Path("output") / (root.name + ".py")).resolve()
-        if not root.is_dir():
-            msg = "Package path must be a directory"
-            raise ValueError(msg)
-        if output.name != root.name + ".py":
-            msg = f"Output must be named {root.name}.py so imports resolve correctly"
-            raise ValueError(msg)
-        modules, data = collect(root, output)
-        content = render(root.name, modules, data)
-        compile(content, str(output), "exec")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(content, encoding="utf-8")
-        if args.verify:
-            verify(root, output)
-        print(f"Wrote {output} ({len(modules)} modules, {len(data)} data files)")
-        return 0
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    packages = args.package or [Path()]
+    if args.output is not None and len(packages) > 1:
+        print("error: --output cannot be combined with multiple packages", file=sys.stderr)
         return 1
+    exit_code = 0
+    for package in packages:
+        try:
+            root = package.resolve(strict=True)
+            output = (args.output if args.output is not None else Path("output") / (root.name + ".py")).resolve()
+            if not root.is_dir():
+                msg = "Package path must be a directory"
+                raise ValueError(msg)
+            if output.name != root.name + ".py":
+                msg = f"Output must be named {root.name}.py so imports resolve correctly"
+                raise ValueError(msg)
+            modules, data = collect(root, output)
+            content = render(root.name, modules, data)
+            compile(content, str(output), "exec")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(content, encoding="utf-8")
+            if args.verify:
+                verify(root, output)
+            print(f"Wrote {output} ({len(modules)} modules, {len(data)} data files)")
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            exit_code = 1
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -1707,6 +1707,46 @@ _BUILDERS: dict[str, Any] = {
 _TOOLS_BY_NAME: dict[str, Any] = {"tesseract": tesseract_ns, "libtesseract": libtesseract_ns, "cuneiform": cuneiform_ns}
 
 
+_IMAGE_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".jpe",
+    ".bmp",
+    ".gif",
+    ".tif",
+    ".tiff",
+    ".webp",
+    ".pnm",
+    ".ppm",
+    ".pgm",
+    ".pbm",
+}
+
+
+def _collect_images(paths: list[str]) -> list[Path]:
+    "Expand input paths into a unique list of image files (directories walked recursively)."
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates: list[Path] = [
+                p for p in sorted(path.rglob("*")) if p.is_file() and p.suffix.lower() in _IMAGE_EXTS
+            ]
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out
+
+
 def _load_image(path: str | Path) -> Any:
     try:
         from PIL import Image
@@ -1755,10 +1795,16 @@ def _cmd_orientation(args: argparse.Namespace) -> None:
     if not tool.can_detect_orientation():
         msg = f"tool {args.tool} cannot detect orientation"
         raise SystemExit(msg)
-    image = _load_image(args.image)
-    result = tool.detect_orientation(image, lang=args.lang)
-    print(f"angle: {result['angle']}")
-    print(f"confidence: {result['confidence']}")
+    images = _collect_images(args.paths or ["."])
+    for index, path in enumerate(images):
+        if len(images) > 1:
+            if index:
+                print()
+            print(f"# --- {path} ---")
+        image = _load_image(path)
+        result = tool.detect_orientation(image, lang=args.lang)
+        print(f"angle: {result['angle']}")
+        print(f"confidence: {result['confidence']}")
 
 
 def _cmd_ocr(args: argparse.Namespace) -> None:
@@ -1767,9 +1813,15 @@ def _cmd_ocr(args: argparse.Namespace) -> None:
         msg = f"tool {args.tool} is not available"
         raise SystemExit(msg)
     builder = _BUILDERS[args.builder]()
-    image = _load_image(args.image)
-    result = tool.image_to_string(image, lang=args.lang, builder=builder)
-    _print_result(result)
+    images = _collect_images(args.paths or ["."])
+    for index, path in enumerate(images):
+        if len(images) > 1:
+            if index:
+                print()
+            print(f"# --- {path} ---")
+        image = _load_image(path)
+        result = tool.image_to_string(image, lang=args.lang, builder=builder)
+        _print_result(result)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1788,12 +1840,16 @@ def _build_parser() -> argparse.ArgumentParser:
     sub_1.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_1.set_defaults(func=_cmd_langs)
     sub_2 = subparsers.add_parser("orientation", help="detect image orientation")
-    sub_2.add_argument("image")
+    sub_2.add_argument(
+        "paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)"
+    )
     sub_2.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_2.add_argument("-l", "--lang", default=None)
     sub_2.set_defaults(func=_cmd_orientation)
-    sub_3 = subparsers.add_parser("ocr", help="run OCR on an image")
-    sub_3.add_argument("image")
+    sub_3 = subparsers.add_parser("ocr", help="run OCR on image file(s)")
+    sub_3.add_argument(
+        "paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)"
+    )
     sub_3.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_3.add_argument("-l", "--lang", default=None)
     sub_3.add_argument(

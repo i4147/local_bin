@@ -245,6 +245,28 @@ def save_json(path: Path, data: Any) -> None:
     os.replace(temporary, path)
 
 
+def _common_root(inputs: "list[Path]") -> Path:
+    "Resolve the input paths and return their common ancestor directory."
+    bases = [p.expanduser().resolve(strict=True) for p in inputs]
+    dirs = [b if b.is_dir() else b.parent for b in bases]
+    return Path(os.path.commonpath([str(d) for d in dirs]))
+
+
+def _collect_inputs(inputs: "list[Path]") -> "list[Path]":
+    "Files from explicit paths; directories are walked recursively. Deduped, sorted."
+    result: list[Path] = []
+    seen: set[Path] = set()
+    for p in inputs:
+        rp = p.expanduser().resolve(strict=True)
+        candidates = walk_files(rp) if rp.is_dir() else [rp]
+        for f in candidates:
+            key = f.resolve()
+            if key not in seen:
+                seen.add(key)
+                result.append(f)
+    return sorted(result)
+
+
 def walk_files(root: Path) -> list[Path]:
     root = root.resolve(strict=True)
     result: list[Path] = []
@@ -275,7 +297,8 @@ def state_text_cache(digest: str, text: str) -> None:
 
 
 def cmd_train(args: argparse.Namespace) -> int:
-    root = Path(args.root).expanduser().resolve(strict=True)
+    inputs = [Path(p).expanduser() for p in (args.paths or ["."])]
+    root = _common_root(inputs)
     if not root.is_dir():
         raise SystemExit("Training root must be a directory.")
     folders = [item.strip().strip("/") for item in args.folders.split(",") if item.strip()]
@@ -284,7 +307,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     if any(Path(folder).is_absolute() or ".." in Path(folder).parts for folder in folders):
         raise SystemExit("Folder names must be safe relative paths.")
 
-    all_files = walk_files(root)
+    all_files = _collect_inputs(inputs)
     candidates: list[tuple[Path, str]] = []
     for path in all_files:
         rel = Path(safe_rel(path, root))
@@ -399,14 +422,15 @@ def eligible_for_plan(path: Path, root: Path, max_size: int) -> tuple[bool, str]
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    root = Path(args.root).expanduser().resolve(strict=True)
+    inputs = [Path(p).expanduser() for p in (args.paths or ["."])]
+    root = _common_root(inputs)
     if not root.is_dir():
         raise SystemExit("Plan root must be a directory.")
     if args.ocr:
         raise SystemExit("OCR is disabled during plan. Use explain/train with --ocr explicitly.")
 
     model = load_model()
-    files = walk_files(root)
+    files = _collect_inputs(inputs)
     eligible: list[Path] = []
     skipped: Counter[str] = Counter()
     for path in files:
@@ -598,23 +622,26 @@ def cmd_undo(args: argparse.Namespace) -> int:
 
 
 def cmd_explain(args: argparse.Namespace) -> int:
-    path = Path(args.file).expanduser().resolve(strict=True)
-    if not path.is_file() or path.is_symlink():
-        raise SystemExit("Explain expects a regular, non-symlink file.")
+    raw = args.files or [str(p) for p in walk_files(Path("."))]
+    paths = [Path(p).expanduser().resolve(strict=True) for p in raw]
+    for path in paths:
+        if not path.is_file() or path.is_symlink():
+            raise SystemExit("Explain expects a regular, non-symlink file.")
     model = load_model()
-    text = extract_text(path, ocr=args.ocr)
-    if not text.strip():
-        print(f"NO TEXT: {path}")
-        return 0
-    vector = vectorize(feature_tokens(text, path.name), model["idf"])
-    folder, score, margin, evidence = classify(vector, model)
-    print(f"File: {path}")
-    print(f"Best folder: {folder or 'none'}  score={score:.4f}  margin={margin:.4f}")
-    print(f"Nearest exemplar: {evidence['path'] if evidence else 'none'}")
-    if evidence:
-        print(f"Exemplar similarity: {evidence['similarity']}")
-        print(f"Exemplar text: {evidence.get('snippet', '')}")
-    print(f"Extracted text: {' '.join(text.split())[:500]}")
+    for path in paths:
+        text = extract_text(path, ocr=args.ocr)
+        if not text.strip():
+            print(f"NO TEXT: {path}")
+            continue
+        vector = vectorize(feature_tokens(text, path.name), model["idf"])
+        folder, score, margin, evidence = classify(vector, model)
+        print(f"File: {path}")
+        print(f"Best folder: {folder or 'none'}  score={score:.4f}  margin={margin:.4f}")
+        print(f"Nearest exemplar: {evidence['path'] if evidence else 'none'}")
+        if evidence:
+            print(f"Exemplar similarity: {evidence['similarity']}")
+            print(f"Exemplar text: {evidence.get('snippet', '')}")
+        print(f"Extracted text: {' '.join(text.split())[:500]}")
     return 0
 
 
@@ -658,7 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     train = sub.add_parser("train", help="learn exemplars from organized folders")
-    train.add_argument("root")
+    train.add_argument("paths", nargs="*", help="files or directories (default: current directory, recursive)")
     train.add_argument("--folders", required=True, help="comma-separated folder names")
     train.add_argument("--max-size", type=int, default=DEFAULT_MAX_SIZE)
     train.add_argument("--ocr", action="store_true", help="explicitly try local OCR")
@@ -666,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.set_defaults(func=cmd_train)
 
     plan = sub.add_parser("plan", help="classify files without changing them")
-    plan.add_argument("root")
+    plan.add_argument("paths", nargs="*", help="files or directories (default: current directory, recursive)")
     plan.add_argument("--threshold", type=float, default=0.20, help="minimum TF-IDF cosine score (default: 0.20)")
     plan.add_argument("--margin", type=float, default=0.05, help="minimum gap between best and second folder")
     plan.add_argument("--max-size", type=int, default=DEFAULT_MAX_SIZE)
@@ -688,7 +715,7 @@ def build_parser() -> argparse.ArgumentParser:
     undo.set_defaults(func=cmd_undo)
 
     explain = sub.add_parser("explain", help="show the closest exemplar and text evidence")
-    explain.add_argument("file")
+    explain.add_argument("files", nargs="*", help="files to explain (default: all files under '.', recursive)")
     explain.add_argument("--ocr", action="store_true", help="explicitly try local OCR")
     explain.set_defaults(func=cmd_explain)
 

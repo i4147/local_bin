@@ -1,11 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 
+import argparse
 import shutil
 from pathlib import Path
 import sys
-
-recursive = "-r" in sys.argv
 
 L1 = "[egg_info]"
 L2 = "tag_build = "
@@ -14,6 +13,26 @@ SETUPCFG = """[egg_info]
 tag_build =
 tag_date = 0
 """
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Remove Python build artifacts: build/dist/target dirs, *.egg-info dirs, "
+        "PKG-INFO files and generated setup.cfg files."
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="files or directories to clean, searched recursively (default: current directory)",
+    )
+    parser.add_argument(
+        "-r",
+        "--recursive",
+        action="store_true",
+        help=argparse.SUPPRESS,  # kept for compatibility; directories are always searched recursively now
+    )
+    return parser.parse_args()
 
 
 def is_setupcfg(fn: Path) -> bool:
@@ -25,11 +44,22 @@ def is_setupcfg(fn: Path) -> bool:
 
 
 if __name__ == "__main__":
-    cwd = Path.cwd()
-    if recursive:
-        targets = cwd.rglob("*")
-    else:
-        targets = cwd.glob("*")
+    args = parse_args()
+    targets = []
+    seen = set()
+    for base in map(Path, args.paths):
+        if base.is_dir():
+            cands = base.rglob("*")
+        elif base.is_file():
+            cands = [base]
+        else:
+            print(f"warning: path not found: {base}", file=sys.stderr)
+            continue
+        for item in cands:
+            key = item.resolve()
+            if key not in seen:
+                seen.add(key)
+                targets.append(item)
     for item in targets:
         if item.is_dir() and item.name in ("build", "dist", "target"):
             shutil.rmtree(str(item))

@@ -30,13 +30,11 @@ class Analysis:
     modules: dict[str, Path]
     edges: set[tuple[str, str]]
     sites: list[ImportSite]
-
-
-warnings: list[str] = field(default_factory=list)
-type_edges: set[tuple[str, str]] = field(default_factory=set)
-string_refs: set[str] = field(default_factory=set)
-entry_points: set[str] = field(default_factory=set)
-engine: str = "ast"
+    warnings: list[str] = field(default_factory=list)
+    type_edges: set[tuple[str, str]] = field(default_factory=set)
+    string_refs: set[str] = field(default_factory=set)
+    entry_points: set[str] = field(default_factory=set)
+    engine: str = "ast"
 
 
 def discover_modules(root: Path) -> dict[str, Path]:
@@ -230,11 +228,18 @@ def grimp_edges(root: Path, modules: dict[str, Path]) -> set[tuple[str, str]]:
     return edges
 
 
-def analyze(root: Path, include_type_checking: bool) -> Analysis:
-    root = root.resolve()
-    modules = discover_modules(root)
+def analyze(roots: list[Path], include_type_checking: bool) -> Analysis:
+    roots = [root.resolve() for root in roots]
+    modules: dict[str, Path] = {}
+    module_roots: dict[str, Path] = {}
+    for root in roots:
+        for name, path in discover_modules(root).items():
+            if name not in modules:
+                modules[name] = path
+                module_roots[name] = root
     if not modules:
-        raise ValueError(f"No Python modules found under {root}")
+        raise ValueError(f"No Python modules found under {', '.join(str(item) for item in roots)}")
+    common = Path(os.path.commonpath([str(item) for item in roots]))
     sites: list[ImportSite] = []
     literals: set[str] = set()
     for path in modules.values():
@@ -251,7 +256,9 @@ def analyze(root: Path, include_type_checking: bool) -> Analysis:
     engine = "ast"
     edges = ast_edges
     try:
-        graph_edges = grimp_edges(root, modules)
+        graph_edges: set[tuple[str, str]] = set()
+        for root in roots:
+            graph_edges |= grimp_edges(root, modules)
         # Respect the AST's type-checking exclusion while using Grimp's resolution.
         edges = graph_edges | ast_edges
         if not include_type_checking:
@@ -261,10 +268,13 @@ def analyze(root: Path, include_type_checking: bool) -> Analysis:
         warnings.append("Grimp is not installed; using the AST resolver (no __init__ re-export resolution).")
     except Exception as exc:
         warnings.append(f"Grimp could not build this package ({exc}); using the AST resolver.")
-    _, script_entries = load_config(root)
+    script_entries: set[str] = set()
+    for root in roots:
+        _, root_scripts = load_config(root)
+        script_entries.update(root_scripts)
     entry_points = set(script_entries)
     for module, path in modules.items():
-        rel_parts = path.relative_to(root).parts
+        rel_parts = path.relative_to(module_roots[module]).parts
         if "__main__" in rel_parts or "conftest.py" in rel_parts or "migrations" in rel_parts:
             entry_points.add(module)
         if path.name == "setup.py":
@@ -273,11 +283,12 @@ def analyze(root: Path, include_type_checking: bool) -> Analysis:
     # source/config strings, to avoid calling plugin-loaded modules dead.
     string_refs: set[str] = set()
     for target in modules:
-        short = target.removeprefix(root.name + ".")
+        root_name = module_roots[target].name
+        short = target.removeprefix(root_name + ".")
         forms = {target, short, target.replace(".", "/"), short.replace(".", "/")}
         if any(form and form in literal for literal in literals for form in forms):
             string_refs.add(target)
-    return Analysis(root, modules, edges, runtime_sites, warnings, type_edges, string_refs, entry_points, engine)
+    return Analysis(common, modules, edges, runtime_sites, warnings, type_edges, string_refs, entry_points, engine)
 
 
 def tarjan_scc(nodes: Iterable[str], edges: Iterable[tuple[str, str]]) -> list[list[str]]:
@@ -294,26 +305,26 @@ def tarjan_scc(nodes: Iterable[str], edges: Iterable[tuple[str, str]]) -> list[l
     def visit(node: str) -> None:
         nonlocal index
         indices[node] = lowlink[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for neighbor in adjacency[node]:
+            if neighbor not in indices:
+                visit(neighbor)
+                lowlink[node] = min(lowlink[node], lowlink[neighbor])
+            elif neighbor in on_stack:
+                lowlink[node] = min(lowlink[node], indices[neighbor])
+        if lowlink[node] == indices[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            if len(component) > 1 or (node, node) in set(edges):
+                components.append(sorted(component))
 
-    index += 1
-    stack.append(node)
-    on_stack.add(node)
-    for neighbor in adjacency[node]:
-        if neighbor not in indices:
-            visit(neighbor)
-            lowlink[node] = min(lowlink[node], lowlink[neighbor])
-        elif neighbor in on_stack:
-            lowlink[node] = min(lowlink[node], indices[neighbor])
-    if lowlink[node] == indices[node]:
-        component: list[str] = []
-        while True:
-            member = stack.pop()
-            on_stack.remove(member)
-            component.append(member)
-            if member == node:
-                break
-        if len(component) > 1 or (node, node) in set(edges):
-            components.append(sorted(component))
     for node in sorted(nodes):
         if node not in indices:
             visit(node)
@@ -377,7 +388,7 @@ def churn_counts(root: Path, since: str, warnings: list[str]) -> dict[str, int]:
         warnings.append(f"Could not read Git churn history ({exc}); churn is reported as zero.")
         return {}
     counts: dict[str, int] = defaultdict(int)
-    for chunk in result.stdout.split("\\x1e"):
+    for chunk in result.stdout.split("\x1e"):
         lines = [line.strip() for line in chunk.splitlines() if line.strip()]
         if len(lines) < 2:
             continue
@@ -601,8 +612,7 @@ def render(report: dict[str, Any], fmt: str, max_nodes: int) -> str:
         if report["warnings"]:
             lines += ["", "## Warnings", "", *[f"- {warning}" for warning in report["warnings"]]]
         lines += ["", "Edges mean **source imports target**.", ""]
-        return "\
-".join(lines)
+        return "\n".join(lines)
     nodes, edges, truncated = graph_nodes(report, max_nodes)
     warning = f"Graph truncated to {max_nodes} of {report['module_count']} modules." if truncated else ""
     if fmt == "mermaid":
@@ -611,23 +621,27 @@ def render(report: dict[str, Any], fmt: str, max_nodes: int) -> str:
         lines += [f' "{source}" --> "{target}"' for source, target in edges]
         if warning:
             lines.append(f" %% {warning}")
-        return "\
-".join(lines)
+        return "\n".join(lines)
     lines = ["digraph imports {", " rankdir=LR;"]
     lines += [f' "{node}";' for node in nodes]
     lines += [f' "{source}" -> "{target}";' for source, target in edges]
     if warning:
         lines.append(f" // {warning}")
     lines.append("}")
-    return "\
-".join(lines)
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report internal dependencies in a Python package.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     report_parser = subparsers.add_parser("report", help="analyze a package directory")
-    report_parser.add_argument("root", type=Path, help="package root, e.g. src/shop")
+    report_parser.add_argument(
+        "roots",
+        type=Path,
+        nargs="*",
+        default=[Path(".")],
+        help="package root(s), e.g. src/shop (default: current directory)",
+    )
     report_parser.add_argument("--since", default="12mo", help="Git history window (default: 12mo)")
     report_parser.add_argument("--format", choices=("mermaid", "dot", "json", "markdown"), default="markdown")
     report_parser.add_argument("--max-nodes", type=int, default=100, help="maximum graph nodes for Mermaid/DOT")
@@ -639,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_nodes < 1:
         parser.error("--max-nodes must be at least 1")
     try:
-        analysis = analyze(args.root, args.include_type_checking)
+        analysis = analyze(args.roots, args.include_type_checking)
         configured_layers, _ = load_config(analysis.root)
         layers = [part.strip() for part in args.layers.split(">") if part.strip()] if args.layers else configured_layers
         report = make_report(analysis, args.since, layers)

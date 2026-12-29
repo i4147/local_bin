@@ -1111,10 +1111,14 @@ def make_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("plan", help="create a persistent dry-run plan")
-    sub_0.add_argument("root", nargs="?", default=None, help="scan root; overrides general.root")
+    sub_0.add_argument(
+        "roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)"
+    )
     scan_args(sub_0)
     sub_1 = subparsers.add_parser("dedupe", help="plan duplicate quarantine (does not move anything)")
-    sub_1.add_argument("root", nargs="?", default=None, help="scan root; overrides general.root")
+    sub_1.add_argument(
+        "roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)"
+    )
     sub_1.add_argument("--by", choices=["content"], default="content")
     scan_args(sub_1)
     sub_2 = subparsers.add_parser("apply", help="execute a plan with a durable undo journal")
@@ -1126,7 +1130,7 @@ def make_parser() -> argparse.ArgumentParser:
     sub_3.add_argument("--json", action="store_true", default=False)
     state_arg(sub_3)
     sub_4 = subparsers.add_parser("explain", help="explain a rule match for an existing file")
-    sub_4.add_argument("file")
+    sub_4.add_argument("file", nargs="+")
     sub_4.add_argument("--config", required=True)
     sub_4.add_argument("--max-inspect-ms", type=int, default=200)
     sub_4.add_argument("--json", action="store_true", default=False)
@@ -1139,21 +1143,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command in ("plan", "dedupe"):
             config = load_config(args.config)
-            root = args.root or config["general"].get("root", "~/Downloads")
-            plan = build_plan(
-                root,
-                config,
-                state=args.state_dir,
-                recursive=args.recursive,
-                follow_symlinks=args.follow_symlinks,
-                keep=args.keep,
-                budget_ms=args.max_inspect_ms,
-                dedupe_only=args.command == "dedupe",
-            )
-            if args.json:
-                print(json.dumps(plan, indent=2, ensure_ascii=True))
-            else:
-                print_plan(plan)
+            for root in args.roots:
+                plan = build_plan(
+                    root,
+                    config,
+                    state=args.state_dir,
+                    recursive=args.recursive,
+                    follow_symlinks=args.follow_symlinks,
+                    keep=args.keep,
+                    budget_ms=args.max_inspect_ms,
+                    dedupe_only=args.command == "dedupe",
+                )
+                if args.json:
+                    print(json.dumps(plan, indent=2, ensure_ascii=True))
+                else:
+                    print_plan(plan)
             return 0
         if args.command == "apply":
             result = apply_plan(args.plan, yes=args.yes)
@@ -1165,11 +1169,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(result, indent=2, ensure_ascii=True))
             return 1 if result["errors"] else 0
         if args.command == "explain":
-            path = absolute(args.file)
-            result = classify(path, load_config(args.config), args.max_inspect_ms)
-            if result["rule"] is not None:
-                result["destination"] = str(destination(path, result))
-            print(json.dumps(result, indent=2, ensure_ascii=True))
+            config = load_config(args.config)
+            for fname in args.file:
+                path = absolute(fname)
+                result = classify(path, config, args.max_inspect_ms)
+                if result["rule"] is not None:
+                    result["destination"] = str(destination(path, result))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, tomllib.TOMLDecodeError) as exc:
         print(f"sortplan: {exc}", file=sys.stderr)

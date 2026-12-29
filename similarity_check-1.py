@@ -86,19 +86,34 @@ def docstring_of(path: Path) -> str:
     return " ".join(d.split())[:200]
 
 
-def analyze(cwd: Path, threshold: float, near_lo: float) -> dict:
-    """Run the whole pipeline on *.py in cwd; return a result dict."""
+def analyze(roots: list[Path], threshold: float, near_lo: float) -> dict:
+    """Run the whole pipeline on the *.py files below the given roots; return a result dict."""
     t_start = time.time()
-    files = sorted(cwd.glob("*.py"))
+    # collect files: explicit files are kept, directories are scanned recursively;
     # don't analyze this script itself if it happens to live in the target dir
     try:
         me = Path(__file__).resolve()
-        files = [f for f in files if f.resolve() != me]
     except NameError:
-        pass
+        me = None
+    entries: list[tuple[str, Path]] = []
+    taken: set[str] = set()
+    for root in roots:
+        cands = [root] if root.is_file() else sorted(root.rglob("*.py"))
+        for f in cands:
+            if not f.is_file():
+                continue
+            try:
+                if me is not None and f.resolve() == me:
+                    continue
+            except OSError:
+                pass
+            key = f.name if f.name not in taken else str(f)
+            taken.add(key)
+            entries.append((key, f))
 
+    files = [p for _, p in entries]
     n = len(files)
-    names = [f.name for f in files]
+    names = [k for k, _ in entries]
     norm = {}
     nlines = {}
     docs = {}
@@ -688,11 +703,21 @@ def main() -> int:
     )
     ap.add_argument("--json", default=None, help="also write raw results to this JSON file")
     ap.add_argument("--top", type=int, default=25, help="top pairs printed to the console (default 25)")
+    ap.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="*.py file(s) or director(y/ies) to analyze (default: current directory, recursive)",
+    )
     args = ap.parse_args()
 
-    cwd = Path.cwd()
-    print(f"similarity_check.py — analyzing *.py in {cwd}", flush=True)
-    d = analyze(cwd, args.threshold, args.near)
+    roots = [Path(p).resolve() for p in (args.paths or ["."])]
+    for r in roots:
+        if not r.exists():
+            print(f"path does not exist: {r}", file=sys.stderr)
+            return 2
+    print(f"similarity_check.py — analyzing *.py in {', '.join(str(r) for r in roots)}", flush=True)
+    d = analyze(roots, args.threshold, args.near)
 
     print(
         f"  {_fmt_int(d['n_files'])} scripts · {_fmt_int(d['n_pairs'])} pairs total · "

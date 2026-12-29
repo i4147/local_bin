@@ -679,7 +679,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="script-inventory", description="Read-only evidence report for scripts that may be obsolete."
     )
-    parser.add_argument("paths", nargs="*", help="script directories/files to scan (default: scripts/)")
+    parser.add_argument(
+        "paths", nargs="*", help="script directories/files to scan (default: current directory, recursive)"
+    )
     parser.add_argument("-r", "--repo", default=".", help="repository root (default: .)")
     parser.add_argument("-R", "--root", action="append", default=[], help="additional script root; repeatable")
     parser.add_argument("--history", action="append", default=[], help="runtime history/log file; repeatable")
@@ -692,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).expanduser().resolve()
     roots = [Path(p) for p in args.paths] + [Path(p) for p in args.root]
     if not roots:
-        roots = [Path("scripts")]
+        roots = [Path(".")]
     scripts = discover_scripts(repo, roots)
     history_files = [Path(p).expanduser() for p in args.history]
     duplicates = analyze(repo, scripts, history_files)

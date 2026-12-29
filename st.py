@@ -937,7 +937,13 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="st",
         description="Tape a pure-Python package (and its data files) into a single self-contained .py bundle.",
     )
-    parser.add_argument("source", help="package directory, .py file, or importable name")
+    parser.add_argument(
+        "sources",
+        nargs="*",
+        default=["."],
+        metavar="SOURCE",
+        help="package director(y/ies), .py file(s), or importable names (default: .)",
+    )
     parser.add_argument(
         "-o", "--output", metavar="FILE", help="output file (default: <name>_bundle.py; '-' for stdout)"
     )
@@ -991,31 +997,34 @@ def main(argv: list[str] | tuple[str, ...] | None = None) -> int:
     else:
         include_data = None
 
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            out = tape(
-                args.source,
-                args.output,
-                entry=args.entry,
-                include_data=include_data,
-                exclude=tuple(args.exclude),
-                search_paths=tuple(args.search_paths),
-                shebang=not args.no_shebang,
-                compress=args.compress,
-                validate=not args.no_validate,
-                header=args.header,
-            )
-        for warning in caught:
-            print(f"[st] warning: {warning.message}", file=sys.stderr)
-    except BuildError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    if len(args.sources) > 1 and args.output:
+        parser.error("--output cannot be used with multiple sources")
+    for source in args.sources:
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                out = tape(
+                    source,
+                    args.output,
+                    entry=args.entry,
+                    include_data=include_data,
+                    exclude=tuple(args.exclude),
+                    search_paths=tuple(args.search_paths),
+                    shebang=not args.no_shebang,
+                    compress=args.compress,
+                    validate=not args.no_validate,
+                    header=args.header,
+                )
+            for warning in caught:
+                print(f"[st] warning: {warning.message}", file=sys.stderr)
+        except BuildError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
-    if out is None:
-        return 0
-    size = _human(out.stat().st_size)
-    print(f"[st] wrote {out} ({size}); run it with: python {out.name} ...")
+        if out is None:
+            return 0
+        size = _human(out.stat().st_size)
+        print(f"[st] wrote {out} ({size}); run it with: python {out.name} ...")
     return 0
 
 

@@ -551,7 +551,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sqlite-scout", description="Find and triage stray SQLite databases without modifying them."
     )
-    parser.add_argument("path", nargs="?", default=".", help="directory to scan (default: .)")
+    parser.add_argument(
+        "paths", nargs="*", default=None, metavar="PATH", help="file(s) or director(y/ies) to scan (default: .)"
+    )
     parser.add_argument(
         "--since",
         type=duration_seconds,
@@ -577,20 +579,31 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.explain is not None:
-        explain_path = Path(args.explain or args.path).expanduser()
-        if args.explain == "" and args.path == ".":
+        if args.explain:
+            explain_path = Path(args.explain).expanduser()
+        elif args.paths:
+            explain_path = Path(args.paths[0]).expanduser()
+        else:
             parser.error("--explain needs a database path")
         return explain_database(
             explain_path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal
         )
 
-    root = Path(args.path).expanduser()
-    if not root.exists():
-        print(f"sqlite-scout: path does not exist: {root}", file=sys.stderr)
-        return 2
+    roots = [Path(p).expanduser() for p in (args.paths or ["."])]
+    for p in roots:
+        if not p.exists():
+            print(f"sqlite-scout: path does not exist: {p}", file=sys.stderr)
+            return 2
 
-    root = root.resolve()
-    candidates = find_databases(root, args.since)
+    root = roots[0].resolve()
+    candidates: list[Path] = []
+    seen_candidates: set[Path] = set()
+    for p in roots:
+        for cand in find_databases(p.resolve(), args.since):
+            key = cand.resolve()
+            if key not in seen_candidates:
+                seen_candidates.add(key)
+                candidates.append(cand)
     items: list[dict[str, Any]] = []
 
     for path in candidates:

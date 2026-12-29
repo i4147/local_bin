@@ -55,9 +55,36 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
     return
 
 
+def collect_files(paths: list[str]) -> list[Path]:
+    """Expand directory arguments to the .py files they contain, recursively."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates: Iterable[Path] = path.rglob("*.py")
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out
+
+
 def main(argv: Optional[list[str]] = None) -> int:
-    cwd = Path.cwd()
-    for f in cwd.rglob("*.py"):
+    parser = argparse.ArgumentParser(description="Fix diff-contaminated shebang lines in Python files.")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="files or directories to process (default: current directory, recursive)",
+    )
+    args = parser.parse_args(argv)
+    for f in collect_files(args.paths or ["."]):
         process_file(f)
 
 

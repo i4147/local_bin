@@ -18,6 +18,7 @@ Examples:
 """
 
 from __future__ import annotations
+import argparse
 import operator
 from pathlib import Path
 import shutil
@@ -90,15 +91,39 @@ def distribute_files(files: list[Path], folders: list[Path], cwd: Path) -> None:
 
 
 def main() -> None:
-    cwd = Path.cwd()
-    files = get_all_files(cwd)
+    parser = argparse.ArgumentParser(description="Distribute files into folders grouped by file size.")
+    parser.add_argument(
+        "paths", nargs="*", help="files or directories to process (default: current directory, recursive)"
+    )
+    parser.add_argument(
+        "-n", "--num-folders", type=int, default=None, help="number of folders to create (default: auto)"
+    )
+    args = parser.parse_args()
+
+    roots = [Path(p) for p in args.paths] or [Path.cwd()]
+    files = []
+    seen = set()
+    for root in roots:
+        if root.is_file():
+            items = [(root, root.stat().st_size)]
+        elif root.is_dir():
+            items = get_all_files(root)
+        else:
+            print(f"warning: path not found: {root}", file=sys.stderr)
+            continue
+        for path, size in items:
+            key = path.resolve()
+            if key not in seen:
+                seen.add(key)
+                files.append((path, size))
     if not files:
         print("No files found.")
         return
-    num_folders = int(sys.argv[1]) if len(sys.argv) > 0 else get_num_folders(files)
+    base = roots[0] if len(roots) == 1 and roots[0].is_dir() else Path.cwd()
+    num_folders = args.num_folders if args.num_folders is not None else get_num_folders(files)
     print(f"{num_folders} dirs will be created")
-    folders = create_range_folders(cwd, files, num_folders)
-    distribute_files(files, folders, cwd)
+    folders = create_range_folders(base, files, num_folders)
+    distribute_files(files, folders, base)
     print("Folderization complete!")
 
 

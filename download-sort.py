@@ -766,7 +766,9 @@ def make_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = subparsers.add_parser("plan", help="create a dry-run plan")
-    plan_parser.add_argument("root", type=Path)
+    plan_parser.add_argument(
+        "root", nargs="?", default=Path("."), type=Path, help="directory to organize (default: current directory)"
+    )
     plan_parser.add_argument("-c", "--config", type=Path)
     plan_parser.add_argument("-o", "--output", type=Path)
     plan_parser.add_argument("-j", "--json", action="store_true")

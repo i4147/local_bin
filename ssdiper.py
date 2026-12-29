@@ -430,7 +430,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="ssdeep similarity check: cluster files with fuzzy similarity above a threshold and report."
     )
-    ap.add_argument("target", help="directory to scan")
+    ap.add_argument(
+        "targets",
+        nargs="*",
+        default=["."],
+        metavar="TARGET",
+        help="director(y/ies) or file(s) to scan (default: .)",
+    )
     ap.add_argument(
         "-t",
         "--threshold",
@@ -446,10 +452,6 @@ def main(argv=None):
     ap.add_argument("-d", "--dry-run", action="store_true", help="show planned moves without touching files")
     args = ap.parse_args(argv)
 
-    root = os.path.abspath(args.target)
-    if not os.path.isdir(root):
-        print(f"error: not a directory: {root}", file=sys.stderr)
-        return 2
     if args.threshold < 0 or args.threshold > 100:
         print("error: threshold must be 0..100", file=sys.stderr)
         return 2
@@ -461,66 +463,86 @@ def main(argv=None):
         return 3
     engine = f"python ssdeep package ({hasher.mode})" if hasher.mode == "package" else "libfuzzy via ctypes"
 
-    t0 = time.time()
-    files = collect_files(root)
-    recs = scan_and_hash(files, hasher)
-    pairs = len(recs) * (len(recs) - 1) // 2
-    matches = compare_pairs(recs, hasher, args.threshold)
-    clusters, _singletons = build_clusters(recs, matches, args.min_cluster)
-    moves = move_clusters(recs, clusters, root, args.dry_run, do_move=not args.no_move)
-    elapsed = round(time.time() - t0, 3)
+    rc = 0
+    for target in args.targets:
+        if os.path.isdir(target):
+            root = os.path.abspath(target)
+            files = collect_files(root)
+        elif os.path.isfile(target):
+            root = os.path.dirname(os.path.abspath(target)) or "."
+            files = [os.path.abspath(target)]
+        else:
+            print(f"error: no such file or directory: {target}", file=sys.stderr)
+            rc = 2
+            continue
 
-    out_dir = os.path.abspath(args.out) if args.out else root
-    os.makedirs(out_dir, exist_ok=True)
+        t0 = time.time()
+        recs = scan_and_hash(files, hasher)
+        pairs = len(recs) * (len(recs) - 1) // 2
+        matches = compare_pairs(recs, hasher, args.threshold)
+        clusters, _singletons = build_clusters(recs, matches, args.min_cluster)
+        moves = move_clusters(recs, clusters, root, args.dry_run, do_move=not args.no_move)
+        elapsed = round(time.time() - t0, 3)
 
-    payload = {
-        "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "target": root,
-        "threshold": args.threshold,
-        "cluster_rule": "similarity > threshold (union-find transitive)",
-        "engine": engine,
-        "dry_run": args.dry_run,
-        "moved_files": not args.no_move,
-        "scan_seconds": elapsed,
-        "pairs_compared": pairs,
-        "summary": {
-            "files": len(recs),
-            "hash_failures": sum(1 for r in recs if not r["ssdeep"]),
-            "matches": len(matches),
-            "clusters": len(clusters),
-            "files_moved": sum(1 for mv in moves if mv.get("moved")),
-        },
-        "clusters": [
-            {
-                "cluster": n,
-                "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])),
-                "files": [recs[i]["orig"] for i in members],
-            }
-            for n, members in enumerate(clusters, 1)
-        ],
-        "matches": matches,
-        "moves": moves,
-        "files": [
-            {"name": r["name"], "original_path": r["orig"], "path": r["path"], "size": r["size"], "ssdeep": r["ssdeep"]}
-            for r in recs
-        ],
-    }
+        out_dir = os.path.abspath(args.out) if args.out else root
+        os.makedirs(out_dir, exist_ok=True)
 
-    jpath = write_json_report(out_dir, payload)
-    hpath = write_html_report(out_dir, payload)
+        payload = {
+            "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "target": root,
+            "threshold": args.threshold,
+            "cluster_rule": "similarity > threshold (union-find transitive)",
+            "engine": engine,
+            "dry_run": args.dry_run,
+            "moved_files": not args.no_move,
+            "scan_seconds": elapsed,
+            "pairs_compared": pairs,
+            "summary": {
+                "files": len(recs),
+                "hash_failures": sum(1 for r in recs if not r["ssdeep"]),
+                "matches": len(matches),
+                "clusters": len(clusters),
+                "files_moved": sum(1 for mv in moves if mv.get("moved")),
+            },
+            "clusters": [
+                {
+                    "cluster": n,
+                    "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])),
+                    "files": [recs[i]["orig"] for i in members],
+                }
+                for n, members in enumerate(clusters, 1)
+            ],
+            "matches": matches,
+            "moves": moves,
+            "files": [
+                {
+                    "name": r["name"],
+                    "original_path": r["orig"],
+                    "path": r["path"],
+                    "size": r["size"],
+                    "ssdeep": r["ssdeep"],
+                }
+                for r in recs
+            ],
+        }
 
-    s = payload["summary"]
-    print(f"[ssdeep] engine   : {engine}")
-    print(f"[ssdeep] target   : {root}")
-    print(f"[ssdeep] files    : {s['files']} hashed, {s['hash_failures']} failed, {pairs} pairs compared ({elapsed}s)")
-    print(f"[ssdeep] threshold: > {args.threshold}")
-    print(
-        f"[ssdeep] matches  : {s['matches']}  clusters: {s['clusters']}  "
-        f"moved: {s['files_moved']}" + (" (dry run)" if args.dry_run else "")
-    )
-    print(f"[ssdeep] JSON     : {jpath}")
-    print(f"[ssdeep] HTML     : {hpath}")
-    return 0
+        jpath = write_json_report(out_dir, payload)
+        hpath = write_html_report(out_dir, payload)
+
+        s = payload["summary"]
+        print(f"[ssdeep] engine   : {engine}")
+        print(f"[ssdeep] target   : {root}")
+        print(
+            f"[ssdeep] files    : {s['files']} hashed, {s['hash_failures']} failed, {pairs} pairs compared ({elapsed}s)"
+        )
+        print(f"[ssdeep] threshold: > {args.threshold}")
+        print(
+            f"[ssdeep] matches  : {s['matches']}  clusters: {s['clusters']}  "
+            f"moved: {s['files_moved']}" + (" (dry run)" if args.dry_run else "")
+        )
+        print(f"[ssdeep] JSON     : {jpath}")
+        print(f"[ssdeep] HTML     : {hpath}")
+    return rc
 
 
 if __name__ == "__main__":

@@ -860,11 +860,37 @@ def polish(facts: list[Fact]) -> str | None:
     return " ".join(accepted) if accepted else None
 
 
+def collect_inputs(paths: list[str]) -> list[str]:
+    """Expand files and directories into a sorted, de-duplicated list of config files."""
+    exts = (".json", ".yaml", ".yml", ".toml")
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates: list[Path] = []
+            for ext in exts:
+                candidates.extend(sorted(path.rglob(f"*{ext}")))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"narrate: warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                out.append(str(candidate))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="narrate", description="Turn a config or JSON blob into a sourced, deterministic summary."
     )
-    parser.add_argument("inputs", nargs="+", help="Config file, or OLD NEW with --change")
+    parser.add_argument(
+        "inputs", nargs="*", default=["."], help="Config file(s) or directories to scan, or OLD NEW with --change"
+    )
     parser.add_argument("-d", "--domain", choices=("k8s", "compose", "app", "auto"), default="auto")
     parser.add_argument("-c", "--change", action="store_true", help="Compare two input files")
     parser.add_argument("-s", "--shape", action="store_true", help="Summarize JSON structure")
@@ -885,32 +911,46 @@ def main(argv: list[str] | None = None) -> int:
                 print(render_diff(changes))
             return 0
 
-        if len(args.inputs) != 1:
-            parser.error("provide exactly one input file unless using --change")
-        raw, data = parse_file(args.inputs[0])
-        domain = "json" if args.shape else args.domain
-        if domain == "auto":
-            domain = detect_domain(raw, data)
-        facts = sorted_facts(extract(data, domain))
+        files = collect_inputs(args.inputs)
+        if not files:
+            print("narrate: no input files found", file=sys.stderr)
+            return 2
+        exit_code = 0
+        for index, filename in enumerate(files):
+            if len(files) > 1:
+                if index:
+                    print()
+                print(f"# --- {filename} ---")
+            try:
+                raw, data = parse_file(filename)
+                domain = "json" if args.shape else args.domain
+                if domain == "auto":
+                    domain = detect_domain(raw, data)
+                facts = sorted_facts(extract(data, domain))
 
-        if args.format == "json":
-            print(json.dumps([fact.as_dict() for fact in facts], indent=2, ensure_ascii=False))
-            return 0
+                if args.format == "json":
+                    print(json.dumps([fact.as_dict() for fact in facts], indent=2, ensure_ascii=False))
+                    continue
 
-        output = render_text(facts)
-        if args.polish:
-            polished = polish(facts)
-            print(
-                f"Polish: {os.getenv('NARRATE_MODEL', 'gpt-4o-mini')} "
-                f"via {os.getenv('NARRATE_API_URL', 'OpenAI-compatible endpoint')}; "
-                "only extracted facts were sent."
-            )
-            if polished:
-                output = polished + "\n\n" + render_text(facts).split("\n\nSOURCES:", 1)[-1].join(["SOURCES:", ""])
-            else:
-                print("Polish output failed the grounding check; using deterministic narration.")
-        print(output)
-        return 0
+                output = render_text(facts)
+                if args.polish:
+                    polished = polish(facts)
+                    print(
+                        f"Polish: {os.getenv('NARRATE_MODEL', 'gpt-4o-mini')} "
+                        f"via {os.getenv('NARRATE_API_URL', 'OpenAI-compatible endpoint')}; "
+                        "only extracted facts were sent."
+                    )
+                    if polished:
+                        output = (
+                            polished + "\n\n" + render_text(facts).split("\n\nSOURCES:", 1)[-1].join(["SOURCES:", ""])
+                        )
+                    else:
+                        print("Polish output failed the grounding check; using deterministic narration.")
+                print(output)
+            except ValueError as exc:
+                print(f"narrate: {exc}", file=sys.stderr)
+                exit_code = 2
+        return exit_code
     except ValueError as exc:
         print(f"narrate: {exc}", file=sys.stderr)
         return 2

@@ -245,6 +245,12 @@ def colorize(diff: str) -> str:
 
 
 def iter_python_files(root: Path) -> Iterator[Path]:
+    if root.is_file():
+        yield root
+        return
+    if not root.exists():
+        logger.warning("Path does not exist: {}", root)
+        return
     for path in root.rglob("*.py"):
         if not SKIP_DIRS.intersection(path.parts):
             yield path
@@ -252,11 +258,17 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
-    parser.add_argument("root", nargs="?", type=Path, default=Path("."), help="directory to scan (default: .)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[Path(".")],
+        help="files or directories to process (default: current directory, recursive)",
+    )
     parser.add_argument("-w", "--write", action="store_true", help="write fixes to disk")
     args = parser.parse_args()
 
-    files = sorted(iter_python_files(args.root))
+    files = sorted(dict.fromkeys(f for root in args.paths for f in iter_python_files(root)))
     logger.info("Scanning {} file(s) with {} workers (apply={})", len(files), WORKERS, args.write)
 
     changed = failed = 0

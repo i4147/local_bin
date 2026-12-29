@@ -660,6 +660,9 @@ def make_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     def common(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "roots", nargs="*", metavar="ROOT", help="repository root(s) (default: the enclosing git repository)"
+        )
         command.add_argument("--tags", help="Comma-separated tag override (for example TODO,FIXME).")
         command.add_argument("--ignore-revs-file", help="Pass this file to git blame's ignore-revs option.")
 
@@ -693,8 +696,11 @@ def main() -> int:
     parser = make_parser()
     args = parser.parse_args()
     try:
-        root = git_root()
-        return args.func(args, root)
+        roots = [Path(r) for r in args.roots] or [git_root()]
+        rc = 0
+        for root in roots:
+            rc = args.func(args, root) or rc
+        return rc
     except (RuntimeError, ValueError) as exc:
         print(f"todo-age: error: {exc}", file=sys.stderr)
         return 2

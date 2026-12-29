@@ -4937,6 +4937,8 @@ def _positive_float(value: str) -> float:
 def _output_value(value: str) -> str:
     if value == "-":
         return "/dev/stdout"
+    if value.endswith("/") or Path(value).is_dir():
+        return value  # output directory (used when rendering multiple inputs)
     if re.search(r"\.(?:svg|png|pdf|md|markdown)$", value):
         return value
     msg = "Output file must be either md, svg, png, or pdf."
@@ -4981,12 +4983,52 @@ class _CommanderParser(argparse.ArgumentParser):
         self.exit(1)
 
 
+_MERMAID_INPUT_EXTS = (".mmd", ".md", ".markdown")
+
+
+def _collect_mermaid_inputs(paths: Sequence[str]) -> list[str]:
+    """Expand positional path arguments into mermaid input files.
+
+    Files are taken as-is; directories are scanned recursively for files with
+    a mermaid input extension. Duplicates (by resolved path) are dropped.
+    """
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = [child for ext in _MERMAID_INPUT_EXTS for child in sorted(path.rglob(f"*{ext}"))]
+        elif path.is_file():
+            candidates = [path]
+        else:
+            warn(f'Input path "{raw}" doesn\'t exist')
+            continue
+        for child in candidates:
+            if not child.is_file():
+                continue
+            key = str(child.resolve())
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(str(child))
+    return found
+
+
 def _build_parser() -> _CommanderParser:
     jobs_default = max((os.cpu_count() or 1) // 2, 1)
     parser = _CommanderParser(
         prog="mmdc", description="Render a mermaid diagram definition into various formats", add_help=False
     )
     parser.add_argument("-V", "--version", action="version", version=__version__, help="output the version number")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=[],
+        metavar="path",
+        help="Input mermaid files and/or directories (directories are scanned recursively for "
+        ".mmd/.md/.markdown files). With no -i/--input and no paths, the current directory is "
+        "scanned recursively.",
+    )
     parser.add_argument(
         "-t",
         "--theme",
@@ -5142,42 +5184,83 @@ def _cli(argv: Sequence[str] | None) -> None:
     output = args.output
     outputFormat = args.outputFormat
     quiet = args.quiet
+    positional_inputs: list[str] = []
+    if getattr(args, "paths", None):
+        if input_arg:
+            error("Use either -i/--input or positional paths, not both")
+        positional_inputs = _collect_mermaid_inputs(args.paths)
+        if not positional_inputs:
+            error("No mermaid input files (.mmd/.md/.markdown) found in the given paths")
     # check input file
-    if not input_arg:
-        warn(
-            "No input file specified, reading from stdin. "
-            "If you want to specify an input file, please use `-i .` "
-            "You can use `-i -` to read from stdin and to suppress this warning."
-        )
-        input_path: str | None = None
-    elif input_arg == "-":
-        input_path = None
-    elif not Path(input_arg).exists():
-        error(f'Input file "{input_arg}" doesn\'t exist')
-    else:
-        input_path = input_arg
-    # check output file
-    if not output:
-        if outputFormat:
-            output = f"{input_path}.{outputFormat}" if input_path else f"out.{outputFormat}"
-        else:
-            output = f"{input_path}.svg" if input_path else "out.svg"
-    elif output == "/dev/stdout":
-        quiet = True
-        if not outputFormat:
-            outputFormat = "svg"
-            warn(
-                "No output format specified, using svg. "
-                "If you want to specify an output format and suppress this warning, "
-                "please use `-e .` "
+    if not input_arg and not positional_inputs:
+        # No explicit input: scan the current directory recursively.
+        auto_inputs = _collect_mermaid_inputs(["."])
+        if auto_inputs:
+            positional_inputs = auto_inputs
+            info(
+                f"No input file specified; scanning the current directory recursively "
+                f"({len(auto_inputs)} file(s) found). Use `-i -` to read from stdin instead."
             )
+            input_path: str | None = None
+        elif sys.stdin.isatty():
+            error(
+                "No input file specified and no mermaid files (.mmd/.md/.markdown) found "
+                "in the current directory. You can use `-i -` to read from stdin."
+            )
+        else:
+            warn(
+                "No input file specified and no mermaid files found in the current directory, "
+                "reading from stdin. You can use `-i -` to read from stdin and to suppress this warning."
+            )
+            input_path = None
+    elif input_arg and input_arg != "-":
+        if not Path(input_arg).exists():
+            error(f'Input file "{input_arg}" doesn\'t exist')
+        input_path = input_arg
+    else:
+        input_path = None
+    # check output file
+    if positional_inputs:
+        if output in ("-", "/dev/stdout"):
+            if len(positional_inputs) > 1:
+                error("Output to stdout is only possible with a single input file")
+            if not outputFormat:
+                outputFormat = "svg"
+                warn(
+                    "No output format specified, using svg. "
+                    "If you want to specify an output format and suppress this warning, "
+                    "please use `-e .` "
+                )
+            if output == "/dev/stdout":
+                quiet = True
+        elif output:
+            if len(positional_inputs) > 1 and not (Path(output).is_dir() or str(output).endswith("/")):
+                error("-o/--output must be a directory when rendering multiple inputs")
+    else:
+        if not output:
+            if outputFormat:
+                output = f"{input_path}.{outputFormat}" if input_path else f"out.{outputFormat}"
+            else:
+                output = f"{input_path}.svg" if input_path else "out.svg"
+        elif output == "/dev/stdout":
+            quiet = True
+            if not outputFormat:
+                outputFormat = "svg"
+                warn(
+                    "No output format specified, using svg. "
+                    "If you want to specify an output format and suppress this warning, "
+                    "please use `-e .` "
+                )
     if args.artefacts:
-        if not input_path or Path(input_path).suffix.lower() not in (".md", ".markdown"):
+        if positional_inputs:
+            if not any(Path(p).suffix.lower() in (".md", ".markdown") for p in positional_inputs):
+                error("Artefacts [-a|--artefacts] path can only be used with Markdown input file")
+        elif not input_path or Path(input_path).suffix.lower() not in (".md", ".markdown"):
             error("Artefacts [-a|--artefacts] path can only be used with Markdown input file")
         artefacts_dir = Path(args.artefacts)
         if not artefacts_dir.exists():
             artefacts_dir.mkdir(parents=True, exist_ok=True)
-    if output != "/dev/stdout":
+    if not positional_inputs and output != "/dev/stdout":
         output_dir = Path(output).parent
         if not output_dir.exists():
             error(f'Output directory "{output_dir}/" doesn\'t exist')
@@ -5212,34 +5295,59 @@ def _cli(argv: Sequence[str] | None) -> None:
             warn(f'Overriding existing themeCSS in mermaidConfig with CSS from "{args.cssFile}"')
         mermaid_config["themeCSS"] = css_path.read_text(encoding="utf-8")
     set_quiet(quiet)
+    if positional_inputs:
+        out_dir: Path | None = None
+        explicit_file_out: str | None = None
+        if output and output not in ("-", "/dev/stdout"):
+            if Path(output).is_dir() or str(output).endswith("/"):
+                out_dir = Path(output)
+            else:
+                explicit_file_out = output
+        if explicit_file_out is not None:
+            targets: list[tuple[str | None, str]] = [(positional_inputs[0], explicit_file_out)]
+        else:
+            targets = []
+            for src in positional_inputs:
+                src_path = Path(src)
+                if src_path.suffix.lower() in (".md", ".markdown") and not outputFormat:
+                    out_name = f"{src_path.stem}.md"
+                else:
+                    out_name = f"{src_path.stem}.{outputFormat or 'svg'}"
+                base = out_dir if out_dir is not None else src_path.parent
+                if out_dir is not None:
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                targets.append((src, str(base / out_name)))
+    else:
+        targets = [(input_path, output)]
     pool = ThreadPoolExecutor(max_workers=max(1, int(args.jobs)))
     try:
-        run(
-            input_path,
-            output,
-            {
-                "puppeteerConfig": {},
-                "quiet": quiet,
-                "outputFormat": outputFormat,
-                "limiter": _pool_limiter(pool),
-                "jobs": args.jobs,
-                "parseMMDOptions": {
-                    "mermaidConfig": mermaid_config,
-                    "backgroundColor": args.backgroundColor,
-                    "fontEmbed": args.font_embed,
-                    "pdfPaperFormat": args.pdf_paper_format,
-                    "size": size,
-                    "viewport": {
-                        "width": (size + 16) if size else 0,
-                        "height": (size + 16) if size else 0,
-                        "deviceScaleFactor": args.scale,
+        for tgt_input, tgt_output in targets:
+            run(
+                tgt_input,
+                tgt_output,
+                {
+                    "puppeteerConfig": {},
+                    "quiet": quiet,
+                    "outputFormat": outputFormat,
+                    "limiter": _pool_limiter(pool),
+                    "jobs": args.jobs,
+                    "parseMMDOptions": {
+                        "mermaidConfig": mermaid_config,
+                        "backgroundColor": args.backgroundColor,
+                        "fontEmbed": args.font_embed,
+                        "pdfPaperFormat": args.pdf_paper_format,
+                        "size": size,
+                        "viewport": {
+                            "width": (size + 16) if size else 0,
+                            "height": (size + 16) if size else 0,
+                            "deviceScaleFactor": args.scale,
+                        },
+                        "svgId": args.svgId,
+                        "iconPacks": icon_packs,
                     },
-                    "svgId": args.svgId,
-                    "iconPacks": icon_packs,
+                    "artefacts": args.artefacts,
                 },
-                "artefacts": args.artefacts,
-            },
-        )
+            )
     finally:
         pool.shutdown()
 

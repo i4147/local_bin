@@ -520,7 +520,7 @@ def _apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]])
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="mini-black")
-    parser.add_argument("paths", nargs="+")
+    parser.add_argument("paths", nargs="*", default=[Path(".")])
     parser.add_argument("--check", action="store_true", help="Exit 1 if changes are needed; don't write")
     parser.add_argument("--diff", action="store_true", help="Print a unified diff to stdout")
     parser.add_argument("--line-length", type=int, default=None)

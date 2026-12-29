@@ -12,6 +12,7 @@ from itertools import repeat
 import os
 import pprint
 import sys
+import argparse
 
 __version__ = "0.1.3"
 
@@ -530,13 +531,14 @@ def rewrite_init(pkg, order, debug="DEBUG"):
 
 
 def main(args=None):
-    if args is None:
-        args = sys.argv
-    debug = "DEBUG"
-    for pkg in args[1:]:
-        if pkg.startswith("--debug="):
-            debug = pkg[8:]
-            continue
+    parser = argparse.ArgumentParser(description="Amalgamate Python packages into single modules.")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], help="package director(ies) to amalgamate (default: current directory)"
+    )
+    parser.add_argument("--debug", default="DEBUG", metavar="LEVEL", help="debug flag written into the amalgam")
+    ns = parser.parse_args(args)
+    debug = ns.debug
+    for pkg in ns.paths:
         print("Amalgamating " + pkg)
         exclude = read_exclude(pkg)
         print("  excluding {}".format(pprint.pformat(exclude or None)))

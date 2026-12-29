@@ -170,10 +170,40 @@ def render_list(
     return "\n".join(output)
 
 
+def resolve_sources(paths: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Expand path arguments into JSON files, preserving '-' for stdin."""
+    sources: list[str] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        if raw == "-":
+            sources.append("-")
+            continue
+        path = Path(raw).expanduser()
+        if path.is_dir():
+            candidates = sorted(path.rglob("*.json"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            warnings.append(f"json2md: path not found: {path}")
+            continue
+        for candidate in candidates:
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                sources.append(str(candidate))
+    return sources, warnings
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Convert JSON from a file or stdin into a Markdown table or list.")
-    parser.add_argument("input", nargs="?", default="-", help="JSON input file; defaults to stdin")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="JSON input file(s) or directories ('-' reads stdin; default: current directory, recursive)",
+    )
     parser.add_argument("-o", "--output", default=None, help="write Markdown to this file instead of stdout")
     parser.add_argument(
         "-f", "--format", choices=["table", "list"], default="table", help="output format (default: table)"
@@ -251,11 +281,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--separator cannot be empty")
     if args.no_header and args.format != "table":
         parser.error("--no-header is only valid with --format table")
-    try:
-        run(args, stdout=sys.stdout)
-    except (OSError, json.JSONDecodeError) as error:
-        print(f"json-to-markdown: {error}", file=sys.stderr)
+    sources, warnings = resolve_sources(args.paths)
+    for warning in warnings:
+        print(warning, file=sys.stderr)
+    if not sources:
+        print("json-to-markdown: no input files found", file=sys.stderr)
         return 1
+    if args.output and len(sources) > 1:
+        parser.error("--output cannot be combined with multiple inputs")
+    for source in sources:
+        args.input = source
+        try:
+            run(args, stdout=sys.stdout)
+        except (OSError, json.JSONDecodeError) as error:
+            print(f"json-to-markdown: {error}", file=sys.stderr)
+            return 1
     return 0
 
 

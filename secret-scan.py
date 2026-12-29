@@ -352,12 +352,12 @@ def iter_files(root: Path) -> Iterable[Path]:
                 continue
 
 
-def scan(root: Path) -> list[Finding]:
+def scan(root: Path, files: "list[Path] | None" = None) -> list[Finding]:
     root = root.resolve()
     tracked = git_tracked_files(root)
     findings: list[Finding] = []
 
-    for file_path in iter_files(root):
+    for file_path in iter_files(root) if files is None else files:
         try:
             raw = file_path.read_bytes()
         except OSError:
@@ -570,7 +570,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="secret-scan", description="Offline, explainable source scanner; candidate values are never output."
     )
-    parser.add_argument("path", nargs="?", default=".", help="directory to scan")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="files or directories to scan (default: current directory, recursive)",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON report")
     parser.add_argument("--sarif", action="store_true", help="print SARIF 2.1.0")
     parser.add_argument("--report", action="store_true", help="print the human-readable report (the default)")
@@ -588,15 +593,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expires", help="baseline expiry date (YYYY-MM-DD)")
     args = parser.parse_args(argv)
 
-    root = Path(args.path).resolve()
-    if not root.is_dir():
-        print("Scan path must be a directory.", file=sys.stderr)
-        return 2
+    roots = [Path(p).resolve() for p in args.paths]
+    for r in roots:
+        if not r.exists():
+            print(f"Scan path not found: {r}", file=sys.stderr)
+            return 2
+    seen_roots: set[Path] = set()
+    unique_roots: list[Path] = []
+    for r in roots:
+        if r not in seen_roots:
+            seen_roots.add(r)
+            unique_roots.append(r)
+    roots = unique_roots
+    root = next((r for r in roots if r.is_dir()), roots[0].parent)
 
     if args.explain:
         return explain(root, args.explain)
 
-    all_findings = scan(root)
+    all_findings: list[Finding] = []
+    for r in roots:
+        if r.is_dir():
+            all_findings.extend(scan(r))
+        else:
+            all_findings.extend(scan(r.parent, files=[r]))
     baseline_path = root / args.baseline
 
     if args.baseline_update:

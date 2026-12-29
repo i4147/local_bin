@@ -127,36 +127,83 @@ def _positive_int(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Remove a range of pages from a PDF file in place.")
-    parser.add_argument("pdf", type=Path, help="Path to the PDF file.")
-    parser.add_argument("start", type=_positive_int, help="First 1-based page number to remove.")
-    parser.add_argument("end", type=_positive_int, help="Last 1-based page number to remove.")
+    parser.add_argument(
+        "pdf",
+        type=Path,
+        nargs="*",
+        help="PDF files or directories (default: collect *.pdf recursively from '.').",
+    )
+    parser.add_argument("--start", type=_positive_int, default=None, help="First 1-based page number to remove.")
+    parser.add_argument("--end", type=_positive_int, default=None, help="Last 1-based page number to remove.")
     return parser
+
+
+def _extract_trailing_range(argv: list[str] | None) -> tuple[list[str], "int | None", "int | None"]:
+    "Pull a trailing START END integer pair off argv (legacy positional page range)."
+    args = list(argv) if argv is not None else sys.argv[1:]
+    nums = []
+    while args and args[-1].isdigit():
+        nums.insert(0, int(args.pop()))
+    if len(nums) == 2:
+        return args, nums[0], nums[1]
+    args.extend(str(n) for n in nums)
+    return args, None, None
+
+
+def _collect_pdfs(paths: "list[Path]") -> "tuple[list[Path], list[Path]]":
+    "Expand directories recursively into *.pdf files; return (pdfs, missing)."
+    out: list[Path] = []
+    missing: list[Path] = []
+    seen: set[Path] = set()
+    for p in paths:
+        if p.is_dir():
+            candidates: list[Path] = sorted(p.rglob("*.pdf"))
+        elif p.is_file():
+            candidates = [p]
+        else:
+            missing.append(p)
+            continue
+        for f in candidates:
+            rp = f.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                out.append(rp)
+    return out, missing
 
 
 def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
+    remaining, pos_start, pos_end = _extract_trailing_range(argv)
     parser = build_parser()
-    args = parser.parse_args(argv)
-    pdf: Path = args.pdf.resolve()
-    start: int = args.start
-    end: int = args.end
-    if not pdf.exists() or pdf.is_dir():
-        parser.error(f"PDF file does not exist or is a directory: {pdf}")
+    args = parser.parse_args(remaining)
+    start = args.start if args.start is not None else pos_start
+    end = args.end if args.end is not None else pos_end
+    pdfs, missing = _collect_pdfs(args.pdf or [Path(".")])
+    if missing:
+        parser.error(f"PDF file does not exist or is a directory: {missing[0]}")
+    if not pdfs:
+        parser.error("no PDF files found")
+    if start is None or end is None:
+        parser.error("page range required: give START END after the paths, or --start/--end")
     if start > end:
         parser.error("start must be <= end")
     name, remove = _pick_backend()
-    fd, tmp_str = tempfile.mkstemp(suffix=".pdf", dir=str(pdf.parent))
-    os.close(fd)
-    tmp_path = Path(tmp_str)
-    try:
-        remove(pdf, tmp_path, start - 1, end - 1)
-        shutil.move(str(tmp_path), str(pdf))
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink()
-        raise
-    print(f"[{name}] removed pages {start}-{end} from {pdf}")
-    return 0
+    failed = 0
+    for pdf in pdfs:
+        fd, tmp_str = tempfile.mkstemp(suffix=".pdf", dir=str(pdf.parent))
+        os.close(fd)
+        tmp_path = Path(tmp_str)
+        try:
+            remove(pdf, tmp_path, start - 1, end - 1)
+            shutil.move(str(tmp_path), str(pdf))
+        except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            failed += 1
+            print(f"error: [{name}] failed on {pdf}: {exc}", file=sys.stderr)
+            continue
+        print(f"[{name}] removed pages {start}-{end} from {pdf}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

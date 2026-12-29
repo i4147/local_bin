@@ -168,7 +168,12 @@ def brute_force_zip(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Optimized Zip Brute-Forcer for Python 3.11+")
-    parser.add_argument("zip_file", type=Path, help="Path to the protected zip file")
+    parser.add_argument(
+        "zip_file",
+        nargs="*",
+        type=Path,
+        help="Path(s) to the protected zip file(s); directories are scanned recursively (default: current directory)",
+    )
     parser.add_argument(
         "-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist"
     )
@@ -182,20 +187,48 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def collect_zip_files(paths: list[Path]) -> list[Path]:
+    """Collect zip files from the given paths (directories are walked recursively)."""
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path.is_dir():
+            candidates: list[Path] = sorted(path.rglob("*.zip"))
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {path}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(candidate)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    try:
-        result: CrackResult = brute_force_zip(
-            args.zip_file,
-            args.wordlist,
-            num_processes=args.processes,
-            batch_size=args.batch_size,
-            update_interval=args.interval,
-        )
-        return 0 if result.success else 1
-    except Exception as e:
-        print(f"Fatal error: {e}")
+    zip_files = collect_zip_files(list(args.zip_file) if args.zip_file else [Path(".")])
+    if not zip_files:
+        print("No zip files found.")
         return 1
+    exit_code = 0
+    for zip_path in zip_files:
+        try:
+            result: CrackResult = brute_force_zip(
+                zip_path,
+                args.wordlist,
+                num_processes=args.processes,
+                batch_size=args.batch_size,
+                update_interval=args.interval,
+            )
+            if not result.success:
+                exit_code = 1
+        except Exception as e:
+            print(f"Fatal error: {e}")
+            exit_code = 1
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -105,10 +105,31 @@ def colored_diff(old: str, new: str, filename: Path) -> str:
     return "".join(out)
 
 
-def process_files(check: bool, dry_run: bool, show_diff: bool) -> int:
+def collect_py_files(paths: list[str]) -> list[Path]:
+    """Expand paths to files: directories are scanned recursively for *.py."""
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for raw in paths:
+        p = Path(raw)
+        if p.is_dir():
+            cands = sorted(q for q in p.rglob("*.py") if q.is_file())
+        elif p.is_file():
+            cands = [p]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for f in cands:
+            resolved = f.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append(f)
+    return out
+
+
+def process_files(paths: list[str], check: bool, dry_run: bool, show_diff: bool) -> int:
     changed, errors = 0, 0
 
-    for path in sorted(Path(".").glob("*.py")):
+    for path in collect_py_files(paths):
         if not path.is_file():
             continue
 
@@ -145,13 +166,20 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Exit 1 if any file would change, 0 otherwise. No writes.")
     parser.add_argument("--dry-run", action="store_true", help="Show what would change without modifying files.")
     parser.add_argument("--diff", action="store_true", help="Show a colored unified diff of changes.")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help=".py file(s) or director(y/ies) to process (default: current directory, recursive)",
+    )
     args = parser.parse_args()
 
     if args.check and args.diff:
         print("error: --check and --diff are mutually exclusive", file=sys.stderr)
         return 2
 
-    return process_files(args.check, args.dry_run, args.diff)
+    return process_files(args.paths, args.check, args.dry_run, args.diff)
 
 
 if __name__ == "__main__":

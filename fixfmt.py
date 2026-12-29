@@ -1873,7 +1873,11 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Restore indentation to a flattened Python source file.")
     parser.add_argument(
-        "source", nargs="?", type=Path, default=None, help="the Python file whose indentation should be restored"
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="Python file(s) or directories to process (default: current directory, recursive)",
     )
     parser.add_argument(
         "-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout"
@@ -1886,30 +1890,54 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def collect_files(paths: list[Path]) -> list[Path]:
+    """Expand directory arguments to the .py files they contain, recursively."""
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = sorted(p for p in path.rglob("*.py") if p.is_file())
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            key = candidate.resolve()
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     "Run the command-line interface."
     parser = build_parser()
     args = parser.parse_args(argv)
-    source: Path | None = args.source
     output: Path | None = args.output
     in_place: bool = args.in_place
 
-    if source is None:
-        parser.error("a source file is required")
+    sources = collect_files(args.paths or [Path(".")])
+    if not sources:
+        parser.error("no Python source files found")
+    if output is not None and len(sources) > 1:
+        parser.error("-o/--output requires a single input file")
 
-    text = source.read_text(encoding="utf-8")
-    try:
-        result = reformat(text)
-    except ReformatError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        try:
+            result = reformat(text)
+        except ReformatError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
-    if in_place:
-        atomic_write(source, result, encoding="utf-8")
-    elif output:
-        atomic_write(output, result, encoding="utf-8")
-    else:
-        sys.stdout.write(result)
+        if in_place:
+            atomic_write(source, result, encoding="utf-8")
+        elif output:
+            atomic_write(output, result, encoding="utf-8")
+        else:
+            sys.stdout.write(result)
     return 0
 
 

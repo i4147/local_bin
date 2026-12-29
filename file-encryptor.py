@@ -357,10 +357,20 @@ def is_within(path: Path, root: Path) -> bool:
 
 
 def command_age_rotate(args: argparse.Namespace) -> None:
+    for raw in args.paths:
+        path = Path(raw).resolve()
+        if path.is_dir():
+            _age_rotate_root(path, args)
+        elif path.is_file():
+            if path.suffix != ".age":
+                print(f"warning: skipping non-.age file: {path}", file=sys.stderr)
+                continue
+            _age_rotate_root(path.parent, args, explicit_files=[path])
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
 
-    root = Path(args.directory).resolve()
-    if not root.is_dir():
-        raise AppError(f"Not a directory: {root}")
+
+def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[Path] | None = None) -> None:
 
     age_path = shutil.which(args.age_bin)
     if age_path is None:
@@ -370,18 +380,19 @@ def command_age_rotate(args: argparse.Namespace) -> None:
     backup = root / f".age-rotate-backup-{timestamp}-{secrets.token_hex(3)}"
     backup.mkdir(mode=0o700)
 
-    candidates: list[Path] = []
-    for current, dirs, files in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        dirs[:] = [
-            name
-            for name in dirs
-            if not (current_path / name).is_symlink() and (current_path / name).resolve() != backup.resolve()
-        ]
-        for name in files:
-            path = current_path / name
-            if path.suffix == ".age" and not path.is_symlink():
-                candidates.append(path)
+    candidates: list[Path] = list(explicit_files) if explicit_files else []
+    if not explicit_files:
+        for current, dirs, files in os.walk(root, followlinks=False):
+            current_path = Path(current)
+            dirs[:] = [
+                name
+                for name in dirs
+                if not (current_path / name).is_symlink() and (current_path / name).resolve() != backup.resolve()
+            ]
+            for name in files:
+                path = current_path / name
+                if path.suffix == ".age" and not path.is_symlink():
+                    candidates.append(path)
 
     if not candidates:
         backup.rmdir()
@@ -561,10 +572,6 @@ def shannon_entropy(data: bytes) -> float:
 
 def command_encfs_audit(args: argparse.Namespace) -> None:
 
-    root = Path(args.directory).resolve()
-    if not root.is_dir():
-        raise AppError(f"Not a directory: {root}")
-
     index: dict[str, Any] = {}
     if args.key_backup_index:
         index_path = Path(args.key_backup_index)
@@ -576,47 +583,66 @@ def command_encfs_audit(args: argparse.Namespace) -> None:
             raise AppError('Key-backup index must contain a "files" object')
 
     backup_refs = index.get("files", {})
+    for raw in args.paths:
+        path = Path(raw).resolve()
+        if path.is_dir():
+            _encfs_audit_root(path, args, backup_refs)
+        elif path.is_file():
+            _encfs_audit_root(path.parent, args, backup_refs, explicit_files=[path])
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
+
+
+def _encfs_audit_root(
+    root: Path,
+    args: argparse.Namespace,
+    backup_refs: dict[str, Any],
+    explicit_files: list[Path] | None = None,
+) -> None:
     results: list[dict[str, Any]] = []
 
-    for current, dirs, files in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        dirs[:] = [
-            name
-            for name in dirs
-            if not (current_path / name).is_symlink()
-            and not name.startswith(".age-rotate-backup-")
-            and not name.startswith(".age-rotate-stage-")
-        ]
-        for name in files:
-            path = current_path / name
-            if path.is_symlink() or not path.is_file():
-                continue
-            try:
-                with path.open("rb") as stream:
-                    sample = stream.read(args.sample_bytes)
-            except OSError as exc:
-                print(f"WARNING: cannot read {path}: {exc}", file=sys.stderr)
-                continue
+    candidates: list[Path] = list(explicit_files) if explicit_files else []
+    if not explicit_files:
+        for current, dirs, files in os.walk(root, followlinks=False):
+            current_path = Path(current)
+            dirs[:] = [
+                name
+                for name in dirs
+                if not (current_path / name).is_symlink()
+                and not name.startswith(".age-rotate-backup-")
+                and not name.startswith(".age-rotate-stage-")
+            ]
+            candidates.extend(current_path / name for name in files)
 
-            if len(sample) < args.min_bytes:
-                continue
-            if any(sample.startswith(prefix) for prefix in MAGIC_PREFIXES):
-                continue
+    for path in candidates:
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with path.open("rb") as stream:
+                sample = stream.read(args.sample_bytes)
+        except OSError as exc:
+            print(f"WARNING: cannot read {path}: {exc}", file=sys.stderr)
+            continue
 
-            entropy = shannon_entropy(sample)
-            if entropy < args.min_entropy:
-                continue
+        if len(sample) < args.min_bytes:
+            continue
+        if any(sample.startswith(prefix) for prefix in MAGIC_PREFIXES):
+            continue
 
-            relative = path.relative_to(root).as_posix()
-            reference = backup_refs.get(relative)
-            has_reference = isinstance(reference, str) and bool(reference.strip())
-            results.append({
-                "path": relative,
-                "sample_bytes": len(sample),
-                "entropy_bits_per_byte": round(entropy, 4),
-                "status": "UNVERIFIED_KEY_BACKUP" if has_reference else "AT_RISK",
-                "key_backup_reference": reference if has_reference else None,
-            })
+        entropy = shannon_entropy(sample)
+        if entropy < args.min_entropy:
+            continue
+
+        relative = path.relative_to(root).as_posix()
+        reference = backup_refs.get(relative)
+        has_reference = isinstance(reference, str) and bool(reference.strip())
+        results.append({
+            "path": relative,
+            "sample_bytes": len(sample),
+            "entropy_bits_per_byte": round(entropy, 4),
+            "status": "UNVERIFIED_KEY_BACKUP" if has_reference else "AT_RISK",
+            "key_backup_reference": reference if has_reference else None,
+        })
 
     results.sort(key=lambda item: item["path"])
     report = {
@@ -667,7 +693,13 @@ def build_parser() -> argparse.ArgumentParser:
     recover.set_defaults(func=command_secret_recover)
 
     rotate = commands.add_parser("age-rotate", help="re-encrypt .age files for new recipients")
-    rotate.add_argument("directory", help="directory to scan recursively")
+    rotate.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help=".age files and/or directories to scan (default: current directory, recursive)",
+    )
     rotate.add_argument(
         "-i", "--identity", action="append", required=True, help="old age identity file; repeat for multiple identities"
     )
@@ -688,7 +720,13 @@ def build_parser() -> argparse.ArgumentParser:
     audit = commands.add_parser(
         "encfs-audit", help="heuristically find high-entropy files lacking key backup references"
     )
-    audit.add_argument("directory", help="directory to scan recursively")
+    audit.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help="files and/or directories to scan (default: current directory, recursive)",
+    )
     audit.add_argument(
         "-k", "--key-backup-index", help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}'
     )

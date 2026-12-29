@@ -366,13 +366,7 @@ def _collect_files(
 ) -> list[str]:
 
     dir_path = Path(directory)
-    has_recursive = False
-    if include:
-        has_recursive = any(("**" in p for p in include))
-    if has_recursive:
-        all_files = [str(p) for p in dir_path.rglob("*") if p.is_file()]
-    else:
-        all_files = [str(dir_path / entry) for entry in os.listdir(dir_path) if (dir_path / entry).is_file()]
+    all_files = [str(p) for p in dir_path.rglob("*") if p.is_file()]
     files = []
     for str_path in all_files:
         path_obj = Path(str_path)

@@ -3847,7 +3847,9 @@ def _summarize(results: list[Any], *, check: bool) -> int:
 
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
-    parser.add_argument("paths", nargs="+", type=Path, help="Files or directories to process.")
+    parser.add_argument(
+        "paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to process (default: '.')."
+    )
     parser.add_argument(
         "--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS})."
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from pathlib import Path
+import argparse
 import sys
 
 from codeutils import Annotator
@@ -20,11 +21,36 @@ def process_file(path: Path) -> bool:
     return False
 
 
+def collect_files(paths: list[str]) -> list[Path]:
+    out: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            candidates = get_pyfiles(path)
+        elif path.is_file():
+            candidates = [path]
+        else:
+            print(f"warning: path not found: {path}", file=sys.stderr)
+            continue
+        for file in candidates:
+            key = str(file.resolve())
+            if key not in seen:
+                seen.add(key)
+                out.append(file)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    cwd = Path.cwd()
-    args = sys.argv[1:]
-    files = [Path(p) for p in args] if args else get_pyfiles(cwd)
-    mpf(process_file, files)
+    parser = argparse.ArgumentParser(description="Annotate Python files in place.")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="files or directories to process (default: current directory, recursive)",
+    )
+    args = parser.parse_args(argv)
+    mpf(process_file, collect_files(args.paths))
     return 0
 
 

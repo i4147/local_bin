@@ -446,6 +446,43 @@ def default_history_paths() -> list[Path]:
     return result
 
 
+HISTORY_BASENAMES = {
+    ".bash_history",
+    ".zsh_history",
+    ".sh_history",
+    ".ksh_history",
+    ".history",
+    "bash_history",
+    "zsh_history",
+    "sh_history",
+    "ksh_history",
+    "_history",
+}
+
+
+def expand_history_paths(paths) -> list[Path]:
+    """Expand directories (recursively) into history files; files pass through."""
+    out: list[Path] = []
+    seen: set = set()
+    for p in paths:
+        if p.is_dir():
+            candidates = (q for q in p.rglob("*") if q.is_file() and q.name in HISTORY_BASENAMES)
+        elif p.is_file():
+            candidates = (p,)
+        else:
+            print(f"warning: path not found: {p}", file=sys.stderr)
+            continue
+        for f in candidates:
+            try:
+                rp = f.resolve()
+            except OSError:
+                rp = f
+            if rp not in seen:
+                seen.add(rp)
+                out.append(f)
+    return out
+
+
 def is_symlink_into_git(path: Path) -> bool:
     try:
         if not path.is_symlink():
@@ -642,7 +679,7 @@ def print_findings(findings: list[Finding], as_json: bool = False) -> None:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    paths = [Path(p) for p in args.files] if args.files else default_history_paths()
+    paths = expand_history_paths([Path(p) for p in args.files]) if args.files else default_history_paths()
     if not paths:
         print("No history files found.", file=sys.stderr)
         return 1
@@ -659,7 +696,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_redact(args: argparse.Namespace) -> int:
-    paths = [Path(p) for p in args.files] if args.files else default_history_paths()
+    paths = expand_history_paths([Path(p) for p in args.files]) if args.files else default_history_paths()
     if not paths:
         print("No history files found.", file=sys.stderr)
         return 1

@@ -534,7 +534,7 @@ def _cmd_imports_autoflake(args: argparse.Namespace) -> int:
         if p.is_file() and p.suffix == ".py":
             files.append(p)
         elif p.is_dir():
-            files.extend(sorted(p.glob("*.py")))
+            files.extend(sorted(p.rglob("*.py")))
     if not files:
         print(yellow("No .py files found."))
         return 0
@@ -723,8 +723,18 @@ def _extract_one(item: DefItem, base: Path) -> str:
 
 
 def _cmd_defs(args: argparse.Namespace) -> int:
-    root = Path(args.dir).resolve()
-    files = _iter_py_files(root, SKIP_DIRS)
+    roots = [Path(p) for p in args.paths] or [Path(args.dir)]
+    root = roots[0].resolve()
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for scan_root in roots:
+        scan_root = scan_root.resolve()
+        candidates = [scan_root] if scan_root.is_file() else _iter_py_files(scan_root, SKIP_DIRS)
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                files.append(candidate)
     if not files:
         print(yellow("No .py files found."))
         return 0
@@ -1006,8 +1016,16 @@ def _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, s
 
 
 def _cmd_replace_func(args: argparse.Namespace) -> int:
-    root = Path(args.dir)
-    files = [p for p in root.rglob("*.py") if p.is_file() and p.resolve() != Path(__file__).resolve()]
+    roots = [Path(p) for p in args.paths] or [Path(args.dir)]
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        candidates = [root] if root.is_file() else (p for p in root.rglob("*.py") if p.is_file())
+        for p in candidates:
+            resolved = p.resolve()
+            if resolved != Path(__file__).resolve() and resolved not in seen:
+                seen.add(resolved)
+                files.append(p)
     if not files:
         print(yellow("No Python files found."))
         return 0
@@ -1104,7 +1122,13 @@ def _cmd_replace_block(args: argparse.Namespace) -> int:
     block_path = Path(args.block_file).expanduser()
     block = _read_block(block_path)
     if args.files:
-        files = [Path(f) for f in args.files]
+        files: list[Path] = []
+        for raw in args.files:
+            path = Path(raw)
+            if path.is_dir():
+                files.extend(_iter_py_files(path, SKIP_DIRS))
+            else:
+                files.append(path)
     else:
         files = _iter_py_files(Path.cwd(), SKIP_DIRS)
     for f in files:
@@ -1136,6 +1160,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("-D", "--diff", action="store_true", help="(autoflake backend) show unified diff of changes.")
     p_imp.set_defaults(func=_cmd_imports)
     p_def = sub.add_parser("defs", help="Detect/remove/extract unused functions, classes, constants.")
+    p_def.add_argument(
+        "paths", nargs="*", metavar="PATH", help="files or directories to scan (default: --dir, current dir)"
+    )
     p_def.add_argument("-r", "--dir", default=".", help="Root directory to scan (default: current dir).")
     p_def.add_argument(
         "-s",
@@ -1180,6 +1207,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rep = sub.add_parser("replace", help="Replace/patch functions or code blocks across files.")
     rep_sub = p_rep.add_subparsers(dest="replace_mode", required=True)
     p_rf = rep_sub.add_parser("func", help="Replace `format_size` function with an import.")
+    p_rf.add_argument(
+        "paths", nargs="*", metavar="PATH", help="files or directories to process (default: --dir, current dir)"
+    )
     p_rf.add_argument("--dir", default=".")
     p_rf.add_argument(
         "-i", "--inspect", action="store_true", help="Match by name+argcount only (skip full body check)."
