@@ -317,10 +317,15 @@ class TSStripper(ASTStripper):
         self, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool = False, strip_all: bool = False
     ) -> None:
         super().__init__(strip_comments, strip_docstrings, remove_blank_lines, strip_all)
-        import tree_sitter
-        import tree_sitter_python
+        try:
+            import tspack
 
-        self._parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_python.language()))
+            self._parser = tspack.get_parser("python")
+        except (ImportError, LookupError):
+            import tree_sitter
+            import tree_sitter_python
+
+            self._parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_python.language()))
 
     def _collect_comments(self, src: bytes) -> list[_Edit]:
         edits: list[_Edit] = []
@@ -1068,7 +1073,9 @@ def main() -> int:
 
     dependencies: dict[str, str] = {}
     if args.backend == "tree-sitter":
-        dependencies.update(tree_sitter="tree-sitter", tree_sitter_python="tree-sitter-python")
+        dependencies.update(tree_sitter="tree-sitter", tspack="tspack")
+        if importlib.util.find_spec("tspack") is None:
+            dependencies["tree_sitter_python"] = "tree-sitter-python"
     elif args.backend == "libcst":
         dependencies["libcst"] = "libcst"
     if args.pool_method == "joblib":

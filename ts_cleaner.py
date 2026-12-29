@@ -135,6 +135,12 @@ class _EmbeddedBlock:
 def _make_parser(language_key: str) -> Parser:
     """Create a parser for a supported grammar across tree-sitter API versions."""
     try:
+        import tspack
+
+        return tspack.get_parser(language_key)
+    except (ImportError, LookupError):
+        pass
+    try:
         module_name, factory_name = _GRAMMAR_FACTORIES[language_key]
     except KeyError as exc:
         msg = f"Unsupported language: {language_key}"

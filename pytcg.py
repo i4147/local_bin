@@ -88,15 +88,20 @@ def verify_treesitter(content, extension):
 
     try:
         try:
-            from tree_sitter_language_pack import get_parser
-        except ImportError:
-            from tree_sitter_languages import get_parser
+            import tspack
 
-        parser = get_parser(language)
+            parser = tspack.get_parser(language)
+        except (ImportError, LookupError):
+            try:
+                from tree_sitter_language_pack import get_parser
+            except ImportError:
+                from tree_sitter_languages import get_parser
+
+            parser = get_parser(language)
         tree = parser.parse(content.encode("utf-8"))
 
     except ImportError:
-        sys.exit("Tree-sitter is not installed.\nInstall it using:\npip install tree-sitter-language-pack")
+        sys.exit("Tree-sitter is not installed.\nInstall it using:\npip install tspack (or tree-sitter-language-pack)")
     except Exception as exc:
         sys.exit(f"Tree-sitter error: {exc}")
 

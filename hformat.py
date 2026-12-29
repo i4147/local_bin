@@ -5,25 +5,39 @@ from pathlib import Path
 import sys
 
 from tree_sitter import Language, Node, Parser
-import tree_sitter_html
-import tree_sitter_xml
 
-HTML_LANGUAGE = Language(tree_sitter_html.language())
-XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
+try:
+    import tspack
+except ImportError:
+    tspack = None
+try:
+    import tree_sitter_html
+except ImportError:
+    tree_sitter_html = None
+try:
+    import tree_sitter_xml
+except ImportError:
+    tree_sitter_xml = None
+
+
+def _resolve_language(tspack_name: str, binding, factory_name: str) -> Language:
+    """Grammar via tspack, falling back to the per-language binding."""
+    if tspack is not None:
+        try:
+            return tspack.get_language(tspack_name)
+        except LookupError:
+            pass
+    if binding is None:
+        raise RuntimeError(f"No grammar source for {tspack_name}: install tspack or the per-language binding")
+    return Language(getattr(binding, factory_name)())
+
+
+HTML_LANGUAGE = _resolve_language("html", tree_sitter_html, "language")
+XML_LANGUAGE = _resolve_language("xml", tree_sitter_xml, "language_xml")
 
 XML_EXTENSIONS: set[str] = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
 HTML_EXTENSIONS: set[str] = {".html", ".htm"}
 
-RAW_TEXT_TAGS: set[str] = {"script", "style"}
-
-
-HTML_LANGUAGE = Language(tree_sitter_html.language())
-XML_LANGUAGE = Language(tree_sitter_xml.language_xml())
-
-XML_EXTENSIONS: set[str] = {".xml", ".svg", ".xsd", ".xslt", ".xsl", ".rng"}
-HTML_EXTENSIONS: set[str] = {".html", ".htm"}
-
-# elements whose inner content must never be re-indented
 RAW_TEXT_TAGS: set[str] = {"script", "style"}
 
 VOID_TAGS: set[str] = {

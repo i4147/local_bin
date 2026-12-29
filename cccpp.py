@@ -25,17 +25,20 @@ _PARSERS: dict[str, Any] = {}
 
 def get_parser(ext: str):
     from tree_sitter import Language, Parser
-    import tree_sitter_c
-    import tree_sitter_cpp
 
     if ext not in _PARSERS:
-        if ext in C_EXTS:
-            lang = Language(tree_sitter_c.language())
-        elif ext in CPP_EXTS:
-            lang = Language(tree_sitter_cpp.language())
-        else:
+        if ext not in ALL_EXTS:
             msg = f"Unsupported extension: {ext}"
             raise ValueError(msg)
+        try:
+            import tspack
+
+            lang = tspack.get_language("cpp" if ext in CPP_EXTS else "c")
+        except (ImportError, LookupError):
+            import tree_sitter_c
+            import tree_sitter_cpp
+
+            lang = Language(tree_sitter_cpp.language() if ext in CPP_EXTS else tree_sitter_c.language())
         parser = Parser()
         parser.language = lang
         _PARSERS[ext] = parser

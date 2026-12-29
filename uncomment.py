@@ -152,10 +152,40 @@ _EXTENSION_TO_MODULE: dict[str, tuple[str, str, str]] = {
 }
 
 
+_TSPACK_NAMES: dict[str, str] = {
+    ".py": "python",
+    ".js": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".html": "html",
+    ".css": "css",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c",
+    ".cpp": "cpp",
+    ".java": "java",
+    ".rb": "ruby",
+    ".php": "php",
+    ".sh": "bash",
+    ".json": "json",
+    ".lua": "lua",
+    ".toml": "toml",
+    ".cs": "c_sharp",
+}
+
+
 def load_language(ext: str) -> Any:
 
     if ext not in _EXTENSION_TO_MODULE:
         raise UnsupportedExtensionError(ext)
+    tspack_name = _TSPACK_NAMES.get(ext)
+    if tspack_name is not None:
+        try:
+            import tspack
+
+            return tspack.get_language(tspack_name)
+        except (ImportError, LookupError):
+            pass
     module_name, attr_name, package_name = _EXTENSION_TO_MODULE[ext]
     try:
         module = importlib.import_module(module_name)
