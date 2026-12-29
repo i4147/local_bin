@@ -12,7 +12,6 @@ migration (atomic writes, rollback on failure)
 
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field
@@ -25,7 +24,13 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Final, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator, Sequence
+
+
 # fmt: off
 
 Kind: TypeAlias = Literal["sh", "zsh"]
@@ -205,7 +210,8 @@ def discover(opts: Options, base_dir: Path) -> tuple[list[Script], list[Path]]:
         elif target.is_dir():
             candidates = iter_entries(target, opts.excludes)
         else:
-            raise FileNotFoundError(f"path not found: {raw}")
+            msg = f"path not found: {raw}"
+            raise FileNotFoundError(msg)
         for item in candidates:
             if item.is_symlink():
                 if item not in seen_links:
@@ -377,7 +383,8 @@ def list_repo_files(root: Path, use_git: bool, excludes: Sequence[str]) -> list[
     try:
         listed = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"], capture_output=True, check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError(f"could not enumerate repository files: {error}") from error
+        msg = f"could not enumerate repository files: {error}"
+        raise RuntimeError(msg) from error
     return [root / os.fsdecode(raw) for raw in listed.split(b"\0") if raw]
 
 
@@ -398,7 +405,7 @@ def build_plans(scripts: Sequence[Script], kinds: frozenset[Kind], log: Log) -> 
             text = original.decode("utf-8")
             mode = script.path.stat().st_mode
         except (OSError, UnicodeDecodeError) as error:
-            log.warn(f"skipping {script.path}: {error}")
+            log.warning(f"skipping {script.path}: {error}")
             continue
         converted = rewrite_sh_to_zsh(text) if script.kind == "sh" else rewrite_zsh_to_sh(text)
         plans.append(Plan(source=script.path, dest=migration_target(script.path, script.kind), kind=script.kind, original=original, new=converted.encode("utf-8"), mode=mode))
@@ -420,7 +427,7 @@ def plan_symlink_changes(links: Sequence[Path], moved: dict[str, Plan], log: Log
         try:
             raw = os.readlink(link)
         except OSError as error:
-            log.warn(f"could not read symlink {link}: {error}")
+            log.warning(f"could not read symlink {link}: {error}")
             continue
         absolute = raw if os.path.isabs(raw) else os.path.join(link.parent, raw)
         plan = moved.get(os.path.abspath(absolute))
@@ -471,7 +478,7 @@ def drop_ambiguous(maps: RefMaps, repo_files: Iterable[Path], plans: Sequence[Pl
     source_real = {os.path.realpath(p.source) for p in plans}
     ambiguous = {f.name for f in repo_files if f.name in wanted and os.path.realpath(f) not in source_real}
     for name in sorted(ambiguous):
-        log.warn(f"not rewriting references to '{name}': another file shares that name")
+        log.warning(f"not rewriting references to '{name}': another file shares that name")
     return RefMaps({k: v for k, v in maps.named.items() if k not in ambiguous}, {k: v for k, v in maps.bare.items() if k not in ambiguous})
 
 
@@ -531,7 +538,8 @@ def rewrite_references(files: Iterable[Path], patterns: Sequence[tuple[re.Patter
             try:
                 atomic_write(path, updated.encode("utf-8"), info.st_mode)
             except OSError as error:
-                raise RuntimeError(f"could not update {path}: {error}") from error
+                msg = f"could not update {path}: {error}"
+                raise RuntimeError(msg) from error
     return changed
 
 
@@ -544,7 +552,7 @@ def rollback(done: Sequence[tuple[Plan, bool]], git_root: Path | None, log: Log)
             if plan.dest != plan.source:
                 plan.dest.unlink(missing_ok=True)
         except OSError as error:
-            log.warn(f"rollback failed for {plan.source}: {error}")
+            log.warning(f"rollback failed for {plan.source}: {error}")
 
 
 def migrate(opts: Options, scripts: Sequence[Script], links: Sequence[Path], base_dir: Path, *, dry_run: bool) -> MigrationResult:
@@ -592,7 +600,8 @@ def migrate(opts: Options, scripts: Sequence[Script], links: Sequence[Path], bas
         except OSError as error:
             done.append((plan, git_moved))
             rollback(done, git_root, log)
-            raise RuntimeError(f"could not convert {plan.source} to {plan.dest}: {error}") from error
+            msg = f"could not convert {plan.source} to {plan.dest}: {error}"
+            raise RuntimeError(msg) from error
         done.append((plan, git_moved))
         log.debug(f"  {display(plan.source, base_dir)} -> {plan.dest.name}")
 
@@ -735,7 +744,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def build_options(args: argparse.Namespace) -> Options:
     refs_root = Path(str(args.refs_root)).expanduser().resolve() if args.refs_root else None
-    return Options(paths=tuple(cast("list[str]", args.paths)), direction=cast(Direction, args.direction), excludes=tuple(cast("list[str]", args.exclude or [])), max_size=int(args.max_size), jobs=int(args.jobs), refs=not bool(args.no_refs), bare_refs=bool(args.bare_refs), refs_root=refs_root, symlinks=not bool(args.no_symlinks), git_mv=bool(args.git_mv), syntax=not bool(args.no_syntax_check), log=Log(verbose=bool(args.verbose), quiet=bool(args.quiet)))
+    return Options(paths=tuple(cast("list[str]", args.paths)), direction=cast("Direction", args.direction), excludes=tuple(cast("list[str]", args.exclude or [])), max_size=int(args.max_size), jobs=int(args.jobs), refs=not bool(args.no_refs), bare_refs=bool(args.bare_refs), refs_root=refs_root, symlinks=not bool(args.no_symlinks), git_mv=bool(args.git_mv), syntax=not bool(args.no_syntax_check), log=Log(verbose=bool(args.verbose), quiet=bool(args.quiet)))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

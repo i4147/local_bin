@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
-from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 import functools
 import io
@@ -14,9 +13,16 @@ import re
 import sys
 import time
 import tokenize
+from typing import TYPE_CHECKING
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -989,7 +995,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
         else:
             dec_head = dec_expr
         is_method_dec = False
-        if (isinstance(dec_head, ast.Name) and dec_head.id in METHOD_DECORATOR_NAMES or isinstance(dec_head, ast.Attribute) and (dec_head.attr in METHOD_DECORATOR_NAMES or dec_head.attr in ("setter", "deleter", "getter"))):
+        if ((isinstance(dec_head, ast.Name) and dec_head.id in METHOD_DECORATOR_NAMES) or (isinstance(dec_head, ast.Attribute) and (dec_head.attr in METHOD_DECORATOR_NAMES or dec_head.attr in ("setter", "deleter", "getter")))):
             is_method_dec = True
         loads, attrs, calls = _extract_expr_reads_and_attrs(list(fn.decorator_list))
         return ParsedLine(text=text, inline_comment=inline_comment, kind="decorator", subkind="decorator", reads=loads, attr_reads=attrs, calls=calls, is_method_decorator=is_method_dec, blank_lines_before=chunk.blank_lines_before)
@@ -1017,10 +1023,11 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
                         frame_bound.add(sub_w.target.id)
             elif kw == "except":
                 try_node = probe.body[0]
-                if isinstance(try_node, ast.Try) or hasattr(ast, "TryStar") and isinstance(try_node, ast.TryStar):
+                if isinstance(try_node, ast.Try) or (hasattr(ast, "TryStar") and isinstance(try_node, ast.TryStar)):
                     handler = try_node.handlers[0]
                 else:
-                    raise AssertionError("except probe did not produce a try statement")
+                    msg = "except probe did not produce a try statement"
+                    raise AssertionError(msg)
                 if handler.type is not None:
                     expr_roots.append(handler.type)
                 if handler.name:
@@ -1032,7 +1039,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
                 if case_node.guard is not None:
                     expr_roots.append(case_node.guard)
                 for pat_sub in ast.walk(case_node.pattern):
-                    if (isinstance(pat_sub, ast.MatchAs) and pat_sub.name or isinstance(pat_sub, ast.MatchStar) and pat_sub.name):
+                    if ((isinstance(pat_sub, ast.MatchAs) and pat_sub.name) or (isinstance(pat_sub, ast.MatchStar) and pat_sub.name)):
                         frame_bound.add(pat_sub.name)
                     elif isinstance(pat_sub, ast.MatchMapping) and pat_sub.rest:
                         frame_bound.add(pat_sub.rest)
@@ -1434,7 +1441,8 @@ def _build_lookahead_requirements(parsed: Sequence[ParsedLine], code_indices: Se
 def infer_indents(chunks: Sequence[LogicalChunk], *, beam_width: int = 64, filename: str = "<reconstructed>", indent_hints: bool = True) -> list[int] | None:
     """Infer optimal 4-space indentation levels for ``chunks`` via beam search."""
     if beam_width < 1:
-        raise ValueError("beam_width must be at least 1")
+        msg = "beam_width must be at least 1"
+        raise ValueError(msg)
     parsed = [analyze_chunk(c) for c in chunks]
     code_indices = [i for i, p in enumerate(parsed) if p.kind != "comment"]
     if not code_indices:
@@ -1777,7 +1785,7 @@ def infer_indents(chunks: Sequence[LogicalChunk], *, beam_width: int = 64, filen
                     elif kf.kind in ("def", "async_def"):
                         if pl.is_global_stmt or pl.needs_func or pl.needs_nonlocal:
                             delta += 10.0
-                        elif is_def_or_class_or_dec or kf.params and not (pl.reads & (kf.params | kf.local_vars)):
+                        elif is_def_or_class_or_dec or (kf.params and not (pl.reads & (kf.params | kf.local_vars))):
                             delta -= 12.0
                         else:
                             delta += 4.0
@@ -2055,9 +2063,11 @@ def _positive_int(value: str) -> int:
     try:
         number = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("must be an integer") from exc
+        msg = "must be an integer"
+        raise argparse.ArgumentTypeError(msg) from exc
     if number < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
+        msg = "must be at least 1"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 
@@ -2090,7 +2100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"error: path does not exist: {missing_path}", file=sys.stderr)
             return 2
     else:
-        target_paths = discover_python_files([pathlib.Path(".")])
+        target_paths = discover_python_files([pathlib.Path()])
         if not target_paths:
             print("No paths specified and no Python files found in current directory.", file=sys.stderr)
             return 2

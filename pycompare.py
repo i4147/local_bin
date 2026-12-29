@@ -20,6 +20,8 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+
+
 # fmt: off
 
 CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")

@@ -16,6 +16,7 @@ import argparse
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from dataclasses import dataclass
 import difflib
 from enum import Enum
@@ -32,6 +33,8 @@ import tokenize
 from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -46,7 +49,8 @@ try:
     from libcst.helpers import get_full_name_for_node
     import libcst.metadata as md
 except ModuleNotFoundError as exc:
-    raise SystemExit(f"{PROG}: libcst is required; install it with 'python -m pip install libcst' ({exc})") from exc
+    msg = f"{PROG}: libcst is required; install it with 'python -m pip install libcst' ({exc})"
+    raise SystemExit(msg) from exc
 
 Import: TypeAlias = cst.Import | cst.ImportFrom
 Line: TypeAlias = cst.SimpleStatementLine | cst.SimpleStatementSuite
@@ -355,7 +359,8 @@ class Rewrite(cst.CSTTransformer):
 
 def refactor_imports(source: str, *, include_from_imports: bool = False, keep_imports: bool = False, conservative: bool = False, skip: Collection[str] = (), max_passes: int = 100) -> str:
     if max_passes < 1:
-        raise ValueError("max_passes must be >= 1")
+        msg = "max_passes must be >= 1"
+        raise ValueError(msg)
     trailing = source.endswith(("\n", "\r"))
 
     def transform(current: str) -> str:
@@ -375,7 +380,8 @@ def refactor_imports(source: str, *, include_from_imports: bool = False, keep_im
     # A final no-op pass is allowed; a further real change means non-convergence.
     if transform(source) == source:
         return source
-    raise RuntimeError(f"refactoring did not converge after {max_passes} passes")
+    msg = f"refactoring did not converge after {max_passes} passes"
+    raise RuntimeError(msg)
 
 
 def flatten_values(values: Sequence[str] | None) -> tuple[str, ...]:
@@ -420,19 +426,24 @@ def resolve_mode(*, write: bool, dry_run: bool, diff: bool, check: bool, stdout:
     selected = [mode for mode, enabled in flags if enabled]
     if len(selected) > 1:
         names = ", ".join(mode.value.replace("_", "-") for mode in selected)
-        raise UsageError(f"--write, --dry-run, --diff, --check and --stdout are mutually exclusive ({names} given)")
+        msg = f"--write, --dry-run, --diff, --check and --stdout are mutually exclusive ({names} given)"
+        raise UsageError(msg)
     return selected[0] if selected else Mode.write
 
 
 def build_options(*, files: Sequence[Path] | Path | None, mode: Mode, color: Color, context: int, conservative: bool, skip: Sequence[str] | None, keep_imports: bool, include_from_imports: bool, extensions: Sequence[str] | None, exclude: Sequence[str] | None, no_default_excludes: bool, follow_symlinks: bool, jobs: int, max_passes: int, quiet: bool, verbose: bool, backend: ParserBackend, requested_backend: ParserBackend) -> Options:
     if context < 0:
-        raise UsageError("--context must be >= 0")
+        msg = "--context must be >= 0"
+        raise UsageError(msg)
     if jobs < 1:
-        raise UsageError("--jobs/--workers must be >= 1")
+        msg = "--jobs/--workers must be >= 1"
+        raise UsageError(msg)
     if max_passes < 1:
-        raise UsageError("--max-passes must be >= 1")
+        msg = "--max-passes must be >= 1"
+        raise UsageError(msg)
     if quiet and verbose:
-        raise UsageError("--quiet and --verbose are mutually exclusive")
+        msg = "--quiet and --verbose are mutually exclusive"
+        raise UsageError(msg)
 
     skip_values = flatten_values(skip)
     user_excludes = flatten_values(exclude)
@@ -480,7 +491,7 @@ def color_enabled(color: Color) -> bool:
 
 
 def stdout_buffer() -> BinaryIO | None:
-    return cast(BinaryIO | None, getattr(sys.stdout, "buffer", None))
+    return cast("BinaryIO | None", getattr(sys.stdout, "buffer", None))
 
 
 def write_stdout_text(text: str) -> None:
@@ -532,7 +543,8 @@ def validate_python(source: str | bytes, filename: str | Path, *, stage: str = "
         location = f" at line {exc.lineno}" if exc.lineno and exc.lineno > 0 else ""
         if location and exc.offset and exc.offset > 0:
             location += f", column {exc.offset}"
-        raise ValueError(f"{stage} validation failed{location}: {exc.msg}") from exc
+        msg = f"{stage} validation failed{location}: {exc.msg}"
+        raise ValueError(msg) from exc
 
 
 def fsync_directory(directory: Path) -> None:
@@ -557,7 +569,8 @@ def atomic_write(path: Path, data: bytes) -> None:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
             tmp = Path(handle.name)
             if handle.write(data) != len(data):
-                raise OSError("Incomplete write to temporary file")
+                msg = "Incomplete write to temporary file"
+                raise OSError(msg)
             handle.flush()
             os.fsync(handle.fileno())
         tmp.chmod(mode)
@@ -619,7 +632,7 @@ def discover(root: Path, options: Options) -> tuple[list[Path], list[str]]:
         try:
             rel_dir = current.relative_to(root)
         except ValueError:
-            rel_dir = Path(".")
+            rel_dir = Path()
 
         def relative(name: str) -> str:
             return (rel_dir / name).as_posix()
@@ -656,7 +669,7 @@ def discover(root: Path, options: Options) -> tuple[list[Path], list[str]]:
 
 def collect_paths(options: Options) -> tuple[list[Path], list[str]]:
     if not options.paths:
-        return discover(Path("."), options)
+        return discover(Path(), options)
 
     result: list[Path] = []
     problems: list[str] = []
@@ -788,7 +801,8 @@ def run(options: Options) -> int:
                 note(options, f"Would leave unchanged: {result.path}", verbose_only=True)
             continue
 
-        raise AssertionError(f"unhandled mode: {options.mode}")
+        msg = f"unhandled mode: {options.mode}"
+        raise AssertionError(msg)
 
     if had_errors:
         return 2
@@ -801,9 +815,11 @@ def nonnegative_int(value: str) -> int:
     try:
         number = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("expected an integer") from exc
+        msg = "expected an integer"
+        raise argparse.ArgumentTypeError(msg) from exc
     if number < 0:
-        raise argparse.ArgumentTypeError("must be >= 0")
+        msg = "must be >= 0"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 
@@ -811,9 +827,11 @@ def positive_int(value: str) -> int:
     try:
         number = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("expected an integer") from exc
+        msg = "expected an integer"
+        raise argparse.ArgumentTypeError(msg) from exc
     if number < 1:
-        raise argparse.ArgumentTypeError("must be >= 1")
+        msg = "must be >= 1"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 
@@ -897,15 +915,11 @@ def requested_backend(argv: Sequence[str]) -> ParserBackend:
             requested = ParserBackend.typer
         elif arg == "--parser":
             if index + 1 < len(head):
-                try:
+                with contextlib.suppress(ValueError):
                     requested = ParserBackend(head[index + 1])
-                except ValueError:
-                    pass
         elif arg.startswith("--parser="):
-            try:
+            with contextlib.suppress(ValueError):
                 requested = ParserBackend(arg.split("=", 1)[1])
-            except ValueError:
-                pass
     return requested
 
 

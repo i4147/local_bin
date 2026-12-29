@@ -34,6 +34,8 @@ from pygments import highlight
 from pygments.formatters.terminal import TerminalFormatter
 from pygments.lexers.data import JsonLexer
 import requests
+
+
 # fmt: off
 
 logger.remove()

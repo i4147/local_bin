@@ -1,23 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
+from contextlib import contextmanager
 import gzip
 import io
 import lzma
+from multiprocessing import Pool
+from pathlib import Path
 import shutil
 import sys
 import tarfile
-import zipfile
-from contextlib import contextmanager
-from multiprocessing import Pool
-from pathlib import Path
 from typing import BinaryIO, Generator, Literal, cast
+import zipfile
 
 import lz4.block
 import lz4.frame
 import py7zr
 import zstandard
+
 
 try:
     import brotli
@@ -106,7 +106,7 @@ def decompression_stream(path: Path, compression_type: str) -> Generator[BinaryI
         if backend == "zstd":
             reader: BinaryIO = zstd_reader(source)
         else:
-            reader = cast(BinaryIO, BrotliStreamReader(source))
+            reader = cast("BinaryIO", BrotliStreamReader(source))
         try:
             yield reader
         finally:

@@ -18,7 +18,13 @@ import argparse
 import asyncio
 import base64
 from collections import defaultdict, deque
-from datetime import date, datetime, time as datetime_time, timezone
+import contextlib
+from datetime import (
+    date,
+    datetime,
+    time as datetime_time,
+    timezone,
+)
 from enum import Enum
 import hashlib
 import importlib
@@ -39,6 +45,8 @@ import httpx
 from pydantic import BaseModel, ValidationError
 import uvicorn
 import yaml
+
+
 # fmt: off
 
 HOP_BY_HOP_HEADERS: set[str] = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
@@ -57,11 +65,13 @@ def pluralize(name: str) -> str:
 def import_model(spec: str) -> type[BaseModel]:
     """Import a Pydantic model from module:Class."""
     if ":" not in spec:
-        raise ValueError(f"Model must be specified as module:Class, got {spec!r}")
+        msg = f"Model must be specified as module:Class, got {spec!r}"
+        raise ValueError(msg)
     module_name, class_name = spec.split(":", 1)
     value = getattr(importlib.import_module(module_name), class_name)
     if not isinstance(value, type) or not issubclass(value, BaseModel):
-        raise TypeError(f"{spec!r} is not a Pydantic BaseModel subclass")
+        msg = f"{spec!r} is not a Pydantic BaseModel subclass"
+        raise TypeError(msg)
     return value
 
 
@@ -235,7 +245,8 @@ class MockServer:
             self.app.add_api_route("/{path:path}", self._replay_request, methods=self._all_methods())
         elif args.record:
             if not args.proxy:
-                raise ValueError("--record requires --proxy")
+                msg = "--record requires --proxy"
+                raise ValueError(msg)
             self.app.add_api_route("/{path:path}", self._proxy_request, methods=self._all_methods())
 
     @staticmethod
@@ -302,7 +313,8 @@ class MockServer:
             return
         directory = Path(self.args.seed_dir)
         if not directory.exists():
-            raise FileNotFoundError(f"Seed directory does not exist: {directory}")
+            msg = f"Seed directory does not exist: {directory}"
+            raise FileNotFoundError(msg)
 
         for resource, model in self.models.items():
             candidates = [directory / f"{resource}.json", directory / f"{model.__name__}.json"]
@@ -430,12 +442,14 @@ class MockServer:
     @staticmethod
     def _reject_unknown_fields(model: type[BaseModel], payload: Any) -> None:
         if not isinstance(payload, dict):
-            raise TypeError("Request body must be a JSON object")
+            msg = "Request body must be a JSON object"
+            raise TypeError(msg)
         allowed = set(model.model_fields)
         allowed.update(field.alias for field in model.model_fields.values() if field.alias)
         unknown = set(payload) - allowed
         if unknown:
-            raise ValueError(f"Unknown field(s): {', '.join(sorted(unknown))}")
+            msg = f"Unknown field(s): {', '.join(sorted(unknown))}"
+            raise ValueError(msg)
 
     def _register_admin_routes(self) -> None:
         async def reset() -> Response:
@@ -448,10 +462,12 @@ class MockServer:
             try:
                 payload = await request.json()
                 if not isinstance(payload, dict):
-                    raise ValueError("Body must map resource names to arrays of records")
+                    msg = "Body must map resource names to arrays of records"
+                    raise ValueError(msg)
                 for resource, rows in payload.items():
                     if resource not in self.models:
-                        raise ValueError(f"Unknown resource: {resource}")
+                        msg = f"Unknown resource: {resource}"
+                        raise ValueError(msg)
                     records = rows if isinstance(rows, list) else [rows]
                     self._insert_records(resource, self.models[resource], records)
                 self._save_state()
@@ -479,7 +495,8 @@ class MockServer:
     def _register_openapi_routes(self, filename: str) -> None:
         spec = yaml.safe_load(Path(filename).read_text(encoding="utf-8"))
         if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
-            raise ValueError("OpenAPI file must contain a paths object")
+            msg = "OpenAPI file must contain a paths object"
+            raise ValueError(msg)
 
         def resolve_schema(schema: Any) -> Any:
             if not isinstance(schema, dict):
@@ -502,7 +519,7 @@ class MockServer:
                 return schema["example"]
             if "default" in schema:
                 return schema["default"]
-            if "enum" in schema and schema["enum"]:
+            if schema.get("enum"):
                 return self.generator.rng.choice(schema["enum"])
             if "oneOf" in schema or "anyOf" in schema:
                 variants = schema.get("oneOf", schema.get("anyOf", []))
@@ -569,10 +586,8 @@ class MockServer:
                         status = 200
                         for code in op.get("responses", {}):
                             if str(code).startswith("2"):
-                                try:
+                                with contextlib.suppress(ValueError):
                                     status = int(code)
-                                except ValueError:
-                                    pass
                                 break
                         return JSONResponse(jsonable_encoder(result), status_code=status)
 
@@ -662,7 +677,7 @@ def parse_args() -> argparse.Namespace:
             parser.error("--record and --replay cannot be used together")
         if args.persist and not args.stateful:
             parser.error("--persist requires --stateful")
-        if args.auth != "none" and args.auth != "bearer" and not args.auth.startswith("header:"):
+        if args.auth not in {"none", "bearer"} and not args.auth.startswith("header:"):
             parser.error("--auth must be none, bearer, or header:NAME")
     return args
 

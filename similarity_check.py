@@ -12,7 +12,6 @@ directory unless disabled.
 from __future__ import annotations
 import ast
 import collections
-from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 import datetime as dt
 import difflib
@@ -28,11 +27,17 @@ from pathlib import Path
 import re
 import tokenize
 from types import SimpleNamespace
-from typing import Annotated, Any, List, Optional
+from typing import TYPE_CHECKING, Annotated, Any, List, Optional
 import zlib
 
 from dh import atomic_write, should_skip
 import typer
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 ROOT = Path.cwd().resolve()
@@ -949,7 +954,7 @@ app = typer.Typer(add_completion=False, context_settings={"help_option_names": [
 
 
 @app.command()
-def main(roots: Annotated[Optional[List[Path]], typer.Argument(help="files/directories to scan (default: --root)")] = None, root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT, out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(), threshold: Annotated[float, typer.Option("--threshold", help="minimum score for two files to share a group")] = 0.25, workers: Annotated[int, typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)")] = 0, no_svg: Annotated[bool, typer.Option("--no-svg")] = False, no_md: Annotated[bool, typer.Option("--no-md")] = True) -> None:
+def main(roots: Annotated[Optional[list[Path]], typer.Argument(help="files/directories to scan (default: --root)")] = None, root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT, out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(), threshold: Annotated[float, typer.Option("--threshold", help="minimum score for two files to share a group")] = 0.25, workers: Annotated[int, typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)")] = 0, no_svg: Annotated[bool, typer.Option("--no-svg")] = False, no_md: Annotated[bool, typer.Option("--no-md")] = True) -> None:
     """Run the command-line interface."""
     args = SimpleNamespace(root=root, out_dir=out_dir, threshold=threshold, workers=workers, no_svg=no_svg, no_md=no_md)
 

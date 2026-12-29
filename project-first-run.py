@@ -13,6 +13,7 @@ development services.
 from __future__ import annotations
 import argparse
 import ast
+import contextlib
 import importlib.machinery
 import json
 import os
@@ -23,6 +24,8 @@ import socket
 import sys
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__", "node_modules", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build"}
@@ -82,7 +85,7 @@ def requirement_names(root: Path) -> set[str]:
             continue
         for line in read_text(path).splitlines():
             line = line.strip()
-            if not line or line.startswith("#") or line.startswith(("-r ", "--requirement ")):
+            if not line or line.startswith(("#", "-r ", "--requirement ")):
                 continue
             match = re.match(r"[A-Za-z0-9_.-]+", line)
             if match:
@@ -132,10 +135,8 @@ def env_var_names(root: Path) -> tuple[set[str], set[str]]:
     for path in walk_files(root, suffixes={".py"}):
         source = read_text(path)
         # AST parsing is used only to validate Python syntax; no code is executed.
-        try:
+        with contextlib.suppress(SyntaxError, ValueError):
             ast.parse(source, filename=str(path))
-        except (SyntaxError, ValueError):
-            pass
         for match in env_pattern.finditer(source):
             found.update(group for group in match.groups() if group)
     return found | example_names, example_names
@@ -240,7 +241,7 @@ def main_data(root: Path) -> dict[str, Any]:
     if isinstance(tools, dict):
         markers = tools.get("pytest", {}).get("ini_options", {}).get("markers", []) or []
     if (root / "pytest.ini").is_file():
-        markers += re.findall(r"^\s*([A-Za-z0-9_-]+)\s*:", read_text(root / "pytest.ini"), re.M)
+        markers += re.findall(r"^\s*([A-Za-z0-9_-]+)\s*:", read_text(root / "pytest.ini"), re.MULTILINE)
     tests_exist = any(p.is_dir() and p.name in {"test", "tests"} for p in root.iterdir())
     test_framework = ("pytest" if pytest_config or tests_exist else ("unidentified" if any(p.name.startswith("test_") for p in root.iterdir()) else "no tests found"))
 
@@ -253,7 +254,7 @@ def main_data(root: Path) -> dict[str, Any]:
         if "black" in tools:
             lint_tools.append("black")
     precommit = root / ".pre-commit-config.yaml"
-    hook_count = len(re.findall(r"^\s*-\s+repo\s*:", read_text(precommit), re.M)) if precommit.is_file() else 0
+    hook_count = len(re.findall(r"^\s*-\s+repo\s*:", read_text(precommit), re.MULTILINE)) if precommit.is_file() else 0
 
     env_names, example_names = env_var_names(root)
     services = service_checks(parse_compose(root))
@@ -311,7 +312,7 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
 
     compose_names = [s["name"] for s in data["services"]]
     if compose_names:
-        compose_files = sorted(set(s["file"] for s in data["services"]))
+        compose_files = sorted({s["file"] for s in data["services"]})
         steps.append({"command": "docker compose up -d " + " ".join(compose_names), "source": compose_files[0]})
 
     if data["migration"]:

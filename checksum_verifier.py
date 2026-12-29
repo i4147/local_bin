@@ -1,9 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 import hashlib
+from pathlib import Path
 import sys
 import zlib
-from pathlib import Path
+
+
 # fmt: off
 
 
@@ -62,7 +65,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    files = collect_files(args.paths if args.paths else ["."])
+    files = collect_files(args.paths or ["."])
     if not files and args.paths:
         return 1
     status = 0

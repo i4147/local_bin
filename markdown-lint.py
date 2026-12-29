@@ -17,12 +17,17 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import unicodedata
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
-from markdown_it.token import Token
+
+
+if TYPE_CHECKING:
+    from markdown_it.token import Token
+
+
 # fmt: off
 
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}
@@ -111,7 +116,7 @@ def _mkdocs_slug(text: str) -> str:
     for char in text:
         if char.isspace():
             result.append("-")
-        elif char == "-" or char == "_" or char.isalnum():
+        elif char in {"-", "_"} or char.isalnum():
             result.append(char)
         # Python-Markdown drops punctuation and other symbols.
     return "".join(result)

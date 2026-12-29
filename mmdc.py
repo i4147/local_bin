@@ -36,7 +36,6 @@ mirroring upstream's parallel jobs option.
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field, replace
@@ -48,11 +47,17 @@ import os
 from pathlib import Path
 import re
 import sys
-from typing import Any, NoReturn, TypeAlias
+from typing import TYPE_CHECKING, Any, NoReturn, TypeAlias
 import zlib
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -1613,7 +1618,7 @@ def _match_shape(s: str) -> tuple[str, str] | None:
         m = rx.match(s.strip())
         if m:
             label = m.group(1).strip()
-            if (len(label) >= 2 and label[0] == '"' and label[-1] == '"' or len(label) >= 2 and label[0] == "`" and label[-1] == "`"):
+            if ((len(label) >= 2 and label[0] == '"' and label[-1] == '"') or (len(label) >= 2 and label[0] == "`" and label[-1] == "`")):
                 label = label[1:-1]
             return (label, shape)
     return None
@@ -3856,20 +3861,18 @@ def _cli(argv: Sequence[str] | None) -> None:
                 warn("No output format specified, using svg. " "If you want to specify an output format and suppress this warning, " "please use `-e .` ")
             if output == "/dev/stdout":
                 quiet = True
-        elif output:
-            if len(positional_inputs) > 1 and not (Path(output).is_dir() or str(output).endswith("/")):
-                error("-o/--output must be a directory when rendering multiple inputs")
-    else:
-        if not output:
-            if outputFormat:
-                output = f"{input_path}.{outputFormat}" if input_path else f"out.{outputFormat}"
-            else:
-                output = f"{input_path}.svg" if input_path else "out.svg"
-        elif output == "/dev/stdout":
-            quiet = True
-            if not outputFormat:
-                outputFormat = "svg"
-                warn("No output format specified, using svg. " "If you want to specify an output format and suppress this warning, " "please use `-e .` ")
+        elif output and len(positional_inputs) > 1 and not (Path(output).is_dir() or str(output).endswith("/")):
+            error("-o/--output must be a directory when rendering multiple inputs")
+    elif not output:
+        if outputFormat:
+            output = f"{input_path}.{outputFormat}" if input_path else f"out.{outputFormat}"
+        else:
+            output = f"{input_path}.svg" if input_path else "out.svg"
+    elif output == "/dev/stdout":
+        quiet = True
+        if not outputFormat:
+            outputFormat = "svg"
+            warn("No output format specified, using svg. " "If you want to specify an output format and suppress this warning, " "please use `-e .` ")
     if args.artefacts:
         if positional_inputs:
             if not any(Path(p).suffix.lower() in (".md", ".markdown") for p in positional_inputs):

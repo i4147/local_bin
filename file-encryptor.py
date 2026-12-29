@@ -47,6 +47,7 @@ the key.
 
 from __future__ import annotations
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -61,6 +62,8 @@ import sys
 import tempfile
 import time
 from typing import Any
+
+
 # fmt: off
 
 SHARE_MAGIC: bytes = b"FESHARE\x00"
@@ -87,7 +90,8 @@ def atomic_write(path: Path, data: bytes, *, force: bool = False, mode: int | No
 
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not force:
-        raise AppError(f"Refusing to overwrite existing file: {path}")
+        msg = f"Refusing to overwrite existing file: {path}"
+        raise AppError(msg)
 
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp_path = Path(temp_name)
@@ -99,13 +103,12 @@ def atomic_write(path: Path, data: bytes, *, force: bool = False, mode: int | No
             stream.flush()
             os.fsync(stream.fileno())
         if path.exists() and not force:
-            raise AppError(f"Refusing to overwrite existing file: {path}")
+            msg = f"Refusing to overwrite existing file: {path}"
+            raise AppError(msg)
         os.replace(temp_path, path)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.close(fd)
-        except OSError:
-            pass
         temp_path.unlink(missing_ok=True)
         raise
 
@@ -137,7 +140,8 @@ def gf_pow(value: int, exponent: int) -> int:
 
 def gf_div(a: int, b: int) -> int:
     if b == 0:
-        raise AppError("Invalid share set: division by zero in GF(256)")
+        msg = "Invalid share set: division by zero in GF(256)"
+        raise AppError(msg)
     return gf_mul(a, gf_pow(b, 254))
 
 
@@ -164,7 +168,8 @@ def encode_share(header: dict[str, Any], payload: bytes) -> bytes:
 
     header_bytes = json.dumps(header, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if len(header_bytes) > MAX_HEADER_SIZE:
-        raise AppError("Share header is unexpectedly large")
+        msg = "Share header is unexpectedly large"
+        raise AppError(msg)
     body = SHARE_MAGIC + struct.pack(">I", len(header_bytes)) + header_bytes + payload
     return body + hashlib.sha256(header_bytes + payload).digest()
 
@@ -174,51 +179,65 @@ def decode_share(path: Path) -> tuple[dict[str, Any], bytes]:
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        raise AppError(f"Cannot read share {path}: {exc}") from exc
+        msg = f"Cannot read share {path}: {exc}"
+        raise AppError(msg) from exc
 
     minimum = len(SHARE_MAGIC) + 4 + CHECKSUM_SIZE
     if len(raw) < minimum or not raw.startswith(SHARE_MAGIC):
-        raise AppError(f"Not a file-encryptor share: {path}")
+        msg = f"Not a file-encryptor share: {path}"
+        raise AppError(msg)
 
     offset = len(SHARE_MAGIC)
     header_length = struct.unpack(">I", raw[offset : offset + 4])[0]
     offset += 4
     if not 1 <= header_length <= MAX_HEADER_SIZE:
-        raise AppError(f"Invalid share header length: {path}")
+        msg = f"Invalid share header length: {path}"
+        raise AppError(msg)
 
     end_header = offset + header_length
     if end_header + CHECKSUM_SIZE > len(raw):
-        raise AppError(f"Truncated share file: {path}")
+        msg = f"Truncated share file: {path}"
+        raise AppError(msg)
 
     header_bytes = raw[offset:end_header]
     payload = raw[end_header:-CHECKSUM_SIZE]
     checksum = raw[-CHECKSUM_SIZE:]
 
     if not secrets.compare_digest(hashlib.sha256(header_bytes + payload).digest(), checksum):
-        raise AppError(f"Share checksum mismatch (corrupt or modified file): {path}")
+        msg = f"Share checksum mismatch (corrupt or modified file): {path}"
+        raise AppError(msg)
 
     try:
         header = json.loads(header_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise AppError(f"Invalid share header: {path}") from exc
+        msg = f"Invalid share header: {path}"
+        raise AppError(msg) from exc
 
     required = {"format", "version", "threshold", "total", "index", "secret_length", "secret_sha256"}
     if not isinstance(header, dict) or set(header) != required:
-        raise AppError(f"Unexpected share header fields: {path}")
+        msg = f"Unexpected share header fields: {path}"
+        raise AppError(msg)
     if header["format"] != "file-encryptor-secret-share":
-        raise AppError(f"Unsupported share format: {path}")
+        msg = f"Unsupported share format: {path}"
+        raise AppError(msg)
     if header["version"] != SHARE_VERSION:
-        raise AppError(f"Unsupported share version: {header['version']}")
+        msg = f"Unsupported share version: {header['version']}"
+        raise AppError(msg)
     if not all(type(header[key]) is int for key in ("threshold", "total", "index", "secret_length")):
-        raise AppError(f"Invalid numeric share metadata: {path}")
+        msg = f"Invalid numeric share metadata: {path}"
+        raise AppError(msg)
     if not (2 <= header["threshold"] <= header["total"] <= 255):
-        raise AppError(f"Invalid threshold or share count: {path}")
+        msg = f"Invalid threshold or share count: {path}"
+        raise AppError(msg)
     if not 1 <= header["index"] <= header["total"]:
-        raise AppError(f"Invalid share index: {path}")
+        msg = f"Invalid share index: {path}"
+        raise AppError(msg)
     if header["secret_length"] != len(payload):
-        raise AppError(f"Share payload length mismatch: {path}")
+        msg = f"Share payload length mismatch: {path}"
+        raise AppError(msg)
     if not isinstance(header["secret_sha256"], str) or len(header["secret_sha256"]) != 64:
-        raise AppError(f"Invalid secret digest in share header: {path}")
+        msg = f"Invalid secret digest in share header: {path}"
+        raise AppError(msg)
 
     return header, payload
 
@@ -227,7 +246,8 @@ def command_secret_split(args: argparse.Namespace) -> None:
 
     source = Path(args.input)
     if not source.is_file():
-        raise AppError(f"Input is not a regular file: {source}")
+        msg = f"Input is not a regular file: {source}"
+        raise AppError(msg)
 
     secret = source.read_bytes()
     out_dir = Path(args.out_dir)
@@ -261,7 +281,8 @@ def command_secret_split(args: argparse.Namespace) -> None:
 def command_secret_recover(args: argparse.Namespace) -> None:
 
     if len(args.shares) < 2:
-        raise AppError("Provide at least two share files")
+        msg = "Provide at least two share files"
+        raise AppError(msg)
 
     decoded = [decode_share(Path(path)) for path in args.shares]
     headers = [item[0] for item in decoded]
@@ -269,13 +290,16 @@ def command_secret_recover(args: argparse.Namespace) -> None:
     for header in headers[1:]:
         for key in ("format", "version", "threshold", "total", "secret_length", "secret_sha256"):
             if header[key] != reference[key]:
-                raise AppError("Shares do not belong to the same set")
+                msg = "Shares do not belong to the same set"
+                raise AppError(msg)
 
     indices = [header["index"] for header in headers]
     if len(indices) != len(set(indices)):
-        raise AppError("Duplicate share index supplied")
+        msg = "Duplicate share index supplied"
+        raise AppError(msg)
     if len(decoded) < reference["threshold"]:
-        raise AppError(f"Need at least {reference['threshold']} shares; got {len(decoded)}")
+        msg = f"Need at least {reference['threshold']} shares; got {len(decoded)}"
+        raise AppError(msg)
 
     selected = decoded[: reference["threshold"]]
     result = bytearray(reference["secret_length"])
@@ -295,7 +319,8 @@ def command_secret_recover(args: argparse.Namespace) -> None:
         result[pos] = value
 
     if hashlib.sha256(result).hexdigest() != reference["secret_sha256"]:
-        raise AppError("Recovered data digest mismatch; shares may be inconsistent")
+        msg = "Recovered data digest mismatch; shares may be inconsistent"
+        raise AppError(msg)
 
     output = Path(args.output)
     atomic_write(output, bytes(result), force=args.force, mode=stat.S_IRUSR | stat.S_IWUSR)
@@ -310,7 +335,8 @@ def age_run(age_bin: str, arguments: list[str]) -> None:
     try:
         result = subprocess.run([age_bin, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     except FileNotFoundError as exc:
-        raise AppError(f"Cannot find age executable: {age_bin}") from exc
+        msg = f"Cannot find age executable: {age_bin}"
+        raise AppError(msg) from exc
     if result.returncode:
         message = result.stderr.decode("utf-8", errors="replace").strip()
         raise AppError(f"age command failed (exit {result.returncode})" + (f": {message}" if message else ""))
@@ -358,7 +384,8 @@ def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[
 
     age_path = shutil.which(args.age_bin)
     if age_path is None:
-        raise AppError(f"Cannot find age executable: {args.age_bin}")
+        msg = f"Cannot find age executable: {args.age_bin}"
+        raise AppError(msg)
 
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     backup = root / f".age-rotate-backup-{timestamp}-{secrets.token_hex(3)}"
@@ -397,7 +424,8 @@ def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[
                 age_decrypt(age_path, args.new_identity or args.identity, rotated, verified)
 
                 if sha256_file(plain) != sha256_file(verified):
-                    raise AppError(f"Plaintext verification failed for {relative}")
+                    msg = f"Plaintext verification failed for {relative}"
+                    raise AppError(msg)
 
                 staged.append((original, rotated, relative))
 
@@ -448,37 +476,45 @@ def command_age_rollback(args: argparse.Namespace) -> None:
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise AppError(f"Cannot read rollback manifest: {exc}") from exc
+        msg = f"Cannot read rollback manifest: {exc}"
+        raise AppError(msg) from exc
 
     if (not isinstance(manifest, dict) or manifest.get("format") != "file-encryptor-age-rotate-rollback" or manifest.get("version") != 1 or not isinstance(manifest.get("entries"), list)):
-        raise AppError("Unsupported or invalid rollback manifest")
+        msg = "Unsupported or invalid rollback manifest"
+        raise AppError(msg)
 
     root = Path(manifest.get("root", "")).resolve()
     if not root.is_dir():
-        raise AppError(f"Original directory is unavailable: {root}")
+        msg = f"Original directory is unavailable: {root}"
+        raise AppError(msg)
 
     parsed: list[tuple[Path, Path, dict[str, Any]]] = []
     for entry in manifest["entries"]:
         if not isinstance(entry, dict):
-            raise AppError("Invalid entry in rollback manifest")
+            msg = "Invalid entry in rollback manifest"
+            raise AppError(msg)
         original = (root / entry.get("path", "")).resolve()
         saved = (root / entry.get("backup_path", "")).resolve()
         if not is_within(original, root) or not is_within(saved, root):
-            raise AppError("Manifest path escapes the original directory")
+            msg = "Manifest path escapes the original directory"
+            raise AppError(msg)
         if not saved.is_file():
-            raise AppError(f"Missing rollback ciphertext: {saved}")
+            msg = f"Missing rollback ciphertext: {saved}"
+            raise AppError(msg)
         if not original.exists():
-            raise AppError(f"Current ciphertext is missing: {original}")
-        if not args.force and entry.get("rotated_sha256"):
-            if sha256_file(original) != entry["rotated_sha256"]:
-                raise AppError(f"Current file changed since rotation; refusing rollback: {original} (use --force to override)")
+            msg = f"Current ciphertext is missing: {original}"
+            raise AppError(msg)
+        if not args.force and entry.get("rotated_sha256") and sha256_file(original) != entry["rotated_sha256"]:
+            msg = f"Current file changed since rotation; refusing rollback: {original} (use --force to override)"
+            raise AppError(msg)
         parsed.append((original, saved, entry))
 
     restored: list[tuple[Path, Path]] = []
     try:
         for original, saved, entry in parsed:
             if sha256_file(saved) != entry.get("original_sha256"):
-                raise AppError(f"Backup checksum mismatch: {saved}")
+                msg = f"Backup checksum mismatch: {saved}"
+                raise AppError(msg)
             temp = original.with_name(f".{original.name}.rollback-tmp")
             shutil.copy2(saved, temp)
             os.replace(temp, original)
@@ -519,9 +555,11 @@ def command_encfs_audit(args: argparse.Namespace) -> None:
         try:
             index = json.loads(index_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise AppError(f"Cannot read key-backup index: {exc}") from exc
+            msg = f"Cannot read key-backup index: {exc}"
+            raise AppError(msg) from exc
         if not isinstance(index, dict) or not isinstance(index.get("files", {}), dict):
-            raise AppError('Key-backup index must contain a "files" object')
+            msg = 'Key-backup index must contain a "files" object'
+            raise AppError(msg)
 
     backup_refs = index.get("files", {})
     for raw in args.paths:

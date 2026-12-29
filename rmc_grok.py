@@ -48,6 +48,8 @@ from libcst import RemovalSentinel
 from libcst.metadata import PositionProvider
 from rich.console import Console
 from rich.text import Text
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -83,7 +85,7 @@ def is_shebang(comment: str) -> bool:
 
 def is_coding_directive(comment: str) -> bool:
     text = comment.lstrip("#").strip().lower()
-    return text.startswith("coding") or text.startswith("encoding")
+    return text.startswith(("coding", "encoding"))
 
 
 def is_special_comment(comment: str) -> bool:
@@ -99,9 +101,7 @@ def should_keep_comment(text: str, cfg: Config) -> bool:
         return True
     if cfg.preserve_type_comments and text.lstrip().startswith(("# type:", "# TYPE:")):
         return True
-    if cfg.preserve_fmt_comments and is_special_comment(text):
-        return True
-    return False
+    return bool(cfg.preserve_fmt_comments and is_special_comment(text))
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +306,7 @@ def walk_py_files(root: Path, excludes: Sequence[str], includes: Sequence[str]) 
                 continue
             p = Path(dirpath) / name
             try:
-                rel = str(p.relative_to(root) if root.resolve() != Path(".").resolve() else p)
+                rel = str(p.relative_to(root) if root.resolve() != Path.cwd() else p)
             except ValueError:
                 rel = str(p)
 
@@ -417,7 +417,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     cfg = Config(strip_inline_comments=True, strip_all_comments=strip_all_comments, strip_docstrings=strip_docstrings, preserve_shebang=args.preserve_shebang, preserve_coding=args.preserve_coding, preserve_type_comments=args.preserve_type_comments, preserve_fmt_comments=args.preserve_fmt_comments, preserve_module_docstring=args.preserve_module_docstring, dry_run=args.dry_run, quiet=args.quiet, verbose=args.verbose)
 
-    paths = args.paths or [Path(".")]
+    paths = args.paths or [Path()]
     files = collect_files(paths, args.exclude, args.include)
 
     if not files:

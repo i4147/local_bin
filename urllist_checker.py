@@ -31,6 +31,8 @@ import threading
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
+
+
 # fmt: off
 
 try:
@@ -88,17 +90,21 @@ class HostLimiter:
 def normalize_url(value: str) -> str:
     value = value.strip()
     if not value:
-        raise ValueError("empty URL")
+        msg = "empty URL"
+        raise ValueError(msg)
     if "://" not in value:
         value = "https://" + value
 
     parsed = urlsplit(value)
     if parsed.scheme.casefold() not in {"http", "https"}:
-        raise ValueError("only http:// and https:// URLs are supported")
+        msg = "only http:// and https:// URLs are supported"
+        raise ValueError(msg)
     if not parsed.hostname:
-        raise ValueError("URL is missing a hostname")
+        msg = "URL is missing a hostname"
+        raise ValueError(msg)
     if parsed.username or parsed.password:
-        raise ValueError("URLs containing embedded credentials are not supported")
+        msg = "URLs containing embedded credentials are not supported"
+        raise ValueError(msg)
 
     # urlsplit catches some malformed ports only when accessing .port.
     _ = parsed.port
@@ -134,10 +140,12 @@ def parse_patterns(values: list[str], option: str) -> list[tuple[str, str]]:
     parsed: list[tuple[str, str]] = []
     for value in values:
         if "=" not in value:
-            raise ValueError(f"{option} expects PATTERN=VALUE, got {value!r}")
+            msg = f"{option} expects PATTERN=VALUE, got {value!r}"
+            raise ValueError(msg)
         pattern, expected = value.rsplit("=", 1)
         if not pattern or not expected:
-            raise ValueError(f"{option} expects PATTERN=VALUE, got {value!r}")
+            msg = f"{option} expects PATTERN=VALUE, got {value!r}"
+            raise ValueError(msg)
         parsed.append((pattern.casefold(), expected))
     return parsed
 
@@ -394,7 +402,8 @@ def apply_assertions(result: Result, body: bytes, expected_statuses: list[tuple[
             if compare(result.tls_days_remaining, operator, float(raw_threshold)):
                 result.assertion_failures.append(f"fail-on condition matched: {condition}")
         elif not status_match and not tls_match:
-            raise ValueError(f"unsupported --fail-on condition {condition!r}; use status>=500 or tls<14d")
+            msg = f"unsupported --fail-on condition {condition!r}; use status>=500 or tls<14d"
+            raise ValueError(msg)
 
 
 def compare(actual: float, operator: str, threshold: float) -> bool:
@@ -463,7 +472,8 @@ def main() -> int:
         for condition in args.fail_on:
             condition = condition.strip().casefold()
             if not (re.fullmatch(r"status\s*(>=|<=|==|=|>|<)\s*\d{3}", condition) or re.fullmatch(r"tls\s*(>=|<=|==|=|>|<)\s*\d+(?:\.\d+)?d", condition)):
-                raise ValueError(f"unsupported --fail-on condition {condition!r}")
+                msg = f"unsupported --fail-on condition {condition!r}"
+                raise ValueError(msg)
         raw_urls = read_urls(args.inputs)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

@@ -28,7 +28,6 @@ Run `rlater COMMAND -h` for details.
 from __future__ import annotations
 import argparse
 import codecs
-from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field
@@ -45,7 +44,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-from typing import Final, NoReturn
+from typing import TYPE_CHECKING, Final, NoReturn
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -54,6 +53,12 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()

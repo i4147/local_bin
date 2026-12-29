@@ -7,9 +7,8 @@ Requires Python 3.11+; optional Ed25519 support uses cryptography.
 """
 
 from __future__ import annotations
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import argparse
+import contextlib
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import fcntl
@@ -30,6 +29,11 @@ import tempfile
 import time
 import tomllib
 from typing import Any, TextIO
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
 # fmt: off
 
 
@@ -50,7 +54,8 @@ def norm_path(value: str) -> str:
     value = value.replace("\\", "/")
     parts = [p for p in value.split("/") if p not in ("", ".")]
     if any(p == ".." for p in parts):
-        raise DrillError(f"Unsafe path contains '..': {value!r}")
+        msg = f"Unsafe path contains '..': {value!r}"
+        raise DrillError(msg)
     return "/" + "/".join(parts)
 
 
@@ -60,7 +65,8 @@ def disk_path(root: Path, source_path: str) -> Path:
     rel = PurePosixPath(norm_path(source_path).lstrip("/"))
     out = root.joinpath(*rel.parts)
     if not out.resolve().is_relative_to(root.resolve()):
-        raise DrillError(f"Path escapes destination: {source_path!r}")
+        msg = f"Path escapes destination: {source_path!r}"
+        raise DrillError(msg)
     return out
 
 
@@ -83,17 +89,17 @@ def run_process(argv: list[str], *, timeout: float, env: dict[str, str] | None =
     try:
         proc = subprocess.Popen(argv, stdout=stdout, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
     except FileNotFoundError as e:
-        raise DrillError(f"Required executable not found: {argv[0]}") from e
+        msg = f"Required executable not found: {argv[0]}"
+        raise DrillError(msg) from e
 
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         proc.communicate()
-        raise DrillError(f"Command timed out after {timeout:g}s: {argv[0]}")
+        msg = f"Command timed out after {timeout:g}s: {argv[0]}"
+        raise DrillError(msg)
 
     if proc.returncode:
         message = (err or b"").decode(errors="replace").strip()
@@ -119,10 +125,12 @@ def source_env(source: dict[str, Any]) -> dict[str, str]:
     if password_file:
         path = Path(os.path.expanduser(str(password_file)))
         if not path.is_file():
-            raise DrillError(f"Password file does not exist: {path}")
+            msg = f"Password file does not exist: {path}"
+            raise DrillError(msg)
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o077:
-            raise DrillError(f"Password file must be mode 0600 or stricter: {path} (currently {mode:04o})")
+            msg = f"Password file must be mode 0600 or stricter: {path} (currently {mode:04o})"
+            raise DrillError(msg)
         # RESTIC_PASSWORD_FILE is also understood by restic. Other adapters
         # can use the file through their own environment conventions.
         env["RESTIC_PASSWORD_FILE"] = str(path)
@@ -162,7 +170,8 @@ class DirAdapter(Adapter):
 
     def inventory(self) -> tuple[list[Item], str | None]:
         if not self.root.is_dir():
-            raise DrillError(f"Directory source does not exist: {self.root}")
+            msg = f"Directory source does not exist: {self.root}"
+            raise DrillError(msg)
         result = []
         for path in self.root.rglob("*"):
             if path.is_file() and not path.is_symlink():
@@ -175,7 +184,8 @@ class DirAdapter(Adapter):
 
         file = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
         if not file.is_file():
-            raise DrillError(f"File missing from source: {path}")
+            msg = f"File missing from source: {path}"
+            raise DrillError(msg)
         return sha256_file(file)
 
     def restore(self, paths: list[str], dest: Path) -> None:
@@ -183,7 +193,8 @@ class DirAdapter(Adapter):
         for path in paths:
             src = self.root.joinpath(*PurePosixPath(norm_path(path).lstrip("/")).parts)
             if not src.is_file():
-                raise DrillError(f"File missing from source: {path}")
+                msg = f"File missing from source: {path}"
+                raise DrillError(msg)
             target = disk_path(dest, path)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, target)
@@ -210,10 +221,12 @@ class TarAdapter(Adapter):
         with tarfile.open(self.archive, "r:*") as archive:
             member = next((m for m in archive.getmembers() if m.isfile() and norm_path(m.name) == wanted), None)
             if member is None:
-                raise DrillError(f"File missing from tar archive: {path}")
+                msg = f"File missing from tar archive: {path}"
+                raise DrillError(msg)
             stream = archive.extractfile(member)
             if stream is None:
-                raise DrillError(f"Could not read tar member: {path}")
+                msg = f"Could not read tar member: {path}"
+                raise DrillError(msg)
             with stream:
                 return sha256_stream(stream)
 
@@ -230,14 +243,16 @@ class TarAdapter(Adapter):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 stream = archive.extractfile(member)
                 if stream is None:
-                    raise DrillError(f"Could not read tar member: {path}")
+                    msg = f"Could not read tar member: {path}"
+                    raise DrillError(msg)
                 with stream, target.open("wb") as out:
                     shutil.copyfileobj(stream, out)
                 os.utime(target, (member.mtime, member.mtime))
                 found.add(path)
             missing = wanted - found
             if missing:
-                raise DrillError(f"Files missing from tar archive: {sorted(missing)}")
+                msg = f"Files missing from tar archive: {sorted(missing)}"
+                raise DrillError(msg)
 
 
 class ResticAdapter(Adapter):
@@ -258,10 +273,12 @@ class ResticAdapter(Adapter):
         try:
             snapshots = json.loads(result.stdout)
             if not snapshots:
-                raise DrillError("No restic snapshots found")
-            return str(max(snapshots, key=lambda x,: x.get("time", ""))["id"])
+                msg = "No restic snapshots found"
+                raise DrillError(msg)
+            return str(max(snapshots, key=lambda x: x.get("time", ""))["id"])
         except (ValueError, KeyError, TypeError) as e:
-            raise DrillError("Could not determine latest restic snapshot") from e
+            msg = "Could not determine latest restic snapshot"
+            raise DrillError(msg) from e
 
     def inventory(self) -> tuple[list[Item], str | None]:
 
@@ -290,7 +307,8 @@ class ResticAdapter(Adapter):
                 continue
             items.append(Item(norm_path(str(path)), int(node.get("size", 0)), _parse_time(node.get("mtime"))))
         if not items:
-            raise DrillError("No files parsed from `restic ls --json`; check restic version/output")
+            msg = "No files parsed from `restic ls --json`; check restic version/output"
+            raise DrillError(msg)
         return items, snapshot
 
     def hash_path(self, path: str) -> str:
@@ -332,7 +350,8 @@ class BorgAdapter(Adapter):
             if name:
                 items.append(Item(norm_path(str(name)), int(row.get("size", 0)), _parse_time(row.get("mtime"))))
         if not items:
-            raise DrillError("No files parsed from `borg list --json-lines`")
+            msg = "No files parsed from `borg list --json-lines`"
+            raise DrillError(msg)
         return items, self.archive
 
     def hash_path(self, path: str) -> str:
@@ -360,7 +379,8 @@ class RcloneAdapter(Adapter):
         try:
             rows = json.loads(result.stdout)
         except ValueError as e:
-            raise DrillError("Could not parse rclone lsjson output") from e
+            msg = "Could not parse rclone lsjson output"
+            raise DrillError(msg) from e
         items = [Item(norm_path(str(row["Path"])), int(row.get("Size", 0)), _parse_time(row.get("ModTime"))) for row in rows if row.get("IsDir") is False]
         return items, None
 
@@ -397,13 +417,15 @@ class CommandAdapter(Adapter):
         rows, _ = self.inventory()
         item = next((x for x in rows if norm_path(x.path) == norm_path(path)), None)
         if not item or not item.sha256:
-            raise DrillError(f"Command inventory needs sha256 for {path}")
+            msg = f"Command inventory needs sha256 for {path}"
+            raise DrillError(msg)
         return item.sha256
 
     def restore(self, paths: list[str], dest: Path) -> None:
         template = self.source.get("restore_command")
         if not isinstance(template, list) or not template:
-            raise DrillError("command source requires restore_command as an argv list")
+            msg = "command source requires restore_command as an argv list"
+            raise DrillError(msg)
         argv: list[str] = []
         for token in map(str, template):
             if token == "{paths}":
@@ -423,7 +445,7 @@ def _parse_time(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(str(value)).timestamp()
     except (ValueError, OverflowError):
         return None
 
@@ -431,7 +453,8 @@ def _parse_time(value: Any) -> float | None:
 def make_adapter(source: dict[str, Any], timeout: float) -> Adapter:
     kind = str(source.get("kind", "")).lower()
     if kind not in ADAPTERS:
-        raise DrillError(f"Unsupported source kind: {kind!r}")
+        msg = f"Unsupported source kind: {kind!r}"
+        raise DrillError(msg)
     return ADAPTERS[kind](source, timeout)
 
 
@@ -440,13 +463,16 @@ def read_config(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[s
     try:
         raw = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
-        raise DrillError(f"Could not read config {path}: {e}") from e
+        msg = f"Could not read config {path}: {e}"
+        raise DrillError(msg) from e
     sources = {x["name"]: x for x in raw.get("source", [])}
     drills = {x["name"]: x for x in raw.get("drill", [])}
     if not sources:
-        raise DrillError("Config must define at least one [[source]]")
+        msg = "Config must define at least one [[source]]"
+        raise DrillError(msg)
     if not drills:
-        raise DrillError("Config must define at least one [[drill]]")
+        msg = "Config must define at least one [[drill]]"
+        raise DrillError(msg)
     return sources, drills
 
 
@@ -475,12 +501,12 @@ def choose_sample(items: list[Item], spec: dict[str, Any] | None, seed: int | No
     # largest files, random files, and newest files.
     largest_n = min(int(spec.get("largest", max(1, files * 2 // 5))), files)
     newest_n = min(int(spec.get("newest", max(0, files // 5))), files - largest_n)
-    largest = sorted(items, key=lambda x,: x.size, reverse=True)
+    largest = sorted(items, key=lambda x: x.size, reverse=True)
     for item in largest[:largest_n]:
         chosen[item.path] = item
 
     remaining = [x for x in items if x.path not in chosen]
-    newest = sorted((x for x in remaining if x.mtime is not None), key=lambda x,: x.mtime or 0, reverse=True)
+    newest = sorted((x for x in remaining if x.mtime is not None), key=lambda x: x.mtime or 0, reverse=True)
     for item in newest[:newest_n]:
         chosen[item.path] = item
 
@@ -502,7 +528,8 @@ def acquire_lock(key: str) -> TextIO:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as e:
         handle.close()
-        raise DrillError(f"Another drill is already running for source {key!r}") from e
+        msg = f"Another drill is already running for source {key!r}"
+        raise DrillError(msg) from e
     return handle
 
 
@@ -526,7 +553,8 @@ def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
     try:
         pass
     except ImportError as e:
-        raise DrillError("Signing requires: pip install cryptography") from e
+        msg = "Signing requires: pip install cryptography"
+        raise DrillError(msg) from e
 
     key_data = key_path.read_bytes()
     try:
@@ -537,13 +565,16 @@ def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
             try:
                 raw = bytes.fromhex(raw.decode())
             except (ValueError, UnicodeDecodeError) as e:
-                raise DrillError("Signing key must be PEM or a 32-byte raw/hex Ed25519 key") from e
+                msg = "Signing key must be PEM or a 32-byte raw/hex Ed25519 key"
+                raise DrillError(msg) from e
         if len(raw) != 32:
-            raise DrillError("Raw Ed25519 private key must be exactly 32 bytes")
+            msg = "Raw Ed25519 private key must be exactly 32 bytes"
+            raise DrillError(msg)
         key = Ed25519PrivateKey.from_private_bytes(raw)
 
     if not isinstance(key, Ed25519PrivateKey):
-        raise DrillError("Signing key is not an Ed25519 private key")
+        msg = "Signing key is not an Ed25519 private key"
+        raise DrillError(msg)
     payload = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
     report["signature"] = {"algorithm": "Ed25519", "manifest_sha256": hashlib.sha256(payload).hexdigest(), "signature_b64": __import__("base64").b64encode(key.sign(payload)).decode()}
     return report
@@ -568,10 +599,12 @@ def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *
         all_items, snapshot = adapter.inventory()
         candidates = [x for x in all_items if selected_by_prefix(x.path, drill.get("paths", []))]
         if not candidates:
-            raise DrillError("No files in source matched the drill paths")
+            msg = "No files in source matched the drill paths"
+            raise DrillError(msg)
         sample = choose_sample(candidates, drill.get("sample"))
         if not sample:
-            raise DrillError("Sample selection returned no files")
+            msg = "Sample selection returned no files"
+            raise DrillError(msg)
 
         result["snapshot"] = snapshot
         result["files_selected"] = len(sample)
@@ -658,7 +691,8 @@ def main() -> int:
 
         if args.command == "inventory":
             if args.source_name not in sources:
-                raise DrillError(f"Unknown source: {args.source_name}")
+                msg = f"Unknown source: {args.source_name}"
+                raise DrillError(msg)
             source = sources[args.source_name]
             adapter = make_adapter(source, 3600)
             output = args.output or inventory_path(args.source_name, config_path)
@@ -668,12 +702,14 @@ def main() -> int:
 
         selected = list(drills.values()) if not args.name else [drills[args.name]] if args.name in drills else []
         if not selected:
-            raise DrillError(f"Unknown drill: {args.name}")
+            msg = f"Unknown drill: {args.name}"
+            raise DrillError(msg)
         reports = []
         for drill in selected:
             source_name = drill.get("from")
             if source_name not in sources:
-                raise DrillError(f"Drill {drill['name']} references unknown source {source_name!r}")
+                msg = f"Drill {drill['name']} references unknown source {source_name!r}"
+                raise DrillError(msg)
             report = do_drill(drill, sources[source_name], config_path, json_output=args.json, sign_key=args.sign)
             reports.append(report)
             if args.report and len(selected) == 1:

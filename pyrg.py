@@ -24,9 +24,13 @@ from __future__ import annotations
 import argparse
 import bisect
 from collections import deque
-from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field, replace as dc_replace
+import contextlib
+from dataclasses import (
+    dataclass,
+    field,
+    replace as dc_replace,
+)
 import difflib
 import fnmatch
 import functools
@@ -41,10 +45,16 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
 # fmt: off
 
 # --------------------------------------------------------------------------- #
@@ -575,7 +585,7 @@ def _collect_files(*, paths: list[str], extensions: list[str] | None, types: lis
             extra_ignore_paths.append(fp)
     matcher: IgnoreMatcher | None = None
     if not no_ignore or extra_ignore_paths:
-        matcher = IgnoreMatcher(extra_ignore_paths if extra_ignore_paths else None)
+        matcher = IgnoreMatcher(extra_ignore_paths or None)
     if files_from is not None:
         listed = _read_list_source(files_from)
         search_paths = [p for p in listed if p.strip()]
@@ -731,7 +741,8 @@ def _compile_cached(pat: str, flags: int, engine: str) -> _Pattern:
         _regex_mod = None
     if engine == "regex":
         if _regex_mod is None:
-            raise RuntimeError("regex module not available")
+            msg = "regex module not available"
+            raise RuntimeError(msg)
         return _regex_mod.compile(pat, flags)
     return re.compile(pat, flags)
 
@@ -841,7 +852,7 @@ def _replace_fixed(text: str, needle: str, repl: str, ignore_case: bool) -> str:
     if not needle:
         return text
     if ignore_case:
-        return re.sub(re.escape(needle), lambda _m,: repl, text, flags=re.IGNORECASE)
+        return re.sub(re.escape(needle), lambda _m: repl, text, flags=re.IGNORECASE)
     return text.replace(needle, repl)
 
 
@@ -1170,9 +1181,8 @@ def _read_file_text(path: Path, encoding: str, use_mmap: bool, mmap_threshold: i
     if use_mmap and size >= mmap_threshold:
         import mmap
 
-        with path.open("rb") as raw_fh:
-            with mmap.mmap(raw_fh.fileno(), length=0, access=mmap.ACCESS_READ) as mm:
-                data = mm.read()
+        with path.open("rb") as raw_fh, mmap.mmap(raw_fh.fileno(), length=0, access=mmap.ACCESS_READ) as mm:
+            data = mm.read()
         text = data.decode(effective_encoding, errors="replace")
     else:
         with path.open(encoding=effective_encoding, errors="replace", newline="", buffering=buffer_size) as fh:
@@ -1208,7 +1218,7 @@ def _apply_replacement_to_text(text: str, compiled: _Pattern | None, fixed: str,
         return text, 0
     if ignore_case:
         pat = re.compile(re.escape(fixed), re.IGNORECASE)
-        new_text, n = pat.subn(lambda _m,: replace_template, text)
+        new_text, n = pat.subn(lambda _m: replace_template, text)
         return new_text, n
     new_text = text.replace(fixed, replace_template)
     return new_text, text.count(fixed)
@@ -1312,7 +1322,7 @@ def _colorize_line(line: str, spans: list[tuple[int, int]]) -> str:
     if not spans:
         return line
     chars = list(line)
-    for s, e in sorted(spans, key=lambda x,: x[0], reverse=True):
+    for s, e in sorted(spans, key=lambda x: x[0], reverse=True):
         if 0 <= s <= e <= len(chars):
             chars.insert(e, ANSI_RESET)
             chars.insert(s, ANSI_HIGHLIGHT)
@@ -1382,11 +1392,10 @@ def emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None
                         out_fh.write(f"{prefix}{ANSI_LINE_NO}{lineno}{reset}:{col}{sep}{body}\n")
                     else:
                         out_fh.write(f"{prefix}{lineno}:{col}{sep}{body}\n")
+                elif opts.color:
+                    out_fh.write(f"{prefix}{ANSI_LINE_NO}{lineno}{reset}{sep}{body}\n")
                 else:
-                    if opts.color:
-                        out_fh.write(f"{prefix}{ANSI_LINE_NO}{lineno}{reset}{sep}{body}\n")
-                    else:
-                        out_fh.write(f"{prefix}{lineno}{sep}{body}\n")
+                    out_fh.write(f"{prefix}{lineno}{sep}{body}\n")
             else:
                 out_fh.write(f"{prefix}{body}\n")
 
@@ -1401,16 +1410,12 @@ def _atomic_write(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        try:
+        with contextlib.suppress(OSError):
             shutil.copystat(path, tmp)
-        except OSError:
-            pass
         os.replace(tmp, path)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -1929,12 +1934,12 @@ def _pyrg_command(pattern: str | None = None, paths: list[str] | None = None, re
     files = _collect_files(paths=effective_paths, extensions=extensions, types=types, type_not=type_not, globs=glob_patterns, iglob=iglob, glob_case_insensitive=glob_case_insensitive, excludes=exclude, exclude_dirs=exclude_dirs, hidden=hidden, max_size=max_filesize, max_depth=max_depth, follow=follow, no_ignore=no_ignore, ignore_files=ignore_file, files_from=files_from, require_git=require_git)
 
     if list_files:
-        if sort in ("path",):
+        if sort == "path":
             files.sort(key=str)
         elif sort in ("modified", "accessed", "created"):
             attr = {"modified": "st_mtime", "accessed": "st_atime", "created": "st_ctime"}[sort]
             try:
-                files.sort(key=lambda p,: getattr(p.stat(), attr))
+                files.sort(key=lambda p: getattr(p.stat(), attr))
             except OSError:
                 files.sort(key=str)
             if sortr:
@@ -1954,12 +1959,12 @@ def _pyrg_command(pattern: str | None = None, paths: list[str] | None = None, re
                 out_fh_list.close()
         raise SystemExit(0)
 
-    if sort in ("path",):
+    if sort == "path":
         files.sort(key=str)
     elif sort in ("modified", "accessed", "created"):
         attr = {"modified": "st_mtime", "accessed": "st_atime", "created": "st_ctime"}[sort]
         try:
-            files.sort(key=lambda p,: getattr(p.stat(), attr))
+            files.sort(key=lambda p: getattr(p.stat(), attr))
         except OSError:
             files.sort(key=str)
         if sortr:
@@ -1972,7 +1977,7 @@ def _pyrg_command(pattern: str | None = None, paths: list[str] | None = None, re
 
     out_fh, should_close = _open_output(out_file)
     use_color = _should_color(effective_color, out_fh is sys.stdout) and not json_out and not json_seq
-    effective_heading = heading_flag if heading_flag else (False if no_heading else None)
+    effective_heading = heading_flag or (False if no_heading else None)
     if effective_heading is None:
         effective_heading = use_color and not files_from and with_filename
     if pretty:

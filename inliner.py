@@ -1,6 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 import base64
+import contextlib
 import fnmatch
 import json
 import marshal
@@ -9,6 +11,8 @@ import sys
 import tempfile
 import time
 import zipfile
+
+
 # fmt: off
 
 __version__ = "0.3.0"
@@ -309,10 +313,8 @@ def run_py(cfg):
         with open(tmp_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp_path)
-        except OSError:
-            pass
 
     if cfg.check:
         if not cfg.outfile_path:

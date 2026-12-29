@@ -4,6 +4,7 @@ import argparse
 import ast
 import builtins
 from collections import Counter
+import contextlib
 from dataclasses import dataclass
 import difflib
 from fnmatch import fnmatch
@@ -15,15 +16,26 @@ import signal
 import sys
 import tempfile
 import traceback
-from typing import Any
+from typing import Any, Self
 
 import libcst as cst
 from loguru import logger
+
+
 # fmt: off
 
 try:  # optional: only needed for --progress
     from rich.console import Console
-    from rich.progress import (BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn)
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
+    )
     from rich.text import Text
 
     RICH = True
@@ -374,9 +386,11 @@ def verify(old: bytes, new: bytes, filename: str) -> None:
 
     before, after = keys(a), keys(b)
     if set(before) != set(after):
-        raise ValueError(f"imports lost or invented: {set(before) ^ set(after)}")
+        msg = f"imports lost or invented: {set(before) ^ set(after)}"
+        raise ValueError(msg)
     if ast.dump(_Skeleton().visit(a)) != ast.dump(_Skeleton().visit(b)):
-        raise ValueError("non-import code changed")
+        msg = "non-import code changed"
+        raise ValueError(msg)
 
 
 def transform(data: bytes, filename: str, local: frozenset, force: bool = False) -> tuple[bytes, list, dict, list]:
@@ -455,10 +469,8 @@ def is_excluded(path: Path, root: Path, patterns: list) -> bool:
     if not patterns:
         return False
     candidates = [str(path)]
-    try:
+    with contextlib.suppress(ValueError):
         candidates.append(str(path.relative_to(root)))
-    except ValueError:
-        pass
     return any(fnmatch(c, pat) for pat in patterns for c in candidates)
 
 
@@ -550,7 +562,7 @@ class Reporter:
         text = Text.assemble((f"{level:<8} ", f"{style} bold" if style else ""), (body, style))
         self.progress.console.print(text, highlight=False, soft_wrap=True)
 
-    def __enter__(self) -> "Reporter":
+    def __enter__(self) -> Self:
         logger.remove()
         logger.add(self.args.log, level="ERROR", delay=True, rotation="1 MB")
         self.plain_sink = logger.add(sys.stderr, level="INFO", format=LOG_FORMAT, filter=self._allow)
@@ -580,7 +592,7 @@ class Reporter:
             self.progress.stop()
             self.progress = None
 
-    def __exit__(self, *exc: Any) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()
 
     def result(self, r: Result) -> None:
@@ -653,7 +665,7 @@ def run(jobs: list, workers: int, reporter: Reporter) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Move lazy stdlib imports back to top level.")
-    ap.add_argument("paths", nargs="*", type=Path, default=[Path(".")])
+    ap.add_argument("paths", nargs="*", type=Path, default=[Path()])
     ap.add_argument("--check", action="store_true", help="exit 1 if any file would change")
     ap.add_argument("-d", "--diff", action="store_true", help="show colored diff")
     ap.add_argument("-w", "--write", action="store_true", help="write verified changes")

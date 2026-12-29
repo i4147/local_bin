@@ -79,7 +79,6 @@ import argparse
 import ast
 import builtins
 from collections import Counter
-from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass, field
 from itertools import count, product
@@ -88,11 +87,13 @@ import os
 from pathlib import Path
 import string
 import sys
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from dh import atomic_write
 import libcst as cst
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -101,6 +102,11 @@ logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<gr
 _DeclT = TypeVar("_DeclT", cst.Global, cst.Nonlocal)
 from libcst.helpers import get_full_name_for_node
 from libcst.metadata import ClassScope, MetadataWrapper, ScopeProvider
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 
 __all__: list[str] = ["shorten_names"]
 

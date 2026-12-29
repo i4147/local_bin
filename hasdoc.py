@@ -9,7 +9,6 @@ expressions.
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import partial
@@ -20,6 +19,7 @@ from pathlib import Path
 import re
 import sys
 import tokenize
+from typing import TYPE_CHECKING
 
 import libcst as cst
 from libcst.metadata import PositionProvider
@@ -29,6 +29,12 @@ from rich.panel import Panel
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 DEFAULT_WORKERS: int = 4
@@ -252,7 +258,7 @@ def scan_all(files: Sequence[Path], config: ScanConfig, workers: int, show_progr
 
 def collect_python_files(inputs: Sequence[Path], skip_dirs: frozenset[str], exclude_globs: Sequence[str]) -> list[Path]:
     """Collect python files."""
-    targets = list(inputs) if inputs else [Path(".")]
+    targets = list(inputs) if inputs else [Path()]
     collected: set[Path] = set()
 
     def is_excluded(candidate: Path) -> bool:

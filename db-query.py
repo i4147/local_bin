@@ -9,15 +9,12 @@ plus a driver for server databases.
 """
 
 from __future__ import annotations
-import duckdb
-from sqlalchemy import create_engine
-from sqlalchemy import text
-from io import StringIO
 import argparse
 import csv
 from dataclasses import dataclass, field
 import datetime as dt
 import decimal
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -27,9 +24,14 @@ import sys
 import threading
 import time
 import tomllib
-from typing import Any
+from typing import Any, Self
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
+
+import duckdb
+from sqlalchemy import create_engine, text
+
+
 # fmt: off
 
 try:
@@ -100,7 +102,8 @@ def discover_queries(directory: Path) -> dict[str, QuerySpec]:
     for path in sorted(directory.rglob("*.sql")):
         query = parse_query_file(path)
         if query.name in queries:
-            raise ValueError(f"Duplicate query name {query.name!r}: {path}")
+            msg = f"Duplicate query name {query.name!r}: {path}"
+            raise ValueError(msg)
         queries[query.name] = query
     return queries
 
@@ -122,11 +125,12 @@ def coerce_value(value: str, type_name: str) -> Any:
             return True
         if lowered in {"false", "0", "no", "off"}:
             return False
-        raise ValueError(f"Expected a boolean, got {value!r}")
-    if kind in {"date"}:
+        msg = f"Expected a boolean, got {value!r}"
+        raise ValueError(msg)
+    if kind == "date":
         return dt.date.fromisoformat(value)
     if kind in {"datetime", "timestamp"}:
-        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = dt.datetime.fromisoformat(value)
         return normalize_datetime(parsed)
     return value
 
@@ -161,17 +165,20 @@ def evaluate_default(default: str, type_name: str) -> Any:
     try:
         return coerce_value(raw, type_name)
     except (ValueError, decimal.InvalidOperation):
-        raise ValueError(f"Unsupported default {default!r} for type {type_name!r}; " "use a literal or provide the parameter explicitly.") from None
+        msg = f"Unsupported default {default!r} for type {type_name!r}; " "use a literal or provide the parameter explicitly."
+        raise ValueError(msg) from None
 
 
 def parse_assignments(items: list[str]) -> dict[str, str]:
     result: dict[str, str] = {}
     for item in items:
         if "=" not in item:
-            raise ValueError(f"Expected NAME=VALUE, got {item!r}")
+            msg = f"Expected NAME=VALUE, got {item!r}"
+            raise ValueError(msg)
         name, value = item.split("=", 1)
         if not re.fullmatch(r"[A-Za-z_]\w*", name):
-            raise ValueError(f"Invalid parameter name {name!r}")
+            msg = f"Invalid parameter name {name!r}"
+            raise ValueError(msg)
         result[name] = value
     return result
 
@@ -180,7 +187,8 @@ def resolve_params(query: QuerySpec, assignments: dict[str, str], sql: str) -> d
     used = named_parameters(sql)
     unknown = set(assignments) - (set(query.params) | used)
     if unknown:
-        raise ValueError(f"Unknown parameter(s): {', '.join(sorted(unknown))}")
+        msg = f"Unknown parameter(s): {', '.join(sorted(unknown))}"
+        raise ValueError(msg)
 
     values: dict[str, Any] = {}
     for name in used:
@@ -191,7 +199,8 @@ def resolve_params(query: QuerySpec, assignments: dict[str, str], sql: str) -> d
         elif spec and spec.default is not None:
             values[name] = evaluate_default(spec.default, spec.type)
         else:
-            raise ValueError(f"Missing required parameter: {name}")
+            msg = f"Missing required parameter: {name}"
+            raise ValueError(msg)
 
     return values
 
@@ -254,10 +263,9 @@ def named_parameters(sql: str) -> set[str]:
         elif state == "block_comment":
             if ch == "*" and nxt == "/":
                 state, i = "normal", i + 1
-        elif state == "dollar":
-            if sql.startswith(dollar_tag, i):
-                state = "normal"
-                i += len(dollar_tag) - 1
+        elif state == "dollar" and sql.startswith(dollar_tag, i):
+            state = "normal"
+            i += len(dollar_tag) - 1
         i += 1
     return found
 
@@ -348,13 +356,15 @@ class GuardResult:
 
 def guard_sql(sql: str, dialect: str, write: bool, force: bool, limit: int) -> GuardResult:
     if sqlglot is None:
-        raise RuntimeError("sqlglot is required. Install it with: pip install sqlglot")
+        msg = "sqlglot is required. Install it with: pip install sqlglot"
+        raise RuntimeError(msg)
 
     try:
         trees = sqlglot.parse(sql, read=dialect or None)
         trees = [tree for tree in trees if tree is not None]
         if len(trees) != 1:
-            raise ValueError("A query file must contain exactly one SQL statement.")
+            msg = "A query file must contain exactly one SQL statement."
+            raise ValueError(msg)
         tree = trees[0]
     except Exception as exc:
         print(f"Warning: SQL could not be parsed; safety checks and limit injection " f"were skipped ({exc}). Use --force to explicitly acknowledge this.", file=sys.stderr)
@@ -363,7 +373,8 @@ def guard_sql(sql: str, dialect: str, write: bool, force: bool, limit: int) -> G
     if not write:
         for node in tree.walk():
             if type(node).__name__ in WRITE_NODE_NAMES:
-                raise ValueError(f"Refusing {type(node).__name__} statement without --write.")
+                msg = f"Refusing {type(node).__name__} statement without --write."
+                raise ValueError(msg)
 
     root = tree
     has_limit = isinstance(root, exp.Select) and root.args.get("limit") is not None
@@ -389,7 +400,8 @@ def sqlite_path(url: str) -> str:
         return "/" + url[len("sqlite:////") :]
     if url.startswith("sqlite:///"):
         return url[len("sqlite:///") :]
-    raise ValueError("Expected a sqlite:///... URL")
+    msg = "Expected a sqlite:///... URL"
+    raise ValueError(msg)
 
 
 def duckdb_path(url: str) -> str:
@@ -397,7 +409,8 @@ def duckdb_path(url: str) -> str:
         return ":memory:"
     if url.startswith("duckdb:///"):
         return url[len("duckdb:///") :]
-    raise ValueError("Expected a duckdb:///... URL")
+    msg = "Expected a duckdb:///... URL"
+    raise ValueError(msg)
 
 
 class Database:
@@ -409,7 +422,7 @@ class Database:
         self.transaction: Any = None
         self._timer: threading.Timer | None = None
 
-    def __enter__(self) -> "Database":
+    def __enter__(self) -> Self:
 
         if self.kind == "sqlite":
             self.connection = sqlite3.connect(sqlite_path(self.url or ""), timeout=self.timeout or 5)
@@ -420,7 +433,8 @@ class Database:
             try:
                 pass
             except ImportError:
-                raise RuntimeError("DuckDB is required for file queries. Install it with: " "pip install 'db-query[files]' (or pip install duckdb)") from None
+                msg = "DuckDB is required for file queries. Install it with: " "pip install 'db-query[files]' (or pip install duckdb)"
+                raise RuntimeError(msg) from None
             path = duckdb_path(self.url) if self.url else ":memory:"
             self.connection = duckdb.connect(path)
             if self.timeout:
@@ -431,7 +445,8 @@ class Database:
             try:
                 pass
             except ImportError:
-                raise RuntimeError("SQLAlchemy is required for server databases. Install it with: " "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)") from None
+                msg = "SQLAlchemy is required for server databases. Install it with: " "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)"
+                raise RuntimeError(msg) from None
             self.engine = create_engine(self.url, pool_pre_ping=True)
             self.connection = self.engine.connect().execution_options(stream_results=True)
             self.transaction = self.connection.begin()
@@ -598,7 +613,8 @@ def init_project() -> None:
     query_dir.mkdir(parents=True, exist_ok=True)
     sample = query_dir / "monthly-churn.sql"
     if config.exists() or sample.exists():
-        raise FileExistsError("db-query.toml or queries/monthly-churn.sql already exists.")
+        msg = "db-query.toml or queries/monthly-churn.sql already exists."
+        raise FileExistsError(msg)
     config.write_text('[queries]\ndirectory = "queries"\n\n' "# Set a server URL using an environment variable, for example:\n" "# [database]\n" '# url = "${DATABASE_URL}"\n', encoding="utf-8")
     sample.write_text(SAMPLE_QUERY, encoding="utf-8")
     print("Created db-query.toml and queries/monthly-churn.sql")
@@ -618,7 +634,8 @@ def expand_env(value: str) -> str:
 
         name = match.group(1)
         if name not in os.environ:
-            raise ValueError(f"Environment variable {name} is not set")
+            msg = f"Environment variable {name} is not set"
+            raise ValueError(msg)
         return os.environ[name]
 
     return re.sub(r"\$\{([A-Za-z_]\w*)\}", replace, value)
@@ -641,7 +658,8 @@ def parse_timezone(value: str | None) -> dt.tzinfo | None:
         return dt.timezone.utc if value else None
     match = re.fullmatch(r"([+-])(\d{2}):?(\d{2})", value)
     if not match:
-        raise ValueError("Timezone must be UTC or an offset such as +02:00")
+        msg = "Timezone must be UTC or an offset such as +02:00"
+        raise ValueError(msg)
     sign = 1 if match.group(1) == "+" else -1
     return dt.timezone(sign * dt.timedelta(hours=int(match.group(2)), minutes=int(match.group(3))))
 
@@ -706,7 +724,8 @@ def main(argv: list[str] | None = None) -> int:
         mode = command
         if mode in {"run", "explain"}:
             if not args.arguments:
-                raise ValueError(f"{mode} requires a query name or SQL file path")
+                msg = f"{mode} requires a query name or SQL file path"
+                raise ValueError(msg)
             target, extra_args = args.arguments[0], args.arguments[1:]
             values = parse_assignments(extra_args + args.sets)
             file_path = Path(target)
@@ -715,7 +734,8 @@ def main(argv: list[str] | None = None) -> int:
             elif target in queries:
                 spec = queries[target]
             else:
-                raise ValueError(f"Query or SQL file not found: {target}")
+                msg = f"Query or SQL file not found: {target}"
+                raise ValueError(msg)
         elif command in queries:
             spec = queries[command]
         else:
@@ -736,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({k: str(v) for k, v in params.items()}, indent=2))
             with Database(url, args.timeout) as db:
                 explain_sql = "EXPLAIN " + guarded.sql.rstrip().rstrip(";")
-                cols, rows = db.run(explain_sql, params, max_rows=100)
+                _cols, rows = db.run(explain_sql, params, max_rows=100)
             for row in rows:
                 print(" ".join(display_value(value, tz) for value in row))
             return 0

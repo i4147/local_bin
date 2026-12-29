@@ -20,6 +20,8 @@ import sys
 import tarfile
 from typing import BinaryIO
 import zipfile
+
+
 # fmt: off
 
 BUFFER_SIZE: int = 1024 * 1024
@@ -105,7 +107,8 @@ def zip_kind(info: zipfile.ZipInfo) -> str:
 def read_zip_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> Entry:
     name = normalize_name(info.filename)
     if info.flag_bits & 0x1:
-        raise ArchdiffError(f"encrypted zip entry is not supported: {name}")
+        msg = f"encrypted zip entry is not supported: {name}"
+        raise ArchdiffError(msg)
     kind = zip_kind(info)
     mode_value = (info.external_attr >> 16) & 0xFFFF
     mode = stat.S_IMODE(mode_value) if mode_value else None
@@ -115,7 +118,8 @@ def read_zip_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> Entry:
         with archive.open(info, "r") as stream:
             size, digest = hash_stream(stream)
     except (RuntimeError, OSError, zipfile.BadZipFile) as exc:
-        raise ArchdiffError(f"could not read zip entry {name!r}: {exc}") from exc
+        msg = f"could not read zip entry {name!r}: {exc}"
+        raise ArchdiffError(msg) from exc
 
     return Entry(name, kind, size, digest, mode, when)
 
@@ -140,7 +144,8 @@ def collect_zip(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[st
     except ArchdiffError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
-        raise ArchdiffError(f"cannot read zip archive {path}: {exc}") from exc
+        msg = f"cannot read zip archive {path}: {exc}"
+        raise ArchdiffError(msg) from exc
     return entries, duplicates, "zip"
 
 
@@ -165,7 +170,8 @@ def collect_tar(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[st
                 elif member.isfile():
                     stream = archive.extractfile(member)
                     if stream is None:
-                        raise ArchdiffError(f"could not read tar entry {name!r}")
+                        msg = f"could not read tar entry {name!r}"
+                        raise ArchdiffError(msg)
                     with stream:
                         size, digest = hash_stream(stream)
                     entry = Entry(name, "file", size, digest, member.mode, member.mtime, member.uid, member.gid)
@@ -177,7 +183,8 @@ def collect_tar(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[st
     except ArchdiffError:
         raise
     except (OSError, tarfile.TarError, EOFError) as exc:
-        raise ArchdiffError(f"cannot read tar archive {path}: {exc}") from exc
+        msg = f"cannot read tar archive {path}: {exc}"
+        raise ArchdiffError(msg) from exc
     return entries, duplicates, tar_description(path)
 
 
@@ -206,7 +213,8 @@ def collect_directory(path: Path, only: list[str], ignore: list[str]) -> tuple[d
                     continue
                 entries[relative] = read_directory_entry(full_path, relative)
     except OSError as exc:
-        raise ArchdiffError(f"cannot read directory {path}: {exc}") from exc
+        msg = f"cannot read directory {path}: {exc}"
+        raise ArchdiffError(msg) from exc
     return entries, [], "directory"
 
 
@@ -226,7 +234,8 @@ def read_directory_entry(path: Path, name: str) -> Entry:
             return Entry(name, "file", size, digest, mode, mtime, uid, gid)
         return Entry(name, "other", info.st_size, None, mode, mtime, uid, gid)
     except OSError as exc:
-        raise ArchdiffError(f"cannot read entry {path}: {exc}") from exc
+        msg = f"cannot read entry {path}: {exc}"
+        raise ArchdiffError(msg) from exc
 
 
 def common_prefix(entries: dict[str, Entry]) -> str | None:
@@ -365,7 +374,8 @@ def collect(path: Path, only: list[str], ignore: list[str]):
     if path.is_dir():
         return collect_directory(path, only, ignore)
     if not path.is_file():
-        raise ArchdiffError(f"input does not exist or is not a regular file/directory: {path}")
+        msg = f"input does not exist or is not a regular file/directory: {path}"
+        raise ArchdiffError(msg)
     if zipfile.is_zipfile(path):
         return collect_zip(path, only, ignore)
     try:
@@ -373,7 +383,8 @@ def collect(path: Path, only: list[str], ignore: list[str]):
             return collect_tar(path, only, ignore)
     except (OSError, tarfile.TarError):
         pass
-    raise ArchdiffError(f"unsupported input format: {path} (supported: tar, zip, directory)")
+    msg = f"unsupported input format: {path} (supported: tar, zip, directory)"
+    raise ArchdiffError(msg)
 
 
 def main() -> int:

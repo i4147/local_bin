@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 import ast
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator, Sequence
 from difflib import get_close_matches, unified_diff
 import errno
 import fnmatch
@@ -25,8 +25,12 @@ import token
 import tokenize
 import tomllib
 import types
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 import warnings
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
 # fmt: off
 
 __version__ = "2.2.0"
@@ -141,10 +145,7 @@ def _excluded(path: str, patterns: Sequence[str]) -> bool:
     if not patterns:
         return False
     name = os.path.basename(path)
-    for pattern in patterns:
-        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(name, pattern):
-            return True
-    return False
+    return any(fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(name, pattern) for pattern in patterns)
 
 
 def discover(roots: Sequence[str], *, exclude: Sequence[str] = (), extensions: Sequence[str] = SUFFIXES) -> list[Target]:
@@ -159,7 +160,8 @@ def discover(roots: Sequence[str], *, exclude: Sequence[str] = (), extensions: S
             if not _excluded(path, exclude):
                 found[path] = os.path.getsize(path)
         else:
-            raise ValueError(f"Not a Python source file or directory: {display(path)}")
+            msg = f"Not a Python source file or directory: {display(path)}"
+            raise ValueError(msg)
     while stack:
         directory = stack.pop()
         if directory in seen:
@@ -229,10 +231,12 @@ def _tokenize(source: str) -> tuple[list[Token], list[int]]:
             end_row, end_col = info.end
             append(Token(info.type, info.string, starts[row - 1] + col, starts[end_row - 1] + end_col, row, end_row))
     except SyntaxError as exc:
-        raise InvalidPython(f"Cannot tokenize input{_syntax_report(source, exc)}") from exc
+        msg = f"Cannot tokenize input{_syntax_report(source, exc)}"
+        raise InvalidPython(msg) from exc
     except tokenize.TokenError as exc:
         message, (line, column) = exc.args
-        raise InvalidPython(f"Cannot tokenize input{_error_report(source, message, line, column)}") from exc
+        msg = f"Cannot tokenize input{_error_report(source, message, line, column)}"
+        raise InvalidPython(msg) from exc
     return tokens, starts
 
 
@@ -703,12 +707,12 @@ def _apply(source: str, edits: Sequence[tuple[int, int, str, int]]) -> str:
     for start, end, text, is_insert in ordered:
         if start < position:
             if not is_insert:
-                raise VerificationError("internal error: overlapping edits")
+                msg = "internal error: overlapping edits"
+                raise VerificationError(msg)
             start = position
         parts.append(source[position:start])
         parts.append(text)
-        if end > position:
-            position = end
+        position = max(position, end)
     parts.append(source[position:])
     return "".join(parts)
 
@@ -737,23 +741,28 @@ def _compile(source: str, name: str, stage: str) -> types.CodeType:
     try:
         return compile(source, name, "exec", dont_inherit=True)
     except SyntaxError as exc:
-        raise InvalidPython(f"Invalid {stage}{_syntax_report(source, exc)}") from exc
+        msg = f"Invalid {stage}{_syntax_report(source, exc)}"
+        raise InvalidPython(msg) from exc
     except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
-        raise InvalidPython(f"Cannot validate {stage}: {type(exc).__name__}: {exc}") from exc
+        msg = f"Cannot validate {stage}: {type(exc).__name__}: {exc}"
+        raise InvalidPython(msg) from exc
 
 
 def _verify(source: str, original: types.CodeType, formatted: str, name: str) -> None:
     try:
         new_code = compile(formatted, name, "exec", dont_inherit=True)
     except SyntaxError as exc:
-        raise VerificationError(f"Formatted code is invalid{_syntax_report(formatted, exc)}") from exc
+        msg = f"Formatted code is invalid{_syntax_report(formatted, exc)}"
+        raise VerificationError(msg) from exc
     except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
-        raise VerificationError(f"Cannot validate formatted code: {type(exc).__name__}: {exc}") from exc
+        msg = f"Cannot validate formatted code: {type(exc).__name__}: {exc}"
+        raise VerificationError(msg) from exc
     if _code_equal(original, new_code):
         return
     new_tree = ast.parse(formatted, filename=name)
     if not same_ast(ast.parse(source, filename=name), new_tree):
-        raise VerificationError("Formatted code does not match the original AST")
+        msg = "Formatted code does not match the original AST"
+        raise VerificationError(msg)
 
 
 def format_source(source: str, *, verify: bool = True, name: str = "<source>", changes: Changes | None = None, reasons: list[tuple[int, str]] | None = None, fmt_comments: bool = False) -> str:
@@ -763,7 +772,8 @@ def format_source(source: str, *, verify: bool = True, name: str = "<source>", c
     try:
         tree = ast.parse(source, filename=name)
     except SyntaxError as exc:
-        raise InvalidPython(f"Invalid input{_syntax_report(source, exc)}") from exc
+        msg = f"Invalid input{_syntax_report(source, exc)}"
+        raise InvalidPython(msg) from exc
     entities = _entities(source, tree, tokens, starts)
     if changes is not None:
         edits, entities = _select(edits, starts, tokens, entities, changes)
@@ -791,7 +801,8 @@ def format_bytes(raw: bytes, *, verify: bool = True, name: str = "<file>", chang
         return raw
     data = formatted.encode(encoding)
     if data.decode(encoding) != formatted:
-        raise VerificationError("Rewrite would change the encoding declaration")
+        msg = "Rewrite would change the encoding declaration"
+        raise VerificationError(msg)
     return data
 
 
@@ -803,7 +814,8 @@ def _git(directory: str, *args: str) -> subprocess.CompletedProcess:
 def check_ref(directory: str, ref: str) -> None:
     spec = f"{ref}^{{commit}}"
     if ref.startswith("-") or _git(directory, "rev-parse", "--verify", "--quiet", spec).returncode:
-        raise ValueError(f"--ratchet: {ref!r} is not a commit here (or this is not a git repository)")
+        msg = f"--ratchet: {ref!r} is not a commit here (or this is not a git repository)"
+        raise ValueError(msg)
 
 
 def changed_since(path: str, ref: str) -> Changes | None:
@@ -813,7 +825,8 @@ def changed_since(path: str, ref: str) -> Changes | None:
         return None
     done = _git(directory, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", ref, "--", name)
     if done.returncode:
-        raise OSError(f"git diff failed: {done.stderr.decode('utf-8', 'replace').strip()}")
+        msg = f"git diff failed: {done.stderr.decode('utf-8', 'replace').strip()}"
+        raise OSError(msg)
     lines: set[int] = set()
     gaps: set[int] = set()
     for match in HUNK.finditer(done.stdout):
@@ -832,9 +845,11 @@ def signature(stat_result: os.stat_result) -> tuple[int, ...]:
 
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
     if before.st_nlink > 1:
-        raise OSError("Refusing to break hard links; edit this file separately")
+        msg = "Refusing to break hard links; edit this file separately"
+        raise OSError(msg)
     if not os.access(path, os.W_OK):
-        raise PermissionError("File is not writable")
+        msg = "File is not writable"
+        raise PermissionError(msg)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ifmt-")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -845,7 +860,8 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
             if exc.errno not in (errno.EPERM, errno.ENOTSUP):
                 raise
         if signature(os.lstat(path)) != signature(before):
-            raise OSError("File changed during processing; refusing to overwrite it")
+            msg = "File changed during processing; refusing to overwrite it"
+            raise OSError(msg)
         os.replace(tmp, path)
         tmp = ""
     finally:
@@ -932,7 +948,8 @@ def find_config(start: str) -> tuple[str, dict, str]:
             try:
                 data = _load_toml(own)
             except ValueError as exc:
-                raise ValueError(f"ifmt.toml: {exc}") from exc
+                msg = f"ifmt.toml: {exc}"
+                raise ValueError(msg) from exc
             tool = data.get("tool")
             return own, tool.get("ifmt", {}) if isinstance(tool, dict) else data, current
         project = os.path.join(current, "pyproject.toml")
@@ -955,7 +972,8 @@ def find_config(start: str) -> tuple[str, dict, str]:
 def validate_config(table: object, path: str) -> tuple[dict, list[str]]:
     name = os.path.basename(path)
     if not isinstance(table, dict):
-        raise ValueError(f"{name}: [tool.ifmt] must be a table")
+        msg = f"{name}: [tool.ifmt] must be a table"
+        raise ValueError(msg)
     defaults: dict = {}
     notes: list[str] = []
     for key, value in table.items():
@@ -966,7 +984,8 @@ def validate_config(table: object, path: str) -> tuple[dict, list[str]]:
             continue
         valid, expected = CONFIG_KEYS[key]
         if not valid(value):
-            raise ValueError(f"{name}: '{key}' must be {expected}, got {value!r}")
+            msg = f"{name}: '{key}' must be {expected}, got {value!r}"
+            raise ValueError(msg)
         if key == "verify":
             defaults["no_verify"] = not value
         elif key == "extensions":
@@ -1192,7 +1211,8 @@ def run(roots: Sequence[str]) -> int:
 def positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
-        raise argparse.ArgumentTypeError("must be >= 1")
+        msg = "must be >= 1"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 

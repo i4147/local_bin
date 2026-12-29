@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 import difflib
 import io
@@ -17,10 +16,17 @@ import subprocess
 import sys
 import tarfile
 import textwrap
+from typing import TYPE_CHECKING
 import zipfile
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+
 # fmt: off
 
 logger.remove()
@@ -825,7 +831,7 @@ def _apply_vulture_fixes(path: str, fixes: list[tuple[int, str, str]], mode: str
             continue
         if mode in {"comment-vars", "skip-dirs"}:
             lines[idx] = _comment_out(lines[idx])
-        elif mode == "comment-all" or mode == "remove-all":
+        elif mode in {"comment-all", "remove-all"}:
             lines[idx] = _comment_out(lines[idx], marker=True)
     return original, lines
 
@@ -950,7 +956,7 @@ def _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, s
         new_lines.append(line)
         if inserted:
             continue
-        if last_import != -1 and i == last_import or last_import == -1 and i == docstring_end - 1:
+        if (last_import != -1 and i == last_import) or (last_import == -1 and i == docstring_end - 1):
             new_lines.append(f"from dh import {_REPLACE_FUNC_NAME}\n")
             inserted = True
     if not inserted:

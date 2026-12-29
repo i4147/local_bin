@@ -17,17 +17,18 @@ Requires libcst==1.9.0 and rich.
 """
 
 from __future__ import annotations
-from importlib.metadata import version as pkg_version
-
 import argparse
-import difflib
-import os
-import sys
-import tokenize
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
+import difflib
+from importlib.metadata import version as pkg_version
+import os
 from pathlib import Path
+import sys
+import tokenize
+
+
 # fmt: off
 
 try:

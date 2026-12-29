@@ -19,6 +19,8 @@ import sys
 from typing import Any
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -51,7 +53,7 @@ def decode_text(value: str) -> str:
 
     replacements = {"n": "\n", "N": "\n", ",": ",", ";": ";", ":": ":", "\\": "\\"}
     # (d) Unescape vCard sequences: \n/\N newline, comma, semicolon, colon, backslash.
-    return re.sub(r"\\([nN,;:\\])", lambda match,: replacements[match.group(1)], value)
+    return re.sub(r"\\([nN,;:\\])", lambda match: replacements[match.group(1)], value)
 
 
 def parse_parameters(tokens: list[str]) -> dict[str, list[str]]:
@@ -178,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    input_files = collect_vcf_files(list(args.input) if args.input else [Path(".")])
+    input_files = collect_vcf_files(list(args.input) if args.input else [Path()])
     if not input_files:
         parser.error("no .vcf input files found")
     if args.output is not None and len(input_files) > 1:

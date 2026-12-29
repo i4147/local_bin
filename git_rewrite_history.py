@@ -1,10 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Iterable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
-import datetime as _dt
+import datetime as dt
 import hashlib
 import json
 import os
@@ -13,7 +12,14 @@ import re
 import shutil
 import subprocess
 import sys
-import xml.etree.ElementTree as _ET
+from typing import TYPE_CHECKING
+import xml.etree.ElementTree as ET
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+
 # fmt: off
 
 __all__: list[str] = ["EXIT_ERROR", "EXIT_OK", "EXIT_REFUSED", "EXIT_USAGE", "Consequence", "ExecutionReport", "GitError", "Plan", "Policy", "RemovedBlob", "RewriteRefused", "TagInfo", "Target", "blob_paths", "blob_sizes", "build_consequences", "build_plan", "check_authorization", "classify_secret", "collect_authors", "collect_forge_pull_refs", "collect_tags", "count_commits", "count_objects", "create_mirror_backup", "discover_forge_pull_requests", "execute_plan", "fetch_pull_refs", "first_touch_by_path", "forge_url_from_spec", "git_dir_digest", "is_secret_blob", "is_secret_path", "main", "parse_duration", "parse_i_know", "parse_rename_spec", "parse_signature_status", "parse_size", "prune_old_backups", "render_plan", "resolve_target", "run_git", "scan_removed_blobs", "set_forge_remote", "validate_ref", "verify_fresh_mirror", "write_junit_report"]
@@ -57,41 +63,53 @@ class RewriteRefused(Exception):
 
 def _check_choice(value: str, allowed: Iterable[str], what: str) -> str:
     if value not in tuple(allowed):
-        raise ValueError(f"invalid {what}: {value!r} (expected one of {sorted(allowed)})")
+        msg = f"invalid {what}: {value!r} (expected one of {sorted(allowed)})"
+        raise ValueError(msg)
     return value
 
 
 def validate_ref(ref: str) -> str:
     if not ref:
-        raise ValueError("invalid ref: '' (empty)")
+        msg = "invalid ref: '' (empty)"
+        raise ValueError(msg)
     if ref.startswith("-"):
-        raise ValueError(f"invalid ref: {ref!r} (may not start with '-')")
+        msg = f"invalid ref: {ref!r} (may not start with '-')"
+        raise ValueError(msg)
     if ".." in ref.replace("...", "..") and "..." in ref:
-        raise ValueError(f"invalid ref: {ref!r} (three-dot ranges not supported)")
+        msg = f"invalid ref: {ref!r} (three-dot ranges not supported)"
+        raise ValueError(msg)
     for bad in _REF_BAD_CHARS:
         if bad in ref:
-            raise ValueError(f"invalid ref: {ref!r} (may not contain {bad!r})")
+            msg = f"invalid ref: {ref!r} (may not contain {bad!r})"
+            raise ValueError(msg)
     parts = ref.split("..")
     if len(parts) == 1:
         if not parts[0]:
-            raise ValueError("invalid ref: '' (empty)")
+            msg = "invalid ref: '' (empty)"
+            raise ValueError(msg)
     elif len(parts) == 2:
         if not parts[0] and not parts[1]:
-            raise ValueError(f"invalid ref: {ref!r} (empty range)")
+            msg = f"invalid ref: {ref!r} (empty range)"
+            raise ValueError(msg)
     else:
-        raise ValueError(f"invalid ref: {ref!r} (malformed range)")
+        msg = f"invalid ref: {ref!r} (malformed range)"
+        raise ValueError(msg)
     for side in parts:
         if not side:
             continue
         if "//" in side or side.endswith("/"):
-            raise ValueError(f"invalid ref: {ref!r} (empty path component)")
+            msg = f"invalid ref: {ref!r} (empty path component)"
+            raise ValueError(msg)
         for component in side.split("/"):
             if component in ("", ".", ".."):
-                raise ValueError(f"invalid ref: {ref!r} (path traversal)")
+                msg = f"invalid ref: {ref!r} (path traversal)"
+                raise ValueError(msg)
             if component.endswith(".lock"):
-                raise ValueError(f"invalid ref: {ref!r} ('.lock' suffix)")
+                msg = f"invalid ref: {ref!r} ('.lock' suffix)"
+                raise ValueError(msg)
         if not _REF_SIDE_RE.fullmatch(side):
-            raise ValueError(f"invalid ref: {ref!r} (unexpected characters)")
+            msg = f"invalid ref: {ref!r} (unexpected characters)"
+            raise ValueError(msg)
     return ref
 
 
@@ -101,7 +119,8 @@ _SIZE_RE: re.Pattern[str] = re.compile(r"^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b?)?$"
 def parse_size(text: str) -> int:
     match = _SIZE_RE.match(text.strip().replace(" ", ""))
     if not match:
-        raise ValueError(f"invalid size: {text!r} (expected e.g. 1024, 5M, 1.5G)")
+        msg = f"invalid size: {text!r} (expected e.g. 1024, 5M, 1.5G)"
+        raise ValueError(msg)
     number: float = float(match.group(1))
     exponent = {"": 0, "k": 1, "m": 2, "g": 3, "t": 4}[match.group(2).lower()]
     return int(number * (1024**exponent))
@@ -110,32 +129,38 @@ def parse_size(text: str) -> int:
 _DURATION_RE: re.Pattern[str] = re.compile(r"^(\d+)([smhdw])$", re.IGNORECASE)
 
 
-def parse_duration(text: str) -> _dt.timedelta:
+def parse_duration(text: str) -> dt.timedelta:
     match = _DURATION_RE.match(text.strip())
     if not match:
-        raise ValueError(f"invalid duration: {text!r} (expected e.g. 30d, 48h, 90m)")
-    return _dt.timedelta(seconds=int(match.group(1)) * _DURATION_UNITS[match.group(2).lower()])
+        msg = f"invalid duration: {text!r} (expected e.g. 30d, 48h, 90m)"
+        raise ValueError(msg)
+    return dt.timedelta(seconds=int(match.group(1)) * _DURATION_UNITS[match.group(2).lower()])
 
 
 def parse_i_know(text: str) -> int:
     try:
         count = int(text)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"invalid --i-know count: {text!r}") from exc
+        msg = f"invalid --i-know count: {text!r}"
+        raise ValueError(msg) from exc
     if count < 0:
-        raise ValueError("--i-know count may not be negative")
+        msg = "--i-know count may not be negative"
+        raise ValueError(msg)
     return count
 
 
 def parse_rename_spec(spec: str) -> tuple[str, str]:
     if ":" not in spec:
-        raise ValueError(f"invalid rename spec {spec!r} (need OLD:NEW)")
+        msg = f"invalid rename spec {spec!r} (need OLD:NEW)"
+        raise ValueError(msg)
     old, new = spec.split(":", 1)
     if not old and not new:
-        raise ValueError(f"invalid rename spec {spec!r} (need OLD:NEW)")
+        msg = f"invalid rename spec {spec!r} (need OLD:NEW)"
+        raise ValueError(msg)
     for part in (old, new):
         if part.startswith("/") or ".." in part.split("/"):
-            raise ValueError(f"invalid rename spec {spec!r} (absolute or '..' path)")
+            msg = f"invalid rename spec {spec!r} (absolute or '..' path)"
+            raise ValueError(msg)
     return old, new
 
 
@@ -188,12 +213,15 @@ def run_git(args: Sequence[str], cwd: Path | None = None, *, check: bool = True,
     try:
         proc = subprocess.run(argv, cwd=str(cwd) if cwd is not None else None, input=input_bytes, capture_output=True, env=_git_env(env), timeout=timeout, check=False)
     except FileNotFoundError as exc:
-        raise GitError("git executable not found on PATH") from exc
+        msg = "git executable not found on PATH"
+        raise GitError(msg) from exc
     except subprocess.TimeoutExpired as exc:
-        raise GitError(f"git timed out after {timeout}s", args=argv) from exc
+        msg = f"git timed out after {timeout}s"
+        raise GitError(msg, args=argv) from exc
     if check and proc.returncode != 0:
         stderr = proc.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"git {' '.join(args)} failed ({proc.returncode}): {stderr[:2000]}", args=argv, returncode=proc.returncode, stderr=stderr)
+        msg = f"git {' '.join(args)} failed ({proc.returncode}): {stderr[:2000]}"
+        raise GitError(msg, args=argv, returncode=proc.returncode, stderr=stderr)
     return proc
 
 
@@ -246,11 +274,13 @@ def resolve_target(path: Path, *, allow_worktree: bool = False) -> Target:
         return Target(repo=path, kind="bare", mode="in-place", forge_url=forge_url, warnings=tuple(warnings))
     if _is_git_repo(path):
         if not allow_worktree:
-            raise RewriteRefused(f"refusing to rewrite a working tree: {path}\n" "  History rewriting is only safe inside a fresh bare mirror clone.\n" "  Do this instead:\n" f"    git clone --mirror <forge-url> {path.name}.git\n" f"    rewrite-plan {path.name}.git --analyze <options>\n" f"  (--backup-only {path.name}.git creates a backup but never rewrites; " "--bare overrides detection.)")
+            msg = f"refusing to rewrite a working tree: {path}\n" "  History rewriting is only safe inside a fresh bare mirror clone.\n" "  Do this instead:\n" f"    git clone --mirror <forge-url> {path.name}.git\n" f"    rewrite-plan {path.name}.git --analyze <options>\n" f"  (--backup-only {path.name}.git creates a backup but never rewrites; " "--bare overrides detection.)"
+            raise RewriteRefused(msg)
         remote = run_git(["config", "--get", "remote.forge.url"], path, check=False)
         forge_url = remote.stdout.decode("utf-8", "replace").strip() or None
         return Target(repo=path, kind="worktree", mode="detached", forge_url=forge_url)
-    raise RewriteRefused(f"not a git repository: {path}")
+    msg = f"not a git repository: {path}"
+    raise RewriteRefused(msg)
 
 
 def set_forge_remote(repo: Path, url: str) -> None:
@@ -334,7 +364,7 @@ def fetch_pull_refs(repo: Path, remote: str = "origin") -> None:
 
 def count_objects(repo: Path) -> dict[str, int]:
     proc = run_git(["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"], repo, check=False)
-    counts = {kind: 0 for kind in _OBJECT_KINDS}
+    counts = dict.fromkeys(_OBJECT_KINDS, 0)
     for line in proc.stdout.decode("ascii", "replace").splitlines():
         kind = line.strip()
         if kind in counts:
@@ -344,7 +374,7 @@ def count_objects(repo: Path) -> dict[str, int]:
 
 def count_commits(repo: Path, revs: Sequence[str] | None = None) -> int:
     args = ["rev-list", "--count"]
-    args.extend(revs if revs else ["--all"])
+    args.extend(revs or ["--all"])
     out = _git_text(args, repo)
     return int(out or "0")
 
@@ -372,7 +402,7 @@ def git_dir_digest(repo: Path) -> str:
 
 def collect_authors(repo: Path, revs: Sequence[str] | None = None) -> list[tuple[str, str, int]]:
     args = ["log", r"--format=%an <%ae>"]
-    args.extend(revs if revs else ["--all"])
+    args.extend(revs or ["--all"])
     out = _git_text(args, repo, check=False)
     counts: dict[str, int] = {}
     for line in out.splitlines():
@@ -534,11 +564,13 @@ class Policy:
         _check_choice(self.prune_empty, ("always", "auto", "never"), "prune-empty mode")
         for path in self.remove:
             if not path or path.startswith("/") or ".." in path.split("/"):
-                raise ValueError(f"invalid removal path: {path!r} (relative, no '..')")
+                msg = f"invalid removal path: {path!r} (relative, no '..')"
+                raise ValueError(msg)
         for old, new in self.rename:
             for part in (old, new):
                 if part.startswith("/") or ".." in part.split("/"):
-                    raise ValueError(f"invalid rename path: {part!r} (relative, no '..')")
+                    msg = f"invalid rename path: {part!r} (relative, no '..')"
+                    raise ValueError(msg)
 
     @property
     def is_empty(self) -> bool:
@@ -708,8 +740,8 @@ def build_consequences(target: Target, policy: Policy, *, commits_before: int, r
     return (_consequences_secrets(removed), _consequences_signatures(signed_count, commits_before, policy), _consequences_tags(tags, rewritten_commits), _consequences_pull_requests(pull_refs, gh_prs, gh_status), _consequences_storage(tags, commits_before=commits_before), _consequences_contributors(authors), _consequences_forks(), _consequences_shas(commits_before=commits_before), _consequences_links(policy, removed), _consequences_freshness(target, fresh_result), _consequences_shallow(target))
 
 
-def _stamp(now: _dt.datetime | None = None) -> str:
-    moment = now or _dt.datetime.now(_dt.UTC)
+def _stamp(now: dt.datetime | None = None) -> str:
+    moment = now or dt.datetime.now(dt.UTC)
     return moment.strftime("%Y%m%dT%H%M%SZ")
 
 
@@ -728,7 +760,7 @@ class Plan:
     head_sha: str | None = None
     fresh_url: str | None = None
     stamp: str = field(default_factory=_stamp)
-    created_at: str = field(default_factory=lambda: _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    created_at: str = field(default_factory=lambda: dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     @property
     def blocking(self) -> tuple[Consequence, ...]:
@@ -766,7 +798,8 @@ def forge_url_from_spec(spec: str, *, host_override: str | None = None) -> str:
         return spec
     host, _, path = spec.partition(":")
     if not path or host not in ("github", "gitlab", "bitbucket"):
-        raise ValueError(f"invalid --fresh spec {spec!r}: use FORGE:OWNER/REPO (github|gitlab|bitbucket) or a full URL")
+        msg = f"invalid --fresh spec {spec!r}: use FORGE:OWNER/REPO (github|gitlab|bitbucket) or a full URL"
+        raise ValueError(msg)
     base = {"github": "https://github.com", "gitlab": "https://gitlab.com", "bitbucket": "https://bitbucket.org"}[host if host_override is None else host_override]
     url = f"{base}/{path.strip('/')}"
     return url if url.endswith(".git") else url + ".git"
@@ -809,7 +842,8 @@ def build_plan(target_path: Path, policy: Policy, *, allow_worktree: bool = Fals
     checker = verify_fresh or verify_fresh_mirror
     repo = target.repo
     if fresh_check and not (fresh_url or target.forge_url):
-        raise ValueError("freshness check requested but no forge URL is known (use --fresh FORGE:OWNER/REPO)")
+        msg = "freshness check requested but no forge URL is known (use --fresh FORGE:OWNER/REPO)"
+        raise ValueError(msg)
     revs = [policy.refs] if policy.refs else ["--all"]
     if policy.refs:
         validate_ref(policy.refs)
@@ -914,21 +948,21 @@ def render_plan(plan: Plan, *, command: str = "rewrite-plan") -> str:
 
 
 def write_junit_report(plan: Plan, path: Path) -> Path:
-    suite = _ET.Element("testsuite", {"name": "git-rewrite-history", "tests": str(len(plan.consequences)), "failures": str(len(plan.blocking)), "skipped": str(len(plan.warnings)), "timestamp": plan.created_at})
+    suite = ET.Element("testsuite", {"name": "git-rewrite-history", "tests": str(len(plan.consequences)), "failures": str(len(plan.blocking)), "skipped": str(len(plan.warnings)), "timestamp": plan.created_at})
     for consequence in plan.consequences:
-        case = _ET.SubElement(suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title})
+        case = ET.SubElement(suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title})
         text = "\n".join(consequence.details + ((consequence.remedy,) if consequence.remedy else ()))
         if consequence.severity == "blocking":
-            failure = _ET.SubElement(case, "failure", {"message": consequence.title})
+            failure = ET.SubElement(case, "failure", {"message": consequence.title})
             failure.text = text
         elif consequence.severity == "warning":
-            skipped = _ET.SubElement(case, "skipped", {"message": consequence.title})
+            skipped = ET.SubElement(case, "skipped", {"message": consequence.title})
             skipped.text = text
     if plan.removed:
-        case = _ET.SubElement(suite, "testcase", {"classname": "plan.removed", "name": f"{len(plan.removed)} blob(s) will be removed"})
-    tree = _ET.ElementTree(suite)
+        case = ET.SubElement(suite, "testcase", {"classname": "plan.removed", "name": f"{len(plan.removed)} blob(s) will be removed"})
+    tree = ET.ElementTree(suite)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _ET.indent(tree, space="  ")
+    ET.indent(tree, space="  ")
     tree.write(str(path), encoding="utf-8", xml_declaration=True)
     return path
 
@@ -942,18 +976,22 @@ def check_authorization(plan: Plan, *, acknowledged: int, interactive: bool) -> 
         return
     listing = "\n".join(line for c in blocking for line in c.render())
     if acknowledged <= 0:
-        raise RewriteRefused("refusing: the plan has blocking consequences that must be acknowledged:\n" f"{listing}\n" "Re-run with --i-know --i-know (twice) if you accept them.", plan=plan)
+        msg = "refusing: the plan has blocking consequences that must be acknowledged:\n" f"{listing}\n" "Re-run with --i-know --i-know (twice) if you accept them."
+        raise RewriteRefused(msg, plan=plan)
     if not interactive:
-        raise RewriteRefused("refusing: --i-know cannot be given in a non-interactive session — " "a human must read and accept these consequences:\n" f"{listing}\nRun this command from an interactive terminal.", plan=plan)
+        msg = "refusing: --i-know cannot be given in a non-interactive session — " "a human must read and accept these consequences:\n" f"{listing}\nRun this command from an interactive terminal."
+        raise RewriteRefused(msg, plan=plan)
     if acknowledged < 2:
-        raise RewriteRefused(f"refusing: --i-know given once; this acknowledgement requires it twice:\n{listing}", plan=plan)
+        msg = f"refusing: --i-know given once; this acknowledgement requires it twice:\n{listing}"
+        raise RewriteRefused(msg, plan=plan)
 
 
 def create_mirror_backup(plan: Plan) -> Path:
     plan.target.scratch_root.mkdir(parents=True, exist_ok=True)
     backup = plan.backup_path
     if backup.exists():
-        raise GitError(f"backup path already exists, refusing to overwrite: {backup}")
+        msg = f"backup path already exists, refusing to overwrite: {backup}"
+        raise GitError(msg)
     run_git(["clone", "--mirror", str(plan.target.repo), str(backup)], timeout=1800.0)
     source_refs = _local_refs(plan.target.repo)
     backup_refs = _local_refs(backup)
@@ -964,17 +1002,17 @@ def create_mirror_backup(plan: Plan) -> Path:
     return backup
 
 
-def prune_old_backups(scratch_root: Path, keep: _dt.timedelta, *, now: _dt.datetime | None = None) -> list[Path]:
+def prune_old_backups(scratch_root: Path, keep: dt.timedelta, *, now: dt.datetime | None = None) -> list[Path]:
     pruned: list[Path] = []
     if not scratch_root.is_dir():
         return pruned
-    reference = now or _dt.datetime.now(_dt.UTC)
+    reference = now or dt.datetime.now(dt.UTC)
     for child in sorted(scratch_root.iterdir()):
         match = re.fullmatch(r"backup-(\d{8}T\d{6}Z)", child.name)
         if not match or not child.is_dir():
             continue
         try:
-            made = _dt.datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=_dt.UTC)
+            made = dt.datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.UTC)
         except ValueError:
             continue
         if reference - made > keep:
@@ -1037,7 +1075,7 @@ class ExecutionReport:
         return "\n".join(lines)
 
 
-def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None = None, filter_repo: str = "git-filter-repo", keep_backup: _dt.timedelta | None = None, prune_backups: bool = False, timeout: float = 1800.0) -> ExecutionReport:
+def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None = None, filter_repo: str = "git-filter-repo", keep_backup: dt.timedelta | None = None, prune_backups: bool = False, timeout: float = 1800.0) -> ExecutionReport:
     if interactive is None:
         interactive = sys.stdin.isatty()
     check_authorization(plan, acknowledged=acknowledged, interactive=interactive)
@@ -1047,18 +1085,22 @@ def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None 
     backup = create_mirror_backup(plan)
     scratch = plan.scratch_path
     if scratch.exists():
-        raise GitError(f"scratch path already exists: {scratch}")
+        msg = f"scratch path already exists: {scratch}"
+        raise GitError(msg)
     run_git(["clone", "--mirror", str(plan.target.repo), str(scratch)], timeout=timeout)
     args = plan.policy.filter_repo_args(target_dir=scratch)
     command = ("git filter-repo", *args[1:])
     try:
         proc = subprocess.run([executable, *args[1:]], cwd=str(scratch), capture_output=True, env=_git_env(), timeout=timeout, check=False)
     except OSError as exc:
-        raise GitError(f"could not execute {executable!r}: {exc}\n{FILTER_REPO_INSTALL_HINT}", args=command) from exc
+        msg = f"could not execute {executable!r}: {exc}\n{FILTER_REPO_INSTALL_HINT}"
+        raise GitError(msg, args=command) from exc
     except subprocess.TimeoutExpired as exc:
-        raise GitError(f"git-filter-repo timed out after {timeout}s; backup preserved at {backup}", args=command) from exc
+        msg = f"git-filter-repo timed out after {timeout}s; backup preserved at {backup}"
+        raise GitError(msg, args=command) from exc
     if proc.returncode != 0:
-        raise GitError(f"git-filter-repo failed ({proc.returncode}); the source mirror is untouched, " f"backup at {backup}\n{proc.stderr.decode('utf-8', 'replace').strip()[:4000]}", args=command, returncode=proc.returncode, stderr=proc.stderr.decode("utf-8", "replace"))
+        msg = f"git-filter-repo failed ({proc.returncode}); the source mirror is untouched, " f"backup at {backup}\n{proc.stderr.decode('utf-8', 'replace').strip()[:4000]}"
+        raise GitError(msg, args=command, returncode=proc.returncode, stderr=proc.stderr.decode("utf-8", "replace"))
     fsck = run_git(["fsck", "--full", "--no-dangling"], scratch, check=False)
     fsck_output = (fsck.stdout + fsck.stderr).decode("utf-8", "replace").strip()
     warnings: list[str] = []
@@ -1068,7 +1110,8 @@ def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None 
         warnings.append(f"{plan.signed_count} commit signature(s) were dropped — re-sign only if your policy requires it")
     report = ExecutionReport(plan=plan, backup=backup, scratch=scratch, command=command, commits_before=plan.commits_before, commits_after=count_commits(scratch, ["--all"]), objects_before=plan.objects_before, objects_after=count_objects(scratch), fsck_ok=fsck.returncode == 0, fsck_output=fsck_output, tag_map=tuple(_tag_map(plan)), authors_after=tuple(collect_authors(scratch)), warnings=tuple(warnings))
     if fsck.returncode != 0:
-        raise GitError(f"post-rewrite `git fsck --full` failed; do not use this scratch clone " f"(backup preserved at {backup})\n{fsck_output[:4000]}")
+        msg = f"post-rewrite `git fsck --full` failed; do not use this scratch clone " f"(backup preserved at {backup})\n{fsck_output[:4000]}"
+        raise GitError(msg)
     pruned: tuple[Path, ...] = ()
     if keep_backup is not None:
         pruned = tuple(prune_old_backups(plan.target.scratch_root, keep_backup))
@@ -1130,7 +1173,8 @@ def _policy_from_args(args: argparse.Namespace) -> Policy:
     renames = tuple(parse_rename_spec(spec) for spec in args.rename)
     replace_text = Path(args.replace_text).expanduser() if args.replace_text else None
     if replace_text is not None and not replace_text.is_file():
-        raise ValueError(f"--replace-text file not found: {replace_text}")
+        msg = f"--replace-text file not found: {replace_text}"
+        raise ValueError(msg)
     refs = validate_ref(args.refs) if args.refs else None
     return Policy(remove=tuple(args.remove), bigger_than=bigger, rename=renames, subdirectory_filter=args.subdirectory_filter, replace_text=replace_text, prune_empty=args.prune_empty, refs=refs, acknowledge_signatures=args.acknowledge_signatures)
 
@@ -1175,7 +1219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = build_plan(target_path, policy, allow_worktree=bool(args.backup_only or args.bare), fresh_check=args.fresh is not None, fresh_url=fresh_url)
 
         if args.i_know > 0 and not sys.stdin.isatty():
-            raise RewriteRefused("--i-know refuses to run without a terminal: a human must see the consequences first.", plan=plan)
+            msg = "--i-know refuses to run without a terminal: a human must see the consequences first."
+            raise RewriteRefused(msg, plan=plan)
 
         sys.stdout.write(render_plan(plan) + "\n")
 

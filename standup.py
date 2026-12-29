@@ -11,6 +11,7 @@ The GitHub CLI (gh) is optional.
 from __future__ import annotations
 import argparse
 import concurrent.futures
+import contextlib
 from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta, timezone
 import fnmatch
@@ -24,6 +25,8 @@ import subprocess
 import tempfile
 from typing import Any
 from urllib.parse import urlsplit
+
+
 # fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
@@ -205,10 +208,12 @@ def parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime:
         minute = int(minute_text or 0)
         if meridiem:
             if not 1 <= hour <= 12 or minute > 59:
-                raise ValueError(f"Invalid time: {value}")
+                msg = f"Invalid time: {value}"
+                raise ValueError(msg)
             hour = (hour % 12) + (12 if meridiem == "pm" else 0)
         elif hour > 23 or minute > 59:
-            raise ValueError(f"Invalid time: {value}")
+            msg = f"Invalid time: {value}"
+            raise ValueError(msg)
         day = now.date() - timedelta(days=1) if day_word == "yesterday" else now.date()
         return datetime.combine(day, time(hour, minute), tzinfo=local_tz)
 
@@ -219,7 +224,8 @@ def parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime:
         hour = int(hour_text)
         minute = int(minute_text or 0)
         if not 1 <= hour <= 12 or minute > 59:
-            raise ValueError(f"Invalid time: {value}")
+            msg = f"Invalid time: {value}"
+            raise ValueError(msg)
         hour = (hour % 12) + (12 if meridiem == "pm" else 0)
         return datetime.combine(now.date(), time(hour, minute), tzinfo=local_tz)
 
@@ -233,16 +239,18 @@ def parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime:
 
     # ISO-8601 datetime; a naive value is interpreted in the local timezone.
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError as exc:
-        raise ValueError(f"Unsupported --since value {value!r}. Try 'yesterday', 'yesterday 18:00', '9am', or an ISO-8601 datetime.") from exc
+        msg = f"Unsupported --since value {value!r}. Try 'yesterday', 'yesterday 18:00', '9am', or an ISO-8601 datetime."
+        raise ValueError(msg) from exc
     return parsed.replace(tzinfo=local_tz) if parsed.tzinfo is None else parsed
 
 
 def parse_window(value: str) -> timedelta:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(m|min|minutes?|h|hours?|d|days?)\s*", value, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(m|min|minutes?|h|hours?|d|days?)\s*", value, re.IGNORECASE)
     if not match:
-        raise ValueError("Invalid --window. Use a value such as 24h, 90m, or 2d.")
+        msg = "Invalid --window. Use a value such as 24h, 90m, or 2d."
+        raise ValueError(msg)
     amount = float(match.group(1))
     unit = match.group(2).casefold()
     seconds = amount * (60 if unit in {"m", "min", "minute", "minutes"} else 3600 if unit in {"h", "hour", "hours"} else 86400)
@@ -330,10 +338,8 @@ def save_state(path: Path, state: dict[str, list[str]]) -> None:
             file.write("\n")
         os.replace(temporary, path)
     except OSError:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temporary)
-        except OSError:
-            pass
 
 
 def markdown_escape(text: str) -> str:

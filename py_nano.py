@@ -8,6 +8,7 @@ Nano-like terminal Python editor and debugger.
 from __future__ import annotations
 import ast
 import bdb
+import contextlib
 from dataclasses import dataclass
 import json
 import os
@@ -17,12 +18,15 @@ import sys
 import threading
 import time
 from typing import Any
+
+
 # fmt: off
 
 try:
     import curses
 except ImportError as exc:
-    raise SystemExit("This script requires curses.") from exc
+    msg = "This script requires curses."
+    raise SystemExit(msg) from exc
 
 DEFAULT_NANORC: str = r"""#set backup
 set saveonexit
@@ -127,9 +131,8 @@ class TextBuffer:
             return False
         pos, deleted, inserted = self.undo_stack.pop()
         self.set_pos(pos)
-        if inserted:
-            if len(inserted) <= len(self.buf.left):
-                del self.buf.left[len(inserted) :]
+        if inserted and len(inserted) <= len(self.buf.left):
+            del self.buf.left[len(inserted) :]
 
         if deleted:
             self.buf.left.extend(deleted)
@@ -141,9 +144,8 @@ class TextBuffer:
             return False
         pos, deleted, inserted = self.redo_stack.pop()
         self.set_pos(pos)
-        if deleted:
-            if len(deleted) <= len(self.buf.left):
-                del self.buf.left[-len(deleted) :]
+        if deleted and len(deleted) <= len(self.buf.left):
+            del self.buf.left[-len(deleted) :]
         if inserted:
             self.buf.left.extend(inserted)
         self.undo_stack.append((pos, deleted, inserted))
@@ -226,7 +228,7 @@ class PythonDebugger(bdb.Bdb):
         self.paused.clear()
 
     def user_exception(self, frame: Any, exc_info: Any) -> None:
-        typ, value, tb = exc_info
+        typ, value, _tb = exc_info
         values = self.snapshot(frame)
         values["<exception>"] = f"{typ.__name__}: {value}"
         stop = PythonStop(filename=frame.f_code.co_filename, lineno=frame.f_lineno, event="exception", frame_values=values, locals_before=dict(self.previous_locals), locals_after=dict(values))
@@ -289,10 +291,8 @@ class NanoPythonEditor:
             self.history = self.history_file.read_text(encoding="utf-8").splitlines()
 
     def save_history(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.history_file.write_text("\n".join(self.history[-500:]), encoding="utf-8")
-        except OSError:
-            pass
 
     def save_position(self) -> None:
         if not self.filename:
@@ -415,11 +415,10 @@ class NanoPythonEditor:
 
     def insert_char(self, char: str) -> None:
         line, col = self.line_col()
-        if char == "\n":
-            if self.autoindent and col:
-                current = self.lines()[line]
-                indent = current[: len(current) - len(current.lstrip(" "))]
-                char += indent
+        if char == "\n" and self.autoindent and col:
+            current = self.lines()[line]
+            indent = current[: len(current) - len(current.lstrip(" "))]
+            char += indent
         self.buffer.insert(char)
         self.modified = True
         self.status = "Modified"
@@ -618,8 +617,7 @@ class NanoPythonEditor:
         lines = text.split("\n")
         line, col = self.line_col()
 
-        if line < self.top_line:
-            self.top_line = line
+        self.top_line = min(self.top_line, line)
         if line >= self.top_line + editor_h:
             self.top_line = line - editor_h + 1
 
@@ -704,9 +702,8 @@ class NanoPythonEditor:
                 continue
 
             if isinstance(key, str) and key == "\x18":  # Ctrl-X
-                if self.modified:
-                    if not self.save():
-                        continue
+                if self.modified and not self.save():
+                    continue
                 self.save_position()
                 self.save_history()
                 break
@@ -779,12 +776,12 @@ class NanoPythonEditor:
                 _, col = self.line_col()
                 self.buffer.set_pos(self.buffer.pos() - col)
             elif key == curses.KEY_END:
-                line, col = self.line_col()
+                _line, col = self.line_col()
                 next_nl = self.buffer.text().find("\n", self.buffer.pos())
                 if next_nl < 0:
                     next_nl = len(self.buffer.text())
                 self.buffer.set_pos(next_nl)
-            elif key == curses.KEY_BACKSPACE or key == "\b":
+            elif key in (curses.KEY_BACKSPACE, "\x08"):
                 self.buffer.backspace()
                 self.modified = True
             elif key == curses.KEY_DC:

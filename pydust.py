@@ -13,6 +13,7 @@ apparent size.
 from __future__ import annotations
 import argparse
 from collections import defaultdict
+import contextlib
 from dataclasses import dataclass, field
 import json
 import os
@@ -22,6 +23,8 @@ import shutil
 import stat
 import sys
 from typing import Any, Iterator
+
+
 # fmt: off
 
 __version__ = "0.1.0"
@@ -52,14 +55,16 @@ def allocated_size(st: os.stat_result, apparent: bool) -> int:
 
 
 def parse_size(value: str) -> int:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kmgtpe]?i?b?)?\s*", value, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kmgtpe]?i?b?)?\s*", value, re.IGNORECASE)
     if not match:
-        raise argparse.ArgumentTypeError(f"invalid size: {value!r}")
+        msg = f"invalid size: {value!r}"
+        raise argparse.ArgumentTypeError(msg)
     number = float(match.group(1))
     unit = (match.group(2) or "b").lower()
     powers = {"": 1, "b": 1, "k": 1000, "kb": 1000, "m": 1000 ** 2, "mb": 1000 ** 2, "g": 1000 ** 3, "gb": 1000 ** 3, "t": 1000 ** 4, "tb": 1000 ** 4, "ki": 1024, "kib": 1024, "mi": 1024 ** 2, "mib": 1024 ** 2, "gi": 1024 ** 3, "gib": 1024 ** 3, "ti": 1024 ** 4, "tib": 1024 ** 4}
     if unit not in powers:
-        raise argparse.ArgumentTypeError(f"unknown size unit: {unit}")
+        msg = f"unknown size unit: {unit}"
+        raise argparse.ArgumentTypeError(msg)
     return int(number * powers[unit])
 
 
@@ -121,14 +126,15 @@ def read_paths(args: argparse.Namespace) -> list[Path]:
         data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
         chunks = data.split(b"\0") if args.files0_from else data.splitlines()
         paths.extend(Path(os.fsdecode(item)) for item in chunks if item)
-    return paths or [Path(".")]
+    return paths or [Path()]
 
 
 def compile_patterns(items: list[str], option: str) -> list[re.Pattern[str]]:
     try:
         return [re.compile(item) for item in items]
     except re.error as exc:
-        raise SystemExit(f"dust: invalid {option} regex: {exc}") from exc
+        msg = f"dust: invalid {option} regex: {exc}"
+        raise SystemExit(msg) from exc
 
 
 def scan_root(root_path: Path, args: argparse.Namespace, includes: list[re.Pattern[str]], excludes: list[re.Pattern[str]], seen_inodes: set[tuple[int, int]], root_dev: int | None) -> Entry:
@@ -191,9 +197,8 @@ def scan_root(root_path: Path, args: argparse.Namespace, includes: list[re.Patte
                     # Keep directories so a matching descendant can still be found.
                     if not is_dir:
                         continue
-                if any(pattern.search(rel) for pattern in excludes):
-                    if not is_dir:
-                        continue
+                if any(pattern.search(rel) for pattern in excludes) and not is_dir:
+                    continue
                 if not is_dir and size < args.min_size:
                     continue
                 if not args.apparent_size and not args.filecount and not args.dereference_links:
@@ -319,8 +324,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except BrokenPipeError:
-        try:
+        with contextlib.suppress(OSError):
             sys.stdout.close()
-        except OSError:
-            pass
         raise SystemExit(0)

@@ -15,18 +15,20 @@ Config typo hints are printed for pyproject.toml [tool.black] keys.
 """
 
 from __future__ import annotations
-import tomllib
-
 import argparse
+import contextlib
+from dataclasses import dataclass, field
 import difflib
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
-from pathlib import Path
+import tomllib
 from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
+
+
 # fmt: off
 
 try:
@@ -45,7 +47,7 @@ except ImportError:
 @dataclass
 class PlusConfig:
     line_length: int = 120
-    target_versions: Set = field(default_factory=set)
+    target_versions: set = field(default_factory=set)
     string_normalization: bool = True
     preview: bool = False
     ratchet: Optional[str] = None
@@ -84,7 +86,7 @@ class FormatCache:
     def __init__(self, path: Path, mode_hash: str) -> None:
         self.path = path
         self.mode_hash = mode_hash
-        self.data: Dict[str, dict] = {}
+        self.data: dict[str, dict] = {}
         if path.exists():
             try:
                 loaded = json.loads(path.read_text())
@@ -103,10 +105,8 @@ class FormatCache:
         self.data[str(file.resolve())] = {"mode_hash": self.mode_hash, "output_hash": output_hash}
 
     def save(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.path.write_text(json.dumps({"version": CACHE_VERSION, "entries": self.data}, indent=2, sort_keys=True))
-        except OSError:
-            pass
 
 
 # =============================================================================
@@ -114,7 +114,7 @@ class FormatCache:
 # =============================================================================
 
 
-def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
+def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]:
     """Return 0-indexed, half-open [start, end) ranges of lines *added* in
     `file` relative to `git_ref`. Returns None if git fails."""
     try:
@@ -123,7 +123,7 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
         return None
     if result.returncode != 0:
         return None
-    ranges: List[Tuple[int, int]] = []
+    ranges: list[tuple[int, int]] = []
     for line in result.stdout.splitlines():
         m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
         if not m:
@@ -136,15 +136,12 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
     return ranges
 
 
-def _overlaps(ranges: Sequence[Tuple[int, int]], start: int, end: int) -> bool:
+def _overlaps(ranges: Sequence[tuple[int, int]], start: int, end: int) -> bool:
     """True if any [s, e) in ranges intersects [start, end)."""
-    for s, e in ranges:
-        if s < end and e > start:
-            return True
-    return False
+    return any(s < end and e > start for s, e in ranges)
 
 
-def apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]]) -> str:
+def apply_ratchet(original: str, formatted: str, ranges: list[tuple[int, int]]) -> str:
     """Splice Black's output into original only where it overlaps ratchet ranges.
 
     Trade-off: if Black joins/splits lines across a ratchet boundary, the whole
@@ -154,7 +151,7 @@ def apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]]) 
     fmt_lines = formatted.splitlines(keepends=True)
 
     sm = difflib.SequenceMatcher(None, orig_lines, fmt_lines, autojunk=False)
-    out: List[str] = []
+    out: list[str] = []
     pos = 0
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":
@@ -181,8 +178,8 @@ def unified_diff(original: str, formatted: str, filename: str) -> str:
     return "".join(difflib.unified_diff(original.splitlines(keepends=True), formatted.splitlines(keepends=True), fromfile=f"a/{filename}", tofile=f"b/{filename}"))
 
 
-def _classify(orig_slice: List[str], fmt_slice: List[str]) -> List[str]:
-    reasons: List[str] = []
+def _classify(orig_slice: list[str], fmt_slice: list[str]) -> list[str]:
+    reasons: list[str] = []
     if len(fmt_slice) > len(orig_slice):
         reasons.append(f"split ({len(orig_slice)}→{len(fmt_slice)} lines)")
     elif len(fmt_slice) < len(orig_slice):
@@ -215,7 +212,7 @@ def explain_diff(original: str, formatted: str) -> str:
     orig_lines = original.splitlines(keepends=True)
     fmt_lines = formatted.splitlines(keepends=True)
     sm = difflib.SequenceMatcher(None, orig_lines, fmt_lines, autojunk=False)
-    out: List[str] = []
+    out: list[str] = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":
             continue
@@ -233,7 +230,7 @@ def explain_diff(original: str, formatted: str) -> str:
 # =============================================================================
 
 # Keys Black accepts in [tool.black] (from black.parse_pyproject_toml)
-BLACK_CONFIG_KEYS: Set[str] = {"line-length", "target-version", "skip-string-normalization", "skip-magic-trailing-comma", "preview", "unstable", "enable-unstable-feature", "exclude", "extend-exclude", "force-exclude", "include", "extend-include", "required-version", "workers", "color", "diff", "check", "quiet", "verbose", "fast", "safe", "jupyter", "python-cell-magics", "pyi", "ipynb"}
+BLACK_CONFIG_KEYS: set[str] = {"line-length", "target-version", "skip-string-normalization", "skip-magic-trailing-comma", "preview", "unstable", "enable-unstable-feature", "exclude", "extend-exclude", "force-exclude", "include", "extend-include", "required-version", "workers", "color", "diff", "check", "quiet", "verbose", "fast", "safe", "jupyter", "python-cell-magics", "pyi", "ipynb"}
 
 
 def validate_config(path: Path) -> None:

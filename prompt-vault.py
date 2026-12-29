@@ -36,6 +36,8 @@ from typing import Any
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+
+
 # fmt: off
 
 try:
@@ -50,7 +52,8 @@ class VaultError(Exception):
 
 def require_yaml() -> None:
     if yaml is None:
-        raise VaultError("YAML support requires PyYAML: python -m pip install pyyaml")
+        msg = "YAML support requires PyYAML: python -m pip install pyyaml"
+        raise VaultError(msg)
 
 
 def load_yaml(text: str, where: str) -> dict[str, Any]:
@@ -58,18 +61,21 @@ def load_yaml(text: str, where: str) -> dict[str, Any]:
     try:
         value = yaml.safe_load(text) or {}
     except Exception as exc:
-        raise VaultError(f"Invalid YAML in {where}: {exc}") from exc
+        msg = f"Invalid YAML in {where}: {exc}"
+        raise VaultError(msg) from exc
     if not isinstance(value, dict):
-        raise VaultError(f"{where} must contain a YAML mapping")
+        msg = f"{where} must contain a YAML mapping"
+        raise VaultError(msg)
     return value
 
 
 def split_front_matter(text: str) -> tuple[dict[str, Any], str]:
     if not text.startswith("---"):
         return {}, text
-    match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.S)
+    match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)
     if not match:
-        raise VaultError("Unclosed YAML front matter in prompt.md")
+        msg = "Unclosed YAML front matter in prompt.md"
+        raise VaultError(msg)
     return load_yaml(match.group(1), "prompt.md"), text[match.end() :]
 
 
@@ -96,7 +102,7 @@ def display_value(value: Any) -> str:
 
 
 class Renderer:
-    TOKEN = re.compile(r"{{\s*(.*?)\s*}}", re.S)
+    TOKEN = re.compile(r"{{\s*(.*?)\s*}}", re.DOTALL)
     INCLUDE = re.compile(r"^>\s*(.+?)\s*$")
     VARIABLE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?::-([\s\S]*))?$")
 
@@ -114,28 +120,34 @@ class Renderer:
             if include_match:
                 relative = Path(include_match.group(1))
                 if relative.is_absolute():
-                    raise VaultError("Include paths must be relative")
+                    msg = "Include paths must be relative"
+                    raise VaultError(msg)
                 path = (self.root / relative).resolve()
                 if not path.is_relative_to(self.root):
-                    raise VaultError(f"Include escapes prompt directory: {relative}")
+                    msg = f"Include escapes prompt directory: {relative}"
+                    raise VaultError(msg)
                 if path in stack:
                     chain = " -> ".join(p.name for p in (*stack, path))
-                    raise VaultError(f"Include cycle detected: {chain}")
+                    msg = f"Include cycle detected: {chain}"
+                    raise VaultError(msg)
                 try:
                     included = path.read_text(encoding="utf-8")
                 except OSError as exc:
-                    raise VaultError(f"Cannot read include {relative}: {exc}") from exc
+                    msg = f"Cannot read include {relative}: {exc}"
+                    raise VaultError(msg) from exc
                 return self._render(included, values, (*stack, path))
 
             variable_match = self.VARIABLE.match(token)
             if not variable_match:
-                raise VaultError(f"Invalid template expression {{{{{token}}}}}")
+                msg = f"Invalid template expression {{{{{token}}}}}"
+                raise VaultError(msg)
             name, default = variable_match.groups()
             if name in values:
                 return display_value(values[name])
             if default is not None:
                 return default
-            raise VaultError(f"Missing template variable: {name}")
+            msg = f"Missing template variable: {name}"
+            raise VaultError(msg)
 
         return self.TOKEN.sub(replace, text)
 
@@ -166,10 +178,12 @@ def discover_prompts(root: Path) -> list[str]:
 def load_prompt(root: Path, name: str) -> Prompt:
     directory = (root / name).resolve()
     if not directory.is_relative_to(root.resolve()):
-        raise VaultError("Invalid prompt name")
+        msg = "Invalid prompt name"
+        raise VaultError(msg)
     path = directory / "prompt.md"
     if not path.is_file():
-        raise VaultError(f"Prompt not found: {name} (looked for {path})")
+        msg = f"Prompt not found: {name} (looked for {path})"
+        raise VaultError(msg)
     front, body = split_front_matter(path.read_text(encoding="utf-8"))
     meta_path = directory / "meta.yaml"
     meta = load_yaml(meta_path.read_text(encoding="utf-8"), str(meta_path)) if meta_path.exists() else {}
@@ -182,7 +196,8 @@ def read_case(prompt: Prompt, case_path: Path) -> tuple[str, str | None, list[di
     try:
         input_text = case_path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise VaultError(f"Cannot read case {case_path}: {exc}") from exc
+        msg = f"Cannot read case {case_path}: {exc}"
+        raise VaultError(msg) from exc
     expected_path = case_path.with_name(case_path.stem + ".expected.md")
     expected = expected_path.read_text(encoding="utf-8") if expected_path.exists() else None
     config_path = case_path.with_suffix(".yaml")
@@ -191,7 +206,8 @@ def read_case(prompt: Prompt, case_path: Path) -> tuple[str, str | None, list[di
         config = load_yaml(config_path.read_text(encoding="utf-8"), str(config_path))
         assertions = config.get("assertions", [])
         if not isinstance(assertions, list):
-            raise VaultError(f"{config_path}: assertions must be a list")
+            msg = f"{config_path}: assertions must be a list"
+            raise VaultError(msg)
     return input_text, expected, assertions
 
 
@@ -222,7 +238,8 @@ def provider_completion(model_spec: str, system: str, user: str, temperature: fl
     elif provider in ("openai", "openai-compatible"):
         key = os.environ.get("OPENAI_API_KEY")
         if not key:
-            raise VaultError("Set OPENAI_API_KEY to use the OpenAI-compatible provider")
+            msg = "Set OPENAI_API_KEY to use the OpenAI-compatible provider"
+            raise VaultError(msg)
         base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         payload = {"model": model, "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}], "temperature": temperature, "max_tokens": max_tokens}
         if stop:
@@ -231,22 +248,26 @@ def provider_completion(model_spec: str, system: str, user: str, temperature: fl
     elif provider == "anthropic":
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
-            raise VaultError("Set ANTHROPIC_API_KEY to use Anthropic")
+            msg = "Set ANTHROPIC_API_KEY to use Anthropic"
+            raise VaultError(msg)
         payload = {"model": model, "max_tokens": max_tokens, "temperature": temperature, "system": system, "messages": [{"role": "user", "content": user}]}
         if stop:
             payload["stop_sequences"] = stop
         request = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}, method="POST")
     else:
-        raise VaultError(f"Unknown provider in model {model_spec!r}")
+        msg = f"Unknown provider in model {model_spec!r}"
+        raise VaultError(msg)
 
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:1000]
-        raise VaultError(f"{provider} HTTP {exc.code}: {detail}") from exc
+        msg = f"{provider} HTTP {exc.code}: {detail}"
+        raise VaultError(msg) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise VaultError(f"Could not reach {provider}: {exc}") from exc
+        msg = f"Could not reach {provider}: {exc}"
+        raise VaultError(msg) from exc
 
     if provider == "ollama":
         text = data.get("message", {}).get("content", "")
@@ -282,7 +303,7 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
                 detail = "exact output match"
             elif kind == "regex":
                 pattern = str(check["pattern"])
-                passed = re.search(pattern, output, re.S) is not None
+                passed = re.search(pattern, output, re.DOTALL) is not None
                 detail = f"matches /{pattern}/"
             elif kind == "json":
                 parsed = json.loads(output)
@@ -291,7 +312,8 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
                     try:
                         from jsonschema import validate
                     except ImportError as exc:
-                        raise VaultError("JSON Schema checks require: python -m pip install jsonschema") from exc
+                        msg = "JSON Schema checks require: python -m pip install jsonschema"
+                        raise VaultError(msg) from exc
                     validate(parsed, schema)
                 passed, detail = True, "valid JSON" + (" and schema" if schema else "")
             elif kind == "length":
@@ -317,12 +339,14 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
                 indicators = {"en": {"the", "and", "is", "are", "this", "that", "with"}, "es": {"el", "la", "los", "las", "que", "una", "con"}, "fr": {"le", "la", "les", "une", "des", "est", "avec"}, "de": {"der", "die", "das", "und", "ist", "mit", "ein"}}
                 vocabulary = indicators.get(language)
                 if vocabulary is None:
-                    raise VaultError(f"Language heuristic supports en/es/fr/de, not {language}")
+                    msg = f"Language heuristic supports en/es/fr/de, not {language}"
+                    raise VaultError(msg)
                 hits = sum(word in vocabulary for word in words)
                 passed = hits > 0
                 detail = f"heuristic detected {hits} {language} indicator words (estimate)"
             else:
-                raise VaultError(f"Unknown assertion type: {kind!r}")
+                msg = f"Unknown assertion type: {kind!r}"
+                raise VaultError(msg)
         except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
             detail = f"assertion error: {exc}"
             passed = False
@@ -418,7 +442,8 @@ def print_results(rows: list[dict[str, Any]], json_output: bool = False) -> None
 def execute_eval(prompt: Prompt, models: list[str], supplied: dict[str, Any], temperature: float, concurrency: int, cache_path: Path, no_cache: bool) -> list[dict[str, Any]]:
     cases = case_files(prompt)
     if not cases:
-        raise VaultError(f"No cases found in {prompt.directory / 'cases'}")
+        msg = f"No cases found in {prompt.directory / 'cases'}"
+        raise VaultError(msg)
     tasks = [(case, model) for case in cases for model in models]
     rows: list[dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -434,7 +459,8 @@ def git(*args: str, cwd: Path) -> str:
         return result.stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         detail = getattr(exc, "stderr", "") or str(exc)
-        raise VaultError(f"Git command failed: {detail.strip()}") from exc
+        msg = f"Git command failed: {detail.strip()}"
+        raise VaultError(msg) from exc
 
 
 def prompt_git_path(prompt: Prompt) -> str:
@@ -465,7 +491,8 @@ def command_run(args: argparse.Namespace) -> int:
     for item in args.set:
         key, sep, value = item.partition("=")
         if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
-            raise VaultError(f"Expected -s name=value, got {item!r}")
+            msg = f"Expected -s name=value, got {item!r}"
+            raise VaultError(msg)
         supplied[key] = parse_value(value)
     model = args.model or str(prompt.meta.get("model", "ollama:llama3.1:8b"))
     row = run_one(prompt, case_path, model, supplied, args.temperature if args.temperature is not None else float(prompt.meta.get("temperature", 0)), not args.no_cache, args.cache)
@@ -484,7 +511,8 @@ def command_eval(args: argparse.Namespace) -> int:
     for item in args.set:
         key, sep, value = item.partition("=")
         if not sep:
-            raise VaultError(f"Expected -s name=value, got {item!r}")
+            msg = f"Expected -s name=value, got {item!r}"
+            raise VaultError(msg)
         supplied[key] = parse_value(value)
     rows = execute_eval(prompt, models, supplied, args.temperature, args.concurrency, args.cache, args.no_cache)
     baseline = None
@@ -492,7 +520,8 @@ def command_eval(args: argparse.Namespace) -> int:
         try:
             baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise VaultError(f"Cannot read baseline JSON {args.baseline}: {exc}") from exc
+            msg = f"Cannot read baseline JSON {args.baseline}: {exc}"
+            raise VaultError(msg) from exc
         attach_drift(rows, baseline)
     print_results(rows)
     if args.report:
@@ -532,11 +561,13 @@ def command_diff(args: argparse.Namespace) -> int:
 def command_promote(args: argparse.Namespace) -> int:
     prompt = load_prompt(args.prompts, args.name)
     if not re.fullmatch(r"v[0-9A-Za-z._-]+", args.to):
-        raise VaultError("--to must look like v4 or v4.1")
+        msg = "--to must look like v4 or v4.1"
+        raise VaultError(msg)
     tag = f"{prompt.name}/{args.to}"
     tags = git("tag", "--list", tag, cwd=Path.cwd())
     if tags:
-        raise VaultError(f"Git tag already exists: {tag}")
+        msg = f"Git tag already exists: {tag}"
+        raise VaultError(msg)
     meta_path = prompt.directory / "meta.yaml"
     text = meta_path.read_text(encoding="utf-8") if meta_path.exists() else ""
     if re.search(r"(?m)^version\s*:", text):

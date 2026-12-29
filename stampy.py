@@ -6,6 +6,8 @@ import random
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
+
+
 # fmt: off
 
 DEFAULT_FONT = Path.home() / ".termux" / "font.ttf"
@@ -20,7 +22,8 @@ def random_color() -> tuple[int, int, int]:
 
 def split_text(txt: str) -> tuple[str, str]:
     if len(txt) != 4:
-        raise ValueError(f"text must be exactly 4 characters, got {len(txt)}: {txt!r}")
+        msg = f"text must be exactly 4 characters, got {len(txt)}: {txt!r}"
+        raise ValueError(msg)
     return txt[0::2][::-1], txt[1::2][::-1]
 
 
@@ -28,16 +31,19 @@ def parse_color(value: str) -> tuple[int, int, int]:
     try:
         parts = tuple(int(p) for p in value.split(","))
     except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid color {value!r}; expected 'R,G,B' with integers")
+        msg = f"invalid color {value!r}; expected 'R,G,B' with integers"
+        raise argparse.ArgumentTypeError(msg)
     if len(parts) != 3 or not all(0 <= c <= 255 for c in parts):
-        raise argparse.ArgumentTypeError(f"invalid color {value!r}; expected 3 integers in [0, 255]")
+        msg = f"invalid color {value!r}; expected 3 integers in [0, 255]"
+        raise argparse.ArgumentTypeError(msg)
     return parts
 
 
 def font_path_arg(value: str) -> Path:
     path = Path(value).expanduser()
     if not path.is_file():
-        raise argparse.ArgumentTypeError(f"font file not found: {path}")
+        msg = f"font file not found: {path}"
+        raise argparse.ArgumentTypeError(msg)
     return path
 
 

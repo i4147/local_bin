@@ -43,21 +43,22 @@ Python 3.8+.
 """
 
 from __future__ import annotations
-import ast
-import math
-
 import argparse
+import ast
+from collections import defaultdict
+from datetime import datetime
 import difflib
 import hashlib
 import html
+from itertools import combinations
 import json
+import math
+from pathlib import Path
 import re
 import sys
 import time
-from collections import defaultdict
-from datetime import datetime
-from itertools import combinations
-from pathlib import Path
+
+
 # fmt: off
 
 # ----------------------------------------------------------------------------
@@ -78,7 +79,7 @@ def normalize(text: str) -> list:
     lines = []
     for raw in text.splitlines():
         s = raw.strip()
-        if not s or s.startswith("#") or s.startswith('"""') or s.startswith("'''"):
+        if not s or s.startswith(("#", '"""', "'''")):
             continue
         s = _comment_re.sub("", s)
         s = re.sub(r"\s+", " ", s).lower()

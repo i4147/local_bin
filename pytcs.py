@@ -1,9 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Copy a file's contents to the Termux clipboard using
-termux-clipboard-set.
-
-"""
+"""Copy a file's contents to the Termux clipboard using termux-clipboard-set."""
 
 from __future__ import annotations
 

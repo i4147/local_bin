@@ -8,18 +8,23 @@ langdetect.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Iterator
 import json
 import multiprocessing
 from pathlib import Path
 import sys
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dh import is_binary
 import gcld3
 from langdetect import DetectorFactory, detect_langs
 import pycld2 as cld2
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+
 # fmt: off
 
 DetectorFactory.seed = 0

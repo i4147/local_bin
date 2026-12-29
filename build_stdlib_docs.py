@@ -15,11 +15,7 @@ Usage:
 """
 
 from __future__ import annotations
-from weasyprint import HTML
-from xhtml2pdf import pisa
-import pdfkit
 import argparse
-from collections.abc import Sequence
 from datetime import datetime
 import importlib
 import os
@@ -27,8 +23,18 @@ from pathlib import Path
 import pydoc
 import sys
 import sysconfig
+from typing import TYPE_CHECKING
 
 from loguru import logger
+import pdfkit
+from weasyprint import HTML
+from xhtml2pdf import pisa
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()

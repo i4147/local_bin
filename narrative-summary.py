@@ -21,6 +21,8 @@ import sys
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
+
+
 # fmt: off
 
 try:
@@ -43,7 +45,7 @@ class Fact:
 
 
 def is_secret_key(key: str) -> bool:
-    return bool(re.search(r"password|passwd|token|secret|private.?key|credential", key, re.I))
+    return bool(re.search(r"password|passwd|token|secret|private.?key|credential", key, re.IGNORECASE))
 
 
 def looks_high_entropy(value: Any) -> bool:
@@ -110,10 +112,12 @@ def parse_file(filename: str) -> tuple[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ValueError(f"Cannot read {filename}: {exc}") from exc
+        msg = f"Cannot read {filename}: {exc}"
+        raise ValueError(msg) from exc
 
     if "{{" in raw or "}}" in raw:
-        raise ValueError(f"{filename} appears to contain Helm templates; run 'helm template' first.")
+        msg = f"{filename} appears to contain Helm templates; run 'helm template' first."
+        raise ValueError(msg)
 
     suffix = path.suffix.lower()
     if suffix == ".toml":
@@ -122,21 +126,25 @@ def parse_file(filename: str) -> tuple[str, Any]:
         try:
             return raw, tomllib.loads(raw)
         except Exception as exc:
-            raise ValueError(f"Invalid TOML in {filename}: {exc}") from exc
+            msg = f"Invalid TOML in {filename}: {exc}"
+            raise ValueError(msg) from exc
 
-    if suffix in (".json",):
+    if suffix == ".json":
         try:
             return raw, json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON in {filename}: {exc}") from exc
+            msg = f"Invalid JSON in {filename}: {exc}"
+            raise ValueError(msg) from exc
 
     if suffix in (".yaml", ".yml") or raw.lstrip().startswith(("---", "%YAML")):
         if yaml is None:
-            raise ValueError("YAML support requires PyYAML: python -m pip install PyYAML")
+            msg = "YAML support requires PyYAML: python -m pip install PyYAML"
+            raise ValueError(msg)
         try:
             docs = list(yaml.safe_load_all(raw))
         except Exception as exc:
-            raise ValueError(f"Invalid YAML in {filename}: {exc}") from exc
+            msg = f"Invalid YAML in {filename}: {exc}"
+            raise ValueError(msg) from exc
         docs = [doc for doc in docs if doc is not None]
         return raw, docs[0] if len(docs) == 1 else docs
 
@@ -144,11 +152,13 @@ def parse_file(filename: str) -> tuple[str, Any]:
         return raw, json.loads(raw)
     except json.JSONDecodeError:
         if yaml is None:
-            raise ValueError("Could not parse input as JSON. YAML support requires PyYAML.")
+            msg = "Could not parse input as JSON. YAML support requires PyYAML."
+            raise ValueError(msg)
         try:
             docs = [d for d in yaml.safe_load_all(raw) if d is not None]
         except Exception as exc:
-            raise ValueError(f"Could not parse {filename}: {exc}") from exc
+            msg = f"Could not parse {filename}: {exc}"
+            raise ValueError(msg) from exc
         return raw, docs[0] if len(docs) == 1 else docs
 
 
@@ -359,7 +369,7 @@ def extract_app(data: Any) -> list[Fact]:
             continue
 
         if lower in APP_KEYS:
-            label, template, section = APP_KEYS[lower]
+            _label, template, section = APP_KEYS[lower]
             safe = safe_value(value, key)
             add(facts, path, lower, safe, template.format(value=scalar(safe)), section)
 
@@ -492,7 +502,7 @@ def render_diff(changes: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-STOP_WORDS: set[str] = {"a", "an", "and", "are", "as", "at", "be", "between", "by", "configured", "does", "for", "from", "has", "have", "in", "is", "it", "may", "no", "of", "on", "or", "the", "this", "to", "with", "what", "which", "will", "not", "there", "set", "present", "object", "array", "response", "key", "keys", "value", "values", "item", "items", "includes", "include", "contains", "range", "numeric", "values", "runs", "uses", "service", "container", "replicas", "configured", "enabled", "disabled", "secret-looking", "setting", "settings", "resource", "limits", "requests", "policy", "internal-only", "between", "configured", "configured", "configured"}
+STOP_WORDS: set[str] = {"a", "an", "and", "are", "as", "at", "be", "between", "by", "configured", "does", "for", "from", "has", "have", "in", "is", "it", "may", "no", "of", "on", "or", "the", "this", "to", "with", "what", "which", "will", "not", "there", "set", "present", "object", "array", "response", "key", "keys", "value", "values", "item", "items", "includes", "include", "contains", "range", "numeric", "runs", "uses", "service", "container", "replicas", "enabled", "disabled", "secret-looking", "setting", "settings", "resource", "limits", "requests", "policy", "internal-only"}
 
 
 def polish_is_grounded(sentence: str, facts: list[Fact]) -> bool:
@@ -511,7 +521,8 @@ def polish(facts: list[Fact]) -> str | None:
     """Send only extracted facts to an OpenAI-compatible chat-completions endpoint."""
     api_key = os.getenv("NARRATE_OPENAI_API_KEY")
     if not api_key:
-        raise ValueError("--polish requires NARRATE_OPENAI_API_KEY")
+        msg = "--polish requires NARRATE_OPENAI_API_KEY"
+        raise ValueError(msg)
     model = os.getenv("NARRATE_MODEL", "gpt-4o-mini")
     endpoint = os.getenv("NARRATE_API_URL", "https://api.openai.com/v1/chat/completions")
     payload = {"model": model, "temperature": 0, "messages": [{"role": "system", "content": ("Rewrite the supplied fact objects as concise stakeholder prose. " "Use only claims directly supported by those facts. Do not add " "recommendations or assumptions. Return prose only.")}, {"role": "user", "content": json.dumps([f.as_dict() for f in sorted_facts(facts)])}]}
@@ -520,7 +531,8 @@ def polish(facts: list[Fact]) -> str | None:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = json.loads(response.read().decode())
     except (urllib.error.URLError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Polish request failed: {exc}") from exc
+        msg = f"Polish request failed: {exc}"
+        raise ValueError(msg) from exc
 
     text = result["choices"][0]["message"]["content"]
     accepted = []

@@ -16,6 +16,8 @@ import signal
 import sys
 import time
 from typing import Any, Iterable, Set
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -61,10 +63,7 @@ def should_ignore(path: Path, ignore_patterns: Iterable[str], dest: Path) -> boo
         pass
 
     name = path.name
-    for pat in ignore_patterns:
-        if path.match(pat) or name == pat:
-            return True
-    return False
+    return any(path.match(pat) or name == pat for pat in ignore_patterns)
 
 
 def copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool, dry_run: bool) -> None:

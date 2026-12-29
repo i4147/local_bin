@@ -22,6 +22,8 @@ import tempfile
 import time
 from typing import Any
 from urllib.parse import quote
+
+
 # fmt: off
 
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
@@ -45,7 +47,7 @@ def sniff_format(path: Path) -> str:
         return "empty"
     if header.startswith(SQLITE_MAGIC):
         return "SQLite"
-    if header.startswith(b"PK\x03\x04") or header.startswith(b"PK\x05\x06"):
+    if header.startswith((b"PK\x03\x04", b"PK\x05\x06")):
         return "Zip"
     if header.startswith(b"\x7fELF"):
         return "ELF"
@@ -112,7 +114,8 @@ def normalize_schema(sql: str | None) -> str:
 def duration_seconds(value: str) -> float:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd])\s*", value.lower())
     if not match:
-        raise argparse.ArgumentTypeError("duration must look like 30d, 12h, 15m, or 30s")
+        msg = "duration must look like 30d, 12h, 15m, or 30s"
+        raise argparse.ArgumentTypeError(msg)
     amount = float(match.group(1))
     multiplier = {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
     return amount * multiplier

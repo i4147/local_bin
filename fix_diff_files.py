@@ -8,6 +8,8 @@ import sys
 from typing import Iterable, Iterator, Optional
 
 from dh import cprint
+
+
 # fmt: off
 
 SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
@@ -24,7 +26,7 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
     minus = []
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
-        if not (SHEBANG in line):
+        if SHEBANG not in line:
             continue
         if not line.startswith("-"):
             out.append(line)
@@ -32,7 +34,7 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
             minus.append(line)
 
     if not out:
-        return
+        return None
     r = randbelow(255)
     g = randbelow(255)
     b = randbelow(255)
@@ -47,13 +49,13 @@ def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
     cprint("".join(out), color=(r, g, b))
     ans = input()
     if ans != "y":
-        return
+        return None
     try:
         path.write_text("".join(out), encoding="utf-8")
     except OSError as exc:
-        return
+        return None
 
-    return
+    return None
 
 
 def collect_files(paths: list[str]) -> list[Path]:

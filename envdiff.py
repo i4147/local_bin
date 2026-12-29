@@ -18,8 +18,6 @@ determine the cause of a failure.
 """
 
 from __future__ import annotations
-import tomllib
-import tomli
 import argparse
 from dataclasses import dataclass
 from enum import IntEnum
@@ -29,7 +27,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 from typing import Any
+
+import tomli
+
+
 # fmt: off
 
 
@@ -115,7 +118,8 @@ def normalize_package_name(name: str) -> str:
 def _add_package(packages: dict[str, str], name: str, version: str, where: str) -> None:
     normalized = normalize_package_name(name)
     if normalized in packages:
-        raise EnvDiffError(f"{where}: duplicate package name after normalization: {name!r}")
+        msg = f"{where}: duplicate package name after normalization: {name!r}"
+        raise EnvDiffError(msg)
     packages[normalized] = version
 
 
@@ -131,7 +135,8 @@ def _parse_requirements(text: str, source: str) -> dict[str, str]:
         line = re.split(r"\s+#", line, maxsplit=1)[0].strip()
         match = _REQUIREMENT_RE.fullmatch(line)
         if match is None:
-            raise EnvDiffError(f"{source}:{line_number}: unsupported requirement syntax; " "expected an exact pin such as 'requests==2.31.0'")
+            msg = f"{source}:{line_number}: unsupported requirement syntax; " "expected an exact pin such as 'requests==2.31.0'"
+            raise EnvDiffError(msg)
         name, version = match.groups()
         _add_package(packages, name, version, f"{source}:{line_number}")
 
@@ -148,7 +153,8 @@ def _load_toml_module() -> Any:
 
             return tomli
         except ModuleNotFoundError as exc:
-            raise EnvDiffError("Reading poetry.lock on Python 3.10 requires 'tomli'; install it with: python -m pip install tomli") from exc
+            msg = "Reading poetry.lock on Python 3.10 requires 'tomli'; install it with: python -m pip install tomli"
+            raise EnvDiffError(msg) from exc
 
 
 def _parse_poetry_lock(text: str, source: str) -> dict[str, str]:
@@ -156,19 +162,23 @@ def _parse_poetry_lock(text: str, source: str) -> dict[str, str]:
     try:
         data = toml.loads(text)
     except Exception as exc:
-        raise EnvDiffError(f"{source}: invalid TOML: {exc}") from exc
+        msg = f"{source}: invalid TOML: {exc}"
+        raise EnvDiffError(msg) from exc
 
     entries = data.get("package")
     if not isinstance(entries, list):
-        raise EnvDiffError(f"{source}: expected Poetry lock data with one or more '[[package]]' entries")
+        msg = f"{source}: expected Poetry lock data with one or more '[[package]]' entries"
+        raise EnvDiffError(msg)
 
     packages: dict[str, str] = {}
     for index, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
-            raise EnvDiffError(f"{source}: package entry {index} is not a table")
+            msg = f"{source}: package entry {index} is not a table"
+            raise EnvDiffError(msg)
         name, version = entry.get("name"), entry.get("version")
         if not isinstance(name, str) or not name or not isinstance(version, str) or not version:
-            raise EnvDiffError(f"{source}: package entry {index} needs non-empty string 'name' and 'version' fields")
+            msg = f"{source}: package entry {index} needs non-empty string 'name' and 'version' fields"
+            raise EnvDiffError(msg)
         _add_package(packages, name, version, f"{source}: package entry {index}")
 
     return packages
@@ -179,13 +189,15 @@ def _read_file(path_text: str) -> Snapshot:
     source = str(path)
 
     if not path.is_file():
-        raise EnvDiffError(f"{source}: file does not exist or is not a regular file")
+        msg = f"{source}: file does not exist or is not a regular file"
+        raise EnvDiffError(msg)
 
     filename = path.name.lower()
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
-        raise EnvDiffError(f"{source}: cannot read UTF-8 input: {exc}") from exc
+        msg = f"{source}: cannot read UTF-8 input: {exc}"
+        raise EnvDiffError(msg) from exc
 
     if filename == "poetry.lock":
         packages = _parse_poetry_lock(text, source)
@@ -194,7 +206,8 @@ def _read_file(path_text: str) -> Snapshot:
         packages = _parse_requirements(text, source)
         format_name = "requirements-style file"
     else:
-        raise EnvDiffError(f"{source}: unsupported file format. Supported formats are " "pinned requirements-style .txt/.in/.requirements files and " "Poetry files named exactly 'poetry.lock'.")
+        msg = f"{source}: unsupported file format. Supported formats are " "pinned requirements-style .txt/.in/.requirements files and " "Poetry files named exactly 'poetry.lock'."
+        raise EnvDiffError(msg)
 
     return Snapshot(source=source, packages=packages, python=None, limitations=(f"Parsed as {format_name}; Python version and implementation are not recorded in this snapshot.",))
 
@@ -206,7 +219,8 @@ def _interpreter_path(environment: Path) -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    raise EnvDiffError(f"{environment}: could not find a Python interpreter (expected bin/python or Scripts/python.exe)")
+    msg = f"{environment}: could not find a Python interpreter (expected bin/python or Scripts/python.exe)"
+    raise EnvDiffError(msg)
 
 
 def _subprocess_environment() -> dict[str, str]:
@@ -220,19 +234,23 @@ def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
 
     environment = Path(path_text)
     if not environment.is_dir():
-        raise EnvDiffError(f"{environment}: virtual environment directory not found")
+        msg = f"{environment}: virtual environment directory not found"
+        raise EnvDiffError(msg)
 
     interpreter = _interpreter_path(environment)
     try:
         result = subprocess.run([str(interpreter), "-I", "-c", _INSPECTION_SCRIPT], check=False, capture_output=True, text=True, timeout=timeout, env=_subprocess_environment())
     except subprocess.TimeoutExpired as exc:
-        raise EnvDiffError(f"{interpreter}: inspection timed out after {timeout:g} seconds") from exc
+        msg = f"{interpreter}: inspection timed out after {timeout:g} seconds"
+        raise EnvDiffError(msg) from exc
     except OSError as exc:
-        raise EnvDiffError(f"{interpreter}: could not start interpreter: {exc}") from exc
+        msg = f"{interpreter}: could not start interpreter: {exc}"
+        raise EnvDiffError(msg) from exc
 
     if result.returncode != 0:
         detail = result.stderr.strip() or "no error output"
-        raise EnvDiffError(f"{interpreter}: inspection failed with exit code {result.returncode}: {detail}")
+        msg = f"{interpreter}: inspection failed with exit code {result.returncode}: {detail}"
+        raise EnvDiffError(msg)
 
     try:
         payload: Any = json.loads(result.stdout)
@@ -240,25 +258,30 @@ def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
         version = payload["version"]
         distributions = payload["packages"]
         if not isinstance(implementation, str) or not isinstance(version, str):
-            raise ValueError("invalid Python implementation or version")
+            msg = "invalid Python implementation or version"
+            raise ValueError(msg)
         if not isinstance(distributions, list):
-            raise ValueError("invalid package list")
+            msg = "invalid package list"
+            raise ValueError(msg)
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-        raise EnvDiffError(f"{interpreter}: inspection returned invalid data: {exc}") from exc
+        msg = f"{interpreter}: inspection returned invalid data: {exc}"
+        raise EnvDiffError(msg) from exc
 
     packages: dict[str, str] = {}
     for index, distribution in enumerate(distributions, start=1):
         if not isinstance(distribution, dict):
-            raise EnvDiffError(f"{interpreter}: invalid distribution record {index}")
+            msg = f"{interpreter}: invalid distribution record {index}"
+            raise EnvDiffError(msg)
         name, package_version = distribution.get("name"), distribution.get("version")
         if not isinstance(name, str) or not name:
             # Some metadata may omit a name; skip it rather than invent one.
             continue
         if not isinstance(package_version, str):
-            raise EnvDiffError(f"{interpreter}: distribution {name!r} has no valid version")
+            msg = f"{interpreter}: distribution {name!r} has no valid version"
+            raise EnvDiffError(msg)
         _add_package(packages, name, package_version, str(interpreter))
 
-    return Snapshot(source=f"virtual environment: {environment}", packages=packages, python=PythonInfo(implementation=implementation, version=version), limitations=("Package inventory comes from importlib.metadata; editable or " "otherwise incomplete distribution metadata may not be represented.",))
+    return Snapshot(source=f"virtual environment: {environment}", packages=packages, python=PythonInfo(implementation=implementation, version=version), limitations=(("Package inventory comes from importlib.metadata; editable or " "otherwise incomplete distribution metadata may not be represented."),))
 
 
 def _compare(left: Snapshot, right: Snapshot) -> Comparison:
@@ -314,7 +337,7 @@ def _format_text(comparison: Comparison) -> str:
                 lines.append(f"  {item.name}: {item.left_version} -> {item.right_version}")
 
     total = len(comparison.added) + len(comparison.removed) + len(comparison.changed)
-    lines.extend(["", f"Summary: {total} package difference(s) " f"({len(comparison.added)} added, {len(comparison.removed)} removed, " f"{len(comparison.changed)} version-changed).", "Hint: Differences are candidates to investigate, not proof of cause.", "", "Limitations:"])
+    lines.extend(["", (f"Summary: {total} package difference(s) " f"({len(comparison.added)} added, {len(comparison.removed)} removed, " f"{len(comparison.changed)} version-changed)."), "Hint: Differences are candidates to investigate, not proof of cause.", "", "Limitations:"])
     for side, snapshot in (("left", comparison.left), ("right", comparison.right)):
         for limitation in snapshot.limitations:
             lines.append(f"  {side}: {limitation}")

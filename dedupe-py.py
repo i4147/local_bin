@@ -6,9 +6,6 @@ Find duplicated Python definitions and optionally strip them.
 """
 
 from __future__ import annotations
-from dh import atomic_write
-import astor
-from rich.table import Table
 import argparse
 import ast
 import collections
@@ -18,9 +15,13 @@ from pathlib import Path
 import sys
 from typing import Any, Final, cast
 
-from dh import MAX_WORKERS
+import astor
+from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 from rich.console import Console
+from rich.table import Table
+
+
 # fmt: off
 
 logger.remove()
@@ -125,7 +126,7 @@ def analyze_files(root: Path, min_files: int, exclude: list[str], files: list[Pa
         unique_paths: list[str] = list(set(paths))
         if len(unique_paths) >= min_files:
             repeated.append({"type": key[0], "name": key[1], "source": source_map[key], "count": len(unique_paths), "files": unique_paths})
-    repeated.sort(key=lambda item,: item["count"], reverse=True)
+    repeated.sort(key=lambda item: item["count"], reverse=True)
     return repeated
 
 

@@ -20,6 +20,8 @@ import subprocess
 import sys
 import time
 from typing import Any, Iterable
+
+
 # fmt: off
 
 __version__ = "2.4.7"

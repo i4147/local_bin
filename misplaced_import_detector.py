@@ -1,20 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/env python
-import ast
+from __future__ import annotations
 import argparse
+import ast
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timezone
 import difflib
 import json
+from pathlib import Path
 import shutil
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import List, Tuple, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 import libcst as cst
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from rich.text import Text
+
 
 console = Console()
 
@@ -69,7 +71,7 @@ def get_nested_imports_ast(file_path: Path) -> bool:
 
 def process_file(
     file_path: Path, flags: argparse.Namespace
-) -> Tuple[Path, bool, Optional[str], Optional[str], Optional[str]]:
+) -> tuple[Path, bool, Optional[str], Optional[str], Optional[str]]:
     """
     Worker function for parallel processing.
     Returns: (path, found_nested, original_code, modified_code, error_message)
@@ -93,7 +95,7 @@ def process_file(
         return file_path, False, None, None, f"{type(e).__name__}: {e}"
 
 
-def write_json_report(report: Dict[str, Any], report_path: Path) -> bool:
+def write_json_report(report: dict[str, Any], report_path: Path) -> bool:
     """Serialize the report to disk. Returns True on success."""
     try:
         report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,8 +134,8 @@ def main():
     started_at = datetime.now(timezone.utc)
     start_time = time.perf_counter()
 
-    files = list(Path(".").rglob("*.py"))
-    records: List[Dict[str, Any]] = []
+    files = list(Path().rglob("*.py"))
+    records: list[dict[str, Any]] = []
     found_any = False
 
     with Progress(
@@ -152,7 +154,7 @@ def main():
                 file_path, found, old_code, new_code, error = future.result()
                 progress.update(task, advance=1)
 
-                record: Dict[str, Any] = {
+                record: dict[str, Any] = {
                     "file": str(file_path),
                     "nested_imports_found": found,
                     "status": "clean",
@@ -196,7 +198,7 @@ def main():
                 records.append(record)
 
     duration = time.perf_counter() - start_time
-    report: Dict[str, Any] = {
+    report: dict[str, Any] = {
         "tool": "inspect_imports",
         "started_at": started_at.isoformat(),
         "duration_seconds": round(duration, 3),

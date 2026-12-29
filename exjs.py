@@ -16,15 +16,17 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+
+
 # fmt: off
 
-ROOT: Path = Path(".")
+ROOT: Path = Path()
 ASSETS = ROOT / "assets"
 CSS_DIR = ASSETS / "css"
 JS_DIR = ASSETS / "js"
 
-STYLE_RE = re.compile(r"[ \t]*<style\b[^>]*>(.*?)</style>[ \t]*\n?", re.S | re.I)
-SCRIPT_RE = re.compile(r"[ \t]*<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>[ \t]*\n?", re.S | re.I)
+STYLE_RE = re.compile(r"[ \t]*<style\b[^>]*>(.*?)</style>[ \t]*\n?", re.DOTALL | re.IGNORECASE)
+SCRIPT_RE = re.compile(r"[ \t]*<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>[ \t]*\n?", re.DOTALL | re.IGNORECASE)
 
 seen: dict[str, Any] = {}  # hash -> relative asset path (dedupe across all files)
 

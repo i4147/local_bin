@@ -72,7 +72,6 @@ python sortplan.py explain ~/Downloads/example.pdf --config sort.toml
 
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 import contextlib
 import datetime as dt
 import errno
@@ -90,12 +89,18 @@ import sys
 import tempfile
 import time
 import tomllib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+
+
 # fmt: off
 
 logger.remove()

@@ -64,7 +64,6 @@ subdir xztool pack ~/stuff # ../stuff.tar.xz + verify + delete
 """
 
 from __future__ import annotations
-from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -77,8 +76,9 @@ import shutil
 import sys
 import tarfile
 import time
-from types import ModuleType
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
+
+
 # fmt: off
 
 _T = TypeVar("_T")
@@ -88,6 +88,12 @@ import argparse
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from types import ModuleType
+
 
 __version__: str = "1.0.0"
 
@@ -310,7 +316,7 @@ def count_by_ext(paths: Iterable[Path]) -> dict[str, int]:
     for path in paths:
         ext = path.suffix.lower() or "[no extension]"
         counts[ext] = counts.get(ext, 0) + 1
-    return dict(sorted(counts.items(), key=lambda kv,: kv[1], reverse=True))
+    return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True))
 
 
 # ---------------------------------------------------------------------------
@@ -1022,7 +1028,7 @@ def _rich_report(results: Sequence[FileResult], root: Path, *, mode: str, elapse
     table.add_column("Result", justify="right", style="green")
     table.add_column("Time", justify="right", style="dim")
     table.add_column("Status", justify="center")
-    for res in sorted(ok, key=lambda r,: r.original_size, reverse=True)[:20]:
+    for res in sorted(ok, key=lambda r: r.original_size, reverse=True)[:20]:
         try:
             rel = str(res.source.relative_to(root))
         except ValueError:

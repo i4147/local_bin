@@ -25,6 +25,8 @@ import subprocess
 import sys
 import time
 from typing import Any
+
+
 # fmt: off
 
 try:
@@ -43,16 +45,18 @@ def parse_size(value: str) -> int:
     text = value.strip().lower().replace(",", "")
     match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km]?)", text)
     if not match:
-        raise argparse.ArgumentTypeError(f"Invalid size {value!r}; use a token count, e.g. 8192 or 8k.")
+        msg = f"Invalid size {value!r}; use a token count, e.g. 8192 or 8k."
+        raise argparse.ArgumentTypeError(msg)
     amount = float(match.group(1))
     multiplier = {"": 1, "k": 1_000, "m": 1_000_000}[match.group(2)]
     result = int(amount * multiplier)
     if result < 1:
-        raise argparse.ArgumentTypeError("Context must be at least one token.")
+        msg = "Context must be at least one token."
+        raise argparse.ArgumentTypeError(msg)
     return result
 
 
-def human_size(size: int | float | None) -> str:
+def human_size(size: float | None) -> str:
     if size is None:
         return "—"
     amount = float(size)
@@ -158,7 +162,8 @@ class OllamaBackend(Backend):
     def metadata(self, model: str) -> Model:
         known = next((m for m in self.installed_models() if m.name == model), None)
         if known is None:
-            raise ValueError(f"Ollama model {model!r} is not installed.")
+            msg = f"Ollama model {model!r} is not installed."
+            raise ValueError(msg)
         try:
             shown = self._json("POST", "/api/show", json={"name": model})
         except (httpx.HTTPError, ValueError):
@@ -276,7 +281,8 @@ def resolve_models(spec: str, backends: Backends) -> list[tuple[str, Backend, st
         else:
             backend, model, backend_name = backends.select(name)
             if not model:
-                raise ValueError("A model name must follow the backend prefix.")
+                msg = "A model name must follow the backend prefix."
+                raise ValueError(msg)
             resolved.append((model, backend, backend_name))
     seen: set[tuple[str, str]] = set()
     unique = []
@@ -286,7 +292,8 @@ def resolve_models(spec: str, backends: Backends) -> list[tuple[str, Backend, st
             unique.append((model, backend, kind))
             seen.add(key)
     if not unique:
-        raise ValueError("No models selected.")
+        msg = "No models selected."
+        raise ValueError(msg)
     return unique
 
 
@@ -307,7 +314,7 @@ def model_memory_estimate(model: Model, context: int) -> tuple[int | None, str]:
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         details = model.details
         params = details.get("parameter_size")
-        match = re.search(r"([\d.]+)\s*([BM])", str(params or ""), re.I)
+        match = re.search(r"([\d.]+)\s*([BM])", str(params or ""), re.IGNORECASE)
         if match:
             count = float(match.group(1)) * (1_000_000_000 if match.group(2).upper() == "B" else 1_000_000)
             kv_bytes_per_token = int(count * 0.00002)
@@ -485,7 +492,7 @@ def command_fit(args: argparse.Namespace, backends: Backends) -> int:
 
 def bradley_terry(names: list[str], votes: list[dict[str, Any]], iterations: int = 1000) -> dict[str, float]:
     """Estimate relative strengths with an MM Bradley–Terry fit."""
-    wins = {name: 0.0 for name in names}
+    wins = dict.fromkeys(names, 0.0)
     games: dict[tuple[str, str], float] = {}
     for vote in votes:
         a, b, choice = vote["a"], vote["b"], vote["winner"]
@@ -500,7 +507,7 @@ def bradley_terry(names: list[str], votes: list[dict[str, Any]], iterations: int
         else:  # A tie counts as half a win for each model.
             wins[a] += 0.5
             wins[b] += 0.5
-    strength = {name: 1.0 for name in names}
+    strength = dict.fromkeys(names, 1.0)
     for _ in range(iterations):
         updated: dict[str, float] = {}
         for name in names:
@@ -609,11 +616,10 @@ def command_report(args: argparse.Namespace) -> int:
         print(f"Report written to {args.out}")
     elif args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
+    elif "models" in report and report["models"] and isinstance(report["models"][0], dict):
+        display_run_records(report["models"])
     else:
-        if "models" in report and report["models"] and isinstance(report["models"][0], dict):
-            display_run_records(report["models"])
-        else:
-            print(json.dumps(report, indent=2, ensure_ascii=False))
+        print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 

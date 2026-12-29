@@ -7,7 +7,6 @@ Deterministic log reduction and citation-gated root-cause summaries
 """
 
 from __future__ import annotations
-import tiktoken
 import argparse
 import collections
 import dataclasses
@@ -15,13 +14,17 @@ import datetime as dt
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
-from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import tiktoken
+
+
 # fmt: off
 
 # ---------- Parsing ----------
@@ -40,7 +43,7 @@ class Record:
 
 
 TIMESTAMP_RE = re.compile(r"(?P<ts>\d{4}-\d\d-\d\d[T ][0-9:.]+(?:Z|[+-]\d\d:?\d\d)?" r"|\d{4}/\d\d/\d\d[ T][0-9:.]+" r"|\d\d\d\d-\d\d-\d\d)")
-LEVEL_RE = re.compile(r"\b(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b", re.I)
+LEVEL_RE = re.compile(r"\b(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b", re.IGNORECASE)
 LOGFMT_RE = re.compile(r"(?:^|\s)[A-Za-z_][\w.-]*=")
 EXCEPTION_RE = re.compile(r"(?<![\w.])([A-Za-z_$][\w.$]*(?:Exception|Error|Failure|Timeout|Interrupt))\b")
 # Java
@@ -232,20 +235,20 @@ def parse_records(path: str, fmt: str = "auto", tz_name: str | None = None, incl
 
 # ---------- Reduction ----------
 
-MASK_PATTERNS: list[tuple[Any, ...]] = [(re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", re.I), "<UUID>"), (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<IP>"), (re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?"), "<TIME>"), (re.compile(r"\b0x[0-9a-f]+\b", re.I), "<HEX>"), (re.compile(r"\b\d+\b"), "<N>")]
+MASK_PATTERNS: list[tuple[Any, ...]] = [(re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", re.IGNORECASE), "<UUID>"), (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<IP>"), (re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?"), "<TIME>"), (re.compile(r"\b0x[0-9a-f]+\b", re.IGNORECASE), "<HEX>"), (re.compile(r"\b\d+\b"), "<N>")]
 SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|token|password|passwd|secret|authorization)" r"(\s*[:=]\s*|\s+)(Bearer\s+)?[^\s,;]+")
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d .()-]{7,}\d)(?!\w)")
 
 
 def redact(text: str, strict: bool = False) -> str:
-    text = SECRET_RE.sub(lambda m,: m.group(1) + m.group(2) + "<REDACTED>", text)
+    text = SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + "<REDACTED>", text)
     text = EMAIL_RE.sub("<EMAIL>", text)
     if strict:
         text = PHONE_RE.sub("<PHONE>", text)
         # Keep loopback/private network topology useful in local analysis; mask
         # public-looking IPv4 addresses in material sent to hosted providers.
-        text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", lambda m, : "<IP>" if not m.group().startswith(("10.", "127.", "192.168.")) else m.group(), text)
+        text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", lambda m : "<IP>" if not m.group().startswith(("10.", "127.", "192.168.")) else m.group(), text)
     return text
 
 
@@ -360,7 +363,7 @@ def reduce_records(records: list[Any], baseline_templates: set[str] | None = Non
 def _rank_templates(reduction: Reduction):
     # With a baseline, new templates get priority. Otherwise, rank by peak
     # per-minute rate, then count, then first appearance.
-    return sorted(reduction.templates.values(), key=lambda s, : (0 if s.is_new else 1, -s.peak_rate, -s.count, s.first.line))
+    return sorted(reduction.templates.values(), key=lambda s : (0 if s.is_new else 1, -s.peak_rate, -s.count, s.first.line))
 
 
 # ---------- Digest and prompt budget ----------
@@ -434,14 +437,16 @@ def fit_prompt(reduction: Reduction, baseline: Reduction | None, max_tokens: int
             else:
                 hist_indices = [i for i, line in enumerate(lines) if line.startswith("- ") and ":" in line and "Z:" in line]
                 if not hist_indices:
-                    raise ValueError(f"Digest requires {token_count} tokens, exceeding --max-tokens={max_tokens}; " "increase the budget.")
+                    msg = f"Digest requires {token_count} tokens, exceeding --max-tokens={max_tokens}; " "increase the budget."
+                    raise ValueError(msg)
                 lines.pop(hist_indices[-1])
             digest = "\n".join(lines)
-            token_count, method = _token_count(digest)
+            token_count, _method = _token_count(digest)
     prompt = ("You are analyzing a deterministic, redacted log digest, not raw logs. " "Separate observed facts from hypotheses. Do not infer facts absent from evidence. " "Return JSON only with this shape: " '{"claims":[{"text":"...","citations":["T1"],"quote_lines":["exact complete line from digest"]}]} ' "Every claim must cite one or more template IDs present in the digest and include an exact " "verbatim digest line as evidence. If evidence is insufficient, return no claim. " "Do not give operationally risky instructions.\n\n" f"DIGEST:\n{digest}")
     prompt_tokens, _ = _token_count(prompt)
     if prompt_tokens > max_tokens:
-        raise ValueError(f"Prompt requires {prompt_tokens} tokens, exceeding --max-tokens={max_tokens}; increase the budget.")
+        msg = f"Prompt requires {prompt_tokens} tokens, exceeding --max-tokens={max_tokens}; increase the budget."
+        raise ValueError(msg)
     return digest, prompt, prompt_tokens
 
 
@@ -462,16 +467,19 @@ def call_model(provider: str, model: str, prompt: str) -> str:
     if provider == "openai":
         key = os.getenv("OPENAI_API_KEY")
         if not key:
-            raise RuntimeError("OPENAI_API_KEY is not set")
+            msg = "OPENAI_API_KEY is not set"
+            raise RuntimeError(msg)
         result = _post_json(os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1/chat/completions"), {"model": model, "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}}, {"Authorization": f"Bearer {key}"})
         return str(result["choices"][0]["message"]["content"])
     if provider == "anthropic":
         key = os.getenv("ANTHROPIC_API_KEY")
         if not key:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set")
+            msg = "ANTHROPIC_API_KEY is not set"
+            raise RuntimeError(msg)
         result = _post_json(os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1/messages"), {"model": model, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]}, {"x-api-key": key, "anthropic-version": "2023-06-01"})
         return "".join(part.get("text", "") for part in result.get("content", []))
-    raise ValueError(f"Unknown provider: {provider}")
+    msg = f"Unknown provider: {provider}"
+    raise ValueError(msg)
 
 
 def verify_response(response: str, digest: str) -> tuple[list[dict], int, int]:
@@ -612,7 +620,8 @@ def _analyze_log(log_path, args, baseline_reduction, baseline_templates) -> None
         prompt += addition
         prompt_tokens, method = _token_count(prompt)
         if prompt_tokens > args.max_tokens:
-            raise ValueError(f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}.")
+            msg = f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}."
+            raise ValueError(msg)
 
     token_count, method = _token_count(prompt)
     if args.show_prompt:

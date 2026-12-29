@@ -10,7 +10,6 @@ Requires: - binutils `strip` on PATH - rich (pip install rich)
 """
 
 from __future__ import annotations
-from collections.abc import Iterator
 import argparse
 import multiprocessing as mp
 import os
@@ -18,8 +17,15 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
 # fmt: off
 
 logger.remove()

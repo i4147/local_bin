@@ -12,7 +12,6 @@ Usage:
 """
 
 from __future__ import annotations
-import charset_normalizer
 import argparse
 from collections import Counter
 import csv
@@ -24,6 +23,10 @@ import json
 from pathlib import Path
 import sys
 from typing import Any, Iterator, Sequence, TextIO
+
+import charset_normalizer
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -312,7 +315,7 @@ def infer_column_type(values: list[str]) -> tuple[str, dict[str, Any]]:
         elif s.startswith("+"):
             signs.add("leading_plus")
     if signs:
-        extra_fmt["sign_position"] = sorted(signs)[0] if len(signs) == 1 else "mixed"
+        extra_fmt["sign_position"] = min(signs) if len(signs) == 1 else "mixed"
 
     # Integer (before decimal)
     if try_integer(non_null, decimal_sep, thousands):
@@ -320,8 +323,7 @@ def infer_column_type(values: list[str]) -> tuple[str, dict[str, Any]]:
         leading_zero = False
         for v in non_null:
             c = v.strip().lstrip("+-")
-            if c.startswith("("):
-                c = c[1:]
+            c = c.removeprefix("(")
             if len(c) > 1 and c[0] == "0" and c.isdigit():
                 leading_zero = True
                 break
@@ -614,7 +616,7 @@ class Finding:
 def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> list[Finding]:
     findings: list[Finding] = []
 
-    headers, col_vals, enc, delim, has_hdr, row_count, fhash = collect_column_values_streaming(path, sample=sample)
+    headers, col_vals, _enc, _delim, _has_hdr, row_count, _fhash = collect_column_values_streaming(path, sample=sample)
 
     # Row count
     if contract.row_count > 0:

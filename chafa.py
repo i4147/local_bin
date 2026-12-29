@@ -1,10 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from PIL import ImageOps
-from PIL import ImageColor
 import argparse
 import base64
-from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 import io
@@ -14,13 +11,19 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import unicodedata
 import zlib
 
 from loguru import logger
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageColor, ImageOps
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
 # fmt: off
 
 logger.remove()
@@ -533,7 +536,7 @@ def apply_selectors(existing: list[_Selector], spec: str) -> list[_Selector]:
 
 def build_symbol_map(selectors: list[_Selector]) -> list[Symbol]:
     out = [s for cp, s in sorted(all_symbols().items()) if char_is_selected(cp, s.tags, selectors)]
-    out.sort(key=lambda s,: (s.popcount, s.c))
+    out.sort(key=lambda s: (s.popcount, s.c))
     return out
 
 
@@ -839,7 +842,7 @@ def _find_solid_char(symbols: list[Symbol], fill_symbols: list[Symbol]) -> int:
         if abs(64 - fill_symbols[i].popcount) <= 32:
             return fill_symbols[i].c
     if symbols:
-        best = max(range(len(symbols)), key=lambda i,: (symbols[i].popcount, -symbols[i].c))
+        best = max(range(len(symbols)), key=lambda i: (symbols[i].popcount, -symbols[i].c))
         if 64 - symbols[best].popcount <= 32:
             return symbols[best].c
     return 0

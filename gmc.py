@@ -1,8 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
-from collections.abc import Callable
+import contextlib
 import curses
 from dataclasses import dataclass, field
 import datetime
@@ -25,11 +24,16 @@ import sys
 import tarfile
 import termios
 import time
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 import unicodedata
 import zipfile
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 # fmt: off
 logger.remove()
@@ -550,7 +554,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                             seen_dirs[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=FileKind.DIR, mode=stat.S_IFDIR | 0o755, mtime=time.mktime((*info.date_time, 0, 0, -1)), is_dir_like=True, is_hidden=rel.startswith("."), vfs_member=info.filename)
                     else:
                         ext_attr = (info.external_attr >> 16) & 0xFFFF
-                        mode = ext_attr if ext_attr else (stat.S_IFREG | 0o644)
+                        mode = ext_attr or (stat.S_IFREG | 0o644)
                         is_exec = bool(mode & 0o111)
                         seen_files[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=FileKind.EXEC if is_exec else FileKind.REGULAR, size=info.file_size, mtime=time.mktime((*info.date_time, 0, 0, -1)), mode=mode, is_hidden=rel.startswith("."), vfs_member=info.filename)
         else:
@@ -586,9 +590,8 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
     """Read vfs bytes."""
 
     if vfs.archive_kind == "zip":
-        with zipfile.ZipFile(vfs.archive_path, "r") as zf:
-            with zf.open(member_name, "r") as fp:
-                return fp.read(max_bytes) if max_bytes is not None else fp.read()
+        with zipfile.ZipFile(vfs.archive_path, "r") as zf, zf.open(member_name, "r") as fp:
+            return fp.read(max_bytes) if max_bytes is not None else fp.read()
     with open_tar_archive(vfs.archive_path) as tf:
         for m in tf:
             if m.name == member_name and m.isfile():
@@ -597,7 +600,8 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
                     return b""
                 with fp:
                     return fp.read(max_bytes) if max_bytes is not None else fp.read()
-    raise FileNotFoundError(f"Archive member not found: {member_name}")
+    msg = f"Archive member not found: {member_name}"
+    raise FileNotFoundError(msg)
 
 
 def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> None:
@@ -695,10 +699,8 @@ class ThemeManager:
             self.has_colors = False
             return
         curses.start_color()
-        try:
+        with contextlib.suppress(curses.error):
             curses.use_default_colors()
-        except curses.error:
-            pass
         self.has_colors = True
         if theme == ColorTheme.CLASSIC:
             bg = curses.COLOR_BLUE
@@ -830,10 +832,8 @@ class Canvas:
             clipped = truncate_right(clipped, max(0, avail - 1))
         if not clipped:
             return
-        try:
+        with contextlib.suppress(curses.error):
             self.win.addstr(y, x, clipped, attr)
-        except curses.error:
-            pass
 
     def fill_rect(self, y: int, x: int, h: int, w: int, attr: int, ch: str = " ") -> None:
         line = ch * max(0, w)
@@ -872,7 +872,7 @@ def read_key(win: curses.window) -> int | tuple[str, str]:
             win.nodelay(False)
         if nxt == -1:
             return 27
-        if nxt == 10 or nxt == 13:
+        if nxt in {10, 13}:
             return ("ALT", "\n")
         if 0 <= nxt < 256:
             return ("ALT", chr(nxt))
@@ -901,10 +901,8 @@ def restore_termios(old: list[Any] | None) -> None:
 
     if old is None or not sys.stdin.isatty():
         return
-    try:
+    with contextlib.suppress(Exception):
         termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, old)
-    except Exception:
-        pass
 
 
 class TextInput:
@@ -1009,10 +1007,8 @@ class TextInput:
         if place_cursor:
             cx = x + display_width(self.text[self.scroll : self.cursor])
             cx = min(max(x, cx), x + width - 1)
-            try:
+            with contextlib.suppress(curses.error):
                 canvas.win.move(y, cx)
-            except curses.error:
-                pass
 
 
 def draw_fn_bar(canvas: Canvas, labels: list[tuple[int, str]]) -> None:
@@ -1052,10 +1048,8 @@ def modal_message(canvas: Canvas, title: str, lines: list[str], buttons: list[st
     y = max(0, (canvas.height - h) // 2)
     x = max(0, (canvas.width - w) // 2)
     focus = 0
-    try:
+    with contextlib.suppress(curses.error):
         curses.curs_set(0)
-    except curses.error:
-        pass
     while True:
         canvas.draw_box(y, x, h, w, bg, title=title, title_attr=title_attr, fill=True)
         for i, line in enumerate(lines[: h - 5]):
@@ -1124,10 +1118,8 @@ def modal_input(canvas: Canvas, title: str, prompt: str, initial: str = "", chec
         ca_x = x + (w // 2) + 1
         canvas.draw(by, ok_x, ok_lbl, btn_act if focus == 1 + len(checks) else bg)
         canvas.draw(by, ca_x, cancel_lbl, btn_act if focus == 2 + len(checks) else bg)
-        try:
+        with contextlib.suppress(curses.error):
             curses.curs_set(1 if focus == 0 else 0)
-        except curses.error:
-            pass
         if focus == 0:
             ti.render(canvas, y + 3, x + 2, w - 4, inp_attr, place_cursor=True)
         canvas.win.refresh()
@@ -1260,10 +1252,8 @@ class FileViewer:
         modal_message(self.canvas, "Search", [f"Pattern not found: {self.search_query}"])
 
     def run(self) -> None:
-        try:
+        with contextlib.suppress(curses.error):
             curses.curs_set(0)
-        except curses.error:
-            pass
         fn_labels = [(1, "Help"), (2, "Wrap"), (3, "Quit"), (4, "Hex"), (5, "Goto"), (6, ""), (7, "Search"), (8, "Raw"), (9, ""), (10, "Quit")]
         while True:
             h, w = self.canvas.refresh_size()
@@ -1533,7 +1523,7 @@ class TextEditor:
                 continue
             if key == curses.KEY_F1:
                 modal_message(self.canvas, "Editor Help", ["F2       : Save file", "F3       : Mark / unmark line block", "F4       : Search and Replace", "F5 / F6  : Copy / Move marked block here", "F7       : Search text", "F8       : Delete marked block or current line", "F9/Ctrl+Z: Undo", "F10/Esc  : Quit editor"])
-            elif key == curses.KEY_F2 or key == 19:
+            elif key in (curses.KEY_F2, 19):
                 self._save()
             elif key == curses.KEY_F3:
                 if self.mark_start is None:
@@ -1715,20 +1705,14 @@ class MidnightCommander:
         curses.noecho()
         curses.cbreak()
         self.stdscr.keypad(True)
-        try:
+        with contextlib.suppress(Exception):
             curses.set_escdelay(25)
-        except Exception:
-            pass
         if self.config.mouse_enabled:
-            try:
+            with contextlib.suppress(curses.error):
                 curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
-            except curses.error:
-                pass
         else:
-            try:
+            with contextlib.suppress(curses.error):
                 curses.mousemask(0)
-            except curses.error:
-                pass
 
     @property
     def active(self) -> PanelState:
@@ -2050,10 +2034,8 @@ class MidnightCommander:
             except curses.error:
                 pass
         else:
-            try:
+            with contextlib.suppress(curses.error):
                 curses.curs_set(0)
-            except curses.error:
-                pass
         self.canvas.win.refresh()
 
     def change_directory(self, panel: PanelState, target: Path, select_name: str | None = None) -> None:
@@ -2067,10 +2049,8 @@ class MidnightCommander:
             if panel.mode != PanelMode.LISTING:
                 panel.mode = PanelMode.LISTING
             if panel is self.active:
-                try:
+                with contextlib.suppress(OSError):
                     os.chdir(resolved)
-                except OSError:
-                    pass
             self.rescan_panel(panel, preserve_name=select_name)
         except OSError as exc:
             self.status_message = f"Cannot enter directory: {exc}"
@@ -2196,10 +2176,8 @@ class MidnightCommander:
             self.last_command_output = f"$ {stripped}\n(exit code {proc.returncode})"
             if pause:
                 print("\nPress Enter to return to Midnight Commander...", end="", flush=True)
-                try:
+                with contextlib.suppress(EOFError):
                     input()
-                except EOFError:
-                    pass
         except Exception as exc:
             self.last_command_output = f"Error: {exc}"
         finally:
@@ -2389,18 +2367,16 @@ TOOLS & SHELL
                     if target_out.exists() and not target_out.is_dir():
                         target_out.unlink()
                     shutil.move(str(src), str(target_out))
+                elif src.is_dir() and not (src.is_symlink() and not follow_symlinks):
+                    shutil.copytree(src, target_out, symlinks=not follow_symlinks, dirs_exist_ok=True)
+                elif src.is_symlink() and not follow_symlinks:
+                    if target_out.exists() or target_out.is_symlink():
+                        target_out.unlink()
+                    os.symlink(os.readlink(src), target_out)
+                elif preserve:
+                    shutil.copy2(src, target_out)
                 else:
-                    if src.is_dir() and not (src.is_symlink() and not follow_symlinks):
-                        shutil.copytree(src, target_out, symlinks=not follow_symlinks, dirs_exist_ok=True)
-                    elif src.is_symlink() and not follow_symlinks:
-                        if target_out.exists() or target_out.is_symlink():
-                            target_out.unlink()
-                        os.symlink(os.readlink(src), target_out)
-                    else:
-                        if preserve:
-                            shutil.copy2(src, target_out)
-                        else:
-                            shutil.copyfile(src, target_out)
+                    shutil.copyfile(src, target_out)
             except Exception as exc:
                 modal_message(self.canvas, f"{action_name} Error", [f"{entry.name}: {exc}"], is_error=True)
         self.active.selected.clear()
@@ -2615,7 +2591,7 @@ TOOLS & SHELL
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F10):
                 return
-            if key in (curses.KEY_UP,):
+            if key == curses.KEY_UP:
                 focus = (focus - 1) % (len(bits) + 2)
             elif key in (curses.KEY_DOWN, 9):
                 focus = (focus + 1) % (len(bits) + 2)
@@ -2738,10 +2714,8 @@ TOOLS & SHELL
                         for r, _, fs in os.walk(cur.path):
                             for f in fs:
                                 total_files += 1
-                                try:
+                                with contextlib.suppress(OSError):
                                     total_bytes += (Path(r) / f).lstat().st_size
-                                except OSError:
-                                    pass
                     else:
                         total_files = 1
                         total_bytes = cur.size
@@ -3003,10 +2977,8 @@ TOOLS & SHELL
             case 9:
                 self.active_side = "right" if self.active_side == "left" else "left"
                 if self.active.vfs is None:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.chdir(self.active.cwd)
-                    except OSError:
-                        pass
             case curses.KEY_UP:
                 self.move_cursor(-1)
             case curses.KEY_DOWN:
@@ -3146,10 +3118,8 @@ def main(argv: list[str] | None = None) -> int:
         zstd_status = "enabled (stdlib compression.zstd)" if _stdlib_zstd else "unavailable (<3.14)"
         print(f"{APP_NAME} v{APP_VERSION}\n" f"Python {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})\n" f"Zstandard VFS: {zstd_status}")
         return 0
-    try:
+    with contextlib.suppress(locale.Error):
         locale.setlocale(locale.LC_ALL, "")
-    except locale.Error:
-        pass
     os.environ.setdefault("ESCDELAY", "25")
     old_termios = configure_termios_no_ixon()
     last_wd = Path.cwd()

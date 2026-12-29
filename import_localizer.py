@@ -42,6 +42,8 @@ from libcst.metadata.scope_provider import (
     GlobalScope,
     ImportAssignment,
 )
+
+
 # fmt: off
 
 LOG = logging.getLogger("import-localizer")
@@ -167,7 +169,7 @@ def _owner_for_access(scope: Any) -> cst.FunctionDef | cst.ClassDef | None:
 def _is_shadowed(name: str, scope: Any) -> bool:
     while scope is not None and not isinstance(scope, GlobalScope):
         assignments = getattr(scope, "assignments", {})
-        if name in assignments and assignments[name]:
+        if assignments.get(name):
             return True
         scope = scope.parent
     return False
@@ -429,7 +431,8 @@ class ImportTransformer(cst.CSTTransformer):
 def _read_source(path: Path) -> tuple[str, str, bool, os.stat_result, str]:
     before = path.stat(follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode):
-        raise OSError("not a regular file")
+        msg = "not a regular file"
+        raise OSError(msg)
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     encoding = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
@@ -445,9 +448,11 @@ def _encode_source(source: str, encoding: str, had_bom: bool) -> bytes:
 def _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, original_hash: str) -> None:
     current = path.stat(follow_symlinks=False)
     if current.st_nlink > 1:
-        raise OSError(f"refusing to replace hard-linked file ({current.st_nlink} links)")
+        msg = f"refusing to replace hard-linked file ({current.st_nlink} links)"
+        raise OSError(msg)
     if (current.st_dev != original_stat.st_dev or current.st_ino != original_stat.st_ino or current.st_size != original_stat.st_size or current.st_mtime_ns != original_stat.st_mtime_ns or hashlib.sha256(path.read_bytes()).hexdigest() != original_hash):
-        raise OSError("file changed while processing; refusing to overwrite")
+        msg = "file changed while processing; refusing to overwrite"
+        raise OSError(msg)
 
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     temp = Path(temp_name)
@@ -549,7 +554,8 @@ def _worker_count(value: str) -> int:
             if count < 1:
                 raise ValueError
         except ValueError:
-            raise argparse.ArgumentTypeError("--jobs must be 'auto' or a positive integer")
+            msg = "--jobs must be 'auto' or a positive integer"
+            raise argparse.ArgumentTypeError(msg)
         return min(count, 4) if _is_termux() else count
     try:
         cpus = len(os.sched_getaffinity(0))
@@ -588,7 +594,7 @@ def _color_diff(diff: str, enabled: bool) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="import-localizer", description="Safely move module-level imports into the scopes that use them.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Python files/directories (default: current directory)")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Python files/directories (default: current directory)")
     parser.add_argument("-n", "--dry-run", action="store_true", help="report changes without writing")
     parser.add_argument("-c", "--check", action="store_true", help="exit 1 if changes would be made; never write")
     parser.add_argument("-d", "--diff", action="store_true", help="print unified diff; never write")
@@ -611,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
 
     dry_run = args.dry_run or args.check or args.diff
     use_color = _color_enabled(args.color)
-    files, discovery_errors = discover_files(args.paths or [Path(".")], set(SKIP_DIRS) | set(args.exclude))
+    files, discovery_errors = discover_files(args.paths or [Path()], set(SKIP_DIRS) | set(args.exclude))
     for error in discovery_errors:
         LOG.error("%s", error)
     if not files:

@@ -17,16 +17,17 @@ Examples:
 """
 
 from __future__ import annotations
-
 import argparse
-import json
-import sys
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
+import sys
 from typing import Iterable
 
 import libcst as cst
 from libcst.metadata import PositionProvider
+
+
 # fmt: off
 
 __version__ = "1.0.0"
@@ -157,9 +158,7 @@ class RedefinitionTransformer(cst.CSTTransformer):
         expr = dec.decorator
         if isinstance(expr, cst.Name) and expr.value == "overload":
             return True
-        if isinstance(expr, cst.Attribute) and expr.attr.value in {"overload", "setter", "deleter"}:
-            return True
-        return False
+        return bool(isinstance(expr, cst.Attribute) and expr.attr.value in {"overload", "setter", "deleter"})
 
     def _extract_params(self, params: cst.Parameters) -> list[cst.Param]:
         all_params = list(params.posonly_params) + list(params.params) + list(params.kwonly_params)
@@ -474,19 +473,18 @@ def main(argv: list[str] | None = None) -> int:
             # is truly nothing to report.
             if total_issues == 0 and files_with_errors == 0:
                 print("No duplicate definitions found.")
+        # One-line summary for --quiet mode.
+        elif total_issues == 0 and files_with_errors == 0:
+            print("No duplicate definitions found.")
         else:
-            # One-line summary for --quiet mode.
-            if total_issues == 0 and files_with_errors == 0:
-                print("No duplicate definitions found.")
-            else:
-                parts: list[str] = []
-                if total_issues:
-                    parts.append(f"{total_issues} issue(s) in {files_with_issues} file(s)")
-                if total_fixed:
-                    parts.append(f"{total_fixed} fixed")
-                if files_with_errors:
-                    parts.append(f"{files_with_errors} error(s)")
-                print("; ".join(parts) + ".")
+            parts: list[str] = []
+            if total_issues:
+                parts.append(f"{total_issues} issue(s) in {files_with_issues} file(s)")
+            if total_fixed:
+                parts.append(f"{total_fixed} fixed")
+            if files_with_errors:
+                parts.append(f"{files_with_errors} error(s)")
+            print("; ".join(parts) + ".")
 
         if args.stats:
             print("\nStatistics:")

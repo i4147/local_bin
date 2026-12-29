@@ -13,10 +13,10 @@ disk.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import concurrent.futures
+import contextlib
 from dataclasses import dataclass
 import difflib
 import fnmatch
@@ -31,6 +31,8 @@ import time
 import token
 import tokenize
 from typing import Literal, Sequence
+
+
 # fmt: off
 
 try:
@@ -145,9 +147,7 @@ def _is_unary_context(prev_prev, prev) -> bool:
         return True
     if prev_prev.type == tokenize.OP:
         return True
-    if prev_prev.type == tokenize.NAME and pp in _KEYWORDS - {"True", "False", "None"}:
-        return True
-    return False
+    return bool(prev_prev.type == tokenize.NAME and pp in _KEYWORDS - {"True", "False", "None"})
 
 
 def _is_unpacking_context(prev_prev) -> bool:
@@ -302,17 +302,21 @@ def verify_formatted_code(original_bytes: bytes, formatted_bytes: bytes) -> None
     try:
         original_ast = ast.parse(original_bytes)
     except SyntaxError as exc:
-        raise VerificationError(f"Original code failed Python AST parsing: {exc}") from exc
+        msg = f"Original code failed Python AST parsing: {exc}"
+        raise VerificationError(msg) from exc
     try:
         formatted_ast = ast.parse(formatted_bytes)
     except SyntaxError as exc:
-        raise VerificationError(f"Formatted code failed Python AST parsing: {exc}") from exc
+        msg = f"Formatted code failed Python AST parsing: {exc}"
+        raise VerificationError(msg) from exc
     if ast.dump(original_ast) != ast.dump(formatted_ast):
-        raise VerificationError("AST mismatch detected between original and formatted code.")
+        msg = "AST mismatch detected between original and formatted code."
+        raise VerificationError(msg)
     try:
         compile(formatted_ast, "<formatted>", "exec", dont_inherit=True, optimize=0)
     except (SyntaxError, ValueError) as exc:
-        raise VerificationError(f"Formatted code failed compilation: {exc}") from exc
+        msg = f"Formatted code failed compilation: {exc}"
+        raise VerificationError(msg) from exc
 
 
 def format_source_bytes(raw_bytes: bytes, config: FormatterConfig) -> bytes:
@@ -342,10 +346,8 @@ def _atomic_write(path: Path, data: bytes) -> None:
             os.fsync(fh.fileno())
         os.replace(tmp, path)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -393,20 +395,18 @@ def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
         return False
     text = str(path)
     name = path.name
-    for pat in patterns:
-        if fnmatch.fnmatch(text, pat) or fnmatch.fnmatch(name, pat):
-            return True
-    return False
+    return any(fnmatch.fnmatch(text, pat) or fnmatch.fnmatch(name, pat) for pat in patterns)
 
 
 def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = DEFAULT_EXTENSIONS, exclude: Sequence[str] = ()) -> list[Path]:
     exts = tuple(e if e.startswith(".") else f".{e}" for e in extensions)
-    targets = [Path(p) for p in inputs] if inputs else [Path(".")]
+    targets = [Path(p) for p in inputs] if inputs else [Path()]
     seen: set[Path] = set()
     files: list[Path] = []
     for target in targets:
         if not target.exists():
-            raise FileNotFoundError(f"Input path does not exist: {target}")
+            msg = f"Input path does not exist: {target}"
+            raise FileNotFoundError(msg)
         if target.is_file():
             if _is_excluded(target, exclude):
                 continue
@@ -427,7 +427,7 @@ def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = 
                     if resolved not in seen:
                         seen.add(resolved)
                         files.append(candidate)
-    return sorted(files, key=lambda p: str(p))
+    return sorted(files, key=str)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

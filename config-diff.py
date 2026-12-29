@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 SNAPSHOT_VERSION: int = 1
@@ -418,23 +420,27 @@ def load_snapshot(path: str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if data.get("snapshot_version") != SNAPSHOT_VERSION:
-        raise ValueError(f"{path}: unsupported snapshot version")
+        msg = f"{path}: unsupported snapshot version"
+        raise ValueError(msg)
     return data
 
 
 def remote_snapshot(host: str, tools: str | None) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_.@:-]+", host):
-        raise ValueError("Invalid SSH host syntax.")
+        msg = "Invalid SSH host syntax."
+        raise ValueError(msg)
     command = ["ssh", "--", host, "config-diff", "capture", "--json"]
     if tools:
         command.extend(["--tool", tools])
     proc = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
     if proc.returncode:
-        raise RuntimeError("Remote capture failed. Install config-diff on the host; remote mode does not scrape configuration files.")
+        msg = "Remote capture failed. Install config-diff on the host; remote mode does not scrape configuration files."
+        raise RuntimeError(msg)
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("Remote config-diff did not return valid JSON.") from exc
+        msg = "Remote config-diff did not return valid JSON."
+        raise RuntimeError(msg) from exc
 
 
 def main() -> int:

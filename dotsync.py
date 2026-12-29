@@ -7,6 +7,7 @@ Audit and safely apply a plain dotfiles repository.
 
 from __future__ import annotations
 import argparse
+import contextlib
 import difflib
 import hashlib
 import json
@@ -21,6 +22,8 @@ import tempfile
 import time
 import tomllib
 from typing import Any, Iterable
+
+
 # fmt: off
 
 MANIFEST_NAME: str = ".dotsync.toml"
@@ -48,27 +51,33 @@ def expand_target(value: str, home: Path) -> Path:
 def load_manifest(repo: Path) -> dict[str, dict[str, str]]:
     path = repo / MANIFEST_NAME
     if not path.is_file():
-        raise DotSyncError(f"Manifest not found: {path}")
+        msg = f"Manifest not found: {path}"
+        raise DotSyncError(msg)
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise DotSyncError(f"Cannot read manifest {path}: {exc}") from exc
+        msg = f"Cannot read manifest {path}: {exc}"
+        raise DotSyncError(msg) from exc
 
     entries = data.get("dotfiles")
     if not isinstance(entries, dict):
-        raise DotSyncError(f"{path} must contain a [dotfiles] table")
+        msg = f"{path} must contain a [dotfiles] table"
+        raise DotSyncError(msg)
 
     result: dict[str, dict[str, str]] = {}
     for source, config in entries.items():
         if not isinstance(config, dict):
-            raise DotSyncError(f"Invalid manifest entry for {source!r}")
+            msg = f"Invalid manifest entry for {source!r}"
+            raise DotSyncError(msg)
         target = config.get("target")
         mode = config.get("mode")
         if not isinstance(target, str) or mode not in {"symlink", "copy", "template"}:
-            raise DotSyncError(f"{source!r} needs a string target and mode 'symlink', 'copy', or 'template'")
+            msg = f"{source!r} needs a string target and mode 'symlink', 'copy', or 'template'"
+            raise DotSyncError(msg)
         rel = Path(source)
         if rel.is_absolute() or ".." in rel.parts:
-            raise DotSyncError(f"Source must stay inside the repo: {source!r}")
+            msg = f"Source must stay inside the repo: {source!r}"
+            raise DotSyncError(msg)
         result[source] = {"target": target, "mode": mode}
     return result
 
@@ -79,7 +88,8 @@ def source_path(repo: Path, source: str) -> Path:
     try:
         candidate.relative_to(repo.resolve())
     except ValueError as exc:
-        raise DotSyncError(f"Source escapes the repository: {source}") from exc
+        msg = f"Source escapes the repository: {source}"
+        raise DotSyncError(msg) from exc
     return candidate
 
 
@@ -87,14 +97,16 @@ def render_template(path: Path) -> bytes:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise DotSyncError(f"Cannot render template {path}: {exc}") from exc
+        msg = f"Cannot render template {path}: {exc}"
+        raise DotSyncError(msg) from exc
 
     values = {"hostname": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""), "home": str(Path.home()), "user": os.environ.get("USER", os.environ.get("USERNAME", ""))}
 
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in values:
-            raise DotSyncError(f"Unsupported template variable {{ .{name} }} in {path}; supported: {', '.join(sorted(values))}")
+            msg = f"Unsupported template variable {{ .{name} }} in {path}; supported: {', '.join(sorted(values))}"
+            raise DotSyncError(msg)
         return values[name]
 
     return TEMPLATE_RE.sub(replace, text).encode("utf-8")
@@ -199,9 +211,7 @@ def is_skipped(path: Path, home: Path) -> bool:
     posix = rel.as_posix()
     if any(posix == skip or posix.startswith(skip + "/") for skip in SKIP_DIRS):
         return True
-    if any(part in {"node_modules", ".git", ".dotsync"} for part in rel.parts):
-        return True
-    return False
+    return bool(any(part in {"node_modules", ".git", ".dotsync"} for part in rel.parts))
 
 
 def managed_target_paths(home: Path, manifest: dict[str, dict[str, str]]) -> set[Path]:
@@ -361,10 +371,8 @@ def atomic_write_file(target: Path, data: bytes) -> None:
             preserve_metadata(target, temp)
         os.replace(temp, target)
     finally:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             temp.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def copy_tree_to_stage(source: Path, stage: Path, mode: str) -> None:
@@ -380,10 +388,8 @@ def copy_tree_to_stage(source: Path, stage: Path, mode: str) -> None:
 def write_symlink(target: Path, source: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.parent / f".{target.name}.dotsync-{os.getpid()}"
-    try:
+    with contextlib.suppress(FileNotFoundError):
         temp.unlink()
-    except FileNotFoundError:
-        pass
     os.symlink(source, temp, target_is_directory=source.is_dir())
     os.replace(temp, target)
 
@@ -393,7 +399,8 @@ def apply_one(repo: Path, source: str, config: dict[str, str], home: Path) -> Pa
     target = expand_target(config["target"], home)
     mode = config["mode"]
     if not src.exists():
-        raise DotSyncError(f"Repo source is missing: {src}")
+        msg = f"Repo source is missing: {src}"
+        raise DotSyncError(msg)
 
     saved = backup_target(repo, target)
     try:
@@ -432,7 +439,8 @@ def add_manifest_entry(repo: Path, source: str, target: str) -> None:
     text = manifest.read_text(encoding="utf-8") if manifest.exists() else ""
     entries = load_manifest(repo) if manifest.exists() else {}
     if source in entries:
-        raise DotSyncError(f"Manifest already manages {source!r}")
+        msg = f"Manifest already manages {source!r}"
+        raise DotSyncError(msg)
 
     line = f'{toml_quote(source)} = {{ target = {toml_quote(target)}, mode = "copy" }}\n'
     table_match = re.search(r"(?m)^\[dotfiles\]\s*$", text)
@@ -483,35 +491,41 @@ def command_drift(args: argparse.Namespace, repo: Path, home: Path, manifest: di
 def command_apply(args: argparse.Namespace, repo: Path, home: Path, manifest: dict[str, dict[str, str]]) -> int:
     selected = args.only
     if not selected:
-        raise DotSyncError("apply requires --only PATH; broad apply is intentionally disabled")
+        msg = "apply requires --only PATH; broad apply is intentionally disabled"
+        raise DotSyncError(msg)
 
     requested = expand_target(selected, home)
     matches = [(source, config) for source, config in manifest.items() if expand_target(config["target"], home) == requested]
     if not matches:
-        raise DotSyncError(f"No manifest entry targets {requested}")
+        msg = f"No manifest entry targets {requested}"
+        raise DotSyncError(msg)
     if len(matches) > 1:
-        raise DotSyncError(f"More than one manifest entry targets {requested}")
+        msg = f"More than one manifest entry targets {requested}"
+        raise DotSyncError(msg)
 
     source, config = matches[0]
     saved = apply_one(repo, source, config, home)
     print(f"Applied {requested}")
-    print(f"Restore backup: {saved if saved else '(target did not previously exist)'}")
+    print(f"Restore backup: {saved or '(target did not previously exist)'}")
     return 0
 
 
 def command_adopt(args: argparse.Namespace, repo: Path, home: Path, manifest: dict[str, dict[str, str]]) -> int:
     target = expand_target(args.path, home)
     if not target.exists() or target.is_symlink():
-        raise DotSyncError("adopt currently requires an existing regular file or directory")
+        msg = "adopt currently requires an existing regular file or directory"
+        raise DotSyncError(msg)
     if not target.is_file() and not target.is_dir():
-        raise DotSyncError("adopt supports regular files and directories only")
+        msg = "adopt supports regular files and directories only"
+        raise DotSyncError(msg)
 
     backup = backup_target(repo, target)
     rel_target = target.relative_to(home)
     source_rel = Path("adopted") / rel_target
     destination = repo / source_rel
     if destination.exists():
-        raise DotSyncError(f"Repo source already exists: {destination}")
+        msg = f"Repo source already exists: {destination}"
+        raise DotSyncError(msg)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     if target.is_dir():
@@ -521,14 +535,14 @@ def command_adopt(args: argparse.Namespace, repo: Path, home: Path, manifest: di
     add_manifest_entry(repo, source_rel.as_posix(), "~/" + rel_target.as_posix())
 
     print(f"Adopted {target} as {source_rel.as_posix()} (copy mode)")
-    print(f"Backup: {backup if backup else '(none)'}")
+    print(f"Backup: {backup or '(none)'}")
     print("Remember to commit the new source file and .dotsync.toml.")
     return 0
 
 
 def command_secrets(args: argparse.Namespace, repo: Path, manifest: dict[str, dict[str, str]]) -> int:
     findings = 0
-    for source, config in manifest.items():
+    for source in manifest:
         path = source_path(repo, source)
         candidates: Iterable[Path] = path.rglob("*") if path.is_dir() else [path]
         for file in candidates:
@@ -561,7 +575,8 @@ def discover_repo(value: str | None) -> Path:
         current = Path.cwd().resolve()
         repo = next((p for p in (current, *current.parents) if (p / MANIFEST_NAME).is_file()), current)
     if not (repo / MANIFEST_NAME).is_file():
-        raise DotSyncError(f"Cannot find {MANIFEST_NAME}; pass --repo PATH or run inside the repo")
+        msg = f"Cannot find {MANIFEST_NAME}; pass --repo PATH or run inside the repo"
+        raise DotSyncError(msg)
     return repo
 
 

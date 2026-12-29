@@ -3,9 +3,8 @@
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Iterable, Iterator
 import concurrent.futures as cf
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, dataclass
 import difflib
 import fnmatch
@@ -14,7 +13,10 @@ import importlib.util
 import io
 import json
 import multiprocessing as mp
-from multiprocessing.pool import Pool as MpPool, ThreadPool
+from multiprocessing.pool import (
+    Pool as MpPool,
+    ThreadPool,
+)
 import os
 from pathlib import Path
 import re
@@ -29,9 +31,13 @@ import traceback
 from typing import TYPE_CHECKING, Protocol, cast
 
 from loguru import logger
+
+
 # fmt: off
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
     from libcst import CSTTransformer
 
 
@@ -118,7 +124,8 @@ class ASTStripper:
             if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str)):
                 continue
             start = offsets[first.lineno - 1] + first.col_offset
-            assert first.end_lineno is not None and first.end_col_offset is not None
+            assert first.end_lineno is not None
+            assert first.end_col_offset is not None
             end = offsets[first.end_lineno - 1] + first.end_col_offset
             line_start = self._line_start(src, start)
             line_end = self._line_end(src, end)
@@ -160,7 +167,8 @@ class ASTStripper:
         cursor = 0
         for start, end, replacement in sorted(edits):
             if start < cursor:
-                raise ValueError("Overlapping source edits")
+                msg = "Overlapping source edits"
+                raise ValueError(msg)
             out.extend(src[cursor:start])
             out.extend(replacement)
             cursor = end
@@ -177,16 +185,13 @@ class ASTStripper:
                 stream.write(data)
                 stream.flush()
                 if not no_fsync:
-                    try:
+                    with suppress(OSError):
                         os.fsync(stream.fileno())
-                    except OSError:
-                        pass
-            try:
+            with suppress(OSError):
                 temp.chmod(mode)
-            except OSError:
-                pass
             if path.is_symlink() or path.read_bytes() != original:
-                raise RuntimeError("File changed while processing; not replaced")
+                msg = "File changed while processing; not replaced"
+                raise RuntimeError(msg)
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
@@ -196,7 +201,8 @@ class ASTStripper:
         result = StripFileResult(path)
         try:
             if path.is_symlink():
-                raise ValueError("Refusing to replace a symbolic link")
+                msg = "Refusing to replace a symbolic link"
+                raise ValueError(msg)
             original_mtime = 0.0
             original_atime = 0.0
             if preserve_mtime:
@@ -212,7 +218,8 @@ class ASTStripper:
                 data = stripped.encode(output_encoding)
                 actual_encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
                 if data.decode(actual_encoding) != stripped:
-                    raise ValueError("Output encoding declaration does not match serialized source")
+                    msg = "Output encoding declaration does not match serialized source"
+                    raise ValueError(msg)
                 result.saved = len(original) - len(data)
                 result.modified = True
                 if show_diff:
@@ -220,14 +227,13 @@ class ASTStripper:
                 if not dryrun:
                     if backup:
                         if path.is_symlink() or path.read_bytes() != original:
-                            raise RuntimeError("File changed while processing; not replaced")
+                            msg = "File changed while processing; not replaced"
+                            raise RuntimeError(msg)
                         result.backup = create_backup(path, original, no_fsync=no_fsync)
                     self._atomic_write(path, data, original, no_fsync=no_fsync)
                     if preserve_mtime:
-                        try:
+                        with suppress(OSError):
                             os.utime(path, (original_atime, original_mtime))
-                        except OSError:
-                            pass
         except Exception as exc:
             result.error = f"{type(exc).__name__}: {exc}"
             result.traceback = traceback.format_exc()
@@ -253,14 +259,10 @@ def create_backup(path: Path, original: bytes, *, no_fsync: bool = False) -> Pat
             stream.write(original)
             stream.flush()
             if not no_fsync:
-                try:
+                with suppress(OSError):
                     os.fsync(stream.fileno())
-                except OSError:
-                    pass
-            try:
+            with suppress(OSError):
                 backup.chmod(stat.S_IMODE(path.stat().st_mode))
-            except OSError:
-                pass
         except BaseException:
             backup.unlink(missing_ok=True)
             raise
@@ -283,7 +285,8 @@ def remove_blank_lines(source: str) -> str:
     before = ast.dump(ast.parse(source), include_attributes=False)
     after = ast.dump(ast.parse(result), include_attributes=False)
     if before != after:
-        raise ValueError("Blank-line removal would change the AST; not written")
+        msg = "Blank-line removal would change the AST; not written"
+        raise ValueError(msg)
     return result
 
 
@@ -330,7 +333,7 @@ def _cst_transformer_types(strip_all: bool) -> tuple[type[CSTTransformer], type[
     cache = getattr(thread, "_strip_python_cst_types_v1", None)
     if cache is None:
         cache = {}
-        setattr(thread, "_strip_python_cst_types_v1", cache)
+        thread._strip_python_cst_types_v1 = cache
     if strip_all in cache:
         return cast("tuple[type[CSTTransformer], type[CSTTransformer]]", cache[strip_all])
 
@@ -430,9 +433,9 @@ def _libcst_strip(source: str, comments: bool, docstrings: bool, strip_all: bool
     ast.parse(source)
     module = cst.parse_module(source)
     if docstrings:
-        module = cast(cst.Module, module.visit(docstring_remover()))
+        module = cast("cst.Module", module.visit(docstring_remover()))
     if comments:
-        module = cast(cst.Module, module.visit(comment_remover()))
+        module = cast("cst.Module", module.visit(comment_remover()))
     result = module.code
     ast.parse(result)
     return result
@@ -474,14 +477,14 @@ def get_worker_stripper(options: FileOptions) -> ASTStripper:
     state = getattr(thread, "_strip_python_worker_state_v1", None)
     if state is None:
         state = _WorkerState()
-        setattr(thread, "_strip_python_worker_state_v1", state)
+        thread._strip_python_worker_state_v1 = state
     key = (options.backend, options.comments, options.docstrings, options.blank_lines, options.strip_all)
     cached = state.strippers.get(key)
     if cached is None:
         stripper_type = {"tree-sitter": TSStripper, "libcst": CSTStripper, "ast": ASTStripper}[options.backend]
         cached = stripper_type(options.comments, options.docstrings, options.blank_lines, options.strip_all)
         state.strippers[key] = cached
-    return cast(ASTStripper, cached)
+    return cast("ASTStripper", cached)
 
 
 def process_file(task: Task) -> StripFileResult:
@@ -653,11 +656,12 @@ def iter_python_files(root_dir: Path, *, use_fastwalk: bool = False, exclude_dir
             yield root_dir
         return
     if not stat.S_ISDIR(mode):
-        raise ValueError(f"Input is not a regular file or directory: {root_dir}")
+        msg = f"Input is not a regular file or directory: {root_dir}"
+        raise ValueError(msg)
     if is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
         return
     if use_fastwalk:
-        walk_files = cast(WalkFiles, importlib.import_module("fastwalk").walk_files)
+        walk_files = cast("WalkFiles", importlib.import_module("fastwalk").walk_files)
         safe_parents: dict[Path, bool] = {root_dir: True}
         for path in walk_files(root_dir):
             path = path if path.is_absolute() else root_dir / path
@@ -697,7 +701,7 @@ METHODS: tuple[str, ...] = ("mp.map", "mp.imap", "mp.imap_unordered", "mp.map_as
 def _run_pool_operation(pool: MpPool, operation: str, tasks: list[Task], chunk: int) -> Iterator[StripFileResult]:
     if operation == "apply":
         for task in tasks:
-            yield cast(StripFileResult, pool.apply(process_file, (task,)))
+            yield cast("StripFileResult", pool.apply(process_file, (task,)))
     elif operation == "apply_async":
         pending = [pool.apply_async(process_file, (task,)) for task in tasks]
         for result in pending:
@@ -715,7 +719,8 @@ def _run_pool_operation(pool: MpPool, operation: str, tasks: list[Task], chunk: 
     elif operation == "imap_unordered":
         yield from pool.imap_unordered(process_file, tasks, chunksize=chunk)
     else:
-        raise ValueError(f"Unknown pool operation: {operation}")
+        msg = f"Unknown pool operation: {operation}"
+        raise ValueError(msg)
 
 
 def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | None = None) -> Iterator[StripFileResult]:
@@ -724,7 +729,8 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
     workers = min(workers, len(tasks))
     chunk = chunksize or max(1, min(64, (len(tasks) + 4 * workers - 1) // (4 * workers)))
     if chunk < 1:
-        raise ValueError("chunksize must be at least 1")
+        msg = "chunksize must be at least 1"
+        raise ValueError(msg)
     if method.startswith(("mp.", "threadpool.")):
         pool_type: type[MpPool]
         if method.startswith("mp."):
@@ -738,13 +744,15 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
         name = {"cf.process": "ProcessPoolExecutor", "cf.thread": "ThreadPoolExecutor", "cf.interpreter": "InterpreterPoolExecutor"}[method]
         executor_type = getattr(cf, name, None)
         if executor_type is None:
-            raise RuntimeError(f"{name} requires Python 3.14+")
+            msg = f"{name} requires Python 3.14+"
+            raise RuntimeError(msg)
         with executor_type(max_workers=workers) as executor:
             if method == "cf.interpreter":
                 for backend in {task.options.backend for task in tasks}:
                     problem = executor.submit(check_interpreter_backend, backend).result()
                     if problem:
-                        raise RuntimeError(f"{backend} cannot run in InterpreterPoolExecutor: {problem}. " "Use -b ast or --pool-method cf.process instead.")
+                        msg = f"{backend} cannot run in InterpreterPoolExecutor: {problem}. " "Use -b ast or --pool-method cf.process instead."
+                        raise RuntimeError(msg)
                 payloads = (json.dumps({"path": str(task.path), "options": asdict(task.options)}).encode("utf-8") for task in tasks)
                 for payload in executor.map(process_file_wire, payloads):
                     yield result_from_wire(payload)
@@ -754,7 +762,8 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
         try:
             from joblib import Parallel, delayed
         except ImportError as exc:
-            raise RuntimeError("Install joblib: python -m pip install joblib") from exc
+            msg = "Install joblib: python -m pip install joblib"
+            raise RuntimeError(msg) from exc
         yield from Parallel(n_jobs=workers, backend="loky", return_as="generator")(delayed(process_file)(task) for task in tasks)
 
 
@@ -766,10 +775,8 @@ def write_json_report(path: Path, report: dict[str, object]) -> None:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
-            try:
+            with suppress(OSError):
                 os.fsync(stream.fileno())
-            except OSError:
-                pass
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -898,10 +905,11 @@ def main() -> int:
         for input_path in inputs:
             expanded = input_path.expanduser()
             if not has_symlink_component(expanded.absolute()) and not expanded.exists():
-                raise FileNotFoundError(f"Input does not exist: {input_path}")
-        if args.fastwalk:
-            if not callable(getattr(importlib.import_module("fastwalk"), "walk_files", None)):
-                raise AttributeError("fastwalk.walk_files is missing or is not callable")
+                msg = f"Input does not exist: {input_path}"
+                raise FileNotFoundError(msg)
+        if args.fastwalk and not callable(getattr(importlib.import_module("fastwalk"), "walk_files", None)):
+            msg_0 = "fastwalk.walk_files is missing or is not callable"
+            raise AttributeError(msg_0)
 
         excludes_list = list(args.exclude)
         for ext in args.exclude_ext:

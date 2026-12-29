@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 import codecs
-from collections.abc import Iterator, Sequence
 from difflib import unified_diff
 import errno
 import gc
@@ -19,8 +18,14 @@ import textwrap
 import time
 import token
 import tokenize
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 import warnings
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+
 # fmt: off
 
 SKIP_DIRS = frozenset({"__pycache__"})
@@ -69,7 +74,8 @@ def discover(roots: Sequence[str]) -> list[Target]:
         elif os.path.isfile(path) and (path.lower().endswith(SUFFIXES) or not os.path.splitext(path)[1]):
             found[path] = os.path.getsize(path)
         else:
-            raise ValueError(f"Not a Python source file or directory: {display(path)}")
+            msg = f"Not a Python source file or directory: {display(path)}"
+            raise ValueError(msg)
     while stack:
         directory = stack.pop()
         if directory in seen:
@@ -273,9 +279,11 @@ def parse(code: str | bytes, name: str, stage: str) -> ast.Module:
         compile(tree, name, "exec", dont_inherit=True, optimize=0)
     except SyntaxError as exc:
         where = f" at line {exc.lineno}" if exc.lineno else ""
-        raise InvalidPython(f"Invalid {stage}{where}: {exc.msg}") from exc
+        msg = f"Invalid {stage}{where}: {exc.msg}"
+        raise InvalidPython(msg) from exc
     except (ValueError, LookupError, OverflowError, RecursionError, MemoryError) as exc:
-        raise InvalidPython(f"Cannot validate {stage}: {type(exc).__name__}: {exc}") from exc
+        msg = f"Cannot validate {stage}: {type(exc).__name__}: {exc}"
+        raise InvalidPython(msg) from exc
     return tree
 
 
@@ -286,9 +294,11 @@ def signature(s: os.stat_result) -> tuple[int, ...]:
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
 
     if before.st_nlink > 1:
-        raise OSError("Refusing to break hard links; edit this file separately")
+        msg = "Refusing to break hard links; edit this file separately"
+        raise OSError(msg)
     if not os.access(path, os.W_OK):
-        raise PermissionError("File is not writable")
+        msg = "File is not writable"
+        raise PermissionError(msg)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pystrip-")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -299,7 +309,8 @@ def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
             if exc.errno not in (errno.EPERM, errno.ENOTSUP):
                 raise
         if signature(os.lstat(path)) != signature(before):
-            raise OSError("File changed during processing; refusing to overwrite it")
+            msg = "File changed during processing; refusing to overwrite it"
+            raise OSError(msg)
         os.replace(tmp, path)
         tmp = ""
     finally:
@@ -354,9 +365,11 @@ def process(index: int) -> Result:
             enc = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
         data = new.encode(enc)
         if data.decode(encoding(data)) != new:
-            raise ValueError("Rewrite would change the meaning of the encoding declaration")
+            msg = "Rewrite would change the meaning of the encoding declaration"
+            raise ValueError(msg)
         if not same_ast(tree, parse(data, name, "rewritten output")):
-            raise ValueError("Rewrite would change the code")
+            msg = "Rewrite would change the code"
+            raise ValueError(msg)
         diff = patch(source, new, name) if OPTIONS.diff else ""
         if not OPTIONS.dry_run:
             replace_file(path, data, before)
@@ -447,7 +460,8 @@ def run(roots: Sequence[str]) -> int:
 def positive_int(value: str) -> int:
     n = int(value)
     if n < 1:
-        raise argparse.ArgumentTypeError("must be >= 1")
+        msg = "must be >= 1"
+        raise argparse.ArgumentTypeError(msg)
     return n
 
 

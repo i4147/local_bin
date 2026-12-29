@@ -81,7 +81,6 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 import io
 import os
@@ -89,9 +88,16 @@ from pathlib import Path
 import re
 import sys
 import tokenize
+from typing import TYPE_CHECKING
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -1874,7 +1880,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     output: Path | None = args.output
     in_place: bool = args.in_place
 
-    sources = collect_files(args.paths or [Path(".")])
+    sources = collect_files(args.paths or [Path()])
     if not sources:
         parser.error("no Python source files found")
     if output is not None and len(sources) > 1:

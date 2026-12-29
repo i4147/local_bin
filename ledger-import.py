@@ -12,6 +12,7 @@ install beancount
 from __future__ import annotations
 import argparse
 from collections import defaultdict
+import contextlib
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -23,6 +24,8 @@ import re
 import sys
 import tomllib
 from typing import Any, Iterable
+
+
 # fmt: off
 
 # These aliases help identify common CSV layouts. They are heuristics, not
@@ -76,9 +79,10 @@ def parse_date(value: str, formats: Iterable[str] = DATE_FORMATS) -> date:
             pass
     # ISO timestamps are common in exports.
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+        return datetime.fromisoformat(value).date()
     except ValueError as exc:
-        raise ValueError(f"unrecognized date: {value!r}") from exc
+        msg = f"unrecognized date: {value!r}"
+        raise ValueError(msg) from exc
 
 
 def parse_money(value: str) -> Decimal:
@@ -86,7 +90,7 @@ def parse_money(value: str) -> Decimal:
 
     raw = value.strip()
     if not raw or raw in {"-", "—", "–"}:
-        return Decimal("0")
+        return Decimal(0)
     negative = raw.startswith("(") and raw.endswith(")")
     raw = raw.strip("()").replace(",", "").replace("\u00a0", "").strip()
     if raw.endswith("-"):
@@ -94,11 +98,12 @@ def parse_money(value: str) -> Decimal:
         raw = raw[:-1]
     raw = re.sub(r"[^\d.+-]", "", raw)
     if not raw or raw in {"+", "-"}:
-        return Decimal("0")
+        return Decimal(0)
     try:
         result = Decimal(raw)
     except InvalidOperation as exc:
-        raise ValueError(f"invalid amount: {value!r}") from exc
+        msg = f"invalid amount: {value!r}"
+        raise ValueError(msg) from exc
     return -abs(result) if negative else result
 
 
@@ -115,7 +120,8 @@ def read_csv(path: Path) -> tuple[list[str], list[dict[str, str]], str]:
         delimiter = ","
     reader = csv.DictReader(text.splitlines(), delimiter=delimiter)
     if not reader.fieldnames:
-        raise ValueError(f"{path}: no CSV header found")
+        msg = f"{path}: no CSV header found"
+        raise ValueError(msg)
     headers = [str(h).strip() for h in reader.fieldnames if h is not None]
     rows = []
     for row in reader:
@@ -159,9 +165,11 @@ def fingerprint(path: Path) -> tuple[Fingerprint, list[dict[str, str]]]:
     currency_col = find_column(headers, ALIASES["currency"])
 
     if not date_col or not description_col:
-        raise ValueError(f"{path}: could not identify date and description columns; headers were {headers!r}")
+        msg = f"{path}: could not identify date and description columns; headers were {headers!r}"
+        raise ValueError(msg)
     if not amount_col and not (debit_col or credit_col):
-        raise ValueError(f"{path}: no amount or debit/credit column identified")
+        msg = f"{path}: no amount or debit/credit column identified"
+        raise ValueError(msg)
 
     usable_dates = 0
     for row in rows:
@@ -193,7 +201,8 @@ def load_rules(path: Path | None) -> list[tuple[re.Pattern[str], str]]:
         pattern = item.get("pattern")
         account = item.get("account")
         if not pattern or not account:
-            raise ValueError("each [[rules]] entry needs pattern and account")
+            msg = "each [[rules]] entry needs pattern and account"
+            raise ValueError(msg)
         result.append((re.compile(pattern, re.IGNORECASE), account))
     return result
 
@@ -268,7 +277,8 @@ def journal_transactions(path: Path) -> list[Transaction]:
         entries, errors, _ = loader.load_file(str(path))
         if errors:
             details = "; ".join(str(error) for error in errors[:5])
-            raise ValueError(f"{path}: Beancount reported errors: {details}")
+            msg = f"{path}: Beancount reported errors: {details}"
+            raise ValueError(msg)
         found = []
         for entry in entries:
             if not isinstance(entry, BeancountTransaction):
@@ -303,15 +313,11 @@ def journal_transactions(path: Path) -> list[Transaction]:
         if current_date is None:
             continue
         if "source_file:" in line:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 source_file = json.loads(line.split(":", 1)[1].strip())
-            except json.JSONDecodeError:
-                pass
         elif "source_line:" in line:
-            try:
+            with contextlib.suppress(ValueError):
                 source_line = int(line.split(":", 1)[1].strip())
-            except ValueError:
-                pass
         else:
             posting = re.match(r"^\s+(Assets:[\w:-]+|Liabilities:[\w:-]+)\s+" r"(-?\d+(?:\.\d+)?)\s+([A-Z][A-Z0-9]*)\s*$", line)
             if posting:
@@ -366,7 +372,8 @@ def import_files(args: argparse.Namespace) -> int:
         if not new:
             print(f"No new transactions; {out} already contains these imports.")
             return 0
-        raise FileExistsError(f"{out} already exists and has new transactions to add. " "Choose a new --out path; this tool will not overwrite it.")
+        msg = f"{out} already exists and has new transactions to add. " "Choose a new --out path; this tool will not overwrite it."
+        raise FileExistsError(msg)
 
     if not all_transactions:
         print("No dated transactions found.")
@@ -485,7 +492,8 @@ def learn(args: argparse.Namespace) -> int:
 
             entries, errors, _ = loader.load_file(args.journal)
             if errors:
-                raise ValueError("Beancount journal has errors; cannot learn safely")
+                msg = "Beancount journal has errors; cannot learn safely"
+                raise ValueError(msg)
             for entry in entries:
                 if not isinstance(entry, BeancountTransaction):
                     continue

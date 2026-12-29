@@ -18,6 +18,8 @@ import re
 import shlex
 import sys
 from typing import Sequence
+
+
 # fmt: off
 
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
@@ -141,9 +143,9 @@ def make_rows(counts: Counter[str], sort_by: str, ascending: bool, min_count: in
     rows = [(command, count) for command, count in counts.items() if count >= min_count]
 
     if sort_by == "name":
-        rows.sort(key=lambda row,: row[0].casefold())
+        rows.sort(key=lambda row: row[0].casefold())
     else:
-        rows.sort(key=lambda row,: (row[1], row[0].casefold()), reverse=not ascending)
+        rows.sort(key=lambda row: (row[1], row[0].casefold()), reverse=not ascending)
 
     if top is not None:
         rows = rows[:top]
@@ -159,16 +161,19 @@ def write_csv(output: Path, rows: Sequence[tuple[str, int]]) -> None:
             writer.writerow(["cmd", "invocations"])
             writer.writerows(rows)
     except OSError as error:
-        raise SystemExit(f"Error: could not write {output}: {error}") from error
+        msg = f"Error: could not write {output}: {error}"
+        raise SystemExit(msg) from error
 
 
 def main() -> None:
     args = parse_args()
 
     if args.top is not None and args.top < 0:
-        raise SystemExit("Error: --top must be zero or greater.")
+        msg = "Error: --top must be zero or greater."
+        raise SystemExit(msg)
     if args.min_count < 1:
-        raise SystemExit("Error: --min-count must be at least 1.")
+        msg = "Error: --min-count must be at least 1."
+        raise SystemExit(msg)
 
     counts = count_commands(history_paths(args.history_file, args.paths))
 

@@ -3,17 +3,22 @@
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import sys
 import time
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 import warnings
 
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 LOGURU_LOGFORMAT: str = "{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file.name}:{line} {message}"
@@ -668,7 +673,7 @@ def merge_imports(nodes: Sequence[ast.stmt]) -> list[list[ast.stmt]]:
         group: list[ast.stmt] = []
         for name in sorted(plain):
             if is_stdlib(name) is stdlib:
-                for asname in sorted(plain[name], key=lambda value,: value or ""):
+                for asname in sorted(plain[name], key=lambda value: value or ""):
                     group.append(ast.Import(names=[ast.alias(name=name, asname=asname)]))
         for module in sorted(froms):
             if is_stdlib(module) is stdlib:
@@ -676,7 +681,7 @@ def merge_imports(nodes: Sequence[ast.stmt]) -> list[list[ast.stmt]]:
                 if any(entry_name == "*" for entry_name, _ in entries):
                     aliases = [ast.alias(name="*")]
                 else:
-                    aliases = [ast.alias(name=entry_name, asname=entry_as) for entry_name, entry_as in sorted(entries, key=lambda item, : (item[0], item[1] or ""))]
+                    aliases = [ast.alias(name=entry_name, asname=entry_as) for entry_name, entry_as in sorted(entries, key=lambda item : (item[0], item[1] or ""))]
                 group.append(ast.ImportFrom(module=module, names=aliases, level=0))
         if group:
             groups.append(group)
@@ -724,10 +729,10 @@ def render_module(body: list[ast.stmt]) -> str:
     late_ids = {id(n) for n in simple if dependencies(n) & callables}
     late = [n for n in simple if id(n) in late_ids]
     early = [n for n in simple if id(n) not in late_ids]
-    early_consts = sorted((n for n in early if constant_name(n) is not None), key=lambda n,: constant_name(n) or "")
+    early_consts = sorted((n for n in early if constant_name(n) is not None), key=lambda n: constant_name(n) or "")
     early_others = [n for n in early if constant_name(n) is None]
-    classes.sort(key=lambda n,: n.name)
-    funcs.sort(key=lambda n,: n.name)
+    classes.sort(key=lambda n: n.name)
+    funcs.sort(key=lambda n: n.name)
     ordered = order_by_dependencies([*early_others, *early_consts, *classes, *funcs, *late])
     header_parts = ["\n".join(ast.unparse(n) for n in group) for group in merge_imports(import_nodes)]
     header_parts.extend(ast.unparse(n) for n in import_blocks)

@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-import tomllib
 import argparse
 import ast
 import base64
@@ -19,12 +18,15 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tomllib
 from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 from loguru import logger
+
+
 # fmt: off
 
 __version__: str = "1.0.0"
@@ -330,7 +332,7 @@ class Binding:
 
 
 class Scope:
-    __slots__ = ("kind", "parent", "module", "bindings", "globals", "nonlocals", "owner")
+    __slots__ = ("bindings", "globals", "kind", "module", "nonlocals", "owner", "parent")
 
     def __init__(self, kind: str, parent: "Scope | None", module: str, owner: "cst.CSTNode | None" = None) -> None:
         self.kind = kind  # module | function | lambda | class | comp
@@ -795,13 +797,13 @@ class ExternalRegistry:
 
     def module(self, dotted: str) -> str:
         """``import dotted`` -- binds the top level package name."""
-        root = dotted.split(".")[0]
+        root = dotted.split(".", maxsplit=1)[0]
         name = self._claim(("module", root), root, ExtRef("module", root))
         self.dotted.setdefault(name, set()).add(dotted)
         return name
 
     def module_alias(self, dotted: str) -> str:
-        base = dotted.split(".")[-1] if dotted else "mod"
+        base = dotted.rsplit(".", maxsplit=1)[-1] if dotted else "mod"
         return self._claim(("module_alias", dotted), base, ExtRef("module_alias", dotted))
 
     def obj(self, module: str, name: str) -> str:
@@ -814,7 +816,7 @@ class ExternalRegistry:
     def _available(self, module: str) -> bool:
         if not self.check_availability:
             return True
-        root = module.split(".")[0]
+        root = module.split(".", maxsplit=1)[0]
         if root in STDLIB or root in sys.builtin_module_names:
             return True
         try:
@@ -869,7 +871,7 @@ STDLIB = set(getattr(sys, "stdlib_module_names", ())) | set(sys.builtin_module_n
 
 
 def classify(module: str) -> str:
-    root = module.split(".")[0]
+    root = module.split(".", maxsplit=1)[0]
     if root in STDLIB or root == "__future__":
         return "stdlib"
     return "third-party"
@@ -1015,7 +1017,8 @@ class PackageIndex:
                 out.append((local, pos, ExtRef("object", _dotted(node.module), attr)))
                 continue
             if not target:
-                raise ConsolidationError(f"{module_name}: relative import escapes the package")
+                msg = f"{module_name}: relative import escapes the package"
+                raise ConsolidationError(msg)
             out.append((local, pos, self.resolve_attr(target, attr)))
         return out
 
@@ -1249,7 +1252,8 @@ def expr_for_ref(ref: Any, ext: "ExternalRegistry") -> "cst.BaseExpression":
         if ref.kind == "module_alias":
             return cst.Name(ext.module_alias(ref.module))
         return cst.Name(ext.obj(ref.module, ref.name))
-    raise ConsolidationError(f"cannot render reference {ref!r}")
+    msg = f"cannot render reference {ref!r}"
+    raise ConsolidationError(msg)
 
 
 def _file_for_ref(ref: LiteralRef, ext: "ExternalRegistry") -> str:
@@ -1299,7 +1303,8 @@ def public_entry(ref: Any, ext: "ExternalRegistry") -> str:
         return repr(("__dynamic__", ref.module, ref.attr))
     if isinstance(ref, LiteralRef):
         return repr(("__literal__", ref.value))
-    raise ConsolidationError(f"cannot describe reference {ref!r}")
+    msg = f"cannot describe reference {ref!r}"
+    raise ConsolidationError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -1329,7 +1334,7 @@ class Renamer(cst.CSTTransformer):
         self.parents: dict[int, cst.CSTNode] = self.scopes.parents if self.scopes is not None else {}
         self.own = dict(index.own.get(module_name, {}))
         #: every name the merged module binds at module level, under its new name
-        self.exported: set[str] = set(self.own[name].global_name for name in self.own)
+        self.exported: set[str] = {self.own[name].global_name for name in self.own}
         self.assigned_globals: set[str] = set()
         self.class_heads: set[int] = set()
         self.depth = 0  # function / lambda / comprehension nesting
@@ -1361,9 +1366,7 @@ class Renamer(cst.CSTTransformer):
         return scope is not None and scope.kind == "module"
 
     def _is_binding_site(self, node: "cst.Name", parent: "cst.CSTNode | None") -> bool:
-        if isinstance(parent, (cst.FunctionDef, cst.ClassDef)) and parent.name is node:
-            return True
-        return False
+        return bool(isinstance(parent, (cst.FunctionDef, cst.ClassDef)) and parent.name is node)
 
     def _is_store_position(self, node: "cst.Name", parent: "cst.CSTNode | None") -> bool:
         """True when *node* is being assigned to rather than read."""
@@ -4034,7 +4037,7 @@ class Chunk(str):
     code that is order sensitive (``if x is None: def x(): ...``).
     """
 
-    __slots__ = ("order", "declares")
+    __slots__ = ("declares", "order")
 
     order: tuple[int, int]
     declares: set[str]
@@ -4416,7 +4419,7 @@ def build_parser() -> argparse.ArgumentParser:
               python3 consolidate.py ./project -o build/mypkg.py --verify \\
                   --module mypkg.utils --module mypkg.cli
             """))
-    parser.add_argument("target", type=Path, nargs="?", default=Path("."), help="package directory, module file or project root (default: current directory)")
+    parser.add_argument("target", type=Path, nargs="?", default=Path(), help="package directory, module file or project root (default: current directory)")
     parser.add_argument("-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)")
     parser.add_argument("--package-name", default=None, help="import name of the package when it differs from the directory name")
     parser.add_argument("-x", "--exclude", action="append", default=[], metavar="NAME", help="submodule or subpackage to leave out (repeatable)")

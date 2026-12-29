@@ -6,11 +6,8 @@ Rule-based file organization with planning, journaling, and undo.
 """
 
 from __future__ import annotations
-import magic
-from pypdf import PdfReader
-from PIL import ExifTags
-from PIL import Image
 import argparse
+import contextlib
 import datetime as dt
 import fnmatch
 import hashlib
@@ -27,6 +24,12 @@ import tomllib
 from typing import Any
 import uuid
 import zipfile
+
+import magic
+from PIL import ExifTags, Image
+from pypdf import PdfReader
+
+
 # fmt: off
 
 APP_DIR: str = ".download-sort"
@@ -134,9 +137,10 @@ def parse_size(value: Any) -> int | None:
         return None
     if isinstance(value, (int, float)):
         return int(value)
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?\s*", str(value), re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?\s*", str(value), re.IGNORECASE)
     if not match:
-        raise ValueError(f"Invalid size: {value!r}")
+        msg = f"Invalid size: {value!r}"
+        raise ValueError(msg)
     multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get((match.group(2) or "B").upper(), 1)
     return int(float(match.group(1)) * multiplier)
 
@@ -246,7 +250,8 @@ def load_config(path: Path | None, root: Path) -> dict[str, Any]:
     general.setdefault("max_inspect_ms", 200)
 
     if general["on_conflict"] not in {"rename", "skip", "conflicts_dir"}:
-        raise ValueError("general.on_conflict must be rename, skip, or conflicts_dir")
+        msg = "general.on_conflict must be rename, skip, or conflicts_dir"
+        raise ValueError(msg)
     return config
 
 
@@ -316,7 +321,8 @@ def target_for(path: Path, rule: dict[str, Any], captures: dict[str, str], max_i
     try:
         destination = str(rule["dest"]).format_map(values)
     except KeyError as exc:
-        raise ValueError(f"Rule {rule.get('name', '<unnamed>')!r} uses unknown template field {exc}") from exc
+        msg = f"Rule {rule.get('name', '<unnamed>')!r} uses unknown template field {exc}"
+        raise ValueError(msg) from exc
     return expand_path(destination), date_source
 
 
@@ -385,7 +391,7 @@ def move_without_overwrite(source: Path, destination: Path) -> None:
     try:
         os.rename(source, destination)
     except OSError as exc:
-        if exc.errno != getattr(__import__("errno"), "EXDEV"):
+        if exc.errno != __import__("errno").EXDEV:
             raise
         # shutil.move may overwrite, so re-check immediately before moving.
         if destination.exists() or destination.is_symlink():
@@ -399,7 +405,8 @@ def build_plan(args: argparse.Namespace) -> int:
     general = config["general"]
     root = expand_path(general.get("root", supplied_root))
     if not root.is_dir():
-        raise ValueError(f"Root is not a directory: {root}")
+        msg = f"Root is not a directory: {root}"
+        raise ValueError(msg)
 
     state_dir = root / APP_DIR
     plan_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -527,7 +534,8 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
 
             signature = stat_signature(source)
             if signature["size"] != int(action["size"]) or signature["mtime_ns"] != int(action["mtime_ns"] if "mtime_ns" in action else signature["mtime_ns"]):
-                raise RuntimeError("source changed since the plan was created")
+                msg = "source changed since the plan was created"
+                raise RuntimeError(msg)
 
             digest = action.get("sha256") or sha256_file(source)
             destination = collision_destination(destination, policy, root)
@@ -551,7 +559,8 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
 
 def undo_journal(journal_path: Path) -> int:
     if not journal_path.is_file():
-        raise FileNotFoundError(f"Journal not found: {journal_path}")
+        msg = f"Journal not found: {journal_path}"
+        raise FileNotFoundError(msg)
 
     records = []
     with journal_path.open(encoding="utf-8") as stream:
@@ -579,22 +588,24 @@ def undo_journal(journal_path: Path) -> int:
                 if sha256_file(source) == expected:
                     print(f"ALREADY RESTORED {source}")
                     continue
-                raise RuntimeError(f"original path exists but content differs: {source}")
+                msg = f"original path exists but content differs: {source}"
+                raise RuntimeError(msg)
 
             if not destination_exists:
-                raise FileNotFoundError(f"neither original nor moved file exists: {source}")
+                msg = f"neither original nor moved file exists: {source}"
+                raise FileNotFoundError(msg)
 
             if sha256_file(destination) != expected:
-                raise RuntimeError(f"destination was modified; refusing to restore: {destination}")
+                msg = f"destination was modified; refusing to restore: {destination}"
+                raise RuntimeError(msg)
             if source_exists:
-                raise FileExistsError(f"original path is occupied; refusing to overwrite: {source}")
+                msg = f"original path is occupied; refusing to overwrite: {source}"
+                raise FileExistsError(msg)
 
             source.parent.mkdir(parents=True, exist_ok=True)
             move_without_overwrite(destination, source)
-            try:
+            with contextlib.suppress(KeyError, OSError):
                 os.utime(source, ns=(int(record["mtime_ns"]), int(record["mtime_ns"])))
-            except (KeyError, OSError):
-                pass
             restored += 1
             print(f"RESTORED {source}")
         except Exception as exc:
@@ -608,14 +619,16 @@ def undo_journal(journal_path: Path) -> int:
 def find_last_journal(state_dir: Path) -> Path:
     candidates = sorted(state_dir.glob("journal-*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
     if not candidates:
-        raise FileNotFoundError(f"No journals found in {state_dir}")
+        msg = f"No journals found in {state_dir}"
+        raise FileNotFoundError(msg)
     return candidates[-1]
 
 
 def dedupe_command(args: argparse.Namespace) -> int:
     root = expand_path(args.root)
     if not root.is_dir():
-        raise ValueError(f"Root is not a directory: {root}")
+        msg = f"Root is not a directory: {root}"
+        raise ValueError(msg)
     if not args.yes:
         print("Dedupe moves duplicate files into a reversible quarantine. Re-run with --yes to proceed.")
         return 2
@@ -706,7 +719,7 @@ def make_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = subparsers.add_parser("plan", help="create a dry-run plan")
-    plan_parser.add_argument("root", nargs="?", default=Path("."), type=Path, help="directory to organize (default: current directory)")
+    plan_parser.add_argument("root", nargs="?", default=Path(), type=Path, help="directory to organize (default: current directory)")
     plan_parser.add_argument("-c", "--config", type=Path)
     plan_parser.add_argument("-o", "--output", type=Path)
     plan_parser.add_argument("-j", "--json", action="store_true")

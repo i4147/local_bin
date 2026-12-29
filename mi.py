@@ -2,31 +2,34 @@
 # move_imports.py - lazify (default), hoist (--reverse) or remove unused (--clean) imports.
 # Analysis and edits use libcst. No docstrings or annotated fields are relied upon,
 # so the script keeps working after comments/docstrings/annotations are stripped.
+from __future__ import annotations
 import argparse
 import builtins
+from collections import Counter
 import difflib
 import fnmatch
 import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import tempfile
 import time
 import tokenize
-from collections import Counter
-from pathlib import Path
 
 import libcst as cst
 from libcst.helpers import get_full_name_for_node
 from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
+
+
 # fmt: off
 
 VERSION = "3.0.0"
 STATE_DIR = ".move_imports"
 MAX_BYTES = 8 * 1024 * 1024
-SKIP_DIRS = frozenset(".git .hg .svn .bzr __pycache__ .mypy_cache .pytest_cache .ruff_cache .tox .nox " ".venv venv env .env node_modules build dist .eggs site-packages .idea .vscode " ".cache".split()) | {STATE_DIR}
+SKIP_DIRS = frozenset([".git", ".hg", ".svn", ".bzr", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".nox", ".venv", "venv", "env", ".env", "node_modules", "build", "dist", ".eggs", "site-packages", ".idea", ".vscode", ".cache"]) | {STATE_DIR}
 NEVER_LAZY = frozenset({"os", "sys", "pathlib"})
 SIDE_EFFECT_MODULES = ("readline", "rlcompleter", "matplotlib.pyplot", "mpl_toolkits.mplot3d", "seaborn")
 KEEP_MARKERS = ("noqa", "side effect", "side-effect", "side_effect", "not lazy", "not-lazy", "keep at module level", "keep-at-module-level", "required at import time")
@@ -473,7 +476,8 @@ def process(job):
     result = Result(path_str)
     try:
         if path.stat().st_size > MAX_BYTES:
-            raise ValueError("file is larger than the size limit")
+            msg = "file is larger than the size limit"
+            raise ValueError(msg)
         data = path.read_bytes()
         result.old_sha = hashlib.sha256(data).hexdigest()
         encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]
@@ -495,7 +499,8 @@ def process(job):
         compile(new_data, path_str, "exec", dont_inherit=True)
         lost = Info(new_source).unresolved - info.unresolved
         if lost:
-            raise ValueError(f"rewrite would leave names undefined: {', '.join(lost)}")
+            msg = f"rewrite would leave names undefined: {', '.join(lost)}"
+            raise ValueError(msg)
         result.new_data = new_data
         result.diff = "".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=f"a/{path_str}", tofile=f"b/{path_str}"))
     except Exception as exc:
@@ -587,10 +592,12 @@ class Journal:
         path = Path(result.path)
         stat = path.stat()
         if stat.st_nlink > 1:
-            raise OSError("refusing to replace a hard-linked file")
+            msg = "refusing to replace a hard-linked file"
+            raise OSError(msg)
         original = path.read_bytes()
         if hashlib.sha256(original).hexdigest() != result.old_sha:
-            raise OSError("file changed during processing")
+            msg = "file changed during processing"
+            raise OSError(msg)
         mode = stat.st_mode & 0o7777
         self.folder.mkdir(parents=True, exist_ok=True)
         saved = f"{len(self.records):05d}.bin"
@@ -624,7 +631,8 @@ def undo(state):
             original, current = saved.read_bytes(), path.read_bytes()
             if current != original:
                 if hashlib.sha256(current).hexdigest() != record["sha"]:
-                    raise OSError("edited since it was rewritten; not overwriting")
+                    msg = "edited since it was rewritten; not overwriting"
+                    raise OSError(msg)
                 atomic_write(path, original, path.stat().st_mode & 0o7777)
                 print(f"restored {path}")
             saved.unlink()

@@ -22,6 +22,8 @@ import sys
 from typing import Any, Iterable
 
 from dh import SKIP_DIRS
+
+
 # fmt: off
 
 MAX_FILE_BYTES: int = 1_000_000
@@ -225,7 +227,7 @@ def rank_candidate(candidate: Candidate, features: dict[str, Any]) -> tuple[floa
     for key in ("sensitive_identifier", "auth_context", "one_hop_flow", "provider_hint", "tracked_by_git", "placeholder", "looks_like_hash"):
         if features[key]:
             score += WEIGHTS[key]
-            if key not in {"tracked_by_git"}:
+            if key != "tracked_by_git":
                 reasons.append(key.replace("_", " "))
 
     if features["length"] >= 16:
@@ -343,9 +345,11 @@ def write_baseline(path: Path, findings: list[Finding], reason: str, expires: st
     try:
         expiry = date.fromisoformat(expires)
     except ValueError as exc:
-        raise SystemExit("--expires must be YYYY-MM-DD") from exc
+        msg = "--expires must be YYYY-MM-DD"
+        raise SystemExit(msg) from exc
     if expiry <= date.today():
-        raise SystemExit("--expires must be a future date")
+        msg = "--expires must be a future date"
+        raise SystemExit(msg)
     entries = [{"path": item.path, "fingerprint": item.fingerprint, "reason": reason, "expires": expiry.isoformat()} for item in findings]
     path.write_text(json.dumps({"version": 1, "entries": entries}, indent=2) + "\n", encoding="utf-8")
 

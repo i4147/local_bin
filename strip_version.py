@@ -17,7 +17,6 @@ Usage:
 """
 
 from __future__ import annotations
-
 import argparse
 import difflib
 import hashlib
@@ -26,6 +25,8 @@ import shutil
 import sys
 
 import libcst as cst
+
+
 # fmt: off
 
 VERSION_NAMES = {"version", "__version__"}
@@ -57,13 +58,12 @@ def is_argparse_version_call(call: cst.Call) -> bool:
         return False
     for arg in call.args:
         # action='version'
-        if arg.keyword and arg.keyword.value == "action":
-            if isinstance(arg.value, cst.SimpleString):
-                try:
-                    if arg.value.evaluated_value == "version":
-                        return True
-                except Exception:
-                    pass
+        if arg.keyword and arg.keyword.value == "action" and isinstance(arg.value, cst.SimpleString):
+            try:
+                if arg.value.evaluated_value == "version":
+                    return True
+            except Exception:
+                pass
         # '--version' positional
         if not arg.keyword and isinstance(arg.value, cst.SimpleString):
             try:
@@ -172,7 +172,7 @@ def colorize_diff(diff_lines):
             yield f"\033[31m{line}\033[0m"
         elif line.startswith("@@"):
             yield f"\033[36m{line}\033[0m"
-        elif line.startswith("+++") or line.startswith("---"):
+        elif line.startswith(("+++", "---")):
             yield f"\033[1m{line}\033[0m"
         else:
             yield line

@@ -33,10 +33,8 @@ machine readable output.
 """
 
 from __future__ import annotations
-from validate_pyproject.api import Validator
-import build as _build
 import argparse
-from collections.abc import Sequence
+import contextlib
 from dataclasses import dataclass, field
 import difflib
 import json
@@ -47,11 +45,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import build as _build
 from loguru import logger
 import tomlkit
 from tomlkit.items import Table
+from validate_pyproject.api import Validator
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -177,7 +183,8 @@ def _ensure_table(parent: Any, key: str, *, super_table: bool = False) -> Table:
     parent[key] = tomlkit.table(is_super_table=super_table)
     result = parent[key]
     if not isinstance(result, Table):
-        raise ConversionError(f"failed to create table {key!r}")
+        msg = f"failed to create table {key!r}"
+        raise ConversionError(msg)
     return result
 
 
@@ -502,7 +509,8 @@ def _apply_version_file(document: Any, hatch: Table, opts: ConvertOptions, diags
     existing = st_scm.get("version_file")
     if existing is not None and str(existing) != version_file_str:
         if opts.merge_policy == "abort":
-            raise ConversionError(f"[tool.setuptools_scm].version_file is already " f"{str(existing)!r}, conflicting with Hatch " f"{version_file_str!r}. Use --merge-policy=keep or " "--merge-policy=overwrite.")
+            msg = f"[tool.setuptools_scm].version_file is already " f"{str(existing)!r}, conflicting with Hatch " f"{version_file_str!r}. Use --merge-policy=keep or " "--merge-policy=overwrite."
+            raise ConversionError(msg)
         if opts.merge_policy == "keep":
             _diag(diags, CODE_VERSION_FILE_CONFLICT, "warning", f"kept existing [tool.setuptools_scm].version_file=" f"{str(existing)!r}; ignoring Hatch value " f"{version_file_str!r}.")
             return
@@ -590,7 +598,8 @@ def _validate_toml(text: str) -> None:
     try:
         pass
     except ImportError as exc:
-        raise ConversionError("--validate requires 'validate-pyproject' (pip install validate-pyproject).") from exc
+        msg = "--validate requires 'validate-pyproject' (pip install validate-pyproject)."
+        raise ConversionError(msg) from exc
     data = tomlkit.parse(text).unwrap()
     Validator()(data)
 
@@ -599,7 +608,8 @@ def _build_check(source_dir: Path, converted_pyproject: str) -> None:
     try:
         pass
     except ImportError as exc:
-        raise ConversionError("--build-check requires the 'build' package (pip install build).") from exc
+        msg = "--build-check requires the 'build' package (pip install build)."
+        raise ConversionError(msg) from exc
 
     with tempfile.TemporaryDirectory() as td:
         work = Path(td) / "project"
@@ -639,10 +649,8 @@ def _atomic_write(target: Path, content: str, *, preserve_mode: bool, preserve_m
             os.utime(target, (atime, mtime))
     finally:
         if tmp_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp_path.unlink()
-            except OSError:
-                pass
 
 
 # ---------------------------------------------------------------------------
@@ -658,7 +666,8 @@ def convert_document(original_text: str, opts: ConvertOptions) -> tuple[str, lis
     build_system = _get_table(document, "build-system")
     project = _get_table(document, "project")
     if not isinstance(build_system, Table) or not isinstance(project, Table):
-        raise ConversionError("expected [build-system] and [project] tables in pyproject.toml.")
+        msg = "expected [build-system] and [project] tables in pyproject.toml."
+        raise ConversionError(msg)
 
     backend = build_system.get("build-backend")
     backend_str = str(backend) if backend else None
@@ -671,10 +680,12 @@ def convert_document(original_text: str, opts: ConvertOptions) -> tuple[str, lis
 
     if backend_str is not None and backend_str not in HATCH_BACKENDS and backend_str not in SETUPTOOLS_BACKENDS:
         name = KNOWN_BACKENDS.get(backend_str, backend_str)
-        raise ConversionError(f"build-backend is {backend_str!r} ({name}), not Hatch; refusing to convert.")
+        msg = f"build-backend is {backend_str!r} ({name}), not Hatch; refusing to convert."
+        raise ConversionError(msg)
 
     if opts.source_backend != "hatch":
-        raise ConversionError(f"--from {opts.source_backend!r} is not implemented; only 'hatch' is supported.")
+        msg = f"--from {opts.source_backend!r} is not implemented; only 'hatch' is supported."
+        raise ConversionError(msg)
 
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
@@ -715,9 +726,11 @@ def run_one(path: Path, opts: ConvertOptions) -> ConversionResult:
 
     if is_stdin:
         if opts.check:
-            raise ConversionError("--check is not meaningful with stdin input.")
+            msg = "--check is not meaningful with stdin input."
+            raise ConversionError(msg)
         if opts.output is not None:
-            raise ConversionError("--output is not meaningful with stdin input.")
+            msg = "--output is not meaningful with stdin input."
+            raise ConversionError(msg)
         display_path = Path("<stdin>")
         actual_path: Path | None = None
         original = sys.stdin.read()
@@ -728,7 +741,8 @@ def run_one(path: Path, opts: ConvertOptions) -> ConversionResult:
         try:
             original = actual_path.read_text(encoding="utf-8")
         except OSError as exc:
-            raise ConversionError(f"cannot read {path}: {exc}") from exc
+            msg = f"cannot read {path}: {exc}"
+            raise ConversionError(msg) from exc
         force_stdout = False
 
     converted, raw_diags, changed = convert_document(original, opts)
@@ -869,7 +883,7 @@ def _apply_config(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
 def _expand_paths(paths: Sequence[Path], *, recursive: bool, excludes: Sequence[str]) -> list[Path]:
     if not paths:
-        paths = [Path(".")]
+        paths = [Path()]
     result: list[Path] = []
     for p in paths:
         if str(p) == "-":

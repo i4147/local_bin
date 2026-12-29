@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
+from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -8,14 +9,17 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import re
-from typing import Final, Literal, NamedTuple, Protocol
-from rich.table import Table
-from tree_sitter import Node, Parser, Tree
 import time
+from typing import Final, Literal, NamedTuple, Protocol
+
 from dh import SKIP_DIRS
 from loguru import logger
 from rich.console import Console
 from rich.live import Live
+from rich.table import Table
+from tree_sitter import Node, Parser, Tree
+
+
 # fmt: off
 
 Status = Literal["changed", "unchanged", "skipped", "unsupported", "invalid", "error"]
@@ -100,7 +104,7 @@ def _load_tspack() -> tuple[_TsPackModule | None, frozenset[str]]:
     if not isinstance(raw_langs, tuple):
         return None, frozenset()
     compiled: frozenset[str] = frozenset(str(name) for name in raw_langs if isinstance(name, str) and name in LANGUAGES)
-    return cast(_TsPackModule, mod), compiled
+    return cast("_TsPackModule", mod), compiled
 
 
 def _probe_fallback_factories(skip_langs: frozenset[str]) -> dict[str, tuple[str, str]]:
@@ -313,7 +317,7 @@ def _scan_dir(root: Path, excludes: frozenset[str]) -> Iterator[Path]:
 def collect_supported_files(inputs: Sequence[Path], excludes: frozenset[str]) -> list[Path]:
     from loguru import logger
 
-    targets: Sequence[Path] = inputs if inputs else (Path.cwd(),)
+    targets: Sequence[Path] = inputs or (Path.cwd(),)
     seen: set[Path] = set()
     unique_files: list[Path] = []
     for input_path in targets:
@@ -742,6 +746,7 @@ def _process_json(path: Path, source: bytes, task: Task, ref: os.stat_result) ->
 
 def _commit_result(path: Path, source: bytes, cleaned: bytes, task: Task, ref: os.stat_result) -> ProcessResult:
     import shutil
+
     from dh import atomic_write
 
     reduced: int = max(0, len(source) - len(cleaned))
@@ -847,6 +852,7 @@ def _build_table(results: Sequence[ProcessResult], total: int, width: int) -> Ta
 
 def _configure_logging(verbose: bool, log_file: Path | None) -> None:
     import sys
+
     from loguru import logger
 
     logger.remove()
@@ -911,7 +917,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     logger.debug("grammars loaded: tspack={} fallback={}", len(_TSPACK_LANGS), len(_FALLBACK_FACTORIES))
     excludes: frozenset[str] = frozenset(SKIP_DIRS) | frozenset(args.exclude)
-    target_paths: Sequence[Path] = args.paths if args.paths else (Path.cwd(),)
+    target_paths: Sequence[Path] = args.paths or (Path.cwd(),)
     files: list[Path] = collect_supported_files(target_paths, excludes)
     if not files:
         console.print("[yellow]No supported files found.[/]")

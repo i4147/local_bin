@@ -34,11 +34,16 @@ import tarfile
 import tempfile
 import threading
 import time
-from types import ModuleType
-from typing import IO, Any, Literal, cast
+from typing import IO, TYPE_CHECKING, Any, Literal, cast
 import zipfile
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+
 # fmt: off
 
 CHUNK: int = 1 << 20
@@ -786,7 +791,7 @@ def main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir
 
 def collect_inputs(paths: list[Path]) -> list[Path]:
     """Expand directories recursively into supported archive files; default to the current directory."""
-    raw = paths or [Path(".")]
+    raw = paths or [Path()]
     out: list[Path] = []
     seen: set[Path] = set()
     for path in raw:

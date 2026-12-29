@@ -30,6 +30,8 @@ import re
 import sys
 from typing import Any
 from urllib.parse import unquote
+
+
 # fmt: off
 
 
@@ -43,32 +45,37 @@ def load_document(path: Path) -> dict[str, Any]:
         try:
             import yaml  # type: ignore[import-not-found]
         except ImportError as exc:
-            raise RuntimeError("YAML input requires PyYAML: pip install PyYAML") from exc
+            msg = "YAML input requires PyYAML: pip install PyYAML"
+            raise RuntimeError(msg) from exc
         document = yaml.safe_load(text)
     else:
         document = json.loads(text)
 
     if not isinstance(document, dict):
-        raise ValueError("The schema document must be a JSON/YAML object.")
+        msg = "The schema document must be a JSON/YAML object."
+        raise ValueError(msg)
     return document
 
 
 def load_pydantic_model(spec: str) -> dict[str, Any]:
     """Load a Pydantic model from 'package.module:ModelName'."""
     if ":" not in spec:
-        raise ValueError("--pydantic must be in 'module:ClassName' form.")
+        msg = "--pydantic must be in 'module:ClassName' form."
+        raise ValueError(msg)
     module_name, class_name = spec.split(":", 1)
     model = getattr(importlib.import_module(module_name), class_name)
     if hasattr(model, "model_json_schema"):  # Pydantic v2
         return model.model_json_schema()
     if hasattr(model, "schema"):  # Pydantic v1
         return model.schema()
-    raise TypeError(f"{spec!r} is not a Pydantic model.")
+    msg = f"{spec!r} is not a Pydantic model."
+    raise TypeError(msg)
 
 
 def json_pointer(document: Any, pointer: str) -> Any:
     if not pointer.startswith("#/"):
-        raise ValueError(f"Only local JSON Pointer references are supported: {pointer}")
+        msg = f"Only local JSON Pointer references are supported: {pointer}"
+        raise ValueError(msg)
     result = document
     for part in pointer[2:].split("/"):
         part = unquote(part.replace("~1", "/").replace("~0", "~"))
@@ -86,7 +93,8 @@ def dereference(schema: dict[str, Any], document: dict[str, Any]) -> dict[str, A
     ref = schema["$ref"]
     target = json_pointer(document, ref)
     if not isinstance(target, dict):
-        raise ValueError(f"$ref does not point to a schema object: {ref}")
+        msg = f"$ref does not point to a schema object: {ref}"
+        raise ValueError(msg)
     merged = dict(target)
     merged.update({key: value for key, value in schema.items() if key != "$ref"})
     return merged
@@ -112,7 +120,7 @@ def semantic_value(name: str, schema: dict[str, Any], fake: Any) -> Any:
     if fake is None:
         return _MISSING
 
-    providers = {"email": lambda: fake.email(), "name": lambda: fake.name(), "firstname": lambda: fake.first_name(), "givenname": lambda: fake.first_name(), "lastname": lambda: fake.last_name(), "surname": lambda: fake.last_name(), "username": lambda: fake.user_name(), "phone": lambda: fake.phone_number(), "phonenumber": lambda: fake.phone_number(), "company": lambda: fake.company(), "address": lambda: fake.address().replace("\n", ", "), "street": lambda: fake.street_address(), "city": lambda: fake.city(), "zipcode": lambda: fake.postcode(), "postalcode": lambda: fake.postcode(), "url": lambda: fake.url(), "uuid": lambda: fake.uuid4(), "date": lambda: fake.date(), "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc), "country": lambda: fake.country_code(), "currency": lambda: fake.currency_code(), "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-")}
+    providers = {"email": fake.email, "name": fake.name, "firstname": fake.first_name, "givenname": fake.first_name, "lastname": fake.last_name, "surname": fake.last_name, "username": fake.user_name, "phone": fake.phone_number, "phonenumber": fake.phone_number, "company": fake.company, "address": lambda: fake.address().replace("\n", ", "), "street": fake.street_address, "city": fake.city, "zipcode": fake.postcode, "postalcode": fake.postcode, "url": fake.url, "uuid": fake.uuid4, "date": fake.date, "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc), "country": fake.country_code, "currency": fake.currency_code, "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-")}
     provider = providers.get(key)
     if provider:
         try:
@@ -143,14 +151,15 @@ class Generator:
 
     def make(self, schema: dict[str, Any], field_name: str = "", depth: int = 0) -> Any:
         if depth > self.max_depth:
-            raise GenerationError(f"Maximum recursion depth ({self.max_depth}) reached at {field_name or '<root>'}.")
+            msg = f"Maximum recursion depth ({self.max_depth}) reached at {field_name or '<root>'}."
+            raise GenerationError(msg)
 
         schema = dereference(schema, self.document)
 
         if self.use_examples:
             if "example" in schema:
                 return schema["example"]
-            if "examples" in schema and schema["examples"]:
+            if schema.get("examples"):
                 examples = schema["examples"]
                 return self.rng.choice(examples if isinstance(examples, list) else list(examples.values()))
 
@@ -166,7 +175,8 @@ class Generator:
             return schema["const"]
         if "enum" in schema:
             if not schema["enum"]:
-                raise GenerationError(f"Empty enum at {field_name or '<root>'}.")
+                msg = f"Empty enum at {field_name or '<root>'}."
+                raise GenerationError(msg)
             return self.rng.choice(schema["enum"])
 
         # Select one composition branch. The validator below checks the result.
@@ -174,7 +184,8 @@ class Generator:
             if keyword in schema:
                 options = schema[keyword]
                 if not options:
-                    raise GenerationError(f"Empty {keyword} at {field_name or '<root>'}.")
+                    msg = f"Empty {keyword} at {field_name or '<root>'}."
+                    raise GenerationError(msg)
                 return self.make(self.rng.choice(options), field_name, depth + 1)
 
         if "allOf" in schema:
@@ -222,7 +233,8 @@ class Generator:
             minimum = max(0, int(schema.get("minItems", 0)))
             maximum = int(schema.get("maxItems", max(minimum, 3)))
             if maximum < minimum:
-                raise GenerationError(f"maxItems is less than minItems at {field_name}.")
+                msg = f"maxItems is less than minItems at {field_name}."
+                raise GenerationError(msg)
             count = self.rng.randint(minimum, min(maximum, 8))
             values = [self.make(items_schema, field_name, depth + 1) for _ in range(count)]
             if schema.get("uniqueItems"):
@@ -246,7 +258,8 @@ class Generator:
         if kind == "null":
             return None
 
-        raise GenerationError(f"Unsupported schema type {kind!r} at {field_name or '<root>'}.")
+        msg = f"Unsupported schema type {kind!r} at {field_name or '<root>'}."
+        raise GenerationError(msg)
 
     def _extension_value(self, extension: str) -> Any:
         if extension in {"email", "name", "company", "address", "uuid"}:
@@ -288,17 +301,20 @@ class Generator:
             try:
                 matches = not pattern or re.search(pattern, candidate) is not None
             except re.error as exc:
-                raise GenerationError(f"Invalid pattern at {field_name}: {exc}") from exc
+                msg = f"Invalid pattern at {field_name}: {exc}"
+                raise GenerationError(msg) from exc
             if len(candidate) >= min_length and matches:
                 return candidate
 
-        raise GenerationError(f"Could not generate a string satisfying constraints at {field_name!r} " f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, " f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r}).")
+        msg = f"Could not generate a string satisfying constraints at {field_name!r} " f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, " f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r})."
+        raise GenerationError(msg)
 
     def _plain_string(self, schema: dict[str, Any]) -> str:
         minimum = max(0, int(schema.get("minLength", 1)))
         maximum = int(schema.get("maxLength", max(minimum, 24)))
         if maximum < minimum:
-            raise GenerationError("maxLength is less than minLength.")
+            msg = "maxLength is less than minLength."
+            raise GenerationError(msg)
         length = self.rng.randint(minimum, min(maximum, 48))
         alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         return "".join(self.rng.choice(alphabet) for _ in range(length))
@@ -307,11 +323,12 @@ class Generator:
         minimum = decimal.Decimal(str(schema.get("minimum", schema.get("exclusiveMinimum", 0))))
         maximum = decimal.Decimal(str(schema.get("maximum", schema.get("exclusiveMaximum", 1000))))
         if "exclusiveMinimum" in schema:
-            minimum += decimal.Decimal("1") if kind == "integer" else decimal.Decimal("0.01")
+            minimum += decimal.Decimal(1) if kind == "integer" else decimal.Decimal("0.01")
         if "exclusiveMaximum" in schema:
-            maximum -= decimal.Decimal("1") if kind == "integer" else decimal.Decimal("0.01")
+            maximum -= decimal.Decimal(1) if kind == "integer" else decimal.Decimal("0.01")
         if maximum < minimum:
-            raise GenerationError(f"Invalid numeric range at {field_name!r}.")
+            msg = f"Invalid numeric range at {field_name!r}."
+            raise GenerationError(msg)
 
         multiple = schema.get("multipleOf")
         if kind == "integer":
@@ -319,11 +336,13 @@ class Generator:
             if multiple is not None:
                 step = int(decimal.Decimal(str(multiple)))
                 if step <= 0:
-                    raise GenerationError(f"Invalid multipleOf at {field_name!r}.")
+                    msg = f"Invalid multipleOf at {field_name!r}."
+                    raise GenerationError(msg)
                 first = ((low + step - 1) // step) * step
                 options = list(range(first, high + 1, step))
                 if not options:
-                    raise GenerationError(f"No integer satisfies constraints at {field_name!r}.")
+                    msg = f"No integer satisfies constraints at {field_name!r}."
+                    raise GenerationError(msg)
                 return self.rng.choice(options)
             return self.rng.randint(low, high)
 
@@ -331,11 +350,13 @@ class Generator:
         if multiple is not None:
             step = decimal.Decimal(str(multiple))
             if step <= 0:
-                raise GenerationError(f"Invalid multipleOf at {field_name!r}.")
+                msg = f"Invalid multipleOf at {field_name!r}."
+                raise GenerationError(msg)
             first_n = int((low / step).to_integral_value(rounding=decimal.ROUND_CEILING))
             last_n = int((high / step).to_integral_value(rounding=decimal.ROUND_FLOOR))
             if first_n > last_n:
-                raise GenerationError(f"No number satisfies constraints at {field_name!r}.")
+                msg = f"No number satisfies constraints at {field_name!r}."
+                raise GenerationError(msg)
             return step * self.rng.randint(first_n, last_n)
 
         # Keep numeric values exact; json_dumps emits Decimal as a JSON number.
@@ -354,13 +375,15 @@ def json_dumps(value: Any, *, indent: int | None = 2) -> str:
         return "false"
     if isinstance(value, decimal.Decimal):
         if not value.is_finite():
-            raise ValueError("JSON does not support non-finite numbers.")
+            msg = "JSON does not support non-finite numbers."
+            raise ValueError(msg)
         return format(value, "f")
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
         if not (float("-inf") < value < float("inf")):
-            raise ValueError("JSON does not support non-finite numbers.")
+            msg = "JSON does not support non-finite numbers."
+            raise ValueError(msg)
         return json.dumps(value, allow_nan=False)
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
@@ -378,7 +401,8 @@ def json_dumps(value: Any, *, indent: int | None = 2) -> str:
             return ("{" + ",".join(json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None) for key, item in value.items()) + "}")
         pad, child_pad = " " * indent, " " * (indent * 2)
         return ("{\n" + ",\n".join(child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent) for key, item in value.items()) + "\n" + pad + "}")
-    raise TypeError(f"Cannot serialize {type(value).__name__} to JSON.")
+    msg = f"Cannot serialize {type(value).__name__} to JSON."
+    raise TypeError(msg)
 
 
 def entity_id_property(schema: dict[str, Any], document: dict[str, Any]) -> str | None:
@@ -396,7 +420,7 @@ def infer_foreign_target(field_name: str, entities: dict[str, dict[str, Any]], p
     prefix = normalized[:-3]
     for entity in entities:
         name = entity.lower()
-        singular = name[:-1] if name.endswith("s") else name
+        singular = name.removesuffix("s")
         if prefix in {name, singular} and pools.get(entity):
             return entity
     return None
@@ -431,7 +455,8 @@ def validate_rows(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]
         # type: ignore[import-not-found]
         from jsonschema import Draft202012Validator, RefResolver
     except ImportError as exc:
-        raise RuntimeError("Validation requires jsonschema: pip install jsonschema") from exc
+        msg = "Validation requires jsonschema: pip install jsonschema"
+        raise RuntimeError(msg) from exc
 
     checked = 0
     for entity, entity_rows in rows.items():
@@ -443,7 +468,8 @@ def validate_rows(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]
             if errors:
                 error = errors[0]
                 location = ".".join(str(part) for part in error.path) or "<root>"
-                raise GenerationError(f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}.")
+                msg = f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}."
+                raise GenerationError(msg)
     return checked
 
 
@@ -462,9 +488,11 @@ def generate(document: dict[str, Any], entities: dict[str, dict[str, Any]], coun
                     break
                 except GenerationError as exc:
                     if attempt + 1 == attempts:
-                        raise GenerationError(f"Unable to generate {entity}[{index}] after {attempts} attempts: {exc}") from exc
+                        msg = f"Unable to generate {entity}[{index}] after {attempts} attempts: {exc}"
+                        raise GenerationError(msg) from exc
             else:
-                raise GenerationError(f"Unable to generate {entity}[{index}].")
+                msg = f"Unable to generate {entity}[{index}]."
+                raise GenerationError(msg)
         rows[entity] = entity_rows
 
     apply_relations(rows, entities, document, rng)
@@ -485,7 +513,8 @@ def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> N
         elif output_format == "csv":
             path = out / f"{entity}.csv"
             if not documents or not all(isinstance(item, dict) for item in documents):
-                raise ValueError(f"CSV output requires object rows ({entity}).")
+                msg = f"CSV output requires object rows ({entity})."
+                raise ValueError(msg)
             fieldnames = sorted({key for item in documents for key in item})
             with path.open("w", encoding="utf-8", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=fieldnames)
@@ -497,7 +526,8 @@ def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> N
             with path.open("w", encoding="utf-8") as stream:
                 for item in documents:
                     if not isinstance(item, dict):
-                        raise ValueError(f"SQL output requires object rows ({entity}).")
+                        msg = f"SQL output requires object rows ({entity})."
+                        raise ValueError(msg)
                     columns = ", ".join(f'"{key.replace(chr(34), chr(34) * 2)}"' for key in item)
                     values = ", ".join(_sql_value(value) for value in item.values())
                     table = entity.replace('"', '""')
@@ -556,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.pydantic and args.paths:
         parser.error("Provide either --pydantic or schema paths, not both.")
     if not args.pydantic and not args.paths:
-        args.paths = collect_schema_paths([Path(".")])
+        args.paths = collect_schema_paths([Path()])
         if not args.paths:
             parser.error("No schema files (*.json, *.yaml, *.yml) found under '.'; give a path or --pydantic.")
     if args.entities < 0 or args.attempts < 1:
@@ -567,7 +597,8 @@ def main(argv: list[str] | None = None) -> int:
             document = load_pydantic_model(args.pydantic)
             entities = find_entities(document)
             if not entities:
-                raise ValueError("No schemas were found.")
+                msg = "No schemas were found."
+                raise ValueError(msg)
             rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
             write_output(rows, args.out, args.format)
             total = sum(len(items) for items in rows.values())
@@ -581,7 +612,8 @@ def main(argv: list[str] | None = None) -> int:
                 document = load_document(schema_path)
                 entities = find_entities(document)
                 if not entities:
-                    raise ValueError("No schemas were found.")
+                    msg = "No schemas were found."
+                    raise ValueError(msg)
                 rows = generate(document, entities, args.entities, args.seed, args.attempts, args.use_examples)
                 write_output(rows, out_dir, args.format)
                 total = sum(len(items) for items in rows.values())

@@ -7,17 +7,22 @@ Explain cron expressions in plain English and estimate next runs.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import json
 import os
 import re
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -204,7 +209,7 @@ def matches(spec: CronSpec, dt: datetime) -> bool:
     dow_match = dt.weekday() in spec.day_of_week
     if not spec.dom_wildcard and not spec.dow_wildcard:
         dom_or_dow = day_match or dow_match
-    elif spec.dom_wildcard and spec.dow_wildcard or spec.dom_wildcard or spec.dow_wildcard:
+    elif (spec.dom_wildcard and spec.dow_wildcard) or spec.dom_wildcard or spec.dow_wildcard:
         dom_or_dow = True
     else:
         dom_or_dow = True

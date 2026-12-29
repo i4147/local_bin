@@ -24,21 +24,22 @@ Rich progress bar is displayed unless --quiet.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
 import difflib
+from pathlib import Path
 import re
 import shutil
 import sys
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Final, Optional
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
+
+
 # fmt: off
 
 
@@ -331,7 +332,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--quiet", "-q", action="store_true", help="Suppress non-essential output, including the progress bar.")
 
     args = parser.parse_args(argv)
-    input_paths = args.paths if args.paths else [Path.cwd()]
+    input_paths = args.paths or [Path.cwd()]
     recursive = not args.no_recursive
 
     # --- --undo: restore from backups ---

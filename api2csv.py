@@ -19,10 +19,6 @@ Example:
 """
 
 from __future__ import annotations
-from jsonpath_ng.ext import parse
-import pyarrow as pa
-import pyarrow.parquet as pq
-import yaml
 import argparse
 import asyncio
 import csv
@@ -41,6 +37,12 @@ from typing import Any, Iterable, TextIO
 from urllib.parse import urljoin
 
 import httpx
+from jsonpath_ng.ext import parse
+import pyarrow as pa
+import pyarrow.parquet as pq
+import yaml
+
+
 # fmt: off
 
 LOG = logging.getLogger("api-to-csv")
@@ -54,7 +56,8 @@ def parse_jsonpath(expression: str, document: Any) -> list[Any]:
     """Evaluate JSONPath, using jsonpath-ng when installed and a small fallback otherwise."""
     expression = expression.strip()
     if not expression:
-        raise ExportError("JSONPath expressions cannot be empty")
+        msg = "JSONPath expressions cannot be empty"
+        raise ExportError(msg)
 
     try:
 
@@ -63,7 +66,8 @@ def parse_jsonpath(expression: str, document: Any) -> list[Any]:
         pass
     except Exception as exc:
         # Distinguish invalid expressions from a valid expression with no matches.
-        raise ExportError(f"Invalid JSONPath {expression!r}: {exc}") from exc
+        msg = f"Invalid JSONPath {expression!r}: {exc}"
+        raise ExportError(msg) from exc
 
     # Fallback supports paths such as data.results[*], $.meta.next_cursor,
     # and bracketed quoted keys such as $['data']['results'][*].
@@ -81,7 +85,8 @@ def parse_jsonpath(expression: str, document: Any) -> list[Any]:
         if expr[i] == "[":
             end = expr.find("]", i + 1)
             if end < 0:
-                raise ExportError(f"Unsupported JSONPath expression: {expression!r}")
+                msg = f"Unsupported JSONPath expression: {expression!r}"
+                raise ExportError(msg)
             raw = expr[i + 1 : end].strip()
             if raw in ("*", ""):
                 tokens.append(None)
@@ -90,12 +95,14 @@ def parse_jsonpath(expression: str, document: Any) -> list[Any]:
             elif len(raw) >= 2 and raw[0] in "'\"" and raw[-1] == raw[0]:
                 tokens.append(raw[1:-1])
             else:
-                raise ExportError(f"Unsupported JSONPath expression: {expression!r}")
+                msg = f"Unsupported JSONPath expression: {expression!r}"
+                raise ExportError(msg)
             i = end + 1
             continue
         match = re.match(r"[A-Za-z_][A-Za-z0-9_-]*", expr[i:])
         if not match:
-            raise ExportError(f"jsonpath-ng is required for this JSONPath expression: {expression!r}")
+            msg = f"jsonpath-ng is required for this JSONPath expression: {expression!r}"
+            raise ExportError(msg)
         tokens.append(match.group(0))
         i += len(match.group(0))
 
@@ -170,7 +177,8 @@ def csv_value(value: Any, excel_safe: bool, max_cell_bytes: int) -> str:
         text = str(value)
 
     if len(text.encode("utf-8")) > max_cell_bytes:
-        raise ExportError(f"A cell is larger than --max-cell-bytes ({max_cell_bytes}); raise the limit or reduce the selected data.")
+        msg = f"A cell is larger than --max-cell-bytes ({max_cell_bytes}); raise the limit or reduce the selected data."
+        raise ExportError(msg)
 
     # Prefix long digit-like values with an apostrophe to discourage Excel's
     # scientific-notation conversion. CSV quoting alone does not prevent it.
@@ -210,7 +218,7 @@ def link_header_next(header: str | None, current_url: str) -> str | None:
         if not match:
             continue
         target, parameters = match.groups()
-        rel = re.search(r"""(?:^|;)\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))""", parameters, re.I)
+        rel = re.search(r"""(?:^|;)\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))""", parameters, re.IGNORECASE)
         if rel:
             rel_value = next((value for value in rel.groups() if value is not None), "")
             if "next" in rel_value.lower().split():
@@ -275,7 +283,8 @@ class APIExporter:
         if args.token_env:
             token = os.environ.get(args.token_env)
             if not token:
-                raise ExportError(f"Environment variable {args.token_env!r} is not set")
+                msg = f"Environment variable {args.token_env!r} is not set"
+                raise ExportError(msg)
             header_name = args.token_header
             if not any(key.lower() == header_name.lower() for key in self.headers):
                 self.headers[header_name] = f"{args.token_prefix}{token}"
@@ -285,10 +294,12 @@ class APIExporter:
         result: dict[str, str] = {}
         for item in items:
             if ":" not in item:
-                raise ExportError(f"Invalid --header {item!r}; expected 'Name: value'")
+                msg = f"Invalid --header {item!r}; expected 'Name: value'"
+                raise ExportError(msg)
             key, value = item.split(":", 1)
             if not key.strip():
-                raise ExportError(f"Invalid --header {item!r}; header name is empty")
+                msg = f"Invalid --header {item!r}; header name is empty"
+                raise ExportError(msg)
             result[key.strip()] = value.strip()
         return result
 
@@ -315,15 +326,18 @@ class APIExporter:
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
                         if len(body) > self.args.max_page_bytes:
-                            raise ExportError(f"Response page exceeds --max-page-bytes ({self.args.max_page_bytes})")
+                            msg = f"Response page exceeds --max-page-bytes ({self.args.max_page_bytes})"
+                            raise ExportError(msg)
                     try:
                         document = json.loads(body)
                     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                        raise ExportError(f"Response was not valid JSON: {exc}") from exc
+                        msg = f"Response was not valid JSON: {exc}"
+                        raise ExportError(msg) from exc
                     return Page(response, document, str(response.url))
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 if attempts >= self.args.retries:
-                    raise ExportError(f"Request failed after {attempts} retries: {exc}") from exc
+                    msg = f"Request failed after {attempts} retries: {exc}"
+                    raise ExportError(msg) from exc
                 delay = min(self.args.retry_backoff * (2**attempts), 60.0)
                 attempts += 1
                 self.retries += 1
@@ -338,7 +352,8 @@ class APIExporter:
         if len(selected) == 1 and isinstance(selected[0], list):
             selected = selected[0]
         if not all(isinstance(item, dict) for item in selected):
-            raise ExportError(f"--path {self.args.path!r} must select an array of objects")
+            msg = f"--path {self.args.path!r} must select an array of objects"
+            raise ExportError(msg)
         return selected
 
     def next_state(self, page: Page, state: RequestState, page_number: int, record_count: int) -> RequestState | None:
@@ -369,7 +384,8 @@ class APIExporter:
                 current_offset = self.args.offset_start
             params[self.args.offset_param] = current_offset + (self.args.offset_step or record_count or self.args.page_size)
             return RequestState(state.url, params)
-        raise ExportError(f"Unknown pagination mode: {mode}")
+        msg = f"Unknown pagination mode: {mode}"
+        raise ExportError(msg)
 
     async def pages(self, client: httpx.AsyncClient) -> Iterable[Page]:
         state = RequestState(self.args.url, dict(self.args.params))
@@ -425,7 +441,8 @@ class APIExporter:
             try:
                 pass
             except ImportError as exc:
-                raise ExportError("Parquet output requires pyarrow: python -m pip install pyarrow") from exc
+                msg = "Parquet output requires pyarrow: python -m pip install pyarrow"
+                raise ExportError(msg) from exc
             if self.args.excel_safe:
                 LOG.warning("--excel-safe applies only to CSV output")
             await self._write_parquet(output, sampled_pages, page_iterator, schema, pa, pq, extra_fields, sidecar_path)
@@ -555,13 +572,16 @@ def load_config(path: str | None) -> dict[str, Any]:
     try:
         pass
     except ImportError as exc:
-        raise ExportError("YAML config requires PyYAML: python -m pip install PyYAML") from exc
+        msg = "YAML config requires PyYAML: python -m pip install PyYAML"
+        raise ExportError(msg) from exc
     try:
         value = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
-        raise ExportError(f"Cannot read config {path!r}: {exc}") from exc
+        msg = f"Cannot read config {path!r}: {exc}"
+        raise ExportError(msg) from exc
     if not isinstance(value, dict):
-        raise ExportError("The config file must contain a YAML mapping")
+        msg = "The config file must contain a YAML mapping"
+        raise ExportError(msg)
     return {str(key).replace("-", "_"): item for key, item in value.items()}
 
 

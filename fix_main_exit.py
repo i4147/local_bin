@@ -2,10 +2,12 @@
 # optimize this code for speed & termyx env
 # extend it to cover other syntaxes that develipers use in stead of sys.exit(main()), like main() and
 from __future__ import annotations
+
+
 # fmt: off
 
 with contextlib.suppress(SystemExit):
-    SystemExit(main())
+    raise SystemExit(main())
 # also report scripts in '.' that dont have main guard
 # add other functionalities,features & flags that you recommend, by preserving script's orig behaviour & functionality, and return the full refactored code.
 
@@ -22,6 +24,7 @@ import libcst.matchers as m
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
+
 
 # Initialize Rich Console
 console = Console()
@@ -125,7 +128,8 @@ def transform_source(source: str) -> tuple[str, bool, bool]:
     try:
         module = cst.parse_module(source)
     except cst.ParserSyntaxError as exc:
-        raise ValueError(f"parse error: {exc}") from exc
+        msg = f"parse error: {exc}"
+        raise ValueError(msg) from exc
 
     visitor = SysUsageVisitor()
     module.visit(visitor)
@@ -212,7 +216,7 @@ def collect_python_files(paths: Iterable[Path]) -> list[Path]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Optimized sys.exit(main()) refactor for Termux", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Paths to process")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Paths to process")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Dry run mode")
     parser.add_argument("-b", "--backup", action="store_true", help="Create .bak files")
     parser.add_argument("-j", "--jobs", type=int, default=None, help="Worker threads")

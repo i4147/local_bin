@@ -17,6 +17,8 @@ import sys
 import tempfile
 from typing import Any, TextIO
 import unicodedata
+
+
 # fmt: off
 
 try:
@@ -155,7 +157,7 @@ def _is_date(value: Any) -> bool:
         return False
     text = value.strip()
     try:
-        dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        dt.datetime.fromisoformat(text)
         return True
     except ValueError:
         try:
@@ -180,7 +182,8 @@ def _normalize_alignment(value: str) -> str:
     aliases = {"l": "left", "r": "right", "c": "center"}
     value = aliases.get(value.lower(), value.lower())
     if value not in {"left", "right", "center"}:
-        raise ValueError(f"invalid alignment {value!r}; use left, right, or center")
+        msg = f"invalid alignment {value!r}; use left, right, or center"
+        raise ValueError(msg)
     return value
 
 
@@ -189,7 +192,8 @@ def _row_values(row: Any, columns: Sequence[Any]) -> list[Any]:
         return [row.get(column) for column in columns]
     if isinstance(row, Sequence) and not isinstance(row, (str, bytes, bytearray)):
         return [row[index] if index < len(row) else None for index in range(len(columns))]
-    raise TypeError("each row must be a mapping or a non-string sequence")
+    msg = "each row must be a mapping or a non-string sequence"
+    raise TypeError(msg)
 
 
 def _pad(text: str, width: int, alignment: str) -> str:
@@ -226,7 +230,8 @@ def render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[
     For sequence rows, columns are positional headers such as ``["0", "1"]``.
     """
     if max_width is not None and max_width < 0:
-        raise ValueError("max_width must be non-negative or None")
+        msg = "max_width must be non-negative or None"
+        raise ValueError(msg)
 
     iterator = iter(rows)
     first = next(iterator, None)
@@ -239,7 +244,8 @@ def render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[
         elif isinstance(first, Sequence) and not isinstance(first, (str, bytes, bytearray)):
             columns = [str(index) for index in range(len(first))]
         else:
-            raise TypeError("each row must be a mapping or a non-string sequence")
+            msg = "each row must be a mapping or a non-string sequence"
+            raise TypeError(msg)
 
     columns = list(columns)
     if not columns:
@@ -269,7 +275,8 @@ def _parse_alignments(items: list[str]) -> dict[str, str]:
     result = {}
     for item in items:
         if "=" not in item:
-            raise ValueError(f"alignment must be COLUMN=ALIGNMENT, got {item!r}")
+            msg = f"alignment must be COLUMN=ALIGNMENT, got {item!r}"
+            raise ValueError(msg)
         column, alignment = item.split("=", 1)
         result[column] = _normalize_alignment(alignment)
     return result
@@ -283,9 +290,11 @@ def _jsonl_rows(stream: TextIO) -> Iterable[dict[str, Any]]:
         try:
             value = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ValueError(f"invalid JSON on line {line_number}: {error}") from error
+            msg = f"invalid JSON on line {line_number}: {error}"
+            raise ValueError(msg) from error
         if not isinstance(value, dict):
-            raise ValueError(f"JSONL line {line_number} must contain an object")
+            msg = f"JSONL line {line_number} must contain an object"
+            raise ValueError(msg)
         yield value
 
 
@@ -293,10 +302,12 @@ def _json_rows(stream: TextIO) -> Iterable[dict[str, Any]]:
 
     value = json.load(stream)
     if not isinstance(value, list):
-        raise ValueError("JSON input must be an array of objects")
+        msg = "JSON input must be an array of objects"
+        raise ValueError(msg)
     for index, row in enumerate(value):
         if not isinstance(row, dict):
-            raise ValueError(f"JSON array item {index} must be an object")
+            msg = f"JSON array item {index} must be an object"
+            raise ValueError(msg)
         yield row
 
 

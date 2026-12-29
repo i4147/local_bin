@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-import tomllib
 import argparse
 import ast
 import base64
@@ -19,11 +18,14 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tomllib
 from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
 from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
+
+
 # fmt: off
 
 __version__: str = "1.1.0"
@@ -288,7 +290,7 @@ class Binding:
 
 
 class Scope:
-    __slots__ = ("kind", "parent", "module", "bindings", "globals", "nonlocals", "owner")
+    __slots__ = ("bindings", "globals", "kind", "module", "nonlocals", "owner", "parent")
 
     def __init__(self, kind: str, parent: "Scope | None", module: str, owner: "cst.CSTNode | None" = None) -> None:
         self.kind = kind
@@ -706,13 +708,13 @@ class ExternalRegistry:
         return name
 
     def module(self, dotted: str) -> str:
-        root = dotted.split(".")[0]
+        root = dotted.split(".", maxsplit=1)[0]
         name = self._claim(("module", root), root, ExtRef("module", root))
         self.dotted.setdefault(name, set()).add(dotted)
         return name
 
     def module_alias(self, dotted: str) -> str:
-        base = dotted.split(".")[-1] if dotted else "mod"
+        base = dotted.rsplit(".", maxsplit=1)[-1] if dotted else "mod"
         return self._claim(("module_alias", dotted), base, ExtRef("module_alias", dotted))
 
     def obj(self, module: str, name: str) -> str:
@@ -724,7 +726,7 @@ class ExternalRegistry:
     def _available(self, module: str) -> bool:
         if not self.check_availability:
             return True
-        root = module.split(".")[0]
+        root = module.split(".", maxsplit=1)[0]
         if root in sys.builtin_module_names:
             return True
         if root in STDLIB:
@@ -791,7 +793,7 @@ STDLIB = set(getattr(sys, "stdlib_module_names", ())) | set(sys.builtin_module_n
 
 
 def classify(module: str) -> str:
-    root = module.split(".")[0]
+    root = module.split(".", maxsplit=1)[0]
     if root in STDLIB or root == "__future__":
         return "stdlib"
     return "third-party"
@@ -925,7 +927,8 @@ class PackageIndex:
                 out.append((local, pos, ExtRef("object", _dotted(node.module), attr)))
                 continue
             if not target:
-                raise ConsolidationError(f"{module_name}: relative import escapes the package")
+                msg = f"{module_name}: relative import escapes the package"
+                raise ConsolidationError(msg)
             out.append((local, pos, self.resolve_attr(target, attr)))
         return out
 
@@ -1146,7 +1149,8 @@ def expr_for_ref(ref: Any, ext: "ExternalRegistry") -> "cst.BaseExpression":
         if ref.kind == "module_alias":
             return cst.Name(ext.module_alias(ref.module))
         return cst.Name(ext.obj(ref.module, ref.name))
-    raise ConsolidationError(f"cannot render reference {ref!r}")
+    msg = f"cannot render reference {ref!r}"
+    raise ConsolidationError(msg)
 
 
 def _file_for_ref(ref: LiteralRef, ext: "ExternalRegistry") -> str:
@@ -1193,7 +1197,8 @@ def public_entry(ref: Any, ext: "ExternalRegistry") -> str:
         return repr(("__dynamic__", ref.module, ref.attr))
     if isinstance(ref, LiteralRef):
         return repr(("__literal__", ref.value))
-    raise ConsolidationError(f"cannot describe reference {ref!r}")
+    msg = f"cannot describe reference {ref!r}"
+    raise ConsolidationError(msg)
 
 
 DUNDER_STATIC: set[str] = {"__name__", "__package__", "__doc__"}
@@ -1210,7 +1215,7 @@ class Renamer(cst.CSTTransformer):
         self.scopes = index.scopes.get(module_name)
         self.parents: dict[int, cst.CSTNode] = self.scopes.parents if self.scopes is not None else {}
         self.own = dict(index.own.get(module_name, {}))
-        self.exported: set[str] = set(self.own[name].global_name for name in self.own)
+        self.exported: set[str] = {self.own[name].global_name for name in self.own}
         self.assigned_globals: set[str] = set()
         self.class_heads: set[int] = set()
         self.depth = 0
@@ -1312,9 +1317,7 @@ class Renamer(cst.CSTTransformer):
         return scope is not None and scope.kind == "module"
 
     def _is_binding_site(self, node: "cst.Name", parent: "cst.CSTNode | None") -> bool:
-        if isinstance(parent, (cst.FunctionDef, cst.ClassDef)) and parent.name is node:
-            return True
-        return False
+        return bool(isinstance(parent, (cst.FunctionDef, cst.ClassDef)) and parent.name is node)
 
     def _is_store_position(self, node: "cst.Name", parent: "cst.CSTNode | None") -> bool:
         if isinstance(parent, (cst.AssignTarget, cst.Del)):
@@ -3109,7 +3112,8 @@ def modernize(text: str, passes: Sequence[str]) -> tuple[str, list[str]]:
     wanted = [name.strip() for name in passes if name.strip()]
     unknown = [name for name in wanted if name not in MODERNIZE_PASSES]
     if unknown:
-        raise ConsolidationError(f"unknown modernization pass(es): {unknown!r}; valid: {list(MODERNIZE_PASSES)}")
+        msg = f"unknown modernization pass(es): {unknown!r}; valid: {list(MODERNIZE_PASSES)}"
+        raise ConsolidationError(msg)
     if not wanted:
         return text, []
     tree = cst.parse_module(text)
@@ -3213,7 +3217,7 @@ class Emitter:
             self.buckets["constants"].append(_module_header(module_name, mod, doc))
         missing = self._missing_modules(module_name)
         if missing:
-            guard = "if __pkg_available({!r}):".format(sorted(missing)[0])
+            guard = "if __pkg_available({!r}):".format(min(missing))
             for key in ("code", "constants"):
                 chunks[key] = [_indent_block(block, guard) for block in chunks[key]]
         for key, values in chunks.items():
@@ -4566,7 +4570,7 @@ class Options:
 
 
 class Chunk(str):
-    __slots__ = ("order", "declares")
+    __slots__ = ("declares", "order")
 
     order: tuple[int, int]
     declares: set[str]

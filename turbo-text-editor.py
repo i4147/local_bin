@@ -103,6 +103,7 @@ correct for CJK text.
 
 from __future__ import annotations
 import argparse
+import contextlib
 import curses
 from dataclasses import dataclass
 import os
@@ -112,10 +113,12 @@ import sys
 from textwrap import dedent
 from typing import List, Optional, Tuple
 import unicodedata
+
+
 # fmt: off
 
 __version__: str = "1.0.0"
-__all__: list[str] = ["Buffer", "main", "char_width", "line_width", "visual_col"]
+__all__: list[str] = ["Buffer", "char_width", "line_width", "main", "visual_col"]
 
 APP_NAME: str = "turbo-text-editor"
 
@@ -290,7 +293,8 @@ class Buffer:
     def insert_text(self, text: str) -> None:
         """Insert ``text`` at the cursor (may contain newlines)."""
         if self.readonly:
-            raise PermissionError("buffer is read-only")
+            msg = "buffer is read-only"
+            raise PermissionError(msg)
         cy, cx = self.cy, self.cx
         cur = self.lines[cy]
         before, after = cur[:cx], cur[cx:]
@@ -435,7 +439,7 @@ class Buffer:
         s = self.sel_sorted()
         if not s:
             return False
-        bl, bc, el, ec = s
+        bl, _bc, el, _ec = s
         text_lines = self.sel_text().split("\n")
         ty, tx = self.cy, self.cx  # remember the drop target
         if move:
@@ -480,7 +484,7 @@ class Buffer:
         s = self.sel_sorted()
         if not s:
             return False
-        bl, bc, el, ec = s
+        bl, _bc, el, ec = s
         if el > bl and ec == 0:  # selection ending at col 0 excludes last line
             el -= 1
         new = []
@@ -908,7 +912,7 @@ class Editor:
     def draw_dropdown(self) -> None:
         if self.menu_open < 0:
             return
-        name, hot, items = self.MENUS[self.menu_open]
+        name, _hot, items = self.MENUS[self.menu_open]
         x = 2
         for i in range(self.menu_open):
             x += len(f" {self.MENUS[i][0]} ")
@@ -963,18 +967,15 @@ class Editor:
         vcur = visual_col(b.lines[b.cy], b.cx) - b.left
         cy_screen = self.text_top + (b.cy - b.top)
         if 0 <= vcur < self.text_width and 0 <= cy_screen < self.screen_rows - 2:
-            try:
+            with contextlib.suppress(curses.error):
                 self.stdscr.move(cy_screen, vcur)
-            except curses.error:
-                pass
         self.stdscr.refresh()
 
     # ------------------------------------------------------- scroll logic
     def scroll_into_view(self) -> None:
         b = self.buf
         h = self.text_height
-        if b.cy < b.top:
-            b.top = b.cy
+        b.top = min(b.top, b.cy)
         if b.cy >= b.top + h:
             b.top = b.cy - h + 1
         vcur = visual_col(b.lines[b.cy], b.cx)
@@ -1025,10 +1026,8 @@ class Editor:
             self._put(y + 5, x + 2, hint[: w - 4], curses.color_pair(C_MENUTXT))
             self.stdscr.refresh()
             # move curses cursor into field
-            try:
+            with contextlib.suppress(curses.error):
                 self.stdscr.move(y + 4, x + 2 + len(shown))
-            except curses.error:
-                pass
             ch = self.get_key()
             if ch in (10, 13, curses.KEY_ENTER):
                 return value
@@ -1124,9 +1123,9 @@ class Editor:
             ch = self.get_key()
             if ch in (27, ord("q"), ord("Q"), _F(1)):
                 return
-            if ch == curses.KEY_NPAGE or ch == curses.KEY_DOWN:
+            if ch in (curses.KEY_NPAGE, curses.KEY_DOWN):
                 top = min(top + self.screen_rows - 1, max(0, len(lines) - (self.screen_rows - 1)))
-            elif ch == curses.KEY_PPAGE or ch == curses.KEY_UP:
+            elif ch in (curses.KEY_PPAGE, curses.KEY_UP):
                 top = max(0, top - (self.screen_rows - 1))
             elif ch == curses.KEY_HOME:
                 top = 0
@@ -1347,7 +1346,7 @@ OTHER
             self.menu_item = (self.menu_item - 1) % len(items)
             skip_sep(-1)
             return True
-        if ch == curses.KEY_DOWN or ch == 10 or ch == 13 or ch == curses.KEY_ENTER:
+        if ch in (curses.KEY_DOWN, 10, 13, curses.KEY_ENTER):
             if ch in (10, 13, curses.KEY_ENTER):
                 self.run_action(items[self.menu_item][2])
                 self.menu_open = -1
@@ -1529,9 +1528,8 @@ OTHER
 
     def close_buffer(self) -> None:
         b = self.buf
-        if b.modified:
-            if self.confirm("Close buffer", f"{b.name} has been modified.\nSave before closing?"):
-                self.save_current()
+        if b.modified and self.confirm("Close buffer", f"{b.name} has been modified.\nSave before closing?"):
+            self.save_current()
         if len(self.buffers) > 1:
             del self.buffers[self.cur]
             self.cur %= len(self.buffers)
@@ -1747,7 +1745,7 @@ OTHER
             return
 
         # ---- plain Esc (Alt-combos were dispatched in get_key/_decode_escape)
-        if ch == 27 or ch == self._ALT_HANDLED:
+        if ch in (27, self._ALT_HANDLED):
             return
 
         # ---- arrows & movement
@@ -1783,7 +1781,7 @@ OTHER
         if ch == getattr(curses, "KEY_SEND", -1):
             self._move_line_edge(1, True)
             return
-        if ch == curses.KEY_HOME or ch == curses.KEY_BEG:
+        if ch in (curses.KEY_HOME, curses.KEY_BEG):
             self._move_line_edge(0, False)
             return
         if ch == curses.KEY_END:
@@ -1810,7 +1808,7 @@ OTHER
             else:
                 b.delete_forward()
             return
-        if ch == curses.KEY_BACKSPACE or ch == 8 or ch == 127:
+        if ch in (curses.KEY_BACKSPACE, 8, 127):
             b.delete_backward()
             return
         if ch == curses.KEY_BTAB:  # Shift+Tab
@@ -2071,19 +2069,17 @@ OTHER
                 else:
                     b.cx = len(b.lines[b.cy])
             b.sel = (b.sel[0], b.sel[1], b.cy, b.cx)
-        else:
-            if d < 0:
-                if b.cx > 0:
-                    b.cx -= 1
-                elif b.cy > 0:
-                    b.cy -= 1
-                    b.cx = len(b.lines[b.cy])
-            else:
-                if b.cx < len(b.lines[b.cy]):
-                    b.cx += 1
-                elif b.cy < len(b.lines) - 1:
-                    b.cy += 1
-                    b.cx = 0
+        elif d < 0:
+            if b.cx > 0:
+                b.cx -= 1
+            elif b.cy > 0:
+                b.cy -= 1
+                b.cx = len(b.lines[b.cy])
+        elif b.cx < len(b.lines[b.cy]):
+            b.cx += 1
+        elif b.cy < len(b.lines) - 1:
+            b.cy += 1
+            b.cx = 0
         self.scroll_into_view()
 
     def _move_line_edge(self, edge: int, shift: bool) -> None:
@@ -2168,13 +2164,12 @@ def _run(stdscr: "curses.window", filenames: list[str], exit_code_box: list[int]
     if curses.has_colors():
         _init_colors()
     else:
-        raise RuntimeError("terminal has no color support")
+        msg = "terminal has no color support"
+        raise RuntimeError(msg)
     os.environ.setdefault("ESCDELAY", "25")
     # ESCDELAY must be set before initscr to take effect; set via curses module
-    try:
+    with contextlib.suppress(AttributeError):
         curses.set_escdelay(25)
-    except AttributeError:
-        pass
     editor = Editor(stdscr, filenames)
     editor.screen_rows = curses.LINES
     editor.screen_cols = curses.COLS

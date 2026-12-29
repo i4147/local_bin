@@ -1,10 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
-import json
+from __future__ import annotations
 import argparse
+from difflib import unified_diff
+import json
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
-from difflib import unified_diff
+
+
 # fmt: off
 
 COLOR_RED = "\033[31m"
@@ -90,7 +93,7 @@ class MetadataInjector:
     def process_files(self, dry_run: bool, diff: bool, write: bool, roots=None):
         target_files = {"pyproject.toml", "setup.py", "setup.cfg"}
         files_changed = 0
-        root_dirs = [Path(r) for r in (roots or [Path(".")])]
+        root_dirs = [Path(r) for r in (roots or [Path()])]
 
         all_paths = [path for root_dir in root_dirs for path in root_dir.rglob("*")]
         for path in all_paths:

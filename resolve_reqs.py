@@ -19,7 +19,6 @@ Usage:
 
 from __future__ import annotations
 import argparse
-from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 import fnmatch
@@ -31,11 +30,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -206,7 +211,8 @@ def _extract_json(out: str) -> str:
         return out
     idx = out.find("{")
     if idx == -1:
-        raise SystemExit(f"no JSON report found in output:\n{out}")
+        msg = f"no JSON report found in output:\n{out}"
+        raise SystemExit(msg)
     return out[idx:]
 
 
@@ -252,7 +258,8 @@ def resolve_via_uv(specs: Sequence[str], *, pre: bool = False, constraints: Sequ
     """Resolve via uv."""
     uv = shutil.which("uv")
     if not uv:
-        raise SystemExit("backend 'uv' requested but 'uv' is not on PATH")
+        msg = "backend 'uv' requested but 'uv' is not on PATH"
+        raise SystemExit(msg)
     cmd = [uv, "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--report", "-"]
     if pre:
         cmd.append("--prerelease=allow")
@@ -280,7 +287,8 @@ def resolve_via_pip_tools(specs: Sequence[str], *, python_version: str | None = 
     """Resolve via pip tools."""
     pc = shutil.which("pip-compile")
     if not pc:
-        raise SystemExit("backend 'pip-tools' requested but 'pip-compile' is not on PATH")
+        msg = "backend 'pip-tools' requested but 'pip-compile' is not on PATH"
+        raise SystemExit(msg)
     with tempfile.NamedTemporaryFile("w", suffix=".in", delete=False) as f:
         f.write("\n".join(specs) + "\n")
         infile = f.name
@@ -420,7 +428,8 @@ def format_markdown(res: ResolveResult) -> str:
 def format_custom(res: ResolveResult, template_path: str) -> str:
     """Format custom."""
     if not _HAVE_JINJA:
-        raise SystemExit("--template requires jinja2")
+        msg = "--template requires jinja2"
+        raise SystemExit(msg)
     tpl = _JinjaTemplate(Path(template_path).read_text())
     return tpl.render(packages=[asdict(p) for p in res.packages], specs=res.specs, python_version=res.python_version, platform=res.platform, backend=res.backend, generated=datetime.now(UTC).isoformat())
 
@@ -571,7 +580,7 @@ def license_check(res: ResolveResult, mode: str, allow_list: str) -> int:
         lic = (p.license or "").lower()
         if not lic:
             continue
-        if mode == "allow" and not any(a in lic for a in allowed) or mode == "deny" and any(a in lic for a in allowed):
+        if (mode == "allow" and not any(a in lic for a in allowed)) or (mode == "deny" and any(a in lic for a in allowed)):
             violations.append(p)
     if violations:
         eprint(f"License violations ({mode}):")

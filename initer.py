@@ -20,7 +20,6 @@ initer.py -l --as-json # machine-readable
 
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date as date_cls
 import difflib
@@ -32,10 +31,16 @@ import shutil
 import stat
 import subprocess
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -108,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         files = get_files(cwd)
 
     mpf(process_file, files)
-    
+
     return 0
 
 
@@ -862,7 +867,8 @@ def resolve_template(args: argparse.Namespace, target: Path) -> TemplateSpec:
         return TEMPLATES[EXT_MAP[suffix]]
 
     _die(f"cannot infer a template from '{target.name}'. " "Pass a template flag, use --template NAME, or add an extension. " "Run with -l to see all templates.")
-    raise AssertionError("unreachable")
+    msg = "unreachable"
+    raise AssertionError(msg)
 
 
 def _die(message: str) -> None:
@@ -1096,7 +1102,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _parse_var(s: str) -> tuple[str, str]:
     if "=" not in s:
-        raise argparse.ArgumentTypeError(f"--var expects KEY=VALUE, got: {s!r}")
+        msg = f"--var expects KEY=VALUE, got: {s!r}"
+        raise argparse.ArgumentTypeError(msg)
     key, _, val = s.partition("=")
     return key.strip(), val
 

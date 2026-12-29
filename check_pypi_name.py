@@ -9,13 +9,9 @@ argparse CLI version (no typer/rich dependency).
 """
 
 from __future__ import annotations
-from rapidfuzz.distance import Levenshtein
-from rapidfuzz import process
-from tenacity import AsyncRetrying
 import argparse
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 import hashlib
@@ -26,11 +22,19 @@ from pathlib import Path
 import re
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from loguru import logger
-from tenacity import retry_if_exception, stop_after_attempt, wait_exponential
+from rapidfuzz import process
+from rapidfuzz.distance import Levenshtein
+from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+
 # fmt: off
 
 try:
@@ -191,11 +195,14 @@ def validate_name(name: str) -> list[str]:
     """Validate name."""
 
     if not name:
-        raise ValidationError("Package name must not be empty.")
+        msg = "Package name must not be empty."
+        raise ValidationError(msg)
     if len(name) > MAX_PROJECT_NAME_LENGTH:
-        raise ValidationError(f"Package name exceeds maximum length of {MAX_PROJECT_NAME_LENGTH} characters (got {len(name)}).")
+        msg = f"Package name exceeds maximum length of {MAX_PROJECT_NAME_LENGTH} characters (got {len(name)})."
+        raise ValidationError(msg)
     if not PEP508_NAME_RE.match(name):
-        raise ValidationError(f"Invalid package name '{name}': must start and end with an ASCII letter or " "digit and contain only ASCII letters, digits, '.', '_', or '-'.")
+        msg = f"Invalid package name '{name}': must start and end with an ASCII letter or " "digit and contain only ASCII letters, digits, '.', '_', or '-'."
+        raise ValidationError(msg)
 
     warnings: list[str] = []
     normalized = normalize_name(name)
@@ -253,7 +260,8 @@ def _stream_parse_pip_json(path: Path) -> list[str]:
         with path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
         if not isinstance(data, list):
-            raise IndexLoadError(f"Expected JSON list in '{path}'.")
+            msg = f"Expected JSON list in '{path}'."
+            raise IndexLoadError(msg)
         names = []
         seen = set()
         for row in data:
@@ -474,7 +482,7 @@ def scan_local_index_similarity(query: str, index: LocalIndex, config: Similarit
                     dist = int(Levenshtein.distance(norm_q, cand_name))
                     matches_by_norm[cand_name] = Match(name=cand_name, normalized=cand_name, reason=affix_reason, distance=dist, origin="local_index")
 
-    return sorted(matches_by_norm.values(), key=lambda m,: (m.distance, m.normalized))
+    return sorted(matches_by_norm.values(), key=lambda m: (m.distance, m.normalized))
 
 
 def generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]:
@@ -639,9 +647,8 @@ async def recommend_alternatives(query: str, *, limit: int = 10, config: Similar
     for cand in candidates:
         if len(accepted) >= limit:
             break
-        if local_index is not None:
-            if _fails_phase_a_local(cand.normalized, norm_q, local_index, config):
-                continue
+        if local_index is not None and _fails_phase_a_local(cand.normalized, norm_q, local_index, config):
+            continue
         if offline_only:
             accepted.append(Recommendation(name=cand.name, normalized=cand.normalized, strategy=cand.strategy, score=_score_recommendation(norm_q, cand), verified_offline=True))
             continue
@@ -651,7 +658,7 @@ async def recommend_alternatives(query: str, *, limit: int = 10, config: Similar
             continue
         accepted.append(Recommendation(name=cand.name, normalized=cand.normalized, strategy=cand.strategy, score=_score_recommendation(norm_q, cand), verified_offline=False))
 
-    accepted.sort(key=lambda r, : (-r.score, int(Levenshtein.distance(norm_q, r.normalized)), STRATEGY_PRIORITY.get(r.strategy, 5), len(r.normalized), r.normalized))
+    accepted.sort(key=lambda r : (-r.score, int(Levenshtein.distance(norm_q, r.normalized)), STRATEGY_PRIORITY.get(r.strategy, 5), len(r.normalized), r.normalized))
     return accepted[:limit]
 
 
@@ -720,8 +727,10 @@ class PyPIClient:
                     return PyPIProjectInfo(exists=False)
                 if response.status_code == 429 or 500 <= response.status_code < 600:
                     raise _RetryableStatusError(response.status_code)
-                raise PyPIClientError(f"Unexpected HTTP status {response.status_code} from PyPI for '{norm_name}'.")
-        raise PyPIClientError(f"Failed to query PyPI for '{norm_name}'.")
+                msg = f"Unexpected HTTP status {response.status_code} from PyPI for '{norm_name}'."
+                raise PyPIClientError(msg)
+        msg = f"Failed to query PyPI for '{norm_name}'."
+        raise PyPIClientError(msg)
 
     async def lookup(self, name: str, client: httpx.AsyncClient | None = None) -> PyPIProjectInfo:
         norm = normalize_name(name)
@@ -744,11 +753,14 @@ class PyPIClient:
             except PyPIClientError:
                 raise
             except _RetryableStatusError as exc:
-                raise PyPIClientError(f"PyPI rate limit or server error ({exc.status_code}) after retries for '{norm}'.") from exc
+                msg = f"PyPI rate limit or server error ({exc.status_code}) after retries for '{norm}'."
+                raise PyPIClientError(msg) from exc
             except httpx.TimeoutException as exc:
-                raise PyPIClientError(f"Timed out querying PyPI for '{norm}'.") from exc
+                msg = f"Timed out querying PyPI for '{norm}'."
+                raise PyPIClientError(msg) from exc
             except httpx.HTTPError as exc:
-                raise PyPIClientError(f"Network error querying PyPI for '{norm}': {exc}") from exc
+                msg = f"Network error querying PyPI for '{norm}': {exc}"
+                raise PyPIClientError(msg) from exc
 
         self._cache_put(norm, result)
         return result

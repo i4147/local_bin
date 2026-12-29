@@ -7,7 +7,6 @@ Recursively minify JavaScript files in place using Terser.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterator, Sequence, Set as AbstractSet
 import contextlib
 from dataclasses import dataclass
 import fnmatch
@@ -20,13 +19,23 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from dh import MAX_WORKERS, SKIP_DIRS
 from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
+
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        Iterator,
+        Sequence,
+        Set as AbstractSet,
+    )
+
+
 # fmt: off
 
 logger.remove()

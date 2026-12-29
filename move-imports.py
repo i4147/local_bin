@@ -1,17 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import ast
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
 import difflib
 import os
+from pathlib import Path
 import shutil
 import sys
 import tokenize
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Literal
+
 
 try:
     import libcst as cst
@@ -314,14 +314,14 @@ class ScopeAnalyzer(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            bound = alias.asname if alias.asname else alias.name.split(".", 1)[0]
+            bound = alias.asname or alias.name.split(".", 1)[0]
             self._record_def(bound)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             if alias.name == "*":
                 continue
-            bound = alias.asname if alias.asname else alias.name
+            bound = alias.asname or alias.name
             self._record_def(bound)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
@@ -499,7 +499,7 @@ def _extract_bindings(stmt: ast.Import | ast.ImportFrom, idx: int, start_ln: int
     bindings: list[ImportBinding] = []
     if isinstance(stmt, ast.Import):
         for alias in stmt.names:
-            bound = alias.asname if alias.asname else alias.name.split(".", 1)[0]
+            bound = alias.asname or alias.name.split(".", 1)[0]
             bindings.append(
                 ImportBinding(
                     bound_name=bound,
@@ -515,7 +515,7 @@ def _extract_bindings(stmt: ast.Import | ast.ImportFrom, idx: int, start_ln: int
     else:
         mod_str = "." * stmt.level + (stmt.module or "")
         for alias in stmt.names:
-            bound = alias.asname if alias.asname else alias.name
+            bound = alias.asname or alias.name
             bindings.append(
                 ImportBinding(
                     bound_name=bound,
@@ -544,12 +544,12 @@ def _analyze_source(tree: ast.Module, lines: list[str], enable_type_checking: bo
     for stmt in tree.body:
         if isinstance(stmt, ast.Import):
             for alias in stmt.names:
-                b = alias.asname if alias.asname else alias.name.split(".", 1)[0]
+                b = alias.asname or alias.name.split(".", 1)[0]
                 top_level_import_counts[b] = top_level_import_counts.get(b, 0) + 1
         elif isinstance(stmt, ast.ImportFrom):
             for alias in stmt.names:
                 if alias.name != "*":
-                    b = alias.asname if alias.asname else alias.name
+                    b = alias.asname or alias.name
                     top_level_import_counts[b] = top_level_import_counts.get(b, 0) + 1
 
     exported_names: set[str] = set()
@@ -660,7 +660,8 @@ def _dotted_name_str(node) -> str:
         return f"{_dotted_name_str(node.value)}.{node.attr.value}"
     if isinstance(node, cst.DottedName):
         return node.value
-    raise ValueError(f"Unexpected name node: {type(node).__name__}")
+    msg = f"Unexpected name node: {type(node).__name__}"
+    raise ValueError(msg)
 
 
 def _bound_name_from_alias(alias: cst.ImportAlias) -> str:
@@ -676,7 +677,8 @@ def _bound_name_from_alias(alias: cst.ImportAlias) -> str:
         return node.value  # type: ignore[union-attr]
     if isinstance(name, cst.DottedName):
         return name.value.split(".")[0]
-    raise ValueError(f"Unexpected alias name: {type(name).__name__}")
+    msg = f"Unexpected alias name: {type(name).__name__}"
+    raise ValueError(msg)
 
 
 def _render_import_small_statement(node) -> str:
@@ -746,9 +748,7 @@ def _is_type_checking_block(stmt) -> bool:
     test = stmt.test
     if isinstance(test, cst.Name) and test.value == "TYPE_CHECKING":
         return True
-    if isinstance(test, cst.Attribute) and test.attr.value == "TYPE_CHECKING":
-        return True
-    return False
+    return bool(isinstance(test, cst.Attribute) and test.attr.value == "TYPE_CHECKING")
 
 
 def _find_tc_insert_position(module: cst.Module) -> int:
@@ -998,13 +998,16 @@ def _find_header_insert_position(module: cst.Module) -> int:
         if i == 0 and _is_docstring_stmt(stmt):
             pos = i + 1
             continue
-        if isinstance(stmt, cst.SimpleStatementLine):
-            if stmt.body and all(
+        if (
+            isinstance(stmt, cst.SimpleStatementLine)
+            and stmt.body
+            and all(
                 isinstance(s, cst.ImportFrom) and s.module is not None and _dotted_name_str(s.module) == "__future__"
                 for s in stmt.body
-            ):
-                pos = i + 1
-                continue
+            )
+        ):
+            pos = i + 1
+            continue
         break
     return pos
 
@@ -1356,7 +1359,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     args = parse_args(argv if argv is not None else sys.argv[1:])
-    targets: list[Path] = list(args.targets) if args.targets else [Path(".")]
+    targets: list[Path] = list(args.targets) if args.targets else [Path()]
 
     # Validate every target.
     for t in targets:

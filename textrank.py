@@ -10,6 +10,8 @@ import re
 from typing import Callable
 
 import networkx as nx
+
+
 # fmt: off
 
 # --------------------------------------------------
@@ -136,7 +138,8 @@ class TextRank:
     def __init__(self, tokenizer: Tokenizer = default_tokenizer, tolerance: float = DEFAULT_TOLERANCE) -> None:
 
         if not 0 <= tolerance <= 1:
-            raise ValueError("Tolerance must be between 0 and 1.")
+            msg = "Tolerance must be between 0 and 1."
+            raise ValueError(msg)
 
         self.tokenizer = tokenizer
         self.tolerance = tolerance
@@ -145,7 +148,8 @@ class TextRank:
         """Generate an extractive summary."""
 
         if num_sentences < 0:
-            raise ValueError("num_sentences cannot be negative.")
+            msg = "num_sentences cannot be negative."
+            raise ValueError(msg)
 
         if num_sentences == 0:
             return "" if verbose else []
@@ -188,7 +192,8 @@ def summarize_file(input_path: str | Path, output_path: str | Path | None = None
     source = Path(input_path)
 
     if not source.is_file():
-        raise FileNotFoundError(f"Input file not found: {source}")
+        msg = f"Input file not found: {source}"
+        raise FileNotFoundError(msg)
 
     if output_path is None:
         destination = source.with_name(f"{source.stem}.summary.txt")

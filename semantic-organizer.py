@@ -36,8 +36,10 @@ import sys
 import time
 from typing import Any
 import unicodedata
-from xml.etree import ElementTree
+from xml.etree import ElementTree as ET
 import zipfile
+
+
 # fmt: off
 
 VERSION: int = 1
@@ -59,7 +61,8 @@ def safe_rel(path: Path, root: Path) -> str:
     resolved = path.resolve(strict=True)
     root = root.resolve(strict=True)
     if resolved == root or root not in resolved.parents:
-        raise ValueError(f"Path is outside root: {path}")
+        msg = f"Path is outside root: {path}"
+        raise ValueError(msg)
     return resolved.relative_to(root).as_posix()
 
 
@@ -67,12 +70,14 @@ def contained_path(root: Path, relative: str) -> Path:
     """Resolve a relative path under root, rejecting traversal and symlink escapes."""
     rel = Path(relative)
     if rel.is_absolute() or ".." in rel.parts:
-        raise ValueError(f"Unsafe path in plan: {relative}")
+        msg = f"Unsafe path in plan: {relative}"
+        raise ValueError(msg)
     root = root.resolve(strict=True)
     candidate = root / rel
     resolved = candidate.resolve(strict=False)
     if resolved != root and root not in resolved.parents:
-        raise ValueError(f"Path escapes root: {relative}")
+        msg = f"Path escapes root: {relative}"
+        raise ValueError(msg)
     return candidate
 
 
@@ -110,7 +115,7 @@ class TextCollector(html.parser.HTMLParser):
 def extract_docx(path: Path) -> str:
     with zipfile.ZipFile(path) as archive:
         xml = archive.read("word/document.xml")
-    root = ElementTree.fromstring(xml)
+    root = ET.fromstring(xml)
     return " ".join(element.text or "" for element in root.iter() if element.tag.endswith("}t"))
 
 
@@ -135,7 +140,7 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
     if suffix == ".docx":
         try:
             return extract_docx(path)[:20000]
-        except (OSError, zipfile.BadZipFile, ElementTree.ParseError, KeyError):
+        except (OSError, zipfile.BadZipFile, ET.ParseError, KeyError):
             return ""
 
     if suffix == ".pdf":
@@ -223,13 +228,16 @@ def cosine(left: dict[str, float], right: dict[str, float]) -> float:
 def load_model() -> dict[str, Any]:
     path = STATE_DIR / "model.json"
     if not path.is_file():
-        raise SystemExit("No trained model found. Run `train` first.")
+        msg = "No trained model found. Run `train` first."
+        raise SystemExit(msg)
     try:
         model = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"Could not read model: {exc}") from exc
+        msg = f"Could not read model: {exc}"
+        raise SystemExit(msg) from exc
     if model.get("version") != VERSION:
-        raise SystemExit("Model format changed; retrain with this version.")
+        msg = "Model format changed; retrain with this version."
+        raise SystemExit(msg)
     return model
 
 
@@ -289,12 +297,15 @@ def cmd_train(args: argparse.Namespace) -> int:
     inputs = [Path(p).expanduser() for p in (args.paths or ["."])]
     root = _common_root(inputs)
     if not root.is_dir():
-        raise SystemExit("Training root must be a directory.")
+        msg = "Training root must be a directory."
+        raise SystemExit(msg)
     folders = [item.strip().strip("/") for item in args.folders.split(",") if item.strip()]
     if not folders:
-        raise SystemExit("Provide at least one folder with --folders.")
+        msg = "Provide at least one folder with --folders."
+        raise SystemExit(msg)
     if any(Path(folder).is_absolute() or ".." in Path(folder).parts for folder in folders):
-        raise SystemExit("Folder names must be safe relative paths.")
+        msg = "Folder names must be safe relative paths."
+        raise SystemExit(msg)
 
     all_files = _collect_inputs(inputs)
     candidates: list[tuple[Path, str]] = []
@@ -306,7 +317,8 @@ def cmd_train(args: argparse.Namespace) -> int:
 
     say(f"Training will read {len(candidates)} exemplar files under {root}.")
     if not candidates:
-        raise SystemExit("No files found inside the named training folders.")
+        msg = "No files found inside the named training folders."
+        raise SystemExit(msg)
 
     records: list[dict[str, Any]] = []
     document_frequency: Counter[str] = Counter()
@@ -331,7 +343,8 @@ def cmd_train(args: argparse.Namespace) -> int:
             say(f"skip {path}: {exc}")
 
     if not records:
-        raise SystemExit("No readable text exemplars found.")
+        msg = "No readable text exemplars found."
+        raise SystemExit(msg)
 
     total = len(records)
     idf = {word: math.log((1 + total) / (1 + frequency)) + 1.0 for word, frequency in document_frequency.items()}
@@ -394,9 +407,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
     inputs = [Path(p).expanduser() for p in (args.paths or ["."])]
     root = _common_root(inputs)
     if not root.is_dir():
-        raise SystemExit("Plan root must be a directory.")
+        msg = "Plan root must be a directory."
+        raise SystemExit(msg)
     if args.ocr:
-        raise SystemExit("OCR is disabled during plan. Use explain/train with --ocr explicitly.")
+        msg = "OCR is disabled during plan. Use explain/train with --ocr explicitly."
+        raise SystemExit(msg)
 
     model = load_model()
     files = _collect_inputs(inputs)
@@ -478,18 +493,22 @@ def read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            raise ValueError("expected a JSON object")
+            msg = "expected a JSON object"
+            raise ValueError(msg)
         return data
     except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise SystemExit(f"Could not read {path}: {exc}") from exc
+        msg = f"Could not read {path}: {exc}"
+        raise SystemExit(msg) from exc
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
     if not args.yes:
-        raise SystemExit("No files changed. Re-run apply with --yes after reviewing the plan.")
+        msg = "No files changed. Re-run apply with --yes after reviewing the plan."
+        raise SystemExit(msg)
     plan = read_json(Path(args.plan).expanduser())
     if plan.get("version") != VERSION:
-        raise SystemExit("Unsupported plan format.")
+        msg = "Unsupported plan format."
+        raise SystemExit(msg)
     root = Path(plan["root"]).resolve(strict=True)
     operation = plan.get("operation", "copy")
     journal_path = STATE_DIR / "journals" / f"undo-{datetime.now():%Y%m%d-%H%M%S}.json"
@@ -567,11 +586,12 @@ def cmd_undo(args: argparse.Namespace) -> int:
 
 
 def cmd_explain(args: argparse.Namespace) -> int:
-    raw = args.files or [str(p) for p in walk_files(Path("."))]
+    raw = args.files or [str(p) for p in walk_files(Path())]
     paths = [Path(p).expanduser().resolve(strict=True) for p in raw]
     for path in paths:
         if not path.is_file() or path.is_symlink():
-            raise SystemExit("Explain expects a regular, non-symlink file.")
+            msg = "Explain expects a regular, non-symlink file."
+            raise SystemExit(msg)
     model = load_model()
     for path in paths:
         text = extract_text(path, ocr=args.ocr)

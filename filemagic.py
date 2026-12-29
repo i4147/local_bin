@@ -38,7 +38,6 @@ coverage.
 from __future__ import annotations
 import argparse
 import codecs
-from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 import json
 import os
@@ -46,9 +45,15 @@ import re
 import shlex
 import stat
 import sys
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
 # fmt: off
 
 logger.remove()
@@ -63,11 +68,13 @@ def parse_number(text: str) -> int:
     """Parse decimal, explicit-base, or historical octal integers."""
     text = text.strip()
     if not text:
-        raise ValueError("empty number")
+        msg = "empty number"
+        raise ValueError(msg)
     sign = -1 if text.startswith("-") else 1
     body = text.lstrip("+-")
     if not body:
-        raise ValueError("missing digits")
+        msg = "missing digits"
+        raise ValueError(msg)
     if body.startswith("\\"):
         return sign * int(body[1:], 8)
     if body.lower().startswith("x"):
@@ -89,13 +96,15 @@ def unescape(text: str) -> bytes:
             value = ord(char)
         else:
             if i == len(text):
-                raise ValueError("trailing backslash")
+                msg = "trailing backslash"
+                raise ValueError(msg)
             char = text[i]
             i += 1
             if char == "x":
                 digits = text[i : i + 2]
                 if len(digits) != 2 or not re.fullmatch(r"[0-9a-fA-F]{2}", digits):
-                    raise ValueError("expected two hex digits after \\x")
+                    msg = "expected two hex digits after \\x"
+                    raise ValueError(msg)
                 value = int(digits, 16)
                 i += 2
             elif char in "01234567":
@@ -107,7 +116,8 @@ def unescape(text: str) -> bytes:
             else:
                 value = escapes.get(char, ord(char))
         if value > 255:
-            raise ValueError("magic strings must contain byte-sized characters")
+            msg = "magic strings must contain byte-sized characters"
+            raise ValueError(msg)
         out.append(value)
     return bytes(out)
 
@@ -170,30 +180,37 @@ class MagicRule:
 
     def __post_init__(self) -> None:
         if self.offset < 0:
-            raise ValueError("negative offsets are unsupported")
+            msg = "negative offsets are unsupported"
+            raise ValueError(msg)
         if self.kind == "string":
             if not isinstance(self.value, bytes) or not self.value:
-                raise ValueError("string rules require a nonempty byte string")
+                msg = "string rules require a nonempty byte string"
+                raise ValueError(msg)
             if self.operator not in {"=", "!="} or self.mask is not None:
-                raise ValueError("strings support only = and !=, without masks")
+                msg = "strings support only = and !=, without masks"
+                raise ValueError(msg)
             self.size = len(self.value)
             return
         match = _NUMERIC.fullmatch(self.kind)
         if not match:
-            raise ValueError(f"unsupported type: {self.kind!r}")
+            msg = f"unsupported type: {self.kind!r}"
+            raise ValueError(msg)
         self.size = _SIZES[match["kind"]]
         endian_map: dict[str | None, Literal["little", "big"]] = {"le": "little", "be": "big", None: sys.byteorder}
         self.byteorder = endian_map[match["endian"]]
         limit = (1 << (8 * self.size)) - 1
-        if self.value is not None:
-            if not isinstance(self.value, int) or not 0 <= self.value <= limit:
-                raise ValueError(f"value outside unsigned {8 * self.size}-bit range")
+        if self.value is not None and (not isinstance(self.value, int) or not 0 <= self.value <= limit):
+            msg_0 = f"value outside unsigned {8 * self.size}-bit range"
+            raise ValueError(msg_0)
         if self.mask is not None and not 0 <= self.mask <= limit:
-            raise ValueError("mask outside numeric type range")
+            msg = "mask outside numeric type range"
+            raise ValueError(msg)
         if self.operator not in {"=", "!=", "<", ">", "&", "^", "x"}:
-            raise ValueError(f"unsupported operator: {self.operator!r}")
+            msg = f"unsupported operator: {self.operator!r}"
+            raise ValueError(msg)
         if (self.operator == "x") != (self.value is None):
-            raise ValueError("only wildcard rules may omit a numeric value")
+            msg = "only wildcard rules may omit a numeric value"
+            raise ValueError(msg)
 
     @property
     def required_bytes(self) -> int:
@@ -229,7 +246,8 @@ class MagicRule:
                     case "^":
                         matched = actual & value != value
                     case _:
-                        raise AssertionError("unvalidated operator")
+                        msg = "unvalidated operator"
+                        raise AssertionError(msg)
         if not matched:
             return None
         messages = [self.message] if self.message else []
@@ -255,16 +273,20 @@ def load_rules(path: str | os.PathLike[str]) -> tuple[MagicRule, ...]:
             try:
                 match = _RULE_LINE.fullmatch(line.rstrip("\r\n"))
                 if not match:
-                    raise ValueError("expected offset, type, value, and optional message")
+                    msg = "expected offset, type, value, and optional message"
+                    raise ValueError(msg)
                 offset, kind, token, message = match.groups()
                 level = len(offset) - len(offset.lstrip(">"))
                 if level > 32:
-                    raise ValueError("continuation depth exceeds 32")
+                    msg = "continuation depth exceeds 32"
+                    raise ValueError(msg)
                 if level > len(stack):
-                    raise ValueError("continuation has no parent")
+                    msg = "continuation has no parent"
+                    raise ValueError(msg)
                 offset = offset[level:]
                 if not offset or offset[0] in "(&":
-                    raise ValueError("indirect/relative offsets are unsupported")
+                    msg = "indirect/relative offsets are unsupported"
+                    raise ValueError(msg)
                 kind, separator, mask_text = kind.partition("&")
                 mask = parse_number(mask_text) if separator else None
                 operator = "="
@@ -280,7 +302,8 @@ def load_rules(path: str | os.PathLike[str]) -> tuple[MagicRule, ...]:
                 (roots if level == 0 else stack[level - 1].children).append(rule)
                 stack[level:] = [rule]
             except ValueError as exc:
-                raise ValueError(f"{path}:{number}: {exc}") from exc
+                msg = f"{path}:{number}: {exc}"
+                raise ValueError(msg) from exc
     return tuple(roots)
 
 
@@ -341,17 +364,20 @@ def _text_result(data: bytes) -> Result | None:
 class Detector:
     def __init__(self, rules: Iterable[MagicRule] = (), *, read_size: int = DEFAULT_READ_SIZE, text: bool = True) -> None:
         if not 1 <= read_size <= MAX_READ_SIZE:
-            raise ValueError(f"read_size must be between 1 and {MAX_READ_SIZE}")
+            msg = f"read_size must be between 1 and {MAX_READ_SIZE}"
+            raise ValueError(msg)
         self.rules = tuple(rules)
         required = max((rule.required_bytes for rule in self.rules), default=0)
         if required > read_size:
-            raise ValueError(f"custom rules require {required} bytes; increase --bytes")
+            msg = f"custom rules require {required} bytes; increase --bytes"
+            raise ValueError(msg)
         self.read_size = read_size
         self.text = text
 
     def identify(self, data: bytes | bytearray | memoryview) -> Result:
         if not isinstance(data, (bytes, bytearray, memoryview)):
-            raise TypeError("identify() requires bytes, bytearray, or memoryview")
+            msg = "identify() requires bytes, bytearray, or memoryview"
+            raise TypeError(msg)
         data = bytes(data[: self.read_size])
         if not data:
             return Result("application/x-empty", "Empty file")
@@ -405,7 +431,8 @@ class Detector:
         if stat.S_ISDIR(info.st_mode):
             return Result("inode/directory", "Directory", "filesystem")
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("refusing to read a non-regular file")
+            msg = "refusing to read a non-regular file"
+            raise ValueError(msg)
         # Nonblocking open also prevents a replaced FIFO from hanging this call.
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         if not follow_symlinks:
@@ -413,7 +440,8 @@ class Detector:
         fd = os.open(path, flags)
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("refusing to read a non-regular file")
+                msg = "refusing to read a non-regular file"
+                raise ValueError(msg)
             return self.identify(stream.read(self.read_size))
 
 

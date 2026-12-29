@@ -17,8 +17,6 @@ Usage:
 """
 
 from __future__ import annotations
-import packaging.tags
-import sysconfig
 import argparse
 from dataclasses import asdict, dataclass, field
 import hashlib
@@ -31,9 +29,14 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from typing import Iterable, Sequence
 import zipfile
+
+import packaging.tags
+
+
 # fmt: off
 
 SCHEMA: int = 1
@@ -156,7 +159,8 @@ def packages_from_venv(venv_path: Path) -> list[dict]:
     """
     executable = venv_path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not executable.is_file():
-        raise ValueError(f"venv Python executable not found: {executable}")
+        msg = f"venv Python executable not found: {executable}"
+        raise ValueError(msg)
 
     code = r"""
 import importlib.metadata as m
@@ -287,16 +291,19 @@ def read_stamp(path: str | Path) -> dict:
     path = Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        raise ValueError("stamp root must be a JSON object")
+        msg = "stamp root must be a JSON object"
+        raise ValueError(msg)
     if raw.get("schema") != SCHEMA:
-        raise ValueError(f"unsupported stamp schema: {raw.get('schema')}")
+        msg = f"unsupported stamp schema: {raw.get('schema')}"
+        raise ValueError(msg)
     return raw
 
 
 def stdin_stamp() -> dict:
     raw = json.load(sys.stdin)
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
-        raise ValueError("stdin is not a supported env-stamp document")
+        msg = "stdin is not a supported env-stamp document"
+        raise ValueError(msg)
     return raw
 
 
@@ -382,7 +389,7 @@ def render_diff(baseline: dict, candidate: dict, fmt: str) -> str:
 
     # 4. Locale, filesystem, umask and host variables.
     locale_details = []
-    for key in sorted(set(os.environ) | set(("LANG", "LC_ALL", "TZ", "PYTHONHASHSEED"))):
+    for key in sorted(set(os.environ) | {"LANG", "LC_ALL", "TZ", "PYTHONHASHSEED"}):
         if key not in ("LANG", "LC_ALL", "TZ", "PYTHONHASHSEED"):
             continue
     # Stamp values are not compared here: only redacted data and environment names
@@ -417,7 +424,8 @@ def find_venv_python(path: Path) -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    raise ValueError(f"no Python executable found in venv: {path}")
+    msg = f"no Python executable found in venv: {path}"
+    raise ValueError(msg)
 
 
 def package_requirement_name_from_dist_info(dist_info: Path) -> str | None:
@@ -524,7 +532,8 @@ def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Pa
     def apply_and_test(changed_names: set[str]) -> bool:
         nonlocal runs
         if runs >= max_runs:
-            raise RuntimeError("maximum run count reached")
+            msg = "maximum run count reached"
+            raise RuntimeError(msg)
 
         set_delta: dict[str, str] = {}
         absent: set[str] = set()
@@ -544,7 +553,7 @@ def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Pa
                 # Candidate lacks this package; baseline has it.
                 pass
 
-        key = cache_key(set_delta | {name: "__absent__" for name in absent})
+        key = cache_key(set_delta | dict.fromkeys(absent, "__absent__"))
         if key in cache:
             return cache[key]
 

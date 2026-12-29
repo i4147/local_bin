@@ -8,7 +8,6 @@ Utilities for scraper.
 from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
-from collections.abc import Iterable
 import contextlib
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -27,7 +26,7 @@ import site
 import string
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
@@ -35,6 +34,12 @@ from bs4 import BeautifulSoup, Tag
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 import requests
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
 # fmt: off
 
 DEFAULT_UA: str = "Mozilla/5.0 (compatible; MergedTools/1.0)"
@@ -235,7 +240,8 @@ def cmd_import_check(args: argparse.Namespace) -> int:
         try:
             spec = importlib.util.spec_from_file_location(name, str(path))
             if spec is None or spec.loader is None:
-                raise ImportError(f"Cannot create module spec for {path}")
+                msg = f"Cannot create module spec for {path}"
+                raise ImportError(msg)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             logger.success(f"OK   {path}")

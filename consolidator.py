@@ -7,12 +7,10 @@ self-contained file.
 """
 
 from __future__ import annotations
-import site
 import argparse
 import ast
 import base64
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 import fnmatch
 import io
@@ -20,13 +18,20 @@ import os
 from pathlib import Path
 import platform
 import re
+import site
 import sys
 import time
 import tokenize
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import zipfile
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator, Sequence
+
+
 # fmt: off
 
 __version__: str = "1.4.7"

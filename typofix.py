@@ -5,17 +5,19 @@ recursively.
 
 """
 
+from __future__ import annotations
 import argparse
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
 import importlib.resources
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
 import time
-from collections import Counter, deque
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait, FIRST_COMPLETED
-from dataclasses import dataclass, field
-from pathlib import Path
+
 
 WORD_RE = re.compile(r"[A-Za-z]+")
 BATCH = 128
@@ -75,7 +77,8 @@ class HunspellBackend:
             try:
                 from hunspell import HunSpell  # pyhunspell binding
             except ImportError as exc:
-                raise ImportError("hunspell backend needs 'cyhunspell' or 'hunspell' (pip install cyhunspell)") from exc
+                msg = "hunspell backend needs 'cyhunspell' or 'hunspell' (pip install cyhunspell)"
+                raise ImportError(msg) from exc
             self._h = HunSpell(dic, aff)
             self._check, self._suggest = self._h.spell, self._h.suggest
 
@@ -93,9 +96,8 @@ class HunspellBackend:
             aff = Path(directory, f"{lang}.aff")
             if dic.is_file() and aff.is_file():
                 return str(dic), str(aff)
-        raise FileNotFoundError(
-            f"no Hunspell dictionary '{lang}' found; set HUNSPELL_DICT_DIR or install a hunspell dictionary package"
-        )
+        msg = f"no Hunspell dictionary '{lang}' found; set HUNSPELL_DICT_DIR or install a hunspell dictionary package"
+        raise FileNotFoundError(msg)
 
     def unknown(self, word):
         return not self._check(word)

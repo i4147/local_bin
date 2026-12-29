@@ -10,7 +10,6 @@ a thread pool.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable
 import contextlib
 from dataclasses import dataclass, field, replace
 import difflib
@@ -29,6 +28,8 @@ from typing import TYPE_CHECKING, Any
 from black import DEFAULT_LINE_LENGTH
 from loguru import logger
 from rich.console import Console
+
+
 # fmt: off
 
 try:
@@ -50,6 +51,8 @@ try:
 except ImportError:
     _pathspec = None
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from watchdog.events import FileSystemEventHandler
     from watchdog.observers import Observer
 
@@ -620,7 +623,7 @@ def main(path: list[Path] | None = None, stdin: Any = False, py: Any = True, ipy
         return
     paths = list(path or [])
     if not paths and not stdin:
-        paths = [Path(".")]
+        paths = [Path()]
     cfg = Config(py=py, ipynb=ipynb, autoflake=autoflake, isort=isort, black=black, line_length=line_length, string_normalization=not skip_string_normalization, magic_trailing_comma=not skip_magic_trailing_comma, target_version=target_version, isort_profile=isort_profile, autoflake_remove_unused_variables=autoflake_remove_unused_variables, autoflake_ignore_init_module_imports=autoflake_ignore_init_module_imports, check=check, diff=diff, backup=backup, backup_suffix=backup_suffix, quiet=quiet, fail_fast=fail_fast, clear_output=clear_output, strip_magics=strip_magics, dedupe_cells=dedupe_cells, drop_empty_cells=drop_empty_cells, strip_metadata=strip_metadata, normalize_outputs=normalize_outputs, strict_cell_errors=strict_cell_errors, skip_header=skip_header, add_trailing_newline=add_trailing_newline, remove_trailing_newline=remove_trailing_newline, respect_fmt_off=respect_fmt_off, jobs=jobs, parallel=not no_parallel, verbose=verbose, cache=cache, include=include, exclude=tuple(exclude), respect_gitignore=respect_gitignore, follow_symlinks=follow_symlinks, max_depth=max_depth, extensions=tuple(e.strip() for e in extensions.split(",") if e.strip()), notebook_version=notebook_version)
     profile_overrides = PROFILES.get(profile)
     if profile_overrides:

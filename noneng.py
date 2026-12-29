@@ -28,6 +28,8 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
+
+
 # fmt: off
 
 logger.remove()
@@ -311,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     """Detect non-English lines under the given paths and save a JSON report."""
     args = build_parser().parse_args(argv)
     paths: list[Path] = args.paths
-    backend: Backend = cast(Backend, args.backend)
+    backend: Backend = cast("Backend", args.backend)
     report: Path = args.report
     min_confidence: float = args.min_confidence
     min_letters: int = args.min_letters

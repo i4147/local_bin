@@ -11,13 +11,8 @@ alongside bz2/xz.
 """
 
 from __future__ import annotations
-import zstandard as zstd
-import brotli
-import pyppmd
-import py7zr
 import argparse
 import bz2
-from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
@@ -26,7 +21,6 @@ import importlib.util
 import json
 import lzma
 import multiprocessing as mp
-from multiprocessing.queues import Queue as MPQueue
 import os
 from pathlib import Path
 import queue
@@ -37,10 +31,13 @@ import tarfile
 import tempfile
 import time
 import traceback
-from typing import Final, TypeAlias
+from typing import TYPE_CHECKING, Final, TypeAlias
 
+import brotli
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
+import py7zr
+import pyppmd
 from rich.console import Console
 from rich.panel import Panel
 from rich.progress import (
@@ -55,6 +52,14 @@ from rich.progress import (
 )
 from rich.table import Table
 from rich.text import Text
+import zstandard as zstd
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from multiprocessing.queues import Queue as MPQueue
+
+
 # fmt: off
 
 logger.remove()
@@ -446,7 +451,7 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("paths", nargs="*", default=[Path(".")], metavar="PATH", help="file(s) or director(y/ies) to compress (default: current directory)")
+    parser.add_argument("paths", nargs="*", default=[Path()], metavar="PATH", help="file(s) or director(y/ies) to compress (default: current directory)")
     parser.add_argument("-o", "--out-dir", type=Path, default=Path("output"))
     parser.add_argument("-p", "--preset", choices=list(LEVELS), default="max")
     parser.add_argument("-a", "--algos", action="append", default=ORDER, metavar="ALGO")

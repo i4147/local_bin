@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import OrderedDict
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -19,6 +20,8 @@ import shlex
 import sys
 import time
 from typing import Any, BinaryIO
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -58,7 +61,8 @@ def tokenize(expression: str) -> list[Token]:
         if not match:
             if expression[position:].strip() == "":
                 break
-            raise PredicateSyntaxError(f"unexpected character at position {position}: {expression[position]!r}")
+            msg = f"unexpected character at position {position}: {expression[position]!r}"
+            raise PredicateSyntaxError(msg)
 
         kind = match.lastgroup
         assert kind is not None
@@ -75,12 +79,14 @@ class PredicateParser:
 
     def parse(self) -> Any:
         if not self.tokens:
-            raise PredicateSyntaxError("the --where expression is empty")
+            msg = "the --where expression is empty"
+            raise PredicateSyntaxError(msg)
 
         result = self._parse_or()
         if self.position != len(self.tokens):
             token = self.tokens[self.position]
-            raise PredicateSyntaxError(f"unexpected token: {token.value!r}")
+            msg = f"unexpected token: {token.value!r}"
+            raise PredicateSyntaxError(msg)
         return result
 
     def _peek(self, kind: str | None = None, value: str | None = None) -> bool:
@@ -91,7 +97,8 @@ class PredicateParser:
 
     def _take(self) -> Token:
         if self.position >= len(self.tokens):
-            raise PredicateSyntaxError("unexpected end of expression")
+            msg = "unexpected end of expression"
+            raise PredicateSyntaxError(msg)
         token = self.tokens[self.position]
         self.position += 1
         return token
@@ -129,7 +136,8 @@ class PredicateParser:
             self._take()
             node = self._parse_or()
             if not self._peek("rpar"):
-                raise PredicateSyntaxError("missing closing parenthesis")
+                msg = "missing closing parenthesis"
+                raise PredicateSyntaxError(msg)
             self._take()
             return ("expression", node)
 
@@ -139,7 +147,8 @@ class PredicateParser:
             try:
                 return ("literal", ast.literal_eval(token.value))
             except (SyntaxError, ValueError) as exc:
-                raise PredicateSyntaxError(f"invalid string literal: {token.value!r}") from exc
+                msg = f"invalid string literal: {token.value!r}"
+                raise PredicateSyntaxError(msg) from exc
 
         if token.kind == "number":
             value: int | float
@@ -156,7 +165,8 @@ class PredicateParser:
                 return ("literal", None)
             return ("field", token.value)
 
-        raise PredicateSyntaxError(f"expected a value, got {token.value!r}")
+        msg = f"expected a value, got {token.value!r}"
+        raise PredicateSyntaxError(msg)
 
 
 _MISSING = object()
@@ -187,7 +197,8 @@ def eval_value(node: Any, record: dict[str, Any], *, rhs: bool = False) -> Any:
     if kind == "expression":
         return eval_predicate(node[1], record)
 
-    raise ValueError(f"unexpected predicate node: {kind}")
+    msg = f"unexpected predicate node: {kind}"
+    raise ValueError(msg)
 
 
 def comparable_pair(left: Any, right: Any) -> tuple[Any, Any] | None:
@@ -198,16 +209,11 @@ def comparable_pair(left: Any, right: Any) -> tuple[Any, Any] | None:
     # strings, e.g. duration_ms="501".
     if isinstance(left, (int, float)) and not isinstance(left, bool):
         if isinstance(right, str):
-            try:
+            with contextlib.suppress(ValueError):
                 right = float(right) if "." in right else int(right)
-            except ValueError:
-                pass
-    elif isinstance(right, (int, float)) and not isinstance(right, bool):
-        if isinstance(left, str):
-            try:
-                left = float(left) if "." in left else int(left)
-            except ValueError:
-                pass
+    elif isinstance(right, (int, float)) and not isinstance(right, bool) and isinstance(left, str):
+        with contextlib.suppress(ValueError):
+            left = float(left) if "." in left else int(left)
 
     return left, right
 
@@ -249,7 +255,8 @@ def eval_predicate(node: Any, record: dict[str, Any]) -> bool:
         except TypeError:
             return False
 
-    raise ValueError(f"unexpected predicate node: {kind}")
+    msg = f"unexpected predicate node: {kind}"
+    raise ValueError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -288,9 +295,10 @@ def parse_record(line: str) -> dict[str, Any]:
 
 
 def parse_duration(value: str) -> timedelta:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd])\s*", value, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd])\s*", value, re.IGNORECASE)
     if not match:
-        raise argparse.ArgumentTypeError("duration must look like 10s, 5m, 2h, or 1d")
+        msg = "duration must look like 10s, 5m, 2h, or 1d"
+        raise argparse.ArgumentTypeError(msg)
 
     amount = float(match.group(1))
     unit = match.group(2).lower()
@@ -299,13 +307,15 @@ def parse_duration(value: str) -> timedelta:
 
 
 def parse_rate(value: str) -> float:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*/\s*([smh])\s*", value, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*/\s*([smh])\s*", value, re.IGNORECASE)
     if not match:
-        raise argparse.ArgumentTypeError("rate must look like 20/s, 100/m, or 1000/h")
+        msg = "rate must look like 20/s, 100/m, or 1000/h"
+        raise argparse.ArgumentTypeError(msg)
 
     amount = float(match.group(1))
     if amount <= 0:
-        raise argparse.ArgumentTypeError("rate must be greater than zero")
+        msg = "rate must be greater than zero"
+        raise argparse.ArgumentTypeError(msg)
 
     unit = match.group(2).lower()
     period = {"s": 1, "m": 60, "h": 3600}[unit]
@@ -339,7 +349,7 @@ def parse_timestamp(record: dict[str, Any]) -> datetime | None:
         return None
 
     try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.strip())
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc)
@@ -432,10 +442,8 @@ def open_file(state: FileState, *, from_end: bool) -> bool:
 
 def close_file(state: FileState) -> None:
     if state.handle is not None:
-        try:
+        with contextlib.suppress(OSError):
             state.handle.close()
-        except OSError:
-            pass
     state.handle = None
     state.identity = None
 

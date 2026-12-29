@@ -16,6 +16,7 @@ Examples:
 
 from __future__ import annotations
 import argparse
+import contextlib
 import datetime as dt
 import ipaddress
 import json
@@ -30,6 +31,8 @@ import subprocess
 import sys
 import time
 from typing import Any
+
+
 # fmt: off
 
 
@@ -112,10 +115,8 @@ def local_networks() -> list[ipaddress._BaseNetwork]:
                 prefixlen = address.get("prefixlen")
                 if local is None or prefixlen is None:
                     continue
-                try:
+                with contextlib.suppress(ValueError):
                     networks.append(ipaddress.ip_interface(f"{local}/{prefixlen}").network)
-                except ValueError:
-                    pass
     return networks
 
 
@@ -123,10 +124,12 @@ def validate_local_subnet(value: str) -> ipaddress._BaseNetwork:
     try:
         requested = ipaddress.ip_network(value, strict=False)
     except ValueError as exc:
-        raise SystemExit(f"Invalid subnet {value!r}: {exc}") from exc
+        msg = f"Invalid subnet {value!r}: {exc}"
+        raise SystemExit(msg) from exc
 
     if requested not in local_networks():
-        raise SystemExit(f"Refusing active discovery of {requested}: it must exactly match " "a subnet assigned to a local interface. This tool is intended " "for networks you own or are authorized to inventory.")
+        msg = f"Refusing active discovery of {requested}: it must exactly match " "a subnet assigned to a local interface. This tool is intended " "for networks you own or are authorized to inventory."
+        raise SystemExit(msg)
     return requested
 
 
@@ -226,15 +229,18 @@ def nmap_discovery(network: ipaddress._BaseNetwork) -> None:
 
     # Keep an accidental large sweep bounded.
     if network.num_addresses > 65536:
-        raise SystemExit("Refusing active discovery of networks larger than 65,536 addresses.")
+        msg = "Refusing active discovery of networks larger than 65,536 addresses."
+        raise SystemExit(msg)
 
     try:
         result = run_command([nmap, "-sn", "-n", "-oG", "-", str(network)], timeout=300)
     except subprocess.TimeoutExpired:
-        raise SystemExit("nmap host discovery timed out.") from None
+        msg = "nmap host discovery timed out."
+        raise SystemExit(msg) from None
 
     if result.returncode:
-        raise SystemExit(f"nmap host discovery failed: {result.stderr.strip()}")
+        msg = f"nmap host discovery failed: {result.stderr.strip()}"
+        raise SystemExit(msg)
 
 
 def add_event(db: sqlite3.Connection, when: float, kind: str, mac: str, ip: str | None, detail: str | None = None) -> None:
@@ -327,12 +333,14 @@ def scan_once(db: sqlite3.Connection, subnet: str | None, oui_path: Path | None)
 def parse_duration(value: str) -> float:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd])\s*", value.lower())
     if not match:
-        raise argparse.ArgumentTypeError("use a duration such as 15m, 7d, or 2h")
+        msg = "use a duration such as 15m, 7d, or 2h"
+        raise argparse.ArgumentTypeError(msg)
     amount = float(match.group(1))
     multiplier = {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
     seconds = amount * multiplier
     if seconds <= 0:
-        raise argparse.ArgumentTypeError("duration must be greater than zero")
+        msg = "duration must be greater than zero"
+        raise argparse.ArgumentTypeError(msg)
     return seconds
 
 
@@ -379,7 +387,8 @@ def cmd_watch(db: sqlite3.Connection, interval: float, subnet: str | None, oui_p
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
-        raise SystemExit(f"Watch lock exists: {lock_path} (is another watcher running?)")
+        msg = f"Watch lock exists: {lock_path} (is another watcher running?)"
+        raise SystemExit(msg)
     os.write(fd, f"{os.getpid()}\n".encode())
     os.close(fd)
 
@@ -404,10 +413,8 @@ def cmd_watch(db: sqlite3.Connection, interval: float, subnet: str | None, oui_p
     finally:
         signal.signal(signal.SIGINT, old_int)
         signal.signal(signal.SIGTERM, old_term)
-        try:
+        with contextlib.suppress(OSError):
             lock_path.unlink()
-        except OSError:
-            pass
 
 
 def make_parser() -> argparse.ArgumentParser:

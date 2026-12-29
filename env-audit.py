@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 DEFAULT_IGNORES: set[str] = {"CI", "PATH", "HOME", "PWD", "SHELL", "VIRTUAL_ENV", "LANG", "TERM", "TMPDIR", "PYTHONPATH"}
@@ -170,9 +172,8 @@ class UsageVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        if node.value is not None and self._is_environ(node.value):
-            if isinstance(node.target, ast.Name):
-                self.env_names.add(node.target.id)
+        if node.value is not None and self._is_environ(node.value) and isinstance(node.target, ast.Name):
+            self.env_names.add(node.target.id)
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
@@ -272,7 +273,7 @@ def scan_ci(root: Path) -> dict[str, set[str]]:
         if path.name.startswith("Dockerfile"):
             for line in text.splitlines():
                 line = line.strip()
-                match = re.match(r"^(?:ENV|ARG)\s+(.+)$", line, re.I)
+                match = re.match(r"^(?:ENV|ARG)\s+(.+)$", line, re.IGNORECASE)
                 if not match:
                     continue
                 try:

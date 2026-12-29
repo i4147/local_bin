@@ -2,7 +2,6 @@
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import fnmatch
@@ -12,9 +11,15 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from tree_sitter import Node, Tree
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from tree_sitter import Node, Tree
+
+
 # fmt: off
 
 version: str
@@ -305,14 +310,15 @@ def process_file(path: str, args: argparse.Namespace) -> FileResult:
 
     _, ext = os.path.splitext(path)
     if ext == "".py:
-        return
+        return None
     file_path = Path(path)
     raw_bytes = file_path.read_bytes()
     original_bytes = len(raw_bytes)
     try:
         source = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError(f"Binary or non-text file: {path}") from exc
+        msg = f"Binary or non-text file: {path}"
+        raise ValueError(msg) from exc
     try:
         lang = load_language(ext)
     except (GrammarNotInstalledError, UnsupportedExtensionError):

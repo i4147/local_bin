@@ -3,13 +3,15 @@
 from __future__ import annotations
 import argparse
 import ctypes
-import datetime
+import datetime as dt
 import html
 import json
 import os
 import shutil
 import sys
 import time
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -30,7 +32,8 @@ def _load_libfuzzy():
                 return ctypes.CDLL(p)
             except OSError:
                 continue
-    raise OSError("libfuzzy not found. Install it (e.g. 'apt install libfuzzy-dev') or " "build ssdeep from source and place libfuzzy.so.2 in ./lib/ next to " "this script.")
+    msg = "libfuzzy not found. Install it (e.g. 'apt install libfuzzy-dev') or " "build ssdeep from source and place libfuzzy.so.2 in ./lib/ next to " "this script."
+    raise OSError(msg)
 
 
 class _Ssdeep:
@@ -406,7 +409,7 @@ def main(argv=None):
         out_dir = os.path.abspath(args.out) if args.out else root
         os.makedirs(out_dir, exist_ok=True)
 
-        payload = {"generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "target": root, "threshold": args.threshold, "cluster_rule": "similarity > threshold (union-find transitive)", "engine": engine, "dry_run": args.dry_run, "moved_files": not args.no_move, "scan_seconds": elapsed, "pairs_compared": pairs, "summary": {"files": len(recs), "hash_failures": sum(1 for r in recs if not r["ssdeep"]), "matches": len(matches), "clusters": len(clusters), "files_moved": sum(1 for mv in moves if mv.get("moved"))}, "clusters": [{"cluster": n, "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])), "files": [recs[i]["orig"] for i in members]} for n, members in enumerate(clusters, 1)], "matches": matches, "moves": moves, "files": [{"name": r["name"], "original_path": r["orig"], "path": r["path"], "size": r["size"], "ssdeep": r["ssdeep"]} for r in recs]}
+        payload = {"generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "target": root, "threshold": args.threshold, "cluster_rule": "similarity > threshold (union-find transitive)", "engine": engine, "dry_run": args.dry_run, "moved_files": not args.no_move, "scan_seconds": elapsed, "pairs_compared": pairs, "summary": {"files": len(recs), "hash_failures": sum(1 for r in recs if not r["ssdeep"]), "matches": len(matches), "clusters": len(clusters), "files_moved": sum(1 for mv in moves if mv.get("moved"))}, "clusters": [{"cluster": n, "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])), "files": [recs[i]["orig"] for i in members]} for n, members in enumerate(clusters, 1)], "matches": matches, "moves": moves, "files": [{"name": r["name"], "original_path": r["orig"], "path": r["path"], "size": r["size"], "ssdeep": r["ssdeep"]} for r in recs]}
 
         jpath = write_json_report(out_dir, payload)
         hpath = write_html_report(out_dir, payload)

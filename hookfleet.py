@@ -33,6 +33,8 @@ import tomllib
 from typing import Any
 import urllib.error
 import urllib.request
+
+
 # fmt: off
 
 try:
@@ -82,10 +84,12 @@ def load_config(path: Path) -> Any:
     if document is None:
         document = CommentedMap()
     if not isinstance(document, dict):
-        raise ValueError(f"{path}: YAML document must be a mapping")
+        msg = f"{path}: YAML document must be a mapping"
+        raise ValueError(msg)
     repos = document.get("repos", [])
     if not isinstance(repos, list):
-        raise ValueError(f"{path}: 'repos' must be a list")
+        msg = f"{path}: 'repos' must be a list"
+        raise ValueError(msg)
     return document
 
 
@@ -156,7 +160,8 @@ def load_baseline(value: str | None, cwd: Path) -> tuple[Any, str]:
     if not value:
         path = cwd / CONFIG_NAME
         if not path.is_file():
-            raise FileNotFoundError(f"No baseline at {path}; pass --baseline PATH_OR_URL")
+            msg = f"No baseline at {path}; pass --baseline PATH_OR_URL"
+            raise FileNotFoundError(msg)
         return load_config(path), str(path)
 
     if value.startswith(("https://", "http://")):
@@ -165,17 +170,20 @@ def load_baseline(value: str | None, cwd: Path) -> tuple[Any, str]:
             with urllib.request.urlopen(request, timeout=15) as response:
                 text = response.read().decode("utf-8")
         except (urllib.error.URLError, TimeoutError) as exc:
-            raise OSError(f"Could not fetch baseline {value}: {exc}") from exc
+            msg = f"Could not fetch baseline {value}: {exc}"
+            raise OSError(msg) from exc
         document = yaml_instance().load(text)
         if document is None:
             document = CommentedMap()
         if not isinstance(document, dict) or not isinstance(document.get("repos", []), list):
-            raise ValueError(f"Baseline {value}: expected a mapping with a 'repos' list")
+            msg = f"Baseline {value}: expected a mapping with a 'repos' list"
+            raise ValueError(msg)
         return document, value
 
     path = Path(value).expanduser().resolve()
     if not path.is_file():
-        raise FileNotFoundError(f"Baseline file not found: {path}")
+        msg = f"Baseline file not found: {path}"
+        raise FileNotFoundError(msg)
     return load_config(path), str(path)
 
 
@@ -261,7 +269,8 @@ def merge_config(target: dict[str, Any], baseline: dict[str, Any], prune: bool =
     target_repos = target.setdefault("repos", CommentedSeq())
     baseline_repos = baseline.get("repos", [])
     if not isinstance(target_repos, list):
-        raise ValueError("'repos' must be a list")
+        msg = "'repos' must be a list"
+        raise ValueError(msg)
 
     warnings: list[str] = []
     baseline_by_repo = {str(entry.get("repo", "")): entry for entry in baseline_repos if isinstance(entry, dict)}
@@ -471,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
             current_config = Path.cwd() / CONFIG_NAME
             paths = [current_config] if current_config.is_file() else []
         if args.command == "pin" and not paths:
-            raise FileNotFoundError(f"No {CONFIG_NAME} files found under {root}")
+            msg = f"No {CONFIG_NAME} files found under {root}"
+            raise FileNotFoundError(msg)
 
         if args.command == "scan":
             if not paths:

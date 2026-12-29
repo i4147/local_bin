@@ -7,10 +7,7 @@ processing (deletes originals by default)
 """
 
 from __future__ import annotations
-from dh import SKIP_DIRS
-from dh import MAX_WORKERS
 import argparse
-from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 import hashlib
 import multiprocessing as mp
@@ -23,9 +20,17 @@ import sys
 import tarfile
 import tempfile
 import time
+from typing import TYPE_CHECKING
 
 import brotli
+from dh import MAX_WORKERS, SKIP_DIRS
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -488,7 +493,7 @@ def get_file_type_stats(files: list[Path]) -> dict[str, int]:
     for file_path in files:
         ext: str = file_path.suffix.lower() or "[no extension]"
         type_stats[ext] = type_stats.get(ext, 0) + 1
-    return dict(sorted(type_stats.items(), key=lambda x,: x[1], reverse=True))
+    return dict(sorted(type_stats.items(), key=lambda x: x[1], reverse=True))
 
 
 def run_jobs(jobs: list[tuple[Path, Path]], operation: str, quality: int, chunk_size: int, keep_original: bool, workers: int, verify: bool, allow_truncated: bool) -> Iterator[CompressionResult]:
@@ -582,7 +587,7 @@ def print_results_rich(results: list[CompressionResult], base_dir: Path, operati
     table.add_column("Time", justify="right", style="dim")
     table.add_column("Type", justify="center")
     table.add_column("Status", justify="center")
-    for result in sorted(successful, key=lambda x,: x.original_size, reverse=True)[:20]:
+    for result in sorted(successful, key=lambda x: x.original_size, reverse=True)[:20]:
         if operation == "compress":
             ratio: float = (1 - result.processed_size / result.original_size) * 100 if result.original_size > 0 else 0.0
         else:
@@ -673,7 +678,7 @@ def print_results_basic(results: list[CompressionResult], base_dir: Path, operat
     print("=" * 40)
     print(f"\n{'File':<40} {'Original':>12} {size_label:>12} {'Ratio':>8} {'Time':>8}")
     print("-" * 40)
-    for result in sorted(successful, key=lambda x,: x.original_size, reverse=True)[:20]:
+    for result in sorted(successful, key=lambda x: x.original_size, reverse=True)[:20]:
         if operation == "compress":
             ratio: float = (1 - result.processed_size / result.original_size) * 100 if result.original_size > 0 else 0.0
         else:
@@ -740,7 +745,7 @@ def print_dry_run(files: list[Path], base_dir: Path, operation: str, subdirs: li
         for ext, count in list(get_file_type_stats(files).items())[:15]:
             print(f"  {ext:<20} {count}")
         print("\nLargest files:")
-        for file_path in sorted(files, key=lambda p,: p.stat().st_size if p.exists() else 0, reverse=True)[:20]:
+        for file_path in sorted(files, key=lambda p: p.stat().st_size if p.exists() else 0, reverse=True)[:20]:
             size: int = file_path.stat().st_size if file_path.exists() else 0
             print(f"  {relative_display(file_path, base_dir):<60} {format_size(size):>12}")
         if len(files) > 20:

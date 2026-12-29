@@ -32,7 +32,6 @@ errors.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 import os
 from pathlib import Path, PurePosixPath
@@ -40,9 +39,16 @@ import re
 import shutil
 import stat
 import sys
+from typing import TYPE_CHECKING
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -166,7 +172,7 @@ def dominant_eol(lines: Sequence[Line], fallback: str = "\n") -> str:
             counts[line.eol] = counts.get(line.eol, 0) + 1
     if not counts:
         return fallback
-    return max(counts, key=lambda eol,: counts[eol])
+    return max(counts, key=lambda eol: counts[eol])
 
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
@@ -255,7 +261,8 @@ def read_hunk(lines: list[str], index: int) -> tuple[Hunk, int]:
     """Parse a hunk, consuming exactly as many body lines as its header says."""
     match = HUNK_RE.match(lines[index])
     if match is None:
-        raise PatchError(f"unsupported hunk header: {lines[index]!r}")
+        msg = f"unsupported hunk header: {lines[index]!r}"
+        raise PatchError(msg)
     hunk = Hunk(old_start=int(match.group(1)), old_count=int(match.group(2) or 1), new_start=int(match.group(3)), new_count=int(match.group(4) or 1), heading=match.group(5).strip())
     i = index + 1
     old_seen = new_seen = 0
@@ -389,18 +396,21 @@ def apply_hunks(source: Sequence[Line], hunks: Sequence[Hunk], *, default_eol: s
         hint = hunk.anchor + offset
         match = find_match(source, hunk, hint, pos, ignore_whitespace, max_offset)
         if match is None:
-            raise PatchError(f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} " f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file")
+            msg = f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} " f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file"
+            raise PatchError(msg)
         result.extend(source[pos:match])
         pos = match
         for patch_line in hunk.lines:
             if patch_line.tag == " ":
                 if pos >= len(source):
-                    raise PatchError(f"hunk #{number} runs past the end of the source file")
+                    msg = f"hunk #{number} runs past the end of the source file"
+                    raise PatchError(msg)
                 result.append(source[pos])
                 pos += 1
             elif patch_line.tag == "-":
                 if pos >= len(source):
-                    raise PatchError(f"hunk #{number} runs past the end of the source file")
+                    msg = f"hunk #{number} runs past the end of the source file"
+                    raise PatchError(msg)
                 pos += 1
             elif patch_line.tag == "+":
                 text, eol = patch_line.text, default_eol
@@ -435,7 +445,7 @@ def discover_patches(patch_dir: Path, patterns: Sequence[str]) -> list[Path]:
         for path in matches:
             if path.is_file():
                 found.add(path)
-    return sorted(found, key=lambda p,: p.name)
+    return sorted(found, key=lambda p: p.name)
 
 
 def output_paths(output_dir: Path, patch: Path, target: str, layout: str, collision: bool) -> list[Path]:
@@ -463,7 +473,7 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: source directory does not exist: {source_dir}", file=sys.stderr)
         return 2
     explicit = [(path if path.is_absolute() else (path if path.is_file() else patch_dir / path)).resolve() for path in (Path(name) for name in getattr(args, "explicit_patches", []))]
-    patches = (sorted({p for p in explicit if p.is_file()}, key=lambda p, : p.name) if explicit else discover_patches(patch_dir, args.patches))
+    patches = (sorted({p for p in explicit if p.is_file()}, key=lambda p : p.name) if explicit else discover_patches(patch_dir, args.patches))
     if not patches:
         if explicit:
             print(f"error: patch file(s) not found: {', '.join(map(str, explicit))}", file=sys.stderr)

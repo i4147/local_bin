@@ -21,6 +21,8 @@ from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
+
+
 # fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
@@ -235,7 +237,7 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="files or directories to process (default: current directory, recursive)")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="files or directories to process (default: current directory, recursive)")
     parser.add_argument("-w", "--write", action="store_true", help="write fixes to disk")
     args = parser.parse_args()
 

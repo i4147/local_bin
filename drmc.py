@@ -1,32 +1,37 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-
 import argparse
 import ast
+import contextlib
+from dataclasses import asdict, dataclass
 import difflib
 import fnmatch
 import io
 import json
 import multiprocessing as mp
 import os
+from pathlib import Path
 import re
 import shlex
 import stat
 import sys
 import tempfile
 import threading
+from time import perf_counter
 import tokenize
 import traceback
-from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from time import perf_counter
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import libcst as cst
 from loguru import logger
 from rich.console import Console
 from rich.text import Text
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+
 # fmt: off
 
 __version__ = "3.0.0"
@@ -199,7 +204,8 @@ class Stripper:
         result = StripFileResult(path)
         try:
             if path.is_symlink():
-                raise ValueError("Refusing to replace a symbolic link")
+                msg = "Refusing to replace a symbolic link"
+                raise ValueError(msg)
             original_mtime = 0.0
             original_atime = 0.0
             if preserve_mtime:
@@ -215,7 +221,8 @@ class Stripper:
                 data = stripped.encode(output_encoding)
                 actual_encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
                 if data.decode(actual_encoding) != stripped:
-                    raise ValueError("Output encoding declaration does not match serialized source")
+                    msg = "Output encoding declaration does not match serialized source"
+                    raise ValueError(msg)
                 result.saved = len(original) - len(data)
                 result.modified = True
                 if show_diff:
@@ -223,14 +230,13 @@ class Stripper:
                 if not dryrun:
                     if backup:
                         if path.is_symlink() or path.read_bytes() != original:
-                            raise RuntimeError("File changed while processing; not replaced")
+                            msg = "File changed while processing; not replaced"
+                            raise RuntimeError(msg)
                         result.backup = create_backup(path, original, no_fsync=no_fsync)
                     self._atomic_write(path, data, original, no_fsync=no_fsync)
                     if preserve_mtime:
-                        try:
+                        with contextlib.suppress(OSError):
                             os.utime(path, (original_atime, original_mtime))
-                        except OSError:
-                            pass
         except Exception as exc:
             result.error = f"{type(exc).__name__}: {exc}"
             result.traceback = traceback.format_exc()
@@ -249,16 +255,13 @@ class Stripper:
                 stream.write(data)
                 stream.flush()
                 if not no_fsync:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.fsync(stream.fileno())
-                    except OSError:
-                        pass
-            try:
+            with contextlib.suppress(OSError):
                 temp.chmod(mode)
-            except OSError:
-                pass
             if path.is_symlink() or path.read_bytes() != original:
-                raise RuntimeError("File changed while processing; not replaced")
+                msg = "File changed while processing; not replaced"
+                raise RuntimeError(msg)
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
@@ -285,14 +288,10 @@ def create_backup(path: Path, original: bytes, *, no_fsync: bool = False) -> Pat
             stream.write(original)
             stream.flush()
             if not no_fsync:
-                try:
+                with contextlib.suppress(OSError):
                     os.fsync(stream.fileno())
-                except OSError:
-                    pass
-            try:
+            with contextlib.suppress(OSError):
                 backup.chmod(stat.S_IMODE(path.stat().st_mode))
-            except OSError:
-                pass
         except BaseException:
             backup.unlink(missing_ok=True)
             raise
@@ -404,7 +403,8 @@ def iter_python_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozense
             yield root_dir
         return
     if not stat.S_ISDIR(mode):
-        raise ValueError(f"Input is not a regular file or directory: {root_dir}")
+        msg = f"Input is not a regular file or directory: {root_dir}"
+        raise ValueError(msg)
     if is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
         return
     for path in pathlib_walk_files(root_dir, exclude_dirs=exclude_dirs, excludes=excludes, issues=issues):
@@ -485,7 +485,8 @@ def run_tasks(tasks: list[Task], workers: int, chunksize: int | None = None) -> 
             yield process_file(task)
         return
     if chunksize is not None and chunksize < 1:
-        raise ValueError("chunksize must be at least 1")
+        msg = "chunksize must be at least 1"
+        raise ValueError(msg)
     chunk = chunksize or max(1, min(64, (len(tasks) + 4 * workers - 1) // (4 * workers)))
     with mp.Pool(workers) as pool:
         yield from pool.imap_unordered(process_file, tasks, chunksize=chunk)
@@ -604,7 +605,8 @@ def main() -> int:
         for input_path in inputs:
             expanded = input_path.expanduser()
             if not has_symlink_component(expanded.absolute()) and not expanded.exists():
-                raise FileNotFoundError(f"Input does not exist: {input_path}")
+                msg = f"Input does not exist: {input_path}"
+                raise FileNotFoundError(msg)
 
         excludes_list = list(args.exclude)
         for ext in args.exclude_ext:
@@ -697,10 +699,8 @@ def write_json_report(path: Path, report: dict[str, object]) -> None:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
-            try:
+            with contextlib.suppress(OSError):
                 os.fsync(stream.fileno())
-            except OSError:
-                pass
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)

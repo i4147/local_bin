@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import sys
 from typing import Iterator
+
+
 # fmt: off
 
 SKIP_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".idea", ".vscode", ".cache"})

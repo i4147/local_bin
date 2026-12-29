@@ -49,6 +49,7 @@ Usage:
 
 from __future__ import annotations
 import argparse
+import contextlib
 import dataclasses
 import difflib
 import fnmatch
@@ -59,6 +60,8 @@ import re
 import sys
 import textwrap
 from typing import Any, List, Optional, Tuple
+
+
 # fmt: off
 
 __version__: str = "1.0.0"
@@ -298,11 +301,13 @@ class Parser:
         keys = self.parse_key_path()
         self.skip_spaces()
         if self.cur() != "]":
-            raise self.error("expected ']' to close the table header")
+            msg = "expected ']' to close the table header"
+            raise self.error(msg)
         self.i += 1
         if array:
             if self.cur() != "]":
-                raise self.error("expected ']]' to close the array-of-tables header")
+                msg = "expected ']]' to close the array-of-tables header"
+                raise self.error(msg)
             self.i += 1
         self.skip_spaces()
         comment = None
@@ -342,7 +347,8 @@ class Parser:
         if c in "\"'":
             value = self.parse_string(allow_key=True)
             if value.multiline:
-                raise self.error("multi-line strings cannot be used as keys")
+                msg = "multi-line strings cannot be used as keys"
+                raise self.error(msg)
             return Key(value.raw, value.text, True)
         start = self.i
         while not self.eof() and self.src[self.i] in BARE_KEY_CHARS:
@@ -355,7 +361,8 @@ class Parser:
     def parse_value(self) -> Any:
         c = self.cur()
         if c == "":
-            raise self.error("expected a value, found end of file")
+            msg = "expected a value, found end of file"
+            raise self.error(msg)
         if c in "\"'":
             return self.parse_string()
         if c == "[":
@@ -387,7 +394,8 @@ class Parser:
                     break
                 j += 1
             if end < 0:
-                raise self.error("unterminated multi-line string")
+                msg = "unterminated multi-line string"
+                raise self.error(msg)
             content = self.src[self.i : end]
             self.i = end + 3
             raw = self.src[start : self.i]
@@ -397,7 +405,8 @@ class Parser:
         j = self.i
         while True:
             if j >= self.n or self.src[j] in LF:
-                raise self.error("unterminated string")
+                msg = "unterminated string"
+                raise self.error(msg)
             ch = self.src[j]
             if ch == "\\" and quote == '"':
                 # Escape only exists in basic strings; a backslash in a
@@ -426,7 +435,8 @@ class Parser:
             if LF in self.src[_start : self.i] or CR in self.src[_start : self.i]:
                 saw_newline = True
             if self.eof():
-                raise self.error("unterminated array")
+                msg = "unterminated array"
+                raise self.error(msg)
             c = self.cur()
             if c == "#":
                 text = self.read_comment()
@@ -445,7 +455,8 @@ class Parser:
                 return Array(open_comment, elems, saw_newline, trailing_comma)
             if c == ",":
                 if not elems or elems[-1][0] != "v":
-                    raise self.error("unexpected ',' in array")
+                    msg = "unexpected ',' in array"
+                    raise self.error(msg)
                 self.i += 1
                 trailing_comma = True
                 continue
@@ -459,17 +470,20 @@ class Parser:
         while True:
             self.skip_blank_and_ws()
             if self.eof():
-                raise self.error("unterminated inline table")
+                msg = "unterminated inline table"
+                raise self.error(msg)
             c = self.cur()
             if c == "}":
                 self.i += 1
                 return InlineTable(pairs)
             if c == ",":
-                raise self.error("unexpected ',' in inline table")
+                msg = "unexpected ',' in inline table"
+                raise self.error(msg)
             keys = self.parse_key_path()
             self.skip_spaces()
             if self.cur() != "=":
-                raise self.error("expected '=' in inline table")
+                msg = "expected '=' in inline table"
+                raise self.error(msg)
             self.i += 1
             self.skip_spaces()
             pairs.append((keys, self.parse_value()))
@@ -586,9 +600,7 @@ def choose_inline(arr: Array, prefix_len: int, opts: Options) -> bool:
     total = prefix_len + len(inline)
     if arr.newline:
         return bool(opts.array_auto_collapse and total <= opts.column_width)
-    if opts.array_auto_expand and total > opts.inline_width:
-        return False
-    return True
+    return not (opts.array_auto_expand and total > opts.inline_width)
 
 
 def _reindent(line: str, delta: int) -> str:
@@ -627,7 +639,8 @@ def multiline_string_parts(value: Str, indent_str: str, opts: Options) -> tuple[
 def render_inline_or_fail(value: Any, opts: Options) -> str:
     rendered = render_inline(value, opts)
     if rendered is None:
-        raise FormatError("value cannot be represented on a single line")
+        msg = "value cannot be represented on a single line"
+        raise FormatError(msg)
     return rendered
 
 
@@ -913,7 +926,8 @@ def format_and_validate(source: str, opts: Optional[Options] = None) -> str:
     except Exception as exc:
         raise ValueError("formatted output is not valid TOML (refusing to write): %s" % exc) from exc
     if not semantic_equal(before, after):
-        raise ValueError("formatted output changed the data (refusing to write)")
+        msg = "formatted output changed the data (refusing to write)"
+        raise ValueError(msg)
     return result
 
 
@@ -1016,7 +1030,8 @@ def process_file(task: tuple[str, Options, str]) -> Report:
             after_data = validate(formatted, opts, want_data=True)
             if not opts.no_semantic_check and tomllib is not None and before_data is not None:
                 if not semantic_equal(before_data, after_data):
-                    raise FormatError("formatted document is not data-identical to the original")
+                    msg = "formatted document is not data-identical to the original"
+                    raise FormatError(msg)
     except Exception as exc:
         return Report(path_str, "error", "validation failed, file left untouched: %s" % exc)
     changed = formatted != original
@@ -1032,19 +1047,15 @@ def process_file(task: tuple[str, Options, str]) -> Report:
     tmp = path.with_name(path.name + ".taplo-tmp")
     try:
         tmp.write_bytes(formatted.encode("utf-8"))
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(tmp, path.stat().st_mode)
-        except OSError:
-            pass
         os.replace(tmp, path)
     except OSError as exc:
         try:
             tmp.unlink(missing_ok=True)  # type: ignore[call-arg]
         except TypeError:  # very old Python without missing_ok
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink()
-            except OSError:
-                pass
         except OSError:
             pass
         return Report(path_str, "error", "could not write: %s" % exc)

@@ -30,10 +30,6 @@ Pinliner(Config(source="src/jsbeautifier")).run()
 """
 
 from __future__ import annotations
-import tomllib
-import toml
-import subprocess
-
 import argparse
 import ast
 import base64
@@ -45,27 +41,34 @@ import hashlib
 import json
 import marshal
 import os
+from pathlib import Path
 import py_compile
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
 import time
+import tomllib
 import types
-import zipfile
-from pathlib import Path
 from typing import Any, Optional, Sequence, Union
+import zipfile
+
+import toml
+
+
 # fmt: off
 
 try:
     import libcst as _cst
     from libcst.metadata import MetadataWrapper, PositionProvider
 except ImportError as _exc:  # pragma: no cover
-    raise SystemExit("pinliner requires libcst (pip install libcst)") from _exc
+    msg = "pinliner requires libcst (pip install libcst)"
+    raise SystemExit(msg) from _exc
 
 __version__ = "1.0.0"
 __author__ = "pinliner contributors"
-__all__ = ["Config", "ModuleInfo", "ImportGraph", "SourceMap", "Pinliner", "consolidate", "main"]
+__all__ = ["Config", "ImportGraph", "ModuleInfo", "Pinliner", "SourceMap", "consolidate", "main"]
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +84,7 @@ _STDLIB = _stdlib_names()
 
 
 def _is_stdlib(name: str) -> bool:
-    return name.split(".")[0] in _STDLIB
+    return name.split(".", maxsplit=1)[0] in _STDLIB
 
 
 def _b64(data: bytes) -> str:
@@ -136,7 +139,7 @@ class Config:
     """
 
     # inputs
-    source: Union[str, Path] = ""  # package dir or single .py
+    source: str | Path = ""  # package dir or single .py
     packages: tuple = ()  # additional package roots
     include: tuple = ()
     exclude: tuple = ()
@@ -188,12 +191,13 @@ class Config:
 
     # ------------------------------------------------------------------
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "Config":
+    def load(cls, path: str | Path) -> "Config":
         p = Path(path)
         if not p.exists():
-            raise FileNotFoundError(f"config file not found: {p}")
+            msg = f"config file not found: {p}"
+            raise FileNotFoundError(msg)
         text = p.read_text(encoding="utf-8")
-        if p.suffix in (".toml",) or p.name == "pyproject.toml":
+        if p.suffix == ".toml" or p.name == "pyproject.toml":
             try:
 
                 raw = tomllib.loads(text)
@@ -214,7 +218,8 @@ class Config:
         fields = {f.name for f in dataclasses.fields(cls)}
         unknown = [k for k in data if k.replace("-", "_") not in fields]
         if unknown:
-            raise ValueError(f"unknown pinliner option(s): {', '.join(map(str, unknown))}")
+            msg = f"unknown pinliner option(s): {', '.join(map(str, unknown))}"
+            raise ValueError(msg)
         kwargs = {}
         for key, value in data.items():
             key = key.replace("-", "_")
@@ -225,9 +230,8 @@ class Config:
                 if isinstance(value, str):
                     value = tuple(int(x) for x in re.findall(r"\d+", value)[:2])
                 value = tuple(value)
-            if key == "bytecode_target":
-                if isinstance(value, str):
-                    value = tuple(int(x) for x in re.findall(r"\d+", value)[:2])
+            if key == "bytecode_target" and isinstance(value, str):
+                value = tuple(int(x) for x in re.findall(r"\d+", value)[:2])
             kwargs[key] = value
         # allow "source" written as "src" alias
         if "source" not in kwargs and "src" in data:
@@ -298,7 +302,7 @@ class _ImportScanner(ast.NodeVisitor):
     def _classify(self, target: str) -> None:
         if not target:
             return
-        root = target.split(".")[0]
+        root = target.split(".", maxsplit=1)[0]
         if target == "__pkgroot__" or root == "__pkgroot__":
             return
         if root == self._root:
@@ -613,7 +617,7 @@ class _Minifier(_cst.CSTTransformer):
     def leave_SimpleStatementLine(self, original, updated):
         if (self.strip_docstrings and len(updated.body) == 1 and isinstance(updated.body[0], _cst.Expr) and isinstance(updated.body[0].value, _cst.SimpleString) and updated.body[0].value.value.startswith(('"""', "'''"))):
             pos = self.get_metadata(PositionProvider, original)
-            if original.leading_lines and any(l.comment for l in original.leading_lines) or True:
+            if (original.leading_lines and any(l.comment for l in original.leading_lines)) or True:
                 # statement-level string: module/class/function docstring
                 new = updated.with_changes(body=(_cst.Expr(value=_cst.SimpleString("''")),))
                 if self.compact:
@@ -1014,7 +1018,8 @@ class Pinliner:
             graph.root = name if not graph.root else graph.root
             return
         if not root.is_dir():
-            raise FileNotFoundError(f"source directory not found: {root}")
+            msg = f"source directory not found: {root}"
+            raise FileNotFoundError(msg)
         pkgname = cfg.package_name or root.name
         graph.root = pkgname if not graph.root else graph.root
         for dirpath, dirnames, filenames in os.walk(root):
@@ -1055,9 +1060,8 @@ class Pinliner:
         cfg = self.cfg
         if cfg.init_only:
             return
-        if cfg.include and not _match_any(cfg.include, modname):
-            if modname not in cfg.required_imports:
-                return
+        if cfg.include and not _match_any(cfg.include, modname) and modname not in cfg.required_imports:
+            return
         if cfg.exclude and _match_any(cfg.exclude, modname):
             return
         if modname in graph.modules:
@@ -1480,9 +1484,8 @@ class Pinliner:
             Path(self.cfg.dump_import_graph).write_text(graph.to_dot(), encoding="utf-8")
         if self.cfg.sourcemap:
             smap_path = out.with_suffix(out.suffix + ".map")
-            if smap_path.exists():
-                if not self.cfg.quiet:
-                    print(f"source map written to {smap_path}", file=sys.stderr)
+            if smap_path.exists() and not self.cfg.quiet:
+                print(f"source map written to {smap_path}", file=sys.stderr)
         if self.cfg.test_after:
             self._test_after(out)
         return out
@@ -1494,7 +1497,8 @@ class Pinliner:
         cmd = [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(out.parent)!r}); {code}"]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            raise RuntimeError(f"post-consolidation test failed:\n{proc.stdout}\n{proc.stderr}")
+            msg = f"post-consolidation test failed:\n{proc.stdout}\n{proc.stderr}"
+            raise RuntimeError(msg)
         if not self.cfg.quiet:
             print("post-consolidation test passed", file=sys.stderr)
 

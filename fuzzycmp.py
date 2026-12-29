@@ -6,21 +6,27 @@ Fuzzy text comparison CLI
 """
 
 from __future__ import annotations
-import json
 from abc import ABC, abstractmethod
 import argparse
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
 import random
 import re
 import sys
+from typing import TYPE_CHECKING
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()

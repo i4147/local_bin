@@ -27,6 +27,8 @@ import sys
 import tarfile
 from typing import Any
 import zipfile
+
+
 # fmt: off
 
 # Compression wrappers recognised by extension (used when there is no magic).
@@ -51,7 +53,8 @@ def _need(module_name: str, pip_name: str):
     try:
         return importlib.import_module(module_name)
     except ImportError:
-        raise ArchiveError(f"missing module '{module_name}', install with: pip install {pip_name}")
+        msg = f"missing module '{module_name}', install with: pip install {pip_name}"
+        raise ArchiveError(msg)
 
 
 def _dec_gzip(data: Any):
@@ -107,7 +110,8 @@ def decompress(codec: str, data: Any):
     except ArchiveError:
         raise
     except Exception as e:
-        raise ArchiveError(f"failed to decompress {codec}: {e}")
+        msg = f"failed to decompress {codec}: {e}"
+        raise ArchiveError(msg)
 
 
 # ---------------------------------------------------------------- format readers
@@ -123,7 +127,8 @@ def tar_entries(path: str | None = None, data: Any = None):
         with tf:
             return [(m.name, m.isdir(), m.size) for m in tf.getmembers()]
     except tarfile.TarError as e:
-        raise ArchiveError(f"not a valid tar stream: {e}")
+        msg = f"not a valid tar stream: {e}"
+        raise ArchiveError(msg)
 
 
 def zip_entries(path: str) -> list[tuple[bool,]]:
@@ -205,9 +210,8 @@ def build_tree(entries: list[Any]):
         if is_dir:
             if not isinstance(node.get(leaf), dict):
                 node[leaf] = {}
-        else:
-            if not isinstance(node.get(leaf), dict):
-                node[leaf] = size  # file: value is its size (may be None)
+        elif not isinstance(node.get(leaf), dict):
+            node[leaf] = size  # file: value is its size (may be None)
     return root
 
 
@@ -222,6 +226,7 @@ def count_nodes(node: dict[str, Any]) -> tuple[int, int]:
         else:
             files += 1
             return dirs, files
+    return None
 
 
 def human(n: int) -> str | None:
@@ -233,6 +238,7 @@ def human(n: int) -> str | None:
                 return f"{n:.1f}{unit}"
 
         n /= 1024
+    return None
 
 
 def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1) -> None:

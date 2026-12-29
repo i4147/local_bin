@@ -10,6 +10,7 @@ Python 3.11+ Optimized for bash & zsh (fish support removed).
 from __future__ import annotations
 import argparse
 from collections import Counter
+import contextlib
 import dataclasses
 import datetime as dt
 import json
@@ -22,6 +23,8 @@ import stat
 import sys
 import tempfile
 from typing import Optional, Sequence
+
+
 # fmt: off
 
 VERSION: str = "0.2.0"
@@ -87,7 +90,7 @@ def _entropy(s: str) -> float:
 def _is_probably_secret_token(s: str) -> bool:
     if len(s) < 32:
         return False
-    if re.search(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLE|xxxx|XXXX|\.\.\.", s, re.I):
+    if re.search(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLE|xxxx|XXXX|\.\.\.", s, re.IGNORECASE):
         return False
     classes = sum([bool(re.search(r"[a-z]", s)), bool(re.search(r"[A-Z]", s)), bool(re.search(r"[0-9]", s)), bool(re.search(r"[^a-zA-Z0-9]", s))])
     return classes >= 3 and _entropy(s) > 4.2
@@ -99,17 +102,17 @@ def _is_probably_secret_token(s: str) -> bool:
 
 KNOWN_PREFIX_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "aws-access-key"), (re.compile(r"\b(ASIA[0-9A-Z]{16})\b"), "aws-temp-key"), (re.compile(r"\b(ghp_[A-Za-z0-9_]{36,})\b"), "github-pat"), (re.compile(r"\b(ghs_[A-Za-z0-9_]{36,})\b"), "github-secret"), (re.compile(r"\b(gho_[A-Za-z0-9_]{36,})\b"), "github-oauth"), (re.compile(r"\b(github_pat_[A-Za-z0-9_]{20,})\b"), "github-pat"), (re.compile(r"\b(sk_live_[A-Za-z0-9]{20,})\b"), "stripe-live"), (re.compile(r"\b(sk_test_[A-Za-z0-9]{20,})\b"), "stripe-test"), (re.compile(r"\b(xox[baprs]-[A-Za-z0-9-]{10,})\b"), "slack-token"), (re.compile(r"\b(glpat-[A-Za-z0-9\-_]{20,})\b"), "gitlab-pat"), (re.compile(r"\b(npm_[A-Za-z0-9]{36,})\b"), "npm-token"), (re.compile(r"\b(pypi-[A-Za-z0-9\-_]{20,})\b"), "pypi-token"), (re.compile(r"\b(AIza[0-9A-Za-z\-_]{35})\b"), "google-api-key"), (re.compile(r"\b(SG\.[A-Za-z0-9\-_]{20,}\.[A-Za-z0-9\-_]{20,})\b"), "sendgrid"), (re.compile(r"\b(xoxe\.[A-Za-z0-9\-.]{80,})\b"), "slack-enterprise")]
 
-CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"), (re.compile(r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)", re.I), "cli-secret-flag"), (re.compile(r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""", re.I), "auth-header")]
+CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"), (re.compile(r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)", re.IGNORECASE), "cli-secret-flag"), (re.compile(r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""", re.IGNORECASE), "auth-header")]
 
-ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"""(?:^|[\s;])((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|AUTH|CREDENTIALS?)[A-Za-z0-9_]*)=([^\s;\"']+)""", re.I), "env-secret"), (re.compile(r"""(?:^|[\s;])((?:export\s+)?(?:DATABASE_URL|DB_URL|REDIS_URL|MONGO_URL|CONNECTION_STRING))=([^\s;]+)""", re.I), "connection-string")]
+ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"""(?:^|[\s;])((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|AUTH|CREDENTIALS?)[A-Za-z0-9_]*)=([^\s;\"']+)""", re.IGNORECASE), "env-secret"), (re.compile(r"""(?:^|[\s;])((?:export\s+)?(?:DATABASE_URL|DB_URL|REDIS_URL|MONGO_URL|CONNECTION_STRING))=([^\s;]+)""", re.IGNORECASE), "connection-string")]
 
-URL_CRED_PATTERN = re.compile(r"""((?:[a-z][a-z0-9+.-]*)://)([^/\s:@]+):([^/\s@]+)@""", re.I)
+URL_CRED_PATTERN = re.compile(r"""((?:[a-z][a-z0-9+.-]*)://)([^/\s:@]+):([^/\s@]+)@""", re.IGNORECASE)
 
-PEM_PATTERN = re.compile(r"(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)", re.I)
+PEM_PATTERN = re.compile(r"(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)", re.IGNORECASE)
 
 BLOB_PATTERN = re.compile(r"\b([A-Za-z0-9+/]{40,}={0,2})\b|\b([0-9a-fA-F]{40,})\b")
 
-PLACEHOLDER_RE = re.compile(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLEKEY|EXAMPLE|xxxx|XXXX|\.\.\.|REDACTED", re.I)
+PLACEHOLDER_RE = re.compile(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLEKEY|EXAMPLE|xxxx|XXXX|\.\.\.|REDACTED", re.IGNORECASE)
 
 
 def _is_placeholder(text: str) -> bool:
@@ -415,10 +418,8 @@ def atomic_write(path: Path, data: bytes, mode: Optional[int] = None) -> None:
         os.replace(tmp_path, path)
     finally:
         if tmp_path.exists():
-            try:
+            with contextlib.suppress(Exception):
                 tmp_path.unlink()
-            except Exception:
-                pass
 
 
 def backup_file(path: Path) -> Path:
@@ -496,7 +497,8 @@ def redact_file(path: Path, min_confidence: str = "high", in_place: bool = False
     backup_path = None
     if in_place:
         if is_symlink_into_git(path) and not force:
-            raise SystemExit(f"refusing to write {path}: symlink into a git repo. Use --force.")
+            msg = f"refusing to write {path}: symlink into a git repo. Use --force."
+            raise SystemExit(msg)
         if do_backup:
             backup_path = backup_file(path)
         atomic_write(path, new_data)
@@ -514,7 +516,7 @@ def redact_file(path: Path, min_confidence: str = "high", in_place: bool = False
 
 def parse_since(value: str) -> dt.datetime:
     value = value.strip()
-    m = re.fullmatch(r"(\d+)([dhwmy])", value, re.I)
+    m = re.fullmatch(r"(\d+)([dhwmy])", value, re.IGNORECASE)
     now = dt.datetime.now(dt.timezone.utc)
     if m:
         n, unit = int(m.group(1)), m.group(2).lower()
@@ -523,7 +525,8 @@ def parse_since(value: str) -> dt.datetime:
     try:
         return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc)
     except ValueError as e:
-        raise argparse.ArgumentTypeError(f"invalid --since: {value}") from e
+        msg = f"invalid --since: {value}"
+        raise argparse.ArgumentTypeError(msg) from e
 
 
 def print_findings(findings: list[Finding], as_json: bool = False) -> None:
@@ -589,11 +592,10 @@ def cmd_redact(args: argparse.Namespace) -> int:
             if bak:
                 msg += f" (backup: {bak})"
             print(msg, file=sys.stderr)
+        elif len(paths) == 1:
+            sys.stdout.buffer.write(new_data)
         else:
-            if len(paths) == 1:
-                sys.stdout.buffer.write(new_data)
-            else:
-                print(f"would redact {len(redacted)} finding(s) in {p}", file=sys.stderr)
+            print(f"would redact {len(redacted)} finding(s) in {p}", file=sys.stderr)
     return 0
 
 

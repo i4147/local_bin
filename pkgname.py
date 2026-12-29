@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
@@ -40,14 +39,20 @@ from pathlib import Path
 import re
 import sys
 import time
-from types import TracebackType
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import httpx
 from loguru import logger
 from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+    from types import TracebackType
+
+
 # fmt: off
 
 _msgpack: Any
@@ -239,11 +244,14 @@ def normalize(name: str) -> str:
 
 def validate(name: str) -> None:
     if not name:
-        raise InvalidNameError("package name must not be empty")
+        msg = "package name must not be empty"
+        raise InvalidNameError(msg)
     if len(name) > MAX_NAME_LENGTH:
-        raise InvalidNameError(f"package name is {len(name)} characters; PyPI allows at most {MAX_NAME_LENGTH}")
+        msg = f"package name is {len(name)} characters; PyPI allows at most {MAX_NAME_LENGTH}"
+        raise InvalidNameError(msg)
     if _NAME_RE.fullmatch(name) is None:
-        raise InvalidNameError(f"invalid package name {name!r}: names must start and end with a letter " "or digit and may only contain letters, digits, '-', '_' and '.'")
+        msg = f"invalid package name {name!r}: names must start and end with a letter " "or digit and may only contain letters, digits, '-', '_' and '.'"
+        raise InvalidNameError(msg)
 
 
 def warnings_for(normalized_name: str) -> list[str]:
@@ -458,28 +466,34 @@ class PyPIClient:
         async for attempt in AsyncRetrying(stop=stop_after_attempt(self._max_retries), wait=wait_exponential(multiplier=self._backoff_multiplier, min=self._backoff_multiplier, max=8 * self._backoff_multiplier), retry=retry_if_exception(_is_retryable), reraise=True):
             with attempt:
                 return await self._get_once(normalized_name)
-        raise AssertionError("unreachable")  # pragma: no cover
+        msg = "unreachable"
+        raise AssertionError(msg)  # pragma: no cover
 
     async def _get_once(self, normalized_name: str) -> ProjectInfo | None:
         async with self._semaphore:
             try:
                 response = await self._client.get(f"/{normalized_name}/json")
             except httpx.TimeoutException as exc:
-                raise PyPIClientError(f"request to PyPI timed out: {exc}", retryable=True) from exc
+                msg = f"request to PyPI timed out: {exc}"
+                raise PyPIClientError(msg, retryable=True) from exc
             except httpx.TransportError as exc:
-                raise PyPIClientError(f"network error contacting PyPI: {exc}", retryable=True) from exc
+                msg = f"network error contacting PyPI: {exc}"
+                raise PyPIClientError(msg, retryable=True) from exc
         if response.status_code == 200:
             try:
                 payload = response.json()
             except ValueError as exc:
-                raise PyPIClientError(f"invalid JSON from PyPI for {normalized_name!r}", retryable=False) from exc
+                msg = f"invalid JSON from PyPI for {normalized_name!r}"
+                raise PyPIClientError(msg, retryable=False) from exc
             info = payload.get("info") or {}
             return ProjectInfo(name=str(info.get("name") or normalized_name), normalized=normalized_name, summary=info.get("summary") or None, version=info.get("version") or None)
         if response.status_code == 404:
             return None
         if response.status_code == 429 or response.status_code >= 500:
-            raise PyPIClientError(f"PyPI returned {response.status_code} for {normalized_name!r} (rate limited or server error)", retryable=True, status_code=response.status_code)
-        raise PyPIClientError(f"PyPI returned {response.status_code} for {normalized_name!r}", retryable=False, status_code=response.status_code)
+            msg = f"PyPI returned {response.status_code} for {normalized_name!r} (rate limited or server error)"
+            raise PyPIClientError(msg, retryable=True, status_code=response.status_code)
+        msg = f"PyPI returned {response.status_code} for {normalized_name!r}"
+        raise PyPIClientError(msg, retryable=False, status_code=response.status_code)
 
 
 # --------------------------------------------------------------------------
@@ -858,7 +872,8 @@ async def run_check(name: str, *, source: str, index_path: Path | None, recommen
         if index.available:
             result.used_local_index = True
         elif source == "local":
-            raise IndexUnavailableError(f"local index unavailable: {index.error}")
+            msg = f"local index unavailable: {index.error}"
+            raise IndexUnavailableError(msg)
         else:
             result.warnings.append(f"local index unavailable ({index.error}); falling back to PyPI API")
     live_index = index if index is not None and index.available else None
@@ -1002,9 +1017,11 @@ def _int_at_least(minimum: int) -> Any:
         try:
             number = int(value)
         except ValueError as exc:
-            raise argparse.ArgumentTypeError(f"invalid integer: {value!r}") from exc
+            msg = f"invalid integer: {value!r}"
+            raise argparse.ArgumentTypeError(msg) from exc
         if number < minimum:
-            raise argparse.ArgumentTypeError(f"must be >= {minimum}")
+            msg = f"must be >= {minimum}"
+            raise argparse.ArgumentTypeError(msg)
         return number
 
     return parse
@@ -1016,9 +1033,11 @@ def _float_at_least(minimum: float) -> Any:
         try:
             number = float(value)
         except ValueError as exc:
-            raise argparse.ArgumentTypeError(f"invalid number: {value!r}") from exc
+            msg = f"invalid number: {value!r}"
+            raise argparse.ArgumentTypeError(msg) from exc
         if number < minimum:
-            raise argparse.ArgumentTypeError(f"must be >= {minimum}")
+            msg = f"must be >= {minimum}"
+            raise argparse.ArgumentTypeError(msg)
         return number
 
     return parse

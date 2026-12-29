@@ -29,6 +29,8 @@ import time
 from typing import Any, TextIO
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()

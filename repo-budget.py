@@ -14,6 +14,7 @@ For example, docs/** matches files anywhere below docs/.
 
 from __future__ import annotations
 import argparse
+import contextlib
 from dataclasses import dataclass, field
 import datetime as dt
 import fnmatch
@@ -26,6 +27,8 @@ import subprocess
 import sys
 import tomllib
 from typing import Any, Iterable
+
+
 # fmt: off
 
 try:
@@ -34,7 +37,7 @@ except ImportError:
     print("repo-budget requires pathspec; install it with `python -m pip install pathspec`", file=sys.stderr)
     raise SystemExit(2)
 
-SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b)?\s*$", re.I)
+SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b)?\s*$", re.IGNORECASE)
 DECIMAL_UNITS: dict[str, int] = {"B": 1, "KB": 1_000, "MB": 1_000_000, "GB": 1_000_000_000, "TB": 1_000_000_000_000}
 BINARY_UNITS: dict[str, int] = {"KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40}
 
@@ -46,18 +49,22 @@ class BudgetError(Exception):
 def parse_size(value: Any) -> int:
     if isinstance(value, int):
         if value < 0:
-            raise BudgetError("size cannot be negative")
+            msg = "size cannot be negative"
+            raise BudgetError(msg)
         return value
     if not isinstance(value, str):
-        raise BudgetError(f"expected a size string, got {value!r}")
+        msg = f"expected a size string, got {value!r}"
+        raise BudgetError(msg)
     match = SIZE_RE.match(value)
     if not match:
-        raise BudgetError(f"invalid size {value!r}; examples: 2000000, 2MB, 2MiB")
+        msg = f"invalid size {value!r}; examples: 2000000, 2MB, 2MiB"
+        raise BudgetError(msg)
     amount = float(match.group(1))
     unit = (match.group(2) or "B").upper()
     multiplier = BINARY_UNITS.get(unit, DECIMAL_UNITS.get(unit))
     if multiplier is None:
-        raise BudgetError(f"unknown size unit in {value!r}")
+        msg = f"unknown size unit in {value!r}"
+        raise BudgetError(msg)
     return int(amount * multiplier)
 
 
@@ -123,49 +130,60 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise BudgetError(f"cannot read {filename}: {exc}") from exc
+        msg = f"cannot read {filename}: {exc}"
+        raise BudgetError(msg) from exc
 
     defaults = raw.get("defaults", {})
     if not isinstance(defaults, dict):
-        raise BudgetError("[defaults] must be a table")
+        msg = "[defaults] must be a table"
+        raise BudgetError(msg)
 
     fail = defaults.get("fail", "error")
     if fail not in {"error", "warn", "off"}:
-        raise BudgetError("[defaults].fail must be error, warn, or off")
+        msg = "[defaults].fail must be error, warn, or off"
+        raise BudgetError(msg)
 
     excludes = defaults.get("excludes", [".git/", "node_modules/", ".venv/"])
     if not isinstance(excludes, list) or not all(isinstance(x, str) for x in excludes):
-        raise BudgetError("[defaults].excludes must be an array of strings")
+        msg = "[defaults].excludes must be an array of strings"
+        raise BudgetError(msg)
 
     budgets: list[Budget] = []
     raw_budgets = raw.get("budget", [])
     if not isinstance(raw_budgets, list):
-        raise BudgetError("each budget must be declared with [[budget]]")
+        msg = "each budget must be declared with [[budget]]"
+        raise BudgetError(msg)
 
     for item in raw_budgets:
         if not isinstance(item, dict):
-            raise BudgetError("each [[budget]] entry must be a table")
+            msg = "each [[budget]] entry must be a table"
+            raise BudgetError(msg)
         pattern = item.get("path")
         if not isinstance(pattern, str) or not pattern:
-            raise BudgetError("each budget needs a non-empty path")
+            msg = "each budget needs a non-empty path"
+            raise BudgetError(msg)
         try:
             limit = parse_size(item["limit"])
         except KeyError as exc:
-            raise BudgetError(f"budget {pattern!r} is missing limit") from exc
+            msg = f"budget {pattern!r} is missing limit"
+            raise BudgetError(msg) from exc
 
         allow_table = item.get("allow", {})
         if not isinstance(allow_table, dict):
-            raise BudgetError(f"budget {pattern!r}: allow must be a table")
+            msg = f"budget {pattern!r}: allow must be a table"
+            raise BudgetError(msg)
         allows: dict[str, Allowance] = {}
         for allowed_path, details in allow_table.items():
             if not isinstance(details, dict) or "limit" not in details:
-                raise BudgetError(f"budget {pattern!r}: allow entry {allowed_path!r} must be a table with limit")
+                msg = f"budget {pattern!r}: allow entry {allowed_path!r} must be a table with limit"
+                raise BudgetError(msg)
             until = None
             if details.get("until"):
                 try:
                     until = dt.date.fromisoformat(str(details["until"]))
                 except ValueError as exc:
-                    raise BudgetError(f"invalid until date for {allowed_path!r}") from exc
+                    msg = f"invalid until date for {allowed_path!r}"
+                    raise BudgetError(msg) from exc
             allows[allowed_path] = Allowance(limit=parse_size(details["limit"]), until=until, why=str(details.get("why", "")))
 
         budget = Budget(pattern=pattern, limit=limit, why=str(item.get("why", "")), allows=allows)
@@ -174,7 +192,8 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
 
     history = raw.get("history", {})
     if not isinstance(history, dict):
-        raise BudgetError("[history] must be a table")
+        msg = "[history] must be a table"
+        raise BudgetError(msg)
 
     def optional_size(key: str) -> int | None:
         return parse_size(history[key]) if key in history else None
@@ -186,10 +205,12 @@ def run_git(args: list[str], *, cwd: str = ".", input_data: bytes | None = None,
     try:
         result = subprocess.run(["git", *args], cwd=cwd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     except FileNotFoundError as exc:
-        raise BudgetError("git executable not found") from exc
+        msg = "git executable not found"
+        raise BudgetError(msg) from exc
     if check and result.returncode:
         message = result.stderr.decode("utf-8", "replace").strip()
-        raise BudgetError(f"git {' '.join(args)} failed: {message}")
+        msg = f"git {' '.join(args)} failed: {message}"
+        raise BudgetError(msg)
     return result.stdout
 
 
@@ -234,10 +255,8 @@ def working_tree(root: Path, config: Config) -> dict[str, FileInfo]:
     exclude_patterns = list(config.excludes)
     gitignore = root / ".gitignore"
     if gitignore.is_file():
-        try:
+        with contextlib.suppress(OSError):
             exclude_patterns.extend(line.rstrip("\n") for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
-        except OSError:
-            pass
 
     exclude_spec = pathspec_for(exclude_patterns, config.case_insensitive)
     lfs_spec = pathspec_for(lfs_patterns(root), config.case_insensitive)
@@ -431,10 +450,8 @@ def git_dir_size() -> int:
     total = 0
     for directory, _, filenames in os.walk(git_dir, followlinks=False):
         for filename in filenames:
-            try:
+            with contextlib.suppress(OSError):
                 total += (Path(directory) / filename).stat(follow_symlinks=False).st_size
-            except OSError:
-                pass
     return total
 
 

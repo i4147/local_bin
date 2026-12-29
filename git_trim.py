@@ -15,7 +15,6 @@ Exit codes: 0 ok, 1 error, 10 candidates found (scan/dry-run).
 """
 
 from __future__ import annotations
-from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -28,13 +27,19 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from loguru import logger
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 import typer
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+
+
 # fmt: off
 
 __all__: list[str] = ["Branch", "BranchReport", "Classification", "DeleteOutcome", "GitError", "Mainline", "Method", "PruneOutcome", "ScanResult", "UndoOutcome", "Verdict", "app", "classify_branches", "delete_branches", "list_branches", "main", "prune_remote", "scan_branches", "undo_deletions"]
@@ -73,10 +78,12 @@ def run_git(repo: Path, args: Sequence[str], *, check: bool = True, stdin: str |
     try:
         proc = subprocess.run(["git", *_GIT_CONFIG, *args], cwd=repo, input=stdin, stdin=subprocess.DEVNULL if stdin is None else None, capture_output=True, encoding="utf-8", errors="replace", env=_git_env(), check=False)
     except OSError as exc:
-        raise GitError(f"cannot run git in {repo}: {exc}") from exc
+        msg = f"cannot run git in {repo}: {exc}"
+        raise GitError(msg) from exc
     if check and proc.returncode != 0:
         message = proc.stderr.strip() or proc.stdout.strip() or "no output"
-        raise GitError(f"git {' '.join(args)} failed (exit {proc.returncode}): {message}")
+        msg = f"git {' '.join(args)} failed (exit {proc.returncode}): {message}"
+        raise GitError(msg)
     return proc
 
 
@@ -86,9 +93,11 @@ def _lines(text: str) -> list[str]:
 
 def ensure_repository(repo: Path) -> None:
     if not repo.is_dir():
-        raise GitError(f"{repo} is not a directory")
+        msg = f"{repo} is not a directory"
+        raise GitError(msg)
     if run_git(repo, ["rev-parse", "--git-dir"], check=False).returncode != 0:
-        raise GitError(f"{repo} is not inside a git repository")
+        msg = f"{repo} is not inside a git repository"
+        raise GitError(msg)
 
 
 def git_common_dir(repo: Path) -> Path:
@@ -119,14 +128,16 @@ def _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines: It
         try:
             producer = subprocess.Popen(["git", *_GIT_CONFIG, *producer_args], cwd=repo, stdin=stdin_file, stdout=subprocess.PIPE, stderr=producer_err, env=env)
         except OSError as exc:
-            raise GitError(f"cannot run git in {repo}: {exc}") from exc
+            msg = f"cannot run git in {repo}: {exc}"
+            raise GitError(msg) from exc
         assert producer.stdout is not None
         try:
             consumer = subprocess.Popen(["git", "patch-id", "--stable"], cwd=repo, stdin=producer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         except OSError as exc:
             producer.kill()
             producer.wait()
-            raise GitError(f"cannot run git patch-id in {repo}: {exc}") from exc
+            msg = f"cannot run git patch-id in {repo}: {exc}"
+            raise GitError(msg) from exc
         finally:
             producer.stdout.close()
         out, err = consumer.communicate()
@@ -134,10 +145,12 @@ def _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines: It
         producer_err.seek(0)
         producer_message = producer_err.read().decode("utf-8", "replace").strip()
     if producer_code != 0:
-        raise GitError(f"git {' '.join(producer_args)} failed (exit {producer_code}): {producer_message}")
+        msg = f"git {' '.join(producer_args)} failed (exit {producer_code}): {producer_message}"
+        raise GitError(msg)
     if consumer.returncode != 0:
         message = err.decode("utf-8", "replace").strip()
-        raise GitError(f"git patch-id failed (exit {consumer.returncode}): {message}")
+        msg = f"git patch-id failed (exit {consumer.returncode}): {message}"
+        raise GitError(msg)
     pairs: list[tuple[str, str]] = []
     for line in out.decode("ascii", "replace").splitlines():
         parts = line.split()
@@ -150,7 +163,7 @@ def _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines: It
 # Branch model
 # ---------------------------------------------------------------------------
 
-_FOR_EACH_REF_FORMAT = "%00".join(["%(refname)", "%(objectname)", "%(committerdate:iso-strict)", "%(upstream)", "%(upstream:track)"])
+_FOR_EACH_REF_FORMAT = "%(refname)%00%(objectname)%00%(committerdate:iso-strict)%00%(upstream)%00%(upstream:track)"
 
 _AHEAD_RE = re.compile(r"ahead (\d+)")
 _BEHIND_RE = re.compile(r"behind (\d+)")
@@ -292,7 +305,8 @@ def resolve_mainline(repo: Path, requested: str | None, branches: Sequence[Branc
         sha = proc.stdout.strip()
         if proc.returncode == 0 and sha:
             return Mainline(requested, sha, None)
-        raise GitError(f"mainline {requested!r} is neither a local branch nor a known commit")
+        msg = f"mainline {requested!r} is neither a local branch nor a known commit"
+        raise GitError(msg)
     candidates: list[str] = []
     proc = run_git(repo, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], check=False)
     target = proc.stdout.strip()
@@ -305,7 +319,8 @@ def resolve_mainline(repo: Path, requested: str | None, branches: Sequence[Branc
         if name in by_name:
             logger.debug("mainline auto-detected: {}", name)
             return Mainline(name, by_name[name].sha, name)
-    raise GitError(f"cannot find a mainline branch (tried {', '.join(candidates)}); pass --main <branch>")
+    msg = f"cannot find a mainline branch (tried {', '.join(candidates)}); pass --main <branch>"
+    raise GitError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +454,8 @@ class _MainlineIndex:
         if key not in self._reachable:
             proc = run_git(self._repo, ["merge-base", "--is-ancestor", commit, source], check=False)
             if proc.returncode not in (0, 1):
-                raise GitError(f"git merge-base --is-ancestor failed: {proc.stderr.strip()}")
+                msg = f"git merge-base --is-ancestor failed: {proc.stderr.strip()}"
+                raise GitError(msg)
             self._reachable[key] = proc.returncode == 0
         return self._reachable[key]
 
@@ -599,7 +615,8 @@ class ScanResult:
 
 def scan_branches(repo: Path, *, mainline: str | None = None, stale_days: int = DEFAULT_STALE_DAYS, keep: Iterable[str] = DEFAULT_KEEP, pattern: str | None = None, now: datetime | None = None) -> ScanResult:
     if stale_days < 0:
-        raise ValueError("stale_days must not be negative")
+        msg = "stale_days must not be negative"
+        raise ValueError(msg)
     ensure_repository(repo)
     keep = list(keep)
     branches = list_branches(repo)
@@ -772,7 +789,8 @@ def _tracking_refs(repo: Path, remote: str) -> set[str]:
 def prune_remote(repo: Path, remote: str = "origin", *, execute: bool = False) -> PruneOutcome:
     ensure_repository(repo)
     if remote not in _lines(run_git(repo, ["remote"]).stdout):
-        raise GitError(f"no remote named {remote!r}")
+        msg = f"no remote named {remote!r}"
+        raise GitError(msg)
     outcome = PruneOutcome(command=f"git fetch --prune {remote}", executed=execute)
     before = _tracking_refs(repo, remote)
     if execute:

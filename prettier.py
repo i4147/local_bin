@@ -5,12 +5,17 @@ import argparse
 from dataclasses import dataclass, replace
 import fnmatch
 import json as _json
-import os
 from pathlib import Path
 import re
 import sys
 import time
-from typing import Any, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Sequence
+
+
+if TYPE_CHECKING:
+    import os
+
+
 # fmt: off
 
 __version__: str = "1.1.0"
@@ -352,11 +357,9 @@ def _gql_space(prev: str, tok: str) -> bool:
         return False
     if prev == ":":
         return True
-    if prev in ("=",) or tok in ("=",):
+    if prev == "=" or tok == "=":
         return True
-    if tok == "@":
-        return False
-    return True
+    return tok != "@"
 
 
 def format_graphql(text: str, options: Options) -> str:
@@ -470,7 +473,7 @@ def _find_tag_end(text: str, i: int) -> int:
     return n
 
 
-_START_TAG_RE = re.compile(r"<\s*([A-Za-z][A-Za-z0-9:-]*)(.*)$", re.S)
+_START_TAG_RE = re.compile(r"<\s*([A-Za-z][A-Za-z0-9:-]*)(.*)$", re.DOTALL)
 _END_TAG_NAME_RE = re.compile(r"</\s*([A-Za-z][A-Za-z0-9:-]*)")
 
 
@@ -484,8 +487,7 @@ def _parse_start_tag(raw: str) -> dict[str, Any] | None:
     name = m.group(1)
     rest = m.group(2)
     # `raw` covers exactly one tag, so everything after the name is attrs + ">"
-    if rest.endswith(">"):
-        rest = rest[:-1]
+    rest = rest.removesuffix(">")
     rest = rest.rstrip()
     selfclosing = rest.endswith("/")
     if selfclosing:
@@ -551,7 +553,7 @@ def _html_tokenize(text: str):
         name = parsed["name"]
         selfclosing = parsed["selfclosing"] or name in VOID
         if name in RAW_BLOCKS and not selfclosing:
-            close = re.compile(r"</\s*" + re.escape(name) + r"\s*>", re.I)
+            close = re.compile(r"</\s*" + re.escape(name) + r"\s*>", re.IGNORECASE)
             m = close.search(text, end)
             if m:
                 events.append({"type": "raw", "name": name, "raw": raw, "selfclosing": selfclosing, "body": text[end:m.start()], "end": m.group(0)})
@@ -676,13 +678,13 @@ def _split_sfc(text: str):
     out = []
     pos = 0
     n = len(text)
-    tag_re = re.compile(r"<\s*(template|script|style)\b[^>]*>", re.I)
+    tag_re = re.compile(r"<\s*(template|script|style)\b[^>]*>", re.IGNORECASE)
     while True:
         m = tag_re.search(text, pos)
         if not m:
             break
         tag = m.group(1).lower()
-        close_re = re.compile(r"</\s*" + tag + r"\s*>", re.I)
+        close_re = re.compile(r"</\s*" + tag + r"\s*>", re.IGNORECASE)
         endm = close_re.search(text, m.end())
         if not endm:
             break
@@ -846,9 +848,7 @@ def _prev_is_value(prev: str) -> bool:
         return False
     if _is_operator(prev):
         return False
-    if prev[0].isalnum() or prev[0] in ('"', "'", "`"):
-        return True
-    return False
+    return bool(prev[0].isalnum() or prev[0] in ('"', "'", "`"))
 
 
 class _Leaf:
@@ -859,7 +859,7 @@ class _Leaf:
 
 
 class _Group:
-    __slots__ = ("open", "close", "children", "is_object", "is_block")
+    __slots__ = ("children", "close", "is_block", "is_object", "open")
 
     def __init__(self, open_char: str, is_object: bool = False, is_block: bool = False) -> None:
         self.open = open_char
@@ -882,13 +882,13 @@ def _is_operator(v: str) -> bool:
 def _js_space(prev: str, tok: str) -> bool:
     if not prev:
         return False
-    if prev.startswith("//") or prev.startswith("/*"):
+    if prev.startswith(("//", "/*")):
         return True
     if tok.startswith("/*") and prev not in ("(", "[", "{", ".", "!", "~"):
         return True
     if prev in ("(", "[", ".", "!", "~"):
         return False
-    if tok == "?:" or tok == "!":
+    if tok in {"?:", "!"}:
         return False
     if tok == "?.":
         return False
@@ -918,9 +918,7 @@ def _js_space(prev: str, tok: str) -> bool:
         return True
     if prev == "=>" or tok == "=>":
         return True
-    if (prev[0].isalnum() or prev in "_$") and (tok[0].isalnum() or tok in "_$"):
-        return True
-    return False
+    return bool((prev[0].isalnum() or prev in "_$") and (tok[0].isalnum() or tok in "_$"))
 
 
 def _build_tree(toks: Sequence[tuple[str, str]], options: Options | None = None):
@@ -1154,12 +1152,11 @@ def _render_block(nodes: Sequence[Any], level: int, options: Options, width: int
             body = txt.rstrip().rstrip(",")
             if k < last:
                 body = body + ","
-            else:
-                if node.is_object or node.open == "[":
-                    if trailing:
-                        body = body + ","
-                elif node.open == "(" and options.trailing_comma == "all":
+            elif node.is_object or node.open == "[":
+                if trailing:
                     body = body + ","
+            elif node.open == "(" and options.trailing_comma == "all":
+                body = body + ","
             lines.append(_indent(options, level + 1) + body)
         cur = [node.close]
         cur_indent = ind
@@ -1422,7 +1419,8 @@ def format_for_parser(parser: str, text: str, options: Options) -> str:
     try:
         fn = _PARSERS[parser]
     except KeyError:
-        raise ValueError(f"Unknown parser '{parser}'. Supported: {', '.join(sorted(_PARSERS))}") from None
+        msg = f"Unknown parser '{parser}'. Supported: {', '.join(sorted(_PARSERS))}"
+        raise ValueError(msg) from None
     return fn(text, options)
 
 
@@ -1540,9 +1538,8 @@ def load_ignore_patterns(ignore_path: str | None, use_ignore: bool) -> list[str]
 def _is_ignored(path: Path, patterns: list[str]) -> bool:
     s = path.as_posix()
     for pat in patterns:
-        if pat.endswith("/**"):
-            if s.startswith(pat[:-3]):
-                return True
+        if pat.endswith("/**") and s.startswith(pat[:-3]):
+            return True
         if fnmatch.fnmatch(s, pat) or fnmatch.fnmatch(path.name, pat):
             return True
         # match pattern against any trailing sub-path (gitignore semantics)
@@ -1562,7 +1559,7 @@ def _has_magic(s: str) -> bool:
 def _expand_magic(pattern: str):
     first = min((i for i in (pattern.find(c) for c in "*?[") if i != -1), default=-1)
     slash = pattern.rfind("/", 0, first) if first >= 0 else -1
-    base = Path(pattern[:slash]) if slash > 0 else Path(".")
+    base = Path(pattern[:slash]) if slash > 0 else Path()
     rel = pattern[slash + 1 :] if slash >= 0 else pattern
     matches = base.glob(rel)
     return sorted((f for f in matches if f.is_file()), key=str)
@@ -1601,7 +1598,7 @@ def resolve_paths(args: list[str], patterns: list[str]) -> list[Path]:
 # Batch formatting
 # ---------------------------------------------------------------------------
 class FormatResult:
-    __slots__ = ("path", "parser", "original", "formatted", "elapsed")
+    __slots__ = ("elapsed", "formatted", "original", "parser", "path")
 
     def __init__(self, path: Path, parser: str, original: str, formatted: str, elapsed: float) -> None:
         self.path = Path(path)

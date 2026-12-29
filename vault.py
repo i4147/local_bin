@@ -22,6 +22,8 @@ from typing import Any, Iterator
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
 # fmt: off
 
 try:
@@ -86,11 +88,14 @@ def zero_bytearray(buf: bytearray | None) -> None:
 def derive_key_argon2id(password: bytearray, salt: bytes, time_cost: int, memory_cost: int, parallelism: int) -> bytearray:
     """Derive a 32-byte key using Argon2id into a mutable bytearray."""
     if not (1 <= time_cost <= MAX_TIME_COST):
-        raise VaultCorruptError(f"Unacceptable Argon2 time_cost: {time_cost}")
+        msg = f"Unacceptable Argon2 time_cost: {time_cost}"
+        raise VaultCorruptError(msg)
     if not (8192 <= memory_cost <= MAX_MEMORY_COST):
-        raise VaultCorruptError(f"Unacceptable Argon2 memory_cost: {memory_cost}")
+        msg = f"Unacceptable Argon2 memory_cost: {memory_cost}"
+        raise VaultCorruptError(msg)
     if not (1 <= parallelism <= MAX_PARALLELISM):
-        raise VaultCorruptError(f"Unacceptable Argon2 parallelism: {parallelism}")
+        msg = f"Unacceptable Argon2 parallelism: {parallelism}"
+        raise VaultCorruptError(msg)
 
     raw = hash_secret_raw(secret=bytes(password), salt=salt, time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism, hash_len=KEY_LEN, type=Type.ID)
     return bytearray(raw)
@@ -114,26 +119,33 @@ class VaultHeader:
 
     def pack(self) -> bytes:
         if len(self.salt) != SALT_LEN or len(self.nonce) != NONCE_LEN:
-            raise VaultCorruptError("Invalid salt or nonce length.")
+            msg = "Invalid salt or nonce length."
+            raise VaultCorruptError(msg)
         # reserved
         return HEADER_STRUCT.pack(MAGIC, self.version, self.cipher_id, self.kdf_id, 0, self.time_cost, self.memory_cost, self.parallelism, self.salt, self.nonce)
 
     @classmethod
     def unpack(cls, data: bytes) -> VaultHeader:
         if len(data) < HEADER_SIZE:
-            raise VaultCorruptError("File truncated: shorter than 52-byte header.")
+            msg = "File truncated: shorter than 52-byte header."
+            raise VaultCorruptError(msg)
         magic, version, cipher_id, kdf_id, reserved, time_cost, memory_cost, parallelism, salt, nonce = (HEADER_STRUCT.unpack(data[:HEADER_SIZE]))
 
         if magic != MAGIC:
-            raise VaultCorruptError("Invalid vault magic bytes.")
+            msg = "Invalid vault magic bytes."
+            raise VaultCorruptError(msg)
         if version != FORMAT_VERSION:
-            raise VaultCorruptError(f"Unsupported vault format version: {version}")
+            msg = f"Unsupported vault format version: {version}"
+            raise VaultCorruptError(msg)
         if cipher_id != CIPHER_AES_256_GCM:
-            raise VaultCorruptError(f"Unsupported cipher ID: {cipher_id}")
+            msg = f"Unsupported cipher ID: {cipher_id}"
+            raise VaultCorruptError(msg)
         if kdf_id != KDF_ARGON2ID:
-            raise VaultCorruptError(f"Unsupported KDF ID: {kdf_id}")
+            msg = f"Unsupported KDF ID: {kdf_id}"
+            raise VaultCorruptError(msg)
         if reserved != 0:
-            raise VaultCorruptError("Non-zero reserved byte in vault header.")
+            msg = "Non-zero reserved byte in vault header."
+            raise VaultCorruptError(msg)
 
         return cls(version=version, cipher_id=cipher_id, kdf_id=kdf_id, time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism, salt=salt, nonce=nonce)
 
@@ -162,7 +174,8 @@ def open_vault(blob: bytes, password: bytearray) -> tuple[VaultHeader, dict[str,
     ciphertext = blob[HEADER_SIZE:]
 
     if len(ciphertext) < 16:
-        raise VaultCorruptError("File truncated: missing AES-GCM authentication tag.")
+        msg = "File truncated: missing AES-GCM authentication tag."
+        raise VaultCorruptError(msg)
 
     key: bytearray | None = None
     plaintext: bytearray | None = None
@@ -172,11 +185,13 @@ def open_vault(blob: bytes, password: bytearray) -> tuple[VaultHeader, dict[str,
         try:
             plaintext = bytearray(aesgcm.decrypt(header.nonce, ciphertext, aad))
         except InvalidTag as exc:
-            raise VaultAuthError("Authentication failed: wrong master password or tampered vault.") from exc
+            msg = "Authentication failed: wrong master password or tampered vault."
+            raise VaultAuthError(msg) from exc
 
         payload = json.loads(plaintext.decode("utf-8"))
         if not isinstance(payload, dict) or not isinstance(payload.get("entries"), dict):
-            raise VaultCorruptError("Decrypted payload has invalid schema.")
+            msg = "Decrypted payload has invalid schema."
+            raise VaultCorruptError(msg)
         return header, payload["entries"]
     finally:
         zero_bytearray(key)

@@ -25,6 +25,8 @@ from rich.progress import (
     TimeElapsedColumn,
     TimeRemainingColumn,
 )
+
+
 # fmt: off
 
 if sys.version_info >= (3, 12):
@@ -224,7 +226,7 @@ def _create_progress() -> Progress:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Strip Python type annotations fast with cache & resume.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to process (default: current directory, recursive)")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Files or directories to process (default: current directory, recursive)")
     parser.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS, help="Worker processes")
     parser.add_argument("--cache", type=Path, default=Path(DEFAULT_CACHE_PATH), help="Cache file path")
     parser.add_argument("--no-cache", action="store_true", help="Disable reading/writing cache")

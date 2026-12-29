@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 import argparse
-from collections.abc import Generator
 from dataclasses import dataclass, field
 from itertools import islice
 import multiprocessing
@@ -11,11 +10,17 @@ import os
 from pathlib import Path
 import sys
 import time
-from typing import Final
+from typing import TYPE_CHECKING, Final
 import zipfile
 import zlib
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+
 # fmt: off
 
 logger.remove()
@@ -186,7 +191,7 @@ def collect_zip_files(paths: list[Path]) -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    zip_files = collect_zip_files(list(args.zip_file) if args.zip_file else [Path(".")])
+    zip_files = collect_zip_files(list(args.zip_file) if args.zip_file else [Path()])
     if not zip_files:
         print("No zip files found.")
         return 1

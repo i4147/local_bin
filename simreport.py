@@ -11,17 +11,18 @@ similar files into folders - -p/--progress shows rich progress bars
 """
 
 from __future__ import annotations
-
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import difflib
 import html
 import math
 import os
+from pathlib import Path
 import shutil
 import sys
-from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
+
+
 # fmt: off
 
 try:
@@ -46,7 +47,8 @@ def progress_context(enabled: bool):
         yield None
         return
     if not RICH_AVAILABLE:
-        raise SystemExit("--progress requires: pip install rich")
+        msg = "--progress requires: pip install rich"
+        raise SystemExit(msg)
     with Progress(TextColumn("[bold blue]{task.description}"), BarColumn(), TextColumn("{task.completed}/{task.total}"), TimeRemainingColumn()) as p:
         yield p
 
@@ -81,7 +83,8 @@ class RapidFuzzBackend:
         try:
             from rapidfuzz import fuzz
         except ImportError:
-            raise SystemExit("backend 'rapidfuzz' requires: pip install rapidfuzz")
+            msg = "backend 'rapidfuzz' requires: pip install rapidfuzz"
+            raise SystemExit(msg)
         self._fuzz = fuzz
 
     def score(self, a: list[str], b: list[str]) -> float:
@@ -103,7 +106,8 @@ BACKENDS = {"difflib": DifflibBackend, "rapidfuzz": RapidFuzzBackend, "jaccard":
 
 def make_backend(name: str):
     if name not in BACKENDS:
-        raise SystemExit(f"unknown backend '{name}' (available: {', '.join(BACKENDS)})")
+        msg = f"unknown backend '{name}' (available: {', '.join(BACKENDS)})"
+        raise SystemExit(msg)
     return BACKENDS[name]()
 
 
@@ -238,7 +242,7 @@ def common_ancestor(paths: list[Path]) -> Path:
         else:
             break
     if not common:
-        return Path(".")
+        return Path()
     p = Path(*common)
     if p.is_file():
         p = p.parent
@@ -298,7 +302,7 @@ def svg_matrix(files: list[Path], edges: list[tuple[int, int, float]], cell: int
         sim[(i, j)] = s
         sim[(j, i)] = s
     size = n * cell + pad
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">']
+    parts = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">')]
     parts.append(f'<rect width="{size}" height="{size}" fill="#fff"/>')
     for i in range(n):
         for j in range(n):
@@ -328,7 +332,7 @@ def svg_graph(files: list[Path], edges: list[tuple[int, int, float]], size: int 
         ang = 2 * math.pi * i / n - math.pi / 2
         positions.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
 
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">']
+    parts = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">')]
     parts.append(f'<rect width="{size}" height="{size}" fill="#fff"/>')
     for i, j, s in sorted(show_edges, key=lambda e: e[2]):
         x1, y1 = positions[i]
@@ -432,10 +436,7 @@ def should_include(root: Path, p: Path) -> bool:
         rel = p.relative_to(root)
     except ValueError:
         return False
-    for part in rel.parts[:-1]:
-        if part in EXCLUDE_DIRS or part.startswith("."):
-            return False
-    return True
+    return all(not (part in EXCLUDE_DIRS or part.startswith(".")) for part in rel.parts[:-1])
 
 
 def main() -> int:

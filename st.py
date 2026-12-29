@@ -16,11 +16,13 @@ import tokenize
 from typing import Any
 import warnings
 import zlib
+
+
 # fmt: off
 
 __version__: str = "0.1.0"
 
-__all__: list[str] = ["tape", "main", "BuildError", "__version__"]
+__all__: list[str] = ["BuildError", "__version__", "main", "tape"]
 
 VFS_PREFIX: str = "/st_vfs"
 
@@ -32,7 +34,8 @@ class BuildError(Exception):
 def _pattern_variants(pattern: str) -> list[list[str]]:
     pattern = pattern.strip()
     if not pattern:
-        raise BuildError("empty pattern")
+        msg = "empty pattern"
+        raise BuildError(msg)
     variants: list[list[str]] = []
     if "/" in pattern:
         variants.append([s for s in pattern.split("/") if s not in ("", ".")])
@@ -95,12 +98,15 @@ def _read_source(path: Path) -> str:
             try:
                 encoding, _ = tokenize.detect_encoding(bio.readline)
             except SyntaxError as exc:
-                raise BuildError(f"{path}: cannot detect encoding ({exc})") from exc
+                msg = f"{path}: cannot detect encoding ({exc})"
+                raise BuildError(msg) from exc
         return raw.decode(encoding)
     except UnicodeDecodeError as exc:
-        raise BuildError(f"{path}: cannot decode as {encoding!r} ({exc})") from exc
+        msg = f"{path}: cannot decode as {encoding!r} ({exc})"
+        raise BuildError(msg) from exc
     except OSError as exc:
-        raise BuildError(f"{path}: cannot read file ({exc})") from exc
+        msg = f"{path}: cannot read file ({exc})"
+        raise BuildError(msg) from exc
 
 
 @dataclass
@@ -113,35 +119,42 @@ class _Target:
 
 def _validate_top_name(name: str) -> None:
     if not name.isidentifier() or keyword.iskeyword(name):
-        raise BuildError(f"{name!r} is not a valid Python module name " f"(identifiers only; rename the package/module or point st " f"at a correctly named directory)")
+        msg = f"{name!r} is not a valid Python module name " f"(identifiers only; rename the package/module or point st " f"at a correctly named directory)"
+        raise BuildError(msg)
 
 
 def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
     raw = os.fspath(target) if isinstance(target, (str, os.PathLike)) else target
     if not isinstance(raw, str):
-        raise BuildError(f"target must be a path or module name, got {type(target).__name__}")
+        msg = f"target must be a path or module name, got {type(target).__name__}"
+        raise BuildError(msg)
 
     p = Path(raw).expanduser()
 
     if p.is_dir():
         _validate_top_name(p.name)
         if not any(p.rglob("*.py")):
-            raise BuildError(f"directory {p} contains no .py files; st only builds " f"pure-Python packages (C extensions are not embedded)")
+            msg = f"directory {p} contains no .py files; st only builds " f"pure-Python packages (C extensions are not embedded)"
+            raise BuildError(msg)
         return _Target("package", p.name, p, namespace=not (p / "__init__.py").is_file())
 
     if p.is_file():
         if p.suffix != ".py":
-            raise BuildError(f"{p}: only .py files can be taped (suffix {p.suffix!r})")
+            msg = f"{p}: only .py files can be taped (suffix {p.suffix!r})"
+            raise BuildError(msg)
         if p.name == "__init__.py":
-            raise BuildError(f"{p}: point st at the package directory, not its __init__.py")
+            msg = f"{p}: point st at the package directory, not its __init__.py"
+            raise BuildError(msg)
         _validate_top_name(p.stem)
         return _Target("module", p.stem, p, namespace=False)
 
     name = raw
     if "." in name:
-        raise BuildError(f"dotted names are not supported: {raw!r} " f"(tape the top-level package; submodules resolve automatically; " f"if you meant a file path, check that it exists)")
+        msg = f"dotted names are not supported: {raw!r} " f"(tape the top-level package; submodules resolve automatically; " f"if you meant a file path, check that it exists)"
+        raise BuildError(msg)
     if not name.isidentifier() or keyword.iskeyword(name):
-        raise BuildError(f"target {raw!r} is neither an existing path nor a valid Python module name")
+        msg = f"target {raw!r} is neither an existing path nor a valid Python module name"
+        raise BuildError(msg)
     bases: list[Path] = [Path(sp).expanduser() for sp in search_paths]
     bases += [Path(sp) for sp in sys.path]
     for base in bases:
@@ -153,7 +166,8 @@ def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
             return _Target("module", name, mod_file.resolve(), namespace=False)
         if pkg_dir.is_dir() and any(pkg_dir.rglob("*.py")):
             return _Target("package", name, pkg_dir.resolve(), namespace=True)
-    raise BuildError(f"could not find module or package named {name!r} (searched --search-path entries and sys.path)")
+    msg = f"could not find module or package named {name!r} (searched --search-path entries and sys.path)"
+    raise BuildError(msg)
 
 
 _SYNTH_INIT: str = "# synthesized by st: namespace package without __init__.py\n"
@@ -175,7 +189,8 @@ class _Bundle:
 def _check_module_name(name: str, origin: Path) -> None:
     for seg in name.split("."):
         if not seg.isidentifier() or keyword.iskeyword(seg):
-            raise BuildError(f"{origin.name!r} does not form a valid importable module name " f"({name!r}): segment {seg!r} is not a valid identifier")
+            msg = f"{origin.name!r} does not form a valid importable module name " f"({name!r}): segment {seg!r} is not a valid identifier"
+            raise BuildError(msg)
 
 
 def _collect_package(target: _Target, include_data: tuple[str, ...] | None, exclude: tuple[str, ...]) -> _Bundle:
@@ -213,10 +228,9 @@ def _collect_package(target: _Target, include_data: tuple[str, ...] | None, excl
                 if d == root:
                     break
                 d = d.parent
-        else:
-            if include_data is None or _any_match(include_data, list(parts)):
-                if not _any_match(exclude, list(parts)):
-                    bundle.data["/".join((top, *parts))] = path.read_bytes()
+        elif include_data is None or _any_match(include_data, list(parts)):
+            if not _any_match(exclude, list(parts)):
+                bundle.data["/".join((top, *parts))] = path.read_bytes()
 
     for d in sorted(dirs_with_py, key=lambda x: len(x.parts)):
         rel = d.relative_to(root).parts
@@ -227,14 +241,16 @@ def _collect_package(target: _Target, include_data: tuple[str, ...] | None, excl
         bundle.packages.add(name)
 
     if not bundle.modules:
-        raise BuildError(f"no modules collected from {root} (everything excluded?)")
+        msg = f"no modules collected from {root} (everything excluded?)"
+        raise BuildError(msg)
     return bundle
 
 
 def _collect_module(target: _Target, include_data: tuple[str, ...] | None, exclude: tuple[str, ...]) -> _Bundle:
     bundle = _Bundle(top=target.name, kind="module", root=target.path.parent, namespace=False)
     if _any_match(exclude, [target.name]):
-        raise BuildError(f"the only module {target.name!r} is excluded by pattern")
+        msg = f"the only module {target.name!r} is excluded by pattern"
+        raise BuildError(msg)
     bundle.modules[target.name] = _read_source(target.path)
 
     if include_data:
@@ -780,9 +796,11 @@ def _resolve_entry(bundle: _Bundle, entry: str | None) -> str | None:
         return None
     mod, _, attr = entry.partition(":")
     if mod not in bundle.modules:
-        raise BuildError(f"entry module {mod!r} is not embedded (bundle has {len(bundle.modules)} " f"module(s) rooted at {bundle.top!r})")
+        msg = f"entry module {mod!r} is not embedded (bundle has {len(bundle.modules)} " f"module(s) rooted at {bundle.top!r})"
+        raise BuildError(msg)
     if attr and not attr.isidentifier():
-        raise BuildError(f"entry point attribute {attr!r} is not a valid identifier")
+        msg = f"entry point attribute {attr!r} is not a valid identifier"
+        raise BuildError(msg)
     return entry
 
 
@@ -791,7 +809,8 @@ def _validate_modules(bundle: _Bundle) -> None:
         try:
             compile(src, VFS_PREFIX + "/" + name.replace(".", "/") + ".py", "exec", dont_inherit=True)
         except SyntaxError as exc:
-            raise BuildError(f"module {name!r} does not compile: {exc}") from exc
+            msg = f"module {name!r} does not compile: {exc}"
+            raise BuildError(msg) from exc
 
 
 def tape(target: str | os.PathLike[str], output: str | os.PathLike[str] | None = None, *, entry: str | None = None, include_data: list[str] | tuple[str, ...] | None = None, exclude: list[str] | tuple[str, ...] = (), search_paths: list[str] | tuple[str, ...] = (), shebang: bool = True, compress: bool = False, validate: bool = True, header: str | None = None) -> Path | None:
@@ -805,7 +824,8 @@ def tape(target: str | os.PathLike[str], output: str | os.PathLike[str] | None =
         try:
             compile(text, "<st bundle>", "exec", dont_inherit=True)
         except SyntaxError as exc:
-            raise BuildError(f"generated bundle does not compile: {exc}") from exc
+            msg = f"generated bundle does not compile: {exc}"
+            raise BuildError(msg) from exc
 
     if isinstance(output, (str, os.PathLike)) and str(output) == "-":
         sys.stdout.write(text)

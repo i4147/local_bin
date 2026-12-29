@@ -13,9 +13,9 @@ deduplication/merging, and code generation.
 from __future__ import annotations
 import argparse
 import base64
-from collections.abc import Callable, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import configparser
+import contextlib
 from dataclasses import dataclass, field
 import heapq
 import json
@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from typing import TYPE_CHECKING
 
 import libcst as cst
 import libcst.matchers as m
@@ -41,6 +42,12 @@ from libcst.metadata import (
     ScopeProvider,
 )
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -549,7 +556,8 @@ def resolve_package_root(input_path: Path) -> tuple[Path, str]:
     """Locate the package directory (containing ``__init__.py``) and package name."""
     resolved = input_path.resolve()
     if not resolved.exists() or not resolved.is_dir():
-        raise FileNotFoundError(f"Package directory does not exist: {input_path}")
+        msg = f"Package directory does not exist: {input_path}"
+        raise FileNotFoundError(msg)
 
     if (resolved / "__init__.py").is_file():
         return resolved, resolved.name
@@ -565,7 +573,8 @@ def resolve_package_root(input_path: Path) -> tuple[Path, str]:
     if len(candidates) == 1:
         return candidates[0], candidates[0].name
 
-    raise ValueError(f"Could not find a Python package (__init__.py) in '{input_path}'. Pass the package directory directly.")
+    msg = f"Could not find a Python package (__init__.py) in '{input_path}'. Pass the package directory directly."
+    raise ValueError(msg)
 
 
 def discover_files(package_dir: Path, pkg_name: str, exclude_tests: bool = False) -> tuple[list[tuple[str, Path, bool]], list[DataFileEntry]]:
@@ -626,8 +635,8 @@ def discover_files(package_dir: Path, pkg_name: str, exclude_tests: bool = False
                     data_files.append(DataFileEntry(rel_path=rel_posix, is_binary=False, text_content=text_val))
 
     # Deterministic order: root package first, then sorted module names
-    py_modules.sort(key=lambda item,: (0 if item[0] == pkg_name else 1, item[0]))
-    data_files.sort(key=lambda item,: item.rel_path)
+    py_modules.sort(key=lambda item: (0 if item[0] == pkg_name else 1, item[0]))
+    data_files.sort(key=lambda item: item.rel_path)
     return py_modules, data_files
 
 
@@ -1339,18 +1348,18 @@ def _format_imports_section(modules: dict[str, ModuleInfo], needs_base64: bool, 
     stdlib_names = getattr(sys, "stdlib_module_names", frozenset())
 
     def is_stdlib(mod_path: str) -> bool:
-        return mod_path.split(".")[0] in stdlib_names
+        return mod_path.split(".", maxsplit=1)[0] in stdlib_names
 
     def emit_import_group(is_std: bool) -> list[str]:
         group_lines: list[str] = []
-        for mod_str, as_str in sorted((x for x in plain_imports if is_stdlib(x[0]) == is_std), key=lambda x, : (x[0], x[1] or "")):
+        for mod_str, as_str in sorted((x for x in plain_imports if is_stdlib(x[0]) == is_std), key=lambda x : (x[0], x[1] or "")):
             group_lines.append(f"import {mod_str} as {as_str}" if as_str else f"import {mod_str}")
 
         for mod_str in sorted(m_name for m_name in star_from_imports if is_stdlib(m_name) == is_std):
             group_lines.append(f"from {mod_str} import *")
 
         for mod_str in sorted(m_name for m_name in from_imports if is_stdlib(m_name) == is_std):
-            items = sorted(from_imports[mod_str], key=lambda x,: (x[0], x[1] or ""))
+            items = sorted(from_imports[mod_str], key=lambda x: (x[0], x[1] or ""))
             rendered_items = [f"{item} as {as_str}" if as_str else item for item, as_str in items]
             single_line = f"from {mod_str} import {', '.join(rendered_items)}"
             if len(single_line) <= 96:
@@ -1851,7 +1860,8 @@ def consolidate_package(input_path: Path, output_path: Path | None = None, pkg_n
 
     py_files, data_files = discover_files(package_dir, pkg_name, exclude_tests=exclude_tests)
     if not py_files:
-        raise ValueError(f"No Python files found in {package_dir}")
+        msg = f"No Python files found in {package_dir}"
+        raise ValueError(msg)
 
     emit("scan", "info", f"Scanned {len(py_files)} Python modules and {len(data_files)} package data files in '{pkg_name}'", meta={"py_count": len(py_files), "data_count": len(data_files), "workers": FIXED_WORKERS})
     for mod_name, file_path, is_pkg in py_files:
@@ -1968,7 +1978,7 @@ def consolidate_package(input_path: Path, output_path: Path | None = None, pkg_n
 
     immediate_state = _sort_state_records_respecting_intra_module_order(immediate_state)
     func_deferred_state = _sort_state_records_respecting_intra_module_order(func_deferred_state)
-    sorted_classes_and_state = _toposort_records(all_class_records + class_deferred_state, lambda r, : r.def_time_refs if r.kind == "class" else r.runtime_refs)
+    sorted_classes_and_state = _toposort_records(all_class_records + class_deferred_state, lambda r : r.def_time_refs if r.kind == "class" else r.runtime_refs)
     sorted_classes = [r for r in sorted_classes_and_state if r.kind == "class"]
 
     # Expand function definition-time dependencies transitively across classes and helper functions
@@ -2104,10 +2114,8 @@ def consolidate_package(input_path: Path, output_path: Path | None = None, pkg_n
         tmp_path = None
     finally:
         if tmp_path is not None and tmp_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp_path.unlink()
-            except OSError:
-                pass
 
     collisions_resolved = sum(1 for (_, orig), canon in canonical_map.items() if orig != canon)
     stats: dict[str, object] = {"package_name": pkg_name, "modules": len(modules), "data_files": len(data_files), "classes": len(sorted_classes), "functions": len(sorted_functions), "collisions_resolved": collisions_resolved, "has_cli": has_cli, "workers": FIXED_WORKERS, "output_bytes": len(final_source.encode("utf-8"))}
@@ -2155,7 +2163,8 @@ print(f"VERIFIED_OK module={pkg_name} exports={len(mod.__all__)} submodules={sum
     with tempfile.TemporaryDirectory() as isolated_cwd:
         proc = subprocess.run([sys.executable, "-c", probe_script, str(output_path.resolve()), pkg_name, *(expected_data_paths or [])], cwd=isolated_cwd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
-            raise RuntimeError(f"Isolated runtime verification failed for {output_path}:\n" f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+            msg = f"Isolated runtime verification failed for {output_path}:\n" f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+            raise RuntimeError(msg)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

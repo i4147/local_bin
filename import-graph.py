@@ -6,18 +6,21 @@ seams.
 """
 
 from __future__ import annotations
-import grimp
 import argparse
 import ast
+from collections import defaultdict, deque
+from dataclasses import asdict, dataclass, field
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tomllib
-from collections import defaultdict, deque
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Iterable
+
+import grimp
+
+
 # fmt: off
 
 
@@ -98,6 +101,7 @@ def resolve_from_import(source: str, path: Path, level: int, module: str | None,
             elif not resolved_base:
                 targets.add(resolved)
         return targets
+    return None
 
 
 def _is_type_checking_test(test: ast.expr) -> bool:
@@ -158,8 +162,7 @@ def parse_imports(source: str, path: Path, modules: dict[str, Path]) -> tuple[li
             self.type_depth -= 1
             for child in node.orelse:
                 self.visit(child)
-            else:
-                self.generic_visit(node)
+            self.generic_visit(node)
 
         def visit_Call(self, node: ast.Call) -> None:
             func = node.func
@@ -200,6 +203,7 @@ def load_config(root: Path) -> tuple[list[str], set[str]]:
                 if module:
                     entry_points.add(module)
         return [str(layer) for layer in layers], entry_points
+    return None
 
 
 def grimp_edges(root: Path, modules: dict[str, Path]) -> set[tuple[str, str]]:
@@ -235,7 +239,8 @@ def analyze(roots: list[Path], include_type_checking: bool) -> Analysis:
                 modules[name] = path
                 module_roots[name] = root
     if not modules:
-        raise ValueError(f"No Python modules found under {', '.join(str(item) for item in roots)}")
+        msg = f"No Python modules found under {', '.join(str(item) for item in roots)}"
+        raise ValueError(msg)
     common = Path(os.path.commonpath([str(item) for item in roots]))
     sites: list[ImportSite] = []
     literals: set[str] = set()
@@ -243,7 +248,8 @@ def analyze(roots: list[Path], include_type_checking: bool) -> Analysis:
         try:
             found, strings = parse_imports(path.read_text(encoding="utf-8"), path, modules)
         except (OSError, UnicodeError) as exc:
-            raise OSError(f"Cannot read {path}: {exc}") from exc
+            msg = f"Cannot read {path}: {exc}"
+            raise OSError(msg) from exc
         sites.extend(found)
         literals.update(strings)
     type_edges = {(site.source, site.target) for site in sites if site.kind == "type_checking"}
@@ -542,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report internal dependencies in a Python package.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     report_parser = subparsers.add_parser("report", help="analyze a package directory")
-    report_parser.add_argument("roots", type=Path, nargs="*", default=[Path(".")], help="package root(s), e.g. src/shop (default: current directory)")
+    report_parser.add_argument("roots", type=Path, nargs="*", default=[Path()], help="package root(s), e.g. src/shop (default: current directory)")
     report_parser.add_argument("--since", default="12mo", help="Git history window (default: 12mo)")
     report_parser.add_argument("--format", choices=("mermaid", "dot", "json", "markdown"), default="markdown")
     report_parser.add_argument("--max-nodes", type=int, default=100, help="maximum graph nodes for Mermaid/DOT")

@@ -66,7 +66,6 @@ mutual-exclusion check; kept for config compatibility.
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Callable, Iterator, Sequence
 import concurrent.futures
 import contextlib
 from dataclasses import dataclass, field
@@ -84,9 +83,15 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, NoReturn, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -112,6 +117,7 @@ except ImportError:
 
 # dh: the author's helper module. Only SKIP_DIRS is required; a default set
 from dh import SKIP_DIRS
+
 
 EXIT_OK: int = 0
 EXIT_NO_MATCH: int = 1
@@ -724,10 +730,7 @@ def _edit_syntactically_neutral(search: str, replacements: Sequence[str]) -> boo
     """
     if any(ch in _PY_RISKY for ch in search):
         return False
-    for rep in replacements:
-        if any(ch in _PY_RISKY for ch in rep):
-            return False
-    return True
+    return all(not any(ch in _PY_RISKY for ch in rep) for rep in replacements)
 
 
 def _py_check_ok(new_text: str, path: str) -> bool:
@@ -1167,7 +1170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return val if val is not None else cfg.get(key, default)
 
     def _l(val: list[str], key: str) -> list[str]:
-        return val if val else list(cfg.get(key, []))
+        return val or list(cfg.get(key, []))
 
     effective_undo_journal = _s(args.undo_journal, "undo_journal")
     if args.undo:

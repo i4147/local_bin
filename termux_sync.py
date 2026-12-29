@@ -30,6 +30,8 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -42,7 +44,16 @@ try:
     from rich.console import Console
     from rich.live import Live
     from rich.panel import Panel
-    from rich.progress import (BarColumn, FileSizeColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn, TransferSpeedColumn)
+    from rich.progress import (
+        BarColumn,
+        FileSizeColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TransferSpeedColumn,
+    )
     from rich.prompt import Confirm, Prompt
     from rich.rule import Rule
     from rich.syntax import Syntax

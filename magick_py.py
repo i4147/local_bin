@@ -24,18 +24,23 @@ Example:
 """
 
 from __future__ import annotations
-
 import math
 import os
-import sys
 import re
+import sys
 
-import numpy as np
 import cv2
-
-from PIL import Image as PILImage, ImageColor, ImageDraw, ImageFont
+import numpy as np
+from PIL import (
+    Image as PILImage,
+    ImageColor,
+    ImageDraw,
+    ImageFont,
+)
 from skimage import metrics as sk_metrics
 from skimage.transform import swirl as sk_swirl
+
+
 # fmt: off
 
 QUANTUM = 255.0  # 8-bit quantum range used for all percentage math
@@ -67,7 +72,8 @@ def parse_number(tok):
     try:
         return float(tok)
     except (TypeError, ValueError):
-        raise MagickError(f"expected a number, got {tok!r}")
+        msg = f"expected a number, got {tok!r}"
+        raise MagickError(msg)
 
 
 def parse_value(tok, allow_percent=True):
@@ -79,9 +85,11 @@ def parse_value(tok, allow_percent=True):
     try:
         v = float(tok)
     except ValueError:
-        raise MagickError(f"expected a value, got {tok!r}")
+        msg = f"expected a value, got {tok!r}"
+        raise MagickError(msg)
     if pct and not allow_percent:
-        raise MagickError(f"percent not allowed here: {tok}%")
+        msg = f"percent not allowed here: {tok}%"
+        raise MagickError(msg)
     return v, pct
 
 
@@ -106,12 +114,13 @@ def parse_color(tok, alpha=True):
         else:
             v = float(m.group(1))
         v = min(max(v, 0), QUANTUM)
-        g = int(math.floor(v + 0.5))  # IM rounds half up
+        g = math.floor(v + 0.5)  # IM rounds half up
         return np.array([g, g, g, 255], np.uint8)
     try:
         got = ImageColor.getrgb(s)
     except Exception:
-        raise MagickError(f"unknown color {tok!r}")
+        msg = f"unknown color {tok!r}"
+        raise MagickError(msg)
     if len(got) == 4 and not alpha:
         got = got[:3]
     out = np.zeros(4, np.uint8)
@@ -126,7 +135,8 @@ _GRAVITY = {"northwest": (0, 0), "north": (1, 0), "northeast": (2, 0), "west": (
 def parse_gravity(tok):
     g = str(tok).strip().lower()
     if g not in _GRAVITY:
-        raise MagickError(f"unknown gravity {tok!r}")
+        msg = f"unknown gravity {tok!r}"
+        raise MagickError(msg)
     return g if g in ("forget", "undefined") else g
 
 
@@ -156,7 +166,8 @@ class Geometry:
         self.raw = spec = str(spec).strip()
         m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)?(?:x(\d+(?:\.\d+)?)?)?)?" r"(%?)([!<>^@]*)((?:[+-]\d+)?)(?:([+-]\d+))?", spec)
         if not m or (m.group(1) is None and m.group(2) is None and not m.group(3) and m.group(5) is None and m.group(6) is None):
-            raise MagickError(f"invalid geometry {spec!r}")
+            msg = f"invalid geometry {spec!r}"
+            raise MagickError(msg)
         self.w = float(m.group(1)) if m.group(1) else None
         self.h = float(m.group(2)) if m.group(2) else None
         self.percent = bool(m.group(3))
@@ -171,11 +182,11 @@ class Geometry:
             cur = w * h
             if cur > area:
                 s = math.sqrt(area / cur)
-                return max(1, int(round(w * s))), max(1, int(round(h * s)))
+                return max(1, round(w * s)), max(1, round(h * s))
             return w, h
         if self.percent:  # '50%' scales both axes by the same factor
             f = (self.w or 100.0) / 100.0
-            return max(1, int(round(w * f))), max(1, int(round(h * f)))
+            return max(1, round(w * f)), max(1, round(h * f))
         bw, bh = self.w, self.h
         if bw is None and bh is None:
             return w, h
@@ -196,7 +207,7 @@ class Geometry:
             return w, h
         if ">" in self.flags and w * h >= out_w * out_h:
             return w, h
-        return max(1, int(round(out_w))), max(1, int(round(out_h)))
+        return max(1, round(out_w)), max(1, round(out_h))
 
     def __repr__(self):
         return f"Geometry({self.raw!r})"
@@ -214,7 +225,8 @@ class Image:
         if arr.ndim == 2:
             arr = arr[:, :, None]
         if arr.ndim != 3 or arr.shape[2] not in (1, 3, 4):
-            raise MagickError("unsupported channel count", "badimage")
+            msg = "unsupported channel count"
+            raise MagickError(msg, "badimage")
         if arr.dtype != np.uint8:
             arr = np.clip(arr.astype(float), 0, 255).astype(np.uint8)
         self.arr = np.ascontiguousarray(arr)
@@ -307,7 +319,8 @@ class Image:
             return Image(bgr[..., ::-1], meta)
         if bgr.shape[2] == 4:
             return Image(bgr[..., [2, 1, 0, 3]], meta)
-        raise MagickError("bad cv2 array", "badimage")
+        msg = "bad cv2 array"
+        raise MagickError(msg, "badimage")
 
 
 def _pad_stack(imgs, bg=(255, 255, 255, 255)):
@@ -348,7 +361,8 @@ def ext_of(path):
 def read_image(path):
     """Read any supported file -> Image. cv2 first, PIL for the rest."""
     if not os.path.isfile(path):
-        raise MagickError(f"no such file: {path}", "notfound")
+        msg = f"no such file: {path}"
+        raise MagickError(msg, "notfound")
     ext = ext_of(path)
     img = None
     if ext in FORM_READ_CV2:
@@ -382,12 +396,13 @@ def write_image(path, img, state=None):
     state = state or CLIState()
     ext = ext_of(path)
     if not ext:
-        raise MagickError(f"output needs an extension: {path}")
+        msg = f"output needs an extension: {path}"
+        raise MagickError(msg)
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
     # like IM: drop a fully-opaque alpha channel on save (RGB file)
     if img.c == 4 and (img.arr[..., 3] == 255).all():
         img = img.drop_alpha(state.background)
-    if ext == "jpg" or ext == "jpeg":
+    if ext in {"jpg", "jpeg"}:
         img = img.drop_alpha(state.background if state else None)
     if ext in FORM_WRITE_PIL:
         pil = PILImage.fromarray(img.arr.squeeze() if img.c == 1 else img.arr)
@@ -406,7 +421,7 @@ def write_image(path, img, state=None):
     if state.depth == 16:
         arr = arr.astype(np.uint16) * 257
     params = []
-    if ext in ("png",):
+    if ext == "png":
         comp = {"none": 0, "zip": 9, "lzw": 6, "bzip": 6}.get((state.compress or "").lower(), 3)
         params += [cv2.IMWRITE_PNG_COMPRESSION, int(comp)]
     if ext in ("jpg", "jpeg"):
@@ -416,7 +431,8 @@ def write_image(path, img, state=None):
         params += [cv2.IMWRITE_WEBP_QUALITY, int(state.quality)]
     cv2.imwrite(path, arr, params)
     if not os.path.isfile(path):
-        raise MagickError(f"failed to write {path}", "badimage")
+        msg = f"failed to write {path}"
+        raise MagickError(msg, "badimage")
     return path
 
 
@@ -465,7 +481,8 @@ def create_canvas(spec, state):
         out = np.empty((h, w, 4), np.uint8)
         out[:] = np.clip(full, 0, 255)
         return Image(out)
-    raise MagickError(f"unknown canvas spec {spec!r}")
+    msg = f"unknown canvas spec {spec!r}"
+    raise MagickError(msg)
 
 
 # ------------------------------------------------------------------ state
@@ -513,7 +530,7 @@ class CLIState:
 def chan_sel(img, state, include_alpha=None):
     """Indices of active channels for this image shape."""
     sel = [c for c in state.channels if c < img.c]
-    if include_alpha is True and 3 < img.c:
+    if include_alpha is True and img.c > 3:
         sel = list(range(img.c))
     return sel or list(range(min(img.c, 3)))
 
@@ -626,7 +643,7 @@ def rotate_image(img, degrees, state, expand=True):
     h, w = img.h, img.w
     if expand:
         c, s = abs(math.cos(rad)), abs(math.sin(rad))
-        nw, nh = int(round(h * s + w * c)), int(round(h * c + w * s))
+        nw, nh = round(h * s + w * c), round(h * c + w * s)
     else:
         nw, nh = w, h
     M = cv2.getRotationMatrix2D(((w - 1) / 2.0, (h - 1) / 2.0), -math.degrees(rad), 1.0)
@@ -648,7 +665,7 @@ def shear_image(img, sx, sy, state):
     h, w = img.h, img.w
     ox = abs(math.tan(math.radians(sx))) * h
     oy = abs(math.tan(math.radians(sy))) * w
-    nw, nh = int(round(w + ox)), int(round(h + oy))
+    nw, nh = round(w + ox), round(h + oy)
     M = np.float32([[1, math.tan(math.radians(sx)), 0], [0, 1, 0]])
     # full shear composed with translation into the enlarged canvas
     M = np.float32([[1, math.tan(math.radians(sy)), 0], [math.tan(math.radians(sx)), 1, 0]])
@@ -715,7 +732,8 @@ def spread_image(img, radius, rng):
 def append_images(imgs, state, vertical=True):
     """-append / +append: stack images vertically or horizontally."""
     if not imgs:
-        raise MagickError("nothing to append")
+        msg = "nothing to append"
+        raise MagickError(msg)
     W = max(i.w for i in imgs) if vertical else sum(i.w for i in imgs)
     H = sum(i.h for i in imgs) if vertical else max(i.h for i in imgs)
     out = np.empty((H, W, 4), np.uint8)
@@ -859,8 +877,10 @@ def colorspace_convert(img, target):
         lin = (g / 255.0) ** 2.2 * 255.0
         return Image(clamp_u8(lin.mean(axis=2)), img.meta)
     if t == "transparent":
-        raise MagickError("use -alpha transparent for whole-image alpha")
-    raise MagickError(f"unsupported colorspace {target!r}")
+        msg = "use -alpha transparent for whole-image alpha"
+        raise MagickError(msg)
+    msg = f"unsupported colorspace {target!r}"
+    raise MagickError(msg)
 
 
 def im_hsi(img):
@@ -939,7 +959,8 @@ def evaluate_op(img, op, value, state):
     v = float(value)
     fn = {"add": lambda x: x + v, "and": lambda x: np.bitwise_and(x.astype(np.int32), int(v)), "divide": lambda x: x / max(v, 1e-6), "lshift": lambda x: x.astype(np.int32) << int(v), "multiply": lambda x: x * v, "or": lambda x: np.bitwise_or(x.astype(np.int32), int(v)), "rshift": lambda x: x.astype(np.int32) >> int(v), "subtract": lambda x: x - v, "xor": lambda x: np.bitwise_xor(x.astype(np.int32), int(v)), "pow": lambda x: np.power(x.astype(np.float32), v), "log": lambda x: np.log(x + 1) / np.log(v + 1) * 255.0, "threshold": lambda x: (x >= v) * 255.0, "gaussiannoise": lambda x: x, "impulse-noise": lambda x: x, "laplacian-noise": lambda x: x, "noise": lambda x: x}.get(op)
     if fn is None:
-        raise MagickError(f"unsupported evaluate op {op!r}")
+        msg = f"unsupported evaluate op {op!r}"
+        raise MagickError(msg)
     out = arr
     if op in ("add", "subtract", "multiply", "divide", "pow", "log", "threshold"):
         out = fn(arr)
@@ -974,11 +995,11 @@ def parse_kernel(tok):
     s = str(tok).strip()
     low = s.lower()
     # named kernels -------------------------------------------------------
-    if low == "identity" or low == "unity":
+    if low in {"identity", "unity"}:
         k = np.zeros((3, 3))
         k[1, 1] = 1
         return k
-    if low == "laplacian" or low == "laplacian:0":
+    if low in {"laplacian", "laplacian:0"}:
         return np.array([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]])
     if re.fullmatch(r"laplacian:\d+", low):
         n = int(low.split(":")[1])
@@ -1032,17 +1053,20 @@ def parse_kernel(tok):
             body = s.split(":")[-1]
         nums = [float(v) for v in re.split(r"[,\s;]+", body.strip()) if v != ""]
         if len(nums) != W * H:
-            raise MagickError(f"kernel expects {W * H} values, got {len(nums)}")
+            msg = f"kernel expects {W * H} values, got {len(nums)}"
+            raise MagickError(msg)
         return np.asarray(nums, float).reshape(H, W)
     # bare number list
     nums = [float(v) for v in re.split(r"[,\s;]+", s) if v != ""]
     if len(nums) >= 2 and all(re.fullmatch(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", v) for v in re.split(r"[,\s;]+", s) if v != ""):
         n = len(nums)
-        side = int(round(math.sqrt(n)))
+        side = round(math.sqrt(n))
         if side * side == n:
             return np.asarray(nums, float).reshape(side, side)
-        raise MagickError(f"kernel of {n} values is not square")
-    raise MagickError(f"unrecognized kernel {tok!r}")
+        msg = f"kernel of {n} values is not square"
+        raise MagickError(msg)
+    msg = f"unrecognized kernel {tok!r}"
+    raise MagickError(msg)
 
 
 def laplacian_kernel(n):
@@ -1052,11 +1076,11 @@ def laplacian_kernel(n):
 
 def shape_kernel(kind, radius):
     r = max(0.5, float(radius))
-    n = int(math.ceil(r * 2)) + 1
+    n = math.ceil(r * 2) + 1
     yy, xx = np.mgrid[0:n, 0:n]
     c = (n - 1) / 2.0
     d = np.sqrt((xx - c) ** 2 + (yy - c) ** 2)
-    if kind == "box" or kind == "square":
+    if kind in {"box", "square"}:
         k = np.ones((n, n), float)
     elif kind == "disk":
         k = (d <= r).astype(float)
@@ -1067,7 +1091,8 @@ def shape_kernel(kind, radius):
     elif kind == "ring":
         k = ((d <= r) & (d >= r - 1)).astype(float)
     else:
-        raise MagickError(f"unknown shape kernel {kind!r}")
+        msg = f"unknown shape kernel {kind!r}"
+        raise MagickError(msg)
     if k.sum() == 0:
         k[:] = 1
     return k
@@ -1077,7 +1102,8 @@ def convolve_image(img, kernel, state, correlate=False, div=1.0, bias=0.0):
     """-convolve / -morphology convolve: 2D correlation on each channel."""
     k = np.asarray(kernel, np.float32)
     if k.ndim != 2 or k.size == 0:
-        raise MagickError("kernel must be 2D")
+        msg = "kernel must be 2D"
+        raise MagickError(msg)
     kh, kw = k.shape
     if kh % 2 == 0 or kw % 2 == 0:  # cv2 needs odd sizes: pad to odd
         pad_y = kh % 2 == 0
@@ -1104,7 +1130,8 @@ def morphology_op(img, kernel, method, state, iterations=1):
     it = int(iterations or 1)
     k = np.asarray(kernel, np.float32)
     if k.max() <= 0:
-        raise MagickError("empty kernel")
+        msg = "empty kernel"
+        raise MagickError(msg)
     bin = k > 0.5  # cv2 structural element: 1 = inside
     h, w = bin.shape
     if h % 2 == 0:
@@ -1122,27 +1149,28 @@ def morphology_op(img, kernel, method, state, iterations=1):
             r = cv2.dilate(ch, el, iterations=it)
         elif m in ("erode", "erode:"):
             r = cv2.erode(ch, el, iterations=it)
-        elif m == "open" or m == "opening":
+        elif m in {"open", "opening"}:
             r = cv2.morphologyEx(ch, cv2.MORPH_OPEN, el, iterations=it)
-        elif m == "close" or m == "closing":
+        elif m in {"close", "closing"}:
             r = cv2.morphologyEx(ch, cv2.MORPH_CLOSE, el, iterations=it)
-        elif m == "gradient" or m == "dilate-erode":
+        elif m in {"gradient", "dilate-erode"}:
             r = cv2.morphologyEx(ch, cv2.MORPH_GRADIENT, el)
-        elif m == "tophat" or m == "top-hat":
+        elif m in {"tophat", "top-hat"}:
             r = cv2.morphologyEx(ch, cv2.MORPH_TOPHAT, el)
-        elif m == "blackhat" or m == "bottomhat" or m == "black-hat":
+        elif m in {"blackhat", "bottomhat", "black-hat"}:
             r = cv2.morphologyEx(ch, cv2.MORPH_BLACKHAT, el)
-        elif m == "smooth" or m == "blur":
-            r = cv2.blur(ch, el.shape and el.astype(float) / el.sum() or 1)
-        elif m == "convolve" or m == "correlate":
+        elif m in {"smooth", "blur"}:
+            r = cv2.blur(ch, (el.shape and el.astype(float) / el.sum()) or 1)
+        elif m in {"convolve", "correlate"}:
             r = cv2.filter2D(ch, -1, k.astype(np.float32) / 1.0)
-        elif m == "edge" or m == "edgein" or m == "edgeout":
+        elif m in {"edge", "edgein", "edgeout"}:
             base = cv2.dilate(ch, el) if m == "edgeout" else cv2.erode(ch, el)
             r = cv2.morphologyEx(ch, cv2.MORPH_GRADIENT, el)
         elif m == "median":
             r = cv2.medianBlur(ch, 3)
         else:
-            raise MagickError(f"unsupported morphology method {method!r}")
+            msg = f"unsupported morphology method {method!r}"
+            raise MagickError(msg)
         outs.append(r)
     out = np.stack(outs, axis=-1) if len(outs) > 1 else outs[0][:, :, None]
     return Image(clamp_u8(out), img.meta)
@@ -1156,7 +1184,7 @@ def blur_image(img, radius, sigma):
         s = r / 2.0  # IM derives sigma from radius
     if s <= 0:
         return img
-    k = int(math.ceil(2 * s)) | 1
+    k = math.ceil(2 * s) | 1
     arr = img.arr.astype(np.float32)
     out = cv2.GaussianBlur(arr, (k, k), sigmaX=s, sigmaY=s)
     return Image(clamp_u8(out), img.meta)
@@ -1343,7 +1371,8 @@ def alpha_composite_op(base, overlay, op="Over", state=None):
         out[..., :3] = w
         out[..., 3:4] = np.minimum(oa, ba) * 255
     else:
-        raise MagickError(f"unsupported compose method {op!r}")
+        msg = f"unsupported compose method {op!r}"
+        raise MagickError(msg)
     return clamp_u8(out)
 
 
@@ -1357,7 +1386,8 @@ def parse_compose(tok):
         return _COMPOSE_ALIASES[key]
     if key.title() in _COMPOSE_ALIASES.values():
         return key.title()
-    raise MagickError(f"unknown compose method {tok!r}")
+    msg = f"unknown compose method {tok!r}"
+    raise MagickError(msg)
 
 
 def composite_images(base, overlay, op, state, geometry=None):
@@ -1422,7 +1452,7 @@ def draw_primitive(img, state, primitive, args):
     kind = str(primitive).strip().lower()
     fill = None if state.fill[3] == 0 else tuple(int(v) for v in state.fill)
     stroke = None if state.stroke[3] == 0 else tuple(int(v) for v in state.stroke)
-    sw = max(1, int(round(state.strokewidth)))
+    sw = max(1, round(state.strokewidth))
 
     def line(d, pts):
         d.line(pts, fill=stroke or fill, width=sw)
@@ -1474,7 +1504,7 @@ def draw_primitive(img, state, primitive, args):
             d.point([(x, y)], fill=fill)
 
         return _apply_draw(img, dr, state)
-    if kind == "polyline" or kind == "path":
+    if kind in {"polyline", "path"}:
         pts = _pair_coords(args)
 
         def dr(d):
@@ -1495,8 +1525,10 @@ def draw_primitive(img, state, primitive, args):
         return annotate_image(img, state, body, xy=(x, y))
     if kind == "image":
         # 'image Over src.png x,y' handled by composite caller
-        raise MagickError("-draw image not supported; use composite")
-    raise MagickError(f"unsupported draw primitive {primitive!r}")
+        msg = "-draw image not supported; use composite"
+        raise MagickError(msg)
+    msg = f"unsupported draw primitive {primitive!r}"
+    raise MagickError(msg)
 
 
 def _flat_coords(args, n):
@@ -1512,7 +1544,7 @@ def _flat_coords(args, n):
                     vals.append(float(piece))
                 except ValueError:
                     vals.append(0.0)
-    if len(vals) < n and n < (1 << 20):
+    if len(vals) < n < (1 << 20):
         vals += [0.0] * (n - len(vals))
     return vals[:n] if n < (1 << 20) else vals
 
@@ -1527,7 +1559,7 @@ def annotate_image(img, state, text, xy=None):
     pil = _pil_of(img).convert("RGBA" if img.c == 4 else "RGB")
     d = ImageDraw.Draw(pil)
     font = get_font(state.pointsize, bold=False)
-    x, y = xy if xy else (0, 0)
+    x, y = xy or (0, 0)
     # PIL draws from the top-left of the ascender; IM -annotate uses
     # baseline-relative, but for this emulation top-left of the text box
     # plus gravity offsets is close enough for practical purposes.
@@ -1570,7 +1602,8 @@ def channel_image(img, channel):
     key = str(channel).strip().lower()
     idx = {"r": 0, "red": 0, "g": 1, "green": 1, "b": 2, "blue": 2, "a": 3, "alpha": 3, "opacity": 3, "o": 3, "k": 3, "c": 0, "m": 1, "y": 2}.get(key)
     if idx is None:
-        raise MagickError(f"unknown channel {channel!r}")
+        msg = f"unknown channel {channel!r}"
+        raise MagickError(msg)
     if img.c == 1:
         return img.clone()
     if idx == 3:
@@ -1646,7 +1679,8 @@ def fx_eval(img, expr):
         while i < len(s):
             m = _FX_TOKEN_RE.match(s, i)
             if not m or m.end() == i:
-                raise MagickError(f"bad -fx expression near {s[i:]!r}")
+                msg = f"bad -fx expression near {s[i:]!r}"
+                raise MagickError(msg)
             i = m.end()
             if m.group("num"):
                 toks.append(("num", float(m.group("num"))))
@@ -1673,7 +1707,8 @@ def fx_eval(img, expr):
     def expect(op):
         t = take()
         if t[0] != "op" or t[1] != op:
-            raise MagickError(f"expected {op!r} in -fx: got {t[1]!r}")
+            msg = f"expected {op!r} in -fx: got {t[1]!r}"
+            raise MagickError(msg)
 
     # operator precedence: ?: < || < && < ==,!= < <=,>= < <,> < +,- <
     # *,/,% < ^ < unary
@@ -1690,7 +1725,7 @@ def fx_eval(img, expr):
 
     def parse_or():
         v = parse_and()
-        while peek() in (("op", "|"),):
+        while peek() == ("op", "|"):
             take()
             v = (v > 0.5) | (parse_and() > 0.5)
         return v
@@ -1788,7 +1823,8 @@ def fx_eval(img, expr):
 
     def pixel_at(args):
         if len(args) != 2:
-            raise MagickError("p{x,y} needs two args")
+            msg = "p{x,y} needs two args"
+            raise MagickError(msg)
         x, y = args
         x = np.clip(np.asarray(x, float).round().astype(int), 0, img.w - 1)
         y = np.clip(np.asarray(y, float).round().astype(int), 0, img.h - 1)
@@ -1798,7 +1834,8 @@ def fx_eval(img, expr):
         a = args
         fn = {"abs": lambda: np.abs(a[0]), "ceil": lambda: np.ceil(a[0]), "floor": lambda: np.floor(a[0]), "round": lambda: np.round(a[0]), "sqrt": lambda: np.sqrt(np.abs(a[0])), "sin": lambda: np.sin(a[0]), "cos": lambda: np.cos(a[0]), "tan": lambda: np.tan(a[0]), "atan": lambda: np.arctan(a[0]), "exp": lambda: np.exp(a[0]), "log": lambda: np.log(np.abs(a[0]) + 1e-12), "ln": lambda: np.log(np.abs(a[0]) + 1e-12), "min": lambda: np.minimum(a[0], a[1]) if len(a) > 1 else a[0], "max": lambda: np.maximum(a[0], a[1]) if len(a) > 1 else a[0], "hypot": lambda: np.hypot(a[0], a[1]), "atan2": lambda: np.arctan2(a[0], a[1]), "sign": lambda: np.sign(a[0]), "rand": lambda: rng_.random() * np.ones_like(a[0]) if a else rng_.random(), "gaussian": lambda: rng_.normal(0, 1, size=np.shape(a[0])) if a else rng_.normal(0, 1), "lerp": lambda: a[0] + (a[1] - a[0]) * a[2], "intensity": lambda: u.ch.get("gray", 0) * 0 + a[0]}.get(name)
         if fn is None:
-            raise MagickError(f"unknown -fx function {name!r}")
+            msg = f"unknown -fx function {name!r}"
+            raise MagickError(msg)
         return fn()
 
     rng_ = np.random.default_rng(0)
@@ -1820,11 +1857,11 @@ def fx_eval(img, expr):
                 return float(img.w)
             if name in ("h", "height"):
                 return float(img.h)
-            if name == "i" or name == "x":
+            if name in {"i", "x"}:
                 return np.ones((img.h, 1)) * np.arange(img.w, dtype=float)[None, :]
-            if name == "j" or name == "y":
+            if name in {"j", "y"}:
                 return np.ones((1, img.w)) * np.arange(img.h, dtype=float)[:, None]
-            if name == "T" or name == "N" or name == "M":
+            if name in {"T", "N", "M"}:
                 return 0.0
             if name == "maxima":
                 return float(u.ch.get("gray", 0).max())
@@ -1832,7 +1869,7 @@ def fx_eval(img, expr):
                 return float(u.ch.get("gray", 0).min())
             if name == "mean":
                 return float(u.ch.get("gray", 0).mean())
-            if name == "std-dev" or name == "standard_deviation":
+            if name in {"std-dev", "standard_deviation"}:
                 return float(u.ch.get("gray", 0).std())
             if name == "intensity":
                 return u.ch.get("gray", 0)
@@ -1841,7 +1878,7 @@ def fx_eval(img, expr):
                 return hsv
             if name == "saturation":
                 return _sat_of(img)
-            if name == "lightness" or name == "luma" or name == "luminance":
+            if name in {"lightness", "luma", "luminance"}:
                 return u.ch.get("gray", 0)
             if name == "p":
                 # p(x,y)
@@ -1858,7 +1895,7 @@ def fx_eval(img, expr):
                 return math.pi
             if name == "phi":
                 return (1 + math.sqrt(5)) / 2
-            if name == "QuantumRange" or name == "quantum":
+            if name in {"QuantumRange", "quantum"}:
                 return 1.0
             # function call?
             if peek() == ("op", "("):
@@ -1874,7 +1911,8 @@ def fx_eval(img, expr):
             # u.r / s.g channel suffix — handled here:
             return u.ch.get(name, 0.0)
 
-        raise MagickError(f"syntax error in -fx at {t[1]!r}")
+        msg = f"syntax error in -fx at {t[1]!r}"
+        raise MagickError(msg)
 
     def parse_postfix():
         v = parse_primary()
@@ -1884,7 +1922,8 @@ def fx_eval(img, expr):
                 take()
                 nxt = take()
                 if nxt[0] != "sym":
-                    raise MagickError("expected channel after '.'")
+                    msg = "expected channel after '.'"
+                    raise MagickError(msg)
                 if isinstance(v, FXImg):
                     return v.ch.get(nxt[1], 0.0)
                 v = u.ch.get(nxt[1], 0.0)
@@ -1902,10 +1941,12 @@ def fx_eval(img, expr):
                 take()
                 ch = take()
                 if ch[0] != "sym":
-                    raise MagickError("expected channel name")
+                    msg = "expected channel name"
+                    raise MagickError(msg)
                 return base.ch.get(ch[1], 0.0)
             return base.ch.get("gray", 0)
-        raise MagickError("expected image symbol")
+        msg = "expected image symbol"
+        raise MagickError(msg)
 
     # patch parse_primary to route image symbols through parse_image
     _orig_primary = parse_primary
@@ -2086,7 +2127,8 @@ def compare_images(a, b, metric="RMSE"):
     if key == "MAX":
         m = float(np.abs(da - db).max())
         return m, f"{m:.10f}", None
-    raise MagickError(f"unsupported compare metric {metric!r}")
+    msg = f"unsupported compare metric {metric!r}"
+    raise MagickError(msg)
 
 
 # ------------------------------------------------------------ misc ops
@@ -2104,6 +2146,8 @@ def equalize_image(img):
         out = out[..., 0]
     return Image(clamp_u8(out * 255.0), img.meta)
 
+
+import contextlib
 
 from skimage import exposure as sk_exposure  # noqa: E402
 
@@ -2123,8 +2167,7 @@ def normalize_image(img):
 def posterize_image(img, levels):
     """-posterize: quantize each channel to N levels."""
     n = int(levels)
-    if n < 2:
-        n = 2
+    n = max(n, 2)
     step = QUANTUM / (n - 1) if n > 1 else QUANTUM
     arr = img.arr.astype(np.float32)
     q = np.round(arr / step) * step
@@ -2142,7 +2185,8 @@ def ordered_dither_image(img, dim=2):
         b = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], float)
         bayer = b
     else:
-        raise MagickError("ordered dither dimension must be 2/3/4")
+        msg = "ordered dither dimension must be 2/3/4"
+        raise MagickError(msg)
     h, w = img.h, img.w
     n = bayer.shape[0]
     mat = np.tile(bayer[:h, :w] if (h >= n and w >= n) else bayer, ((h + n - 1) // n, (w + n - 1) // n))[:h, :w]
@@ -2174,12 +2218,11 @@ def add_noise_image(img, kind, attenuate, state):
     elif k in ("random", "random-threshold"):
         noise = rng_.uniform(-25, 25, arr.shape)
     else:
-        raise MagickError(f"unknown noise type {kind!r}")
+        msg = f"unknown noise type {kind!r}"
+        raise MagickError(msg)
     if attenuate not in (None, ""):
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             noise *= float(attenuate)
-        except (TypeError, ValueError):
-            pass
     if img.c == 4:
         noise[..., 3] = 0.0  # never noise the alpha channel
     return Image(clamp_u8(arr + noise), img.meta)
@@ -2201,7 +2244,7 @@ def charcoal_image(img, radius, sigma):
     inv = 255 - edges.arr[..., 0]
     if sigma and float(sigma) > 0:
         inv = blur_image(Image(inv[:, :, None], img.meta), radius, sigma).arr[..., 0]
-    out = np.repeat(inv[:, :, None], img.c if img.c < 3 else 3, axis=2)
+    out = np.repeat(inv[:, :, None], min(3, img.c), axis=2)
     return Image(clamp_u8(out), img.meta)
 
 
@@ -2226,7 +2269,8 @@ def swizzle_image(img, spec):
         toks = [t for t in re.split(r"[xX,\s]+", s) if t]
     order = [{"R": 0, "G": 1, "B": 2, "A": 3, "K": 3, "O": 3, "C": 0, "M": 1, "Y": 2}.get(ch) for ch in toks]
     if not order or any(o is None for o in order) or len(order) < 2:
-        raise MagickError(f"bad swizzle {spec!r}")
+        msg = f"bad swizzle {spec!r}"
+        raise MagickError(msg)
     order = [o for o in order if o is not None]
     arr = img.arr
     if max(order) >= arr.shape[2]:
@@ -2313,6 +2357,7 @@ def floodfill_paint(img, target_color, fill_color, x, y, border=None, state=None
 
 from skimage.measure import label as sk_measure_label  # noqa: E402
 
+
 # ----------------------------------------------------------- option parser
 
 
@@ -2323,7 +2368,8 @@ class ArgStream:
 
     def next(self, what="value"):
         if self.i >= len(self.argv):
-            raise MagickError(f"missing {what}")
+            msg = f"missing {what}"
+            raise MagickError(msg)
         v = self.argv[self.i]
         self.i += 1
         return v
@@ -2339,11 +2385,13 @@ def split_geom(tok):
     """'WxH' -> (W, H) ints (either may be None via 'x' or '')."""
     m = re.fullmatch(r"(\d+)?x(\d+)?", str(tok).strip())
     if not m:
-        raise MagickError(f"bad WxH {tok!r}")
+        msg = f"bad WxH {tok!r}"
+        raise MagickError(msg)
     w = int(m.group(1)) if m.group(1) else None
     h = int(m.group(2)) if m.group(2) else None
     if w is None and h is None:
-        raise MagickError(f"bad WxH {tok!r}")
+        msg = f"bad WxH {tok!r}"
+        raise MagickError(msg)
     return w, h
 
 
@@ -2352,7 +2400,8 @@ def parse_radius_sigma(tok):
     s = str(tok)
     m = re.match(r"^([0-9.]*)(?:x([0-9.]*))?(?:[+].*)?$", s)
     if not m:
-        raise MagickError(f"bad radius/sigma {tok!r}")
+        msg = f"bad radius/sigma {tok!r}"
+        raise MagickError(msg)
     r = float(m.group(1)) if m.group(1) else 0.0
     sg = float(m.group(2)) if m.group(2) else 0.0
     return r, sg
@@ -2428,7 +2477,8 @@ def stack_apply(imgs, fn):
     image is reassembled — matching IM's single-shot -region semantics.
     """
     if not imgs:
-        raise MagickError("no image on stack")
+        msg = "no image on stack"
+        raise MagickError(msg)
     state = getattr(stack_apply, "_state", None)
     if state is None:
         imgs[-1] = fn(imgs[-1])
@@ -2530,8 +2580,9 @@ def op_channel(imgs, st, state):
     spec = str(st.next("-channel")).strip().lower()
     key = {"r": "r", "red": "r", "g": "g", "green": "g", "b": "b", "blue": "b", "a": "a", "alpha": "a", "opacity": "a", "c": "c", "cyan": "c", "m": "m", "magenta": "m", "y": "y", "yellow": "y", "k": "k", "black": "k", "gray": "gray", "grey": "gray", "all": "all", "rgb": "rgb", "rgba": "rgba", "cmy": "cmy", "cmyk": "cmyk"}.get(spec)
     if key is None:
-        raise MagickError(f"unknown channel spec {spec!r}")
-    if key == "all" or key == "rgba":
+        msg = f"unknown channel spec {spec!r}"
+        raise MagickError(msg)
+    if key in {"all", "rgba"}:
         state.channels = {0, 1, 2, 3}
     elif key == "rgb":
         state.channels = {0, 1, 2}
@@ -2544,7 +2595,7 @@ def op_channel(imgs, st, state):
         state.channels = {0, 1, 2}
     else:
         state.channels = {"r": {0}, "g": {1}, "b": {2}, "a": {3}}[key]
-    if key not in ("gray",):
+    if key != "gray":
         state.channel_gray = False
 
 
@@ -2636,7 +2687,8 @@ def op_distort(imgs, st, state):
     elif str(method).lower() == "swirl":
         stack_apply(imgs, lambda im: swirl_image(im, float(args)))
     else:
-        raise MagickError(f"unsupported -distort {method!r}")
+        msg = f"unsupported -distort {method!r}"
+        raise MagickError(msg)
 
 
 def op_shear(imgs, st, state):
@@ -2841,7 +2893,7 @@ def op_level_colors(imgs, st, state):
 
 
 def op_auto_level(imgs, st, state):
-    stack_apply(imgs, lambda im: auto_level(im))
+    stack_apply(imgs, auto_level)
 
 
 def op_equalize(imgs, st, state):
@@ -2876,12 +2928,12 @@ def op_monochrome(imgs, st, state):
 
 
 def op_threshold(imgs, st, state):
-    v, pct = parse_value(st.next("-threshold"))
+    v, _pct = parse_value(st.next("-threshold"))
     stack_apply(imgs, lambda im: threshold_image(im, v, state))
 
 
 def op_threshold_black(imgs, st, state):
-    v, pct = parse_value(st.next("-black-threshold"))
+    v, _pct = parse_value(st.next("-black-threshold"))
     stack_apply(imgs, lambda im: threshold_image(im, v, state, invert=False))
 
 
@@ -2934,7 +2986,8 @@ def op_alpha(imgs, st, state):
     elif action == "shape":
         stack_apply(imgs, lambda im: Image((np.dstack([im.to_gray().arr, im.to_gray().arr, im.to_gray().arr]) if False else np.repeat(channel_image(im, "a").arr, 3, axis=2)), im.meta))
     else:
-        raise MagickError(f"unsupported -alpha {action!r}")
+        msg = f"unsupported -alpha {action!r}"
+        raise MagickError(msg)
 
 
 def op_chop(imgs, st, state):
@@ -2960,7 +3013,8 @@ def op_shave(imgs, st, state):
         w, h = int(g.w or 0), int(g.h or 0)
         arr = im.arr
         if 2 * h >= im.h or 2 * w >= im.w:
-            raise MagickError("shave too big")
+            msg = "shave too big"
+            raise MagickError(msg)
         return Image(arr[h : im.h - h, w : im.w - w].copy(), im.meta)
 
     stack_apply(imgs, f)
@@ -3005,7 +3059,8 @@ def op_coalesce(imgs, st, state):
 
 def op_flatten(imgs, st, state):
     if not imgs:
-        raise MagickError("no images to flatten")
+        msg = "no images to flatten"
+        raise MagickError(msg)
     base = Image(np.full((max(i.h for i in imgs), max(i.w for i in imgs), 4), state.background, np.uint8))
     for im in imgs:
         base = composite_images(base, im, "Over", state)
@@ -3038,11 +3093,13 @@ def op_evaluate(imgs, st, state):
 
 
 def op_evaluate_sequence(imgs, st, state):
-    raise MagickError("-evaluate-sequence not supported")
+    msg = "-evaluate-sequence not supported"
+    raise MagickError(msg)
 
 
 def op_function(imgs, st, state):
-    raise MagickError("-function not supported")
+    msg = "-function not supported"
+    raise MagickError(msg)
 
 
 def op_noise(imgs, st, state):
@@ -3174,7 +3231,8 @@ def op_annotate(imgs, st, state):
 
 
 def op_caption(imgs, st, state):
-    raise MagickError("-caption not supported")
+    msg = "-caption not supported"
+    raise MagickError(msg)
 
 
 def op_thickness(imgs, st, state):
@@ -3227,7 +3285,8 @@ def op_trim_bench(imgs, st, state):
 
 
 def op_latLon_flat(imgs, st, state):
-    raise MagickError("unsupported option")
+    msg = "unsupported option"
+    raise MagickError(msg)
 
 
 def op_version(imgs, st, state):
@@ -3247,7 +3306,8 @@ def op_help(imgs, st, state):
 
 
 def op_preview(imgs, st, state):
-    raise MagickError("-preview not supported")
+    msg = "-preview not supported"
+    raise MagickError(msg)
 
 
 def op_help2(imgs, st, state):
@@ -3286,7 +3346,8 @@ def op_reverse(imgs, st, state):
 
 
 def op_hald_clut(imgs, st, state):
-    raise MagickError("-hald-clut not supported")
+    msg = "-hald-clut not supported"
+    raise MagickError(msg)
 
 
 def op_pingeof(imgs, st, state):
@@ -3313,10 +3374,12 @@ def cmd_convert(argv):
     """magick|convert inputs... [options] output"""
     state = CLIState()
     if not argv:
-        raise MagickError("usage: convert input [options] output", "usage")
+        msg = "usage: convert input [options] output"
+        raise MagickError(msg, "usage")
     out_path = argv[-1]
     if out_path.startswith("-") or out_path in ("(", ")"):
-        raise MagickError("missing output file", "usage")
+        msg = "missing output file"
+        raise MagickError(msg, "usage")
     src = argv[:-1]
     imgs = []
     apply_options(imgs, src, state)
@@ -3324,7 +3387,8 @@ def cmd_convert(argv):
         # output-only form: create from xc:/gradient: canvas
         imgs = [create_canvas("xc:white", state)] if state.size else []
     if not imgs:
-        raise MagickError("no input image", "usage")
+        msg = "no input image"
+        raise MagickError(msg, "usage")
     if len(imgs) > 1:
         imgs = [append_images(imgs, state, vertical=True)]
     write_image(out_path, imgs[0], state)
@@ -3349,7 +3413,7 @@ def cmd_identify(argv):
             verbose = True
             i += 1
             continue
-        if la in ("-ping",):
+        if la == "-ping":
             i += 1
             continue
         if la.startswith("-"):
@@ -3359,7 +3423,8 @@ def cmd_identify(argv):
         files.append(a)
         i += 1
     if not files:
-        raise MagickError("usage: identify file...", "usage")
+        msg = "usage: identify file..."
+        raise MagickError(msg, "usage")
     for path in files:
         img = read_image(path)
         img.meta["path"] = path
@@ -3419,13 +3484,14 @@ def cmd_mogrify(argv):
         files.append(a)
         i += 1
     if not files:
-        raise MagickError("usage: mogrify [options] file...", "usage")
+        msg = "usage: mogrify [options] file..."
+        raise MagickError(msg, "usage")
     for path in files:
         imgs = [read_image(path)]
         imgs[0].meta["path"] = path
         imgs[0].meta["filename"] = os.path.basename(path)
         apply_options(imgs, opt_args, state)
-        out = state.monopath and os.path.join(state.monopath, os.path.basename(path)) or path
+        out = (state.monopath and os.path.join(state.monopath, os.path.basename(path))) or path
         write_image(out, imgs[0], state)
     return 0
 
@@ -3449,7 +3515,8 @@ def cmd_composite(argv):
         files.append(a)
         i += 1
     if len(files) < 3:
-        raise MagickError("usage: composite [options] overlay base output", "usage")
+        msg = "usage: composite [options] overlay base output"
+        raise MagickError(msg, "usage")
     overlay, base, out = files[0], files[1], files[-1]
     ov = read_image(overlay)
     ba = read_image(base)
@@ -3507,7 +3574,8 @@ def cmd_montage(argv):
         inputs.append(a)
         i += 1
     if not inputs or out is None:
-        raise MagickError("usage: montage input... [-tile WxH] output", "usage")
+        msg = "usage: montage input... [-tile WxH] output"
+        raise MagickError(msg, "usage")
     imgs = [read_image(p) for p in inputs]
     res = montage_images(imgs, state)
     write_image(out, res, state)
@@ -3576,7 +3644,7 @@ def cmd_compare(argv):
         if la == "-fuzz":
             i += 2
             continue
-        if la in ("-write",):
+        if la == "-write":
             write_diff = True
             i += 2
             continue
@@ -3586,7 +3654,8 @@ def cmd_compare(argv):
         files.append(a)
         i += 1
     if len(files) < 2:
-        raise MagickError("usage: compare [-metric M] A B [diff]", "usage")
+        msg = "usage: compare [-metric M] A B [diff]"
+        raise MagickError(msg, "usage")
     a = read_image(files[0])
     b = read_image(files[1])
     diff_path = files[2] if len(files) > 2 else None

@@ -2,15 +2,22 @@
 from __future__ import annotations
 import argparse
 from collections import defaultdict
-from collections.abc import Iterator
 import multiprocessing as mp
 import os
 from pathlib import Path
 import textwrap
 import time
+from typing import TYPE_CHECKING
 
 import libcst as cst
-from rich.console import Console
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from rich.console import Console
+
+
 # fmt: off
 
 OUT_DIR: Path = Path("output")

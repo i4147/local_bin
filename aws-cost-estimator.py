@@ -16,6 +16,8 @@ import re
 import sys
 import tempfile
 from typing import Any
+
+
 # fmt: off
 
 try:
@@ -52,10 +54,12 @@ def iter_pages(api: Any, operation: str, **kwargs: Any):
 def parse_month_period(value: str) -> tuple[dt.date, dt.date]:
     match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})", value)
     if not match:
-        raise ValueError("Period must be START:END using YYYY-MM-DD dates (END is exclusive).")
+        msg = "Period must be START:END using YYYY-MM-DD dates (END is exclusive)."
+        raise ValueError(msg)
     start, end = (dt.date.fromisoformat(x) for x in match.groups())
     if start.day != 1 or end.day != 1 or start >= end:
-        raise ValueError("Use month boundaries, e.g. 2026-10-01:2026-11-01.")
+        msg = "Use month boundaries, e.g. 2026-10-01:2026-11-01."
+        raise ValueError(msg)
     return start, end
 
 
@@ -126,7 +130,7 @@ def resource_creation_date(session: boto3.Session, region: str, resource_id: str
             items = result.get("NatGateways", [])
             date = items[0].get("CreateTime") if items else None
             return date.strftime("%Y-%m-%d") if date else None
-        if resource_id.startswith("db-") or resource_id.startswith("database-"):
+        if resource_id.startswith(("db-", "database-")):
             rds = client(session, "rds", region)
             for page in iter_pages(rds, "describe_db_instances"):
                 for db in page.get("DBInstances", []):

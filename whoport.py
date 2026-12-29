@@ -10,6 +10,7 @@ Linux-only, Python 3.11+, standard library only.
 
 from __future__ import annotations
 import argparse
+import contextlib
 from dataclasses import dataclass
 import datetime as dt
 import http.client
@@ -23,6 +24,8 @@ import sys
 import time
 from typing import Any
 from urllib.parse import quote
+
+
 # fmt: off
 
 TCP_STATES: dict[str, str] = {"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "07": "CLOSE", "08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING", "0C": "NEW_SYN_RECV"}
@@ -163,10 +166,8 @@ def read_process(pid: int) -> dict[str, Any]:
     except OSError:
         pass
 
-    try:
+    with contextlib.suppress(OSError):
         result["cwd"] = os.readlink(f"{PROC}/{pid}/cwd")
-    except OSError:
-        pass
 
     status = _read_text(f"{PROC}/{pid}/status")
     if status:
@@ -323,7 +324,7 @@ def _duration(started_at: str | None) -> str | None:
 
 def format_result(row: dict[str, Any]) -> str:
     process = row.get("process") or {}
-    lines = [f":{row['port']}  {row['protocol'].upper()} {row['state']}  " f"pid {row['pid'] if row['pid'] is not None else 'unknown'}  " f"{process.get('name') or 'unknown'}"]
+    lines = [(f":{row['port']}  {row['protocol'].upper()} {row['state']}  " f"pid {row['pid'] if row['pid'] is not None else 'unknown'}  " f"{process.get('name') or 'unknown'}")]
     if process.get("cwd"):
         lines.append(f"  cwd      {process['cwd']}")
     if process.get("cmd"):

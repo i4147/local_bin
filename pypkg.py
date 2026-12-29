@@ -14,6 +14,8 @@ import sysconfig
 import tempfile
 from typing import Any, Iterable, Optional
 import zipfile
+
+
 # fmt: off
 
 PROTECTED: set[str] = {"pip", "setuptools", "pkg-resources", "wheel", "distutils-hack", "sitecustomize", "usercustomize", "_virtualenv"}
@@ -69,7 +71,8 @@ def site_dir() -> str:
         cand = os.path.join(prefix, "lib", ver, "site-packages")
         if os.path.isdir(cand):
             return cand
-    raise SystemExit(f"could not locate a system site dir (sysconfig gave {p!r})")
+    msg = f"could not locate a system site dir (sysconfig gave {p!r})"
+    raise SystemExit(msg)
 
 
 def is_binary(fname: str) -> bool:
@@ -268,8 +271,7 @@ def read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, di
                         first = line.split(",")[0].replace("\\", "/").split("/")[0]
                         if not first or first.startswith("..") or first.endswith((".dist-info", ".egg-info", ".data")):
                             continue
-                        if first.endswith(".py"):
-                            first = first[:-3]
+                        first = first.removesuffix(".py")
                         tops.add(first)
         except OSError:
             pass
@@ -297,7 +299,8 @@ def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict
     try:
         entries = sorted(os.listdir(sd))
     except OSError as e:
-        raise SystemExit(f"cannot list site dir {sd}: {e}")
+        msg = f"cannot list site dir {sd}: {e}"
+        raise SystemExit(msg)
 
     # Track how many distinct normalized top-level entries belong to each distribution
     dist_top_entries: dict[str, set[str]] = {}
@@ -493,7 +496,8 @@ def select_from_file(path: str, allp: list[dict[str, Any]], reverse: bool = Fals
         with open(path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
     except OSError as e:
-        raise SystemExit(f"cannot read {path}: {e}")
+        msg = f"cannot read {path}: {e}"
+        raise SystemExit(msg)
     where = pylibs_dir() if reverse else site_dir()
     chosen: list[dict[str, Any]] = []
     for line in lines:
@@ -720,7 +724,8 @@ def revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_ru
                         continue
                     arc = info.filename.replace("\\", "/").lstrip("/")
                     if not arc or ".." in arc.split("/"):
-                        raise RuntimeError(f"unsafe archive member path: {info.filename!r}")
+                        msg = f"unsafe archive member path: {info.filename!r}"
+                        raise RuntimeError(msg)
                     top_targets.add(arc.split("/", 1)[0])
                     dest = os.path.join(stage, arc)
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -971,9 +976,8 @@ def _main() -> int:
                 ok_count += 1
                 if site_cache is not None and not dry_run:
                     site_cache["failed"].pop(pkg["name"], None)
-            else:
-                if site_cache is not None and not dry_run:
-                    site_cache["failed"][pkg["name"]] = pkg["fp"]
+            elif site_cache is not None and not dry_run:
+                site_cache["failed"][pkg["name"]] = pkg["fp"]
         if site_cache is not None:
             save_cache(cpath, data, dry_run=dry_run)
         print(f"\nDone: {ok_count}/{len(chosen)} repacked.")
@@ -1006,9 +1010,8 @@ def _main() -> int:
                 ok_count += 1
                 if site_cache is not None and not dry_run:
                     site_cache["failed"].pop(pkg["name"], None)
-            else:
-                if site_cache is not None and not dry_run:
-                    site_cache["failed"][pkg["name"]] = pkg["fp"]
+            elif site_cache is not None and not dry_run:
+                site_cache["failed"][pkg["name"]] = pkg["fp"]
 
         if site_cache is not None:
             save_cache(cpath, data, dry_run=dry_run)

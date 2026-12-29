@@ -32,7 +32,6 @@ import argparse
 from array import array
 import base64
 from collections import Counter
-from collections.abc import Iterable, Sequence
 import contextlib
 from enum import StrEnum
 import fcntl
@@ -47,11 +46,17 @@ import sys
 import termios
 import time
 import tty
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import xml.etree.ElementTree as ET
 import zlib
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()

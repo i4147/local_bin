@@ -8,19 +8,7 @@ No subprocess / os.system is used.
 """
 
 from __future__ import annotations
-from markdown_it import MarkdownIt
-from bs4 import BeautifulSoup
-from bs4 import Comment
-from bs4 import Doctype
-from markdownify import markdownify
-from bs4 import NavigableString
-from bs4 import Tag
-from rich.console import Console
-from rich.markdown import Markdown
-from rich.theme import Theme
-from dh import atomic_write
 import argparse
-from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from dataclasses import dataclass
 from enum import IntEnum
@@ -38,11 +26,25 @@ import select
 import shutil
 from string import Template
 import sys
-from typing import Any, Final, Literal, NoReturn, TypeAlias
+from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, TypeAlias
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from bs4 import BeautifulSoup, Comment, Doctype, NavigableString, Tag
+from dh import atomic_write
+from markdown_it import MarkdownIt
+from markdownify import markdownify
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.theme import Theme
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+
 # fmt: off
 
 try:
@@ -1371,7 +1373,7 @@ def clean_html(text: str) -> tuple[str, str]:
         try:
 
             soup = BeautifulSoup(text, "html.parser")
-            for node in soup.find_all(string=lambda s,: isinstance(s, (Comment, Doctype))):
+            for node in soup.find_all(string=lambda s: isinstance(s, (Comment, Doctype))):
                 node.extract()
             for node in soup.find_all(list(_SKIP_TAGS)):
                 node.decompose()

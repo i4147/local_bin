@@ -7,7 +7,6 @@ Unified compression / decompression CLI.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Sequence
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,10 +20,16 @@ import shutil
 import sys
 import tarfile
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -629,7 +634,7 @@ def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
     if not root.is_dir():
         logger.error(f"Not a directory: {root}")
         return 1
-    subdirs = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")), key=lambda p, : p.name.lower())
+    subdirs = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")), key=lambda p : p.name.lower())
     if not subdirs:
         print(f"No non-hidden top-level subdirectories found in: {root}")
         return 0

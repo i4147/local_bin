@@ -1,9 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from libcst.helpers import get_full_name_for_node
-from libcst.metadata import ExpressionContext
-from libcst.metadata import MetadataWrapper
-from loguru import logger
 import argparse
 import contextlib
 from dataclasses import dataclass, field
@@ -21,7 +17,17 @@ from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
 from libcst import CSTTransformer, CSTVisitor, RemovalSentinel
-from libcst.metadata import ExpressionContextProvider, ParentNodeProvider, PositionProvider
+from libcst.helpers import get_full_name_for_node
+from libcst.metadata import (
+    ExpressionContext,
+    ExpressionContextProvider,
+    MetadataWrapper,
+    ParentNodeProvider,
+    PositionProvider,
+)
+from loguru import logger
+
+
 # fmt: off
 
 PROG: str = "cleanimports"
@@ -347,7 +353,7 @@ def _analyze_source(source: str, filename: str) -> _FileResult:
             unused.append(_UnusedImport(line=info.line, name=bound))
         if names_to_remove:
             removals[(info.line, info.col)] = names_to_remove
-    unused.sort(key=lambda u,: (u.line, u.name))
+    unused.sort(key=lambda u: (u.line, u.name))
     result.unused = unused
     if not removals:
         return result
@@ -411,7 +417,7 @@ def _walk_py(root: Path, excludes: Any) -> Iterator[Path]:
 
 def _walk_dir(directory: Path, excludes: Any):
     try:
-        entries = sorted(directory.iterdir(), key=lambda p,: p.name)
+        entries = sorted(directory.iterdir(), key=lambda p: p.name)
     except OSError:
         return
     for entry in entries:

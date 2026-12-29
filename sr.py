@@ -15,7 +15,6 @@ Examples:
 from __future__ import annotations
 import argparse
 from collections import deque
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 import fnmatch
 import json
@@ -25,12 +24,19 @@ import re
 import shutil
 import sys
 import tempfile
+from typing import TYPE_CHECKING
 
 from loguru import logger
 from rich.console import Console
 from rich.prompt import Confirm
 from rich.table import Table
 from rich.text import Text
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
 # fmt: off
 
 logger.remove()

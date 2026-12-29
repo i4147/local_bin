@@ -27,20 +27,22 @@ positions, magic trailing commas, ...)
 """
 
 from __future__ import annotations
-import tomllib
-
 import argparse
+import contextlib
+from dataclasses import dataclass
 import difflib
 import hashlib
 import io
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tokenize
-from dataclasses import dataclass
-from pathlib import Path
+import tomllib
 from typing import Dict, Iterator, List, Optional, Tuple
+
+
 # fmt: off
 
 # =============================================================================
@@ -69,7 +71,7 @@ class FormatError(Exception):
 class FormatCache:
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = path or Path(".black-cache.json")
-        self.data: Dict[str, dict] = {}
+        self.data: dict[str, dict] = {}
         if self.path.exists():
             try:
                 self.data = json.loads(self.path.read_text())
@@ -96,10 +98,8 @@ class FormatCache:
         self.data[str(file.resolve())] = {"version": version, "mtime": st.st_mtime, "size": st.st_size, "hash": content_hash}
 
     def save(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.path.write_text(json.dumps(self.data, indent=2))
-        except OSError:
-            pass
 
 
 # =============================================================================
@@ -107,14 +107,14 @@ class FormatCache:
 # =============================================================================
 
 
-def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
+def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]:
     try:
         result = subprocess.run(["git", "diff", "--unified=0", git_ref, "--", str(file)], capture_output=True, text=True, timeout=5, check=False)
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
     if result.returncode != 0:
         return None
-    ranges: List[Tuple[int, int]] = []
+    ranges: list[tuple[int, int]] = []
     for line in result.stdout.splitlines():
         m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
         if m:
@@ -184,18 +184,14 @@ def _should_space(prev, curr, prev_prev, paren_depth, bracket_stack) -> bool:
                 return False
             if ps in ("return", "yield", "not", "and", "or", "if", "while", "assert"):
                 return False
-        if cs in ("*", "**") and ps in ("(", ","):
-            return False
-        return True
+        return not (cs in ("*", "**") and ps in ("(", ","))
     if ps in BINARY_WORDS or cs in BINARY_WORDS:
         return True
     if pt == tokenize.NAME and ct == tokenize.NAME:
         return True
     if pt == tokenize.NAME and ct in (tokenize.NUMBER, tokenize.STRING):
         return True
-    if pt in (tokenize.NUMBER, tokenize.STRING) and ct == tokenize.NAME:
-        return True
-    return False
+    return bool(pt in (tokenize.NUMBER, tokenize.STRING) and ct == tokenize.NAME)
 
 
 def format_source(src: str, config: Config) -> str:
@@ -205,11 +201,11 @@ def format_source(src: str, config: Config) -> str:
     except tokenize.TokenError as e:
         raise FormatError(str(e))
 
-    out: List[str] = []
+    out: list[str] = []
     indent_stack = [0]
-    line_buf: List[str] = []
+    line_buf: list[str] = []
     paren_depth = 0
-    bracket_stack: List[str] = []
+    bracket_stack: list[str] = []
     prev_tok = None
     prev_prev = None
     at_line_start = True
@@ -260,7 +256,7 @@ def format_source(src: str, config: Config) -> str:
                 current_stmt_indent = ind
 
     for tok in tokens:
-        ttype, tstr, tstart, tend, tline = tok
+        ttype, tstr, _tstart, _tend, _tline = tok
 
         if ttype == tokenize.ENCODING:
             continue
@@ -393,7 +389,7 @@ def load_config(path: Path) -> Config:
 VERSION = "mini-black-1.0.0"
 
 
-def _iter_py_files(paths: List[Path]) -> Iterator[Path]:
+def _iter_py_files(paths: list[Path]) -> Iterator[Path]:
     for p in paths:
         if p.is_file() and p.suffix == ".py":
             yield p
@@ -404,7 +400,7 @@ def _iter_py_files(paths: List[Path]) -> Iterator[Path]:
                 yield f
 
 
-def process_file(path: Path, config: Config, cache: Optional[FormatCache], check_only: bool) -> Tuple[bool, bool]:
+def process_file(path: Path, config: Config, cache: Optional[FormatCache], check_only: bool) -> tuple[bool, bool]:
     """Return (changed, errored)."""
     try:
         original = path.read_text(encoding="utf-8")
@@ -441,13 +437,13 @@ def process_file(path: Path, config: Config, cache: Optional[FormatCache], check
     return changed, False
 
 
-def _apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]]) -> str:
+def _apply_ratchet(original: str, formatted: str, ranges: list[tuple[int, int]]) -> str:
     """Only apply formatted lines inside the ratchet ranges."""
     orig_lines = original.splitlines(keepends=True)
     new_lines = formatted.splitlines(keepends=True)
     if len(orig_lines) != len(new_lines):
         return original  # Conservative: line counts drifted, skip
-    out: List[str] = []
+    out: list[str] = []
     for i, (o, n) in enumerate(zip(orig_lines, new_lines), start=1):
         if any(start <= i < end for start, end in ranges):
             out.append(n)
@@ -456,9 +452,9 @@ def _apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]])
     return "".join(out)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="mini-black")
-    parser.add_argument("paths", nargs="*", default=[Path(".")])
+    parser.add_argument("paths", nargs="*", default=[Path()])
     parser.add_argument("--check", action="store_true", help="Exit 1 if changes are needed; don't write")
     parser.add_argument("--diff", action="store_true", help="Print a unified diff to stdout")
     parser.add_argument("--line-length", type=int, default=None)

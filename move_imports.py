@@ -8,19 +8,20 @@ Standard library only, so there is nothing to build on Termux.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import difflib
 import io
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import tokenize
-from pathlib import Path
+
+
 # fmt: off
 
 NEVER_MOVE = {"os", "sys", "pathlib", "__future__"}

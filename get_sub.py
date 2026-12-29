@@ -30,6 +30,8 @@ from loguru import logger
 import rarfile
 import requests
 from requests import exceptions
+
+
 # fmt: off
 
 logger.remove()
@@ -198,7 +200,7 @@ def compute_subtitle_score(video_detail: dict[str, Any], subname: str, match_epi
         elif sub_title != "":
             return -1
     elif video_name == sub_title:
-        if season != sub_season or episode != sub_episode and match_episode:
+        if season != sub_season or (episode != sub_episode and match_episode):
             return -1
         else:
             score += 1

@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
-from collections.abc import Callable, Iterator
 import contextlib
 from dataclasses import dataclass
 import os
@@ -13,9 +12,16 @@ import sqlite3
 import struct
 import sys
 import time
+from typing import TYPE_CHECKING
 import zlib
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+
 # fmt: off
 
 logger.remove()
@@ -211,7 +217,8 @@ def _decode_chunk(blob: bytes) -> list[str]:
     offset = _HEADER_STRUCT.size
     payload_end = offset + expected_payload_len
     if payload_end > len(decompressed):
-        raise ValueError("corrupt chunk payload length")
+        msg = "corrupt chunk payload length"
+        raise ValueError(msg)
 
     paths: list[str] = []
     prev_bytes = b""
@@ -266,10 +273,7 @@ def _chunk_might_match(filter_blob: bytes, per_pattern: list[list[tuple[int, int
     raw_filter = zlib.decompress(filter_blob)
     if len(raw_filter) != expected_bytes:
         return True
-    for pairs in per_pattern:
-        if all(_has_bit(raw_filter, b1) and _has_bit(raw_filter, b2) for b1, b2 in pairs):
-            return True
-    return False
+    return any(all(_has_bit(raw_filter, b1) and _has_bit(raw_filter, b2) for b1, b2 in pairs) for pairs in per_pattern)
 
 
 def cmd_updatedb(args: argparse.Namespace) -> None:

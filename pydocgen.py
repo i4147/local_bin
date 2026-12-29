@@ -8,7 +8,6 @@ libcst.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 import importlib
 import inspect
@@ -17,10 +16,17 @@ from multiprocessing import get_context
 import os
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
 from dh import SKIP_DIRS, atomic_write
 import libcst as cst
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()

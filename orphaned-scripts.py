@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tokenize
 from typing import Iterable
+
+
 # fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", "build", "dist", ".tox", ".mypy_cache"}
@@ -159,7 +161,7 @@ def reference_category(path: Path) -> str:
         return "Makefile/justfile reference"
     if "readme" in name or p.startswith("docs/") or "/docs/" in p:
         return "documentation reference"
-    if name in {"dockerfile"} or name.startswith("dockerfile."):
+    if name == "dockerfile" or name.startswith("dockerfile."):
         return "Dockerfile reference"
     return "repository caller/reference"
 
@@ -278,7 +280,7 @@ def binary_signals(script: Script, repo: Path) -> list[Evidence]:
                     continue
                 # Gather likely command names from RUN steps and CI command lines.
                 if name.startswith("dockerfile"):
-                    stripped = re.sub(r"^RUN\s+", "", stripped, flags=re.I)
+                    stripped = re.sub(r"^RUN\s+", "", stripped, flags=re.IGNORECASE)
                 try:
                     words = shlex.split(stripped)
                 except ValueError:
@@ -314,14 +316,14 @@ def date_signals(script: Script) -> list[Evidence]:
 def self_declared_signals(script: Script) -> list[Evidence]:
     result: list[Evidence] = []
     for number, line in enumerate(script.text.splitlines()[:10], 1):
-        if re.search(r"\b(?:TODO|FIXME)\b|sys\.exit\s*\(", line, re.I):
+        if re.search(r"\b(?:TODO|FIXME)\b|sys\.exit\s*\(", line, re.IGNORECASE):
             result.append(Evidence("self-declared", f"one-off marker in first 10 lines: {line.strip()[:200]}", script.rel, number))
     return result
 
 
 def maintained_tool_guard(script: Script) -> bool:
     first = script.text[:5000]
-    return (script.language == "Python" and "#!/usr/bin/env" in first and "argparse" in first and bool(re.search(r"\b(?:usage|examples?|options?)\b", first, re.I)))
+    return (script.language == "Python" and "#!/usr/bin/env" in first and "argparse" in first and bool(re.search(r"\b(?:usage|examples?|options?)\b", first, re.IGNORECASE)))
 
 
 def significant_tokens(script: Script) -> tuple[list[str], int]:
@@ -547,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).expanduser().resolve()
     roots = [Path(p) for p in args.paths] + [Path(p) for p in args.root]
     if not roots:
-        roots = [Path(".")]
+        roots = [Path()]
     scripts = discover_scripts(repo, roots)
     history_files = [Path(p).expanduser() for p in args.history]
     duplicates = analyze(repo, scripts, history_files)

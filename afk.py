@@ -4,6 +4,7 @@ import argparse
 import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 from dataclasses import asdict, dataclass, field
 import difflib
 import fnmatch
@@ -23,6 +24,8 @@ from typing import Any, Iterable
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
+
+
 # fmt: off
 
 VERSION: str = "2.0.0"
@@ -163,10 +166,8 @@ def atomic_write(path: Path, data: bytes) -> None:
             os.fsync(handle.fileno())
         os.replace(temporary, path)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temporary)
-        except OSError:
-            pass
         raise
 
 
@@ -230,9 +231,8 @@ class UsageVisitor(ast.NodeVisitor):
         if node is None:
             return
         for child in ast.walk(node):
-            if isinstance(child, ast.Constant):
-                if isinstance(child.value, str):
-                    self.add_text(child.value)
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                self.add_text(child.value)
 
     def visit_Name(self, node: cst.Name) -> None:
         if isinstance(node.ctx, (ast.Load, ast.Del)):
@@ -532,7 +532,8 @@ def process_file(path: Path, cfg: Any) -> FileResult:
     try:
         stats = path.stat()
         if stats.st_size > cfg.max_file_size:
-            raise ValueError("File exceeds maximum size")
+            msg = "File exceeds maximum size"
+            raise ValueError(msg)
 
         data = path.read_bytes()
         source, encoding = decode_source(data)
@@ -671,7 +672,8 @@ def apply_results(results: list[Any], cfg: Any, cache: dict[str, Any]):
         try:
             original = path.read_bytes()
             if sha256(original) != result.sha256:
-                raise RuntimeError("File changed after analysis; refusing to overwrite")
+                msg = "File changed after analysis; refusing to overwrite"
+                raise RuntimeError(msg)
             new_bytes = result.modified_source.encode(result.encoding)
 
             if backup_root:

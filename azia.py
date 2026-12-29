@@ -43,6 +43,8 @@ import sys
 import tempfile
 import tokenize
 from typing import Any, Callable, Iterable, Sequence
+
+
 # fmt: off
 
 try:
@@ -113,14 +115,15 @@ def discover(root: Path, exclude_tests: bool, warn: Any) -> tuple[dict[str, Mod]
 def load_merged(path: Path) -> Path:
     """Stage a '# File: <relpath>' dump into a temp package directory."""
     text = path.read_text(encoding="utf-8")
-    heads = list(re.finditer(r"^#[ \t]*File:[ \t]*(.+?)[ \t]*$", text, re.M))
+    heads = list(re.finditer(r"^#[ \t]*File:[ \t]*(.+?)[ \t]*$", text, re.MULTILINE))
     if not heads:
-        raise Error("no '# File: <path>' headers found in merged file")
+        msg = "no '# File: <path>' headers found in merged file"
+        raise Error(msg)
     items = []
     for i, m in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
         body = text[m.end() : end]
-        body = body[2:] if body.startswith("\r\n") else body[1:] if body.startswith("\n") else body
+        body = body[2:] if body.startswith("\r\n") else body.removeprefix("\n")
         items.append((m.group(1).replace("\\", "/").lstrip("./"), body))
     tops = {r.split("/")[0] for r, _ in items if "/" in r}
     top_is_pkg = len(tops) == 1 and all("/" in r for r, _ in items) and f"{next(iter(tops))}/__init__.py" in dict(items)
@@ -559,13 +562,14 @@ class Flattener:
             try:
                 m.tree = ast.parse(m.src, filename=m.rel)
             except SyntaxError as exc:
-                raise Error(f"syntax error in {m.rel}: {exc}") from exc
+                msg = f"syntax error in {m.rel}: {exc}"
+                raise Error(msg) from exc
             self.info[mk] = info = Info(m)
             names, imps, glob, _ = walk_scope(m.tree.body)
             for n in ast.walk(m.tree):
                 if isinstance(n, ast.Global):
                     glob.update(n.names)
-            info.defs = {n: "var" for n in names | glob}
+            info.defs = dict.fromkeys(names | glob, "var")
             info.top_ids = {id(s) for s in m.tree.body if isinstance(s, (ast.Import, ast.ImportFrom))}
             for imp in imps:
                 self._register(mk, info, imp, id(imp) in info.top_ids)
@@ -813,7 +817,7 @@ class Flattener:
                 chunks.append((mk, cur))
 
         run(self.root)
-        for k in sorted(self.mods, key=lambda k,: (k == self.main_key, k)):
+        for k in sorted(self.mods, key=lambda k: (k == self.main_key, k)):
             run(k)
         return chunks
 
@@ -833,8 +837,8 @@ class Flattener:
                     f = self.ext_rename.get((mk, it[2]), it[2]) if it[2] else None
                     lines.add((it[1], f"import {it[1]}" + (f" as {f}" if f else "")))
         lines |= {("sys", "import sys"), ("types", "import types")}
-        std = sorted((x for x in lines if x[0].split(".")[0] in STDLIB), key=lambda x,: (x[0].lower(), x[1]))
-        third = sorted((x for x in lines if x[0].split(".")[0] not in STDLIB), key=lambda x,: (x[0].lower(), x[1]))
+        std = sorted((x for x in lines if x[0].split(".")[0] in STDLIB), key=lambda x: (x[0].lower(), x[1]))
+        third = sorted((x for x in lines if x[0].split(".")[0] not in STDLIB), key=lambda x: (x[0].lower(), x[1]))
         groups = []
         if future:
             groups.append(["from __future__ import " + ", ".join(sorted(future))])
@@ -851,7 +855,8 @@ class Flattener:
             try:
                 s = raw.decode("utf-8")
                 if "\x00" in s:
-                    raise UnicodeDecodeError("utf-8", b"", 0, 1, "nul")
+                    msg = "utf-8"
+                    raise UnicodeDecodeError(msg, b"", 0, 1, "nul")
                 text[name] = s
             except UnicodeDecodeError:
                 binary[name] = base64.b64encode(raw).decode("ascii")
@@ -944,7 +949,7 @@ def resource_path(name):
         else:
             if self.root_all_bad:
                 self.warn("root __all__ is not a static list; recomputing exports")
-            cand = [n for n in self.public_names(self.root)]
+            cand = list(self.public_names(self.root))
             for s in root.stars:
                 cand += self.public_names(s)
             cand = list(dict.fromkeys(cand))
@@ -976,7 +981,7 @@ def resource_path(name):
         return "\n\n\n".join(out)
 
     def _ns_pairs(self):
-        return {k: v for k, v in self.ns_var.items()}
+        return dict(self.ns_var.items())
 
     def entry_text(self) -> tuple[str, list[Any]] | None:
         pick = body = None
@@ -1051,7 +1056,7 @@ def resource_path(name):
             banner, nodes = entry
             parts.append(banner + unparse(nodes))
         text = "\n\n\n".join(p for p in parts if p.strip()) + "\n"
-        if "Path(" in text and mod_fn and not re.search(r"^from pathlib import .*\bPath\b", text, re.M):
+        if "Path(" in text and mod_fn and not re.search(r"^from pathlib import .*\bPath\b", text, re.MULTILINE):
             text = re.sub(r"(\nimport sys\n)", "\nfrom pathlib import Path\\1", text, count=1)
         return text
 
@@ -1148,7 +1153,8 @@ def make_modernizer(passes: str) -> Callable[..., Any]:
     wanted = [p.strip() for p in passes.split(",") if p.strip()]
     bad = [p for p in wanted if p not in ("six", "ospath")]
     if bad:
-        raise Error(f"unknown modernize pass {bad}; valid: six, ospath")
+        msg = f"unknown modernize pass {bad}; valid: six, ospath"
+        raise Error(msg)
 
     def run(tree: ast.AST) -> ast.AST:
         if "ospath" in wanted:
@@ -1229,12 +1235,13 @@ else:
 
 def build_bundle(root: Path, mods: dict[str, Any], data: dict[str, Any], opts: dict[str, Any], warn: Any) -> str:
     files = {}
-    for mk, m in mods.items():
+    for m in mods.values():
         src = m.src
         try:
             tree = ast.parse(src, filename=m.rel)
         except SyntaxError as exc:
-            raise Error(f"syntax error in {m.rel}: {exc}") from exc
+            msg = f"syntax error in {m.rel}: {exc}"
+            raise Error(msg) from exc
         if opts.get("strip"):
             if opts.get("strip_docstrings"):
                 strip_docstrings(tree)
@@ -1249,13 +1256,15 @@ def build_bundle(root: Path, mods: dict[str, Any], data: dict[str, Any], opts: d
         try:
             s = raw.decode("utf-8")
             if "\x00" in s:
-                raise UnicodeDecodeError("utf-8", b"", 0, 1, "nul")
+                msg = "utf-8"
+                raise UnicodeDecodeError(msg, b"", 0, 1, "nul")
             files[rel] = ("t", s)
         except UnicodeDecodeError:
             files[rel] = ("b", base64.b64encode(raw).decode("ascii"))
     pkg = root.name
     if "__init__.py" not in files:
-        raise Error("package has no __init__.py")
+        msg = "package has no __init__.py"
+        raise Error(msg)
     entry = None
     if "__main__.py" in files:
         entry = ("main",)
@@ -1304,7 +1313,8 @@ def verify(root: Path, out: Path) -> bool:
             env = dict(os.environ, PYTHONPATH=str(path))
             p = subprocess.run([sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120)
             if p.returncode:
-                raise Error(f"import of {pkg} failed from {path}:\n{p.stderr.strip()[-1500:]}")
+                msg = f"import of {pkg} failed from {path}:\n{p.stderr.strip()[-1500:]}"
+                raise Error(msg)
             return json.loads(p.stdout.strip().splitlines()[-1])
 
         orig = run(root.parent)
@@ -1359,14 +1369,17 @@ def main(argv: list[str] | None = None) -> int:
             if len(cands) == 1:
                 root = cands[0]
             else:
-                raise Error(f"{root} is not a package (no __init__.py); pass the package directory itself")
+                msg = f"{root} is not a package (no __init__.py); pass the package directory itself"
+                raise Error(msg)
         if not root.name.isidentifier():
-            raise Error(f"package directory name {root.name!r} is not a valid identifier")
+            msg = f"package directory name {root.name!r} is not a valid identifier"
+            raise Error(msg)
         mods, data = discover(root, args.exclude_tests, warn)
         if args.no_data:
             data = {}
         if root.name not in mods:
-            raise Error("no __init__.py module found")
+            msg = "no __init__.py module found"
+            raise Error(msg)
         opts = {"strip": args.strip, "strip_docstrings": args.no_docstrings}
         if args.modernize:
             opts["transform"] = make_modernizer(args.modernize)

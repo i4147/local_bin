@@ -24,6 +24,7 @@ import types
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 import warnings
 
+
 # fmt: off
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input
@@ -394,7 +395,7 @@ class DebugEngine:
         sys.stdout = OutStream(self.out, 0)
         sys.stderr = OutStream(self.out, 1)
         sys.stdin = InStream(self)
-        builtins.input = cast(Any, self._input)
+        builtins.input = cast("Any", self._input)
         sys.argv = [self.fname] + self.args
         sys.path.insert(0, self.pdir or os.getcwd())
         self.mod = types.ModuleType("__main__")

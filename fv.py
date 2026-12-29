@@ -15,16 +15,21 @@ import sys
 import textwrap
 import time
 import tomllib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import argcomplete
 from loguru import logger
 from pygments import highlight
 from pygments.formatters import Terminal256Formatter
-from pygments.lexer import Lexer
 from pygments.lexers import TextLexer, get_lexer_for_filename
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
+
+
+if TYPE_CHECKING:
+    from pygments.lexer import Lexer
+
+
 # fmt: off
 
 __version__: str = "2.1.0"
@@ -74,27 +79,32 @@ class Options:
 def positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
-        raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
+        msg = f"must be >= 1, got {value}"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 
 def non_negative_int(value: str) -> int:
     number = int(value)
     if number < 0:
-        raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
+        msg = f"must be >= 0, got {value}"
+        raise argparse.ArgumentTypeError(msg)
     return number
 
 
 def parse_range(spec: str) -> tuple[int | None, int | None]:
     start_text, sep, end_text = spec.partition(":")
     if not sep:
-        raise argparse.ArgumentTypeError("expected START:END, e.g. 10:50 or 10: or :50")
+        msg = "expected START:END, e.g. 10:50 or 10: or :50"
+        raise argparse.ArgumentTypeError(msg)
     start = int(start_text) if start_text else None
     end = int(end_text) if end_text else None
     if start is not None and start < 1:
-        raise argparse.ArgumentTypeError("line numbers start at 1")
+        msg = "line numbers start at 1"
+        raise argparse.ArgumentTypeError(msg)
     if start is not None and end is not None and end < start:
-        raise argparse.ArgumentTypeError("END must be greater than or equal to START")
+        msg = "END must be greater than or equal to START"
+        raise argparse.ArgumentTypeError(msg)
     return start, end
 
 

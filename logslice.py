@@ -12,14 +12,17 @@ from collections import Counter, deque
 import concurrent.futures
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import itertools
 import json
+import os
 from pathlib import Path
 import re
 import sys
 from typing import Any, Callable, Iterable
 import warnings
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-import os
+
+
 # fmt: off
 
 READ_BUFFER: int = 4 * 1024 * 1024
@@ -163,7 +166,8 @@ def detect_format(path: Path, tz: timezone | ZoneInfo, year: int) -> tuple[Patte
                 sample.append(line.rstrip(b"\r\n"))
 
     if not sample:
-        raise ValueError(f"{path}: file is empty or has no non-empty sample lines")
+        msg = f"{path}: file is empty or has no non-empty sample lines"
+        raise ValueError(msg)
 
     scores: list[tuple[Pattern, int]] = []
     for pattern in PATTERNS:
@@ -172,7 +176,8 @@ def detect_format(path: Path, tz: timezone | ZoneInfo, year: int) -> tuple[Patte
 
     best, count = max(scores, key=lambda item: (item[1], item[0].specificity))
     if count == 0:
-        raise ValueError(f"{path}: no supported timestamp format found in the first {len(sample)} non-empty lines")
+        msg = f"{path}: no supported timestamp format found in the first {len(sample)} non-empty lines"
+        raise ValueError(msg)
     return best, sample, sorted(scores, key=lambda item: (item[1], item[0].specificity), reverse=True)
 
 
@@ -185,7 +190,7 @@ def _to_utc(value: datetime) -> datetime:
 def parse_boundary(text: str, *, pattern: Pattern, tz: timezone | ZoneInfo, year: int, reference: datetime | None = None, default_date: date | None = None) -> datetime:
     """Parse an ISO timestamp, a time of day, or a signed relative duration."""
 
-    relative = re.fullmatch(r"([+-])(\d+(?:\.\d+)?)([smhd])", text.strip(), re.I)
+    relative = re.fullmatch(r"([+-])(\d+(?:\.\d+)?)([smhd])", text.strip(), re.IGNORECASE)
     if relative:
         amount = float(relative.group(2))
         unit = relative.group(3).lower()
@@ -206,7 +211,8 @@ def parse_boundary(text: str, *, pattern: Pattern, tz: timezone | ZoneInfo, year
         # Try the detected parser for formats such as syslog or CLF.
         result = parse_with(pattern, text.encode(), tz, year)
     if result is None:
-        raise ValueError(f"cannot parse time boundary: {text!r}")
+        msg = f"cannot parse time boundary: {text!r}"
+        raise ValueError(msg)
     return _to_utc(result)
 
 
@@ -371,7 +377,8 @@ def _make_tz(value: str | None) -> timezone | ZoneInfo:
     try:
         return ZoneInfo(value)
     except ZoneInfoNotFoundError as exc:
-        raise argparse.ArgumentTypeError(f"unknown timezone: {value}") from exc
+        msg = f"unknown timezone: {value}"
+        raise argparse.ArgumentTypeError(msg) from exc
 
 
 def _print_stats(histogram: Counter) -> None:
@@ -450,7 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         paths = [Path(name) for name in args.files]
         for path in paths:
             if not path.is_file():
-                raise ValueError(f"not a readable file: {path}")
+                msg = f"not a readable file: {path}"
+                raise ValueError(msg)
 
         # With no --tz, naive values are interpreted as UTC rather than local time.
         # Warn because that choice can affect the requested window.
@@ -464,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
             sorted_sample = True
             sample_timestamps = [parse_with(pattern, line, tz, args.assume_year) for line in sample]
             valid = [ts for ts in sample_timestamps if ts is not None]
-            for first, second in zip(valid, valid[1:]):
+            for first, second in itertools.pairwise(valid):
                 if _to_utc(second) < _to_utc(first):
                     sorted_sample = False
                     break
@@ -485,7 +493,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.until:
             upper = parse_boundary(args.until, pattern=detections[0][1], tz=tz, year=args.assume_year, reference=lower, default_date=assumed_date)
         if lower is not None and upper is not None and upper < lower:
-            raise ValueError("--until is earlier than --since")
+            msg = "--until is earlier than --since"
+            raise ValueError(msg)
 
         for path, pattern, sample, _scores, _sorted, matches in detections:
             print(f"{path}: detected: {pattern.name} ({matches}/{len(sample)} sample lines)", file=sys.stderr)

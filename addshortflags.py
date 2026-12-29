@@ -20,6 +20,8 @@ from typing import Any, Iterator
 
 from dh import SKIP_DIRS
 import libcst as cst
+
+
 # fmt: off
 
 __version__: str = "0.3.0"
@@ -386,7 +388,7 @@ class _ShortFlagTransformer(cst.CSTTransformer):
             insertions.append((idx, new_arg))
             self.added += 1
 
-        for idx, new_arg in sorted(insertions, key=lambda item,: item[0], reverse=True):
+        for idx, new_arg in sorted(insertions, key=lambda item: item[0], reverse=True):
             new_args.insert(idx, new_arg)
 
         return node.with_changes(args=new_args)
@@ -533,19 +535,22 @@ def _verify_transform(original_src: str, transformed_src: str, mode: str = "add"
     if mode == "add":
         lost = orig_flags - new_flags
         if lost:
-            raise ValueError(f"lost flags after transform: {sorted(lost)}")
+            msg = f"lost flags after transform: {sorted(lost)}"
+            raise ValueError(msg)
     elif mode in ("fresh", "strip"):
         orig_longs = {f for f in orig_flags if f.startswith("--")}
         new_longs = {f for f in new_flags if f.startswith("--")}
         lost_longs = orig_longs - new_longs
         if lost_longs:
-            raise ValueError(f"lost long flags: {sorted(lost_longs)}")
+            msg = f"lost long flags: {sorted(lost_longs)}"
+            raise ValueError(msg)
         if mode == "strip":
             orig_shorts = {f for f in orig_flags if not f.startswith("--")}
             new_shorts = {f for f in new_flags if not f.startswith("--")}
             spurious = new_shorts - orig_shorts
             if spurious:
-                raise ValueError(f"unexpected new short flags: {sorted(spurious)}")
+                msg = f"unexpected new short flags: {sorted(spurious)}"
+                raise ValueError(msg)
 
     if mode == "add":
         added_flags = new_flags - orig_flags
@@ -556,10 +561,12 @@ def _verify_transform(original_src: str, transformed_src: str, mode: str = "add"
                     continue
                 head, sep, tail = flag.partition("/")
                 if sep and tail != f"--no-{head[2:]}":
-                    raise ValueError(f"unexpected new flag: {flag!r}")
+                    msg = f"unexpected new flag: {flag!r}"
+                    raise ValueError(msg)
                 if head.startswith("--") and head in param_longs:
                     continue
-                raise ValueError(f"unexpected new flag: {flag!r}")
+                msg = f"unexpected new flag: {flag!r}"
+                raise ValueError(msg)
 
 
 # --------------------------------------------------------------------------- #

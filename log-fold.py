@@ -35,12 +35,14 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import time
 from typing import Any, Iterator, Optional
-import os
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -198,7 +200,7 @@ class Template:
 
 
 class Node:
-    __slots__ = ("depth", "digit", "children", "templates")
+    __slots__ = ("children", "depth", "digit", "templates")
 
     def __init__(self, depth: int = 0, digit: Optional[int] = None) -> None:
         self.depth = depth
@@ -412,7 +414,8 @@ def load_baseline(path: Path) -> set[str]:
         return {item["template"] if isinstance(item, dict) else str(item) for item in data}
     if isinstance(data, dict) and "templates" in data:
         return {t["template"] for t in data["templates"]}
-    raise ValueError(f"Unrecognised baseline format: {path}")
+    msg = f"Unrecognised baseline format: {path}"
+    raise ValueError(msg)
 
 
 def save_baseline(path: Path, templates: list[Template]) -> None:

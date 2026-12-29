@@ -24,6 +24,8 @@ python
 """
 
 from __future__ import annotations
+
+
 # fmt: off
 
 """
@@ -50,6 +52,7 @@ import sys
 
 import libcst as cst
 
+
 INDENT_STYLES = {"hard": "\t", "soft4": "    ", "soft2": "  "}
 
 
@@ -70,7 +73,8 @@ def reindentCode(source: str, inTabSymbol: str, outTabSymbol: str, cleanTrailing
     try:
         module = cst.parse_module(source)
     except cst.ParserSyntaxError as exc:
-        raise ValueError(f"Invalid Python source: {exc}") from exc
+        msg = f"Invalid Python source: {exc}"
+        raise ValueError(msg) from exc
 
     if cleanTrailingTabsAndSpaces:
         module = module.visit(TrailingWhitespaceCleaner())
@@ -91,7 +95,8 @@ def reindentFile(filePath, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces
         result = reindentCode(source, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces)
 
     except (ValueError, UnicodeError) as exc:
-        raise ValueError(f"While processing file {filePath}:\n{exc}") from exc
+        msg = f"While processing file {filePath}:\n{exc}"
+        raise ValueError(msg) from exc
 
     outPath = Path(outputOverride) if outputOverride else filePath
 
@@ -142,7 +147,7 @@ def main():
 
     files: list[Path] = []
     seenFiles: set[Path] = set()
-    for inPath in args.paths or [Path(".")]:
+    for inPath in args.paths or [Path()]:
         if inPath.is_dir():
             candidates: list[Path] = sorted(inPath.rglob("*.py"))
         elif inPath.is_file():

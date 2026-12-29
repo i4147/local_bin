@@ -8,7 +8,6 @@ extraction.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Generator
 from contextlib import contextmanager
 import gzip
 import io
@@ -19,7 +18,7 @@ from pathlib import Path
 import shutil
 import sys
 import tarfile
-from typing import Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 import zipfile
 
 from loguru import logger
@@ -27,6 +26,12 @@ import lz4.block
 import lz4.frame
 import py7zr
 import zstandard
+
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+
 # fmt: off
 
 logger.remove()

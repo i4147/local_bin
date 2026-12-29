@@ -26,6 +26,8 @@ from typing import Iterable
 
 from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.woff2 import WOFF2FlavorData  # noqa: F401  (ensures woff2 support)
+
+
 # fmt: off
 
 # --------------------------------------------------------------------------- #

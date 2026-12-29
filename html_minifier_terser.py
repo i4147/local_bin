@@ -17,6 +17,8 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -298,7 +300,8 @@ def _config(path: Path):
         return {}
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise HTMLMinifierError("config file must contain a JSON object")
+        msg = "config file must contain a JSON object"
+        raise HTMLMinifierError(msg)
     return data
 
 
@@ -319,7 +322,8 @@ def _options(args: Any) -> Options:
     try:
         return Options(**data)
     except TypeError as e:
-        raise HTMLMinifierError(f"invalid option: {e}") from e
+        msg = f"invalid option: {e}"
+        raise HTMLMinifierError(msg) from e
 
 
 def _files(args: Any) -> list[Path]:

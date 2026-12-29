@@ -24,6 +24,8 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
 # fmt: off
 
 
@@ -47,17 +49,21 @@ def parse_duration(value: Any, *, default: float | None = None) -> float:
     if value is None:
         if default is not None:
             return default
-        raise ValueError("duration is required")
+        msg = "duration is required"
+        raise ValueError(msg)
     if isinstance(value, (int, float)):
         if value < 0:
-            raise ValueError("duration cannot be negative")
+            msg = "duration cannot be negative"
+            raise ValueError(msg)
         return float(value)
     if not isinstance(value, str):
-        raise ValueError(f"invalid duration: {value!r}")
+        msg = f"invalid duration: {value!r}"
+        raise ValueError(msg)
 
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*", value)
     if not match:
-        raise ValueError(f"invalid duration: {value!r}")
+        msg = f"invalid duration: {value!r}"
+        raise ValueError(msg)
     amount = float(match.group(1))
     unit = match.group(2) or "s"
     return amount * {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
@@ -72,7 +78,8 @@ def _config_error(check: dict[str, Any], index: int, exc: Exception) -> Result:
 def _required(check: dict[str, Any], key: str) -> Any:
     value = check.get(key)
     if value is None or value == "":
-        raise ValueError(f"missing required field {key!r}")
+        msg = f"missing required field {key!r}"
+        raise ValueError(msg)
     return value
 
 
@@ -83,7 +90,8 @@ def _check_timeout(check: dict[str, Any]) -> float:
 def _expect(check: dict[str, Any]) -> dict[str, Any]:
     value = check.get("expect", {})
     if not isinstance(value, dict):
-        raise ValueError("'expect' must be a table")
+        msg = "'expect' must be a table"
+        raise ValueError(msg)
     return value
 
 
@@ -115,7 +123,8 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
     parsed = urllib.parse.urlsplit(url)
     host = parsed.hostname
     if not host:
-        raise ValueError("HTTPS URL has no hostname")
+        msg = "HTTPS URL has no hostname"
+        raise ValueError(msg)
     port = parsed.port or 443
 
     context = ssl.create_default_context()
@@ -127,7 +136,8 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
         with context.wrap_socket(raw, server_hostname=sni or host) as conn:
             cert = conn.getpeercert()
             if not cert:
-                raise ssl.SSLError("peer did not provide a certificate")
+                msg = "peer did not provide a certificate"
+                raise ssl.SSLError(msg)
             not_after = ssl.cert_time_to_seconds(cert["notAfter"])
 
     return (not_after - time.time()) / 86400
@@ -160,7 +170,8 @@ def _resolve_headers(raw_headers: Any) -> dict[str, str]:
     if raw_headers is None:
         return {}
     if not isinstance(raw_headers, dict):
-        raise ValueError("'headers' must be a table")
+        msg = "'headers' must be a table"
+        raise ValueError(msg)
 
     result: dict[str, str] = {}
     for key, raw_value in raw_headers.items():
@@ -170,10 +181,12 @@ def _resolve_headers(raw_headers: Any) -> dict[str, str]:
         if match:
             env_name = match.group(1)
             if env_name not in os.environ:
-                raise ValueError(f"environment variable {env_name!r} is not set")
+                msg = f"environment variable {env_name!r} is not set"
+                raise ValueError(msg)
             value = os.environ[env_name]
         elif re.search(r"\$\{ENV:", value):
-            raise ValueError(f"invalid environment reference in header {key!r}")
+            msg = f"invalid environment reference in header {key!r}"
+            raise ValueError(msg)
         result[str(key)] = value
     return result
 
@@ -186,16 +199,19 @@ def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
     expect = _expect(check)
     tls_cfg = check.get("tls", {})
     if not isinstance(tls_cfg, dict):
-        raise ValueError("'tls' must be a table")
+        msg = "'tls' must be a table"
+        raise ValueError(msg)
 
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("'url' must be an absolute http:// or https:// URL")
+        msg = "'url' must be an absolute http:// or https:// URL"
+        raise ValueError(msg)
 
     headers = _resolve_headers(check.get("headers"))
     retries = int(check.get("retries", 3))
     if retries < 1 or retries > 10:
-        raise ValueError("'retries' must be between 1 and 10")
+        msg = "'retries' must be between 1 and 10"
+        raise ValueError(msg)
 
     start = time.monotonic()
     last_error: str | None = None
@@ -238,13 +254,13 @@ def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
             if not re.search(str(stdout_matches), body.decode("utf-8", "replace")):
                 problems.append(f"body does not match {stdout_matches!r}")
         except re.error as exc:
-            raise ValueError(f"invalid expect.stdout_matches regex: {exc}") from exc
+            msg = f"invalid expect.stdout_matches regex: {exc}"
+            raise ValueError(msg) from exc
 
     max_ms = expect.get("max_ms")
-    if max_ms is not None and request_latency_ms is not None:
-        if request_latency_ms > float(max_ms):
-            status = "warn"
-            problems.append(f"slow response ({request_latency_ms:.0f} ms > {max_ms} ms)")
+    if max_ms is not None and request_latency_ms is not None and request_latency_ms > float(max_ms):
+        status = "warn"
+        problems.append(f"slow response ({request_latency_ms:.0f} ms > {max_ms} ms)")
 
     if status_code >= 400:
         problems.append(f"HTTP {status_code}")
@@ -330,7 +346,8 @@ def _run_command(check: dict[str, Any]) -> Result:
             if not re.search(str(pattern), stdout):
                 problems.append(f"stdout does not match {pattern!r}")
         except re.error as exc:
-            raise ValueError(f"invalid expect.stdout_matches regex: {exc}") from exc
+            msg = f"invalid expect.stdout_matches regex: {exc}"
+            raise ValueError(msg) from exc
 
     max_ms = expect.get("max_ms")
     if max_ms is not None and elapsed > float(max_ms):
@@ -349,7 +366,8 @@ def _run_ping(check: dict[str, Any]) -> Result:
     host = str(_required(check, "host"))
     count = int(check.get("count", 3))
     if count < 1 or count > 20:
-        raise ValueError("'count' must be between 1 and 20")
+        msg = "'count' must be between 1 and 20"
+        raise ValueError(msg)
 
     # Linux and macOS both support -c. -W units differ, but these bounds keep
     # the subprocess from hanging indefinitely on either platform.
@@ -366,7 +384,7 @@ def _run_ping(check: dict[str, Any]) -> Result:
 
     elapsed = (time.monotonic() - started) * 1000
     output = completed.stdout
-    loss_match = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", output, re.I)
+    loss_match = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", output, re.IGNORECASE)
     rtt_match = re.search(r"=\s*([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+)\s*ms", output)
     if completed.returncode != 0 or not loss_match:
         detail = output.strip().splitlines()[-1] if output.strip() else "host unreachable"
@@ -388,7 +406,8 @@ def _run_ping(check: dict[str, Any]) -> Result:
 def _run_check(check: dict[str, Any], index: int, insecure: bool, sni: str | None, now: float) -> Result:
     try:
         if not isinstance(check, dict):
-            raise ValueError("each [[check]] entry must be a table")
+            msg = "each [[check]] entry must be a table"
+            raise ValueError(msg)
         kind = str(_required(check, "kind")).lower()
         # Validate name early for consistent per-check config errors.
         _required(check, "name")
@@ -405,7 +424,8 @@ def _run_check(check: dict[str, Any], index: int, insecure: bool, sni: str | Non
         if kind == "udp":
             name = str(check["name"])
             return Result(name, "udp", "unknown", None, "UDP cannot be reliably probed; use a handshake file or TCP fallback")
-        raise ValueError(f"unsupported check kind {kind!r}")
+        msg = f"unsupported check kind {kind!r}"
+        raise ValueError(msg)
     except (KeyError, TypeError, ValueError, OSError) as exc:
         return _config_error(check if isinstance(check, dict) else {}, index, exc)
 

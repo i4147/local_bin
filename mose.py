@@ -70,8 +70,11 @@ Notes:
 from __future__ import annotations
 import argparse
 from collections import deque
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, replace as _dc_replace
+from dataclasses import (
+    dataclass,
+    field,
+    replace as _dc_replace,
+)
 import fnmatch
 from html import escape as _hesc
 import json
@@ -83,13 +86,19 @@ import sys
 import tarfile
 import tempfile
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -505,7 +514,7 @@ def lex_python(src: str, exact: Any):
             while i < n and src[i] != "\n":
                 i += 1
             continue
-        if c == '"' or c == "'":
+        if c in {'"', "'"}:
             end, nl = _scan_py_string(src, i)
             toks.append(("STR", line))
             line += nl
@@ -583,7 +592,8 @@ def lex_source(src: str, lang: str, exact: Any):
         return lex_generic(src, exact)
     conf = LANGS.get(lang)
     if conf is None:
-        raise MoseError(f"unknown language: {lang!r}")
+        msg = f"unknown language: {lang!r}"
+        raise MoseError(msg)
     return lex_c_like(src, conf, exact)
 
 
@@ -748,7 +758,8 @@ def scan_dir(corpus: Any, root: str | Path, subdir: str | None, opts: Any, table
     """Append every source file under root/subdir to the corpus."""
     base = (Path(root) / subdir) if subdir else Path(root)
     if not base.is_dir():
-        raise MoseError(f'directory not found: "{base}"')
+        msg = f'directory not found: "{base}"'
+        raise MoseError(msg)
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         cur = Path(dirpath)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".") and not _is_excluded(str((cur / d).relative_to(base)), opts))
@@ -801,7 +812,8 @@ def parse_remote(url: str) -> RemoteSpec:
     url = _normalize_git_url(url)
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ("http", "https") or not u.netloc:
-        raise MoseError(f"unsupported URL: {url}")
+        msg = f"unsupported URL: {url}"
+        raise MoseError(msg)
     host = u.netloc.split("@")[-1].split(":")[0].lower()
     host = host.removeprefix("www.")
     path = u.path.strip("/")
@@ -809,7 +821,8 @@ def parse_remote(url: str) -> RemoteSpec:
     if host in ("github.com", "codeload.github.com", "raw.githubusercontent.com"):
         m = re.match(r"^([^/]+)/([^/]+?)(?:\.git)?" r"(?:/(tree|blob|commits?)/([^/]+)((?:/.*)?))?$", path)
         if not m:
-            raise MoseError(f"cannot parse GitHub URL: {url}")
+            msg = f"cannot parse GitHub URL: {url}"
+            raise MoseError(msg)
         owner, repo, kind, ref, rest = m.groups()
         subdir = rest.lstrip("/") if kind == "tree" and rest else ""
         single = rest.lstrip("/") if kind == "blob" and rest else ""
@@ -831,7 +844,8 @@ def parse_remote(url: str) -> RemoteSpec:
     if host == "bitbucket.org":
         m = re.match(r"^([^/]+)/([^/]+?)(?:\.git)?" r"(?:/src/([^/]+)((?:/.*)?))?$", path)
         if not m:
-            raise MoseError(f"cannot parse Bitbucket URL: {url}")
+            msg = f"cannot parse Bitbucket URL: {url}"
+            raise MoseError(msg)
         owner, repo, ref, rest = m.groups()
         subdir = rest.lstrip("/") if rest else ""
         ref = frag or ref or ""
@@ -840,7 +854,8 @@ def parse_remote(url: str) -> RemoteSpec:
         return RemoteSpec("bitbucket", project, ref, subdir, "", label)
     if re.search(r"\.(zip|tar|tgz)(?:[?#].*)?$", path) or re.search(r"\.tar\.(?:gz|bz2|xz)$", path):
         return RemoteSpec("archive", url, "", "", "", Path(path).name or host)
-    raise MoseError(f"unsupported repository host {host!r}; supported: github.com, gitlab.com, " "bitbucket.org, or a direct .zip/.tar archive URL")
+    msg = f"unsupported repository host {host!r}; supported: github.com, gitlab.com, " "bitbucket.org, or a direct .zip/.tar archive URL"
+    raise MoseError(msg)
 
 
 def _archive_url(spec: Any):
@@ -860,7 +875,8 @@ def _raw_file_url(spec: Any) -> str:
         return f"https://raw.githubusercontent.com/{p}/{r}/{f}"
     if spec.provider == "gitlab":
         return f"https://gitlab.com/{p}/-/raw/{r}/{f}"
-    raise MoseError(f"raw file not supported for {spec.provider}")
+    msg = f"raw file not supported for {spec.provider}"
+    raise MoseError(msg)
 
 
 def _fetch_json(url: str, timeout: int = 15):
@@ -900,11 +916,14 @@ def _download(url: str, dest_path: str | Path, opts: Any) -> int:
                         raise MoseError("download larger than %d MB: %s" % (MAX_ARCHIVE_BYTES >> 20, url))
                     out.write(chunk)
     except urllib.error.HTTPError as e:
-        raise MoseError(f"HTTP {e.code} while fetching {url}")
+        msg = f"HTTP {e.code} while fetching {url}"
+        raise MoseError(msg)
     except urllib.error.URLError as e:
-        raise MoseError(f"cannot fetch {url} ({e.reason})")
+        msg = f"cannot fetch {url} ({e.reason})"
+        raise MoseError(msg)
     except (OSError, TimeoutError) as e:
-        raise MoseError(f"cannot fetch {url} ({e})")
+        msg = f"cannot fetch {url} ({e})"
+        raise MoseError(msg)
     return got
 
 
@@ -914,11 +933,14 @@ def _download_bytes(url: str, opts: Any, cap: int = MAX_FILE_BYTES * 8) -> bytes
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = resp.read(cap + 1)
     except urllib.error.HTTPError as e:
-        raise MoseError(f"HTTP {e.code} while fetching {url}")
+        msg = f"HTTP {e.code} while fetching {url}"
+        raise MoseError(msg)
     except urllib.error.URLError as e:
-        raise MoseError(f"cannot fetch {url} ({e.reason})")
+        msg = f"cannot fetch {url} ({e.reason})"
+        raise MoseError(msg)
     if len(data) > cap:
-        raise MoseError(f"remote file too large: {url}")
+        msg = f"remote file too large: {url}"
+        raise MoseError(msg)
     return data
 
 
@@ -939,7 +961,8 @@ def _safe_extract_zip(zpath: Any, dest: str | Path) -> None:
                 continue
             total += info.file_size
             if total > MAX_ARCHIVE_BYTES:
-                raise MoseError("archive too large when decompressed")
+                msg = "archive too large when decompressed"
+                raise MoseError(msg)
             target = Path(dest, *parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, target.open("wb") as out:
@@ -961,7 +984,8 @@ def _safe_extract_tar(tpath: str | Path, dest: str | Path) -> None:
                 continue
             total += m.size
             if total > MAX_ARCHIVE_BYTES:
-                raise MoseError("archive too large when decompressed")
+                msg = "archive too large when decompressed"
+                raise MoseError(msg)
             fsrc = tf.extractfile(m)
             if fsrc is None:
                 continue
@@ -1002,7 +1026,8 @@ def load_remote(spec_str: str, opts: Any, table: TokenTable, tmpdirs: list[Any])
         lang = opts.language or EXT_LANG.get(Path(name).suffix.lower()) or "generic"
         corpus = Corpus(label=_remote_label(rs), kind="git")
         if not _add_text_file(corpus, name, text, lang, opts, table):
-            raise MoseError(f"remote file {rs.label} has too few tokens to compare")
+            msg = f"remote file {rs.label} has too few tokens to compare"
+            raise MoseError(msg)
         return corpus
     refs = [rs.ref] if rs.ref else []
     if not refs:
@@ -1030,7 +1055,8 @@ def load_remote(spec_str: str, opts: Any, table: TokenTable, tmpdirs: list[Any])
             last_err = e
             zpath = None
     if zpath is None or archive_url is None:
-        raise MoseError("could not download {} ({})".format(rs.label, last_err or "no ref"))
+        msg = "could not download {} ({})".format(rs.label, last_err or "no ref")
+        raise MoseError(msg)
     if not opts.quiet:
         print(f"ok, got {_fmt_bytes(zpath.stat().st_size)}", file=sys.stderr)
     extract_dir = Path(workdir) / "x"
@@ -1043,7 +1069,8 @@ def load_remote(spec_str: str, opts: Any, table: TokenTable, tmpdirs: list[Any])
         else:
             _safe_extract_zip(zpath, extract_dir)
     except (zipfile.BadZipFile, tarfile.TarError, OSError) as e:
-        raise MoseError(f"cannot extract archive from {archive_url} ({e})")
+        msg = f"cannot extract archive from {archive_url} ({e})"
+        raise MoseError(msg)
     base = _strip_root(extract_dir)
     if rs.subdir:
         cand = base / rs.subdir
@@ -1053,11 +1080,13 @@ def load_remote(spec_str: str, opts: Any, table: TokenTable, tmpdirs: list[Any])
             lang = file_language(name, opts) or "generic"
             _add_disk_file(corpus, str(cand), name, lang, opts, table)
             if not corpus.files:
-                raise MoseError(f"remote file {rs.label}/{rs.subdir} has too few tokens")
+                msg = f"remote file {rs.label}/{rs.subdir} has too few tokens"
+                raise MoseError(msg)
             return corpus
         base = cand
         if not Path(base).is_dir():
-            raise MoseError(f'subdirectory "{rs.subdir}" not found in {rs.label}')
+            msg = f'subdirectory "{rs.subdir}" not found in {rs.label}'
+            raise MoseError(msg)
     corpus = Corpus(label=_remote_label(rs), kind="git")
     scan_dir(corpus, base, None, opts, table)
     if not corpus.files:
@@ -1077,19 +1106,23 @@ def load_corpus(spec: str, opts: Any, table: TokenTable, tmpdirs: Any):
         corpus = Corpus(label=spec.rstrip("/\\") or spec, kind="dir")
         scan_dir(corpus, spec, None, opts, table)
         if not corpus.files:
-            raise MoseError(f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)')
+            msg = f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)'
+            raise MoseError(msg)
         return corpus
     spec_path = Path(spec)
     if spec_path.is_file():
         lang = file_language(spec_path.name, opts)
         if lang is None:
-            raise MoseError(f'unrecognized source file "{spec}"; use -l LANG or --include')
+            msg = f'unrecognized source file "{spec}"; use -l LANG or --include'
+            raise MoseError(msg)
         corpus = Corpus(label=spec_path.name, kind="file")
         _add_disk_file(corpus, str(spec_path.resolve()), spec_path.name, lang, opts, table)
         if not corpus.files:
-            raise MoseError(f'file "{spec}" has too few tokens to compare')
+            msg = f'file "{spec}" has too few tokens to compare'
+            raise MoseError(msg)
         return corpus
-    raise MoseError(f'path not found: "{spec}"')
+    msg = f'path not found: "{spec}"'
+    raise MoseError(msg)
 
 
 @dataclass

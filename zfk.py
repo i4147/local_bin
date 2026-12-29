@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
-from collections.abc import Iterator, Sequence
 import contextlib
 from dataclasses import asdict, dataclass, field, replace
 import difflib
@@ -22,7 +21,13 @@ import sys
 import tempfile
 import time
 import tokenize
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+
 # fmt: off
 
 VERSION: str = "2.0.0"
@@ -585,7 +590,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
         analysis.edits.append(StmtEdit(start=(node.lineno, node.col_offset), end=(node.end_lineno, node.end_col_offset), aliases=tuple(aliases), alias_bounds=tuple(_alias_bound(node, alias) for alias in node.names), drop_all=drop_all, drop_names=drop_names, sole=sole))
         for alias in unused:
             analysis.findings.append(Finding(node.lineno, display, _alias_bound(node, alias), True, None))
-    analysis.findings.sort(key=lambda item,: item.lineno)
+    analysis.findings.sort(key=lambda item: item.lineno)
     return analysis
 
 
@@ -602,7 +607,7 @@ class LineIndex:
     per lookup instead of re-encoding at every cut.
     """
 
-    __slots__ = ("starts", "text", "line_count")
+    __slots__ = ("line_count", "starts", "text")
 
     def __init__(self, source: str) -> None:
         self.text = source
@@ -797,7 +802,7 @@ def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None, st
     li = LineIndex(source)
     plain: list[tuple[int, int]] = []
     replacements: list[tuple[int, int, str]] = []
-    for edit in sorted(edits, key=lambda item,: (item.start[0], item.start[1])):
+    for edit in sorted(edits, key=lambda item: (item.start[0], item.start[1])):
         for start, end, replacement in _cut_spans(source, edit, li):
             if replacement is None:
                 if start < end:
@@ -807,7 +812,7 @@ def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None, st
     if not plain and not replacements:
         return None, "nothing to remove"
     spans = [(start, end, "") for start, end in _collapse_whole_lines(source, _merge_spans(plain), li)] + replacements
-    spans.sort(key=lambda item,: (item[0], item[1]), reverse=True)
+    spans.sort(key=lambda item: (item[0], item[1]), reverse=True)
     result = source
     for start, end, replacement in spans:
         if start < 0 or end > len(result) or start > end:

@@ -86,7 +86,6 @@ import pitchblack assert pitchblack.format_source("x=1") == "x = 1 "
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 import difflib
@@ -95,6 +94,8 @@ import os
 import re
 import sys
 import tokenize
+
+
 # fmt: off
 
 __version__ = "1.0.0"
@@ -215,7 +216,7 @@ def normalize_string(text: str, verbatim_body: bool = False) -> str:
 
 
 class T:
-    __slots__ = ("type", "text", "raw", "row")
+    __slots__ = ("raw", "row", "text", "type")
 
     def __init__(self, type_: int, text: str, raw: str, row: int):
         self.type = type_
@@ -225,7 +226,7 @@ class T:
 
 
 class Unit:
-    __slots__ = ("kind", "tokens", "comment", "indent", "row", "raw_start", "raw_end", "passthrough", "starts_def", "starts_class", "is_decorator", "is_cont", "after_decorator", "is_import", "is_from", "is_docstring", "is_module_docstring", "lines")
+    __slots__ = ("after_decorator", "comment", "indent", "is_cont", "is_decorator", "is_docstring", "is_from", "is_import", "is_module_docstring", "kind", "lines", "passthrough", "raw_end", "raw_start", "row", "starts_class", "starts_def", "tokens")
 
     def __init__(self, kind: str):
         self.kind = kind
@@ -304,7 +305,7 @@ def build_units(src: str, src_lines: list) -> list:
 
     for tok in gen:
         tt = tok.type
-        if tt == tokenize.INDENT or tt == tokenize.DEDENT:
+        if tt in (tokenize.INDENT, tokenize.DEDENT):
             continue
         if tt in FSTRING_START_TYPES:
             start_pos = tok.start
@@ -392,7 +393,7 @@ def build_units(src: str, src_lines: list) -> list:
 
 
 class Brk:
-    __slots__ = ("open", "close", "kind", "items", "trailing", "subscript", "is_call", "has_for")
+    __slots__ = ("close", "has_for", "is_call", "items", "kind", "open", "subscript", "trailing")
 
     def __init__(self, open_: str):
         self.open = open_
@@ -444,10 +445,7 @@ def parse_nodes(tokens: list) -> list:
 
 
 def nodes_forced(nodes: list) -> bool:
-    for n in nodes:
-        if isinstance(n, Brk) and brk_forced(n):
-            return True
-    return False
+    return any(isinstance(n, Brk) and brk_forced(n) for n in nodes)
 
 
 def nodes_is_generator(nodes: list) -> bool:
@@ -485,7 +483,7 @@ def atom_kind(t: T) -> str:
 
 
 class R:
-    __slots__ = ("parts", "prev", "pk", "pp", "stack", "in_lambda", "attach", "eq_attach", "prev_first", "count", "first")
+    __slots__ = ("attach", "count", "eq_attach", "first", "in_lambda", "parts", "pk", "pp", "prev", "prev_first", "stack")
 
     def __init__(self):
         self.parts: list = []
@@ -532,11 +530,11 @@ class R:
             if cur in ("-", "+", "~", "*", "**"):
                 self.attach = True
             return ""
-        if kind == "close" or kind == "comma" or cur in (",", ";"):
+        if kind in {"close", "comma"} or cur in (",", ";"):
             return ""
         stack = self.stack
         stop = stack[-1] if stack else ""
-        if kind == "op" or kind == "open":
+        if kind in {"op", "open"}:
             if cur == ".":
                 # `1 .real` must keep its space: `1.real` would be a float.
                 return " " if pk == "number" else ""
@@ -729,7 +727,7 @@ def split_tree(nodes: list, indent: int, width: int):
         prefix, brk, idx, tail = forced_c[0]
     else:
         fitting = [c for c in scored if indent + len(c[0]) <= width]
-        pool = fitting if fitting else scored
+        pool = fitting or scored
         prefix, brk, idx, tail = pool[-1]
     head = " " * indent + prefix
     lines = [head]
@@ -1069,7 +1067,8 @@ def format_source(src: str, line_length=None, sort_imports: bool = False, pyi: b
     try:
         ast.parse(src)
     except SyntaxError as e:
-        raise CannotFormat(f"cannot parse: {e.msg} (line {e.lineno}, offset {e.offset})") from None
+        msg = f"cannot parse: {e.msg} (line {e.lineno}, offset {e.offset})"
+        raise CannotFormat(msg) from None
     result = src
     for _ in range(3):
         nxt = format_once(result, line_length, sort_imports, pyi)
@@ -1077,12 +1076,14 @@ def format_source(src: str, line_length=None, sort_imports: bool = False, pyi: b
             try:
                 ast.parse(nxt)
             except SyntaxError as e:
-                raise CannotFormat(f"produced unparseable output at line {e.lineno}: {e.msg}") from None
+                msg = f"produced unparseable output at line {e.lineno}: {e.msg}"
+                raise CannotFormat(msg) from None
             if bom:
                 nxt = "\ufeff" + nxt
             return nxt
         result = nxt
-    raise CannotFormat("formatter did not reach a fixed point after 3 passes")
+    msg = "formatter did not reach a fixed point after 3 passes"
+    raise CannotFormat(msg)
 
 
 # ---------------------------------------------------------------------------

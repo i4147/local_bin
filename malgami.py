@@ -5,6 +5,7 @@ A package-based, source code amalgamater.
 """
 
 from __future__ import annotations
+import argparse
 from ast import Import, ImportFrom, parse, walk
 from collections import namedtuple
 from collections.abc import Mapping
@@ -12,7 +13,8 @@ from itertools import repeat
 import os
 import pprint
 import sys
-import argparse
+
+
 # fmt: off
 
 __version__ = "0.1.3"
@@ -79,7 +81,7 @@ class GlobalNames(object):
             if len(val) < 2:
                 continue
             val = sorted(val)
-            if all([val[0][0] == x[0] for x in val[1:]]):
+            if all(val[0][0] == x[0] for x in val[1:]):
                 continue
             s += "WARNING: {0!r} defined in multiple locations:\n".format(key)
             for loc in val:
@@ -93,11 +95,11 @@ class GlobalNames(object):
         topnode = self.topnode
         e = (self.pkg + "." + self.module, lineno, topnode)
         if name in self.cache:
-            if topnode in self.impnodes and all([topnode == x[2] for x in self.cache[name]]):
+            if topnode in self.impnodes and all(topnode == x[2] for x in self.cache[name]):
                 return
             self.cache[name].add(e)
         else:
-            self.cache[name] = set([e])
+            self.cache[name] = {e}
 
     def add(self, node, istopnode=False):
         """Adds the names from the node to the cache."""
@@ -188,10 +190,7 @@ def module_from_package(module, pkg, level):
     """Returns whether or not a module is from the package."""
     if level == 0:
         return module.startswith(pkg + ".")
-    elif level == 1:
-        return True
-    else:
-        return False
+    return level == 1
 
 
 def resolve_package_module(module, pkg, level, default=None):
@@ -221,7 +220,7 @@ def make_node(name, pkg, allowed, glbnames):
         glbnames.add(a, istopnode=True)
         if isinstance(a, Import):
             for n in a.names:
-                p, dot, m = n.name.rpartition(".")
+                p, _dot, m = n.name.rpartition(".")
                 if p == pkg and m in allowed:
                     pkgdeps.add(m)
                 else:
@@ -265,7 +264,7 @@ def depsort(graph):
     remaining = set(graph.keys())
     seder = []
     solved = set()
-    while 0 < len(remaining):
+    while len(remaining) > 0:
         nodeps = {m for m in remaining if len(graph[m].pkgdeps - solved) == 0}
         if len(nodeps) == 0:
             msg = ("\nsolved order = {0}\nremaining = {1}\nCycle detected in module graph!").format(pprint.pformat(seder), pprint.pformat(remaining))
@@ -386,7 +385,7 @@ def rewrite_imports(name, pkg, order, imps):
         if isinstance(a, Import):
             keep = []
             for n in a.names:
-                p, dot, m = n.name.rpartition(".")
+                p, _dot, m = n.name.rpartition(".")
                 if p == pkg and m in order:
                     msg = ("Cannot amalgamate almagate import of amalgamated module:\n\n  import {0}.{1}\n\nin {0}/{2}.py").format(pkg, n.name, name)
                     raise RuntimeError(msg)

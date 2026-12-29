@@ -6,7 +6,6 @@ Save Termux clipboard contents to a file.
 """
 
 from __future__ import annotations
-
 import argparse
 import ast
 from datetime import datetime
@@ -16,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+
 # fmt: off
 
 PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))

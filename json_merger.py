@@ -8,7 +8,6 @@ dictionaries.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Sequence
 import glob
 import json
 import mmap
@@ -17,9 +16,15 @@ from pathlib import Path
 import secrets
 import string
 import sys
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
 # fmt: off
 
 logger.remove()

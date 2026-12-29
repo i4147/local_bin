@@ -12,12 +12,8 @@ Exit codes: 0 ok, 1 --check failed, 2 error.
 """
 
 from __future__ import annotations
-from rich.text import Text
-from rich.console import Console
-from rich.markdown import Markdown
 import ast
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 from dataclasses import dataclass, field
@@ -33,11 +29,20 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from loguru import logger
+from rich.console import Console
+from rich.markdown import Markdown
 from rich.table import Table
+from rich.text import Text
 import typer
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+
+
 # fmt: off
 
 __all__: list[str] = ["ApiChange", "ApiSnapshot", "Audience", "Category", "Change", "Commit", "GitError", "PullRequest", "PullRequestFetcher", "ReleaseNotes", "RevRange", "Version", "app", "build_release_notes", "diff_api", "extract_api", "extract_migration_section", "insert_into_changelog", "main", "parse_commit", "parse_version", "render_json", "render_markdown", "resolve_range", "snapshot_api"]
@@ -139,32 +144,38 @@ def run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subproces
     try:
         proc = subprocess.run(["git", *args], cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", env=_git_env(), check=False)
     except OSError as exc:
-        raise GitError(f"cannot run git in {repo}: {exc}") from exc
+        msg = f"cannot run git in {repo}: {exc}"
+        raise GitError(msg) from exc
     if check and proc.returncode != 0:
         message = proc.stderr.strip() or proc.stdout.strip() or "no output"
-        raise GitError(f"git {' '.join(args)} failed: {message}")
+        msg = f"git {' '.join(args)} failed: {message}"
+        raise GitError(msg)
     return proc
 
 
 def repository_root(repo: Path) -> Path:
     if not repo.is_dir():
-        raise GitError(f"{repo} is not a directory")
+        msg = f"{repo} is not a directory"
+        raise GitError(msg)
     top = run_git(repo, ["rev-parse", "--show-toplevel"], check=False)
     if top.returncode == 0 and top.stdout.strip("\n"):
         return Path(top.stdout.strip("\n"))
     git_dir = run_git(repo, ["rev-parse", "--absolute-git-dir"], check=False)
     if git_dir.returncode != 0:
-        raise GitError(f"{repo} is not inside a git repository")
+        msg = f"{repo} is not inside a git repository"
+        raise GitError(msg)
     return Path(git_dir.stdout.strip("\n"))
 
 
 def resolve_commit(repo: Path, ref: str) -> str:
     if not ref or ref.startswith("-"):
-        raise GitError(f"invalid revision {ref!r}")
+        msg = f"invalid revision {ref!r}"
+        raise GitError(msg)
     proc = run_git(repo, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], check=False)
     sha = proc.stdout.strip()
     if proc.returncode != 0 or not sha:
-        raise GitError(f"unknown revision {ref!r}")
+        msg = f"unknown revision {ref!r}"
+        raise GitError(msg)
     return sha
 
 
@@ -269,10 +280,12 @@ def previous_version(repo: Path, to_ref: str) -> str | None:
 
 def resolve_range(repo: Path, from_ref: str | None = None, to_ref: str | None = None, *, unreleased: bool = False) -> RevRange:
     if unreleased and (from_ref or to_ref):
-        raise GitError("--unreleased cannot be combined with --from or --to")
+        msg = "--unreleased cannot be combined with --from or --to"
+        raise GitError(msg)
     end = to_ref or "HEAD"
     if run_git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], check=False).returncode != 0:
-        raise GitError("the repository has no commits yet")
+        msg = "the repository has no commits yet"
+        raise GitError(msg)
     resolve_commit(repo, end)
     start = from_ref or previous_version(repo, end)
     if start:
@@ -1071,7 +1084,7 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
     tree = ast.parse(source)
     scan = _ModuleScan(module, is_package, exported=_declared_all(tree))
     package = module if is_package else module.rpartition(".")[0]
-    top_level = module.split(".")[0]
+    top_level = module.split(".", maxsplit=1)[0]
     for node in _statements(tree.body):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             scan.names[node.name] = Symbol(f"{module}.{node.name}", "function", module, params=_params(node.args, drop_first=False), fingerprint=_fingerprint([node.args, *_without_docstring(node.body)]))
@@ -1245,7 +1258,8 @@ def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
         try:
             proc = subprocess.Popen(command, cwd=repo, stdout=subprocess.PIPE, stderr=errors, env=_git_env())
         except OSError as exc:
-            raise GitError(f"cannot run git in {repo}: {exc}") from exc
+            msg = f"cannot run git in {repo}: {exc}"
+            raise GitError(msg) from exc
         assert proc.stdout is not None
         try:
             with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
@@ -1263,7 +1277,8 @@ def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
             errors.seek(0)
             message = errors.read().decode("utf-8", "replace").strip()
             if "did not match any files" not in message:
-                raise GitError(f"git archive {ref} failed: {message}")
+                msg = f"git archive {ref} failed: {message}"
+                raise GitError(msg)
 
 
 def _import_root(path: str, files: set[str]) -> str:
@@ -1935,7 +1950,8 @@ def _write_text(path: Path, text: str) -> None:
     try:
         path.write_bytes(text.encode("utf-8"))
     except OSError as exc:
-        raise GitError(f"cannot write {path}: {exc}") from exc
+        msg = f"cannot write {path}: {exc}"
+        raise GitError(msg) from exc
 
 
 def _marker_line(marker: str) -> re.Pattern[str]:
@@ -1960,22 +1976,26 @@ def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: 
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise GitError(f"cannot read {path} as UTF-8 text: {exc} (nothing was written)") from exc
+        msg = f"cannot read {path} as UTF-8 text: {exc} (nothing was written)"
+        raise GitError(msg) from exc
     newline = "\r\n" if "\r\n" in text else "\n"
     block = block.replace("\n", newline)
     existing = _marker_line(begin).search(text)
     if existing:
         closing = _marker_line(end).search(text, existing.end())
         if closing is None:
-            raise GitError(f"{path} has '{begin}' without a matching end marker")
+            msg = f"{path} has '{begin}' without a matching end marker"
+            raise GitError(msg)
         if not replace:
-            raise GitError(f"{path} already has an entry for {block_id}; pass --replace to regenerate it")
+            msg = f"{path} already has an entry for {block_id}; pass --replace to regenerate it"
+            raise GitError(msg)
         rest = text[_after_line_break(text, closing.end()) :]
         _write_text(path, text[: existing.start()] + block + rest)
         return "replaced"
     marker = _marker_line(CHANGELOG_MARKER).search(text)
     if marker is None:
-        raise GitError(f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases " f"should be inserted (nothing was written)")
+        msg = f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases " f"should be inserted (nothing was written)"
+        raise GitError(msg)
     position = _after_line_break(text, marker.end())
     if block_id != UNRELEASED_ID:
         pending = _marker_line(f"<!-- changelog:begin {UNRELEASED_ID} -->").search(text, position)
@@ -2034,7 +2054,8 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
     old_ref, separator, new_ref = spec.partition("..")
     new_ref = new_ref.lstrip(".")
     if not separator or not old_ref or not new_ref:
-        raise GitError(f"--api-diff expects OLD..NEW, got {spec!r}")
+        msg = f"--api-diff expects OLD..NEW, got {spec!r}"
+        raise GitError(msg)
     resolve_commit(repo, old_ref)
     resolve_commit(repo, new_ref)
     changes, skipped = api_diff(repo, old_ref, new_ref, paths)

@@ -8,6 +8,7 @@ Fully type-annotated and self-contained for Python 3.12+.
 
 from __future__ import annotations
 import argparse
+import contextlib
 import dataclasses
 from datetime import UTC, datetime, timedelta
 import json
@@ -17,6 +18,8 @@ import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -235,10 +238,8 @@ def compute_next_runs(spec: CronSpec, tz: ZoneInfo, start_after: datetime, n: in
     checked_days: set[str] = set()
     while len(runs) < n and current < horizon:
         naive_dt = current.replace(tzinfo=None)
-        try:
+        with contextlib.suppress(Exception):
             (naive_dt.replace(tzinfo=tz, fold=0) if hasattr(datetime, "fold") else naive_dt.replace(tzinfo=tz))
-        except Exception:
-            pass
         try:
             candidate = datetime(naive_dt.year, naive_dt.month, naive_dt.day, naive_dt.hour, naive_dt.minute, tzinfo=tz)
             rt = candidate.astimezone(UTC).astimezone(tz).replace(tzinfo=None)

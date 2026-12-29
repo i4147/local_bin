@@ -5,24 +5,26 @@ A lightweight, SQLite-backed Jira CLI.
 """
 
 from __future__ import annotations
-import keyring
-
 import argparse
 import base64
+from datetime import datetime, timedelta, timezone
 import getpass
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
 import time
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Any
+
+import keyring
+
+
 # fmt: off
 
 SERVICE_NAME = "jira-cli"
@@ -275,17 +277,20 @@ class JiraClient:
         self.email = store.setting("email") or ""
         self.version = store.setting("api_version") or ""
         if not self.base_url or not self.version:
-            raise JiraError("Not logged in. Run: jira login --url URL --email EMAIL")
+            msg = "Not logged in. Run: jira login --url URL --email EMAIL"
+            raise JiraError(msg)
 
         try:
             pass
         except ImportError as exc:
-            raise JiraError("The keyring package is required for credentials: python -m pip install keyring") from exc
+            msg = "The keyring package is required for credentials: python -m pip install keyring"
+            raise JiraError(msg) from exc
 
         account = self.email or "default"
         self.token = keyring.get_password(SERVICE_NAME, f"{self.base_url}|{account}")
         if not self.token:
-            raise JiraError("No API token found in the OS keyring. Run jira login.")
+            msg = "No API token found in the OS keyring. Run jira login."
+            raise JiraError(msg)
 
     def request(self, method: str, path: str, *, params: dict[str, Any] | None = None, body: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}/rest/api/{self.version}/{path.lstrip('/')}"
@@ -306,26 +311,28 @@ class JiraClient:
                     return json.loads(content) if content else {}
             except urllib.error.HTTPError as exc:
                 content = exc.read().decode("utf-8", "replace")
-                if exc.code == 429 or (retryable_read and 500 <= exc.code < 600):
-                    if attempt < 4:
-                        retry_after = exc.headers.get("Retry-After", "")
-                        try:
-                            delay = min(60.0, max(0.0, float(retry_after)))
-                        except ValueError:
-                            delay = min(30.0, 2**attempt)
-                        time.sleep(delay)
-                        continue
+                if (exc.code == 429 or (retryable_read and 500 <= exc.code < 600)) and attempt < 4:
+                    retry_after = exc.headers.get("Retry-After", "")
+                    try:
+                        delay = min(60.0, max(0.0, float(retry_after)))
+                    except ValueError:
+                        delay = min(30.0, 2**attempt)
+                    time.sleep(delay)
+                    continue
                 detail = content[:1000]
                 raise JiraError(f"Jira API returned HTTP {exc.code} for {method} {path}" + (f": {detail}" if detail else "")) from exc
             except (urllib.error.URLError, TimeoutError) as exc:
                 if retryable_read and attempt < 4:
                     time.sleep(min(30.0, 2**attempt))
                     continue
-                raise JiraError(f"Network error for {method} {path}: {exc}") from exc
+                msg = f"Network error for {method} {path}: {exc}"
+                raise JiraError(msg) from exc
             except json.JSONDecodeError as exc:
-                raise JiraError(f"Jira returned invalid JSON for {path}") from exc
+                msg = f"Jira returned invalid JSON for {path}"
+                raise JiraError(msg) from exc
 
-        raise JiraError(f"Request failed after retries: {method} {path}")
+        msg = f"Request failed after retries: {method} {path}"
+        raise JiraError(msg)
 
     def issue(self, key: str) -> dict[str, Any]:
         return self.request("GET", f"issue/{urllib.parse.quote(key)}", params={"fields": FIELDS})
@@ -368,17 +375,20 @@ def keyring_module():
 
         return keyring
     except ImportError as exc:
-        raise JiraError("The keyring package is required for login: python -m pip install keyring") from exc
+        msg = "The keyring package is required for login: python -m pip install keyring"
+        raise JiraError(msg) from exc
 
 
 def login(store: Store, url: str, email: str) -> None:
     url = url.strip().rstrip("/")
     if not url.startswith(("https://", "http://")):
-        raise JiraError("URL must start with https:// or http://")
+        msg = "URL must start with https:// or http://"
+        raise JiraError(msg)
     email = email.strip()
     token = getpass.getpass("Jira API token/password: ")
     if not token:
-        raise JiraError("Credential cannot be empty.")
+        msg = "Credential cannot be empty."
+        raise JiraError(msg)
 
     version = None
     for candidate in ("3", "2"):
@@ -396,7 +406,8 @@ def login(store: Store, url: str, email: str) -> None:
             continue
 
     if not version:
-        raise JiraError("Could not authenticate using Jira REST API v3 or v2.")
+        msg = "Could not authenticate using Jira REST API v3 or v2."
+        raise JiraError(msg)
 
     keyring = keyring_module()
     keyring.set_password(SERVICE_NAME, f"{url}|{email or 'default'}", token)
@@ -461,7 +472,8 @@ def push_queue(store: Store, client: JiraClient) -> tuple[int, int]:
     for row in rows:
         try:
             if row["kind"] != "comment":
-                raise JiraError(f"Unsupported queued action: {row['kind']}")
+                msg = f"Unsupported queued action: {row['kind']}"
+                raise JiraError(msg)
             payload = json.loads(row["payload"])
             client.add_comment(row["issue_key"], payload["text"], row["request_id"])
             with store.db:
@@ -529,21 +541,24 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "ls":
             if args.limit < 1:
-                raise JiraError("--limit must be positive")
+                msg = "--limit must be positive"
+                raise JiraError(msg)
             rows = store.list_issues(args.limit, args.project, args.status, args.assignee)
             print_issues(rows, args.format)
             return 0
 
         if args.command == "grep":
             if args.limit < 1:
-                raise JiraError("--limit must be positive")
+                msg = "--limit must be positive"
+                raise JiraError(msg)
             for item in store.grep(args.query, args.limit):
                 print(f"{item['key']:<14} {item['summary']}  {item['match']}")
             return 0
 
         if args.command == "comment":
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*-\d+", args.key):
-                raise JiraError("Invalid Jira issue key.")
+                msg = "Invalid Jira issue key."
+                raise JiraError(msg)
             request_id = str(uuid.uuid4())
             with store.db:
                 store.db.execute("""
@@ -572,11 +587,13 @@ def main(argv: list[str] | None = None) -> int:
                 store.upsert_issue(client.issue(args.key))
             row = store.cached_issue(args.key)
             if not row:
-                raise JiraError(f"{args.key} is not cached; run sync or use show --refresh.")
+                msg = f"{args.key} is not cached; run sync or use show --refresh."
+                raise JiraError(msg)
             print(json.dumps(json.loads(row["raw_json"]), ensure_ascii=False, indent=2))
             return 0
 
-        raise JiraError(f"Unknown command: {args.command}")
+        msg = f"Unknown command: {args.command}"
+        raise JiraError(msg)
     except (JiraError, sqlite3.Error, OSError) as exc:
         print(f"jira: {exc}", file=sys.stderr)
         return 1

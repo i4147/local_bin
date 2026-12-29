@@ -7,12 +7,11 @@ Created on: 2026-12-14
 """
 
 from __future__ import annotations
-from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from itertools import chain, islice
 import os
 from pathlib import Path
-from typing import Annotated, Optional, TypeVar
+from typing import TYPE_CHECKING, Annotated, Optional, TypeVar
 
 from codeutils import Annotator
 from dh import atomic_write
@@ -28,6 +27,12 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 import typer
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
+
+
 # fmt: off
 
 T = TypeVar(name="T")
@@ -115,7 +120,7 @@ def run(targets: Annotated[Optional[list[Path]], typer.Argument(help="Target fil
     """Walk target files and process them in parallel."""
     setup_logging(verbose)
     if not targets:
-        targets = [Path(".")]
+        targets = [Path()]
     logger.info(f"Scanning {targets} with pattern '{pattern}'")
     results: Iterator[Path] = parallel_runner(func=process_file, files=chain.from_iterable(walk_files(root=target, pattern=pattern) for target in targets), max_workers=workers, use_threads=threads, max_in_flight=in_flight)
     n = 0

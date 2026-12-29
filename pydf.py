@@ -21,6 +21,8 @@ from typing import Any
 import unicodedata
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -174,7 +176,8 @@ def myformat(number: int, sizeformat: str, fs_blocksize: int, blocksize: int, in
     elif sizeformat == "--blocks":
         return str(number)
     else:
-        raise ValueError(f"Impossible error, sizeformat={sizeformat!r}")
+        msg = f"Impossible error, sizeformat={sizeformat!r}"
+        raise ValueError(msg)
 
 
 def manglestring(s: str, l: int, pos: str, fillchar: str = " ") -> str:
@@ -185,7 +188,8 @@ def manglestring(s: str, l: int, pos: str, fillchar: str = " ") -> str:
     elif pos == "c":
         ns = s.center(l, fillchar)
     else:
-        raise ValueError("Error in manglestring")
+        msg = "Error in manglestring"
+        raise ValueError(msg)
     if len(ns) > l:
         ns = ns[: int(l / 2)] + "~" + ns[-int(l / 2) + 1 :]
     return ns
@@ -227,7 +231,7 @@ def get_all_mountpoints(mountfile: str | list[str]) -> dict[str, tuple[str, str,
             on = onparts[0]
             opts = onparts[-1][1:-1].split(",")
             r[on] = (device, "", opts)
-        return r if r else dummy_result
+        return r or dummy_result
 
     mountlines = f.readlines()
     f.close()
@@ -453,9 +457,8 @@ def main(argv: list[str] | None = None) -> None:
                 new_maxrow[i] -= to_reduce
                 to_reduce = 0
                 break
-            else:
-                new_maxrow[i] -= delta
-                to_reduce -= delta
+            new_maxrow[i] -= delta
+            to_reduce -= delta
 
         if to_reduce > 0:
             new_maxrow = maxrow

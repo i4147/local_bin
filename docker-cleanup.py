@@ -26,6 +26,8 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 PROJECT_LABEL: str = "com.docker.compose.project"
@@ -41,11 +43,13 @@ def run(args: list[str], *, check: bool = True, stdin: Any = subprocess.DEVNULL)
     try:
         result = subprocess.run(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
     except FileNotFoundError as exc:
-        raise CleanupError("Docker CLI not found. Install Docker and ensure `docker` is on PATH.") from exc
+        msg = "Docker CLI not found. Install Docker and ensure `docker` is on PATH."
+        raise CleanupError(msg) from exc
 
     if check and result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
-        raise CleanupError(f"{shlex.join(args)} failed (exit {result.returncode}): {detail}")
+        msg = f"{shlex.join(args)} failed (exit {result.returncode}): {detail}"
+        raise CleanupError(msg)
     return result
 
 
@@ -58,7 +62,8 @@ def json_lines(text: str, command: str) -> list[dict[str, Any]]:
         try:
             item = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise CleanupError(f"Could not parse JSON output from {command}: {line!r}") from exc
+            msg = f"Could not parse JSON output from {command}: {line!r}"
+            raise CleanupError(msg) from exc
         if isinstance(item, dict):
             objects.append(item)
     return objects
@@ -79,13 +84,15 @@ def inspect(kind: str, identifier: str, *, size: bool = False) -> dict[str, Any]
     try:
         data = json.loads(result.stdout)
         if not data or not isinstance(data[0], dict):
-            raise ValueError("unexpected inspect result")
+            msg = "unexpected inspect result"
+            raise ValueError(msg)
         return data[0]
     except (json.JSONDecodeError, ValueError, IndexError) as exc:
-        raise CleanupError(f"Could not parse `{' '.join(command)}` output") from exc
+        msg = f"Could not parse `{' '.join(command)}` output"
+        raise CleanupError(msg) from exc
 
 
-_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kmgtpe]?i?b)?\s*$", re.I)
+_SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kmgtpe]?i?b)?\s*$", re.IGNORECASE)
 
 
 def bytes_value(value: Any) -> int:
@@ -130,11 +137,13 @@ def load_config() -> list[dict[str, str]]:
     try:
         data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise CleanupError(f"Cannot read config {CONFIG_PATH}: {exc}") from exc
+        msg = f"Cannot read config {CONFIG_PATH}: {exc}"
+        raise CleanupError(msg) from exc
 
     entries = data.get("keep", [])
     if not isinstance(entries, list):
-        raise CleanupError(f"`keep` in {CONFIG_PATH} must be an array of tables")
+        msg = f"`keep` in {CONFIG_PATH} must be an array of tables"
+        raise CleanupError(msg)
     result = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -344,13 +353,15 @@ def apply_project(args: argparse.Namespace) -> None:
 
     for entry in config:
         if entry["type"] == "project" and entry["name"] == project:
-            raise CleanupError(f"Project {project!r} is protected by config: {entry['why'] or 'excluded'}")
+            msg = f"Project {project!r} is protected by config: {entry['why'] or 'excluded'}"
+            raise CleanupError(msg)
 
     selected_containers = [c for c in state["containers"] if c["project"] == project]
     selected_ids = {c["id"] for c in selected_containers}
     for container in selected_containers:
         if container["state"] == "running":
-            raise CleanupError(f"Refusing to remove running container {container['name']!r}.")
+            msg = f"Refusing to remove running container {container['name']!r}."
+            raise CleanupError(msg)
 
     # Remove project containers first, without -f and without -v.
     for container in selected_containers:
@@ -389,16 +400,19 @@ def apply_volumes(args: argparse.Namespace) -> None:
     existing = {v["name"]: v for v in state["volumes"]}
     unknown = requested - existing.keys()
     if unknown:
-        raise CleanupError(f"Unknown volume(s): {', '.join(sorted(unknown))}")
+        msg = f"Unknown volume(s): {', '.join(sorted(unknown))}"
+        raise CleanupError(msg)
 
     config = load_config()
     for name in sorted(requested):
         volume = existing[name]
         if volume["protected_by_container"]:
-            raise CleanupError(f"Refusing to remove in-use volume {name!r}.")
+            msg = f"Refusing to remove in-use volume {name!r}."
+            raise CleanupError(msg)
         reason = is_kept("volume", name, volume["project"], config, set())
         if reason:
-            raise CleanupError(f"Volume {name!r} is protected: {reason}")
+            msg = f"Volume {name!r} is protected: {reason}"
+            raise CleanupError(msg)
         action(args, ["docker", "volume", "rm", name])
 
 

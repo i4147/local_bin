@@ -15,6 +15,7 @@ import argparse
 import ast
 import bz2
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from dataclasses import dataclass, field
 import difflib
 import fnmatch
@@ -31,6 +32,8 @@ import tempfile
 import tokenize
 from typing import Any, Iterable, Optional, Sequence
 import zipfile
+
+
 # fmt: off
 
 __version__: str = "1.0.0"
@@ -129,7 +132,8 @@ class Config:
 def decode_source(raw: bytes) -> tuple[str, str, str]:
     """Return (normalised_text, encoding, newline)."""
     if b"\x00" in raw[:8192]:
-        raise SkipError("binary file")
+        msg = "binary file"
+        raise SkipError(msg)
     try:
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
     except (SyntaxError, LookupError):
@@ -137,7 +141,8 @@ def decode_source(raw: bytes) -> tuple[str, str, str]:
     try:
         text = raw.decode(encoding)
     except (UnicodeDecodeError, LookupError) as exc:
-        raise SkipError(f"cannot decode ({exc})") from None
+        msg = f"cannot decode ({exc})"
+        raise SkipError(msg) from None
 
     if "\r\n" in text:
         newline = "\r\n"
@@ -175,10 +180,8 @@ def write_source_file(path: str, text: str, encoding: str, newline: str) -> None
         os.chmod(tmp, stat.S_IMODE(st.st_mode))
         os.replace(tmp, real)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -212,10 +215,7 @@ def _bound_name(alias: ast.alias, is_from: bool) -> str:
 def _has_noqa(lines: Sequence[str], node: ast.AST) -> bool:
     start = getattr(node, "lineno", 1)
     end = getattr(node, "end_lineno", start) or start
-    for i in range(start, min(end, len(lines)) + 1):
-        if "noqa" in lines[i - 1].lower():
-            return True
-    return False
+    return any("noqa" in lines[i - 1].lower() for i in range(start, min(end, len(lines)) + 1))
 
 
 def _handler_catches_import_error(handler: ast.ExceptHandler) -> bool:
@@ -301,9 +301,11 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
     try:
         tree = ast.parse(text, filename=display)
     except SyntaxError as exc:
-        raise SkipError(f"syntax error at line {exc.lineno}: {exc.msg}") from None
+        msg = f"syntax error at line {exc.lineno}: {exc.msg}"
+        raise SkipError(msg) from None
     except (ValueError, MemoryError) as exc:
-        raise SkipError(f"cannot parse: {exc}") from None
+        msg = f"cannot parse: {exc}"
+        raise SkipError(msg) from None
 
     # ---- collect used / exported names -------------------------------------
     used = set()
@@ -348,7 +350,8 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
     try:
         walk_imports(tree, False)
     except RecursionError:
-        raise SkipError("source is too deeply nested") from None
+        msg = "source is too deeply nested"
+        raise SkipError(msg) from None
 
     for node, protected in import_nodes:
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -403,9 +406,8 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
                 new_line, count = re.subn(r"^(\s*)except\s*:", r"\1except Exception:", line, count=1)
                 if count and new_line != line:
                     edits.append(Edit(node.lineno, node.lineno, [new_line], "E722"))
-                if len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
-                    if cfg.enabled("S110"):
-                        issues.append(Issue("S110", node.lineno, "exception handler does nothing but 'pass'"))
+                if len(node.body) == 1 and isinstance(node.body[0], ast.Pass) and cfg.enabled("S110"):
+                    issues.append(Issue("S110", node.lineno, "exception handler does nothing but 'pass'"))
             elif isinstance(node.type, ast.Name) and node.type.id in ("Exception", "BaseException"):
                 if cfg.enabled("W0703"):
                     issues.append(Issue("W0703", node.lineno, f"overly broad exception handler ('{node.type.id}')"))
@@ -417,18 +419,17 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
                         symbol = "==" if isinstance(op, ast.Eq) else "!="
                         issues.append(Issue("E711", node.lineno, f"comparison to None with '{symbol}' (use 'is' / 'is not')"))
 
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if cfg.enabled("B006"):
-                defaults = list(node.args.defaults)
-                defaults += [d for d in node.args.kw_defaults if d is not None]
-                for default in defaults:
-                    mutable = isinstance(default, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
-                    if not mutable and isinstance(default, ast.Call):
-                        func = default.func
-                        name = getattr(func, "id", None) or getattr(func, "attr", None)
-                        mutable = name in ("list", "dict", "set")
-                    if mutable:
-                        issues.append(Issue("B006", default.lineno, f"mutable default argument in '{node.name}()'"))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and cfg.enabled("B006"):
+            defaults = list(node.args.defaults)
+            defaults += [d for d in node.args.kw_defaults if d is not None]
+            for default in defaults:
+                mutable = isinstance(default, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
+                if not mutable and isinstance(default, ast.Call):
+                    func = default.func
+                    name = getattr(func, "id", None) or getattr(func, "attr", None)
+                    mutable = name in ("list", "dict", "set")
+                if mutable:
+                    issues.append(Issue("B006", default.lineno, f"mutable default argument in '{node.name}()'"))
 
     issues.sort(key=lambda i: (i.lineno, i.code))
     return issues, edits
@@ -533,7 +534,8 @@ def _read_limited(stream: Iterable[Any], limit: int) -> bytes:
             break
         total += len(chunk)
         if total > limit:
-            raise SkipError("decompressed data too large")
+            msg = "decompressed data too large"
+            raise SkipError(msg)
         chunks.append(chunk)
     return b"".join(chunks)
 

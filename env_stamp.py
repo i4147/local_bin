@@ -139,7 +139,6 @@ needs a matching interpreter binary on PATH.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -159,11 +158,17 @@ import sysconfig
 import tempfile
 import threading
 import time
-from typing import Any, ClassVar, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 from venv import create as _venv_create
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+
 # fmt: off
 
 logger.remove()

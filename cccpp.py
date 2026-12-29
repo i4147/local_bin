@@ -1,10 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from tree_sitter import Language
-from tree_sitter import Parser
-import tspack
-import tree_sitter_c
-import tree_sitter_cpp
 import argparse
 from multiprocessing import Pool
 import os
@@ -13,6 +8,12 @@ import sys
 from typing import Any, Iterator
 
 from loguru import logger
+from tree_sitter import Language, Parser
+import tree_sitter_c
+import tree_sitter_cpp
+import tspack
+
+
 # fmt: off
 
 logger.remove()
@@ -61,7 +62,7 @@ def get_comment_info(content: str, ext: str):
     tree = parser.parse(content)
     ranges = collect_comment_ranges(tree.root_node)
     comment_info = []
-    for start, end in sorted(ranges, key=lambda r,: r[0]):
+    for start, end in sorted(ranges, key=lambda r: r[0]):
         start_line = content[:start].count(b"\n") + 1
         end_line = content[:end].count(b"\n") + 1
         comment_text = content[start:end].decode("utf-8", errors="replace")
@@ -90,7 +91,7 @@ def strip_comments(content: str, ext: str, selected_ranges: None | None = None):
         ranges = selected_ranges
     if not ranges:
         return content, 0
-    ranges.sort(key=lambda r,: r[0])
+    ranges.sort(key=lambda r: r[0])
     out = bytearray()
     last = 0
     for start, end in ranges:

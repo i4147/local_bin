@@ -22,6 +22,8 @@ import sys
 import tokenize
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]
@@ -53,14 +55,16 @@ def run_git(root: Path, *args: str, check: bool = False) -> subprocess.Completed
 def git_root() -> Path:
     result = subprocess.run(["git", "rev-parse", "--show-toplevel"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
-        raise RuntimeError("Not inside a Git repository.")
+        msg = "Not inside a Git repository."
+        raise RuntimeError(msg)
     return Path(result.stdout.strip()).resolve()
 
 
 def read_tags(raw: str | None) -> list[str]:
     tags = [part.strip() for part in raw.split(",") if part.strip()] if raw else DEFAULT_TAGS
     if not tags:
-        raise ValueError("At least one tag is required.")
+        msg = "At least one tag is required."
+        raise ValueError(msg)
     return list(dict.fromkeys(tags))
 
 
@@ -136,9 +140,7 @@ def python_comment_or_string(path: Path, source: str, line_number: int, column: 
                 continue
             if line_number == end_line and column >= end_col:
                 continue
-            if token.type == tokenize.STRING and in_ranges(line_number, column, regex_ranges):
-                return False
-            return True
+            return not (token.type == tokenize.STRING and in_ranges(line_number, column, regex_ranges))
     except (tokenize.TokenError, IndentationError, OSError):
         return False
     return False
@@ -319,9 +321,10 @@ def save_cache(root: Path, cache: dict[str, Any]) -> None:
 
 
 def parse_duration(value: str) -> int:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(d|w|mo|y)\s*", value, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(d|w|mo|y)\s*", value, re.IGNORECASE)
     if not match:
-        raise ValueError(f"Invalid duration {value!r}; use values like 14d, 6mo, or 2y.")
+        msg = f"Invalid duration {value!r}; use values like 14d, 6mo, or 2y."
+        raise ValueError(msg)
     amount = float(match.group(1))
     unit = match.group(2).lower()
     scale = {"d": 1, "w": 7, "mo": 30.4375, "y": 365.25}[unit]
@@ -334,13 +337,15 @@ def load_config(path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (tomllib.TOMLDecodeError, OSError) as exc:
-        raise RuntimeError(f"Could not read config {path}: {exc}") from exc
+        msg = f"Could not read config {path}: {exc}"
+        raise RuntimeError(msg) from exc
     tool_config = config.get("tool", {}).get("todo-age", {})
     # Also accept a top-level table for simple/legacy configs.
     if not tool_config:
         tool_config = config.get("todo-age", {})
     if not isinstance(tool_config, dict):
-        raise RuntimeError("Expected [tool.todo-age] to be a TOML table.")
+        msg = "Expected [tool.todo-age] to be a TOML table."
+        raise RuntimeError(msg)
     merged = dict(tool_config)
     if "allow" not in merged and "allow" in config:
         merged["allow"] = config["allow"]
@@ -350,11 +355,13 @@ def load_config(path: Path) -> dict[str, Any]:
 def allowance_map(config: dict[str, Any]) -> dict[str, dict[str, str]]:
     raw = config.get("allow", {})
     if not isinstance(raw, dict):
-        raise RuntimeError("The [allow] section must be a TOML table.")
+        msg = "The [allow] section must be a TOML table."
+        raise RuntimeError(msg)
     result: dict[str, dict[str, str]] = {}
     for key, value in raw.items():
         if not isinstance(value, dict) or not value.get("ticket") or not value.get("until"):
-            raise RuntimeError(f"Allowance {key!r} must include both ticket and until.")
+            msg = f"Allowance {key!r} must include both ticket and until."
+            raise RuntimeError(msg)
         result[str(key)] = {"ticket": str(value["ticket"]), "until": str(value["until"])}
     return result
 
@@ -379,7 +386,8 @@ def allowance_status(item: Item, allowances: dict[str, dict[str, str]], today: d
 def budget_results(items: list[Item], config: dict[str, Any]) -> tuple[list[tuple[str, int, int, Item]], list[tuple[Item, str]]]:
     budgets = config.get("budget", {})
     if not isinstance(budgets, dict):
-        raise RuntimeError("The [tool.todo-age.budget] section must be a TOML table.")
+        msg = "The [tool.todo-age.budget] section must be a TOML table."
+        raise RuntimeError(msg)
     allowances = allowance_map(config)
     today = dt.datetime.now(dt.timezone.utc).date()
 
@@ -397,7 +405,8 @@ def budget_results(items: list[Item], config: dict[str, Any]) -> tuple[list[tupl
         try:
             limit = int(maximum)
         except (TypeError, ValueError) as exc:
-            raise RuntimeError(f"Budget for {pattern!r} must be an integer.") from exc
+            msg = f"Budget for {pattern!r} must be an integer."
+            raise RuntimeError(msg) from exc
         matching = [item for item in eligible if fnmatch.fnmatchcase(item.path, str(pattern))]
         if len(matching) > limit:
             failures.append((str(pattern), len(matching), limit, matching[0]))

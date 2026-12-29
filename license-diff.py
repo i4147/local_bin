@@ -24,6 +24,8 @@ import re
 import sys
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 ALIASES: dict[str, str] = {"apache license 2.0": "Apache-2.0", "apache 2.0": "Apache-2.0", "apache-2.0": "Apache-2.0", "bsd": "BSD-3-Clause", "bsd license": "BSD-3-Clause", "bsd-2-clause": "BSD-2-Clause", "bsd-3-clause": "BSD-3-Clause", "gpl-2.0": "GPL-2.0-only", "gpl-2.0+": "GPL-2.0-or-later", "gpl-2.0-or-later": "GPL-2.0-or-later", "gpl-2.0-only": "GPL-2.0-only", "gpl-3.0": "GPL-3.0-only", "gpl-3.0+": "GPL-3.0-or-later", "gpl-3.0-or-later": "GPL-3.0-or-later", "gpl-3.0-only": "GPL-3.0-only", "lgpl-2.1": "LGPL-2.1-only", "lgpl-2.1-or-later": "LGPL-2.1-or-later", "lgpl-3.0": "LGPL-3.0-only", "mit license": "MIT", "mit": "MIT", "mpl-2.0": "MPL-2.0", "mozilla public license 2.0": "MPL-2.0", "isc license": "ISC", "isc": "ISC", "unlicense": "Unlicense", "public domain": "Unlicense", "python software foundation license": "PSF-2.0", "psf": "PSF-2.0", "artistic license 2.0": "Artistic-2.0", "cc0 1.0 universal": "CC0-1.0", "eclipse public license 2.0": "EPL-2.0", "epl-2.0": "EPL-2.0", "agpl-3.0": "AGPL-3.0-only", "agpl-3.0-or-later": "AGPL-3.0-or-later"}
@@ -53,7 +55,7 @@ def normalize_license(value: str | None) -> str:
         return direct
 
     # Convert SPDX-like expressions while preserving operators and grouping.
-    tokens = re.findall(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|[A-Za-z0-9.+-]+", text, re.I)
+    tokens = re.findall(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|[A-Za-z0-9.+-]+", text, re.IGNORECASE)
     if not tokens:
         return "UNKNOWN"
 
@@ -95,7 +97,7 @@ class Package:
 def extract_name_version(line: str) -> tuple[str, str] | None:
     """Parse a pinned requirement line without requiring third-party packages."""
     line = line.strip()
-    if not line or line.startswith("#") or line.startswith(("-", "--")):
+    if not line or line.startswith(("#", "-", "--")):
         return None
 
     egg = re.search(r"[#&]egg=([^&]+)", line)
@@ -195,7 +197,7 @@ def detect_text_license(path: Path) -> tuple[str, float] | None:
     except OSError:
         return None
 
-    identifier = re.search(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)", text, re.I)
+    identifier = re.search(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)", text, re.IGNORECASE)
     if identifier:
         detected = normalize_license(identifier.group(1))
         if detected != "UNKNOWN":
@@ -273,7 +275,8 @@ def load_policy(path: Path | None) -> tuple[str, set[str], set[str]]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     distribution = str(data.get("distribution", "wheel"))
     if distribution not in {"saas", "wheel", "internal"}:
-        raise ValueError("policy distribution must be saas, wheel, or internal")
+        msg = "policy distribution must be saas, wheel, or internal"
+        raise ValueError(msg)
 
     section = data.get("policies", {}).get(distribution, {})
     allow = data.get("allow", section.get("allow", []))

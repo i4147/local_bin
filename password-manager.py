@@ -23,7 +23,7 @@ Examples:
 
 from __future__ import annotations
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import getpass
 import hashlib
 import hmac
@@ -36,6 +36,8 @@ import sys
 import tempfile
 import time
 from typing import Iterator
+
+
 # fmt: off
 
 try:
@@ -43,7 +45,8 @@ try:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 except ImportError as exc:
-    raise SystemExit("Missing dependencies. Install them with: python -m pip install cryptography argon2-cffi") from exc
+    msg = "Missing dependencies. Install them with: python -m pip install cryptography argon2-cffi"
+    raise SystemExit(msg) from exc
 
 
 # The entire fixed-size header is authenticated as AES-GCM associated data.
@@ -73,26 +76,30 @@ def default_vault_path() -> Path:
 
 def validate_name(name: str) -> None:
     if not name or len(name) > MAX_NAME_LENGTH or "\x00" in name:
-        raise VaultError(f"Entry names must be 1–{MAX_NAME_LENGTH} characters.")
+        msg = f"Entry names must be 1–{MAX_NAME_LENGTH} characters."
+        raise VaultError(msg)
 
 
 def read_master_password(args: argparse.Namespace, *, confirm: bool = False) -> str:
     if args.master_password_stdin:
         password = sys.stdin.readline().rstrip("\r\n")
         if not password:
-            raise VaultError("No master password was read from stdin.")
+            msg = "No master password was read from stdin."
+            raise VaultError(msg)
         if confirm:
             print("Warning: stdin mode skips confirmation of the new master password.", file=sys.stderr)
         return password
 
     password = getpass.getpass("Master password: ")
     if not password:
-        raise VaultError("The master password cannot be empty.")
+        msg = "The master password cannot be empty."
+        raise VaultError(msg)
 
     if confirm:
         repeated = getpass.getpass("Confirm master password: ")
         if password != repeated:
-            raise VaultError("The master passwords did not match.")
+            msg = "The master passwords did not match."
+            raise VaultError(msg)
 
     return password
 
@@ -100,11 +107,14 @@ def read_master_password(args: argparse.Namespace, *, confirm: bool = False) -> 
 def derive_key(password: str, salt: bytes, time_cost: int, memory_kib: int, parallelism: int) -> bytes:
     # Bound parameters before doing expensive work on values from the file.
     if not (1 <= time_cost <= 10):
-        raise VaultError("Unsupported Argon2id time-cost parameter.")
+        msg = "Unsupported Argon2id time-cost parameter."
+        raise VaultError(msg)
     if not (8 * 1024 <= memory_kib <= 256 * 1024):
-        raise VaultError("Unsupported Argon2id memory parameter.")
+        msg = "Unsupported Argon2id memory parameter."
+        raise VaultError(msg)
     if not (1 <= parallelism <= 8) or memory_kib < 8 * parallelism:
-        raise VaultError("Unsupported Argon2id parallelism parameter.")
+        msg = "Unsupported Argon2id parallelism parameter."
+        raise VaultError(msg)
 
     password_buffer = bytearray(password.encode("utf-8"))
     try:
@@ -112,7 +122,8 @@ def derive_key(password: str, salt: bytes, time_cost: int, memory_kib: int, para
         # erased; see the security warning in this file's docstring.
         return hash_secret_raw(secret=bytes(password_buffer), salt=salt, time_cost=time_cost, memory_cost=memory_kib, parallelism=parallelism, hash_len=KEY_SIZE, type=Type.ID)
     except Exception as exc:
-        raise VaultError("Could not derive the encryption key.") from exc
+        msg = "Could not derive the encryption key."
+        raise VaultError(msg) from exc
     finally:
         for index in range(len(password_buffer)):
             password_buffer[index] = 0
@@ -120,51 +131,64 @@ def derive_key(password: str, salt: bytes, time_cost: int, memory_kib: int, para
 
 def validate_vault_path(path: Path) -> None:
     if path.is_symlink():
-        raise VaultError("Refusing to use a vault path that is a symbolic link.")
+        msg = "Refusing to use a vault path that is a symbolic link."
+        raise VaultError(msg)
     if not path.is_file():
-        raise VaultError(f"No vault found at {path}. Run the 'init' command first.")
+        msg = f"No vault found at {path}. Run the 'init' command first."
+        raise VaultError(msg)
     if path.stat().st_size > MAX_VAULT_SIZE:
-        raise VaultError("Vault file is larger than the supported size limit.")
+        msg = "Vault file is larger than the supported size limit."
+        raise VaultError(msg)
     if os.name == "posix" and path.stat().st_mode & 0o077:
-        raise VaultError("Vault permissions are too open; restrict the file to its owner (for example: chmod 600 <vault-file>).")
+        msg = "Vault permissions are too open; restrict the file to its owner (for example: chmod 600 <vault-file>)."
+        raise VaultError(msg)
 
 
 def decode_vault(data: bytes, password: str) -> dict[str, str]:
     if len(data) < HEADER.size + 16 or len(data) > MAX_VAULT_SIZE:
-        raise VaultError("Vault has an invalid size.")
+        msg = "Vault has an invalid size."
+        raise VaultError(msg)
 
     header = data[: HEADER.size]
     try:
         magic, version, kdf, time_cost, memory_kib, parallelism, salt, nonce = HEADER.unpack(header)
     except struct.error as exc:
-        raise VaultError("Vault header is malformed.") from exc
+        msg = "Vault header is malformed."
+        raise VaultError(msg) from exc
 
     if magic != MAGIC or version != VERSION or kdf != KDF_ARGON2ID:
-        raise VaultError("Vault format or version is not supported.")
+        msg = "Vault format or version is not supported."
+        raise VaultError(msg)
 
     key = derive_key(password, salt, time_cost, memory_kib, parallelism)
     try:
         plaintext = AESGCM(key).decrypt(nonce, data[HEADER.size :], header)
     except InvalidTag as exc:
-        raise VaultError("Could not authenticate the vault. The password may be wrong, or the file may be damaged or modified.") from exc
+        msg = "Could not authenticate the vault. The password may be wrong, or the file may be damaged or modified."
+        raise VaultError(msg) from exc
     except Exception as exc:
-        raise VaultError("Could not decrypt the vault.") from exc
+        msg = "Could not decrypt the vault."
+        raise VaultError(msg) from exc
 
     try:
         payload = json.loads(plaintext.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise VaultError("Authenticated vault contents are malformed.") from exc
+        msg = "Authenticated vault contents are malformed."
+        raise VaultError(msg) from exc
 
     if not isinstance(payload, dict) or set(payload) != {"entries"}:
-        raise VaultError("Vault contents have an unsupported structure.")
+        msg = "Vault contents have an unsupported structure."
+        raise VaultError(msg)
 
     entries = payload["entries"]
     if not isinstance(entries, dict):
-        raise VaultError("Vault entries are malformed.")
+        msg = "Vault entries are malformed."
+        raise VaultError(msg)
 
     for name, value in entries.items():
         if not isinstance(name, str) or not isinstance(value, str):
-            raise VaultError("Vault entries are malformed.")
+            msg = "Vault entries are malformed."
+            raise VaultError(msg)
         validate_name(name)
 
     return entries
@@ -180,11 +204,13 @@ def encode_vault(entries: dict[str, str], password: str) -> bytes:
         plaintext = json.dumps({"entries": entries}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         encrypted = AESGCM(key).encrypt(nonce, plaintext, header)
     except Exception as exc:
-        raise VaultError("Could not encrypt the vault contents.") from exc
+        msg = "Could not encrypt the vault contents."
+        raise VaultError(msg) from exc
 
     result = header + encrypted
     if len(result) > MAX_VAULT_SIZE:
-        raise VaultError("Vault would exceed the supported size limit.")
+        msg = "Vault would exceed the supported size limit."
+        raise VaultError(msg)
     return result
 
 
@@ -218,10 +244,8 @@ def atomic_write(path: Path, data: bytes) -> None:
         os.replace(temporary_path, path)
         fsync_directory(path.parent)
     except Exception:
-        try:
+        with suppress(OSError):
             temporary_path.unlink()
-        except OSError:
-            pass
         raise
 
 
@@ -267,7 +291,8 @@ def vault_lock(path: Path) -> Iterator[None]:
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         else:
-            raise VaultError("File locking is not supported on this platform.")
+            msg = "File locking is not supported on this platform."
+            raise VaultError(msg)
     finally:
         os.close(fd)
 
@@ -277,7 +302,8 @@ def load_vault(path: Path, password: str) -> dict[str, str]:
     try:
         data = path.read_bytes()
     except OSError as exc:
-        raise VaultError(f"Could not read vault: {exc}") from exc
+        msg = f"Could not read vault: {exc}"
+        raise VaultError(msg) from exc
     return decode_vault(data, password)
 
 
@@ -285,7 +311,8 @@ def read_entry_secret(args: argparse.Namespace) -> str:
     if args.secret_stdin:
         secret = sys.stdin.readline().rstrip("\r\n")
         if not secret:
-            raise VaultError("No entry secret was read from stdin.")
+            msg = "No entry secret was read from stdin."
+            raise VaultError(msg)
         return secret
     return getpass.getpass("Entry secret: ")
 
@@ -294,13 +321,15 @@ def copy_entry_to_clipboard(secret: str) -> None:
     try:
         import pyperclip
     except ImportError as exc:
-        raise VaultError("Clipboard support requires pyperclip: python -m pip install pyperclip") from exc
+        msg = "Clipboard support requires pyperclip: python -m pip install pyperclip"
+        raise VaultError(msg) from exc
 
     try:
         pyperclip.copy(secret)
         expected_hash = hashlib.sha256(secret.encode("utf-8")).digest()
     except Exception as exc:
-        raise VaultError(f"Could not access the clipboard: {exc}") from exc
+        msg = f"Could not access the clipboard: {exc}"
+        raise VaultError(msg) from exc
 
     print(f"Copied. Clipboard will be checked and cleared after {CLIPBOARD_CLEAR_SECONDS}s.")
     try:
@@ -350,7 +379,8 @@ def main() -> int:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with vault_lock(path):
                 if path.exists():
-                    raise VaultError(f"A vault already exists at {path}.")
+                    msg = f"A vault already exists at {path}."
+                    raise VaultError(msg)
                 password = read_master_password(args, confirm=True)
                 save_vault(path, {}, password)
             print(f"Created vault at {path}")
@@ -359,7 +389,8 @@ def main() -> int:
         if args.command == "set":
             validate_name(args.name)
             if args.master_password_stdin and args.secret_stdin:
-                raise VaultError("Cannot read both passwords from the same stdin stream.")
+                msg = "Cannot read both passwords from the same stdin stream."
+                raise VaultError(msg)
 
         if args.command in {"get", "copy", "delete"}:
             validate_name(args.name)
@@ -374,15 +405,18 @@ def main() -> int:
                 print("Entry saved.")
             elif args.command == "get":
                 if args.name not in entries:
-                    raise VaultError("No entry with that name.")
+                    msg = "No entry with that name."
+                    raise VaultError(msg)
                 print(entries[args.name])
             elif args.command == "copy":
                 if args.name not in entries:
-                    raise VaultError("No entry with that name.")
+                    msg = "No entry with that name."
+                    raise VaultError(msg)
                 copy_entry_to_clipboard(entries[args.name])
             elif args.command == "delete":
                 if args.name not in entries:
-                    raise VaultError("No entry with that name.")
+                    msg = "No entry with that name."
+                    raise VaultError(msg)
                 del entries[args.name]
                 save_vault(path, entries, password)
                 print("Entry deleted.")

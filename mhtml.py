@@ -98,13 +98,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, fields
 from email import policy
 from email.header import decode_header
-from email.message import Message
 from email.parser import BytesParser
 from enum import Enum
 import glob as glob_module
 import hashlib
 import html as html_stdlib
-from http.client import HTTPMessage
 import ipaddress
 import json
 import mimetypes
@@ -114,17 +112,27 @@ import re
 import socket
 import sys
 import threading
-from typing import IO, Any, BinaryIO, ClassVar, Self, cast
+from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Self, cast
 import urllib.error
 import urllib.parse
 from urllib.parse import urlsplit
 import urllib.request
 
 from loguru import logger
-from lxml import etree, html as lxml_html
+from lxml import (
+    etree,
+    html as lxml_html,
+)
 from lxml_html_clean import Cleaner
 import tinycss2
 from tinycss2.ast import StringToken
+
+
+if TYPE_CHECKING:
+    from email.message import Message
+    from http.client import HTTPMessage
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -2572,7 +2580,7 @@ class _MHTMLCleaner(Cleaner):
         scheme-like substring can match.
         """
         masked = _INLINED_DATA_URI_REGEXP.sub("mhtml-inlined-asset", style)
-        return cast(Any, super())._has_sneaky_javascript(masked)
+        return cast("Any", super())._has_sneaky_javascript(masked)
 
     def allow_element(self, el: Any) -> bool:
         """Keep only enabled stylesheets when lxml checks embedded links."""

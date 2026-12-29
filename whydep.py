@@ -8,7 +8,7 @@ whydep - Explain why an installed Python package is present.
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
-import importlib.metadata as metadata
+from importlib import metadata
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,8 @@ from typing import Sequence
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -158,16 +160,19 @@ print(json.dumps({
     try:
         completed = subprocess.run([python_executable, "-c", code], check=False, capture_output=True, text=True)
     except OSError as exc:
-        raise RuntimeError(f"could not execute interpreter {python_executable}: {exc}") from exc
+        msg = f"could not execute interpreter {python_executable}: {exc}"
+        raise RuntimeError(msg) from exc
 
     if completed.returncode != 0:
         detail = completed.stderr.strip() or "process exited without an error message"
-        raise RuntimeError(f"target interpreter failed while collecting environment: {detail}")
+        msg = f"target interpreter failed while collecting environment: {detail}"
+        raise RuntimeError(msg)
 
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("target interpreter returned invalid environment JSON") from exc
+        msg = "target interpreter returned invalid environment JSON"
+        raise RuntimeError(msg) from exc
 
     return {str(key): str(value) for key, value in payload["markers"].items()}
 
@@ -239,16 +244,19 @@ print(json.dumps(records))
     try:
         completed = subprocess.run([python_executable, "-c", code], check=False, capture_output=True, text=True)
     except OSError as exc:
-        raise RuntimeError(f"could not execute interpreter {python_executable}: {exc}") from exc
+        msg = f"could not execute interpreter {python_executable}: {exc}"
+        raise RuntimeError(msg) from exc
 
     if completed.returncode != 0:
         detail = completed.stderr.strip() or "process exited without an error message"
-        raise RuntimeError(f"could not inspect target interpreter: {detail}")
+        msg = f"could not inspect target interpreter: {detail}"
+        raise RuntimeError(msg)
 
     try:
         records = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("target interpreter returned invalid metadata JSON") from exc
+        msg = "target interpreter returned invalid metadata JSON"
+        raise RuntimeError(msg) from exc
 
     graph: dict[str, DistributionInfo] = {}
     for record in records:

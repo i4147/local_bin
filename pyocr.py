@@ -7,7 +7,6 @@ OCR CLI
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Sequence
 import contextlib
 import ctypes
 from html.parser import HTMLParser
@@ -21,10 +20,16 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 import xml.dom.minidom
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 logger.remove()
@@ -356,7 +361,8 @@ class _WordHTMLParser(HTMLParser):
                 continue
             piece = piece.split(" ")
             return ((int(piece[1]), int(piece[2])), (int(piece[3]), int(piece[4])))
-        raise Exception(f"Invalid hocr position: {title}")
+        msg = f"Invalid hocr position: {title}"
+        raise Exception(msg)
 
     def handle_starttag(self, tag: str, attrs: Iterable[Any]) -> None:
         "Handle starttag."
@@ -545,7 +551,7 @@ class LineBoxBuilder(BaseBuilder):
 
     def read_file(self, file_descriptor: TextIO):
         "Read file."
-        parsers = [(_WordHTMLParser(), lambda parser, : parser.lines), (_LineHTMLParser(), lambda parser, : [LineBox([box], box.position) for box in parser.boxes])]
+        parsers = [(_WordHTMLParser(), lambda parser : parser.lines), (_LineHTMLParser(), lambda parser : [LineBox([box], box.position) for box in parser.boxes])]
         html_str = file_descriptor.read()
         for parser, convertion in parsers:
             parser.feed(html_str)

@@ -1,23 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 from __future__ import annotations
-from tldextract import tldextract
-import langdetect
-import ujson as json
-import json as j
-from pyxdameraulevenshtein import damerau_levenshtein_distance
-import lxml.html
-from metadate import parse_date
-from lxml.html import fromstring
-import extruct
-from extruct.w3cmicrodata import MicrodataExtractor
-from requests_viewer import view_html
-import just
-from requests_viewer import view_tree
-from collections.abc import Callable, Iterable
 import contextlib
 import hashlib
 import html
+import json as j
 import os
 from pathlib import Path
 from pprint import pprint
@@ -25,16 +12,33 @@ import re
 import sys
 import tempfile
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 import urllib.request
 import urllib.robotparser
 import webbrowser
 
 import diskcache
+import extruct
+from extruct.w3cmicrodata import MicrodataExtractor
+import just
 import justext
+import langdetect
 from loguru import logger
+import lxml.html
+from lxml.html import fromstring
+from metadate import parse_date
+from pyxdameraulevenshtein import damerau_levenshtein_distance
 import requests
+from requests_viewer import view_html, view_tree
+from tldextract import tldextract
+import ujson as json
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+
 # fmt: off
 
 logger.remove()
@@ -68,7 +72,7 @@ def fscore(x: Any, y: Any) -> float:
 
 def normalize(s: str) -> str:
     "Normalize input."
-    return re.sub(r"\s+", lambda x,: "\n" if "\n" in x.group(0) else " ", s).strip()
+    return re.sub(r"\s+", lambda x: "\n" if "\n" in x.group(0) else " ", s).strip()
 
 
 def get_text_and_tail(node: Any) -> str:
@@ -298,7 +302,7 @@ def get_images(tree: Any, original_url: str, title_index: int | None, wrong_atts
     for num, node in enumerate(tree.iter()):
         if node in ok_images:
             images_and_indices.append((node, num))
-    ranked_images = sorted(images_and_indices, key=lambda x,: abs(x[1] - title_index))
+    ranked_images = sorted(images_and_indices, key=lambda x: abs(x[1] - title_index))
     images: list[str] = []
     for x in ranked_images:
         val = None
@@ -380,7 +384,7 @@ def get_content(response_body: bytes, title: str, language: str, url: str) -> tu
     if good_inds:
         if date_text is None:
             lower_index, upper_index = good_inds[0], good_inds[-1]
-            date_candidates = sorted(range(len(texts)), key=lambda x,: edge_distance(x, lower_index, upper_index))
+            date_candidates = sorted(range(len(texts)), key=lambda x: edge_distance(x, lower_index, upper_index))
             date_candidates = [texts[i] for i in date_candidates]
             date_candidates = [x for x in date_candidates if len(x) < 100]
             for x in date_candidates:
@@ -561,7 +565,7 @@ def should_be_blocked(url: str) -> bool:
 
 
 class Storage:
-    def __init__(self, project_name: str, send_initially: bool = False, root: str = "~/.tradex", notify: Callable[[list[Article]], None] | None = lambda articles, : None) -> None:
+    def __init__(self, project_name: str, send_initially: bool = False, root: str = "~/.tradex", notify: Callable[[list[Article]], None] | None = lambda articles : None) -> None:
         "Initialize the instance state from the supplied arguments."
         self.root = root
         self.project_name = project_name
@@ -670,12 +674,12 @@ class UpfrontRobotFileParser(urllib.robotparser.RobotFileParser):
 
 
 class Crawler:
-    def __init__(self, seed_urls: Any, name: str, info_type: str, all_required_regexes: list | None = None, any_exclude_regexes: list | None = None, url_xpath: str = "//a/@href", remove_query_param: bool = True, get_id: Callable[[str], str] = remove_hash_after_last_dash, notify: Callable[[list[Article], Crawler], None] = lambda articles, crawler, : None, add_query_param_nonce: bool = False, auto_detect_fn: Callable | None = None) -> None:
+    def __init__(self, seed_urls: Any, name: str, info_type: str, all_required_regexes: list | None = None, any_exclude_regexes: list | None = None, url_xpath: str = "//a/@href", remove_query_param: bool = True, get_id: Callable[[str], str] = remove_hash_after_last_dash, notify: Callable[[list[Article], Crawler], None] = lambda articles, crawler : None, add_query_param_nonce: bool = False, auto_detect_fn: Callable | None = None) -> None:
         "Initialize the instance state from the supplied arguments."
         self.user_agent = "Upfrontbot/1.0 (+https://www.upfront.ai/)"
         self.headers = {"User-Agent": self.user_agent}
         self.seed_urls = seed_urls if isinstance(seed_urls, list) else [seed_urls]
-        self.storage = Storage(name, notify=lambda articles,: notify(articles, self))
+        self.storage = Storage(name, notify=lambda articles: notify(articles, self))
         self.name = name
         self.info_type = info_type
         self.domain_names: list[str] = []

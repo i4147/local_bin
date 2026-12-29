@@ -7,7 +7,7 @@ Find and download Python distributions from PEP 503/691 indexes.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterator
+import contextlib
 from dataclasses import dataclass, field
 import hashlib
 from html.parser import HTMLParser
@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 import sys
 import tarfile
-from typing import Any, Self, Sequence, TextIO
+from typing import TYPE_CHECKING, Any, Self, Sequence, TextIO
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import zipfile
 
@@ -27,6 +27,12 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, interpreter_name, interpreter_version
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
 # fmt: off
 
 PYPI: str = "https://pypi.org/simple/"
@@ -440,7 +446,14 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
         msg = "pycurl backend requires: pip install pycurl"
         raise RuntimeError(msg) from exc
     try:
-        from rich.progress import (BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn)
+        from rich.progress import (
+            BarColumn,
+            DownloadColumn,
+            Progress,
+            TextColumn,
+            TimeRemainingColumn,
+            TransferSpeedColumn,
+        )
     except ImportError as exc:
         msg = "progress display requires: pip install rich"
         raise RuntimeError(msg) from exc
@@ -540,10 +553,8 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                         multi.add_handle(curl)
                     except Exception as exc:
                         file_obj.close()
-                        try:
+                        with contextlib.suppress(Exception):
                             curl.close()
-                        except Exception:
-                            pass
                         tmp.unlink(missing_ok=True)
                         progress.update(task_id, name=f"[red]✗ {display}")
                         errors.append(f"{link.clean_url}: {exc}")
@@ -568,14 +579,10 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                         multi.remove_handle(curl)
                         active -= 1
                         code = curl.getinfo(pycurl.RESPONSE_CODE)
-                        try:
+                        with contextlib.suppress(Exception):
                             s["file"].close()
-                        except Exception:
-                            pass
-                        try:
+                        with contextlib.suppress(Exception):
                             curl.close()
-                        except Exception:
-                            pass
 
                         tmp = s["tmp"]
                         dest = s["dest"]
@@ -593,10 +600,12 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                             tmp.replace(dest)
                             if not verify_hash(dest, link.hashes):
                                 dest.unlink(missing_ok=True)
-                                raise ValueError("hash mismatch")
+                                msg_0 = "hash mismatch"
+                                raise ValueError(msg_0)
                             if not verify_archive(dest):
                                 dest.unlink(missing_ok=True)
-                                raise ValueError("archive integrity failed")
+                                msg_0 = "archive integrity failed"
+                                raise ValueError(msg_0)
                         except (OSError, ValueError) as exc:
                             tmp.unlink(missing_ok=True)
                             dest.unlink(missing_ok=True)
@@ -612,14 +621,10 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                         s = state.pop(id(curl))
                         multi.remove_handle(curl)
                         active -= 1
-                        try:
+                        with contextlib.suppress(Exception):
                             s["file"].close()
-                        except Exception:
-                            pass
-                        try:
+                        with contextlib.suppress(Exception):
                             curl.close()
-                        except Exception:
-                            pass
                         s["tmp"].unlink(missing_ok=True)
                         progress.update(s["task"], name=f"[red]✗ {s['display']}")
                         errors.append(f"{s['link'].clean_url}: curl error {errno}: {errmsg}")
@@ -629,14 +634,10 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
         finally:
             # Any handles still in `state` were interrupted by an exception.
             for s in state.values():
-                try:
+                with contextlib.suppress(Exception):
                     s["file"].close()
-                except Exception:
-                    pass
-                try:
+                with contextlib.suppress(Exception):
                     s["curl"].close()
-                except Exception:
-                    pass
                 s["tmp"].unlink(missing_ok=True)
                 errors.append(f"{s['link'].clean_url}: interrupted")
             multi.close()

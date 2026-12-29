@@ -28,6 +28,8 @@ from libcst.metadata.scope_provider import (
     Scope,
 )
 from loguru import logger
+
+
 # fmt: off
 
 OwnerNode = cst.FunctionDef | cst.ClassDef
@@ -60,7 +62,7 @@ class InvalidPythonError(ValueError):
 
 
 def is_termux() -> bool:
-    if "TERMUX_VERSION" in os.environ or "PREFIX" in os.environ and "com.termux" in os.environ["PREFIX"]:
+    if "TERMUX_VERSION" in os.environ or ("PREFIX" in os.environ and "com.termux" in os.environ["PREFIX"]):
         return True
     return Path("/data/data/com.termux").exists()
 
@@ -74,9 +76,11 @@ def resolve_worker_count(jobs_arg: str) -> int:
     try:
         parsed = int(jobs_arg)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"Invalid --jobs value: {jobs_arg!r} (expected 'auto' or positive integer)") from exc
+        msg = f"Invalid --jobs value: {jobs_arg!r} (expected 'auto' or positive integer)"
+        raise argparse.ArgumentTypeError(msg) from exc
     if parsed < 1:
-        raise argparse.ArgumentTypeError(f"--jobs must be at least 1, got {parsed}")
+        msg = f"--jobs must be at least 1, got {parsed}"
+        raise argparse.ArgumentTypeError(msg)
     return parsed
 
 
@@ -149,12 +153,14 @@ def contains_comment(node: cst.CSTNode) -> bool:
 def subset_import(original: SmallImport, aliases: Iterable[cst.ImportAlias], *, inserted: bool) -> SmallImport:
     names = list(aliases)
     if not names:
-        raise ValueError("subset_import requires at least one alias")
+        msg = "subset_import requires at least one alias"
+        raise ValueError(msg)
     if isinstance(original, cst.Import):
         names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
         return original.with_changes(names=names, semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon)
     if isinstance(original.names, cst.ImportStar):
-        raise ValueError("Cannot subset wildcard import")
+        msg = "Cannot subset wildcard import"
+        raise ValueError(msg)
     if original.lpar is not None:
         original_last = original.names[-1]
         names[-1] = names[-1].with_changes(comma=original_last.comma)
@@ -189,7 +195,7 @@ def local_modules(path: Path) -> frozenset[str]:
 
 def is_third_party(module: str, local: frozenset[str]) -> bool:
     """module is an absolute dotted name; an empty string means a relative import."""
-    root = module.split(".")[0]
+    root = module.split(".", maxsplit=1)[0]
     return bool(root) and root not in sys.stdlib_module_names and root not in local
 
 
@@ -214,7 +220,8 @@ def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -
     elif isinstance(body, cst.IndentedBlock):
         indented = body
     else:
-        raise TypeError(f"Unsupported suite type for block insertion: {type(body).__name__}")
+        msg = f"Unsupported suite type for block insertion: {type(body).__name__}"
+        raise TypeError(msg)
 
     statements: list[cst.BaseStatement] = list(indented.body)
     if statements and isinstance(statements[0], cst.SimpleStatementLine):
@@ -241,10 +248,11 @@ class GlobalDeclarations(cst.CSTVisitor):
 
 
 def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: bool = False, local: frozenset[str] = frozenset()) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
-    scopes = cast(dict[cst.CSTNode, Scope], wrapper.resolve(ScopeProvider))
+    scopes = cast("dict[cst.CSTNode, Scope]", wrapper.resolve(ScopeProvider))
     global_scope = scopes.get(module)
     if not isinstance(global_scope, GlobalScope):
-        raise RuntimeError("Expected GlobalScope for module root")
+        msg = "Expected GlobalScope for module root"
+        raise RuntimeError(msg)
 
     declarations = GlobalDeclarations(scopes)
     module.visit(declarations)
@@ -401,7 +409,8 @@ def validate_python_code(source: str, *, filename: str = "<string>", encoding: s
     try:
         compile(source.encode(encoding), filename, "exec", dont_inherit=True)
     except (SyntaxError, UnicodeError, ValueError) as exc:
-        raise InvalidPythonError(f"Invalid Python generated for {filename}: {exc}") from exc
+        msg = f"Invalid Python generated for {filename}: {exc}"
+        raise InvalidPythonError(msg) from exc
 
 
 def move_imports(source: str, *, filename: str = "<string>", encoding: str = "utf-8", third_party_only: bool = False, local: frozenset[str] = frozenset()) -> str:
@@ -457,7 +466,8 @@ def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, 
 def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
     target = path.resolve(strict=True)
     if original.st_nlink > 1:
-        raise RuntimeError(f"Cannot atomically replace hard-linked file: {path}")
+        msg = f"Cannot atomically replace hard-linked file: {path}"
+        raise RuntimeError(msg)
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="wb", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
@@ -467,7 +477,8 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
             os.fsync(stream.fileno())
         os.chmod(temporary, stat.S_IMODE(original.st_mode))
         if _stat_identity(target.stat()) != _stat_identity(original):
-            raise RuntimeError(f"File changed during processing; refusing overwrite: {path}")
+            msg = f"File changed during processing; refusing overwrite: {path}"
+            raise RuntimeError(msg)
         os.replace(temporary, target)
     finally:
         if temporary is not None:
@@ -479,7 +490,8 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool, third_party_o
         original = path.stat()
         raw = path.read_bytes()
         if _stat_identity(path.stat()) != _stat_identity(original):
-            raise RuntimeError(f"File changed while being read: {path}")
+            msg = f"File changed while being read: {path}"
+            raise RuntimeError(msg)
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
         source = raw.decode(encoding)
         del raw
@@ -487,7 +499,8 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool, third_party_o
         if updated == source:
             return FileResult(path=path, changed=False)
         if original.st_nlink > 1:
-            raise RuntimeError(f"Cannot atomically replace hard-linked file: {path}")
+            msg = f"Cannot atomically replace hard-linked file: {path}"
+            raise RuntimeError(msg)
         diff = _make_diff(path, source, updated) if include_diff else ""
         if not dry_run:
             _write_atomic(path, updated.encode(encoding), original)
@@ -500,7 +513,8 @@ def process_file(path: Path, *, third_party_only: bool = False) -> FileResult:
     result = _process_one(path, dry_run=False, include_diff=False, third_party_only=third_party_only)
     if result.error is not None:
         logger.error("Failed {}: {}", path, result.error)
-        raise RuntimeError(f"Failed {path}: {result.error}")
+        msg = f"Failed {path}: {result.error}"
+        raise RuntimeError(msg)
     if result.changed:
         print(f"Updated {path}")
     else:
@@ -565,7 +579,7 @@ class LoggingArgumentParser(argparse.ArgumentParser):
 
 def build_parser() -> LoggingArgumentParser:
     parser = LoggingArgumentParser(description=("Move module imports into every function/class that uses them. " "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."), formatter_class=argparse.RawDescriptionHelpFormatter, epilog=("Examples:\n" "  python move_imports.py                          # recurse through .\n" "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n" "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n" "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n" "  python move_imports.py --diff --color always .  # colored patch only\n" "  python move_imports.py -3 --diff .              # third-party imports only\n" "\n--check, --diff, and --dry-run never write files.\n" "LibCST parses each source file in memory; paths/results stream, file text does not."))
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], metavar="PATH", help="Python file(s) and/or recursive directories (default: .)")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], metavar="PATH", help="Python file(s) and/or recursive directories (default: .)")
     parser.add_argument("-c", "--check", action="store_true", help="exit with status 1 if any files would be modified without writing changes")
     parser.add_argument("-d", "--diff", action="store_true", help="show a colored unified diff without changing any files")
     parser.add_argument("-D", "--dry-run", action="store_true", help="report files that would change without changing them")
@@ -579,15 +593,15 @@ def build_parser() -> LoggingArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _configure_logging("auto")
     args = build_parser().parse_intermixed_args(argv)
-    raw_paths = cast(list[Path], args.paths)
-    paths = raw_paths if raw_paths else [Path(".")]
-    mode = cast(ColorMode, args.color)
-    check_requested = cast(bool, args.check)
-    diff_requested = cast(bool, args.diff)
-    dry_run = cast(bool, args.dry_run) or diff_requested or check_requested
-    extra_excludes = frozenset(cast(list[str], args.exclude))
-    third_party_only = cast(bool, args.third_party_only)
-    workers = resolve_worker_count(cast(str, args.jobs))
+    raw_paths = cast("list[Path]", args.paths)
+    paths = raw_paths or [Path()]
+    mode = cast("ColorMode", args.color)
+    check_requested = cast("bool", args.check)
+    diff_requested = cast("bool", args.diff)
+    dry_run = cast("bool", args.dry_run) or diff_requested or check_requested
+    extra_excludes = frozenset(cast("list[str]", args.exclude))
+    third_party_only = cast("bool", args.third_party_only)
+    workers = resolve_worker_count(cast("str", args.jobs))
 
     _configure_logging(mode)
     state = DiscoveryState()

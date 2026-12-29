@@ -12,7 +12,9 @@ import sys
 import time
 from typing import TYPE_CHECKING, Optional
 import zipfile
+
 from dh import fsz, runcmd
+
 
 # fmt: off
 
@@ -411,13 +413,12 @@ def main() -> int:
                 if not res.success and args.fail_fast:
                     print("stopping removal due to --fail-fast", file=sys.stderr)
                     break
-        else:
-            # --keep or --dry-run: record successful builds in state as before
-            if args.state_file:
-                for res in results:
-                    if res.success and not res.skipped:
-                        state.add(res.directory)
-                        save_state(args.state_file, state)
+        # --keep or --dry-run: record successful builds in state as before
+        elif args.state_file:
+            for res in results:
+                if res.success and not res.skipped:
+                    state.add(res.directory)
+                    save_state(args.state_file, state)
     except KeyboardInterrupt:
         interrupted = True
         print("\ninterrupted", file=sys.stderr)

@@ -18,6 +18,8 @@ from typing import Any, Iterable, Iterator, Optional, Sequence
 import libcst as cst
 from libcst.codemod import CodemodContext
 from libcst.codemod.visitors import AddImportsVisitor
+
+
 # fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".tox", ".nox", ".venv", "venv", "env", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist", "site-packages"}
@@ -433,7 +435,7 @@ class Annotator(cst.CSTTransformer):
         return node.with_changes(body=self._annotate_suite(node.body, counts, recurse=True))
 
     def _recurse_stmt(self, stmt: cst.BaseStatement, counts: dict[str, int]) -> cst.BaseStatement:
-        suite = lambda s,: self._annotate_suite(s, counts, recurse=True)
+        suite = lambda s: self._annotate_suite(s, counts, recurse=True)
         if isinstance(stmt, cst.If):
             return stmt.with_changes(body=suite(stmt.body), orelse=self._annotate_else(stmt.orelse, counts))
         if isinstance(stmt, (cst.For, cst.While)):
@@ -512,10 +514,12 @@ def validate(original: bytes, new: bytes, filename: str) -> None:
     try:
         new_tree = ast.parse(new, filename=filename)
     except SyntaxError as exc:
-        raise ValueError(f"generated code does not parse: {exc}") from exc
+        msg = f"generated code does not parse: {exc}"
+        raise ValueError(msg) from exc
     old_tree = ast.parse(original, filename=filename)
     if _normalized_dump(old_tree) != _normalized_dump(new_tree):
-        raise ValueError("generated code differs from the original beyond annotations")
+        msg = "generated code differs from the original beyond annotations"
+        raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -602,7 +606,7 @@ def _walk(root: Path) -> Iterator[Path]:
 
 
 def collect_files(inputs: Sequence[Path]) -> list[Path]:
-    roots = list(inputs) or [Path(".")]
+    roots = list(inputs) or [Path()]
     seen: set[Path] = set()
     files: list[Path] = []
     for root in roots:

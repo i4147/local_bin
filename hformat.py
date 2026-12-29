@@ -1,11 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from loguru import logger
 import argparse
 from pathlib import Path
 import sys
 
+from loguru import logger
 from tree_sitter import Language, Node, Parser
+
+
 # fmt: off
 
 try:
@@ -30,7 +32,8 @@ def _resolve_language(tspack_name: str, binding, factory_name: str) -> Language:
         except LookupError:
             pass
     if binding is None:
-        raise RuntimeError(f"No grammar source for {tspack_name}: install tspack or the per-language binding")
+        msg = f"No grammar source for {tspack_name}: install tspack or the per-language binding"
+        raise RuntimeError(msg)
     return Language(getattr(binding, factory_name)())
 
 
@@ -77,14 +80,16 @@ class Formatter:
         root = tree.root_node
 
         if _has_error(root):
-            raise UnsafeOutput("parse errors; refusing to rewrite")
+            msg = "parse errors; refusing to rewrite"
+            raise UnsafeOutput(msg)
 
         lines: list[str] = []
         self._walk(root, raw, 0, lines)
         out = "\n".join(lines) + "\n"
 
         if _squash(source) != _squash(out):
-            raise UnsafeOutput("round-trip mismatch; refusing to rewrite")
+            msg = "round-trip mismatch; refusing to rewrite"
+            raise UnsafeOutput(msg)
         return out
 
     def _slice(self, node: Node, raw: bytes) -> str:
@@ -203,7 +208,7 @@ def main() -> None:
     parser.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: current directory)")
     args = parser.parse_args()
 
-    files = collect_files(args.paths or [Path(".")])
+    files = collect_files(args.paths or [Path()])
     if not files:
         logger.warning("No supported files found")
         sys.exit(0)

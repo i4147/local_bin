@@ -24,6 +24,7 @@ Project files live in ~/.config/switch/projects/*.toml by default.
 
 from __future__ import annotations
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -38,6 +39,8 @@ import sys
 import time
 import tomllib
 from typing import Any
+
+
 # fmt: off
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "switch" / "projects"
@@ -67,7 +70,8 @@ def read_state() -> dict[str, Any]:
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError) as exc:
-        raise SwitchError(f"cannot read state file {STATE_FILE}: {exc}") from exc
+        msg = f"cannot read state file {STATE_FILE}: {exc}"
+        raise SwitchError(msg) from exc
     return {"projects": {}}
 
 
@@ -79,7 +83,8 @@ def write_state(state: dict[str, Any]) -> None:
         os.chmod(temp, 0o600)
         temp.replace(STATE_FILE)
     except OSError as exc:
-        raise SwitchError(f"cannot write state file {STATE_FILE}: {exc}") from exc
+        msg = f"cannot write state file {STATE_FILE}: {exc}"
+        raise SwitchError(msg) from exc
 
 
 def project_state(state: dict[str, Any], name: str) -> dict[str, Any]:
@@ -101,11 +106,13 @@ def load_projects() -> dict[str, dict[str, Any]]:
         try:
             raw = tomllib.loads(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as exc:
-            raise SwitchError(f"cannot read project config {path}: {exc}") from exc
+            msg = f"cannot read project config {path}: {exc}"
+            raise SwitchError(msg) from exc
 
         project = raw.get("project")
         if not isinstance(project, dict) or not project.get("dir"):
-            raise SwitchError(f"{path}: [project] must define dir")
+            msg = f"{path}: [project] must define dir"
+            raise SwitchError(msg)
 
         directory = Path(os.path.expandvars(str(project["dir"]))).expanduser()
         if not directory.is_absolute():
@@ -115,21 +122,27 @@ def load_projects() -> dict[str, dict[str, Any]]:
 
         services = raw.get("services", {})
         if not isinstance(services, dict):
-            raise SwitchError(f"{path}: [services] must be a table")
+            msg = f"{path}: [services] must be a table"
+            raise SwitchError(msg)
 
         for service_name, service in services.items():
             if not isinstance(service, dict):
-                raise SwitchError(f"{path}: service {service_name!r} must be a table")
+                msg = f"{path}: service {service_name!r} must be a table"
+                raise SwitchError(msg)
             service_type = service.get("type")
             if service_type not in ("docker", "process"):
-                raise SwitchError(f"{path}: service {service_name!r} type must be docker or process")
+                msg = f"{path}: service {service_name!r} type must be docker or process"
+                raise SwitchError(msg)
             if service_type == "docker" and not service.get("service"):
-                raise SwitchError(f"{path}: docker service {service_name!r} needs a service name")
+                msg = f"{path}: docker service {service_name!r} needs a service name"
+                raise SwitchError(msg)
             if service_type == "process" and not service.get("cmd"):
-                raise SwitchError(f"{path}: process service {service_name!r} needs cmd")
+                msg = f"{path}: process service {service_name!r} needs cmd"
+                raise SwitchError(msg)
             port = service.get("port")
             if port is not None and (not isinstance(port, int) or not 1 <= port <= 65535):
-                raise SwitchError(f"{path}: service {service_name!r} port must be between 1 and 65535")
+                msg = f"{path}: service {service_name!r} port must be between 1 and 65535"
+                raise SwitchError(msg)
 
         project["dir"] = str(directory)
         projects[name] = {"name": name, "path": path, "project": project, "env": raw.get("env", {}), "services": services, "hooks": raw.get("hooks", {})}
@@ -143,7 +156,8 @@ def load_projects() -> dict[str, dict[str, Any]]:
                 continue
             if port in declared:
                 other_project, other_service = declared[port]
-                raise SwitchError(f"port {port} is declared by both {other_project}.{other_service} and {name}.{service_name}")
+                msg = f"port {port} is declared by both {other_project}.{other_service} and {name}.{service_name}"
+                raise SwitchError(msg)
             declared[port] = (name, service_name)
 
     return projects
@@ -162,12 +176,14 @@ def resolve_env_value(value: Any, config_path: Path) -> str:
         output.append(text[pos:start])
         end = text.find("}", start + 2)
         if end < 0:
-            raise SwitchError(f"{config_path}: unterminated environment reference")
+            msg = f"{config_path}: unterminated environment reference"
+            raise SwitchError(msg)
         reference = text[start + 2 : end]
         if reference.startswith("env:"):
             key = reference[4:]
             if not key or key not in os.environ:
-                raise SwitchError(f"{config_path}: environment variable {key!r} is not set")
+                msg = f"{config_path}: environment variable {key!r} is not set"
+                raise SwitchError(msg)
             replacement = os.environ[key]
         elif reference.startswith("file:"):
             file_name = reference[5:]
@@ -177,9 +193,11 @@ def resolve_env_value(value: Any, config_path: Path) -> str:
             try:
                 replacement = file_path.read_text().rstrip("\r\n")
             except OSError as exc:
-                raise SwitchError(f"{config_path}: cannot read secret file {file_path}: {exc}") from exc
+                msg = f"{config_path}: cannot read secret file {file_path}: {exc}"
+                raise SwitchError(msg) from exc
         else:
-            raise SwitchError(f"{config_path}: unsupported reference ${{{reference}}}; use ${{env:NAME}} or ${{file:path}}")
+            msg = f"{config_path}: unsupported reference ${{{reference}}}; use ${{env:NAME}} or ${{file:path}}"
+            raise SwitchError(msg)
         output.append(replacement)
         pos = end + 1
     return "".join(output)
@@ -213,7 +231,8 @@ def run_setup(cfg: dict[str, Any], state: dict[str, Any], env: dict[str, str]) -
     info(f"{cfg['name']}: running setup hook")
     result = subprocess.run(str(command), shell=True, cwd=directory, env=env, stdin=None, stdout=sys.stderr, stderr=sys.stderr)
     if result.returncode:
-        raise SwitchError(f"{cfg['name']}: setup hook failed with exit code {result.returncode}")
+        msg = f"{cfg['name']}: setup hook failed with exit code {result.returncode}"
+        raise SwitchError(msg)
     entry["setup_digest"] = digest
 
 
@@ -230,13 +249,15 @@ def parse_health(value: Any) -> tuple[str, int] | None:
         return None
     text = str(value)
     if not text.startswith("tcp:"):
-        raise SwitchError(f"unsupported health check {text!r}; use tcp:HOST:PORT")
+        msg = f"unsupported health check {text!r}; use tcp:HOST:PORT"
+        raise SwitchError(msg)
     address = text[4:]
     try:
         host, port_text = address.rsplit(":", 1)
         return host, int(port_text)
     except (ValueError, TypeError) as exc:
-        raise SwitchError(f"invalid TCP health check {text!r}") from exc
+        msg = f"invalid TCP health check {text!r}"
+        raise SwitchError(msg) from exc
 
 
 def port_is_free(port: int, host: str = "127.0.0.1") -> bool:
@@ -298,13 +319,15 @@ def wait_for_health(record: dict[str, Any], health: tuple[str, int] | None) -> b
 def docker_base(cfg: dict[str, Any], service: dict[str, Any]) -> list[str]:
     docker = shutil.which("docker")
     if not docker:
-        raise SwitchError("Docker CLI not found; install Docker or remove docker services")
+        msg = "Docker CLI not found; install Docker or remove docker services"
+        raise SwitchError(msg)
     compose = str(service.get("compose", "compose.yaml"))
     compose_path = Path(compose).expanduser()
     if not compose_path.is_absolute():
         compose_path = Path(cfg["project"]["dir"]) / compose_path
     if not compose_path.is_file():
-        raise SwitchError(f"{cfg['name']}: compose file not found: {compose_path}")
+        msg = f"{cfg['name']}: compose file not found: {compose_path}"
+        raise SwitchError(msg)
     return [docker, "compose", "-p", cfg["name"], "-f", str(compose_path)]
 
 
@@ -313,11 +336,13 @@ def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set
     try:
         result = subprocess.run(command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SwitchError(f"{cfg['name']}: cannot query Docker Compose: {exc}") from exc
+        msg = f"{cfg['name']}: cannot query Docker Compose: {exc}"
+        raise SwitchError(msg) from exc
     if result.returncode:
         detail = result.stderr.strip().splitlines()
         message = detail[-1] if detail else "Docker Compose command failed"
-        raise SwitchError(f"{cfg['name']}: Docker is unavailable: {message}")
+        msg = f"{cfg['name']}: Docker is unavailable: {message}"
+        raise SwitchError(msg)
     return set(result.stdout.split())
 
 
@@ -334,8 +359,10 @@ def start_docker_service(cfg: dict[str, Any], service_name: str, service: dict[s
             detail = result.stderr.strip().splitlines()
             message = detail[-1] if detail else "docker compose up failed"
             if "daemon" in message.lower() or "connect" in message.lower():
-                raise SwitchError(f"{cfg['name']}: Docker daemon is unavailable: {message}")
-            raise SwitchError(f"{cfg['name']}.{service_name}: {message}")
+                msg = f"{cfg['name']}: Docker daemon is unavailable: {message}"
+                raise SwitchError(msg)
+            msg = f"{cfg['name']}.{service_name}: {message}"
+            raise SwitchError(msg)
 
     entry = project_state(state, cfg["name"])
     entry.setdefault("services", {})[service_name] = {"type": "docker", "compose": str(service.get("compose", "compose.yaml")), "service": compose_name, "port": service.get("port"), "started_at": utc_now()}
@@ -358,7 +385,8 @@ def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[
     if port and not port_is_free(port):
         alternative = next_free_port(port)
         suffix = f"; next free candidate: {alternative}" if alternative else ""
-        raise SwitchError(f"{cfg['name']}.{service_name}: port {port} is occupied by a process not managed by switch{suffix}")
+        msg = f"{cfg['name']}.{service_name}: port {port} is occupied by a process not managed by switch{suffix}"
+        raise SwitchError(msg)
 
     log_dir = STATE_DIR / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -368,7 +396,8 @@ def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[
         proc = subprocess.Popen(str(service["cmd"]), shell=True, cwd=cfg["project"]["dir"], env=env, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
         log_file.close()
     except OSError as exc:
-        raise SwitchError(f"{cfg['name']}.{service_name}: cannot start process: {exc}") from exc
+        msg = f"{cfg['name']}.{service_name}: cannot start process: {exc}"
+        raise SwitchError(msg) from exc
 
     start_time = None
     for _ in range(20):
@@ -382,7 +411,8 @@ def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[
     if not wait_for_health(record, health):
         stop_process(record)
         services.pop(service_name, None)
-        raise SwitchError(f"{cfg['name']}.{service_name}: process failed its health check; see {log_path}")
+        msg = f"{cfg['name']}.{service_name}: process failed its health check; see {log_path}"
+        raise SwitchError(msg)
     info(f"{cfg['name']}.{service_name}: started (pid {proc.pid})")
 
 
@@ -400,10 +430,8 @@ def stop_process(record: dict[str, Any]) -> None:
             return
         time.sleep(0.1)
     if process_is_alive(record):
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 def check_declared_port(cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]) -> None:
@@ -423,19 +451,22 @@ def check_declared_port(cfg: dict[str, Any], service_name: str, service: dict[st
     if not port_is_free(port):
         alternative = next_free_port(port)
         suggestion = f" The next free candidate is {alternative}." if alternative else ""
-        raise SwitchError(f"{cfg['name']}.{service_name}: port {port} is occupied by a process not managed by switch.{suggestion}")
+        msg = f"{cfg['name']}.{service_name}: port {port} is occupied by a process not managed by switch.{suggestion}"
+        raise SwitchError(msg)
 
 
 def prepare_project(cfg: dict[str, Any], state: dict[str, Any], no_services: bool) -> tuple[dict[str, str], list[str]]:
     directory = Path(cfg["project"]["dir"])
     if not directory.is_dir():
-        raise SwitchError(f"{cfg['name']}: project directory does not exist: {directory}")
+        msg = f"{cfg['name']}: project directory does not exist: {directory}"
+        raise SwitchError(msg)
 
     env = os.environ.copy()
     resolved: dict[str, str] = {}
     for key, value in cfg["env"].items():
         if not str(key).replace("_", "a").isalnum() or str(key)[0].isdigit():
-            raise SwitchError(f"{cfg['name']}: invalid environment variable name {key!r}")
+            msg = f"{cfg['name']}: invalid environment variable name {key!r}"
+            raise SwitchError(msg)
         resolved[str(key)] = resolve_env_value(value, cfg["path"])
         env[str(key)] = resolved[str(key)]
 
@@ -501,7 +532,8 @@ def down_project(name: str, cfg: dict[str, Any], state: dict[str, Any]) -> None:
                 if result.returncode:
                     detail = result.stderr.strip().splitlines()
                     message = detail[-1] if detail else "docker compose stop failed"
-                    raise SwitchError(f"{name}: could not stop owned service: {message}")
+                    msg = f"{name}: could not stop owned service: {message}"
+                    raise SwitchError(msg)
         except SwitchError:
             raise
         for service_name, _ in owned:
@@ -555,7 +587,8 @@ def shell_init(shell: str) -> str:
         return ("# Add this function to your shell startup file; do not run it as a " "standalone command.\n" 'switch() { eval "$(command switch \\"$@\\")"; }\n')
     if shell == "fish":
         return ("# Add this function to ~/.config/fish/config.fish\n" "function switch\n" "    eval (command switch $argv | string collect)\n" "end\n")
-    raise SwitchError(f"unsupported shell {shell!r}; choose bash, zsh, or fish")
+    msg = f"unsupported shell {shell!r}; choose bash, zsh, or fish"
+    raise SwitchError(msg)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -576,7 +609,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if target == "init":
             if not args.shell:
-                raise SwitchError("usage: switch init --shell bash|zsh|fish")
+                msg = "usage: switch init --shell bash|zsh|fish"
+                raise SwitchError(msg)
             print(shell_init(args.shell), end="")
             return 0
 
@@ -595,16 +629,19 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             for name in names:
                 if name not in projects:
-                    raise SwitchError(f"unknown project {name!r}")
+                    msg = f"unknown project {name!r}"
+                    raise SwitchError(msg)
                 down_project(name, projects[name], state)
             return 0
 
         if not target:
-            raise SwitchError("usage: switch <project> [--no-editor] [--no-services] [--plain]")
+            msg = "usage: switch <project> [--no-editor] [--no-services] [--plain]"
+            raise SwitchError(msg)
 
         if target not in projects:
             available = ", ".join(sorted(projects)) or "none"
-            raise SwitchError(f"unknown project {target!r}; configured projects: {available}")
+            msg = f"unknown project {target!r}; configured projects: {available}"
+            raise SwitchError(msg)
 
         cfg = projects[target]
         _, commands = prepare_project(cfg, state, args.no_services)

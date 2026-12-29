@@ -16,6 +16,8 @@ import sys
 import tempfile
 
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -170,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(remaining)
     start = args.start if args.start is not None else pos_start
     end = args.end if args.end is not None else pos_end
-    pdfs, missing = _collect_pdfs(args.pdf or [Path(".")])
+    pdfs, missing = _collect_pdfs(args.pdf or [Path()])
     if missing:
         parser.error(f"PDF file does not exist or is a directory: {missing[0]}")
     if not pdfs:

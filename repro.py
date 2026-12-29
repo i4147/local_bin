@@ -16,6 +16,7 @@ Exit codes: 0 The command succeeded.
 
 from __future__ import annotations
 import argparse
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import io
@@ -33,6 +34,8 @@ import threading
 import time
 from typing import BinaryIO, Sequence
 import zipfile
+
+
 # fmt: off
 
 # Output is capped independently for stdout and stderr. The child process keeps
@@ -116,7 +119,7 @@ def redact_arguments(arguments: Sequence[str], enabled: bool = True) -> list[str
             continue
 
         if argument.startswith("-") and "=" in argument:
-            key, value = argument.split("=", 1)
+            key, _value = argument.split("=", 1)
             if SECRET_OPTION_RE.search(key):
                 output.append(f"{key}=[REDACTED]")
                 continue
@@ -313,9 +316,7 @@ def _safe_archive_name(name: str) -> bool:
     path = PurePosixPath(name)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
         return False
-    if path.parts and ":" in path.parts[0]:
-        return False
-    return True
+    return not (path.parts and ":" in path.parts[0])
 
 
 def _make_archive(report: str) -> bytes:
@@ -330,9 +331,10 @@ def _make_archive(report: str) -> bytes:
 
 def _write_output(path: Path, data: bytes, force: bool) -> None:
     """Write atomically where possible, using owner-only permissions."""
-    parent = path.parent if str(path.parent) else Path(".")
+    parent = path.parent if str(path.parent) else Path()
     if not parent.is_dir():
-        raise OSError("The output directory does not exist.")
+        msg = "The output directory does not exist."
+        raise OSError(msg)
 
     fd, temporary_name = tempfile.mkstemp(prefix=".repro-", dir=parent)
     temporary_path = Path(temporary_name)
@@ -350,15 +352,11 @@ def _write_output(path: Path, data: bytes, force: bool) -> None:
             # Linking gives an atomic no-overwrite operation on the same filesystem.
             os.link(temporary_path, path)
             temporary_path.unlink()
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(path, 0o600)
-        except OSError:
-            pass
     finally:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             temporary_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _parse_env_keys(value: str) -> list[str]:
@@ -368,7 +366,8 @@ def _parse_env_keys(value: str) -> list[str]:
     keys = [item.strip() for item in value.split(",") if item.strip()]
     invalid = [key for key in keys if not ENV_KEY_RE.fullmatch(key)]
     if invalid:
-        raise ValueError("Environment variable names must be valid identifiers.")
+        msg = "Environment variable names must be valid identifiers."
+        raise ValueError(msg)
     return list(dict.fromkeys(keys))
 
 
@@ -419,19 +418,24 @@ def inspect_archive(args: argparse.Namespace) -> int:
             members = archive.infolist()
             for member in members:
                 if not _safe_archive_name(member.filename):
-                    raise ValueError("unsafe archive path")
+                    msg = "unsafe archive path"
+                    raise ValueError(msg)
                 mode = member.external_attr >> 16
                 if stat.S_ISLNK(mode):
-                    raise ValueError("symlinks are not allowed")
+                    msg = "symlinks are not allowed"
+                    raise ValueError(msg)
             report_info = next((member for member in members if member.filename == "report.md"), None)
             if report_info is None:
-                raise ValueError("archive does not contain report.md")
+                msg = "archive does not contain report.md"
+                raise ValueError(msg)
             if report_info.file_size > MAX_ARCHIVE_REPORT_BYTES:
-                raise ValueError("report.md exceeds the inspection size limit")
+                msg = "report.md exceeds the inspection size limit"
+                raise ValueError(msg)
             with archive.open(report_info, "r") as file:
                 report_bytes = file.read(MAX_ARCHIVE_REPORT_BYTES + 1)
             if len(report_bytes) > MAX_ARCHIVE_REPORT_BYTES:
-                raise ValueError("report.md exceeds the inspection size limit")
+                msg = "report.md exceeds the inspection size limit"
+                raise ValueError(msg)
     except (OSError, zipfile.BadZipFile, RuntimeError, ValueError):
         print("repro: cannot inspect this archive. It may be invalid, unsafe, or missing report.md.", file=sys.stderr)
         return 2

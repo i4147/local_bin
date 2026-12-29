@@ -1,7 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-import json
-from importlib.metadata import version as _pkg_version
 from abc import ABCMeta, abstractmethod
 import argparse
 import builtins
@@ -11,7 +9,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 import importlib
+from importlib.metadata import version as _pkg_version
 import inspect
+import json
 import os
 from pathlib import Path
 import platform
@@ -27,6 +27,8 @@ from typing import Any
 import libcst as cst
 from libcst.metadata import MetadataWrapper, ParentNodeProvider, PositionProvider
 from loguru import logger
+
+
 # fmt: off
 
 logger.remove()
@@ -124,7 +126,8 @@ def parse_source(code: str, origin: str = "<string>") -> cst.Module:
     try:
         return cst.parse_module(code)
     except cst.ParserSyntaxError as exc:
-        raise SyntaxError(f"Cannot parse {origin}: {exc}") from exc
+        msg = f"Cannot parse {origin}: {exc}"
+        raise SyntaxError(msg) from exc
 
 
 def add_codegen_header(module: cst.Module, text: str = CODEGEN_PREFIX) -> cst.Module:
@@ -553,7 +556,8 @@ def validate_module(module: cst.Module, origin: str) -> None:
     try:
         cst.parse_module(module.code)
     except cst.ParserSyntaxError as exc:
-        raise RuntimeError(f"AutoSlim generated invalid python for {origin}: {exc}") from exc
+        msg = f"AutoSlim generated invalid python for {origin}: {exc}"
+        raise RuntimeError(msg) from exc
 
 
 class Entry(metaclass=ABCMeta):
@@ -589,7 +593,8 @@ class Entry(metaclass=ABCMeta):
 def parse_file(filename: str | Path) -> cst.Module:
     filename = str(filename)
     if not filename.endswith(".py"):
-        raise ValueError(f"AutoSlim only slims python files, got: {filename}")
+        msg = f"AutoSlim only slims python files, got: {filename}"
+        raise ValueError(msg)
     with open(filename, "r", encoding="utf-8") as handle:
         source_code = handle.read()
     return parse_source(source_code, filename)
@@ -601,7 +606,8 @@ class FileEntry(Entry):
         self.entries: list[str] = [str(Path(i).resolve()) for i in entries]
         for entry in self.entries:
             if not Path(entry).is_file():
-                raise FileNotFoundError(f"Entry file does not exist: {entry}")
+                msg = f"Entry file does not exist: {entry}"
+                raise FileNotFoundError(msg)
         self.asts: list[cst.Module] = self.convert_to_cst(self.entries)
 
     def convert_to_cst(self, entries: Sequence[Any]) -> list[cst.Module]:
@@ -628,7 +634,8 @@ class StringEntry(Entry):
         else:
             missing = [r for r in roots if r not in self.files]
             if missing:
-                raise KeyError(f"roots are not part of the snippets: {missing}")
+                msg = f"roots are not part of the snippets: {missing}"
+                raise KeyError(msg)
             self.entries = [self.files[r] for r in roots]
         self.asts = [parse_file(f) for f in self.entries]
 
@@ -712,7 +719,8 @@ class SegmentEntry(Entry):
             wanted = [r if str(r).endswith(".py") else f"{r}.py" for r in roots]
             missing = [r for r in wanted if r not in self.files]
             if missing:
-                raise KeyError(f"roots are not part of the segments: {missing}")
+                msg = f"roots are not part of the segments: {missing}"
+                raise KeyError(msg)
             self.entries = [self.files[r] for r in wanted]
         self.asts: list[cst.Module] = self.convert_to_cst(self.entries)
 
@@ -755,7 +763,8 @@ class ClassEntry(SegmentEntry):
         if not segments and isinstance(nodes, (Mapping, list, tuple)):
             segments = list(nodes)
         if not segments:
-            raise ValueError("ClassEntry needs ClassDef nodes or (name, source) segments")
+            msg = "ClassEntry needs ClassDef nodes or (name, source) segments"
+            raise ValueError(msg)
         super().__init__(segments, imports=imports, owner_file=owner_file, keep=keep)
 
     @classmethod
@@ -768,10 +777,12 @@ class ClassEntry(SegmentEntry):
             by_name = {node.name.value: node for node in found}
             missing = [name for name in wanted if name not in by_name]
             if missing:
-                raise KeyError(f"{path.name} does not define {missing}")
+                msg = f"{path.name} does not define {missing}"
+                raise KeyError(msg)
             found = [by_name[name] for name in wanted]
         if not found:
-            raise ValueError(f"{path} does not define any class")
+            msg = f"{path} does not define any class"
+            raise ValueError(msg)
         return cls(found, owner_file=path, preamble_from_owner=preamble_from_owner, keep=keep)
 
     @classmethod
@@ -887,7 +898,8 @@ class EndPointManager:
             types = [type(e) for e in ep_list]
             for pair in EndPointManager.INCOMPATIBLE:
                 if pair[0] in types and pair[1] in types:
-                    raise ValueError(f"Incompatible endpoints for ANY policy: {pair}")
+                    msg = f"Incompatible endpoints for ANY policy: {pair}"
+                    raise ValueError(msg)
         self.endpoints = ep_list
 
     @classmethod
@@ -925,7 +937,8 @@ class _DefNode:
 
     def __post_init__(self) -> None:
         if not isinstance(self.node, (cst.FunctionDef, cst.ClassDef)):
-            raise TypeError(f"_DefNode expects a FunctionDef/ClassDef, got {type(self.node)}")
+            msg = f"_DefNode expects a FunctionDef/ClassDef, got {type(self.node)}"
+            raise TypeError(msg)
         self.name = self.node.name.value
         if self.metas is None:
             self.metas = [chain_name(d.decorator) or "?" for d in self.node.decorators]
@@ -1992,7 +2005,7 @@ class UnusedRemoval:
             node = report.classes[class_name]
             roots = set(methods) if self.keep_entry_whole else set()
             for name, func in methods.items():
-                if (name.startswith("__") and name.endswith("__") or func.decorators or name in self.attribute_names or name in self.externally_used):
+                if ((name.startswith("__") and name.endswith("__")) or func.decorators or name in self.attribute_names or name in self.externally_used):
                     roots.add(name)
             body = node.body.body if isinstance(node.body, cst.IndentedBlock) else []
             for stmt in body:
@@ -2310,7 +2323,7 @@ class FlattenImports(cst.CSTTransformer):
             remapped = gen.reexport(base)
             if not remapped:
                 if level and gen.layout == "flat":
-                    self.notes.append(f"'{original_node.module and chain_name(original_node.module) or '.'}'" f" is not traced, so the relative import stays as it is and will " f"not resolve in a flat layout (trace it, or use layout='mirror')")
+                    self.notes.append(f"'{(original_node.module and chain_name(original_node.module)) or '.'}'" f" is not traced, so the relative import stays as it is and will " f"not resolve in a flat layout (trace it, or use layout='mirror')")
                 return updated_node
             groups: OrderedDict[str, list[cst.ImportAlias]] = OrderedDict()
             if isinstance(updated_node.names, cst.ImportStar):
@@ -2393,7 +2406,8 @@ class MergeImportStatements(cst.CSTTransformer):
             seen: set[tuple[str, str | None]] = set()
             for index in indexes:
                 node = self._single_import(body[index])
-                assert node is not None and not isinstance(node.names, cst.ImportStar)
+                assert node is not None
+                assert not isinstance(node.names, cst.ImportStar)
                 for alias in node.names:
                     key = (chain_name(alias.name) or "", _asname_str(alias.asname) if alias.asname else None)
                     if key in seen:
@@ -2598,7 +2612,8 @@ class CodeGenerator:
         self.format_with = format_with
         self.used_modules: set[str] = set()
         if self.__class__.__name__ == "FileLevelCodeGenerator" and class_merge_level:
-            raise ValueError("File level code slim does not support class merging.")
+            msg = "File level code slim does not support class merging."
+            raise ValueError(msg)
         self.outputs: dict[str, Path] = {}
         self.module_names: dict[str, str] = {}
         self.dotted_to_output: dict[str, str] = {}
@@ -2755,13 +2770,15 @@ class CodeGenerator:
     def generate_init(self, target_path: str | Path, force: bool = False) -> None:
         target_path = Path(target_path)
         if not force and is_file_exist(target_path, "__init__.py"):
-            raise RuntimeError("__init__.py exists!")
+            msg = "__init__.py exists!"
+            raise RuntimeError(msg)
         self._generate_from_str(target_path / "__init__.py")
 
     def copy_file(self, source_file: str | Path, target_dir: str | Path, force: bool = False) -> None:
         source_file, target_dir = Path(source_file), Path(target_dir)
         if not force and is_file_exist(target_dir, source_file.name):
-            raise RuntimeError(f"{source_file} exists!")
+            msg = f"{source_file} exists!"
+            raise RuntimeError(msg)
         target_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(str(source_file), str(target_dir))
 
@@ -3190,7 +3207,8 @@ def write_demo_package(root: str | Path) -> Path:
 def _run_python(cwd: Path, args: Sequence[str]) -> str:
     proc = subprocess.run([sys.executable, *args], cwd=str(cwd), capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
-        raise RuntimeError(f"`{' '.join(args)}` failed in {cwd}:\n{proc.stdout}\n{proc.stderr}")
+        msg = f"`{' '.join(args)}` failed in {cwd}:\n{proc.stdout}\n{proc.stderr}"
+        raise RuntimeError(msg)
     return proc.stdout
 
 
@@ -3304,7 +3322,8 @@ def _build_entry(args: argparse.Namespace) -> Entry:
     entries = _collect_entry_files(args.entries)
     missing = [e for e in entries if not Path(e).is_file()]
     if missing:
-        raise SystemExit(f"no such entry file(s): {', '.join(missing)}")
+        msg = f"no such entry file(s): {', '.join(missing)}"
+        raise SystemExit(msg)
     return FileEntry(entries)
 
 
@@ -3321,19 +3340,22 @@ def _generator_for(args: argparse.Namespace, out: str | Path, parser: Parser) ->
     mapper: dict[str, str] = {}
     for item in getattr(args, "map", []):
         if "=" not in item:
-            raise SystemExit(f"--map expects OLD=NEW, got {item!r}")
+            msg = f"--map expects OLD=NEW, got {item!r}"
+            raise SystemExit(msg)
         old, new = item.split("=", 1)
         mapper[old.strip()] = new.strip()
     mode = FileLevelCodeGenerator if args.mode == "file" else SegmentCodeGenerator
     merge = {"none": None, "eliminate": ClassMerging.Eliminate, "keepone": ClassMerging.KeepOne}[args.merge]
     if merge and mode is FileLevelCodeGenerator:
-        raise SystemExit("--merge needs --mode segment")
+        msg = "--merge needs --mode segment"
+        raise SystemExit(msg)
     inline = {"never": InLine.Never, "single": InLine.Single, "always": InLine.Always}[args.inline]
     kwargs: dict[str, Any] = {"layout": args.layout, "emit_init": True if args.emit_init else None, "module_mapper": mapper or None, "header": "" if args.no_header else args.header, "format_with": args.format_with, "prune_unused_imports": not args.keep_unused_imports, "prune_external_imports": not args.keep_external_imports, "drop_empty_modules": not args.keep_empty}
     if mode is SegmentCodeGenerator:
         kwargs.update(prune_methods=args.prune_methods, prune_decorated=args.prune_decorated, prune_entry=args.prune_entry, inline_level=inline)
     elif inline:
-        raise SystemExit("--inline needs --mode segment")
+        msg = "--inline needs --mode segment"
+        raise SystemExit(msg)
     return mode(str(out), parser, class_merge_level=merge, **kwargs)
 
 
@@ -3475,9 +3497,11 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         got = _run_python(tmp / "out", ["app.py"])
         shutil.rmtree(tmp, ignore_errors=True)
         if expected != got:
-            raise AssertionError(f"{expected!r} != {got!r}")
+            msg = f"{expected!r} != {got!r}"
+            raise AssertionError(msg)
         if "area(" in generated:
-            raise AssertionError(f"area() was not inlined:\n{generated}")
+            msg = f"area() was not inlined:\n{generated}"
+            raise AssertionError(msg)
         return "call site became `2 * 3 * math.pi`"
 
     record("InLine folds a one-line function into its call site", _inline_check)
@@ -3493,7 +3517,8 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         generated = Path(summary["per_file"][class_entry.entries[0]]["output"]).read_text()
         shutil.rmtree(tmp, ignore_errors=True)
         if "class ResNet:" not in generated or "_slim_BaseModel___init__" not in generated:
-            raise AssertionError(f"ResNet was not merged:\n{generated}")
+            msg = f"ResNet was not merged:\n{generated}"
+            raise AssertionError(msg)
         return f"{summary['files_in']} files traced from one class, {summary['files_out']} written"
 
     record("ClassEntry lifts one class out of a file and traces its chain", _segment_check)
@@ -3504,10 +3529,12 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         code = result.module.code
         for gone in ("def drop", "DEAD", "import os"):
             if gone in code:
-                raise AssertionError(f"{gone!r} survived:\n{code}")
+                msg = f"{gone!r} survived:\n{code}"
+                raise AssertionError(msg)
         for kept in ("def keep", "USED = 1"):
             if kept not in code:
-                raise AssertionError(f"{kept!r} was removed:\n{code}")
+                msg = f"{kept!r} was removed:\n{code}"
+                raise AssertionError(msg)
         return "removed " + ", ".join(result.removed)
 
     record("UnusedRemoval drops unreachable defs and assignments", _removal_check)

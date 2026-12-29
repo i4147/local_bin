@@ -28,7 +28,6 @@ the main CLI.
 from __future__ import annotations
 import argparse
 import base64
-from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,9 +43,15 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any, ContextManager
+from typing import TYPE_CHECKING, Any, ContextManager
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()

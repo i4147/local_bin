@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
+import contextlib
 from dataclasses import asdict, dataclass, field, replace
 import difflib
 import fnmatch
@@ -39,6 +40,8 @@ from typing import Any, Iterator
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
+
+
 # fmt: off
 
 # ---------------------------------------------------------------------------
@@ -145,10 +148,8 @@ def atomic_write(path: Path | str, data: bytes) -> None:
             os.fsync(handle.fileno())
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -461,9 +462,7 @@ def _inside_try(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
 def _is_type_checking_test(node: ast.AST) -> bool:
     if isinstance(node, ast.Name) and node.id == "TYPE_CHECKING":
         return True
-    if isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING":
-        return True
-    return False
+    return bool(isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING")
 
 
 def _import_context(node: ast.AST, parents: dict[int, ast.AST]) -> tuple[bool, bool, bool]:

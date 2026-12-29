@@ -1,11 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
-from libcst.codemod import CodemodContext
-from libcst.codemod.visitors import AddImportsVisitor
 import argparse
 import builtins
-from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import contextlib
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import difflib
@@ -18,12 +16,20 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterable, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Callable, Iterable, TypedDict, cast
 
 from dh import SKIP_DIRS
 import libcst as cst
+from libcst.codemod import CodemodContext
+from libcst.codemod.visitors import AddImportsVisitor
 from libcst.helpers import filter_node_fields
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
 # fmt: off
 
 if sys.version_info >= (3, 12):
@@ -2565,10 +2571,8 @@ def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
         interrupt.requested = True
         logger.warning("Interrupt received — finishing current file and saving cache…")
         if cache is not None:
-            try:
+            with contextlib.suppress(Exception):
                 cache.flush(force=True)
-            except Exception:
-                pass
 
     signal.signal(signal.SIGINT, handler)
 
@@ -2622,7 +2626,7 @@ def _log_result(result: dict[str, Any], *, verbose: bool) -> None:
             if not colorize:
                 sys.stderr.write(line)
                 continue
-            if line.startswith("+++") or line.startswith("---"):
+            if line.startswith(("+++", "---")):
                 color = DIFF_STYLES["file"]
             elif line.startswith("@@"):
                 color = DIFF_STYLES["hunk"]
@@ -2728,7 +2732,7 @@ def _summarize(results: list[Any], *, check: bool) -> int:
 
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to process (default: '.').")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Files or directories to process (default: '.').")
     parser.add_argument("--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS}).")
     parser.add_argument("--passes", "-p", type=int, default=DEFAULT_PASSES, help=f"Max annotation passes per file (default {DEFAULT_PASSES}).")
     parser.add_argument("-s", "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style.")

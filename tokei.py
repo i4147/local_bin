@@ -33,7 +33,6 @@ Usage:
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import csv
@@ -45,9 +44,15 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from typing import Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+
+
 # fmt: off
 
 logger.remove()

@@ -16,17 +16,20 @@ Examples:
 """
 
 from __future__ import annotations
-import tempfile
 import argparse
 from dataclasses import dataclass, field
 import datetime as dt
+import itertools
 import json
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
 # fmt: off
 
 UTC = dt.timezone.utc
@@ -87,11 +90,13 @@ def _parse_field(text: str, low: int, high: int, names: dict[str, int] | None = 
 
     for item in text.split(","):
         if not item:
-            raise ValueError(f"empty item in cron field {text!r}")
+            msg = f"empty item in cron field {text!r}"
+            raise ValueError(msg)
         base, slash, step_text = item.partition("/")
         step = int(step_text) if slash else 1
         if step <= 0:
-            raise ValueError(f"step must be positive in {text!r}")
+            msg = f"step must be positive in {text!r}"
+            raise ValueError(msg)
 
         if base == "*":
             start, end = low, high
@@ -99,7 +104,8 @@ def _parse_field(text: str, low: int, high: int, names: dict[str, int] | None = 
             left, right = base.split("-", 1)
             start, end = _number(left, names), _number(right, names)
             if start > end:
-                raise ValueError(f"descending range in {text!r}")
+                msg = f"descending range in {text!r}"
+                raise ValueError(msg)
         else:
             start = end = _number(base, names)
 
@@ -108,7 +114,8 @@ def _parse_field(text: str, low: int, high: int, names: dict[str, int] | None = 
             if sunday and start == end == 7:
                 values.add(0)
                 continue
-            raise ValueError(f"{text!r} is outside {low}..{high}")
+            msg = f"{text!r} is outside {low}..{high}"
+            raise ValueError(msg)
         values.update(range(start, end + 1, step))
 
     if sunday and 7 in values:
@@ -127,7 +134,8 @@ def parse_schedule(expression: str, *, source: str = "<command line>", line: int
 
     parts = expression.split()
     if len(parts) != 5:
-        raise ValueError("expected a five-field cron expression (or supported @macro)")
+        msg = "expected a five-field cron expression (or supported @macro)"
+        raise ValueError(msg)
 
     fields = [_parse_field(parts[0], 0, 59), _parse_field(parts[1], 0, 23), _parse_field(parts[2], 1, 31), _parse_field(parts[3], 1, 12, MONTHS), _parse_field(parts[4], 0, 7, WEEKDAYS, sunday=True)]
     return CronSpec(expression, fields, user, command, source, line, timezone)
@@ -139,7 +147,7 @@ def _cron_dow(date: dt.date) -> int:
 
 
 def _date_matches(spec: CronSpec, date: dt.date) -> bool:
-    minute, hour, dom, month, dow = spec.fields
+    _minute, _hour, dom, month, dow = spec.fields
     if date.month not in month.values:
         return False
 
@@ -194,7 +202,8 @@ def calculate_runs(spec: CronSpec, zone: ZoneInfo, *, count: int = 5, after: dt.
         return []
     if after is not None:
         if after.tzinfo is None:
-            raise ValueError("--after must include a timezone or UTC offset")
+            msg = "--after must include a timezone or UTC offset"
+            raise ValueError(msg)
         after_utc = after.astimezone(UTC)
         local_start = after_utc.astimezone(zone).date()
     else:
@@ -204,7 +213,8 @@ def calculate_runs(spec: CronSpec, zone: ZoneInfo, *, count: int = 5, after: dt.
     first_date = start_date or local_start
     last_date = end_date or (first_date + dt.timedelta(days=366 * 5))
     if last_date < first_date:
-        raise ValueError("window end date is before its start date")
+        msg = "window end date is before its start date"
+        raise ValueError(msg)
 
     runs: list[Run] = []
     minute_field, hour_field, *_ = spec.fields
@@ -242,7 +252,7 @@ def describe_field(label: str, field_value: CronField, names: dict[int, str] | N
             return "every month"
         if label == "day of week" and values == list(range(7)):
             return "every day of the week"
-        if len(values) > 1 and all(b - a == values[1] - values[0] for a, b in zip(values, values[1:])):
+        if len(values) > 1 and all(b - a == values[1] - values[0] for a, b in itertools.pairwise(values)):
             step = values[1] - values[0]
             if step > 1:
                 return f"every {step} {label}s"
@@ -283,9 +293,10 @@ def explain(spec: CronSpec) -> str:
 
 def parse_duration(text: str) -> dt.timedelta:
 
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d)?\s*", text, re.I)
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d)?\s*", text, re.IGNORECASE)
     if not match:
-        raise ValueError(f"invalid duration {text!r}; use e.g. 40m, 1h, or 90s")
+        msg = f"invalid duration {text!r}; use e.g. 40m, 1h, or 90s"
+        raise ValueError(msg)
     amount = float(match.group(1))
     unit = (match.group(2) or "m").lower()
     factor = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hr": 3600, "d": 86400}[unit]
@@ -409,7 +420,7 @@ def discover_sources() -> tuple[list[Path], list[str]]:
 
 def _idempotency_warning(command: str) -> bool:
 
-    return bool(re.search(r">>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST", command, re.I))
+    return bool(re.search(r">>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST", command, re.IGNORECASE))
 
 
 def _spec_result(spec: CronSpec, zone: ZoneInfo, count: int, start: dt.date | None, end: dt.date | None) -> dict:
@@ -463,7 +474,8 @@ def _parse_window(text: str) -> tuple[dt.date, dt.date]:
         left, right = text.split(":", 1)
         return dt.date.fromisoformat(left), dt.date.fromisoformat(right)
     except (ValueError, TypeError) as exc:
-        raise ValueError("window must be YYYY-MM-DD:YYYY-MM-DD") from exc
+        msg = "window must be YYYY-MM-DD:YYYY-MM-DD"
+        raise ValueError(msg) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -521,9 +533,10 @@ def main(argv: list[str] | None = None) -> int:
     after = None
     if args.after:
         try:
-            after = dt.datetime.fromisoformat(args.after.replace("Z", "+00:00"))
+            after = dt.datetime.fromisoformat(args.after)
             if after.tzinfo is None:
-                raise ValueError("--after requires a timezone or UTC offset")
+                msg = "--after requires a timezone or UTC offset"
+                raise ValueError(msg)
         except ValueError as exc:
             print(f"cron-explain: invalid --after value: {exc}", file=sys.stderr)
             return 2

@@ -24,16 +24,15 @@ the 3rd-party status.
 """
 
 from __future__ import annotations
-import http.cookiejar as _cj
 import argparse
 import base64
-from collections.abc import Iterable, Sequence
 import concurrent.futures
 import csv
 from dataclasses import dataclass, field
 import gzip
 import hashlib
 from html.parser import HTMLParser
+import http.cookiejar as _cj
 import ipaddress
 import json
 import mimetypes
@@ -45,7 +44,7 @@ import ssl
 import sys
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -54,6 +53,12 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+
 # fmt: off
 
 try:
@@ -598,7 +603,8 @@ class Fetcher:
 
     def fetch(self, url: str, referer: str | None = None) -> tuple[bytes, str | None]:
         if not self.is_allowed(url):
-            raise RuntimeError(f"URL blocked by policy: {url}")
+            msg = f"URL blocked by policy: {url}"
+            raise RuntimeError(msg)
         host = urllib.parse.urlparse(url).netloc
         with self._host_sem(host):
             last: Exception | None = None
@@ -614,7 +620,8 @@ class Fetcher:
                     last = e
                 if attempt < self.opts.retries:
                     time.sleep(1.0 * (2**attempt))
-            raise RuntimeError(f"fetch failed after {self.opts.retries + 1} attempt(s): {url}: {last}")
+            msg = f"fetch failed after {self.opts.retries + 1} attempt(s): {url}: {last}"
+            raise RuntimeError(msg)
 
     def _do_fetch(self, url: str, referer: str | None) -> tuple[bytes, str | None]:
         req = urllib.request.Request(url)
@@ -644,7 +651,8 @@ class Fetcher:
                 break
             buf.extend(chunk)
             if self.opts.max_bytes and len(buf) > self.opts.max_bytes:
-                raise RuntimeError(f"response exceeds max-bytes={self.opts.max_bytes}")
+                msg = f"response exceeds max-bytes={self.opts.max_bytes}"
+                raise RuntimeError(msg)
         return bytes(buf)
 
 
@@ -1096,10 +1104,9 @@ class PageProcessor:
                 ref.mime = mime
                 ref.size = len(data)
                 ref.sha256 = _sha256(data)
-                if self.opts.sri_check and ref.integrity:
-                    if not verify_sri(data, ref.integrity):
-                        ref.error = "SRI mismatch"
-                        return ref
+                if self.opts.sri_check and ref.integrity and not verify_sri(data, ref.integrity):
+                    ref.error = "SRI mismatch"
+                    return ref
                 base = Path(urllib.parse.urlparse(ref.url).path).name
                 if not base:
                     base = f"remote{_ext_for_mime(mime)}"
@@ -1351,7 +1358,7 @@ def _load_config(path: Path) -> dict[str, Any]:
         log.warning("config file not found: {}", path)
         return {}
     suffix = path.suffix.lower()
-    if suffix in (".toml",) and _toml is not None:
+    if suffix == ".toml" and _toml is not None:
         return _toml.loads(path.read_text())
     if suffix in (".yaml", ".yml") and _yaml is not None:
         return _yaml.safe_load(path.read_text()) or {}
