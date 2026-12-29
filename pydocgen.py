@@ -21,13 +21,10 @@ import sys
 from dh import SKIP_DIRS, atomic_write
 import libcst as cst
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 DOC_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi", ".pyx", ".pxd"})
 FENCE: str = "```"
@@ -116,33 +113,15 @@ def _libcst_decorators(module: cst.Module, node: cst.FunctionDef | cst.ClassDef)
     return tuple(_libcst_code(module, decorator.decorator) for decorator in node.decorators)
 
 
-def _libcst_collect(
-    statements: Sequence[cst.CSTNode],
-    prefix: str,
-    functions: list[FunctionInfo],
-    classes: list[ClassInfo],
-    module: cst.Module,
-) -> None:
+def _libcst_collect(statements: Sequence[cst.CSTNode], prefix: str, functions: list[FunctionInfo], classes: list[ClassInfo], module: cst.Module) -> None:
     for node in statements:
         if isinstance(node, cst.FunctionDef):
             name = prefix + node.name.value
-            functions.append(
-                FunctionInfo(
-                    name,
-                    _libcst_function_signature(module, node),
-                    _libcst_decorators(module, node),
-                    node.get_docstring() or "",
-                )
-            )
+            functions.append(FunctionInfo(name, _libcst_function_signature(module, node), _libcst_decorators(module, node), node.get_docstring() or ""))
             _libcst_collect(_libcst_suite_statements(node.body), f"{name}.", functions, classes, module)
         elif isinstance(node, cst.ClassDef):
             name = prefix + node.name.value
-            info = ClassInfo(
-                name,
-                _libcst_class_signature(module, node),
-                _libcst_decorators(module, node),
-                node.get_docstring() or "",
-            )
+            info = ClassInfo(name, _libcst_class_signature(module, node), _libcst_decorators(module, node), node.get_docstring() or "")
             classes.append(info)
             _libcst_collect(_libcst_suite_statements(node.body), f"{name}.", info.methods, classes, module)
 
@@ -352,12 +331,8 @@ def process_module_task(task: ModuleTask) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(
-        description="Generate readable markdown documentation from Python sources using libcst."
-    )
-    parser.add_argument(
-        "targets", nargs="*", help="files, directories or dotted module names (default: current directory)"
-    )
+    parser = argparse.ArgumentParser(description="Generate readable markdown documentation from Python sources using libcst.")
+    parser.add_argument("targets", nargs="*", help="files, directories or dotted module names (default: current directory)")
     parser.add_argument("-o", "--out", default=None, help="output directory (default: ./<cwd-name>_doc)")
     parser.add_argument("-j", "--workers", type=int, default=8, help="worker processes (default: 8)")
     return parser
@@ -385,9 +360,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         with get_context("spawn").Pool(workers) as pool:
             documented = sum(pool.imap_unordered(process_file_task, file_tasks, chunksize=1)) if file_tasks else 0
-            documented += (
-                sum(pool.imap_unordered(process_module_task, module_tasks, chunksize=1)) if module_tasks else 0
-            )
+            documented += (sum(pool.imap_unordered(process_module_task, module_tasks, chunksize=1)) if module_tasks else 0)
     print(f"documented {documented}/{total} target(s) into {out_dir}")
     return 0
 

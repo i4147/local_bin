@@ -42,6 +42,7 @@ from libcst.metadata.scope_provider import (
     GlobalScope,
     ImportAssignment,
 )
+# fmt: off
 
 LOG = logging.getLogger("import-localizer")
 EXIT_OK = 0
@@ -87,12 +88,7 @@ def _binding_name(alias: cst.ImportAlias) -> str | None:
 
 
 def _is_future(stmt: cst.BaseSmallStatement) -> bool:
-    return (
-        isinstance(stmt, cst.ImportFrom)
-        and isinstance(stmt.module, cst.Name)
-        and stmt.module.value == "__future__"
-        and not stmt.relative
-    )
+    return (isinstance(stmt, cst.ImportFrom) and isinstance(stmt.module, cst.Name) and stmt.module.value == "__future__" and not stmt.relative)
 
 
 def _has_future_annotations(module: cst.Module) -> bool:
@@ -100,12 +96,7 @@ def _has_future_annotations(module: cst.Module) -> bool:
         if not isinstance(line, cst.SimpleStatementLine):
             continue
         for small in line.body:
-            if (
-                _is_future(small)
-                and isinstance(small, cst.ImportFrom)
-                and not isinstance(small.names, cst.ImportStar)
-                and any(isinstance(a.name, cst.Name) and a.name.value == "annotations" for a in small.names)
-            ):
+            if (_is_future(small) and isinstance(small, cst.ImportFrom) and not isinstance(small.names, cst.ImportStar) and any(isinstance(a.name, cst.Name) and a.name.value == "annotations" for a in small.names)):
                 return True
     return False
 
@@ -139,9 +130,7 @@ def _static_all(module: cst.Module) -> set[str] | None:
                 if not isinstance(element, cst.Element):
                     return None
                 try:
-                    value = (
-                        ast.literal_eval(element.value.value) if isinstance(element.value, cst.SimpleString) else None
-                    )
+                    value = (ast.literal_eval(element.value.value) if isinstance(element.value, cst.SimpleString) else None)
                 except (SyntaxError, ValueError):
                     return None
                 if not isinstance(value, str):
@@ -243,17 +232,11 @@ def _import_bindings(module: cst.Module) -> list[Binding]:
                 for alias in small.names:
                     name = _binding_name(alias)
                     if name:
-                        result.append(
-                            Binding(
-                                name, small, alias, True, small.module, tuple(small.relative), alias.name, alias.asname
-                            )
-                        )
+                        result.append(Binding(name, small, alias, True, small.module, tuple(small.relative), alias.name, alias.asname))
     return result
 
 
-def _analyze(
-    module: cst.Module, wrapper: MetadataWrapper, third_party_only: bool
-) -> tuple[dict[cst.BaseSmallStatement, set[str]], dict[cst.CSTNode, list[Binding]]]:
+def _analyze(module: cst.Module, wrapper: MetadataWrapper, third_party_only: bool) -> tuple[dict[cst.BaseSmallStatement, set[str]], dict[cst.CSTNode, list[Binding]]]:
     scopes = wrapper.resolve(ScopeProvider)
     global_scope = scopes.get(module)
     if not isinstance(global_scope, GlobalScope):
@@ -285,11 +268,7 @@ def _analyze(
         if _has_global(module, scopes, name) or _has_string_annotation_reference(module, name):
             continue
         if third_party_only:
-            root = (
-                _root_name(binding.module)
-                if binding.is_from and binding.module
-                else (_root_name(binding.imported_name))
-            )
+            root = (_root_name(binding.module) if binding.is_from and binding.module else (_root_name(binding.imported_name)))
             if binding.relative or root is None:
                 continue
             stdlib = getattr(sys, "stdlib_module_names", frozenset())
@@ -355,12 +334,7 @@ def _analyze(
 
 
 def _docstring_line(line: cst.BaseStatement) -> bool:
-    return (
-        isinstance(line, cst.SimpleStatementLine)
-        and len(line.body) == 1
-        and isinstance(line.body[0], cst.Expr)
-        and isinstance(line.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
-    )
+    return (isinstance(line, cst.SimpleStatementLine) and len(line.body) == 1 and isinstance(line.body[0], cst.Expr) and isinstance(line.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
 
 
 def _make_import_line(bindings: list[Binding]) -> list[cst.SimpleStatementLine]:
@@ -386,18 +360,7 @@ def _make_import_line(bindings: list[Binding]) -> list[cst.SimpleStatementLine]:
             output.append(cst.SimpleStatementLine(body=[cst.Import(names=[alias])]))
         else:
             group = groups[item]
-            aliases = [
-                cst.ImportAlias(
-                    name=b.imported_name,
-                    asname=b.asname,
-                    comma=(
-                        cst.Comma(whitespace_after=cst.SimpleWhitespace(" "))
-                        if i < len(group) - 1
-                        else cst.MaybeSentinel.DEFAULT
-                    ),
-                )
-                for i, b in enumerate(group)
-            ]
+            aliases = [cst.ImportAlias(name=b.imported_name, asname=b.asname, comma=(cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")) if i < len(group) - 1 else cst.MaybeSentinel.DEFAULT)) for i, b in enumerate(group)]
             first = group[0]
             statement = cst.ImportFrom(module=first.module, relative=list(first.relative), names=aliases)
             output.append(cst.SimpleStatementLine(body=[statement]))
@@ -483,13 +446,7 @@ def _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, ori
     current = path.stat(follow_symlinks=False)
     if current.st_nlink > 1:
         raise OSError(f"refusing to replace hard-linked file ({current.st_nlink} links)")
-    if (
-        current.st_dev != original_stat.st_dev
-        or current.st_ino != original_stat.st_ino
-        or current.st_size != original_stat.st_size
-        or current.st_mtime_ns != original_stat.st_mtime_ns
-        or hashlib.sha256(path.read_bytes()).hexdigest() != original_hash
-    ):
+    if (current.st_dev != original_stat.st_dev or current.st_ino != original_stat.st_ino or current.st_size != original_stat.st_size or current.st_mtime_ns != original_stat.st_mtime_ns or hashlib.sha256(path.read_bytes()).hexdigest() != original_hash):
         raise OSError("file changed while processing; refusing to overwrite")
 
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -514,11 +471,7 @@ def _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, ori
 
 
 def _make_diff(path: Path, before: str, after: str) -> str:
-    return "".join(
-        difflib.unified_diff(
-            before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"
-        )
-    )
+    return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"))
 
 
 def process_file(path: Path, *, dry_run: bool, want_diff: bool, third_party_only: bool) -> FileResult:
@@ -574,11 +527,7 @@ def discover_files(targets: list[Path], excluded: set[str]) -> tuple[list[Path],
                 add(target)
             elif target.is_dir():
                 for root, dirs, files in os.walk(target, followlinks=False):
-                    dirs[:] = sorted(
-                        d
-                        for d in dirs
-                        if d not in excluded and not d.startswith(".") and not (Path(root) / d).is_symlink()
-                    )
+                    dirs[:] = sorted(d for d in dirs if d not in excluded and not d.startswith(".") and not (Path(root) / d).is_symlink())
                     for filename in sorted(files):
                         if filename not in excluded and not filename.startswith("."):
                             add(Path(root) / filename)
@@ -590,11 +539,7 @@ def discover_files(targets: list[Path], excluded: set[str]) -> tuple[list[Path],
 
 
 def _is_termux() -> bool:
-    return bool(
-        os.environ.get("TERMUX_VERSION")
-        or "com.termux" in os.environ.get("PREFIX", "")
-        or Path("/data/data/com.termux").exists()
-    )
+    return bool(os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", "") or Path("/data/data/com.termux").exists())
 
 
 def _worker_count(value: str) -> int:
@@ -642,20 +587,14 @@ def _color_diff(diff: str, enabled: bool) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="import-localizer", description="Safely move module-level imports into the scopes that use them."
-    )
-    parser.add_argument(
-        "paths", nargs="*", type=Path, default=[Path(".")], help="Python files/directories (default: current directory)"
-    )
+    parser = argparse.ArgumentParser(prog="import-localizer", description="Safely move module-level imports into the scopes that use them.")
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Python files/directories (default: current directory)")
     parser.add_argument("-n", "--dry-run", action="store_true", help="report changes without writing")
     parser.add_argument("-c", "--check", action="store_true", help="exit 1 if changes would be made; never write")
     parser.add_argument("-d", "--diff", action="store_true", help="print unified diff; never write")
     parser.add_argument("-t", "--third-party-only", action="store_true", help="move third-party imports only")
     parser.add_argument("-j", "--jobs", default=MAX_WORKERS, help="worker processes: auto or positive integer")
-    parser.add_argument(
-        "-e", "--exclude", action="append", default=[], metavar="NAME", help="extra directory/file basename to exclude"
-    )
+    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="NAME", help="extra directory/file basename to exclude")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="diff color mode")
     parser.add_argument("-v", "--verbose", action="store_true", help="show per-file diagnostics")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress normal status output")
@@ -725,8 +664,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.DEBUG if "-v" in sys.argv or "--verbose" in sys.argv else logging.WARNING,
-        format="%(levelname)s: %(message)s",
-    )
+    logging.basicConfig(level=logging.DEBUG if "-v" in sys.argv or "--verbose" in sys.argv else logging.WARNING, format="%(levelname)s: %(message)s")
     raise SystemExit(main())

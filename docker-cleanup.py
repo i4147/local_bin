@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
+# fmt: off
 
 PROJECT_LABEL: str = "com.docker.compose.project"
 CONFIG_PATH = Path.home() / ".config" / "docker-cleanup" / "keep.toml"
@@ -38,9 +39,7 @@ class CleanupError(RuntimeError):
 def run(args: list[str], *, check: bool = True, stdin: Any = subprocess.DEVNULL) -> subprocess.CompletedProcess[str]:
     """Run Docker without a shell or inherited stdin."""
     try:
-        result = subprocess.run(
-            args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
-        )
+        result = subprocess.run(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
     except FileNotFoundError as exc:
         raise CleanupError("Docker CLI not found. Install Docker and ensure `docker` is on PATH.") from exc
 
@@ -100,21 +99,7 @@ def bytes_value(value: Any) -> int:
         return 0
     number = float(match.group(1))
     unit = (match.group(2) or "B").upper()
-    powers = {
-        "B": 0,
-        "KB": 1,
-        "KIB": 1,
-        "MB": 2,
-        "MIB": 2,
-        "GB": 3,
-        "GIB": 3,
-        "TB": 4,
-        "TIB": 4,
-        "PB": 5,
-        "PIB": 5,
-        "EB": 6,
-        "EIB": 6,
-    }
+    powers = {"B": 0, "KB": 1, "KIB": 1, "MB": 2, "MIB": 2, "GB": 3, "GIB": 3, "TB": 4, "TIB": 4, "PB": 5, "PIB": 5, "EB": 6, "EIB": 6}
     return int(number * (1024 ** powers.get(unit, 0)))
 
 
@@ -166,9 +151,7 @@ def keep_image_names(args: argparse.Namespace) -> set[str]:
     return configured
 
 
-def is_kept(
-    kind: str, name: str, project: str | None, config: list[dict[str, str]], cli_images: set[str]
-) -> str | None:
+def is_kept(kind: str, name: str, project: str | None, config: list[dict[str, str]], cli_images: set[str]) -> str | None:
     if kind == "image" and name in cli_images:
         return "kept by --keep-image or config"
     for entry in config:
@@ -198,16 +181,7 @@ def snapshot() -> dict[str, Any]:
                 refs["volumes"].add(str(mount["Name"]))
         for network_name in info.get("NetworkSettings", {}).get("Networks", {}) or {}:
             refs["networks"].add(str(network_name))
-        containers.append({
-            "id": cid,
-            "name": str(info.get("Name", "")).lstrip("/"),
-            "state": state,
-            "project": project_of(info),
-            "image_id": str(info.get("Image", "")),
-            "image_names": set(info.get("Config", {}).get("Image", "").split()),
-            "rw_size": int(info.get("SizeRw") or 0),
-            "refs": refs,
-        })
+        containers.append({"id": cid, "name": str(info.get("Name", "")).lstrip("/"), "state": state, "project": project_of(info), "image_id": str(info.get("Image", "")), "image_names": set(info.get("Config", {}).get("Image", "").split()), "rw_size": int(info.get("SizeRw") or 0), "refs": refs})
 
     # All containers protect their referenced image/resources, including
     # `created` and stopped containers. This is intentionally stricter than
@@ -231,15 +205,7 @@ def snapshot() -> dict[str, Any]:
             # as a conservative fallback indicator and label it accordingly.
             unique_size = bytes_value(raw.get("Size"))
             size_source = "Size (fallback; not unique)"
-        images.append({
-            "id": iid,
-            "tags": tags,
-            "project": project_of(info),
-            "size": unique_size,
-            "size_source": size_source,
-            "dangling": not tags,
-            "protected_by_container": iid in protected_images,
-        })
+        images.append({"id": iid, "tags": tags, "project": project_of(info), "size": unique_size, "size_source": size_source, "dangling": not tags, "protected_by_container": iid in protected_images})
 
     volumes: list[dict[str, Any]] = []
     for raw in volumes_raw:
@@ -255,13 +221,7 @@ def snapshot() -> dict[str, Any]:
         if not name:
             continue
         info = inspect("network", name)
-        networks.append({
-            "name": name,
-            "id": str(info.get("Id") or raw.get("ID") or ""),
-            "project": project_of(info),
-            "protected_by_container": name in protected_networks,
-            "builtin": name in {"bridge", "host", "none"},
-        })
+        networks.append({"name": name, "id": str(info.get("Id") or raw.get("ID") or ""), "project": project_of(info), "protected_by_container": name in protected_networks, "builtin": name in {"bridge", "host", "none"}})
 
     return {"containers": containers, "images": images, "volumes": volumes, "networks": networks}
 
@@ -270,21 +230,14 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
     config = load_config()
     kept_images = keep_image_names(args)
     state = snapshot()
-    groups: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"bytes": 0, "images": [], "containers": [], "volumes": [], "networks": []}
-    )
+    groups: dict[str, dict[str, Any]] = defaultdict(lambda: {"bytes": 0, "images": [], "containers": [], "volumes": [], "networks": []})
     protected: list[dict[str, Any]] = []
 
     for container in state["containers"]:
         if container["project"]:
             reason = is_kept("project", container["project"], container["project"], config, kept_images)
             if reason:
-                protected.append({
-                    "type": "container",
-                    "name": container["name"],
-                    "bytes": container["rw_size"],
-                    "why": reason,
-                })
+                protected.append({"type": "container", "name": container["name"], "bytes": container["rw_size"], "why": reason})
                 continue
             group = groups[f'compose project "{container["project"]}"']
             group["containers"].append(container["name"])
@@ -305,11 +258,7 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
             protected.append({"type": "image", "name": display, "bytes": image["size"], "why": reason})
             continue
 
-        category = (
-            f'compose project "{image["project"]}"'
-            if image["project"]
-            else ("dangling images" if image["dangling"] else "unattributed images")
-        )
+        category = (f'compose project "{image["project"]}"' if image["project"] else ("dangling images" if image["dangling"] else "unattributed images"))
         groups[category]["images"].append(display)
         groups[category]["bytes"] += image["size"]
 
@@ -336,20 +285,7 @@ def preview_data(args: argparse.Namespace) -> dict[str, Any]:
     reclaimable = sum(item["bytes"] for item in groups.values())
     protected_bytes = sum(item["bytes"] or 0 for item in protected)
 
-    return {
-        "reclaimable_bytes": reclaimable,
-        "protected_bytes": protected_bytes,
-        "groups": dict(groups),
-        "protected": protected,
-        "config_path": str(CONFIG_PATH),
-        "config_entries": config,
-        "note": (
-            "Image sizes use UniqueSize where Docker provides it; container writable "
-            "layer sizes are from inspect --size. Volumes and networks are not "
-            "included in byte totals. macOS/Windows VM files may not shrink "
-            "automatically after Docker reports reclaimed bytes."
-        ),
-    }
+    return {"reclaimable_bytes": reclaimable, "protected_bytes": protected_bytes, "groups": dict(groups), "protected": protected, "config_path": str(CONFIG_PATH), "config_entries": config, "note": ("Image sizes use UniqueSize where Docker provides it; container writable " "layer sizes are from inspect --size. Volumes and networks are not " "included in byte totals. macOS/Windows VM files may not shrink " "automatically after Docker reports reclaimed bytes.")}
 
 
 def print_preview(data: dict[str, Any], as_json: bool) -> None:
@@ -467,9 +403,7 @@ def apply_volumes(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="docker-cleanup", description="Preview and safely remove Docker resources with compose attribution."
-    )
+    parser = argparse.ArgumentParser(prog="docker-cleanup", description="Preview and safely remove Docker resources with compose attribution.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     preview = subparsers.add_parser("preview", help="show reclaimable resources")
@@ -482,9 +416,7 @@ def build_parser() -> argparse.ArgumentParser:
     selection.add_argument("-p", "--project", help="remove resources labeled with this compose project")
     selection.add_argument("-v", "--volume", action="append", help="remove this exact volume (repeatable)")
     apply_parser.add_argument("-k", "--keep-image", action="append", default=[], help="protect exact image name/tag")
-    apply_parser.add_argument(
-        "-y", "--yes", action="store_true", help="execute actions; without this flag, print commands only"
-    )
+    apply_parser.add_argument("-y", "--yes", action="store_true", help="execute actions; without this flag, print commands only")
     return parser
 
 

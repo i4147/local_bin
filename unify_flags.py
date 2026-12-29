@@ -26,6 +26,7 @@ from pathlib import Path
 import sys
 
 import libcst as cst
+# fmt: off
 
 
 class FlagReplacer(cst.CSTTransformer):
@@ -87,9 +88,7 @@ def transform(source: str) -> str:
 
 def colored_diff(old: str, new: str, filename: Path) -> str:
     RED, GREEN, CYAN, BOLD, RESET = ("\033[31m", "\033[32m", "\033[36m", "\033[1m", "\033[0m")
-    lines = difflib.unified_diff(
-        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(filename), tofile=str(filename), n=3
-    )
+    lines = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(filename), tofile=str(filename), n=3)
     out = []
     for line in lines:
         if line.startswith(("+++", "---")):
@@ -166,13 +165,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Exit 1 if any file would change, 0 otherwise. No writes.")
     parser.add_argument("--dry-run", action="store_true", help="Show what would change without modifying files.")
     parser.add_argument("--diff", action="store_true", help="Show a colored unified diff of changes.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        metavar="PATH",
-        help=".py file(s) or director(y/ies) to process (default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH", help=".py file(s) or director(y/ies) to process (default: current directory, recursive)")
     args = parser.parse_args()
 
     if args.check and args.diff:

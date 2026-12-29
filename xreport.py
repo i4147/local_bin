@@ -24,13 +24,10 @@ import zipfile
 
 from dh import SKIP_DIRS, atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 try:
     import py7zr
@@ -67,33 +64,7 @@ def fsz(n: float) -> str:
     return f"{n:.2f} PB"
 
 
-ARCHIVE_TYPES: dict[str, str] = {
-    ".tar": "TAR Archive (.tar)",
-    ".tar.gz": "GZip Tarball (.tar.gz)",
-    ".tgz": "GZip Tarball (.tgz)",
-    ".tar.xz": "XZ Tarball (.tar.xz)",
-    ".txz": "XZ Tarball (.txz)",
-    ".tar.bz2": "BZip2 Tarball (.tar.bz2)",
-    ".tbz2": "BZip2 Tarball (.tbz2)",
-    ".tar.lz4": "LZ4 Tarball (.tar.lz4)",
-    ".tar.zst": "Zstandard Tarball (.tar.zst)",
-    ".tzst": "Zstandard Tarball (.tzst)",
-    ".tar.br": "Brotli Tarball (.tar.br)",
-    ".tar.7z": "7-Zip Tarball (.tar.7z)",
-    ".tar.bz3": "BZip3 Tarball (.tar.bz3)",
-    ".tar.snappy": "Snappy Tarball (.tar.snappy)",
-    ".zip": "ZIP Archive (.zip)",
-    ".whl": "Python Wheel (.whl)",
-    ".7z": "7-Zip Archive (.7z)",
-    ".snappy": "Snappy Stream (.snappy)",
-    ".zst": "Zstandard Stream (.zst)",
-    ".gz": "GZip Stream (.gz)",
-    ".bz3": "BZip3 Stream (.bz3)",
-    ".bz2": "BZip2 Stream (.bz2)",
-    ".xz": "XZ Compressed (.xz)",
-    ".br": "Brotli Stream (.br)",
-    ".lz4": "LZ4 Frame (.lz4)",
-}
+ARCHIVE_TYPES: dict[str, str] = {".tar": "TAR Archive (.tar)", ".tar.gz": "GZip Tarball (.tar.gz)", ".tgz": "GZip Tarball (.tgz)", ".tar.xz": "XZ Tarball (.tar.xz)", ".txz": "XZ Tarball (.txz)", ".tar.bz2": "BZip2 Tarball (.tar.bz2)", ".tbz2": "BZip2 Tarball (.tbz2)", ".tar.lz4": "LZ4 Tarball (.tar.lz4)", ".tar.zst": "Zstandard Tarball (.tar.zst)", ".tzst": "Zstandard Tarball (.tzst)", ".tar.br": "Brotli Tarball (.tar.br)", ".tar.7z": "7-Zip Tarball (.tar.7z)", ".tar.bz3": "BZip3 Tarball (.tar.bz3)", ".tar.snappy": "Snappy Tarball (.tar.snappy)", ".zip": "ZIP Archive (.zip)", ".whl": "Python Wheel (.whl)", ".7z": "7-Zip Archive (.7z)", ".snappy": "Snappy Stream (.snappy)", ".zst": "Zstandard Stream (.zst)", ".gz": "GZip Stream (.gz)", ".bz3": "BZip3 Stream (.bz3)", ".bz2": "BZip2 Stream (.bz2)", ".xz": "XZ Compressed (.xz)", ".br": "Brotli Stream (.br)", ".lz4": "LZ4 Frame (.lz4)"}
 _SORTED_EXTS: tuple[str, ...] = tuple(sorted(ARCHIVE_TYPES, key=len, reverse=True))
 
 
@@ -120,11 +91,7 @@ def _zstd_frame_size(path: Path) -> int:
         try:
             with open(path, "rb") as f:
                 head: bytes = f.read(1024)
-            params: Any = (
-                zstd.get_frame_parameters(head)
-                if hasattr(zstd, "get_frame_parameters")
-                else zstd.ZstdDecompressor().frame_parameters(head)
-            )
+            params: Any = (zstd.get_frame_parameters(head) if hasattr(zstd, "get_frame_parameters") else zstd.ZstdDecompressor().frame_parameters(head))
             size: int = getattr(params, "content_size", 0) or getattr(params, "uncompressed_size", 0)
             if size and size > 0:
                 return int(size)
@@ -213,18 +180,7 @@ def analyze_archive(path: Path) -> dict[str, Any]:
             extracted, count, integrity = int(size * 2.5), 1, True
     except Exception as e:
         integrity, err, extracted = False, str(e), size
-    return {
-        "path": str(path),
-        "filename": path.name,
-        "ext": ext or "unknown",
-        "archive_type": desc or "Unknown Archive",
-        "compressed_size": size,
-        "extracted_size": extracted,
-        "file_count": count,
-        "ratio": extracted / size if size > 0 else 1.0,
-        "integrity": integrity,
-        "error": err,
-    }
+    return {"path": str(path), "filename": path.name, "ext": ext or "unknown", "archive_type": desc or "Unknown Archive", "compressed_size": size, "extracted_size": extracted, "file_count": count, "ratio": extracted / size if size > 0 else 1.0, "integrity": integrity, "error": err}
 
 
 def extract_archive(path: Path, dest_root: Path) -> tuple[bool, str]:
@@ -296,9 +252,7 @@ def _scan_one(directory: str, auto_extract: bool, banner: bool, verbose: bool, a
         return 0
     print(f"\x1b[38;5;39mScanning directory recursively:\x1b[0m {root}")
     if banner:
-        print(
-            "\x1b[38;5;82m\n    ___                 __     _                  _____\n   / _ | ___________ / /_    (_)_  _____  / ___/______ ____  ___ ____\n  / __ |/ __/ __/ -_) __/   / / _ \\/ ___/ / /__/ __/ _ `/ _ \\/ -_) __/\n /_/ |_/_/  \\__/\\__/\\__/   /_/\\___/_/     \\___/\\__/\\_,_/ .__/\\__/_/\n                                                       /_/\n  [ INTEGRITY VALIDATION & EXTRACTED SIZE SCANNER v1.4.2 ]\x1b[0m"
-        )
+        print("\x1b[38;5;82m\n    ___                 __     _                  _____\n   / _ | ___________ / /_    (_)_  _____  / ___/______ ____  ___ ____\n  / __ |/ __/ __/ -_) __/   / / _ \\/ ___/ / /__/ __/ _ `/ _ \\/ -_) __/\n /_/ |_/_/  \\__/\\__/\\__/   /_/\\___/_/     \\___/\\__/\\_,_/ .__/\\__/_/\n                                                       /_/\n  [ INTEGRITY VALIDATION & EXTRACTED SIZE SCANNER v1.4.2 ]\x1b[0m")
     results = []
     for p in scan_files:
         if not detect_archive(p)[0]:
@@ -307,15 +261,9 @@ def _scan_one(directory: str, auto_extract: bool, banner: bool, verbose: bool, a
         results.append(info)
         if verbose:
             status: str = "\x1b[32m[PASS]\x1b[0m" if info["integrity"] else "\x1b[31m[FAIL]\x1b[0m"
-            print(
-                f"->Found:{info['filename']}|Type:{info['archive_type']}"
-                f"|Comp:{fsz(info['compressed_size'])}"
-                f"->Ext:{fsz(info['extracted_size'])}|{status}"
-            )
+            print(f"->Found:{info['filename']}|Type:{info['archive_type']}" f"|Comp:{fsz(info['compressed_size'])}" f"->Ext:{fsz(info['extracted_size'])}|{status}")
     print("-" * 40)
-    print(
-        f"\x1b[1;37m{'FILENAME':<32} {'ARCHIVE TYPE':<26} {'COMPRESSED':<12} {'EXTRACTED':<12} {'INTEGRITY':<10}\x1b[0m"
-    )
+    print(f"\x1b[1;37m{'FILENAME':<32} {'ARCHIVE TYPE':<26} {'COMPRESSED':<12} {'EXTRACTED':<12} {'INTEGRITY':<10}\x1b[0m")
     print("-" * 40)
     total_comp: int = sum(i["compressed_size"] for i in results)
     total_ext: int = sum(i["extracted_size"] for i in results)
@@ -327,11 +275,7 @@ def _scan_one(directory: str, auto_extract: bool, banner: bool, verbose: bool, a
             st = "\x1b[31mFAILED\x1b[0m"
         else:
             st = "\x1b[90mSKIP\x1b[0m"
-        print(
-            f"{info['filename'][:31]:<32} {info['archive_type'][:25]:<26} "
-            f"{fsz(info['compressed_size']):<12} "
-            f"{fsz(info['extracted_size']):<12} {st}"
-        )
+        print(f"{info['filename'][:31]:<32} {info['archive_type'][:25]:<26} " f"{fsz(info['compressed_size']):<12} " f"{fsz(info['extracted_size']):<12} {st}")
     print("=" * 40)
     print(f"\x1b[1;36mSUMMARY:\x1b[0m Found {len(results)} archive files.")
     print(f"Total Compressed Size : {fsz(total_comp)}")
@@ -384,9 +328,7 @@ def _h_zstd(path: Path) -> tuple[int | None, str | None]:
         with open(path, "rb") as f:
             head: bytes = f.read(32)
             dec: Any = zstd.ZstdDecompressor()
-            params: Any = (
-                zstd.get_frame_parameters(head) if hasattr(zstd, "get_frame_parameters") else dec.frame_parameters(head)
-            )
+            params: Any = (zstd.get_frame_parameters(head) if hasattr(zstd, "get_frame_parameters") else dec.frame_parameters(head))
             size: int = getattr(params, "content_size", 0) or getattr(params, "uncompressed_size", 0)
             if size:
                 return int(size), None
@@ -446,16 +388,7 @@ def _h_zip(path: Path) -> tuple[int | None, str | None]:
         return None, str(e)
 
 
-SIZE_HANDLERS: dict[str, tuple[str, _SizeHandler]] = {
-    ".zst": ("zstd", _h_zstd),
-    ".xz": ("xz", _h_xz),
-    ".gz": ("gzip", _h_gzip),
-    ".bz2": ("bzip2", _h_bz2),
-    ".7z": ("7zip", _h_7z),
-    ".zip": ("zip", _h_zip),
-    ".whl": ("wheel", _h_zip),
-    ".tar": ("tar", _h_tar),
-}
+SIZE_HANDLERS: dict[str, tuple[str, _SizeHandler]] = {".zst": ("zstd", _h_zstd), ".xz": ("xz", _h_xz), ".gz": ("gzip", _h_gzip), ".bz2": ("bzip2", _h_bz2), ".7z": ("7zip", _h_7z), ".zip": ("zip", _h_zip), ".whl": ("wheel", _h_zip), ".tar": ("tar", _h_tar)}
 
 
 def cmd_sizes(paths: list[str]) -> int:
@@ -486,9 +419,7 @@ def _sizes_one(directory: str) -> int:
     for p in scan_files:
         if any(part in SKIP_DIRS for part in p.parts):
             continue
-        handler: tuple[str, _SizeHandler] | None = next(
-            ((name, fn) for ext, (name, fn) in SIZE_HANDLERS.items() if p.name.endswith(ext)), None
-        )
+        handler: tuple[str, _SizeHandler] | None = next(((name, fn) for ext, (name, fn) in SIZE_HANDLERS.items() if p.name.endswith(ext)), None)
         if handler is None:
             continue
         name: str
@@ -527,41 +458,17 @@ def _sizes_one(directory: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
-    parser = argparse.ArgumentParser(
-        prog="xreport", description="Unified archive scanner and uncompressed-size reporter."
-    )
+    parser = argparse.ArgumentParser(prog="xreport", description="Unified archive scanner and uncompressed-size reporter.")
     sub: argparse._SubParsersAction[Any] = parser.add_subparsers(dest="command")
-    sp_scan: argparse.ArgumentParser = sub.add_parser(
-        "scan", help="Full archive scan with integrity check + auto-extract (≈ xreport.py / xreport2.py)."
-    )
-    sp_scan.add_argument(
-        "paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive)."
-    )
-    sp_scan.add_argument(
-        "-a",
-        "--auto-extract-all",
-        action="store_true",
-        help="Extract every discovered archive into <dir>/extracted_archives.",
-    )
-    sp_scan.add_argument(
-        "-t",
-        "--test-integrity",
-        action="store_true",
-        help="Print the ASCII banner at the start of the scan (preserved from the original scripts).",
-    )
-    sp_scan.add_argument(
-        "-v", "--verbose", action="store_true", help="Print a detail line for every archive as it is analysed."
-    )
+    sp_scan: argparse.ArgumentParser = sub.add_parser("scan", help="Full archive scan with integrity check + auto-extract (≈ xreport.py / xreport2.py).")
+    sp_scan.add_argument("paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive).")
+    sp_scan.add_argument("-a", "--auto-extract-all", action="store_true", help="Extract every discovered archive into <dir>/extracted_archives.")
+    sp_scan.add_argument("-t", "--test-integrity", action="store_true", help="Print the ASCII banner at the start of the scan (preserved from the original scripts).")
+    sp_scan.add_argument("-v", "--verbose", action="store_true", help="Print a detail line for every archive as it is analysed.")
     sp_scan.add_argument("-j", "--json", action="store_true", help="Emit the scan result as JSON and exit.")
-    sp_scan.set_defaults(
-        func=lambda a: cmd_scan(list(a.paths) or ["."], a.auto_extract_all, a.test_integrity, a.verbose, a.json)
-    )
-    sp_sizes: argparse.ArgumentParser = sub.add_parser(
-        "sizes", help="Report *accurately measured* uncompressed sizes and disk-space headroom (≈ zreport.py)."
-    )
-    sp_sizes.add_argument(
-        "paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive)."
-    )
+    sp_scan.set_defaults(func=lambda a: cmd_scan(list(a.paths) or ["."], a.auto_extract_all, a.test_integrity, a.verbose, a.json))
+    sp_sizes: argparse.ArgumentParser = sub.add_parser("sizes", help="Report *accurately measured* uncompressed sizes and disk-space headroom (≈ zreport.py).")
+    sp_sizes.add_argument("paths", nargs="*", help="File(s) and/or director(y/ies) to scan (default: current directory, recursive).")
     sp_sizes.set_defaults(func=lambda a: cmd_sizes(list(a.paths) or ["."]))
     return parser
 

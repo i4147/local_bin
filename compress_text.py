@@ -11,6 +11,10 @@ alongside bz2/xz.
 """
 
 from __future__ import annotations
+import zstandard as zstd
+import brotli
+import pyppmd
+import py7zr
 import argparse
 import bz2
 from collections.abc import Callable, Sequence
@@ -51,13 +55,10 @@ from rich.progress import (
 )
 from rich.table import Table
 from rich.text import Text
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 CHUNK: Final[int] = 1 << 20
 REPORT_INTERVAL: Final[float] = 0.1
@@ -66,27 +67,9 @@ EXTREME: Final[int] = lzma.PRESET_EXTREME
 PPMD_MAGIC: Final[bytes] = b"PPMD"
 PPMD_HEADER: Final[struct.Struct] = struct.Struct(">4sBIQ")
 ORDER: Final[list[str]] = ["brotli", "pyppmd", "zstd", "xz", "py7zr", "bz2"]
-SUFFIX: Final[dict[str, str]] = {
-    "zstd": ".zst",
-    "brotli": ".br",
-    "py7zr": ".7z",
-    "bz2": ".bz2",
-    "xz": ".xz",
-    "pyppmd": ".ppmd",
-}
-MODULE: Final[dict[str, str]] = {
-    "zstd": "zstandard",
-    "brotli": "brotli",
-    "py7zr": "py7zr",
-    "bz2": "bz2",
-    "xz": "lzma",
-    "pyppmd": "pyppmd",
-}
-LEVELS: Final[dict[str, dict[str, int]]] = {
-    "max": {"zstd": 20, "brotli": 11, "xz": 9 | EXTREME, "bz2": 9, "py7zr": 9 | EXTREME, "pyppmd": 16},
-    "balanced": {"zstd": 19, "brotli": 9, "xz": 6, "bz2": 9, "py7zr": 6, "pyppmd": 8},
-    "fast": {"zstd": 3, "brotli": 5, "xz": 3, "bz2": 6, "py7zr": 3, "pyppmd": 6},
-}
+SUFFIX: Final[dict[str, str]] = {"zstd": ".zst", "brotli": ".br", "py7zr": ".7z", "bz2": ".bz2", "xz": ".xz", "pyppmd": ".ppmd"}
+MODULE: Final[dict[str, str]] = {"zstd": "zstandard", "brotli": "brotli", "py7zr": "py7zr", "bz2": "bz2", "xz": "lzma", "pyppmd": "pyppmd"}
+LEVELS: Final[dict[str, dict[str, int]]] = {"max": {"zstd": 20, "brotli": 11, "xz": 9 | EXTREME, "bz2": 9, "py7zr": 9 | EXTREME, "pyppmd": 16}, "balanced": {"zstd": 19, "brotli": 9, "xz": 6, "bz2": 9, "py7zr": 6, "pyppmd": 8}, "fast": {"zstd": 3, "brotli": 5, "xz": 3, "bz2": 6, "py7zr": 3, "pyppmd": 6}}
 Message: TypeAlias = tuple[str, int, int | None, str]
 _queue: MPQueue[Message] | None = None
 
@@ -162,7 +145,6 @@ def part_path(dst: Path) -> Path:
 
 
 def zstd_encoder(level: int, size: int) -> Codec:
-    import zstandard as zstd
 
     cctx: zstd.ZstdCompressor | None = None
     if level >= 20:
@@ -178,21 +160,18 @@ def zstd_encoder(level: int, size: int) -> Codec:
 
 
 def zstd_decoder(path: Path) -> Codec:
-    import zstandard as zstd
 
     obj = zstd.ZstdDecompressor(max_window_size=1 << 31).decompressobj()
     return Codec(obj.decompress, lambda: b"")
 
 
 def brotli_encoder(level: int, size: int) -> Codec:
-    import brotli
 
     comp = brotli.Compressor(quality=level, lgwin=24, mode=brotli.MODE_TEXT)
     return Codec(comp.process, comp.finish)
 
 
 def brotli_decoder(path: Path) -> Codec:
-    import brotli
 
     dec = brotli.Decompressor()
     return Codec(dec.process, lambda: b"")
@@ -219,7 +198,6 @@ def xz_decoder(path: Path) -> Codec:
 
 
 def ppmd_encoder(level: int, size: int) -> Codec:
-    import pyppmd
 
     mem = min(max(16 << 20, size), 256 << 20)
     enc = pyppmd.Ppmd7Encoder(level, mem)
@@ -228,7 +206,6 @@ def ppmd_encoder(level: int, size: int) -> Codec:
 
 
 def ppmd_decoder(path: Path) -> Codec:
-    import pyppmd
 
     with path.open("rb") as f:
         magic, order, mem, _ = PPMD_HEADER.unpack(f.read(PPMD_HEADER.size))
@@ -239,20 +216,8 @@ def ppmd_decoder(path: Path) -> Codec:
     return Codec(lambda chunk: dec.decode(chunk, -1), lambda: b"", skip=PPMD_HEADER.size)
 
 
-ENCODERS: Final[dict[str, Callable[[int, int], Codec]]] = {
-    "zstd": zstd_encoder,
-    "brotli": brotli_encoder,
-    "bz2": bz2_encoder,
-    "xz": xz_encoder,
-    "pyppmd": ppmd_encoder,
-}
-DECODERS: Final[dict[str, Callable[[Path], Codec]]] = {
-    "zstd": zstd_decoder,
-    "brotli": brotli_decoder,
-    "bz2": bz2_decoder,
-    "xz": xz_decoder,
-    "pyppmd": ppmd_decoder,
-}
+ENCODERS: Final[dict[str, Callable[[int, int], Codec]]] = {"zstd": zstd_encoder, "brotli": brotli_encoder, "bz2": bz2_encoder, "xz": xz_encoder, "pyppmd": ppmd_encoder}
+DECODERS: Final[dict[str, Callable[[Path], Codec]]] = {"zstd": zstd_decoder, "brotli": brotli_decoder, "bz2": bz2_decoder, "xz": xz_decoder, "pyppmd": ppmd_decoder}
 
 
 def stream_compress(src: Path, dst: Path, codec: Codec, total: int, report: Reporter) -> None:
@@ -269,7 +234,6 @@ def stream_compress(src: Path, dst: Path, codec: Codec, total: int, report: Repo
 
 def compress_7z(src: Path, dst: Path, level: int, report: Reporter) -> None:
     """Compress 7z."""
-    import py7zr
 
     filters = [{"id": py7zr.FILTER_LZMA2, "preset": level}]
     report(0, None, force=True)
@@ -284,7 +248,6 @@ def verify_output(job: Job, path: Path, report: Reporter) -> bool:
         msg = "no digest available for verification"
         raise ValueError(msg)
     if job.name == "py7zr":
-        import py7zr
 
         report(0, job.size, "verifying", force=True)
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
@@ -330,14 +293,10 @@ def run_job(job: Job) -> Result:
         return Result(job.name, str(job.dst), job.dst.stat().st_size, elapsed, verified, None)
     except Exception:
         part.unlink(missing_ok=True)
-        return Result(
-            job.name, str(job.dst), 0, elapsed or time.perf_counter() - start, verified, traceback.format_exc()
-        )
+        return Result(job.name, str(job.dst), 0, elapsed or time.perf_counter() - start, verified, traceback.format_exc())
 
 
-def drain(
-    q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID], started: set[str], finished: set[str]
-) -> None:
+def drain(q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID], started: set[str], finished: set[str]) -> None:
     while True:
         try:
             name, done, total, status = q.get_nowait()
@@ -359,12 +318,7 @@ def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
     "Run jobs."
     ctx = mp.get_context("spawn")
     q: MPQueue[Message] = ctx.Queue()
-    tasks: dict[str, TaskID] = {
-        j.name: progress.add_task(
-            j.name, total=None if j.name == "py7zr" else j.size, start=False, status="[dim]queued[/]"
-        )
-        for j in jobs
-    }
+    tasks: dict[str, TaskID] = {j.name: progress.add_task(j.name, total=None if j.name == "py7zr" else j.size, start=False, status="[dim]queued[/]") for j in jobs}
     started: set[str] = set()
     finished: set[str] = set()
     results: dict[str, Result] = {}
@@ -422,14 +376,7 @@ def build_tar(folder: Path, dest: Path, root_name: str, console: Console) -> lis
             continue
     ensure_space(dest.parent, total)
     skipped: list[str] = []
-    columns = (
-        TextColumn("[bold]tar[/]"),
-        BarColumn(),
-        TaskProgressColumn(),
-        DownloadColumn(),
-        TransferSpeedColumn(),
-        TimeElapsedColumn(),
-    )
+    columns = (TextColumn("[bold]tar[/]"), BarColumn(), TaskProgressColumn(), DownloadColumn(), TransferSpeedColumn(), TimeElapsedColumn())
     with Progress(*columns, console=console) as progress:
         task = progress.add_task("tar", total=total)
         with tarfile.open(dest, "w") as tar:
@@ -488,9 +435,7 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
         if r.name == fastest:
             time_cell = f"[bold green]{time_cell}[/]"
         mark = "-" if r.verified is None else ("[green]yes[/]" if r.verified else "[red]no[/]")
-        table.add_row(
-            str(rank), r.name, size_cell, f"{ratio:.2f}x", f"{saved:.1f}%", time_cell, f"{speed:.1f} MB/s", mark, r.path
-        )
+        table.add_row(str(rank), r.name, size_cell, f"{ratio:.2f}x", f"{saved:.1f}%", time_cell, f"{speed:.1f} MB/s", mark, r.path)
     for r in bad:
         table.add_row("-", r.name, "[red]ERROR[/]", "", "", f"{r.seconds:.1f}s", "", "", "")
     console.print(table)
@@ -501,22 +446,14 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=[Path(".")],
-        metavar="PATH",
-        help="file(s) or director(y/ies) to compress (default: current directory)",
-    )
+    parser.add_argument("paths", nargs="*", default=[Path(".")], metavar="PATH", help="file(s) or director(y/ies) to compress (default: current directory)")
     parser.add_argument("-o", "--out-dir", type=Path, default=Path("output"))
     parser.add_argument("-p", "--preset", choices=list(LEVELS), default="max")
     parser.add_argument("-a", "--algos", action="append", default=ORDER, metavar="ALGO")
     parser.add_argument("-v", "--verify", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("-f", "--force", action="store_true", default=False)
     parser.add_argument("-k", "--keep-tar", action="store_true", default=False)
-    parser.add_argument(
-        "-t", "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None
-    )
+    parser.add_argument("-t", "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None)
     parser.add_argument("-j", "--json", dest="json_path", type=Path, default=None)
     return parser
 
@@ -562,24 +499,14 @@ def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
         orig = input_path.stat().st_size
         console.print(f"Input   : {input_path}")
         console.print(f"Size    : {orig:,} bytes")
-        console.print(
-            f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}"
-        )
+        console.print(f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}")
         digest: str | None = None
         if args.verify:
             with console.status("Hashing source for verification..."):
                 digest = sha256_file(input_path)
         levels = LEVELS[args.preset]
         jobs = [Job(n, input_path, outputs[n], orig, levels[n], digest) for n in names]
-        columns = (
-            TextColumn("[bold]{task.description:<8}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            DownloadColumn(),
-            TransferSpeedColumn(),
-            TimeElapsedColumn(),
-            TextColumn("{task.fields[status]}"),
-        )
+        columns = (TextColumn("[bold]{task.description:<8}"), BarColumn(), TaskProgressColumn(), DownloadColumn(), TransferSpeedColumn(), TimeElapsedColumn(), TextColumn("{task.fields[status]}"))
         t0 = time.perf_counter()
         with Progress(*columns, console=console, refresh_per_second=10) as progress:
             results = run_jobs(jobs, min(MAX_WORKERS, len(jobs)), progress)
@@ -587,13 +514,7 @@ def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
     console.print()
     print_report(console, results, orig, wall)
     if args.json_path:
-        payload = {
-            "input": str(src),
-            "size": orig,
-            "preset": args.preset,
-            "wall_seconds": wall,
-            "results": [asdict(r) for r in results],
-        }
+        payload = {"input": str(src), "size": orig, "preset": args.preset, "wall_seconds": wall, "results": [asdict(r) for r in results]}
         atomic_write(args.json_path, json.dumps(payload, indent=2))
     return 0 if all(r.error is None for r in results) else 2
 

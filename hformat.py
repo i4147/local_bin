@@ -1,10 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+from loguru import logger
 import argparse
 from pathlib import Path
 import sys
 
 from tree_sitter import Language, Node, Parser
+# fmt: off
 
 try:
     import tspack
@@ -40,22 +42,7 @@ HTML_EXTENSIONS: set[str] = {".html", ".htm"}
 
 RAW_TEXT_TAGS: set[str] = {"script", "style"}
 
-VOID_TAGS: set[str] = {
-    "area",
-    "base",
-    "br",
-    "col",
-    "embed",
-    "hr",
-    "img",
-    "input",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-}
+VOID_TAGS: set[str] = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
 
 def _has_error(node: Node) -> bool:
@@ -113,19 +100,7 @@ class Formatter:
             text = self._slice(node, raw).strip()
             if text:
                 lines.append(pad + text)
-        elif t in (
-            "comment",
-            "Comment",
-            "xmldecl",
-            "XMLDecl",
-            "doctype",
-            "doctypedecl",
-            "processing_instruction",
-            "PI",
-            "cdata_section",
-            "CDSect",
-            "erroneous_end_tag",
-        ):
+        elif t in ("comment", "Comment", "xmldecl", "XMLDecl", "doctype", "doctypedecl", "processing_instruction", "PI", "cdata_section", "CDSect", "erroneous_end_tag"):
             text = self._slice(node, raw).strip()
             if text:
                 lines.append(pad + text)
@@ -183,7 +158,6 @@ class Formatter:
 
 
 def process_file(path: Path) -> None:
-    from loguru import logger
 
     try:
         source = path.read_text(encoding="utf-8")
@@ -224,8 +198,6 @@ def _squash(text: str) -> str:
 
 
 def main() -> None:
-
-    from loguru import logger
 
     parser = argparse.ArgumentParser(description="Format HTML/XML/SVG in-place with tree-sitter; one tag per line")
     parser.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: current directory)")

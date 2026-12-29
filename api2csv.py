@@ -19,6 +19,10 @@ Example:
 """
 
 from __future__ import annotations
+from jsonpath_ng.ext import parse
+import pyarrow as pa
+import pyarrow.parquet as pq
+import yaml
 import argparse
 import asyncio
 import csv
@@ -37,6 +41,7 @@ from typing import Any, Iterable, TextIO
 from urllib.parse import urljoin
 
 import httpx
+# fmt: off
 
 LOG = logging.getLogger("api-to-csv")
 
@@ -52,7 +57,6 @@ def parse_jsonpath(expression: str, document: Any) -> list[Any]:
         raise ExportError("JSONPath expressions cannot be empty")
 
     try:
-        from jsonpath_ng.ext import parse  # type: ignore
 
         return [match.value for match in parse(expression).find(document)]
     except ImportError:
@@ -166,9 +170,7 @@ def csv_value(value: Any, excel_safe: bool, max_cell_bytes: int) -> str:
         text = str(value)
 
     if len(text.encode("utf-8")) > max_cell_bytes:
-        raise ExportError(
-            f"A cell is larger than --max-cell-bytes ({max_cell_bytes}); raise the limit or reduce the selected data."
-        )
+        raise ExportError(f"A cell is larger than --max-cell-bytes ({max_cell_bytes}); raise the limit or reduce the selected data.")
 
     # Prefix long digit-like values with an apostrophe to discourage Excel's
     # scientific-notation conversion. CSV quoting alone does not prevent it.
@@ -365,9 +367,7 @@ class APIExporter:
                 current_offset = int(params.get(self.args.offset_param, self.args.offset_start))
             except (TypeError, ValueError):
                 current_offset = self.args.offset_start
-            params[self.args.offset_param] = current_offset + (
-                self.args.offset_step or record_count or self.args.page_size
-            )
+            params[self.args.offset_param] = current_offset + (self.args.offset_step or record_count or self.args.page_size)
             return RequestState(state.url, params)
         raise ExportError(f"Unknown pagination mode: {mode}")
 
@@ -410,20 +410,12 @@ class APIExporter:
             await self.write_pages(page_iterator, sampled_pages, schema)
 
         elapsed = time.monotonic() - started
-        LOG.warning(
-            "Done: %d pages, %d rows, %d retries, %.2fs",
-            self.pages_fetched,
-            getattr(self, "rows_written", 0),
-            self.retries,
-            elapsed,
-        )
+        LOG.warning("Done: %d pages, %d rows, %d retries, %.2fs", self.pages_fetched, getattr(self, "rows_written", 0), self.retries, elapsed)
 
     async def write_pages(self, page_iterator: Any, sampled_pages: list[Page], schema: list[str]) -> None:
         output = Path(self.args.out)
         output.parent.mkdir(parents=True, exist_ok=True)
-        parquet = (self.args.format == "parquet") or (
-            self.args.format == "auto" and output.suffix.lower() in {".parquet", ".pq"}
-        )
+        parquet = (self.args.format == "parquet") or (self.args.format == "auto" and output.suffix.lower() in {".parquet", ".pq"})
         self.rows_written = 0
         extra_fields: set[str] = set()
         sidecar_path = Path(str(output) + ".sidecar.jsonl")
@@ -431,8 +423,7 @@ class APIExporter:
 
         if parquet:
             try:
-                import pyarrow as pa  # type: ignore
-                import pyarrow.parquet as pq  # type: ignore
+                pass
             except ImportError as exc:
                 raise ExportError("Parquet output requires pyarrow: python -m pip install pyarrow") from exc
             if self.args.excel_safe:
@@ -449,25 +440,12 @@ class APIExporter:
         for record in self.selected_records(page):
             yield from flatten_record(record, self.args.flatten, self.args.explode)
 
-    def handle_row(
-        self, row: dict[str, Any], schema: list[str], extras: set[str], sidecar: TextIO, page_number: int
-    ) -> dict[str, Any]:
+    def handle_row(self, row: dict[str, Any], schema: list[str], extras: set[str], sidecar: TextIO, page_number: int) -> dict[str, Any]:
         new_keys = [key for key in row if key not in schema]
         if new_keys:
             extras.update(new_keys)
             if self.args.on_new_field == "sidecar" and sidecar is not None:
-                sidecar.write(
-                    json.dumps(
-                        {
-                            "page": page_number,
-                            "row": self.rows_written + 1,
-                            "extra": {key: row[key] for key in new_keys},
-                        },
-                        ensure_ascii=False,
-                        default=str,
-                    )
-                    + "\n"
-                )
+                sidecar.write(json.dumps({"page": page_number, "row": self.rows_written + 1, "extra": {key: row[key] for key in new_keys}}, ensure_ascii=False, default=str) + "\n")
         return {key: row.get(key) for key in schema}
 
     @staticmethod
@@ -475,9 +453,7 @@ class APIExporter:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path.open(mode, encoding="utf-8") if mode else None
 
-    async def _write_csv(
-        self, output: Path, sampled: list[Page], iterator: Any, schema: list[str], extras: set[str], sidecar_path: Path
-    ) -> None:
+    async def _write_csv(self, output: Path, sampled: list[Page], iterator: Any, schema: list[str], extras: set[str], sidecar_path: Path) -> None:
         encoding = "utf-8-sig" if self.args.excel_bom else "utf-8"
         with output.open("w", encoding=encoding, newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=schema, extrasaction="ignore", quoting=csv.QUOTE_MINIMAL)
@@ -489,26 +465,13 @@ class APIExporter:
                     page_number += 1
                     for row in self.rows_from_page(page):
                         fixed = self.handle_row(row, schema, extras, sidecar, page_number)
-                        writer.writerow({
-                            key: csv_value(value, self.args.excel_safe, self.args.max_cell_bytes)
-                            for key, value in fixed.items()
-                        })
+                        writer.writerow({key: csv_value(value, self.args.excel_safe, self.args.max_cell_bytes) for key, value in fixed.items()})
                         self.rows_written += 1
             finally:
                 if sidecar:
                     sidecar.close()
 
-    async def _write_parquet(
-        self,
-        output: Path,
-        sampled: list[Page],
-        iterator: Any,
-        schema: list[str],
-        pa: Any,
-        pq: Any,
-        extras: set[str],
-        sidecar_path: Path,
-    ) -> None:
+    async def _write_parquet(self, output: Path, sampled: list[Page], iterator: Any, schema: list[str], pa: Any, pq: Any, extras: set[str], sidecar_path: Path) -> None:
         sample_rows = [row for page in sampled for row in self.rows_from_page(page)]
         types: dict[str, Any] = {}
         for key in schema:
@@ -590,7 +553,7 @@ def load_config(path: str | None) -> dict[str, Any]:
     if not path:
         return {}
     try:
-        import yaml  # type: ignore
+        pass
     except ImportError as exc:
         raise ExportError("YAML config requires PyYAML: python -m pip install PyYAML") from exc
     try:
@@ -603,17 +566,11 @@ def load_config(path: str | None) -> dict[str, Any]:
 
 
 def build_parser(defaults: dict[str, Any]) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="api-to-csv", description="Stream a paginated JSON API array to CSV or Parquet."
-    )
+    parser = argparse.ArgumentParser(prog="api-to-csv", description="Stream a paginated JSON API array to CSV or Parquet.")
     parser.add_argument("url", nargs="?", help="Starting API URL")
     parser.add_argument("--config", help="YAML configuration file")
     parser.add_argument("--path", default="data.results[*]", help="JSONPath selecting records")
-    parser.add_argument(
-        "--paginate",
-        choices=["none", "page-param", "offset-param", "cursor-field", "link-header", "next-url-field"],
-        default="none",
-    )
+    parser.add_argument("--paginate", choices=["none", "page-param", "offset-param", "cursor-field", "link-header", "next-url-field"], default="none")
     parser.add_argument("--max-pages", type=int, default=500)
     parser.add_argument("--infer-from", type=int, default=2, help="Pages to sample for schema")
     parser.add_argument("--flatten", default=".", help="Separator for nested object keys")
@@ -697,9 +654,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main() -> int:
     try:
         args = parse_args()
-        logging.basicConfig(
-            level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s: %(message)s"
-        )
+        logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s: %(message)s")
         asyncio.run(APIExporter(args).run())
         return 0
     except (ExportError, httpx.HTTPError, OSError) as exc:

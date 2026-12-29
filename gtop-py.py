@@ -1,27 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+import argparse
 from multiprocessing import Pool
 import os
 from pathlib import Path
 import sys
 from typing import Iterator
+# fmt: off
 
-SKIP_DIRS = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    "node_modules",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".tox",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".idea",
-    ".vscode",
-    ".cache",
-})
+SKIP_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".idea", ".vscode", ".cache"})
 
 
 def walk_files(root: Path) -> Iterator[tuple[Path, int]]:
@@ -72,8 +59,25 @@ def split_top_level(start: Path) -> tuple[list[Path], list[tuple[Path, int]]]:
 
 
 def main() -> None:
-    start = Path.cwd().resolve()
-    subtrees, candidates = split_top_level(start)
+    parser = argparse.ArgumentParser(description="Print the largest file below the given path(s).")
+    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to search (default: current directory, recursive)")
+    args = parser.parse_args()
+
+    subtrees: list[Path] = []
+    candidates: list[tuple[Path, int]] = []
+    for raw in args.paths:
+        start = Path(raw)
+        if start.is_dir():
+            subs, top = split_top_level(start.resolve())
+            subtrees.extend(subs)
+            candidates.extend(top)
+        elif start.is_file():
+            try:
+                candidates.append((start.resolve(), start.stat(follow_symlinks=False).st_size))
+            except OSError:
+                continue
+        else:
+            print(f"warning: path not found: {raw}", file=sys.stderr)
 
     with Pool(4) as pool:
         for result in pool.imap_unordered(largest_in, subtrees):

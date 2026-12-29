@@ -8,6 +8,7 @@ import sys
 from typing import Iterable, Iterator, Optional
 
 from dh import cprint
+# fmt: off
 
 SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
 
@@ -78,11 +79,7 @@ def collect_files(paths: list[str]) -> list[Path]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Fix diff-contaminated shebang lines in Python files.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        help="files or directories to process (default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", help="files or directories to process (default: current directory, recursive)")
     args = parser.parse_args(argv)
     for f in collect_files(args.paths or ["."]):
         process_file(f)

@@ -27,24 +27,10 @@ import tomllib
 import types
 from typing import NamedTuple
 import warnings
+# fmt: off
 
 __version__ = "2.2.0"
-SKIP_DIRS = frozenset({
-    "__pycache__",
-    ".git",
-    ".hg",
-    ".svn",
-    ".tox",
-    ".venv",
-    "venv",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".eggs",
-    "build",
-    "dist",
-    "node_modules",
-})
+SKIP_DIRS = frozenset({"__pycache__", ".git", ".hg", ".svn", ".tox", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".eggs", "build", "dist", "node_modules"})
 SUFFIXES: tuple[str, ...] = (".py", ".pyi")
 CACHE_NAME = ".ifmt-cache.json"
 PHYSICAL_LINE = re.compile(rb"[^\r\n]*(?:\r\n?|\n|\Z)")
@@ -57,67 +43,8 @@ OPEN = "([{"
 CLOSE = ")]}"
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 _TIGHT_BEFORE = frozenset(")]},;")
-OPERATORS = frozenset({
-    "+",
-    "-",
-    "*",
-    "/",
-    "//",
-    "%",
-    "**",
-    "@",
-    "<<",
-    ">>",
-    "&",
-    "|",
-    "^",
-    "<",
-    ">",
-    "<=",
-    ">=",
-    "==",
-    "!=",
-    "~",
-    "->",
-    ":=",
-})
-KEYWORDS = frozenset({
-    "and",
-    "as",
-    "assert",
-    "async",
-    "await",
-    "break",
-    "class",
-    "continue",
-    "def",
-    "del",
-    "elif",
-    "else",
-    "except",
-    "finally",
-    "for",
-    "from",
-    "global",
-    "if",
-    "import",
-    "in",
-    "is",
-    "lambda",
-    "nonlocal",
-    "not",
-    "or",
-    "pass",
-    "raise",
-    "return",
-    "try",
-    "while",
-    "with",
-    "yield",
-    "None",
-    "True",
-    "False",
-})
+OPERATORS = frozenset({"+", "-", "*", "/", "//", "%", "**", "@", "<<", ">>", "&", "|", "^", "<", ">", "<=", ">=", "==", "!=", "~", "->", ":="})
+KEYWORDS = frozenset({"and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "None", "True", "False"})
 _SKIP_RENDER = frozenset({token.COMMENT, token.NL, token.NEWLINE, token.INDENT, token.DEDENT})
 _LAYOUT = _SKIP_RENDER | {token.ENDMARKER}
 
@@ -220,9 +147,7 @@ def _excluded(path: str, patterns: Sequence[str]) -> bool:
     return False
 
 
-def discover(
-    roots: Sequence[str], *, exclude: Sequence[str] = (), extensions: Sequence[str] = SUFFIXES
-) -> list[Target]:
+def discover(roots: Sequence[str], *, exclude: Sequence[str] = (), extensions: Sequence[str] = SUFFIXES) -> list[Target]:
     exts = tuple(e if e.startswith(".") else f".{e}" for e in extensions)
     found: dict[str, int] = {}
     seen: set[str] = set()
@@ -260,9 +185,7 @@ def discover(
     return [Target(path, found[path]) for path in sorted(found)]
 
 
-def _error_report(
-    source: str, message: str, line: int | None, column: int | None, end_column: int | None = None
-) -> str:
+def _error_report(source: str, message: str, line: int | None, column: int | None, end_column: int | None = None) -> str:
     lines = io.StringIO(source, newline="").readlines()
     if not line or line > len(lines):
         where = f" at line {line}" if line else ""
@@ -488,12 +411,7 @@ def _render(tokens: Sequence[Token], lo: int, hi: int, source: str) -> str:
         closing = text in CLOSE and stack and stack[-1][0] == _PAIRS[text]
         if closing:
             frame = stack[-1]
-            if (
-                last_emitted is not None
-                and tokens[last_emitted].string == ","
-                and comma_depth.get(last_emitted) == len(stack)
-                and not _keep_trailing_comma(frame, tokens)
-            ):
+            if (last_emitted is not None and tokens[last_emitted].string == "," and comma_depth.get(last_emitted) == len(stack) and not _keep_trailing_comma(frame, tokens)):
                 del parts[-2:]
         if i == lo:
             separator = ""
@@ -556,24 +474,13 @@ def _statement_first(tokens: Sequence[Token], index: int) -> Token:
     return tokens[j + 1]
 
 
-def _emit_region(
-    source: str,
-    tokens: Sequence[Token],
-    starts: Sequence[int],
-    open_index: int,
-    close_index: int,
-    newline: str,
-    edits: list[tuple[int, int, str, int]],
-    inserts: dict[int, str],
-) -> None:
+def _emit_region(source: str, tokens: Sequence[Token], starts: Sequence[int], open_index: int, close_index: int, newline: str, edits: list[tuple[int, int, str, int]], inserts: dict[int, str]) -> None:
     comments = [tok.string for tok in tokens[open_index + 1 : close_index] if tok.type == token.COMMENT]
     if comments:
         first = _statement_first(tokens, open_index)
         line_start = starts[first.row - 1]
         indent = source[line_start : first.start]
-        inserts[line_start] = inserts.get(line_start, "") + "".join(
-            indent + comment.rstrip() + newline for comment in comments
-        )
+        inserts[line_start] = inserts.get(line_start, "") + "".join(indent + comment.rstrip() + newline for comment in comments)
     rendered = _render(tokens, open_index, close_index, source)
     edits.append((tokens[open_index].start, tokens[close_index].end, rendered, 0))
 
@@ -672,13 +579,7 @@ def _entities(source: str, tree: ast.AST, tokens: Sequence[Token], starts: Seque
     return found
 
 
-def _select(
-    edits: Sequence[tuple[int, int, str, int]],
-    starts: Sequence[int],
-    tokens: Sequence[Token],
-    entities: Sequence[Entity],
-    changes: Changes,
-) -> tuple[list[tuple[int, int, str, int]], list[Entity]]:
+def _select(edits: Sequence[tuple[int, int, str, int]], starts: Sequence[int], tokens: Sequence[Token], entities: Sequence[Entity], changes: Changes) -> tuple[list[tuple[int, int, str, int]], list[Entity]]:
     ranges = [(e.row, e.end_row) for e in entities if e.is_def]
     ranges.extend(_statements(tokens))
     ranges = [(first, last) for first, last in ranges if changes.touches(first, last)]
@@ -690,14 +591,7 @@ def _select(
     return kept, [e for e in entities if changes.touches(e.row, e.end_row)]
 
 
-def _markers(
-    source: str,
-    tokens: Sequence[Token],
-    starts: Sequence[int],
-    edits: list[tuple[int, int, str, int]],
-    entities: Sequence[Entity],
-    reasons: list[tuple[int, str]] | None,
-) -> list[tuple[int, int, str, int]]:
+def _markers(source: str, tokens: Sequence[Token], starts: Sequence[int], edits: list[tuple[int, int, str, int]], entities: Sequence[Entity], reasons: list[tuple[int, str]] | None) -> list[tuple[int, int, str, int]]:
     newline = "\r\n" if "\r\n" in source else "\n"
     toggles: list[tuple[int, bool]] = []
     for tok in tokens:
@@ -772,9 +666,7 @@ def _describe(tokens: Sequence[Token], index: int) -> str:
     return "call arguments" if _call_like(before) else "parenthesized expression or tuple"
 
 
-def _explain(
-    source: str, tokens: Sequence[Token], starts: Sequence[int], edits: Sequence[tuple[int, int, str, int]]
-) -> list[tuple[int, str]]:
+def _explain(source: str, tokens: Sequence[Token], starts: Sequence[int], edits: Sequence[tuple[int, int, str, int]]) -> list[tuple[int, str]]:
     openers = {tok.start: i for i, tok in enumerate(tokens) if tok.type == token.OP and tok.string in OPEN}
     closers: dict[int, int] = {}
     stack: list[int] = []
@@ -835,19 +727,7 @@ def _code_equal(a: object, b: object) -> bool:
     if type(a) is not type(b):
         return False
     if isinstance(a, types.CodeType):
-        return (
-            a.co_code == b.co_code
-            and a.co_names == b.co_names
-            and a.co_varnames == b.co_varnames
-            and a.co_freevars == b.co_freevars
-            and a.co_cellvars == b.co_cellvars
-            and a.co_argcount == b.co_argcount
-            and a.co_posonlyargcount == b.co_posonlyargcount
-            and a.co_kwonlyargcount == b.co_kwonlyargcount
-            and a.co_flags == b.co_flags
-            and len(a.co_consts) == len(b.co_consts)
-            and all(map(_code_equal, a.co_consts, b.co_consts))
-        )
+        return (a.co_code == b.co_code and a.co_names == b.co_names and a.co_varnames == b.co_varnames and a.co_freevars == b.co_freevars and a.co_cellvars == b.co_cellvars and a.co_argcount == b.co_argcount and a.co_posonlyargcount == b.co_posonlyargcount and a.co_kwonlyargcount == b.co_kwonlyargcount and a.co_flags == b.co_flags and len(a.co_consts) == len(b.co_consts) and all(map(_code_equal, a.co_consts, b.co_consts)))
     if isinstance(a, tuple):
         return len(a) == len(b) and all(map(_code_equal, a, b))
     return a == b
@@ -876,15 +756,7 @@ def _verify(source: str, original: types.CodeType, formatted: str, name: str) ->
         raise VerificationError("Formatted code does not match the original AST")
 
 
-def format_source(
-    source: str,
-    *,
-    verify: bool = True,
-    name: str = "<source>",
-    changes: Changes | None = None,
-    reasons: list[tuple[int, str]] | None = None,
-    fmt_comments: bool = False,
-) -> str:
+def format_source(source: str, *, verify: bool = True, name: str = "<source>", changes: Changes | None = None, reasons: list[tuple[int, str]] | None = None, fmt_comments: bool = False) -> str:
     original = _compile(source, name, "input") if verify else None
     tokens, starts = _tokenize(source)
     edits = _plan(source, tokens, starts)
@@ -909,22 +781,12 @@ def format_source(
     return formatted
 
 
-def format_bytes(
-    raw: bytes,
-    *,
-    verify: bool = True,
-    name: str = "<file>",
-    changes: Changes | None = None,
-    reasons: list[tuple[int, str]] | None = None,
-    fmt_comments: bool = False,
-) -> bytes:
+def format_bytes(raw: bytes, *, verify: bool = True, name: str = "<file>", changes: Changes | None = None, reasons: list[tuple[int, str]] | None = None, fmt_comments: bool = False) -> bytes:
     if not raw:
         return raw
     encoding = detect_encoding(raw)
     source = raw.decode(encoding)
-    formatted = format_source(
-        source, verify=verify, name=name, changes=changes, reasons=reasons, fmt_comments=fmt_comments
-    )
+    formatted = format_source(source, verify=verify, name=name, changes=changes, reasons=reasons, fmt_comments=fmt_comments)
     if formatted == source:
         return raw
     data = formatted.encode(encoding)
@@ -965,13 +827,7 @@ def changed_since(path: str, ref: str) -> Changes | None:
 
 
 def signature(stat_result: os.stat_result) -> tuple[int, ...]:
-    return (
-        stat_result.st_dev,
-        stat_result.st_ino,
-        stat_result.st_size,
-        stat_result.st_mtime_ns,
-        stat_result.st_ctime_ns,
-    )
+    return (stat_result.st_dev, stat_result.st_ino, stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_ctime_ns)
 
 
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
@@ -1059,18 +915,7 @@ def _strings(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-CONFIG_KEYS = {
-    "exclude": (_strings, "a list of strings"),
-    "extensions": (_strings, "a list of strings"),
-    "max-line-length": (_positive, "a positive integer"),
-    "warn-line-length": (_boolean, "true or false"),
-    "workers": (_positive, "a positive integer"),
-    "color": (lambda value: value in ("auto", "always", "never"), '"auto", "always" or "never"'),
-    "quiet": (_boolean, "true or false"),
-    "verify": (_boolean, "true or false"),
-    "cache": (_boolean, "true or false"),
-    "fmt-comments": (_boolean, "true or false"),
-}
+CONFIG_KEYS = {"exclude": (_strings, "a list of strings"), "extensions": (_strings, "a list of strings"), "max-line-length": (_positive, "a positive integer"), "warn-line-length": (_boolean, "true or false"), "workers": (_positive, "a positive integer"), "color": (lambda value: value in ("auto", "always", "never"), '"auto", "always" or "never"'), "quiet": (_boolean, "true or false"), "verify": (_boolean, "true or false"), "cache": (_boolean, "true or false"), "fmt-comments": (_boolean, "true or false")}
 
 
 def _load_toml(path: str) -> dict:
@@ -1171,14 +1016,7 @@ def process(index: int) -> Result:
             if changes is not None and not (changes.lines or changes.gaps):
                 return Result(index)
         reasons: list[tuple[int, str]] | None = [] if OPTIONS.explain else None
-        formatted = format_bytes(
-            raw,
-            verify=not OPTIONS.no_verify,
-            name=name,
-            changes=changes,
-            reasons=reasons,
-            fmt_comments=OPTIONS.fmt_comments,
-        )
+        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name=name, changes=changes, reasons=reasons, fmt_comments=OPTIONS.fmt_comments)
         long_lines = _long_lines(formatted, OPTIONS.max_line_length) if OPTIONS.warn_line_length else ()
         if formatted == raw:
             return Result(index, long_lines=long_lines, entry=cache_entry(before, raw))
@@ -1187,17 +1025,7 @@ def process(index: int) -> Result:
         if not (OPTIONS.check or OPTIONS.diff or OPTIONS.interactive):
             replace_file(path, formatted, before)
             entry = cache_entry(os.stat(path), formatted)
-        return Result(
-            index,
-            changed=True,
-            saved=len(raw) - len(formatted),
-            diff=diff,
-            long_lines=long_lines,
-            data=formatted if OPTIONS.interactive else b"",
-            before=before if OPTIONS.interactive else None,
-            reasons=tuple(sorted(reasons or ())),
-            entry=entry,
-        )
+        return Result(index, changed=True, saved=len(raw) - len(formatted), diff=diff, long_lines=long_lines, data=formatted if OPTIONS.interactive else b"", before=before if OPTIONS.interactive else None, reasons=tuple(sorted(reasons or ())), entry=entry)
     except InvalidPython as exc:
         return Result(index, error=str(exc))
     except Exception as exc:
@@ -1327,12 +1155,7 @@ def run(roots: Sequence[str]) -> int:
                 sys.stdout.flush()
             if result.long_lines and not OPTIONS.quiet:
                 numbers = ", ".join(str(number) for number in result.long_lines)
-                say(
-                    f"  {paint('[warn]', '33', COLOR_ERR)} "
-                    f"{display(path)}: lines exceeding "
-                    f"{OPTIONS.max_line_length} chars: {numbers}",
-                    "33",
-                )
+                say(f"  {paint('[warn]', '33', COLOR_ERR)} " f"{display(path)}: lines exceeding " f"{OPTIONS.max_line_length} chars: {numbers}", "33")
     finally:
         if use_cache and stored != CACHE:
             save_cache(cache_path, stored)
@@ -1374,87 +1197,26 @@ def positive_int(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="ifmt",
-        description=(
-            "Flatten multi-line Python constructs (calls, collections, "
-            "subscripts, parameter lists, compound headers) onto single lines "
-            "while preserving the original token text."
-        ),
-    )
+    parser = argparse.ArgumentParser(prog="ifmt", description=("Flatten multi-line Python constructs (calls, collections, " "subscripts, parameter lists, compound headers) onto single lines " "while preserving the original token text."))
     parser.add_argument("paths", nargs="*", metavar="PATH", help="Python files or directories; default: .")
-    parser.add_argument(
-        "-c", "--check", action="store_true", help="Report files that would change without writing any source."
-    )
+    parser.add_argument("-c", "--check", action="store_true", help="Report files that would change without writing any source.")
     parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff instead of writing files.")
-    parser.add_argument(
-        "-i", "--interactive", action="store_true", help="Show each file's diff and ask before writing it."
-    )
+    parser.add_argument("-i", "--interactive", action="store_true", help="Show each file's diff and ask before writing it.")
     parser.add_argument("--ratchet", metavar="REF", help="Only reformat statements changed since this git ref.")
-    parser.add_argument(
-        "--fmt-comments",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Add # fmt: off/on around functions and flattened constants (default: off).",
-    )
+    parser.add_argument("--fmt-comments", action=argparse.BooleanOptionalAction, default=False, help="Add # fmt: off/on around functions and flattened constants (default: off).")
     parser.add_argument("--explain", action="store_true", help="Say why each line was changed.")
-    parser.add_argument(
-        "--cache",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help=f"Skip files already known to be clean, using {CACHE_NAME} (default: on).",
-    )
-    parser.add_argument(
-        "-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors."
-    )
+    parser.add_argument("--cache", action=argparse.BooleanOptionalAction, default=True, help=f"Skip files already known to be clean, using {CACHE_NAME} (default: on).")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors.")
     workers = default_workers()
-    parser.add_argument(
-        "-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers})."
-    )
-    parser.add_argument(
-        "--color",
-        nargs="?",
-        choices=("auto", "always", "never"),
-        const="always",
-        default="always",
-        help="Colorize output: auto, always or never (default: auto).",
-    )
-    parser.add_argument(
-        "--no-color",
-        dest="color",
-        action="store_const",
-        const="never",
-        help="Disable colored output (same as --color=never).",
-    )
-    parser.add_argument(
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="Skip files or directories matching this glob (repeatable).",
-    )
-    parser.add_argument(
-        "--extensions",
-        default=",".join(SUFFIXES),
-        metavar="EXTS",
-        help="Comma separated file extensions to consider (default: .py,.pyi).",
-    )
-    parser.add_argument(
-        "--max-line-length",
-        type=positive_int,
-        default=120,
-        metavar="N",
-        help="Line length threshold used by --warn-line-length (default: 120).",
-    )
-    parser.add_argument(
-        "--warn-line-length", action="store_true", help="Warn about lines longer than --max-line-length."
-    )
-    parser.add_argument(
-        "--stdin", action="store_true", help="Read source from stdin and write the formatted result to stdout."
-    )
-    parser.add_argument(
-        "--no-verify", action="store_true", help="Skip the AST verification of each rewrite (faster, less safe)."
-    )
+    parser.add_argument("-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers}).")
+    parser.add_argument("--color", nargs="?", choices=("auto", "always", "never"), const="always", default="always", help="Colorize output: auto, always or never (default: auto).")
+    parser.add_argument("--no-color", dest="color", action="store_const", const="never", help="Disable colored output (same as --color=never).")
+    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Skip files or directories matching this glob (repeatable).")
+    parser.add_argument("--extensions", default=",".join(SUFFIXES), metavar="EXTS", help="Comma separated file extensions to consider (default: .py,.pyi).")
+    parser.add_argument("--max-line-length", type=positive_int, default=120, metavar="N", help="Line length threshold used by --warn-line-length (default: 120).")
+    parser.add_argument("--warn-line-length", action="store_true", help="Warn about lines longer than --max-line-length.")
+    parser.add_argument("--stdin", action="store_true", help="Read source from stdin and write the formatted result to stdout.")
+    parser.add_argument("--no-verify", action="store_true", help="Skip the AST verification of each rewrite (faster, less safe).")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -1472,9 +1234,7 @@ def _run_stdin() -> int:
     raw = sys.stdin.buffer.read()
     reasons: list[tuple[int, str]] | None = [] if OPTIONS.explain else None
     try:
-        formatted = format_bytes(
-            raw, verify=not OPTIONS.no_verify, name="<stdin>", reasons=reasons, fmt_comments=OPTIONS.fmt_comments
-        )
+        formatted = format_bytes(raw, verify=not OPTIONS.no_verify, name="<stdin>", reasons=reasons, fmt_comments=OPTIONS.fmt_comments)
     except (InvalidPython, VerificationError) as exc:
         say(f"[error] stdin: {exc}", "1;31")
         return 1

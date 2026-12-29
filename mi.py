@@ -20,35 +20,16 @@ from pathlib import Path
 
 import libcst as cst
 from libcst.helpers import get_full_name_for_node
-from libcst.metadata import (
-    FunctionScope,
-    MetadataWrapper,
-    ParentNodeProvider,
-    PositionProvider,
-    ScopeProvider,
-)
+from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
+# fmt: off
 
 VERSION = "3.0.0"
 STATE_DIR = ".move_imports"
 MAX_BYTES = 8 * 1024 * 1024
-SKIP_DIRS = frozenset(
-    ".git .hg .svn .bzr __pycache__ .mypy_cache .pytest_cache .ruff_cache .tox .nox "
-    ".venv venv env .env node_modules build dist .eggs site-packages .idea .vscode "
-    ".cache".split()
-) | {STATE_DIR}
+SKIP_DIRS = frozenset(".git .hg .svn .bzr __pycache__ .mypy_cache .pytest_cache .ruff_cache .tox .nox " ".venv venv env .env node_modules build dist .eggs site-packages .idea .vscode " ".cache".split()) | {STATE_DIR}
 NEVER_LAZY = frozenset({"os", "sys", "pathlib"})
 SIDE_EFFECT_MODULES = ("readline", "rlcompleter", "matplotlib.pyplot", "mpl_toolkits.mplot3d", "seaborn")
-KEEP_MARKERS = (
-    "noqa",
-    "side effect",
-    "side-effect",
-    "side_effect",
-    "not lazy",
-    "not-lazy",
-    "keep at module level",
-    "keep-at-module-level",
-    "required at import time",
-)
+KEEP_MARKERS = ("noqa", "side effect", "side-effect", "side_effect", "not lazy", "not-lazy", "keep at module level", "keep-at-module-level", "required at import time")
 KEEP_LOCAL_MARKERS = ("noqa", "circular", "keep local", "lazy import")
 DYNAMIC_CALLS = frozenset({"eval", "exec", "globals"})
 STDLIB = frozenset(sys.stdlib_module_names)
@@ -318,9 +299,7 @@ def plan_lazy(info, imports, opts, is_init, module_name, result):
         for func in targets:
             grouped.setdefault(func, {}).setdefault(imp.node, []).append(imp.alias)
         result.changes.append(f"{line}: move {imp.text} -> {', '.join(sorted(targets.values()))}")
-    add = {
-        id(func): [import_line(node, aliases) for node, aliases in by_node.items()] for func, by_node in grouped.items()
-    }
+    add = {id(func): [import_line(node, aliases) for node, aliases in by_node.items()] for func, by_node in grouped.items()}
     return drop, add, []
 
 
@@ -389,12 +368,7 @@ def plan_hoist(info, imports, opts, is_init, module_name, result):
 
 
 def is_docstring(stmt):
-    return (
-        isinstance(stmt, cst.SimpleStatementLine)
-        and bool(stmt.body)
-        and isinstance(stmt.body[0], cst.Expr)
-        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
-    )
+    return (isinstance(stmt, cst.SimpleStatementLine) and bool(stmt.body) and isinstance(stmt.body[0], cst.Expr) and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
 
 
 def prune(statements):
@@ -481,11 +455,7 @@ class Rewriter(cst.CSTTransformer):
         if self.top:
             index = 1 if body and is_docstring(body[0]) else 0
             start = index
-            while (
-                index < len(body)
-                and isinstance(body[index], cst.SimpleStatementLine)
-                and all(isinstance(s, IMPORT_NODES) for s in body[index].body)
-            ):
+            while (index < len(body) and isinstance(body[index], cst.SimpleStatementLine) and all(isinstance(s, IMPORT_NODES) for s in body[index].body)):
                 index += 1
             new = list(self.top)
             if index == start and start:
@@ -511,12 +481,7 @@ def process(job):
         if "import" not in source:
             return result
         info = Info(source, opts["scan_strings"])
-        imports = [
-            Imp(node, alias)
-            for node in info.facts.imports
-            if not isinstance(node.names, cst.ImportStar)
-            for alias in node.names
-        ]
+        imports = [Imp(node, alias) for node in info.facts.imports if not isinstance(node.names, cst.ImportStar) for alias in node.names]
         imports = [i for i in imports if not (i.is_from and i.module == "__future__")]
         module_name = path.parent.name if path.name == "__init__.py" else path.stem
         drop, add, top = PLANNERS[opts["mode"]](info, imports, opts, path.name == "__init__.py", module_name, result)
@@ -532,15 +497,7 @@ def process(job):
         if lost:
             raise ValueError(f"rewrite would leave names undefined: {', '.join(lost)}")
         result.new_data = new_data
-        result.diff = "".join(
-            line if line.endswith("\n") else line + "\n"
-            for line in difflib.unified_diff(
-                source.splitlines(keepends=True),
-                new_source.splitlines(keepends=True),
-                fromfile=f"a/{path_str}",
-                tofile=f"b/{path_str}",
-            )
-        )
+        result.diff = "".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=f"a/{path_str}", tofile=f"b/{path_str}"))
     except Exception as exc:
         result.error = f"{type(exc).__name__}: {exc}"
         result.changes = []
@@ -692,9 +649,7 @@ def paint(diff):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(
-        prog="move_imports", description="Lazify, hoist or remove Python imports. Previews unless --apply is given."
-    )
+    parser = argparse.ArgumentParser(prog="move_imports", description="Lazify, hoist or remove Python imports. Previews unless --apply is given.")
     add = parser.add_argument
     add("paths", nargs="*", default=["."], help="files or directories (default: .)")
     action = parser.add_mutually_exclusive_group()
@@ -704,13 +659,7 @@ def build_parser():
     write = parser.add_mutually_exclusive_group()
     write.add_argument("-a", "--apply", action="store_true", help="write changes")
     write.add_argument("-c", "--check", action="store_true", help="exit 1 if changes are needed")
-    add(
-        "-f",
-        "--force",
-        action="store_true",
-        help="with --reverse (or --undo): hoist every import found directly in a function "
-        "or class body, skipping the safety checks (markers, name clashes, builtins)",
-    )
+    add("-f", "--force", action="store_true", help="with --reverse (or --undo): hoist every import found directly in a function " "or class body, skipping the safety checks (markers, name clashes, builtins)")
     add("-d", "--diff", action="store_true", help="show unified diffs")
     add("-b", "--backup", action="store_true", help="with --apply, also write .bak files")
     kind = parser.add_mutually_exclusive_group()
@@ -718,12 +667,7 @@ def build_parser():
     kind.add_argument("--stdlib", action="store_true", help="stdlib imports only")
     add("-e", "--exclude", action="append", default=[], metavar="GLOB")
     add("-i", "--include-init", action="store_true", help="also process __init__.py")
-    add(
-        "-s",
-        "--scan-strings",
-        action="store_true",
-        help="keep names that appear inside any string (getattr, mock.patch)",
-    )
+    add("-s", "--scan-strings", action="store_true", help="keep names that appear inside any string (getattr, mock.patch)")
     add("--root", type=Path, help="project root to scan for cross-module imports")
     add("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1))
     add("-v", "--verbose", action="store_true", help="explain why imports were kept")
@@ -771,21 +715,8 @@ def main(argv=None):
 
     constraints, local = scan_project(sorted(roots))
     mode = "reverse" if args.reverse else "clean" if args.clean else "lazy"
-    opts = {
-        "mode": mode,
-        "constraints": constraints,
-        "local": local,
-        "third_party": args.third_party,
-        "stdlib": args.stdlib,
-        "scan_strings": args.scan_strings,
-        "force": args.force,
-    }
-    color = args.color == "always" or (
-        args.color == "auto"
-        and sys.stdout.isatty()
-        and "NO_COLOR" not in os.environ
-        and os.environ.get("TERM") != "dumb"
-    )
+    opts = {"mode": mode, "constraints": constraints, "local": local, "third_party": args.third_party, "stdlib": args.stdlib, "scan_strings": args.scan_strings, "force": args.force}
+    color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb")
     journal = Journal(state)
     report, changed, total = [], 0, 0
 

@@ -13,6 +13,7 @@ import os
 import pprint
 import sys
 import argparse
+# fmt: off
 
 __version__ = "0.1.3"
 
@@ -267,9 +268,7 @@ def depsort(graph):
     while 0 < len(remaining):
         nodeps = {m for m in remaining if len(graph[m].pkgdeps - solved) == 0}
         if len(nodeps) == 0:
-            msg = ("\nsolved order = {0}\nremaining = {1}\nCycle detected in module graph!").format(
-                pprint.pformat(seder), pprint.pformat(remaining)
-            )
+            msg = ("\nsolved order = {0}\nremaining = {1}\nCycle detected in module graph!").format(pprint.pformat(seder), pprint.pformat(remaining))
             raise RuntimeError(msg)
         solved |= nodeps
         remaining -= nodeps
@@ -389,9 +388,7 @@ def rewrite_imports(name, pkg, order, imps):
             for n in a.names:
                 p, dot, m = n.name.rpartition(".")
                 if p == pkg and m in order:
-                    msg = (
-                        "Cannot amalgamate almagate import of amalgamated module:\n\n  import {0}.{1}\n\nin {0}/{2}.py"
-                    ).format(pkg, n.name, name)
+                    msg = ("Cannot amalgamate almagate import of amalgamated module:\n\n  import {0}.{1}\n\nin {0}/{2}.py").format(pkg, n.name, name)
                     raise RuntimeError(msg)
                 imp = (Import, n.name, n.asname)
                 if imp not in imps:
@@ -408,9 +405,7 @@ def rewrite_imports(name, pkg, order, imps):
             if module_is_package(a.module, pkg, a.level):
                 for n in a.names:
                     if n.name in order:
-                        msg = (
-                            "Cannot amalgamate import of amalgamated module:\n\n  from {0} import {1}\n\nin {0}/{2}.py"
-                        ).format(pkg, n.name, name)
+                        msg = ("Cannot amalgamate import of amalgamated module:\n\n  from {0} import {1}\n\nin {0}/{2}.py").format(pkg, n.name, name)
                         raise RuntimeError(msg)
             elif p == pkg and m in order:
                 replacements.append((start, stop, "# amalgamated " + p + "." + m + "\n"))
@@ -532,9 +527,7 @@ def rewrite_init(pkg, order, debug="DEBUG"):
 
 def main(args=None):
     parser = argparse.ArgumentParser(description="Amalgamate Python packages into single modules.")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], help="package director(ies) to amalgamate (default: current directory)"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="package director(ies) to amalgamate (default: current directory)")
     parser.add_argument("--debug", default="DEBUG", metavar="LEVEL", help="debug flag written into the amalgam")
     ns = parser.parse_args(args)
     debug = ns.debug

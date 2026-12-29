@@ -18,13 +18,10 @@ from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 
 def parse_header(value: str) -> tuple[str, str]:
@@ -103,19 +100,10 @@ def stringify(value: Any, *, array_mode: str, null_text: str) -> str:
 
 def escape_markdown_cell(value: str) -> str:
     """Escape characters that would break a Markdown table cell."""
-    return (
-        value
-        .replace("\\", "\\\\")
-        .replace("|", "\\|")
-        .replace("\r\n", "<br>")
-        .replace("\n", "<br>")
-        .replace("\r", "<br>")
-    )
+    return (value.replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>"))
 
 
-def get_columns(
-    rows: Sequence[dict[str, Any]], *, headers: dict[str, str], excludes: Sequence[str], sort_columns: bool
-) -> list[str]:
+def get_columns(rows: Sequence[dict[str, Any]], *, headers: dict[str, str], excludes: Sequence[str], sort_columns: bool) -> list[str]:
     """Collect columns in first-seen order, optionally sorting and excluding them."""
     columns: list[str] = []
     seen: set[str] = set()
@@ -129,15 +117,7 @@ def get_columns(
     return columns
 
 
-def render_table(
-    rows: Sequence[dict[str, Any]],
-    columns: Sequence[str],
-    *,
-    headers: dict[str, str],
-    array_mode: str,
-    null_text: str,
-    no_header: bool,
-) -> str:
+def render_table(rows: Sequence[dict[str, Any]], columns: Sequence[str], *, headers: dict[str, str], array_mode: str, null_text: str, no_header: bool) -> str:
     """Render rows as a GitHub-flavored Markdown table."""
     if not columns:
         return ""
@@ -156,9 +136,7 @@ def render_table(
     return "\n".join(output)
 
 
-def render_list(
-    rows: Sequence[dict[str, Any]], columns: Sequence[str], *, headers: dict[str, str], array_mode: str, null_text: str
-) -> str:
+def render_list(rows: Sequence[dict[str, Any]], columns: Sequence[str], *, headers: dict[str, str], array_mode: str, null_text: str) -> str:
     """Render each row as a Markdown bullet list."""
     output: list[str] = []
     for index, row in enumerate(rows, start=1):
@@ -198,54 +176,15 @@ def resolve_sources(paths: Sequence[str]) -> tuple[list[str], list[str]]:
 def build_parser() -> argparse.ArgumentParser:
     """Create the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Convert JSON from a file or stdin into a Markdown table or list.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        help="JSON input file(s) or directories ('-' reads stdin; default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="JSON input file(s) or directories ('-' reads stdin; default: current directory, recursive)")
     parser.add_argument("-o", "--output", default=None, help="write Markdown to this file instead of stdout")
-    parser.add_argument(
-        "-f", "--format", choices=["table", "list"], default="table", help="output format (default: table)"
-    )
-    parser.add_argument(
-        "-a",
-        "--array-mode",
-        choices=["json", "join", "expand"],
-        default="json",
-        help="how to display or handle arrays: compact JSON, join scalar values, or expand array items into rows (default: json)",
-    )
+    parser.add_argument("-f", "--format", choices=["table", "list"], default="table", help="output format (default: table)")
+    parser.add_argument("-a", "--array-mode", choices=["json", "join", "expand"], default="json", help="how to display or handle arrays: compact JSON, join scalar values, or expand array items into rows (default: json)")
     parser.add_argument("-s", "--separator", default=".", help="separator used in flattened column paths (default: .)")
-    parser.add_argument(
-        "--header",
-        action="append",
-        type=parse_header,
-        default=[],
-        metavar="PATH=LABEL",
-        help="rename a flattened column; may be supplied more than once",
-    )
-    parser.add_argument(
-        "-e",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="exclude columns matching a glob pattern; may be supplied more than once",
-    )
-    parser.add_argument(
-        "-S",
-        "--sort-columns",
-        action="store_true",
-        default=False,
-        help="sort columns alphabetically by their displayed header",
-    )
-    parser.add_argument(
-        "-n",
-        "--no-header",
-        action="store_true",
-        default=False,
-        help="omit the header and separator rows (table format only)",
-    )
+    parser.add_argument("--header", action="append", type=parse_header, default=[], metavar="PATH=LABEL", help="rename a flattened column; may be supplied more than once")
+    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude columns matching a glob pattern; may be supplied more than once")
+    parser.add_argument("-S", "--sort-columns", action="store_true", default=False, help="sort columns alphabetically by their displayed header")
+    parser.add_argument("-n", "--no-header", action="store_true", default=False, help="omit the header and separator rows (table format only)")
     parser.add_argument("-N", "--null-text", default="—", help="text to use for JSON null values (default: —)")
     return parser
 
@@ -257,14 +196,7 @@ def run(args: argparse.Namespace, *, stdout: TextIO) -> None:
     rows = make_rows(data, separator=args.separator, array_mode=args.array_mode)
     columns = get_columns(rows, headers=headers, excludes=args.exclude, sort_columns=args.sort_columns)
     if args.format == "table":
-        markdown = render_table(
-            rows,
-            columns,
-            headers=headers,
-            array_mode=args.array_mode,
-            null_text=args.null_text,
-            no_header=args.no_header,
-        )
+        markdown = render_table(rows, columns, headers=headers, array_mode=args.array_mode, null_text=args.null_text, no_header=args.no_header)
     else:
         markdown = render_list(rows, columns, headers=headers, array_mode=args.array_mode, null_text=args.null_text)
     if args.output:

@@ -1,5 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+from tree_sitter import Language
+from tree_sitter import Parser
+import tspack
+import tree_sitter_c
+import tree_sitter_cpp
 import argparse
 from multiprocessing import Pool
 import os
@@ -8,13 +13,10 @@ import sys
 from typing import Any, Iterator
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 CPP_EXTS = frozenset({".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".inl"})
 C_EXTS = frozenset({".c", ".h"})
@@ -24,19 +26,15 @@ _PARSERS: dict[str, Any] = {}
 
 
 def get_parser(ext: str):
-    from tree_sitter import Language, Parser
 
     if ext not in _PARSERS:
         if ext not in ALL_EXTS:
             msg = f"Unsupported extension: {ext}"
             raise ValueError(msg)
         try:
-            import tspack
 
             lang = tspack.get_language("cpp" if ext in CPP_EXTS else "c")
         except (ImportError, LookupError):
-            import tree_sitter_c
-            import tree_sitter_cpp
 
             lang = Language(tree_sitter_cpp.language() if ext in CPP_EXTS else tree_sitter_c.language())
         parser = Parser()
@@ -79,14 +77,7 @@ def get_comment_info(content: str, ext: str):
             if next_newline != -1:
                 context_end = next_newline + 1
         context = content[context_start:context_end].decode("utf-8", errors="replace")
-        comment_info.append({
-            "start": start,
-            "end": end,
-            "start_line": start_line,
-            "end_line": end_line,
-            "text": comment_text,
-            "context": context,
-        })
+        comment_info.append({"start": start, "end": end, "start_line": start_line, "end_line": end_line, "text": comment_text, "context": context})
     return comment_info
 
 
@@ -240,15 +231,8 @@ def _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]:
 def main() -> int:
 
     ap = argparse.ArgumentParser(description="Remove comments from C/C++ files in place (tree-sitter powered).")
-    ap.add_argument(
-        "paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively."
-    )
-    ap.add_argument(
-        "-i",
-        "--interactive",
-        action="store_true",
-        help="Interactive mode: show each comment and ask for confirmation before removal.",
-    )
+    ap.add_argument("paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively.")
+    ap.add_argument("-i", "--interactive", action="store_true", help="Interactive mode: show each comment and ask for confirmation before removal.")
     args = ap.parse_args()
     inputs = list(args.paths) if args.paths else [Path()]
     files = list(iter_cc_files(inputs))
@@ -260,10 +244,7 @@ def main() -> int:
         total_comments, files_changed, errors = _run_interactive(files, base)
     else:
         total_comments, files_changed, errors = _run_batch(files, base)
-    print(
-        f"\nSummary: {files_changed}/{len(files)} file(s) changed, "
-        f"{total_comments} comment(s) removed, {errors} error(s)."
-    )
+    print(f"\nSummary: {files_changed}/{len(files)} file(s) changed, " f"{total_comments} comment(s) removed, {errors} error(s).")
     return 1 if errors else 0
 
 

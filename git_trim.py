@@ -35,28 +35,9 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 import typer
+# fmt: off
 
-__all__: list[str] = [
-    "Branch",
-    "BranchReport",
-    "Classification",
-    "DeleteOutcome",
-    "GitError",
-    "Mainline",
-    "Method",
-    "PruneOutcome",
-    "ScanResult",
-    "UndoOutcome",
-    "Verdict",
-    "app",
-    "classify_branches",
-    "delete_branches",
-    "list_branches",
-    "main",
-    "prune_remote",
-    "scan_branches",
-    "undo_deletions",
-]
+__all__: list[str] = ["Branch", "BranchReport", "Classification", "DeleteOutcome", "GitError", "Mainline", "Method", "PruneOutcome", "ScanResult", "UndoOutcome", "Verdict", "app", "classify_branches", "delete_branches", "list_branches", "main", "prune_remote", "scan_branches", "undo_deletions"]
 
 __version__: str = "2.0.0"
 APP_NAME: str = "git-trim"
@@ -70,14 +51,7 @@ DEFAULT_STALE_DAYS: int = 30
 DEFAULT_KEEP_OPTION: str = ",".join(DEFAULT_KEEP)
 TRIM_LOG_NAME: str = "trim-log.jsonl"
 
-_DIFF_OPTS: tuple[str, ...] = (
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--full-index",
-    "--submodule=short",
-    "--ignore-submodules=none",
-)
+_DIFF_OPTS: tuple[str, ...] = ("--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--submodule=short", "--ignore-submodules=none")
 _GIT_CONFIG: tuple[str, ...] = ("-c", "diff.relative=false")
 
 logger.disable(__name__)
@@ -94,22 +68,10 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def run_git(
-    repo: Path, args: Sequence[str], *, check: bool = True, stdin: str | None = None
-) -> subprocess.CompletedProcess[str]:
+def run_git(repo: Path, args: Sequence[str], *, check: bool = True, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     logger.debug("$ git {}", " ".join(args))
     try:
-        proc = subprocess.run(
-            ["git", *_GIT_CONFIG, *args],
-            cwd=repo,
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            env=_git_env(),
-            check=False,
-        )
+        proc = subprocess.run(["git", *_GIT_CONFIG, *args], cwd=repo, input=stdin, stdin=subprocess.DEVNULL if stdin is None else None, capture_output=True, encoding="utf-8", errors="replace", env=_git_env(), check=False)
     except OSError as exc:
         raise GitError(f"cannot run git in {repo}: {exc}") from exc
     if check and proc.returncode != 0:
@@ -147,9 +109,7 @@ def is_shallow(repo: Path) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _patch_id_pipeline(
-    repo: Path, producer_args: Sequence[str], stdin_lines: Iterable[str] | None = None
-) -> list[tuple[str, str]]:
+def _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines: Iterable[str] | None = None) -> list[tuple[str, str]]:
     logger.debug("$ git {} | git patch-id --stable", " ".join(producer_args))
     env = _git_env()
     with tempfile.TemporaryFile() as stdin_file, tempfile.TemporaryFile() as producer_err:
@@ -157,26 +117,12 @@ def _patch_id_pipeline(
             stdin_file.write("".join(f"{line}\n" for line in stdin_lines).encode("utf-8"))
             stdin_file.seek(0)
         try:
-            producer = subprocess.Popen(
-                ["git", *_GIT_CONFIG, *producer_args],
-                cwd=repo,
-                stdin=stdin_file,
-                stdout=subprocess.PIPE,
-                stderr=producer_err,
-                env=env,
-            )
+            producer = subprocess.Popen(["git", *_GIT_CONFIG, *producer_args], cwd=repo, stdin=stdin_file, stdout=subprocess.PIPE, stderr=producer_err, env=env)
         except OSError as exc:
             raise GitError(f"cannot run git in {repo}: {exc}") from exc
         assert producer.stdout is not None
         try:
-            consumer = subprocess.Popen(
-                ["git", "patch-id", "--stable"],
-                cwd=repo,
-                stdin=producer.stdout,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-            )
+            consumer = subprocess.Popen(["git", "patch-id", "--stable"], cwd=repo, stdin=producer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         except OSError as exc:
             producer.kill()
             producer.wait()
@@ -204,13 +150,7 @@ def _patch_id_pipeline(
 # Branch model
 # ---------------------------------------------------------------------------
 
-_FOR_EACH_REF_FORMAT = "%00".join([
-    "%(refname)",
-    "%(objectname)",
-    "%(committerdate:iso-strict)",
-    "%(upstream)",
-    "%(upstream:track)",
-])
+_FOR_EACH_REF_FORMAT = "%00".join(["%(refname)", "%(objectname)", "%(committerdate:iso-strict)", "%(upstream)", "%(upstream:track)"])
 
 _AHEAD_RE = re.compile(r"ahead (\d+)")
 _BEHIND_RE = re.compile(r"behind (\d+)")
@@ -248,17 +188,7 @@ def list_branches(repo: Path) -> list[Branch]:
         refname, sha, date, upstream, track = parts
         ahead = _AHEAD_RE.search(track)
         behind = _BEHIND_RE.search(track)
-        branches.append(
-            Branch(
-                name=refname.removeprefix("refs/heads/"),
-                sha=sha,
-                last_commit_at=datetime.fromisoformat(date),
-                upstream=upstream,
-                upstream_gone="gone" in track,
-                ahead=int(ahead.group(1)) if ahead else 0,
-                behind=int(behind.group(1)) if behind else 0,
-            )
-        )
+        branches.append(Branch(name=refname.removeprefix("refs/heads/"), sha=sha, last_commit_at=datetime.fromisoformat(date), upstream=upstream, upstream_gone="gone" in track, ahead=int(ahead.group(1)) if ahead else 0, behind=int(behind.group(1)) if behind else 0))
     return sorted(branches, key=lambda branch: branch.name)
 
 
@@ -270,11 +200,7 @@ def current_branch(repo: Path) -> str | None:
     return ref.removeprefix("refs/heads/")
 
 
-_OPERATION_FILES: tuple[tuple[str, str], ...] = (
-    ("rebase-merge/head-name", "being rebased"),
-    ("rebase-apply/head-name", "being rebased"),
-    ("BISECT_START", "being bisected"),
-)
+_OPERATION_FILES: tuple[tuple[str, str], ...] = (("rebase-merge/head-name", "being rebased"), ("rebase-apply/head-name", "being rebased"), ("BISECT_START", "being bisected"))
 
 
 def _operation_branches(worktree: Path) -> list[tuple[str, str]]:
@@ -341,10 +267,7 @@ def _pinned_branches(repo: Path, mainline: Mainline) -> dict[str, str]:
             continue
         refs = run_git(repo, ["for-each-ref", f"--contains={sha}", "--format=%(refname)", "refs/heads/"], check=False)
         for ref in _lines(refs.stdout):
-            pinned.setdefault(
-                ref.removeprefix("refs/heads/"),
-                f"superproject {superproject} pins {sha[:8]}, which is not on {mainline.label}",
-            )
+            pinned.setdefault(ref.removeprefix("refs/heads/"), f"superproject {superproject} pins {sha[:8]}, which is not on {mainline.label}")
     return pinned
 
 
@@ -468,11 +391,7 @@ def _squash_heads(graph: dict[str, tuple[str, ...]], tip: str, uncovered: set[st
 def _commit_patch_ids(repo: Path, commits: Sequence[str]) -> dict[str, str]:
     if not commits:
         return {}
-    pairs = _patch_id_pipeline(
-        repo,
-        ["log", "--no-walk", "--no-merges", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"],
-        stdin_lines=commits,
-    )
+    pairs = _patch_id_pipeline(repo, ["log", "--no-walk", "--no-merges", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"], stdin_lines=commits)
     return {commit: patch_id for patch_id, commit in pairs}
 
 
@@ -484,11 +403,7 @@ def _combined_patch_id(repo: Path, mainline_sha: str, head: str) -> str | None:
 def _merges_with_own_changes(repo: Path, merges: Sequence[str]) -> set[str]:
     if not merges:
         return set()
-    out = run_git(
-        repo,
-        ["log", "--no-walk", "--cc", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"],
-        stdin="".join(f"{merge}\n" for merge in merges),
-    ).stdout
+    out = run_git(repo, ["log", "--no-walk", "--cc", "-p", "--format=commit %H", *_DIFF_OPTS, "--stdin"], stdin="".join(f"{merge}\n" for merge in merges)).stdout
     dirty: set[str] = set()
     current = ""
     for line in out.splitlines():
@@ -508,18 +423,7 @@ class _MainlineIndex:
         roots = _lines(proc.stdout) if proc.returncode == 0 else []
         if not roots:
             logger.debug("no common fork point; walking the whole mainline history")
-        pairs = _patch_id_pipeline(
-            repo,
-            [
-                "log",
-                "--no-merges",
-                "-p",
-                "--format=commit %H",
-                *_DIFF_OPTS,
-                mainline_sha,
-                *[f"^{root}" for root in roots],
-            ],
-        )
+        pairs = _patch_id_pipeline(repo, ["log", "--no-merges", "-p", "--format=commit %H", *_DIFF_OPTS, mainline_sha, *[f"^{root}" for root in roots]])
         for patch_id, commit in pairs:
             self._by_patch_id.setdefault(patch_id, []).append(commit)
         logger.debug("indexed {} mainline commit(s) by patch-id", len(pairs))
@@ -546,16 +450,7 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'es' if noun.endswith(('s', 'x', 'ch', 'sh')) else 's'}"
 
 
-def _judge(
-    repo: Path,
-    branch: Branch,
-    side: _BranchSide,
-    graph: dict[str, tuple[str, ...]],
-    branch_ids: dict[str, str],
-    dirty_merges: set[str],
-    index: _MainlineIndex,
-    mainline: Mainline,
-) -> Verdict:
+def _judge(repo: Path, branch: Branch, side: _BranchSide, graph: dict[str, tuple[str, ...]], branch_ids: dict[str, str], dirty_merges: set[str], index: _MainlineIndex, mainline: Mainline) -> Verdict:
     label = mainline.label
     with_changes = [commit for commit in side.commits if commit in branch_ids]
     if not with_changes:
@@ -563,11 +458,7 @@ def _judge(
     missing = [c for c in with_changes if index.find(branch_ids[c], c) is None]
     evil = [merge for merge in side.merges if merge in dirty_merges]
     if not missing and not evil:
-        return Verdict(
-            Classification.MERGED,
-            Method.PATCH_ID,
-            f"{_plural(len(with_changes), 'commit')} found on {label} by patch-id",
-        )
+        return Verdict(Classification.MERGED, Method.PATCH_ID, f"{_plural(len(with_changes), 'commit')} found on {label} by patch-id")
     if len(side.commits) > 1 or side.merges:
         for head in _squash_heads(graph, branch.sha, {*missing, *evil}):
             combined = _combined_patch_id(repo, mainline.sha, head)
@@ -581,16 +472,12 @@ def _judge(
     return Verdict(Classification.UNMERGED, None, detail)
 
 
-def classify_branches(
-    repo: Path, branches: Sequence[Branch], mainline: Mainline, *, shallow: bool = False
-) -> dict[str, Verdict]:
+def classify_branches(repo: Path, branches: Sequence[Branch], mainline: Mainline, *, shallow: bool = False) -> dict[str, Verdict]:
     verdicts: dict[str, Verdict] = {}
     if not branches:
         return verdicts
     label = mainline.label
-    merged_refs = set(
-        _lines(run_git(repo, ["for-each-ref", f"--merged={mainline.sha}", "--format=%(refname)", "refs/heads/"]).stdout)
-    )
+    merged_refs = set(_lines(run_git(repo, ["for-each-ref", f"--merged={mainline.sha}", "--format=%(refname)", "refs/heads/"]).stdout))
     pending: list[Branch] = []
     for branch in branches:
         if branch.ref in merged_refs:
@@ -650,25 +537,8 @@ class BranchReport:
         return self.verdict.method
 
     def to_dict(self) -> dict[str, Any]:
-        merged = {Classification.MERGED: True, Classification.UNMERGED: False, Classification.UNKNOWN: None}[
-            self.classification
-        ]
-        return {
-            "branch": self.branch.name,
-            "sha": self.branch.sha,
-            "last_commit": self.branch.last_commit_at.isoformat(),
-            "age_days": self.age_days,
-            "upstream": self.branch.upstream_short or None,
-            "upstream_gone": self.branch.upstream_gone,
-            "unpushed_commits": self.branch.ahead,
-            "classification": self.classification.value,
-            "merged": merged,
-            "method": self.method.value if self.method else None,
-            "detail": self.verdict.detail,
-            "safe": self.safe,
-            "reasons": list(self.reasons),
-            "warnings": list(self.warnings),
-        }
+        merged = {Classification.MERGED: True, Classification.UNMERGED: False, Classification.UNKNOWN: None}[self.classification]
+        return {"branch": self.branch.name, "sha": self.branch.sha, "last_commit": self.branch.last_commit_at.isoformat(), "age_days": self.age_days, "upstream": self.branch.upstream_short or None, "upstream_gone": self.branch.upstream_gone, "unpushed_commits": self.branch.ahead, "classification": self.classification.value, "merged": merged, "method": self.method.value if self.method else None, "detail": self.verdict.detail, "safe": self.safe, "reasons": list(self.reasons), "warnings": list(self.warnings)}
 
 
 def parse_keep(value: str) -> list[str]:
@@ -680,16 +550,7 @@ def matches_keep(name: str, keep: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(lowered, entry.strip().lower()) for entry in keep if entry.strip())
 
 
-def assess_safety(
-    report: BranchReport,
-    *,
-    current: str | None,
-    in_use: dict[str, str],
-    keep: Iterable[str],
-    stale_days: int,
-    dependents: Sequence[str] = (),
-    pinned: str | None = None,
-) -> None:
+def assess_safety(report: BranchReport, *, current: str | None, in_use: dict[str, str], keep: Iterable[str], stale_days: int, dependents: Sequence[str] = (), pinned: str | None = None) -> None:
     branch = report.branch
     reasons: list[str] = []
     warnings: list[str] = []
@@ -713,10 +574,7 @@ def assess_safety(
         if report.age_days < stale_days:
             reasons.append(f"unmerged and active (last commit {report.age_days}d ago, --stale {stale_days})")
         if not reasons:
-            warnings.append(
-                f"not merged: once deleted, the work exists only on {branch.upstream_short} "
-                f"(prune-remote checks that it is still there)"
-            )
+            warnings.append(f"not merged: once deleted, the work exists only on {branch.upstream_short} " f"(prune-remote checks that it is still there)")
     if dependents:
         warnings.append(f"deleting it leaves {', '.join(dependents)} without an upstream")
     report.reasons = reasons
@@ -736,24 +594,10 @@ class ScanResult:
         return [report for report in self.reports if report.safe]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "mainline": self.mainline,
-            "shallow": self.shallow,
-            "stale_days": self.stale_days,
-            "candidates": len(self.candidates),
-            "branches": [report.to_dict() for report in self.reports],
-        }
+        return {"mainline": self.mainline, "shallow": self.shallow, "stale_days": self.stale_days, "candidates": len(self.candidates), "branches": [report.to_dict() for report in self.reports]}
 
 
-def scan_branches(
-    repo: Path,
-    *,
-    mainline: str | None = None,
-    stale_days: int = DEFAULT_STALE_DAYS,
-    keep: Iterable[str] = DEFAULT_KEEP,
-    pattern: str | None = None,
-    now: datetime | None = None,
-) -> ScanResult:
+def scan_branches(repo: Path, *, mainline: str | None = None, stale_days: int = DEFAULT_STALE_DAYS, keep: Iterable[str] = DEFAULT_KEEP, pattern: str | None = None, now: datetime | None = None) -> ScanResult:
     if stale_days < 0:
         raise ValueError("stale_days must not be negative")
     ensure_repository(repo)
@@ -769,26 +613,12 @@ def scan_branches(
     for branch in branches:
         if branch.upstream.startswith("refs/heads/"):
             dependents.setdefault(branch.upstream.removeprefix("refs/heads/"), []).append(branch.name)
-    examined = [
-        branch
-        for branch in branches
-        if branch.name != main.branch and (not pattern or fnmatch.fnmatchcase(branch.name, pattern))
-    ]
+    examined = [branch for branch in branches if branch.name != main.branch and (not pattern or fnmatch.fnmatchcase(branch.name, pattern))]
     verdicts = classify_branches(repo, examined, main, shallow=shallow)
     result = ScanResult(mainline=main.label, shallow=shallow, stale_days=stale_days)
     for branch in examined:
-        report = BranchReport(
-            branch=branch, verdict=verdicts[branch.name], age_days=max((moment - branch.last_commit_at).days, 0)
-        )
-        assess_safety(
-            report,
-            current=current,
-            in_use=in_use,
-            keep=keep,
-            stale_days=stale_days,
-            dependents=dependents.get(branch.name, ()),
-            pinned=pinned.get(branch.name),
-        )
+        report = BranchReport(branch=branch, verdict=verdicts[branch.name], age_days=max((moment - branch.last_commit_at).days, 0))
+        assess_safety(report, current=current, in_use=in_use, keep=keep, stale_days=stale_days, dependents=dependents.get(branch.name, ()), pinned=pinned.get(branch.name))
         result.reports.append(report)
     return result
 
@@ -852,15 +682,7 @@ def delete_branches(repo: Path, reports: Iterable[BranchReport]) -> DeleteOutcom
         if proc.returncode != 0 or tip != branch.sha:
             outcome.failed.append((report, "branch changed since it was scanned"))
             continue
-        entry = {
-            "run": run_id,
-            "branch": branch.name,
-            "sha": branch.sha,
-            "upstream": branch.upstream_short if not branch.upstream_gone else "",
-            "classification": report.classification.value,
-            "method": report.method.value if report.method else None,
-            "deleted_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        }
+        entry = {"run": run_id, "branch": branch.name, "sha": branch.sha, "upstream": branch.upstream_short if not branch.upstream_gone else "", "classification": report.classification.value, "method": report.method.value if report.method else None, "deleted_at": datetime.now(UTC).isoformat(timespec="seconds")}
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
         proc = run_git(repo, ["branch", "-D", "--", branch.name], check=False)
@@ -970,11 +792,7 @@ def prune_remote(repo: Path, remote: str = "origin", *, execute: bool = False) -
 # Rendering
 # ---------------------------------------------------------------------------
 
-_MERGED_CELL: dict[Classification, tuple[str, str]] = {
-    Classification.MERGED: ("yes", "green"),
-    Classification.UNMERGED: ("no", "yellow"),
-    Classification.UNKNOWN: ("?", "magenta"),
-}
+_MERGED_CELL: dict[Classification, tuple[str, str]] = {Classification.MERGED: ("yes", "green"), Classification.UNMERGED: ("no", "yellow"), Classification.UNKNOWN: ("?", "magenta")}
 
 
 def _say(console: Console, message: str, style: str = "") -> None:
@@ -991,9 +809,7 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
     if not result.reports:
         _say(console, f"No branches to examine (mainline: {result.mainline}).")
         return
-    table = Table(
-        title=Text(f"{APP_NAME} scan - mainline: {result.mainline}"), title_justify="left", header_style="bold"
-    )
+    table = Table(title=Text(f"{APP_NAME} scan - mainline: {result.mainline}"), title_justify="left", header_style="bold")
     table.add_column("Branch", overflow="fold")
     table.add_column("Last commit", no_wrap=True)
     table.add_column("Merged?", no_wrap=True)
@@ -1002,24 +818,13 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
     table.add_column("Notes", overflow="fold")
     for report in result.reports:
         merged_text, merged_style = _MERGED_CELL[report.classification]
-        table.add_row(
-            Text(report.branch.name, style="bold" if report.safe else ""),
-            Text(f"{report.branch.last_commit_at:%Y-%m-%d} ({report.age_days}d)"),
-            Text(merged_text, style=merged_style),
-            Text(report.method.value if report.method else "-"),
-            Text("yes", style="bold green") if report.safe else Text("NO", style="bold red"),
-            Text(_notes(report)),
-        )
+        table.add_row(Text(report.branch.name, style="bold" if report.safe else ""), Text(f"{report.branch.last_commit_at:%Y-%m-%d} ({report.age_days}d)"), Text(merged_text, style=merged_style), Text(report.method.value if report.method else "-"), Text("yes", style="bold green") if report.safe else Text("NO", style="bold red"), Text(_notes(report)))
     console.print(table)
     if result.shallow:
         _say(console, "Shallow clone: only plain merges can be detected here.", "yellow")
     count = len(result.candidates)
     if count:
-        _say(
-            console,
-            f"{count} of {_plural(len(result.reports), 'branch')} can be deleted safely "
-            f"(`{APP_NAME} delete` previews, `{APP_NAME} delete --yes` deletes).",
-        )
+        _say(console, f"{count} of {_plural(len(result.reports), 'branch')} can be deleted safely " f"(`{APP_NAME} delete` previews, `{APP_NAME} delete --yes` deletes).")
     else:
         _say(console, f"Nothing to trim ({_plural(len(result.reports), 'branch')} examined).")
 
@@ -1031,11 +836,7 @@ def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: C
     table.add_column("Tip", no_wrap=True)
     table.add_column("Why", overflow="fold")
     for report in candidates:
-        table.add_row(
-            Text(f"  {report.branch.name}", style="bold"),
-            Text(report.branch.sha[:8], style="dim"),
-            Text(_notes(report)),
-        )
+        table.add_row(Text(f"  {report.branch.name}", style="bold"), Text(report.branch.sha[:8], style="dim"), Text(_notes(report)))
     console.print(table)
     _say(console, f"Re-run with --yes to delete ({_plural(kept, 'branch')} kept; `{APP_NAME} scan` explains why).")
 
@@ -1044,42 +845,16 @@ def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: C
 # CLI
 # ---------------------------------------------------------------------------
 
-app = typer.Typer(
-    name=APP_NAME,
-    help="Bulk-safe branch cleanup: finds squash/rebase merges, refuses unsafe deletions.",
-    no_args_is_help=True,
-    add_completion=False,
-)
+app = typer.Typer(name=APP_NAME, help="Bulk-safe branch cleanup: finds squash/rebase merges, refuses unsafe deletions.", no_args_is_help=True, add_completion=False)
 
-RepoOption = Annotated[
-    Path,
-    typer.Option(
-        "--repo", "-C", help="Repository to work on (any directory inside it).", show_default="current directory"
-    ),
-]
-MainOption = Annotated[
-    str | None,
-    typer.Option(
-        "--main",
-        "--base",
-        help="Mainline branch or ref to compare against.",
-        show_default="origin/HEAD's branch, else main, else master",
-    ),
-]
-StaleOption = Annotated[
-    int, typer.Option("--stale", min=0, help="Unmerged branches with a commit in the last N days are never deleted.")
-]
-KeepOption = Annotated[
-    str, typer.Option("--keep", help="Comma-separated branch names or globs that are never deleted (case-insensitive).")
-]
-PatternOption = Annotated[
-    str | None, typer.Option("--pattern", help="Only consider branches matching this glob, e.g. 'feat/*'.")
-]
+RepoOption = Annotated[Path, typer.Option("--repo", "-C", help="Repository to work on (any directory inside it).", show_default="current directory")]
+MainOption = Annotated[str | None, typer.Option("--main", "--base", help="Mainline branch or ref to compare against.", show_default="origin/HEAD's branch, else main, else master")]
+StaleOption = Annotated[int, typer.Option("--stale", min=0, help="Unmerged branches with a commit in the last N days are never deleted.")]
+KeepOption = Annotated[str, typer.Option("--keep", help="Comma-separated branch names or globs that are never deleted (case-insensitive).")]
+PatternOption = Annotated[str | None, typer.Option("--pattern", help="Only consider branches matching this glob, e.g. 'feat/*'.")]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON instead of text.")]
 YesOption = Annotated[bool, typer.Option("--yes", "-y", help="Really do it. Without this flag nothing is changed.")]
-DryRunOption = Annotated[
-    bool, typer.Option("--dry-run", "-n", help="Only show what would happen (the default; wins over --yes).")
-]
+DryRunOption = Annotated[bool, typer.Option("--dry-run", "-n", help="Only show what would happen (the default; wins over --yes).")]
 
 
 def _stderr_sink(message: str) -> None:
@@ -1109,27 +884,13 @@ def _cli_errors() -> Iterator[None]:
 
 
 @app.callback()
-def _root(
-    verbose: Annotated[
-        int, typer.Option("--verbose", "-v", count=True, help="More logging on stderr (-v info, -vv debug).")
-    ] = 0,
-    version: Annotated[
-        bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version and exit.")
-    ] = False,
-) -> None:
+def _root(verbose: Annotated[int, typer.Option("--verbose", "-v", count=True, help="More logging on stderr (-v info, -vv debug).")] = 0, version: Annotated[bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version and exit.")] = False) -> None:
     del version
     configure_logging(verbose)
 
 
 @app.command("scan")
-def cmd_scan(
-    repo: RepoOption = Path(),
-    mainline: MainOption = None,
-    stale: StaleOption = DEFAULT_STALE_DAYS,
-    keep: KeepOption = DEFAULT_KEEP_OPTION,
-    pattern: PatternOption = None,
-    json_output: JsonOption = False,
-) -> None:
+def cmd_scan(repo: RepoOption = Path(), mainline: MainOption = None, stale: StaleOption = DEFAULT_STALE_DAYS, keep: KeepOption = DEFAULT_KEEP_OPTION, pattern: PatternOption = None, json_output: JsonOption = False) -> None:
     with _cli_errors():
         result = scan_branches(repo, mainline=mainline, stale_days=stale, keep=parse_keep(keep), pattern=pattern)
     if json_output:
@@ -1140,16 +901,7 @@ def cmd_scan(
 
 
 @app.command("delete")
-def cmd_delete(
-    repo: RepoOption = Path(),
-    mainline: MainOption = None,
-    stale: StaleOption = DEFAULT_STALE_DAYS,
-    keep: KeepOption = DEFAULT_KEEP_OPTION,
-    pattern: PatternOption = None,
-    yes: YesOption = False,
-    dry_run: DryRunOption = False,
-    json_output: JsonOption = False,
-) -> None:
+def cmd_delete(repo: RepoOption = Path(), mainline: MainOption = None, stale: StaleOption = DEFAULT_STALE_DAYS, keep: KeepOption = DEFAULT_KEEP_OPTION, pattern: PatternOption = None, yes: YesOption = False, dry_run: DryRunOption = False, json_output: JsonOption = False) -> None:
     console = Console()
     act = yes and not dry_run
     with _cli_errors():
@@ -1158,15 +910,7 @@ def cmd_delete(
         kept = len(result.reports) - len(candidates)
         outcome = delete_branches(repo, candidates) if act else DeleteOutcome()
     if json_output:
-        payload: dict[str, Any] = {
-            "dry_run": not act,
-            "mainline": result.mainline,
-            "kept": kept,
-            "would_delete": [] if act else [report.to_dict() for report in candidates],
-            "deleted": [report.to_dict() for report in outcome.deleted],
-            "failed": [{"branch": report.branch.name, "error": error} for report, error in outcome.failed],
-            "undo_log": str(outcome.log_path) if outcome.log_path else None,
-        }
+        payload: dict[str, Any] = {"dry_run": not act, "mainline": result.mainline, "kept": kept, "would_delete": [] if act else [report.to_dict() for report in candidates], "deleted": [report.to_dict() for report in outcome.deleted], "failed": [{"branch": report.branch.name, "error": error} for report, error in outcome.failed], "undo_log": str(outcome.log_path) if outcome.log_path else None}
         typer.echo(json.dumps(payload, indent=2))
     elif not candidates:
         _say(console, "Nothing safe to delete.")
@@ -1186,12 +930,7 @@ def cmd_delete(
 
 
 @app.command("undo")
-def cmd_undo(
-    repo: RepoOption = Path(),
-    all_runs: Annotated[
-        bool, typer.Option("--all", help="Restore every logged branch, not just the last delete.")
-    ] = False,
-) -> None:
+def cmd_undo(repo: RepoOption = Path(), all_runs: Annotated[bool, typer.Option("--all", help="Restore every logged branch, not just the last delete.")] = False) -> None:
     console = Console()
     with _cli_errors():
         outcome = undo_deletions(repo, all_runs=all_runs)
@@ -1208,12 +947,7 @@ def cmd_undo(
 
 
 @app.command("prune-remote")
-def cmd_prune_remote(
-    repo: RepoOption = Path(),
-    remote: Annotated[str, typer.Option("--remote", help="Remote to refresh.")] = "origin",
-    yes: YesOption = False,
-    dry_run: DryRunOption = False,
-) -> None:
+def cmd_prune_remote(repo: RepoOption = Path(), remote: Annotated[str, typer.Option("--remote", help="Remote to refresh.")] = "origin", yes: YesOption = False, dry_run: DryRunOption = False) -> None:
     console = Console()
     act = yes and not dry_run
     with _cli_errors():

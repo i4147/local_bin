@@ -22,6 +22,7 @@ import stat
 import sys
 import tempfile
 from typing import Optional, Sequence
+# fmt: off
 
 VERSION: str = "0.2.0"
 
@@ -88,12 +89,7 @@ def _is_probably_secret_token(s: str) -> bool:
         return False
     if re.search(r"[<>{}]|YOUR_|PLACEHOLDER|EXAMPLE|xxxx|XXXX|\.\.\.", s, re.I):
         return False
-    classes = sum([
-        bool(re.search(r"[a-z]", s)),
-        bool(re.search(r"[A-Z]", s)),
-        bool(re.search(r"[0-9]", s)),
-        bool(re.search(r"[^a-zA-Z0-9]", s)),
-    ])
+    classes = sum([bool(re.search(r"[a-z]", s)), bool(re.search(r"[A-Z]", s)), bool(re.search(r"[0-9]", s)), bool(re.search(r"[^a-zA-Z0-9]", s))])
     return classes >= 3 and _entropy(s) > 4.2
 
 
@@ -101,63 +97,15 @@ def _is_probably_secret_token(s: str) -> bool:
 # Secret detectors
 # ---------------------------------------------------------------------------
 
-KNOWN_PREFIX_PATTERNS: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "aws-access-key"),
-    (re.compile(r"\b(ASIA[0-9A-Z]{16})\b"), "aws-temp-key"),
-    (re.compile(r"\b(ghp_[A-Za-z0-9_]{36,})\b"), "github-pat"),
-    (re.compile(r"\b(ghs_[A-Za-z0-9_]{36,})\b"), "github-secret"),
-    (re.compile(r"\b(gho_[A-Za-z0-9_]{36,})\b"), "github-oauth"),
-    (re.compile(r"\b(github_pat_[A-Za-z0-9_]{20,})\b"), "github-pat"),
-    (re.compile(r"\b(sk_live_[A-Za-z0-9]{20,})\b"), "stripe-live"),
-    (re.compile(r"\b(sk_test_[A-Za-z0-9]{20,})\b"), "stripe-test"),
-    (re.compile(r"\b(xox[baprs]-[A-Za-z0-9-]{10,})\b"), "slack-token"),
-    (re.compile(r"\b(glpat-[A-Za-z0-9\-_]{20,})\b"), "gitlab-pat"),
-    (re.compile(r"\b(npm_[A-Za-z0-9]{36,})\b"), "npm-token"),
-    (re.compile(r"\b(pypi-[A-Za-z0-9\-_]{20,})\b"), "pypi-token"),
-    (re.compile(r"\b(AIza[0-9A-Za-z\-_]{35})\b"), "google-api-key"),
-    (re.compile(r"\b(SG\.[A-Za-z0-9\-_]{20,}\.[A-Za-z0-9\-_]{20,})\b"), "sendgrid"),
-    (re.compile(r"\b(xoxe\.[A-Za-z0-9\-.]{80,})\b"), "slack-enterprise"),
-]
+KNOWN_PREFIX_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "aws-access-key"), (re.compile(r"\b(ASIA[0-9A-Z]{16})\b"), "aws-temp-key"), (re.compile(r"\b(ghp_[A-Za-z0-9_]{36,})\b"), "github-pat"), (re.compile(r"\b(ghs_[A-Za-z0-9_]{36,})\b"), "github-secret"), (re.compile(r"\b(gho_[A-Za-z0-9_]{36,})\b"), "github-oauth"), (re.compile(r"\b(github_pat_[A-Za-z0-9_]{20,})\b"), "github-pat"), (re.compile(r"\b(sk_live_[A-Za-z0-9]{20,})\b"), "stripe-live"), (re.compile(r"\b(sk_test_[A-Za-z0-9]{20,})\b"), "stripe-test"), (re.compile(r"\b(xox[baprs]-[A-Za-z0-9-]{10,})\b"), "slack-token"), (re.compile(r"\b(glpat-[A-Za-z0-9\-_]{20,})\b"), "gitlab-pat"), (re.compile(r"\b(npm_[A-Za-z0-9]{36,})\b"), "npm-token"), (re.compile(r"\b(pypi-[A-Za-z0-9\-_]{20,})\b"), "pypi-token"), (re.compile(r"\b(AIza[0-9A-Za-z\-_]{35})\b"), "google-api-key"), (re.compile(r"\b(SG\.[A-Za-z0-9\-_]{20,}\.[A-Za-z0-9\-_]{20,})\b"), "sendgrid"), (re.compile(r"\b(xoxe\.[A-Za-z0-9\-.]{80,})\b"), "slack-enterprise")]
 
-CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"),
-    (
-        re.compile(
-            r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)", re.I
-        ),
-        "cli-secret-flag",
-    ),
-    (
-        re.compile(
-            r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""", re.I
-        ),
-        "auth-header",
-    ),
-]
+CLI_FLAG_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"(?:^|\s)(-p)([^\s\"']+)"), "mysql-password"), (re.compile(r"(?:^|\s)(--(?:password|passwd|token|api[_-]?key|secret|access[_-]?key|auth)(?:=|\s+))([^\s\"']+)", re.I), "cli-secret-flag"), (re.compile(r"""(?:-H|--header)\s+(['"])((?:Authorization|X-Api-Key|X-Auth-Token)\s*:\s*(?:Bearer\s+)?[^\1]+)\1""", re.I), "auth-header")]
 
-ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [
-    (
-        re.compile(
-            r"""(?:^|[\s;])((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|AUTH|CREDENTIALS?)[A-Za-z0-9_]*)=([^\s;\"']+)""",
-            re.I,
-        ),
-        "env-secret",
-    ),
-    (
-        re.compile(
-            r"""(?:^|[\s;])((?:export\s+)?(?:DATABASE_URL|DB_URL|REDIS_URL|MONGO_URL|CONNECTION_STRING))=([^\s;]+)""",
-            re.I,
-        ),
-        "connection-string",
-    ),
-]
+ASSIGNMENT_PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(r"""(?:^|[\s;])((?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|AUTH|CREDENTIALS?)[A-Za-z0-9_]*)=([^\s;\"']+)""", re.I), "env-secret"), (re.compile(r"""(?:^|[\s;])((?:export\s+)?(?:DATABASE_URL|DB_URL|REDIS_URL|MONGO_URL|CONNECTION_STRING))=([^\s;]+)""", re.I), "connection-string")]
 
 URL_CRED_PATTERN = re.compile(r"""((?:[a-z][a-z0-9+.-]*)://)([^/\s:@]+):([^/\s@]+)@""", re.I)
 
-PEM_PATTERN = re.compile(
-    r"(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)",
-    re.I,
-)
+PEM_PATTERN = re.compile(r"(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)", re.I)
 
 BLOB_PATTERN = re.compile(r"\b([A-Za-z0-9+/]{40,}={0,2})\b|\b([0-9a-fA-F]{40,})\b")
 
@@ -252,35 +200,13 @@ def parse_bash(data: bytes) -> list[Record]:
             # for detection, but cmd_byte_end excludes only the final linebreak
             # of cmd_raw for offset mapping of the command text itself.
             cmd_content = cmd_raw.rstrip(b"\r\n")
-            records.append(
-                Record(
-                    start_line=line_no,
-                    end_line=line_no + 1,
-                    command_text=cmd_text,
-                    raw_span=span,
-                    shell="bash",
-                    meta={
-                        "epoch": int(text[1:]),
-                        "cmd_byte_start": len(raw),
-                        "cmd_byte_end": len(raw) + len(cmd_content),
-                    },
-                )
-            )
+            records.append(Record(start_line=line_no, end_line=line_no + 1, command_text=cmd_text, raw_span=span, shell="bash", meta={"epoch": int(text[1:]), "cmd_byte_start": len(raw), "cmd_byte_end": len(raw) + len(cmd_content)}))
             i += 2
             line_no += 2
             continue
 
         content = raw.rstrip(b"\r\n")
-        records.append(
-            Record(
-                start_line=line_no,
-                end_line=line_no,
-                command_text=text,
-                raw_span=raw,
-                shell="bash",
-                meta={"cmd_byte_start": 0, "cmd_byte_end": len(content)},
-            )
-        )
+        records.append(Record(start_line=line_no, end_line=line_no, command_text=text, raw_span=raw, shell="bash", meta={"cmd_byte_start": 0, "cmd_byte_end": len(content)}))
         i += 1
         line_no += 1
     return records
@@ -331,21 +257,7 @@ def parse_zsh(data: bytes) -> list[Record]:
         if raw_span.endswith(b"\n") and end_line > start_line:
             end_line -= 1
 
-        records.append(
-            Record(
-                start_line=start_line,
-                end_line=end_line,
-                command_text=cmd_text,
-                raw_span=raw_span,
-                shell="zsh",
-                meta={
-                    "epoch": epoch,
-                    "elapsed": elapsed,
-                    "cmd_byte_start": header_end - start,
-                    "cmd_byte_end": (header_end - start) + len(cmd_content),
-                },
-            )
-        )
+        records.append(Record(start_line=start_line, end_line=end_line, command_text=cmd_text, raw_span=raw_span, shell="zsh", meta={"epoch": epoch, "elapsed": elapsed, "cmd_byte_start": header_end - start, "cmd_byte_end": (header_end - start) + len(cmd_content)}))
     return records
 
 
@@ -418,14 +330,7 @@ def default_history_paths() -> list[Path]:
     if histfile:
         candidates.append(Path(histfile).expanduser())
 
-    candidates += [
-        home / ".zsh_history",
-        home / ".bash_history",
-        home / ".history",
-        home / ".sh_history",
-        home / ".local/state/zsh/history",
-        home / ".local/state/bash/history",
-    ]
+    candidates += [home / ".zsh_history", home / ".bash_history", home / ".history", home / ".sh_history", home / ".local/state/zsh/history", home / ".local/state/bash/history"]
 
     # Rotated common names
     for base in (home / ".zsh_history", home / ".bash_history"):
@@ -446,18 +351,7 @@ def default_history_paths() -> list[Path]:
     return result
 
 
-HISTORY_BASENAMES = {
-    ".bash_history",
-    ".zsh_history",
-    ".sh_history",
-    ".ksh_history",
-    ".history",
-    "bash_history",
-    "zsh_history",
-    "sh_history",
-    "ksh_history",
-    "_history",
-}
+HISTORY_BASENAMES = {".bash_history", ".zsh_history", ".sh_history", ".ksh_history", ".history", "bash_history", "zsh_history", "sh_history", "ksh_history", "_history"}
 
 
 def expand_history_paths(paths) -> list[Path]:
@@ -563,15 +457,11 @@ def scan_file(path: Path, min_confidence: str = "medium", since: Optional[dt.dat
             right = min(len(rec.command_text), end + 20)
             ctx = rec.command_text[left:right]
             ctx = ctx[: start - left] + "…" + ctx[end - left :]
-            findings.append(
-                Finding(record=rec, start=start, end=end, label=label, confidence=conf, matched=matched, context=ctx)
-            )
+            findings.append(Finding(record=rec, start=start, end=end, label=label, confidence=conf, matched=matched, context=ctx))
     return findings
 
 
-def redact_file(
-    path: Path, min_confidence: str = "high", in_place: bool = False, do_backup: bool = True, force: bool = False
-) -> tuple[bytes, list[Finding], Optional[Path]]:
+def redact_file(path: Path, min_confidence: str = "high", in_place: bool = False, do_backup: bool = True, force: bool = False) -> tuple[bytes, list[Finding], Optional[Path]]:
     data = path.read_bytes()
     records = parse_history(path, data)
 
@@ -579,17 +469,7 @@ def redact_file(
     for rec in records:
         matches = detect_secrets(rec.command_text, min_confidence="medium")
         for start, end, label, conf in matches:
-            all_findings.append(
-                Finding(
-                    record=rec,
-                    start=start,
-                    end=end,
-                    label=label,
-                    confidence=conf,
-                    matched=rec.command_text[start:end],
-                    context="",
-                )
-            )
+            all_findings.append(Finding(record=rec, start=start, end=end, label=label, confidence=conf, matched=rec.command_text[start:end], context=""))
 
     if min_confidence == "high":
         to_redact = [f for f in all_findings if f.confidence == "high"]
@@ -638,13 +518,7 @@ def parse_since(value: str) -> dt.datetime:
     now = dt.datetime.now(dt.timezone.utc)
     if m:
         n, unit = int(m.group(1)), m.group(2).lower()
-        deltas = {
-            "d": dt.timedelta(days=n),
-            "h": dt.timedelta(hours=n),
-            "w": dt.timedelta(weeks=n),
-            "m": dt.timedelta(days=30 * n),
-            "y": dt.timedelta(days=365 * n),
-        }
+        deltas = {"d": dt.timedelta(days=n), "h": dt.timedelta(hours=n), "w": dt.timedelta(weeks=n), "m": dt.timedelta(days=30 * n), "y": dt.timedelta(days=365 * n)}
         return now - deltas[unit]
     try:
         return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc)
@@ -654,27 +528,14 @@ def parse_since(value: str) -> dt.datetime:
 
 def print_findings(findings: list[Finding], as_json: bool = False) -> None:
     if as_json:
-        out = [
-            {
-                "shell": f.record.shell,
-                "lines": f"{f.record.start_line}-{f.record.end_line}",
-                "label": f.label,
-                "confidence": f.confidence,
-                "context": f.context,
-            }
-            for f in findings
-        ]
+        out = [{"shell": f.record.shell, "lines": f"{f.record.start_line}-{f.record.end_line}", "label": f.label, "confidence": f.confidence, "context": f.context} for f in findings]
         print(json.dumps(out, indent=2))
         return
     if not findings:
         print("No findings.")
         return
     for f in findings:
-        loc = (
-            str(f.record.start_line)
-            if f.record.start_line == f.record.end_line
-            else f"{f.record.start_line}-{f.record.end_line}"
-        )
+        loc = (str(f.record.start_line) if f.record.start_line == f.record.end_line else f"{f.record.start_line}-{f.record.end_line}")
         print(f"[{f.confidence:6}] {f.label:20}  lines {loc:8}  {f.context}")
 
 
@@ -715,9 +576,7 @@ def cmd_redact(args: argparse.Namespace) -> int:
 
     for p in paths:
         try:
-            new_data, redacted, bak = redact_file(
-                p, min_confidence=args.min_confidence, in_place=args.in_place, do_backup=args.backup, force=args.force
-            )
+            new_data, redacted, bak = redact_file(p, min_confidence=args.min_confidence, in_place=args.in_place, do_backup=args.backup, force=args.force)
         except SystemExit as e:
             print(e, file=sys.stderr)
             return 1
@@ -756,9 +615,7 @@ HISTORY_IGNORE="*AWS_SECRET_ACCESS_KEY=*|*SECRET=*|*TOKEN=*|*PASSWORD=*|*API_KEY
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="shell-history-redactor", description="Scrub secrets out of bash/zsh history files."
-    )
+    p = argparse.ArgumentParser(prog="shell-history-redactor", description="Scrub secrets out of bash/zsh history files.")
     p.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = p.add_subparsers(dest="command", required=True)
 

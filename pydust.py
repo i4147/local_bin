@@ -22,6 +22,7 @@ import shutil
 import stat
 import sys
 from typing import Any, Iterator
+# fmt: off
 
 __version__ = "0.1.0"
 
@@ -56,26 +57,7 @@ def parse_size(value: str) -> int:
         raise argparse.ArgumentTypeError(f"invalid size: {value!r}")
     number = float(match.group(1))
     unit = (match.group(2) or "b").lower()
-    powers = {
-        "": 1,
-        "b": 1,
-        "k": 1000,
-        "kb": 1000,
-        "m": 1000**2,
-        "mb": 1000**2,
-        "g": 1000**3,
-        "gb": 1000**3,
-        "t": 1000**4,
-        "tb": 1000**4,
-        "ki": 1024,
-        "kib": 1024,
-        "mi": 1024**2,
-        "mib": 1024**2,
-        "gi": 1024**3,
-        "gib": 1024**3,
-        "ti": 1024**4,
-        "tib": 1024**4,
-    }
+    powers = {"": 1, "b": 1, "k": 1000, "kb": 1000, "m": 1000 ** 2, "mb": 1000 ** 2, "g": 1000 ** 3, "gb": 1000 ** 3, "t": 1000 ** 4, "tb": 1000 ** 4, "ki": 1024, "kib": 1024, "mi": 1024 ** 2, "mib": 1024 ** 2, "gi": 1024 ** 3, "gib": 1024 ** 3, "ti": 1024 ** 4, "tib": 1024 ** 4}
     if unit not in powers:
         raise argparse.ArgumentTypeError(f"unknown size unit: {unit}")
     return int(number * powers[unit])
@@ -99,16 +81,10 @@ def human(size: int, mode: str = "iec") -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="dust",
-        description="A more intuitive du: show where disk space is being used.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    p = argparse.ArgumentParser(prog="dust", description="A more intuitive du: show where disk space is being used.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("paths", nargs="*", type=Path, help="directories/files to scan (default: .)")
     p.add_argument("-p", "--full-path", action="store_true", help="show full paths")
-    p.add_argument(
-        "-s", "--apparent-size", action="store_true", help="use logical file sizes instead of allocated blocks"
-    )
+    p.add_argument("-s", "--apparent-size", action="store_true", help="use logical file sizes instead of allocated blocks")
     p.add_argument("-n", "--number-of-lines", type=int, default=None, metavar="N", help="maximum displayed entries")
     p.add_argument("-d", "--depth", type=int, default=None, metavar="N", help="maximum directory depth")
     kind = p.add_mutually_exclusive_group()
@@ -116,14 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     kind.add_argument("-F", "--only-file", action="store_true", help="display files only")
     p.add_argument("-r", "--reverse", action="store_true", help="show smallest entries first")
     p.add_argument("-o", "--output-format", choices=("si", "b", "kb", "kib", "mb", "mib", "gb", "gib"), default="iec")
-    p.add_argument(
-        "-X",
-        "--ignore-directory",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="ignore matching file/directory name (repeatable)",
-    )
+    p.add_argument("-X", "--ignore-directory", action="append", default=[], metavar="NAME", help="ignore matching file/directory name (repeatable)")
     p.add_argument("-x", "--limit-filesystem", action="store_true", help="do not cross filesystem boundaries")
     p.add_argument("-b", "--no-percent-bars", action="store_true", help="disable percentage bars")
     p.add_argument("-B", "--bars-on-right", action="store_true", help="put bars after the path")
@@ -131,22 +100,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-c", "--no-colors", action="store_true", help="disable colors")
     p.add_argument("-C", "--force-colors", action="store_true", help="force ANSI colors")
     p.add_argument("-f", "--filecount", action="store_true", help="count files instead of bytes")
-    p.add_argument(
-        "-z", "--min-size", type=parse_size, default=0, metavar="SIZE", help="omit entries smaller than SIZE"
-    )
+    p.add_argument("-z", "--min-size", type=parse_size, default=0, metavar="SIZE", help="omit entries smaller than SIZE")
     p.add_argument("-e", "--filter", action="append", default=[], metavar="REGEX", help="include paths matching regex")
-    p.add_argument(
-        "-v", "--invert-filter", action="append", default=[], metavar="REGEX", help="exclude paths matching regex"
-    )
+    p.add_argument("-v", "--invert-filter", action="append", default=[], metavar="REGEX", help="exclude paths matching regex")
     p.add_argument("-L", "--dereference-links", action="store_true", help="follow symbolic links to directories")
     p.add_argument("-R", "--screen-reader", action="store_true", help="plain output with depth column")
     p.add_argument("--skip-total", action="store_true", help="omit total row")
     p.add_argument("-j", "--json", action="store_true", help="emit JSON")
     p.add_argument("--files-from", metavar="FILE", help="read newline-separated paths from FILE ('-' for stdin)")
     p.add_argument("--files0-from", metavar="FILE", help="read NUL-separated paths from FILE ('-' for stdin)")
-    p.add_argument(
-        "--collapse", action="append", default=[], metavar="NAME", help="do not descend into matching directory names"
-    )
+    p.add_argument("--collapse", action="append", default=[], metavar="NAME", help="do not descend into matching directory names")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -168,14 +131,7 @@ def compile_patterns(items: list[str], option: str) -> list[re.Pattern[str]]:
         raise SystemExit(f"dust: invalid {option} regex: {exc}") from exc
 
 
-def scan_root(
-    root_path: Path,
-    args: argparse.Namespace,
-    includes: list[re.Pattern[str]],
-    excludes: list[re.Pattern[str]],
-    seen_inodes: set[tuple[int, int]],
-    root_dev: int | None,
-) -> Entry:
+def scan_root(root_path: Path, args: argparse.Namespace, includes: list[re.Pattern[str]], excludes: list[re.Pattern[str]], seen_inodes: set[tuple[int, int]], root_dev: int | None) -> Entry:
     try:
         root_stat = root_path.stat() if args.dereference_links else root_path.lstat()
     except OSError as exc:
@@ -350,16 +306,7 @@ def main() -> int:
     if args.json:
 
         def as_dict(node: Entry) -> dict[str, Any]:
-            return {
-                "path": str(node.path),
-                "name": node.name,
-                "type": "directory" if node.is_dir else "file",
-                "size": node.size,
-                "files": node.files,
-                "depth": node.depth,
-                "error": node.error,
-                "children": [as_dict(child) for child in node.children],
-            }
+            return {"path": str(node.path), "name": node.name, "type": "directory" if node.is_dir else "file", "size": node.size, "files": node.files, "depth": node.depth, "error": node.error, "children": [as_dict(child) for child in node.children]}
 
         json.dump([as_dict(root) for root in roots], sys.stdout, ensure_ascii=False, indent=2)
         sys.stdout.write("\n")

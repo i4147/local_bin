@@ -1,31 +1,33 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""mini-black: single-file Python formatter demonstrating proposed Black changes.
+"""
+mini-black: single-file Python formatter demonstrating proposed Black
+changes.
 
-NOT a drop-in Black replacement. Standard library only.
+NOT a drop-in Black replacement.
+Standard library only.
 
-Implemented rules:
-  - 4-space indentation, no trailing whitespace
-  - Double quotes for simple strings (via string normalizer)
-  - Spaces around binary operators, no space around `=` in kwargs/defaults
-  - No space inside brackets; space after `,` and `:`
-  - Blank-line normalization (2 before top-level def/class, 1 before nested)
-  - Trailing newline
+Implemented rules: - 4-space indentation, no trailing whitespace -
+Double quotes for simple strings (via string normalizer) - Spaces
+around binary operators, no space around `=` in kwargs/defaults - No
+space inside brackets; space after `,` and `:` - Blank-line
+normalization (2 before top-level def/class, 1 before nested) -
+Trailing newline
 
-Proposed features demonstrated:
-  --ratchet GIT_REF   format only lines changed since a git ref
-  --interactive/-i    prompt before applying
-  --no-cache          skip the .black-cache.json
-  (config)            typo-detecting validation of pyproject.toml
+Proposed features demonstrated: --ratchet GIT_REF format only lines
+changed since a git ref --interactive/-i prompt before applying
+--no-cache skip the .black-cache.json (config) typo-detecting
+validation of pyproject.toml
 
-Limitations (vs real Black):
-  - No line splitting/wrapping for long lines
-  - Multi-line expressions are collapsed to one line
-  - Slice `:` detection is heuristic (inside `[...]`)
-  - Doesn't handle all edge cases (walrus, match statements, f-strings,
-    type annotations in all positions, magic trailing commas, ...)
+Limitations (vs real Black): - No line splitting/wrapping for long
+lines - Multi-line expressions are collapsed to one line - Slice `:`
+detection is heuristic (inside `[...]`) - Doesn't handle all edge
+cases (walrus, match statements, f-strings, type annotations in all
+positions, magic trailing commas, ...)
+
 """
 
 from __future__ import annotations
+import tomllib
 
 import argparse
 import difflib
@@ -39,6 +41,7 @@ import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
+# fmt: off
 
 # =============================================================================
 # Config
@@ -90,12 +93,7 @@ class FormatCache:
             st = file.stat()
         except OSError:
             return
-        self.data[str(file.resolve())] = {
-            "version": version,
-            "mtime": st.st_mtime,
-            "size": st.st_size,
-            "hash": content_hash,
-        }
+        self.data[str(file.resolve())] = {"version": version, "mtime": st.st_mtime, "size": st.st_size, "hash": content_hash}
 
     def save(self) -> None:
         try:
@@ -111,13 +109,7 @@ class FormatCache:
 
 def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
     try:
-        result = subprocess.run(
-            ["git", "diff", "--unified=0", git_ref, "--", str(file)],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        result = subprocess.run(["git", "diff", "--unified=0", git_ref, "--", str(file)], capture_output=True, text=True, timeout=5, check=False)
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
     if result.returncode != 0:
@@ -136,43 +128,8 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
 # Formatting core
 # =============================================================================
 
-BINARY_OPS = {
-    "+",
-    "-",
-    "*",
-    "/",
-    "//",
-    "%",
-    "**",
-    "@",
-    "&",
-    "|",
-    "^",
-    "<<",
-    ">>",
-    "==",
-    "!=",
-    "<",
-    ">",
-    "<=",
-    ">=",
-}
-AUGMENTED = {
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "//=",
-    "%=",
-    "**=",
-    "@=",
-    "&=",
-    "|=",
-    "^=",
-    "<<=",
-    ">>=",
-    ":=",
-}
+BINARY_OPS = {"+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>", "==", "!=", "<", ">", "<=", ">="}
+AUGMENTED = {"+=", "-=", "*=", "/=", "//=", "%=", "**=", "@=", "&=", "|=", "^=", "<<=", ">>=", ":="}
 BINARY_WORDS = {"and", "or", "in", "is"}
 
 
@@ -383,14 +340,7 @@ def format_source(src: str, config: Config) -> str:
 
 
 def show_diff(original: str, formatted: str, filename: str) -> str:
-    return "".join(
-        difflib.unified_diff(
-            original.splitlines(keepends=True),
-            formatted.splitlines(keepends=True),
-            fromfile=f"a/{filename}",
-            tofile=f"b/{filename}",
-        )
-    )
+    return "".join(difflib.unified_diff(original.splitlines(keepends=True), formatted.splitlines(keepends=True), fromfile=f"a/{filename}", tofile=f"b/{filename}"))
 
 
 def interactive_apply(original: str, formatted: str, filename: str) -> bool:
@@ -408,18 +358,7 @@ def interactive_apply(original: str, formatted: str, filename: str) -> bool:
 # Change #3: config validation with typo hints
 # =============================================================================
 
-KNOWN_KEYS = {
-    "line-length",
-    "target-version",
-    "skip-string-normalization",
-    "skip-magic-trailing-comma",
-    "preview",
-    "exclude",
-    "include",
-    "extend-exclude",
-    "force-exclude",
-    "required-version",
-}
+KNOWN_KEYS = {"line-length", "target-version", "skip-string-normalization", "skip-magic-trailing-comma", "preview", "exclude", "include", "extend-exclude", "force-exclude", "required-version"}
 
 
 def load_config(path: Path) -> Config:
@@ -427,7 +366,6 @@ def load_config(path: Path) -> Config:
     if not path.exists():
         return cfg
     try:
-        import tomllib
 
         with path.open("rb") as f:
             data = tomllib.load(f)

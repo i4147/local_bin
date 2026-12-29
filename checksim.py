@@ -1,39 +1,50 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Similarity check for *.py files in the current directory.
+"""
+Similarity check for *.py files in the current directory.
 
 Run it from your repo root (or any directory):
 
-    python similarity_check.py
+python similarity_check.py
 
-It analyzes every *.py file in the CURRENT directory (non-recursive), computes
-pairwise similarity, and writes two self-contained reports next to you:
+It analyzes every *.py file in the CURRENT directory (non-recursive),
+computes pairwise similarity, and writes two self-contained reports
+next to you:
 
-    similarity_report.html   -- full interactive report (open in a browser)
-    similarity_report.svg     -- standalone SVG summary (histogram + top pairs)
+similarity_report.html -- full interactive report (open in a browser)
+similarity_report.svg -- standalone SVG summary (histogram + top
+pairs)
 
 Optional flags:
 
-    --threshold 0.60   final "matched" similarity ratio (difflib line-level)
-    --near 0.40       lower bound of the "near match" band
-    --html PATH       custom path for the HTML report
-    --svg PATH        custom path for the SVG report
-    --json PATH       also dump the raw results as JSON
-    --top N           how many top pairs to print to the console (default 25)
+--threshold 0.60 final "matched" similarity ratio (difflib line-level)
+--near 0.40 lower bound of the "near match" band --html PATH custom
+path for the HTML report --svg PATH custom path for the SVG report
+--json PATH also dump the raw results as JSON --top N how many top
+pairs to print to the console (default 25)
 
-Method (same as the repo-wide analysis):
-  1. Normalize every file: drop blank lines, comment lines, docstring openers
-     and inline comments; lowercase; collapse inner whitespace.
-  2. Exact duplicates: sha1 of the normalized text.
-  3. Cheap prefilter for every pair: jaccard / containment on the normalized
-     line SETS (built via an inverted index, so large repos stay fast).
-  4. Accurate score for candidate pairs: difflib.SequenceMatcher ratio over
-     the normalized line LISTS.
-  5. Cluster files with union-find at --threshold.
+Method (same as the repo-wide analysis): 1.
+Normalize every file: drop blank lines, comment lines, docstring
+openers and inline comments; lowercase; collapse inner whitespace.
+2.
+Exact duplicates: sha1 of the normalized text.
+3.
+Cheap prefilter for every pair: jaccard / containment on the
+normalized line SETS (built via an inverted index, so large repos stay
+fast).
+4.
+Accurate score for candidate pairs: difflib.SequenceMatcher ratio over
+the normalized line LISTS.
+5.
+Cluster files with union-find at --threshold.
 
-Stdlib only; no third-party dependencies. Python 3.8+.
+Stdlib only; no third-party dependencies.
+Python 3.8+.
+
 """
 
 from __future__ import annotations
+import ast
+import math
 
 import argparse
 import difflib
@@ -47,6 +58,7 @@ from collections import defaultdict
 from datetime import datetime
 from itertools import combinations
 from pathlib import Path
+# fmt: off
 
 # ----------------------------------------------------------------------------
 # tunables
@@ -76,7 +88,6 @@ def normalize(text: str) -> list:
 
 def docstring_of(path: Path) -> str:
     """First docstring of the file (best effort, syntax errors tolerated)."""
-    import ast
 
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
@@ -176,13 +187,7 @@ def analyze(roots: list[Path], threshold: float, near_lo: float) -> dict:
         else:
             r = qr * 0.85  # cheap estimate; provably < near_lo,
             # so it never lands in matched/near
-        rec = {
-            "a": names[i],
-            "b": names[j],
-            "sim": round(r, 3),
-            "jac": round(jac, 3),
-            "con": round(con, 3),
-        }
+        rec = {"a": names[i], "b": names[j], "sim": round(r, 3), "jac": round(jac, 3), "con": round(con, 3)}
         if r >= threshold:
             matched.append(rec)
         elif r >= near_lo:
@@ -213,10 +218,7 @@ def analyze(roots: list[Path], threshold: float, near_lo: float) -> dict:
     clusters_raw = defaultdict(list)
     for name in names:
         clusters_raw[find(name)].append(name)
-    clusters = sorted(
-        (sorted(v) for v in clusters_raw.values() if len(v) > 1),
-        key=lambda c: -len(c),
-    )
+    clusters = sorted((sorted(v) for v in clusters_raw.values() if len(v) > 1), key=lambda c: -len(c))
     singles = sorted(v[0] for v in clusters_raw.values() if len(v) == 1)
 
     # per-cluster similarity range (from the matched pairs inside it)
@@ -226,27 +228,7 @@ def analyze(roots: list[Path], threshold: float, near_lo: float) -> dict:
         sims = [p["sim"] for p in matched if p["a"] in members and p["b"] in members]
         cluster_sim[tuple(c)] = (min(sims), max(sims)) if sims else (None, None)
 
-    return {
-        "cwd": cwd,
-        "n_files": n,
-        "n_pairs": n_total_pairs,
-        "n_candidates": len(candidates),
-        "files": {
-            name: {"lines_raw": raw_lines[name], "lines_norm": nlines[name], "doc": docs[name]} for name in names
-        },
-        "matched": matched,
-        "near": near,
-        "flagged": flagged,
-        "dup_groups": dup_groups,
-        "clusters": clusters,
-        "cluster_sim": cluster_sim,
-        "singles": singles,
-        "threshold": threshold,
-        "near_lo": near_lo,
-        "elapsed": round(time.time() - t_start, 1),
-        "t_prefilter": round(t_prefilter, 1),
-        "t_difflib": round(t_difflib, 1),
-    }
+    return {"cwd": cwd, "n_files": n, "n_pairs": n_total_pairs, "n_candidates": len(candidates), "files": {name: {"lines_raw": raw_lines[name], "lines_norm": nlines[name], "doc": docs[name]} for name in names}, "matched": matched, "near": near, "flagged": flagged, "dup_groups": dup_groups, "clusters": clusters, "cluster_sim": cluster_sim, "singles": singles, "threshold": threshold, "near_lo": near_lo, "elapsed": round(time.time() - t_start, 1), "t_prefilter": round(t_prefilter, 1), "t_difflib": round(t_difflib, 1)}
 
 
 # ----------------------------------------------------------------------------
@@ -330,7 +312,6 @@ def _fmt_int(x: int) -> str:
 
 def _histogram_bins(flagged, near_lo):
     """bins of width 0.05 from near_lo (rounded to grid) to 1.0."""
-    import math
 
     start = math.floor(near_lo / 0.05) * 0.05
     edges = []
@@ -358,23 +339,10 @@ def render_html(d: dict, html_path: Path) -> str:
     # header
     gen = datetime.now().strftime("%Y-%m-%d %H:%M")
     p.append(f'<h1>.py similarity report — <span class="mono">{_esc(d["cwd"].resolve())}</span></h1>')
-    p.append(
-        f'<div class="sub">generated {gen} · {_fmt_int(d["n_files"])} scripts · '
-        f"{_fmt_int(d['n_pairs'])} pairs compared · method: comment/blank-stripped line sets "
-        f"(jaccard + containment prefilter) → difflib line-level ratio · "
-        f"match ≥ {th}, near band {nl}–{th} · runtime {d['elapsed']}s</div>"
-    )
+    p.append(f'<div class="sub">generated {gen} · {_fmt_int(d["n_files"])} scripts · ' f"{_fmt_int(d['n_pairs'])} pairs compared · method: comment/blank-stripped line sets " f"(jaccard + containment prefilter) → difflib line-level ratio · " f"match ≥ {th}, near band {nl}–{th} · runtime {d['elapsed']}s</div>")
 
     # stat cards
-    cards = [
-        (_fmt_int(d["n_files"]), "scripts analyzed", False),
-        (_fmt_int(d["n_pairs"]), "pairs compared", False),
-        (str(len(d["matched"])), f"matched pairs (≥{th})", False),
-        (str(len(d["near"])), f"near pairs ({nl}–{th})", True),
-        (str(len(d["clusters"])), "similarity clusters (≥2 members)", False),
-        (str(len(d["singles"])), "standalone scripts", False),
-        (str(len(d["dup_groups"])), "exact-duplicate groups", True),
-    ]
+    cards = [(_fmt_int(d["n_files"]), "scripts analyzed", False), (_fmt_int(d["n_pairs"]), "pairs compared", False), (str(len(d["matched"])), f"matched pairs (≥{th})", False), (str(len(d["near"])), f"near pairs ({nl}–{th})", True), (str(len(d["clusters"])), "similarity clusters (≥2 members)", False), (str(len(d["singles"])), "standalone scripts", False), (str(len(d["dup_groups"])), "exact-duplicate groups", True)]
     p.append('<div class="cards">')
     for num, lbl, amber in cards:
         cls = " amber" if amber and num != "0" else ""
@@ -390,16 +358,9 @@ def render_html(d: dict, html_path: Path) -> str:
         for (lo, hi), c in zip(edges, counts):
             h_px = round(c / maxc * 120)
             bar_cls = "blue" if lo >= th - 1e-9 else "amber"
-            p.append(
-                f'<div class="col"><div class="cnt">{c or ""}</div>'
-                f'<div class="bw"><div class="bar {bar_cls}" style="height:{h_px}px"></div></div>'
-                f'<div class="bin">{lo:.2f}–{hi:.2f}</div></div>'
-            )
+            p.append(f'<div class="col"><div class="cnt">{c or ""}</div>' f'<div class="bw"><div class="bar {bar_cls}" style="height:{h_px}px"></div></div>' f'<div class="bin">{lo:.2f}–{hi:.2f}</div></div>')
         p.append("</div>")
-        p.append(
-            f'<div class="sub">blue = matched (≥ {th}) · amber = near band '
-            f"({nl}–{th}) · all values are exact difflib ratios</div>"
-        )
+        p.append(f'<div class="sub">blue = matched (≥ {th}) · amber = near band ' f"({nl}–{th}) · all values are exact difflib ratios</div>")
     else:
         p.append(f'<div class="sub">no pair reached {nl} — nothing flagged</div>')
 
@@ -407,19 +368,9 @@ def render_html(d: dict, html_path: Path) -> str:
     p.append(f"<h2>Matched pairs (similarity ≥ {th})</h2>")
     p.append('<input type="text" placeholder="filter by filename…" onkeyup="filterTable(this, \'matched-tbl\')">')
     if d["matched"]:
-        p.append(
-            '<table id="matched-tbl"><thead><tr><th>#</th><th>file A</th>'
-            "<th>file B</th><th>similarity</th><th>prefilter basis</th></tr></thead><tbody>"
-        )
+        p.append('<table id="matched-tbl"><thead><tr><th>#</th><th>file A</th>' "<th>file B</th><th>similarity</th><th>prefilter basis</th></tr></thead><tbody>")
         for k, m in enumerate(d["matched"], 1):
-            p.append(
-                f'<tr><td class="n">{k}</td><td class="mono">{_esc(m["a"])}</td>'
-                f'<td class="mono">{_esc(m["b"])}</td>'
-                f'<td class="sim blue">{m["sim"]:.3f}'
-                f'<div class="bartrack"><div class="barfill" '
-                f'style="width:{m["sim"] * 100:.1f}%"></div></div></td>'
-                f'<td class="basis">J {m["jac"]:.2f} · C {m["con"]:.2f}</td></tr>'
-            )
+            p.append(f'<tr><td class="n">{k}</td><td class="mono">{_esc(m["a"])}</td>' f'<td class="mono">{_esc(m["b"])}</td>' f'<td class="sim blue">{m["sim"]:.3f}' f'<div class="bartrack"><div class="barfill" ' f'style="width:{m["sim"] * 100:.1f}%"></div></div></td>' f'<td class="basis">J {m["jac"]:.2f} · C {m["con"]:.2f}</td></tr>')
         p.append("</tbody></table>")
     else:
         p.append(f'<div class="sub">no pair reached {th}</div>')
@@ -428,25 +379,13 @@ def render_html(d: dict, html_path: Path) -> str:
     p.append(f"<h2>Near matches ({nl}–{th}) — same family?</h2>")
     if d["near"]:
         p.append('<input type="text" placeholder="filter by filename…" onkeyup="filterTable(this, \'near-tbl\')">')
-        p.append(
-            '<table id="near-tbl"><thead><tr><th>#</th><th>file A</th>'
-            "<th>file B</th><th>similarity</th><th>prefilter basis</th></tr></thead><tbody>"
-        )
+        p.append('<table id="near-tbl"><thead><tr><th>#</th><th>file A</th>' "<th>file B</th><th>similarity</th><th>prefilter basis</th></tr></thead><tbody>")
         cap = 150
         for k, m in enumerate(d["near"][:cap], 1):
-            p.append(
-                f'<tr><td class="n">{k}</td><td class="mono">{_esc(m["a"])}</td>'
-                f'<td class="mono">{_esc(m["b"])}</td>'
-                f'<td class="sim amber">{m["sim"]:.3f}'
-                f'<div class="bartrack"><div class="barfill amber" '
-                f'style="width:{m["sim"] * 100:.1f}%"></div></div></td>'
-                f'<td class="basis">J {m["jac"]:.2f} · C {m["con"]:.2f}</td></tr>'
-            )
+            p.append(f'<tr><td class="n">{k}</td><td class="mono">{_esc(m["a"])}</td>' f'<td class="mono">{_esc(m["b"])}</td>' f'<td class="sim amber">{m["sim"]:.3f}' f'<div class="bartrack"><div class="barfill amber" ' f'style="width:{m["sim"] * 100:.1f}%"></div></div></td>' f'<td class="basis">J {m["jac"]:.2f} · C {m["con"]:.2f}</td></tr>')
         p.append("</tbody></table>")
         if len(d["near"]) > cap:
-            p.append(
-                f'<div class="sub">showing top {cap} of {len(d["near"])} — see --json output for the full list</div>'
-            )
+            p.append(f'<div class="sub">showing top {cap} of {len(d["near"])} — see --json output for the full list</div>')
     else:
         p.append(f'<div class="sub">no pair in the {nl}–{th} band</div>')
 
@@ -463,17 +402,12 @@ def render_html(d: dict, html_path: Path) -> str:
     # ---- clusters ------------------------------------------------------------
     p.append("<h2>Similarity clusters (union-find at threshold)</h2>")
     if d["clusters"]:
-        p.append(
-            "<table><thead><tr><th>cluster</th><th>size</th><th>members</th><th>sim range</th></tr></thead><tbody>"
-        )
+        p.append("<table><thead><tr><th>cluster</th><th>size</th><th>members</th><th>sim range</th></tr></thead><tbody>")
         for k, c in enumerate(d["clusters"], 1):
             lo, hi = d["cluster_sim"][tuple(c)]
             rng = f"{lo:.2f}–{hi:.2f}" if lo is not None else "—"
             shown = ", ".join(c[:10]) + (f" … +{len(c) - 10} more" if len(c) > 10 else "")
-            p.append(
-                f'<tr><td class="n">{k}</td><td class="n">{len(c)}</td>'
-                f'<td class="cl">{_esc(shown)}</td><td class="basis">{rng}</td></tr>'
-            )
+            p.append(f'<tr><td class="n">{k}</td><td class="n">{len(c)}</td>' f'<td class="cl">{_esc(shown)}</td><td class="basis">{rng}</td></tr>')
         p.append("</tbody></table>")
     else:
         p.append(f'<div class="sub">no cluster reached {th} — every script is standalone</div>')
@@ -481,33 +415,14 @@ def render_html(d: dict, html_path: Path) -> str:
     # ---- singles ---------------------------------------------------------------
     p.append(f"<h2>Standalone scripts ({len(d['singles'])})</h2>")
     if d["singles"]:
-        p.append(
-            "<details><summary>show all standalone scripts</summary>"
-            f'<div class="filelist">{_esc("<br>".join(sorted(d["singles"])))}</div></details>'
-        )
+        p.append("<details><summary>show all standalone scripts</summary>" f'<div class="filelist">{_esc("<br>".join(sorted(d["singles"])))}</div></details>')
     else:
         p.append('<div class="sub">none</div>')
 
     # ---- methodology + footer ---------------------------------------------------
-    p.append(
-        '<h2>Method</h2><div class="note">'
-        "Normalization drops blank lines, comment-only lines, docstring openers and "
-        "inline comments, lowercases and collapses whitespace, so purely cosmetic "
-        "changes do not count. Every surviving pair is prefiltered with "
-        f"jaccard ≥ {PREFILTER} or containment ≥ {CONTAIN} on the line sets "
-        "(built through an inverted index, so 1000+ file repos stay fast), then "
-        "scored exactly with difflib SequenceMatcher over the line lists. "
-        f"Pairs ≥ {th} are matched; {nl}–{th} is the near band. Matched pairs are "
-        "clustered with union-find. quick_ratio is an upper bound, so every value "
-        "shown in the tables above is an exact ratio. The script itself is excluded "
-        "from the analysis when it sits in the target directory.</div>"
-    )
+    p.append('<h2>Method</h2><div class="note">' "Normalization drops blank lines, comment-only lines, docstring openers and " "inline comments, lowercases and collapses whitespace, so purely cosmetic " "changes do not count. Every surviving pair is prefiltered with " f"jaccard ≥ {PREFILTER} or containment ≥ {CONTAIN} on the line sets " "(built through an inverted index, so 1000+ file repos stay fast), then " "scored exactly with difflib SequenceMatcher over the line lists. " f"Pairs ≥ {th} are matched; {nl}–{th} is the near band. Matched pairs are " "clustered with union-find. quick_ratio is an upper bound, so every value " "shown in the tables above is an exact ratio. The script itself is excluded " "from the analysis when it sits in the target directory.</div>")
     p.append(_JS)
-    p.append(
-        f"<footer>similarity_check.py · run again with: "
-        f'<span class="mono">python similarity_check.py --threshold {th} --near {nl}</span> · '
-        f"reports written to {_esc(html_path)}</footer>"
-    )
+    p.append(f"<footer>similarity_check.py · run again with: " f'<span class="mono">python similarity_check.py --threshold {th} --near {nl}</span> · ' f"reports written to {_esc(html_path)}</footer>")
     p.append("</div></body></html>")
     return "".join(p)
 
@@ -524,41 +439,20 @@ def render_svg(d: dict) -> str:
     def text(x, yy, s, size=12, fill="#1f2937", bold=False, mono=True):
         fam = "ui-monospace, Menlo, Consolas, monospace" if mono else "-apple-system, Segoe UI, Roboto, sans-serif"
         b = ' font-weight="bold"' if bold else ""
-        el.append(
-            f'<text x="{x}" y="{yy:.1f}" font-size="{size}"{b} fill="{fill}" font-family="{fam}">{_esc(s)}</text>'
-        )
+        el.append(f'<text x="{x}" y="{yy:.1f}" font-size="{size}"{b} fill="{fill}" font-family="{fam}">{_esc(s)}</text>')
 
     def rect(x, yy, w, h, fill, opacity="0.9"):
-        el.append(
-            f'<rect x="{x:.1f}" y="{yy:.1f}" width="{w:.1f}" height="{h:.1f}" fill="{fill}" opacity="{opacity}"/>'
-        )
+        el.append(f'<rect x="{x:.1f}" y="{yy:.1f}" width="{w:.1f}" height="{h:.1f}" fill="{fill}" opacity="{opacity}"/>')
 
     gen = datetime.now().strftime("%Y-%m-%d %H:%M")
     y = 44
     text(40, y, ".py similarity report", 26, "#1f2937", bold=True, mono=False)
     y = 70
-    text(
-        40,
-        y,
-        f"generated {gen} · {_fmt_int(d['n_files'])} scripts · "
-        f"{_fmt_int(d['n_pairs'])} pairs compared · "
-        f"match ≥ {th}, near band {nl}–{th} · runtime {d['elapsed']}s",
-        13,
-        "#64748b",
-        mono=False,
-    )
+    text(40, y, f"generated {gen} · {_fmt_int(d['n_files'])} scripts · " f"{_fmt_int(d['n_pairs'])} pairs compared · " f"match ≥ {th}, near band {nl}–{th} · runtime {d['elapsed']}s", 13, "#64748b", mono=False)
 
     # histogram -------------------------------------------------------------
     y = 110
-    text(
-        40,
-        y,
-        f"Similarity distribution of {len(d['flagged'])} flagged pairs (≥ {nl})",
-        16,
-        "#1f2937",
-        bold=True,
-        mono=False,
-    )
+    text(40, y, f"Similarity distribution of {len(d['flagged'])} flagged pairs (≥ {nl})", 16, "#1f2937", bold=True, mono=False)
     edges, counts = _histogram_bins(d["flagged"], nl)
     y += 18
     if counts and max(counts) > 0:
@@ -598,15 +492,7 @@ def render_svg(d: dict) -> str:
     y += 10
 
     # clusters -----------------------------------------------------------------
-    text(
-        40,
-        y,
-        f"Clusters (≥2 members): {len(d['clusters'])} · standalone scripts: {len(d['singles'])}",
-        16,
-        "#1f2937",
-        bold=True,
-        mono=False,
-    )
+    text(40, y, f"Clusters (≥2 members): {len(d['clusters'])} · standalone scripts: {len(d['singles'])}", 16, "#1f2937", bold=True, mono=False)
     y += 24
     if d["clusters"]:
         for c in d["clusters"][:40]:
@@ -625,15 +511,7 @@ def render_svg(d: dict) -> str:
     y += 10
 
     # exact dups ---------------------------------------------------------------
-    text(
-        40,
-        y,
-        f"Exact-duplicate groups (identical after normalization): {len(d['dup_groups'])}",
-        16,
-        "#1f2937",
-        bold=True,
-        mono=False,
-    )
+    text(40, y, f"Exact-duplicate groups (identical after normalization): {len(d['dup_groups'])}", 16, "#1f2937", bold=True, mono=False)
     y += 24
     for g in d["dup_groups"][:20]:
         shown = " · ".join(g)
@@ -647,68 +525,27 @@ def render_svg(d: dict) -> str:
     y += 10
 
     # method footer --------------------------------------------------------------
-    text(
-        40,
-        y,
-        "Method: comment/blank-stripped line sets (jaccard + containment "
-        "prefilter via inverted index) → difflib line-level ratio → "
-        "union-find clustering at threshold.",
-        11,
-        "#64748b",
-        mono=False,
-    )
+    text(40, y, "Method: comment/blank-stripped line sets (jaccard + containment " "prefilter via inverted index) → difflib line-level ratio → " "union-find clustering at threshold.", 11, "#64748b", mono=False)
     y += 18
-    text(
-        40,
-        y,
-        f"similarity_check.py · reports: similarity_report.html / "
-        f"similarity_report.svg · run: python similarity_check.py "
-        f"--threshold {th} --near {nl}",
-        11,
-        "#64748b",
-        mono=False,
-    )
+    text(40, y, f"similarity_check.py · reports: similarity_report.html / " f"similarity_report.svg · run: python similarity_check.py " f"--threshold {th} --near {nl}", 11, "#64748b", mono=False)
     y += 20
     H = y
-    head = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
-        f'viewBox="0 0 {W} {H}" font-family="ui-monospace, Menlo, Consolas, monospace">'
-    )
-    return (
-        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
-        + head
-        + f'\n<rect width="{W}" height="{H}" fill="#ffffff"/>'
-        + "".join(el)
-        + "</svg>\n"
-    )
+    head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" ' f'viewBox="0 0 {W} {H}" font-family="ui-monospace, Menlo, Consolas, monospace">')
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + head + f'\n<rect width="{W}" height="{H}" fill="#ffffff"/>' + "".join(el) + "</svg>\n")
 
 
 # ----------------------------------------------------------------------------
 # main
 # ----------------------------------------------------------------------------
 def main() -> int:
-    ap = argparse.ArgumentParser(
-        description="Similarity check for *.py in the current directory; "
-        "writes similarity_report.html and similarity_report.svg."
-    )
-    ap.add_argument(
-        "--threshold", type=float, default=0.60, help="final similarity ratio for a matched pair (default 0.60)"
-    )
+    ap = argparse.ArgumentParser(description="Similarity check for *.py in the current directory; " "writes similarity_report.html and similarity_report.svg.")
+    ap.add_argument("--threshold", type=float, default=0.60, help="final similarity ratio for a matched pair (default 0.60)")
     ap.add_argument("--near", type=float, default=0.40, help="lower bound of the near-match band (default 0.40)")
-    ap.add_argument(
-        "--html", default="similarity_report.html", help="path of the HTML report (default ./similarity_report.html)"
-    )
-    ap.add_argument(
-        "--svg", default="similarity_report.svg", help="path of the SVG report (default ./similarity_report.svg)"
-    )
+    ap.add_argument("--html", default="similarity_report.html", help="path of the HTML report (default ./similarity_report.html)")
+    ap.add_argument("--svg", default="similarity_report.svg", help="path of the SVG report (default ./similarity_report.svg)")
     ap.add_argument("--json", default=None, help="also write raw results to this JSON file")
     ap.add_argument("--top", type=int, default=25, help="top pairs printed to the console (default 25)")
-    ap.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help="*.py file(s) or director(y/ies) to analyze (default: current directory, recursive)",
-    )
+    ap.add_argument("paths", nargs="*", metavar="PATH", help="*.py file(s) or director(y/ies) to analyze (default: current directory, recursive)")
     args = ap.parse_args()
 
     roots = [Path(p).resolve() for p in (args.paths or ["."])]
@@ -719,19 +556,8 @@ def main() -> int:
     print(f"similarity_check.py — analyzing *.py in {', '.join(str(r) for r in roots)}", flush=True)
     d = analyze(roots, args.threshold, args.near)
 
-    print(
-        f"  {_fmt_int(d['n_files'])} scripts · {_fmt_int(d['n_pairs'])} pairs total · "
-        f"{_fmt_int(d['n_candidates'])} prefilter candidates "
-        f"(jaccard ≥ {PREFILTER} or containment ≥ {CONTAIN}) · "
-        f"prefilter {d['t_prefilter']}s",
-        flush=True,
-    )
-    print(
-        f"  {len(d['matched'])} matched (≥ {args.threshold}) · "
-        f"{len(d['near'])} near ({args.near}–{args.threshold}) · "
-        f"difflib {d['t_difflib']}s",
-        flush=True,
-    )
+    print(f"  {_fmt_int(d['n_files'])} scripts · {_fmt_int(d['n_pairs'])} pairs total · " f"{_fmt_int(d['n_candidates'])} prefilter candidates " f"(jaccard ≥ {PREFILTER} or containment ≥ {CONTAIN}) · " f"prefilter {d['t_prefilter']}s", flush=True)
+    print(f"  {len(d['matched'])} matched (≥ {args.threshold}) · " f"{len(d['near'])} near ({args.near}–{args.threshold}) · " f"difflib {d['t_difflib']}s", flush=True)
     print(f"  exact-duplicate groups: {len(d['dup_groups'])}", flush=True)
     print(f"  clusters (≥2 members): {len(d['clusters'])} · singles: {len(d['singles'])}", flush=True)
     if d["matched"]:

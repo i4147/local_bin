@@ -18,36 +18,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-MONTH_NAMES: dict[str, int] = {
-    "jan": 1,
-    "feb": 2,
-    "mar": 3,
-    "apr": 4,
-    "may": 5,
-    "jun": 6,
-    "jul": 7,
-    "aug": 8,
-    "sep": 9,
-    "oct": 10,
-    "nov": 11,
-    "dec": 12,
-}
+MONTH_NAMES: dict[str, int] = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 DOW_NAMES: dict[str, int] = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
-FIELD_RANGES: dict[str, tuple[Any, ...]] = {
-    "minute": (0, 59),
-    "hour": (0, 23),
-    "day_of_month": (1, 31),
-    "month": (1, 12),
-    "day_of_week": (0, 6),
-}
+FIELD_RANGES: dict[str, tuple[Any, ...]] = {"minute": (0, 59), "hour": (0, 23), "day_of_month": (1, 31), "month": (1, 12), "day_of_week": (0, 6)}
 
 
 def normalize_dow(value: int) -> int:
@@ -213,14 +191,7 @@ def parse_cron(expr: str) -> CronSpec:
         msg = f"Expected 5 cron fields, got {len(parts)}: '{expr}'"
         raise ValueError(msg)
     minute, hour, dom, month, dow = parts
-    spec = CronSpec(
-        minute=parse_field("minute", minute),
-        hour=parse_field("hour", hour),
-        day_of_month=parse_field("day_of_month", dom),
-        month=parse_field("month", month),
-        day_of_week=parse_field("day_of_week", dow),
-        raw=expr,
-    )
+    spec = CronSpec(minute=parse_field("minute", minute), hour=parse_field("hour", hour), day_of_month=parse_field("day_of_month", dom), month=parse_field("month", month), day_of_week=parse_field("day_of_week", dow), raw=expr)
     return spec
 
 
@@ -246,16 +217,9 @@ def explain_spec(spec: CronSpec) -> str:
     hour_desc = field_summary("hour", spec.hour, use_wildcard=(spec.hour == set(range(24))))
     dom_desc = field_summary("day_of_month", spec.day_of_month, use_wildcard=spec.dom_wildcard)
     month_desc = field_summary("month", spec.month, names=MONTH_NAMES, use_wildcard=spec.month_wildcard)
-    dow_desc = field_summary(
-        "day_of_week",
-        spec.day_of_week,
-        names={0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"},
-        use_wildcard=spec.dow_wildcard,
-    )
+    dow_desc = field_summary("day_of_week", spec.day_of_week, names={0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}, use_wildcard=spec.dow_wildcard)
     if not spec.dom_wildcard and not spec.dow_wildcard:
-        dom_dow_note = (
-            "Because both day-of-month and day-of-week are restricted, this job runs when either field matches."
-        )
+        dom_dow_note = ("Because both day-of-month and day-of-week are restricted, this job runs when either field matches.")
     elif spec.dom_wildcard and spec.dow_wildcard:
         dom_dow_note = "Day-of-month and day-of-week are both unrestricted."
     elif spec.dom_wildcard:
@@ -267,9 +231,7 @@ def explain_spec(spec: CronSpec) -> str:
     return f"Runs {minute_desc}, {hour_desc}, {dom_desc}, {month_desc}, {dow_desc}. {dom_dow_note}"
 
 
-def iter_next_runs(
-    spec: CronSpec, tz: ZoneInfo, after: datetime | None = None, count: int = 5, max_steps: int = 1_000_000
-) -> list[datetime]:
+def iter_next_runs(spec: CronSpec, tz: ZoneInfo, after: datetime | None = None, count: int = 5, max_steps: int = 1_000_000) -> list[datetime]:
     "Yield next runs from the supplied input."
     if after is None:
         after = datetime.now(tz)
@@ -328,11 +290,7 @@ def detect_overlaps(specs: Sequence[CronSpec], tz: ZoneInfo, horizon_days: int =
         for j in range(i + 1, len(specs)):
             match_times = occurrences_by_spec[i] & occurrences_by_spec[j]
             if match_times:
-                results.append({
-                    "spec_a": specs[i].raw,
-                    "spec_b": specs[j].raw,
-                    "shared_runs": sorted(dt.strftime("%Y-%m-%d %H:%M %Z") for dt in match_times),
-                })
+                results.append({"spec_a": specs[i].raw, "spec_b": specs[j].raw, "shared_runs": sorted(dt.strftime("%Y-%m-%d %H:%M %Z") for dt in match_times)})
     return results
 
 
@@ -343,16 +301,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-f", "--file", default=None, help="Crontab file to parse instead of one expression")
     parser.add_argument("-t", "--tz", default="UTC", help="Timezone to evaluate scheduling in, e.g. Europe/London")
     parser.add_argument("-n", "--next", type=int, default=5, help="How many future run times to show")
-    parser.add_argument(
-        "-o",
-        "--overlaps",
-        action="store_true",
-        default=False,
-        help="Detect duplicate/overlapping schedules in a crontab file",
-    )
-    parser.add_argument(
-        "-d", "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions"
-    )
+    parser.add_argument("-o", "--overlaps", action="store_true", default=False, help="Detect duplicate/overlapping schedules in a crontab file")
+    parser.add_argument("-d", "--dst-warnings", action="store_true", default=False, help="Call out times near DST transitions")
     parser.add_argument("-j", "--json", action="store_true", default=False, help="Emit JSON output")
     parser.add_argument("--horizon-days", type=int, default=30, help="Horizon used for overlap detection (days)")
     return parser
@@ -394,25 +344,13 @@ def main() -> int:
                 runs = iter_next_runs(spec, tz, after=now, count=args.next)
                 for run in runs:
                     if is_dst_quirky(run, tz):
-                        print(
-                            f"    DST warning: {run.strftime('%Y-%m-%d %H:%M %Z')} may be skipped or repeated due to DST transition."
-                        )
+                        print(f"    DST warning: {run.strftime('%Y-%m-%d %H:%M %Z')} may be skipped or repeated due to DST transition.")
                 print("    Next runs:")
                 for run in runs:
                     print(f"      - {run.strftime('%Y-%m-%d %H:%M %Z')}")
             return 0
         if args.json:
-            payload = [
-                {
-                    "expression": s.raw,
-                    "explanation": explain_spec(s),
-                    "next_runs": [
-                        dt.strftime("%Y-%m-%d %H:%M %Z")
-                        for dt in iter_next_runs(s, tz, after=datetime.now(tz), count=args.next)
-                    ],
-                }
-                for s in specs
-            ]
+            payload = [{"expression": s.raw, "explanation": explain_spec(s), "next_runs": [dt.strftime("%Y-%m-%d %H:%M %Z") for dt in iter_next_runs(s, tz, after=datetime.now(tz), count=args.next)]} for s in specs]
             print(json.dumps(payload, indent=2))
         else:
             for idx, spec in enumerate(specs, 1):
@@ -432,17 +370,7 @@ def main() -> int:
     now = datetime.now(tz)
     next_runs = iter_next_runs(spec, tz, after=now, count=args.next)
     if args.json:
-        payload = {
-            "expression": spec.raw,
-            "timezone": args.tz,
-            "explanation": explain_spec(spec),
-            "next_runs": [dt.strftime("%Y-%m-%d %H:%M %Z") for dt in next_runs],
-            "dst_warnings": [
-                {"time": dt.strftime("%Y-%m-%d %H:%M %Z"), "warning": "Potential DST edge case"}
-                for dt in next_runs
-                if is_dst_quirky(dt, tz)
-            ],
-        }
+        payload = {"expression": spec.raw, "timezone": args.tz, "explanation": explain_spec(spec), "next_runs": [dt.strftime("%Y-%m-%d %H:%M %Z") for dt in next_runs], "dst_warnings": [{"time": dt.strftime("%Y-%m-%d %H:%M %Z"), "warning": "Potential DST edge case"} for dt in next_runs if is_dst_quirky(dt, tz)]}
         print(json.dumps(payload, indent=2))
     else:
         print(f"Expression: {spec.raw}")

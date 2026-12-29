@@ -16,6 +16,7 @@ import tokenize
 from typing import Any
 import warnings
 import zlib
+# fmt: off
 
 __version__: str = "0.1.0"
 
@@ -67,23 +68,7 @@ def _any_match(patterns: tuple[str, ...], segments: list[str]) -> bool:
     return any(_matches(p, segments) for p in patterns)
 
 
-_DENIED_DIR_PATTERNS: tuple[str, ...] = (
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tox",
-    ".git",
-    ".hg",
-    ".svn",
-    ".idea",
-    ".vscode",
-    "*.egg-info",
-    "*.dist-info",
-    "node_modules",
-    ".venv",
-    "venv",
-)
+_DENIED_DIR_PATTERNS: tuple[str, ...] = ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".git", ".hg", ".svn", ".idea", ".vscode", "*.egg-info", "*.dist-info", "node_modules", ".venv", "venv")
 
 _DENIED_FILE_PATTERNS: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.pth", "*.egg", ".DS_Store", "Thumbs.db")
 
@@ -128,11 +113,7 @@ class _Target:
 
 def _validate_top_name(name: str) -> None:
     if not name.isidentifier() or keyword.iskeyword(name):
-        raise BuildError(
-            f"{name!r} is not a valid Python module name "
-            f"(identifiers only; rename the package/module or point st "
-            f"at a correctly named directory)"
-        )
+        raise BuildError(f"{name!r} is not a valid Python module name " f"(identifiers only; rename the package/module or point st " f"at a correctly named directory)")
 
 
 def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
@@ -145,10 +126,7 @@ def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
     if p.is_dir():
         _validate_top_name(p.name)
         if not any(p.rglob("*.py")):
-            raise BuildError(
-                f"directory {p} contains no .py files; st only builds "
-                f"pure-Python packages (C extensions are not embedded)"
-            )
+            raise BuildError(f"directory {p} contains no .py files; st only builds " f"pure-Python packages (C extensions are not embedded)")
         return _Target("package", p.name, p, namespace=not (p / "__init__.py").is_file())
 
     if p.is_file():
@@ -161,11 +139,7 @@ def _resolve(target: Any, search_paths: tuple[Path, ...]) -> _Target:
 
     name = raw
     if "." in name:
-        raise BuildError(
-            f"dotted names are not supported: {raw!r} "
-            f"(tape the top-level package; submodules resolve automatically; "
-            f"if you meant a file path, check that it exists)"
-        )
+        raise BuildError(f"dotted names are not supported: {raw!r} " f"(tape the top-level package; submodules resolve automatically; " f"if you meant a file path, check that it exists)")
     if not name.isidentifier() or keyword.iskeyword(name):
         raise BuildError(f"target {raw!r} is neither an existing path nor a valid Python module name")
     bases: list[Path] = [Path(sp).expanduser() for sp in search_paths]
@@ -201,10 +175,7 @@ class _Bundle:
 def _check_module_name(name: str, origin: Path) -> None:
     for seg in name.split("."):
         if not seg.isidentifier() or keyword.iskeyword(seg):
-            raise BuildError(
-                f"{origin.name!r} does not form a valid importable module name "
-                f"({name!r}): segment {seg!r} is not a valid identifier"
-            )
+            raise BuildError(f"{origin.name!r} does not form a valid importable module name " f"({name!r}): segment {seg!r} is not a valid identifier")
 
 
 def _collect_package(target: _Target, include_data: tuple[str, ...] | None, exclude: tuple[str, ...]) -> _Bundle:
@@ -280,39 +251,17 @@ def _collect_module(target: _Target, include_data: tuple[str, ...] | None, exclu
     return bundle
 
 
-def _collect(
-    target: Any, include_data: tuple[str, ...] | None, exclude: tuple[str, ...], search_paths: tuple[Path, ...]
-) -> _Bundle:
+def _collect(target: Any, include_data: tuple[str, ...] | None, exclude: tuple[str, ...], search_paths: tuple[Path, ...]) -> _Bundle:
     resolved = _resolve(target, search_paths)
-    bundle = (
-        _collect_module(resolved, include_data, exclude)
-        if resolved.kind == "module"
-        else _collect_package(resolved, include_data, exclude)
-    )
+    bundle = (_collect_module(resolved, include_data, exclude) if resolved.kind == "module" else _collect_package(resolved, include_data, exclude))
     if resolved.namespace or bundle.synthesized:
         names = ", ".join(bundle.synthesized) or bundle.top
-        warnings.warn(
-            f"namespace package support: synthesized an empty __init__ for: {names} "
-            f"(PEP 420 namespace packages are converted to regular packages in bundles)",
-            UserWarning,
-            stacklevel=3,
-        )
+        warnings.warn(f"namespace package support: synthesized an empty __init__ for: {names} " f"(PEP 420 namespace packages are converted to regular packages in bundles)", UserWarning, stacklevel=3)
     if bundle.skipped_native:
         names = ", ".join(bundle.skipped_native)
-        warnings.warn(
-            f"skipped native extension artifact(s) {names}: st builds "
-            f"pure-Python bundles only (C extensions are not embedded)",
-            UserWarning,
-            stacklevel=3,
-        )
+        warnings.warn(f"skipped native extension artifact(s) {names}: st builds " f"pure-Python bundles only (C extensions are not embedded)", UserWarning, stacklevel=3)
     if bundle.top in sys.stdlib_module_names:
-        warnings.warn(
-            f"package name {bundle.top!r} shadows a standard-library module: inside "
-            f"the generated bundle the embedded copy takes precedence over the "
-            f"standard library for the whole process",
-            UserWarning,
-            stacklevel=3,
-        )
+        warnings.warn(f"package name {bundle.top!r} shadows a standard-library module: inside " f"the generated bundle the embedded copy takes precedence over the " f"standard library for the whole process", UserWarning, stacklevel=3)
     return bundle
 
 
@@ -356,24 +305,7 @@ def _banner(bundle: _Bundle, entry: str | None, compress: bool, header_lines: li
         entry_txt = "%s   (python <file> [args...] runs %s as __main__)" % (entry, entry)
     else:
         entry_txt = "none  (import-only bundle: no __main__ was found)"
-    lines = [
-        "=" * 74,
-        "st bundle  |  generated by st v%s" % __version__,
-        "-" * 74,
-        "source package : %s  (%s)" % (bundle.top, bundle.root),
-        "modules        : %d embedded (%d package(s), %d synthesized)"
-        % (len(bundle.modules), len(bundle.packages), len(bundle.synthesized)),
-        "data files     : %d embedded (%s)" % (len(bundle.data), _human(data_bytes) if bundle.data else "none"),
-        "entry point    : %s" % entry_txt,
-        "source size    : %s%s" % (_human(src_bytes), "  (payload zlib-compressed)" if compress else ""),
-        "generated      : %s" % generated,
-        "-" * 74,
-        "Self-contained: requires only the Python 3.12+ standard library.",
-        "Import this file as a module to use the embedded package, or run it",
-        "directly to execute the entry point.  Embedded data files are served",
-        "from the virtual directory %s via importlib.resources / pkgutil." % VFS_PREFIX,
-        "=" * 74,
-    ]
+    lines = ["=" * 74, "st bundle  |  generated by st v%s" % __version__, "-" * 74, "source package : %s  (%s)" % (bundle.top, bundle.root), "modules        : %d embedded (%d package(s), %d synthesized)" % (len(bundle.modules), len(bundle.packages), len(bundle.synthesized)), "data files     : %d embedded (%s)" % (len(bundle.data), _human(data_bytes) if bundle.data else "none"), "entry point    : %s" % entry_txt, "source size    : %s%s" % (_human(src_bytes), "  (payload zlib-compressed)" if compress else ""), "generated      : %s" % generated, "-" * 74, "Self-contained: requires only the Python 3.12+ standard library.", "Import this file as a module to use the embedded package, or run it", "directly to execute the entry point.  Embedded data files are served", "from the virtual directory %s via importlib.resources / pkgutil." % VFS_PREFIX, "=" * 74]
     if header_lines:
         lines.append("")
         lines.extend(header_lines)
@@ -815,14 +747,7 @@ def _render(bundle: _Bundle, entry: str | None, *, compress: bool, shebang: bool
     data_b64 = dict(bundle.data)
 
     if compress:
-        payload = json.dumps(
-            {
-                "m": {k: base64.b64encode(v).decode("ascii") for k, v in modules_b64.items()},
-                "p": sorted(bundle.packages),
-                "d": {k: base64.b64encode(v).decode("ascii") for k, v in data_b64.items()},
-            },
-            sort_keys=True,
-        ).encode("utf-8")
+        payload = json.dumps({"m": {k: base64.b64encode(v).decode("ascii") for k, v in modules_b64.items()}, "p": sorted(bundle.packages), "d": {k: base64.b64encode(v).decode("ascii") for k, v in data_b64.items()}}, sort_keys=True).encode("utf-8")
         blob = _b64_literal(zlib.compress(payload, 9))
         modules_lit = data_lit = "None"
         packs_lit = "[]"
@@ -835,17 +760,7 @@ def _render(bundle: _Bundle, entry: str | None, *, compress: bool, shebang: bool
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     header_lines = ["# " + ln for ln in (header or "").splitlines() if ln.strip()]
 
-    subs = {
-        "@@VERSION@@": __version__,
-        "@@GENERATED@@": generated,
-        "@@VFS@@": VFS_PREFIX,
-        "@@ENTRY@@": repr(entry),
-        "@@MODULES@@": modules_lit,
-        "@@PACKAGES@@": packs_lit,
-        "@@DATA@@": data_lit,
-        "@@TOPS@@": repr(sorted({n.split(".")[0] for n in bundle.modules})),
-        "@@BLOB@@": blob,
-    }
+    subs = {"@@VERSION@@": __version__, "@@GENERATED@@": generated, "@@VFS@@": VFS_PREFIX, "@@ENTRY@@": repr(entry), "@@MODULES@@": modules_lit, "@@PACKAGES@@": packs_lit, "@@DATA@@": data_lit, "@@TOPS@@": repr(sorted({n.split(".")[0] for n in bundle.modules})), "@@BLOB@@": blob}
     body = re.sub(r"@@[A-Z0-9_]+@@", lambda m: subs[m.group(0)], _RUNTIME_TEMPLATE)
 
     parts = []
@@ -865,10 +780,7 @@ def _resolve_entry(bundle: _Bundle, entry: str | None) -> str | None:
         return None
     mod, _, attr = entry.partition(":")
     if mod not in bundle.modules:
-        raise BuildError(
-            f"entry module {mod!r} is not embedded (bundle has {len(bundle.modules)} "
-            f"module(s) rooted at {bundle.top!r})"
-        )
+        raise BuildError(f"entry module {mod!r} is not embedded (bundle has {len(bundle.modules)} " f"module(s) rooted at {bundle.top!r})")
     if attr and not attr.isidentifier():
         raise BuildError(f"entry point attribute {attr!r} is not a valid identifier")
     return entry
@@ -882,25 +794,8 @@ def _validate_modules(bundle: _Bundle) -> None:
             raise BuildError(f"module {name!r} does not compile: {exc}") from exc
 
 
-def tape(
-    target: str | os.PathLike[str],
-    output: str | os.PathLike[str] | None = None,
-    *,
-    entry: str | None = None,
-    include_data: list[str] | tuple[str, ...] | None = None,
-    exclude: list[str] | tuple[str, ...] = (),
-    search_paths: list[str] | tuple[str, ...] = (),
-    shebang: bool = True,
-    compress: bool = False,
-    validate: bool = True,
-    header: str | None = None,
-) -> Path | None:
-    bundle = _collect(
-        target,
-        include_data=tuple(include_data) if include_data is not None else None,
-        exclude=tuple(exclude),
-        search_paths=tuple(Path(sp) for sp in search_paths),
-    )
+def tape(target: str | os.PathLike[str], output: str | os.PathLike[str] | None = None, *, entry: str | None = None, include_data: list[str] | tuple[str, ...] | None = None, exclude: list[str] | tuple[str, ...] = (), search_paths: list[str] | tuple[str, ...] = (), shebang: bool = True, compress: bool = False, validate: bool = True, header: str | None = None) -> Path | None:
+    bundle = _collect(target, include_data=tuple(include_data) if include_data is not None else None, exclude=tuple(exclude), search_paths=tuple(Path(sp) for sp in search_paths))
     entry = _resolve_entry(bundle, entry)
     if validate:
         _validate_modules(bundle)
@@ -918,13 +813,7 @@ def tape(
 
     out_path = Path(output) if output is not None else Path(f"{bundle.top}_bundle.py")
     if out_path.stem == bundle.top:
-        warnings.warn(
-            f"output file {out_path.name!r} has the same name as the embedded "
-            f"package {bundle.top!r}: importing the bundle under this name will "
-            f"shadow the embedded package -- pick a different file name",
-            UserWarning,
-            stacklevel=2,
-        )
+        warnings.warn(f"output file {out_path.name!r} has the same name as the embedded " f"package {bundle.top!r}: importing the bundle under this name will " f"shadow the embedded package -- pick a different file name", UserWarning, stacklevel=2)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(text, encoding="utf-8")
     if shebang:
@@ -933,48 +822,14 @@ def tape(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="st",
-        description="Tape a pure-Python package (and its data files) into a single self-contained .py bundle.",
-    )
-    parser.add_argument(
-        "sources",
-        nargs="*",
-        default=["."],
-        metavar="SOURCE",
-        help="package director(y/ies), .py file(s), or importable names (default: .)",
-    )
-    parser.add_argument(
-        "-o", "--output", metavar="FILE", help="output file (default: <name>_bundle.py; '-' for stdout)"
-    )
-    parser.add_argument(
-        "--entry",
-        metavar="MOD|MOD:FUNC",
-        help="entry point, e.g. 'mypkg' (runs mypkg.__main__) or 'mypkg.cli:main' (calls the function)",
-    )
-    parser.add_argument(
-        "--data",
-        nargs="+",
-        metavar="PATTERN",
-        default=None,
-        help="embed only data files matching these patterns (default: all non-code files)",
-    )
+    parser = argparse.ArgumentParser(prog="st", description="Tape a pure-Python package (and its data files) into a single self-contained .py bundle.")
+    parser.add_argument("sources", nargs="*", default=["."], metavar="SOURCE", help="package director(y/ies), .py file(s), or importable names (default: .)")
+    parser.add_argument("-o", "--output", metavar="FILE", help="output file (default: <name>_bundle.py; '-' for stdout)")
+    parser.add_argument("--entry", metavar="MOD|MOD:FUNC", help="entry point, e.g. 'mypkg' (runs mypkg.__main__) or 'mypkg.cli:main' (calls the function)")
+    parser.add_argument("--data", nargs="+", metavar="PATTERN", default=None, help="embed only data files matching these patterns (default: all non-code files)")
     parser.add_argument("--no-data", action="store_true", help="do not embed any data files")
-    parser.add_argument(
-        "--exclude",
-        nargs="+",
-        metavar="PATTERN",
-        default=[],
-        help="exclude modules and data files matching these patterns",
-    )
-    parser.add_argument(
-        "--search-path",
-        action="append",
-        default=[],
-        metavar="DIR",
-        dest="search_paths",
-        help="extra directory to search for the package (repeatable)",
-    )
+    parser.add_argument("--exclude", nargs="+", metavar="PATTERN", default=[], help="exclude modules and data files matching these patterns")
+    parser.add_argument("--search-path", action="append", default=[], metavar="DIR", dest="search_paths", help="extra directory to search for the package (repeatable)")
     parser.add_argument("--compress", action="store_true", help="store the payload as a zlib-compressed blob")
     parser.add_argument("--no-shebang", action="store_true", help="do not prepend a shebang / mark executable")
     parser.add_argument("--no-validate", action="store_true", help="skip build-time compile checks")
@@ -1003,18 +858,7 @@ def main(argv: list[str] | tuple[str, ...] | None = None) -> int:
         try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                out = tape(
-                    source,
-                    args.output,
-                    entry=args.entry,
-                    include_data=include_data,
-                    exclude=tuple(args.exclude),
-                    search_paths=tuple(args.search_paths),
-                    shebang=not args.no_shebang,
-                    compress=args.compress,
-                    validate=not args.no_validate,
-                    header=args.header,
-                )
+                out = tape(source, args.output, entry=args.entry, include_data=include_data, exclude=tuple(args.exclude), search_paths=tuple(args.search_paths), shebang=not args.no_shebang, compress=args.compress, validate=not args.no_validate, header=args.header)
             for warning in caught:
                 print(f"[st] warning: {warning.message}", file=sys.stderr)
         except BuildError as exc:

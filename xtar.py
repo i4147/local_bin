@@ -27,13 +27,10 @@ import lz4.block
 import lz4.frame
 import py7zr
 import zstandard
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 try:
     import brotli
@@ -44,58 +41,13 @@ except ImportError:
 MAX_WORKERS: int = 4
 CHUNK_SIZE: int = 1024 * 1024
 
-SUFFIX_TYPES: tuple[tuple[str, str], ...] = (
-    (".tar.gz", "gz"),
-    (".tgz", "gz"),
-    (".tar.xz", "xz"),
-    (".tar.zst", "tar.zst"),
-    (".tar.br", "tar.br"),
-    (".tar.bz2", "bz2"),
-    (".tar.lz4", "tar.lz4"),
-    (".tar.7z", "7z"),
-    (".tar", "tar"),
-    (".zip", "zip"),
-    (".whl", "zip"),
-    (".zst", "zst"),
-    (".br", "br"),
-    (".lz4", "lz4"),
-    (".7z", "7z"),
-)
+SUFFIX_TYPES: tuple[tuple[str, str], ...] = ((".tar.gz", "gz"), (".tgz", "gz"), (".tar.xz", "xz"), (".tar.zst", "tar.zst"), (".tar.br", "tar.br"), (".tar.bz2", "bz2"), (".tar.lz4", "tar.lz4"), (".tar.7z", "7z"), (".tar", "tar"), (".zip", "zip"), (".whl", "zip"), (".zst", "zst"), (".br", "br"), (".lz4", "lz4"), (".7z", "7z"))
 SUPPORTED_EXTENSIONS: set[str] = {suffix for suffix, _ in SUFFIX_TYPES}
-TARFILE_MODES: dict[str, Literal["r:", "r:gz", "r:xz", "r:bz2"]] = {
-    "tar": "r:",
-    "gz": "r:gz",
-    "xz": "r:xz",
-    "bz2": "r:bz2",
-}
-STREAM_BACKENDS: dict[str, str] = {
-    "tar.zst": "zstd",
-    "zst": "zstd",
-    "tar.br": "brotli",
-    "br": "brotli",
-    "tar.lz4": "lz4",
-    "lz4": "lz4",
-}
+TARFILE_MODES: dict[str, Literal["r:", "r:gz", "r:xz", "r:bz2"]] = {"tar": "r:", "gz": "r:gz", "xz": "r:xz", "bz2": "r:bz2"}
+STREAM_BACKENDS: dict[str, str] = {"tar.zst": "zstd", "zst": "zstd", "tar.br": "brotli", "br": "brotli", "tar.lz4": "lz4", "lz4": "lz4"}
 RAW_TYPES: frozenset[str] = frozenset({"zst", "br", "lz4"})
-PY7ZR_ERRORS: tuple[type[BaseException], ...] = tuple(
-    getattr(py7zr.exceptions, name)
-    for name in ("Py7zrError", "ArchiveError", "Bad7zFile")
-    if hasattr(py7zr.exceptions, name)
-)
-ARCHIVE_ERRORS: tuple[type[BaseException], ...] = (
-    tarfile.TarError,
-    lzma.LZMAError,
-    gzip.BadGzipFile,
-    zipfile.BadZipFile,
-    OSError,
-    EOFError,
-    ValueError,
-    RuntimeError,
-    *PY7ZR_ERRORS,
-    zstandard.ZstdError,
-    brotli.error,
-    lz4.block.LZ4BlockError,
-)
+PY7ZR_ERRORS: tuple[type[BaseException], ...] = tuple(getattr(py7zr.exceptions, name) for name in ("Py7zrError", "ArchiveError", "Bad7zFile") if hasattr(py7zr.exceptions, name))
+ARCHIVE_ERRORS: tuple[type[BaseException], ...] = (tarfile.TarError, lzma.LZMAError, gzip.BadGzipFile, zipfile.BadZipFile, OSError, EOFError, ValueError, RuntimeError, *PY7ZR_ERRORS, zstandard.ZstdError, brotli.error, lz4.block.LZ4BlockError)
 
 
 def get_compression_type(path: Path) -> str | None:
@@ -291,15 +243,8 @@ def find_archives(directory: str = ".") -> list[Path]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Extract supported archives; originals are removed after successful extraction."
-    )
-    parser.add_argument(
-        "archives",
-        nargs="*",
-        type=Path,
-        help="archive file(s) and/or director(ies) to extract; directories are scanned recursively; defaults to a recursive scan of the current directory",
-    )
+    parser = argparse.ArgumentParser(description="Extract supported archives; originals are removed after successful extraction.")
+    parser.add_argument("archives", nargs="*", type=Path, help="archive file(s) and/or director(ies) to extract; directories are scanned recursively; defaults to a recursive scan of the current directory")
     return parser
 
 

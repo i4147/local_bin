@@ -27,26 +27,12 @@ from typing import Iterable
 
 import libcst as cst
 from libcst.metadata import PositionProvider
+# fmt: off
 
 __version__ = "1.0.0"
 
 # Default directories/patterns to skip when walking a directory tree.
-DEFAULT_EXCLUDES: frozenset[str] = frozenset({
-    ".venv",
-    "venv",
-    "pycache",
-    "__pycache__",
-    ".git",
-    "node_modules",
-    ".tox",
-    ".nox",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "build",
-    "dist",
-    ".eggs",
-})
+DEFAULT_EXCLUDES: frozenset[str] = frozenset({".venv", "venv", "pycache", "__pycache__", ".git", "node_modules", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist", ".eggs"})
 
 
 # ---------------------------------------------------------------------------
@@ -70,24 +56,11 @@ class Issue:
         if color:
             code = "\033[32m" if self.fixed else "\033[33m"
             reset = "\033[0m"
-            return (
-                f"{self.file}:{self.line}: {code}'{self.name}' redefined{reset}"
-                f" (originally defined as {self.kind} on line {self.orig_line}){status}"
-            )
-        return (
-            f"{self.file}:{self.line}: '{self.name}' redefined "
-            f"(originally defined as {self.kind} on line {self.orig_line}){status}"
-        )
+            return (f"{self.file}:{self.line}: {code}'{self.name}' redefined{reset}" f" (originally defined as {self.kind} on line {self.orig_line}){status}")
+        return (f"{self.file}:{self.line}: '{self.name}' redefined " f"(originally defined as {self.kind} on line {self.orig_line}){status}")
 
     def to_dict(self) -> dict:
-        return {
-            "file": str(self.file),
-            "line": self.line,
-            "name": self.name,
-            "original_line": self.orig_line,
-            "original_kind": self.kind,
-            "fixed": self.fixed,
-        }
+        return {"file": str(self.file), "line": self.line, "name": self.name, "original_line": self.orig_line, "original_kind": self.kind, "fixed": self.fixed}
 
 
 @dataclass
@@ -213,9 +186,7 @@ class RedefinitionTransformer(cst.CSTTransformer):
             self._record(param.name.value, self._get_line(param), "parameter", fixable=False)
         return True
 
-    def leave_FunctionDef(
-        self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
-    ) -> cst.FunctionDef | cst.RemovalSentinel:
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef | cst.RemovalSentinel:
         is_dup = self._removal_stack.pop()
         if is_dup:
             return cst.RemoveFromParent()
@@ -231,9 +202,7 @@ class RedefinitionTransformer(cst.CSTTransformer):
         self.scopes.append({})
         return True
 
-    def leave_ClassDef(
-        self, original_node: cst.ClassDef, updated_node: cst.ClassDef
-    ) -> cst.ClassDef | cst.RemovalSentinel:
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef | cst.RemovalSentinel:
         is_dup = self._removal_stack.pop()
         if is_dup:
             return cst.RemoveFromParent()
@@ -260,9 +229,7 @@ class RedefinitionTransformer(cst.CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node
 
-    def leave_AnnAssign(
-        self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
-    ) -> cst.AnnAssign | cst.RemovalSentinel:
+    def leave_AnnAssign(self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign) -> cst.AnnAssign | cst.RemovalSentinel:
         if original_node.value is not None:
             lineno = self._get_line(original_node)
             names = self._extract_target_names(original_node.target)
@@ -293,9 +260,7 @@ class RedefinitionTransformer(cst.CSTTransformer):
             return updated_node.with_changes(names=kept_aliases)
         return updated_node
 
-    def leave_ImportFrom(
-        self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom
-    ) -> cst.ImportFrom | cst.RemovalSentinel:
+    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom | cst.RemovalSentinel:
         if isinstance(original_node.names, cst.ImportStar):
             return updated_node
 
@@ -428,54 +393,18 @@ def iter_python_files(target: Path, excludes: frozenset[str], include: str) -> I
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Detect and optionally fix duplicate definitions in Python files.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        type=Path,
-        metavar="PATH",
-        help="File(s) and/or director(ies) to scan (default: current directory)",
-    )
+    parser = argparse.ArgumentParser(description="Detect and optionally fix duplicate definitions in Python files.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument("paths", nargs="*", default=["."], type=Path, metavar="PATH", help="File(s) and/or director(ies) to scan (default: current directory)")
     parser.add_argument("-f", "--fix", action="store_true", help="Remove duplicate definitions in-place")
-    parser.add_argument(
-        "-q", "--quiet", action="store_true", help="Suppress individual issue lines; print a one-line summary instead"
-    )
-    parser.add_argument(
-        "--json", action="store_true", dest="json_output", help="Emit machine-readable JSON (implies --quiet)"
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress individual issue lines; print a one-line summary instead")
+    parser.add_argument("--json", action="store_true", dest="json_output", help="Emit machine-readable JSON (implies --quiet)")
     parser.add_argument("--stats", action="store_true", help="Print a statistics block after the normal output")
-    parser.add_argument(
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help=("Additional directory/file name to exclude when walking directories (repeatable)"),
-    )
-    parser.add_argument(
-        "--include", default="*.py", metavar="GLOB", help="Glob pattern for files to scan when PATH is a directory"
-    )
-    parser.add_argument(
-        "--ignore-names",
-        default="",
-        metavar="NAMES",
-        help=("Comma-separated extra names to ignore (in addition to '_')"),
-    )
+    parser.add_argument("--exclude", action="append", default=[], metavar="NAME", help=("Additional directory/file name to exclude when walking directories (repeatable)"))
+    parser.add_argument("--include", default="*.py", metavar="GLOB", help="Glob pattern for files to scan when PATH is a directory")
+    parser.add_argument("--ignore-names", default="", metavar="NAMES", help=("Comma-separated extra names to ignore (in addition to '_')"))
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="Colorize text output")
-    parser.add_argument(
-        "--exit-code",
-        action="store_true",
-        help=(
-            "Return a non-zero exit code when issues or errors are found "
-            "(default: always return 0, preserving original behavior)"
-        ),
-    )
-    parser.add_argument(
-        "--max-issues", type=int, default=0, metavar="N", help="Stop after reporting N issues (0 = unlimited)"
-    )
+    parser.add_argument("--exit-code", action="store_true", help=("Return a non-zero exit code when issues or errors are found " "(default: always return 0, preserving original behavior)"))
+    parser.add_argument("--max-issues", type=int, default=0, metavar="N", help="Stop after reporting N issues (0 = unlimited)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -537,17 +466,7 @@ def main(argv: list[str] | None = None) -> int:
     # -- Output ------------------------------------------------------------
 
     if args.json_output:
-        payload = {
-            "summary": {
-                "files_scanned": files_scanned,
-                "files_with_issues": files_with_issues,
-                "files_with_errors": files_with_errors,
-                "total_issues": total_issues,
-                "total_fixed": total_fixed,
-                "max_issues_hit": max_hit,
-            },
-            "files": [r.to_dict() for r in reports],
-        }
+        payload = {"summary": {"files_scanned": files_scanned, "files_with_issues": files_with_issues, "files_with_errors": files_with_errors, "total_issues": total_issues, "total_fixed": total_fixed, "max_issues_hit": max_hit}, "files": [r.to_dict() for r in reports]}
         print(json.dumps(payload, indent=2))
     else:
         if not quiet:

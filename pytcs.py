@@ -1,12 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
-
 """
-Copy selected lines or line ranges from a file to the Termux
-clipboard.
-
-Usage:
-    python pytcs.py filename N python pytcs.py filename x y python
-    pytcs.py filename x y --strip python pytcs.py filename N --strip
+Copy a file's contents to the Termux clipboard using
+termux-clipboard-set.
 
 """
 
@@ -14,156 +9,170 @@ from __future__ import annotations
 
 import argparse
 import ast
-from pathlib import Path
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-MAX_SIZE = 512 * 1024
+CLIPBOARD_CMD = "termux-clipboard-set"
+ENCODING = "utf-8"
+DEFAULT_MAX_BYTES = 2 * 1024 * 1024
+TIMEOUT_SECONDS = 30
+APPEND_TEXT = (
+    "Rewrite this code from scratch with your own logic.\n"
+    "Add any functionality,feature & flag that you recommend,\n"
+    "by preserving script's orig behaviour & functionality, "
+    "and return the full refactored code"
+)
 
-
-def preprocess_python(code):
-    """Remove shebang, module docstring, and __future__ annotations import."""
-    lines = code.splitlines(keepends=True)
-
-    # Remove shebang.
-    if lines and lines[0].startswith("#!"):
-        lines[0] = "\n" if lines[0].endswith("\n") else ""
-
-    code = "".join(lines)
-
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return code
-
-    remove_lines = set()
-
-    # Remove module docstring.
-    if (
-        tree.body
-        and isinstance(tree.body[0], ast.Expr)
-        and isinstance(tree.body[0].value, (ast.Str, ast.Constant))
-        and isinstance(tree.body[0].value, ast.Constant)
-        and isinstance(tree.body[0].value.value, str)
-    ):
-        node = tree.body[0]
-        remove_lines.update(range(node.lineno, node.end_lineno + 1))
-
-    # Remove: from __future__ import annotations
-    for node in tree.body:
-        if (
-            isinstance(node, ast.ImportFrom)
-            and node.module == "__future__"
-            and any(alias.name == "annotations" for alias in node.names)
-        ):
-            remove_lines.update(range(node.lineno, node.end_lineno + 1))
-
-    return "".join(line for number, line in enumerate(code.splitlines(keepends=True), 1) if number not in remove_lines)
+EPILOG = """\
+examples:
+  %(prog)s script.py                  copy script.py (shebang and docstring removed) plus appended text
+  %(prog)s notes.txt --no-append      copy notes.txt exactly as it is
+  %(prog)s app.py --keep-docstring    remove only the shebang
+  %(prog)s app.py --dry-run           write the payload to stdout instead of the clipboard
+  %(prog)s big.log --max-bytes 500000 raise the size guard lower for a safer limit
+"""
 
 
-def strip_python(code):
-    """Lazily load the custom LibCST stripper."""
-    from code_utils import LIBCSTStripper
+def strip_python_header(source: bytes, drop_shebang: bool, drop_docstring: bool) -> tuple[bytes, list[str]]:
+    """Remove a leading shebang and/or the module docstring from Python source."""
+    lines = source.splitlines(keepends=True)
+    drop: set[int] = set()
+    notes: list[str] = []
 
-    stripper = LIBCSTStripper()
-    return stripper.strip(code)
+    if drop_shebang and lines and lines[0].startswith(b"#!"):
+        drop.add(0)
 
-
-def copy_to_clipboard(text):
-    try:
-        subprocess.run(["termux-clipboard-set"], input=text, text=True, check=True)
-        print("Copied to clipboard.")
-    except FileNotFoundError:
-        sys.exit("Error: termux-clipboard-set not found. Install Termux:API and the termux-api package.")
-    except subprocess.CalledProcessError:
-        sys.exit("Error: Failed to copy to clipboard.")
-
-
-def collect_input_files(paths):
-    """Expand directories (recursively, *.py) into a list of files; explicit files pass through."""
-    out = []
-    seen = set()
-    for p in paths:
-        if p.is_dir():
-            candidates = sorted(p.rglob("*.py"))
-        elif p.is_file():
-            candidates = [p]
-        else:
-            print(f"warning: path not found: {p}", file=sys.stderr)
-            continue
-        for f in candidates:
-            rp = f.resolve()
-            if rp not in seen:
-                seen.add(rp)
-                out.append(f)
-    return out
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Copy selected file lines to the Termux clipboard.")
-
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        metavar="FILE",
-        help="Input files or directories (default: *.py under the current directory, recursive)",
-    )
-    parser.add_argument("lines", nargs="*", type=int, help="Optional line number or range")
-    parser.add_argument(
-        "-s", "--strip", action="store_true", help="Strip all comments and docstrings from Python files"
-    )
-
-    args = parser.parse_args()
-
-    if len(args.lines) not in (0, 1, 2):
-        parser.error("Provide either no line numbers, one line number, or two range endpoints.")
-
-    if args.lines:
-        start = args.lines[0]
-        end = args.lines[-1]
-
-        if start < 1 or end < 1:
-            parser.error("Line numbers must start from 1.")
-
-        if start > end:
-            parser.error("Range start cannot exceed range end.")
-
-    files = collect_input_files(args.paths or [Path(".")])
-    if not files:
-        sys.exit("Error: no input files found (looked for *.py under the given paths)")
-
-    failures = 0
-    for path in files:
+    if drop_docstring:
         try:
-            code = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"Error: Cannot read {path}: {exc}", file=sys.stderr)
-            failures += 1
-            continue
-
-        if args.strip:
-            code = strip_python(code)
-
-        if not args.lines:
-            result = code
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            notes.append(f"module docstring kept: syntax error at line {exc.lineno}")
         else:
-            selected_lines = code.splitlines(keepends=True)
+            first = tree.body[0] if tree.body else None
+            is_docstring = (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            )
+            if is_docstring:
+                start, end = first.lineno - 1, first.end_lineno - 1
+                head = lines[start][: first.col_offset]
+                tail = lines[end][first.end_col_offset :]
+                if head.strip() == b"" and tail.strip() == b"":
+                    drop.update(range(start, end + 1))
+                else:
+                    notes.append("module docstring kept: it shares a line with other code")
 
-            if start > len(selected_lines) or end > len(selected_lines):
-                sys.exit(f"Error: File contains only {len(selected_lines)} lines.")
+    if not drop:
+        return source, notes
 
-            result = "".join(selected_lines[start - 1 : end])
+    kept = [line for index, line in enumerate(lines) if index not in drop]
+    return b"".join(kept).lstrip(b"\r\n"), notes
 
-        if not result:
-            sys.exit("Nothing to copy.")
 
-        copy_to_clipboard(result)
+def build_payload(body: bytes, append: bool) -> bytes:
+    """Return the bytes to copy, optionally followed by the standard appended text."""
+    if not append:
+        return body
+    if body and not body.endswith(b"\n"):
+        body += b"\n"
+    if body:
+        body += b"\n"
+    return body + APPEND_TEXT.encode(ENCODING) + b"\n"
 
-    if failures:
+
+def copy_to_clipboard(payload: bytes) -> None:
+    """Send the payload to termux-clipboard-set via stdin."""
+    exe = shutil.which(CLIPBOARD_CMD)
+    if exe is None:
+        raise SystemExit(
+            f"error: '{CLIPBOARD_CMD}' not found. "
+            "In Termux run: pkg install termux-api, then install the Termux:API app."
+        )
+    try:
+        subprocess.run([exe], input=payload, check=True, timeout=TIMEOUT_SECONDS)
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"error: {CLIPBOARD_CMD} failed with exit code {exc.returncode}") from None
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"error: {CLIPBOARD_CMD} timed out after {TIMEOUT_SECONDS}s") from None
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="clip_file",
+        description="Copy a file's contents to the Termux clipboard.",
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("path", type=Path, help="file to copy")
+    parser.add_argument("--no-append", action="store_true", help="do not append the standard text")
+    parser.add_argument("--keep-shebang", action="store_true", help="keep the shebang line of .py files")
+    parser.add_argument("--keep-docstring", action="store_true", help="keep the module docstring of .py files")
+    parser.add_argument("--dry-run", action="store_true", help="write the payload to stdout instead of the clipboard")
+    parser.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_MAX_BYTES,
+        help="refuse payloads larger than this (default: %(default)s)",
+    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress status messages")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    path: Path = args.path
+
+    if not path.is_file():
+        print(f"error: not a file: {path}", file=sys.stderr)
         return 1
+    if args.max_bytes <= 0:
+        print("error: --max-bytes must be positive", file=sys.stderr)
+        return 1
+
+    try:
+        body = path.read_bytes()
+    except OSError as exc:
+        print(f"error: cannot read {path}: {exc.strerror}", file=sys.stderr)
+        return 1
+
+    try:
+        body.decode(ENCODING)
+    except UnicodeDecodeError as exc:
+        print(f"error: {path} is not valid UTF-8 text (byte {exc.start})", file=sys.stderr)
+        return 1
+
+    notes: list[str] = []
+    if path.suffix.lower() == ".py" and not (args.keep_shebang and args.keep_docstring):
+        body, notes = strip_python_header(
+            body,
+            drop_shebang=not args.keep_shebang,
+            drop_docstring=not args.keep_docstring,
+        )
+
+    payload = build_payload(body, append=not args.no_append)
+    if len(payload) > args.max_bytes:
+        print(
+            f"error: payload is {len(payload)} bytes, above --max-bytes {args.max_bytes}",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.dry_run:
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
+    else:
+        copy_to_clipboard(payload)
+
+    if not args.quiet:
+        for note in notes:
+            print(f"note: {note}", file=sys.stderr)
+        action = "would copy" if args.dry_run else "copied"
+        print(f"{action} {len(payload)} bytes from {path}", file=sys.stderr)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 import sys
 from typing import Iterable, Iterator, Optional
+# fmt: off
 
 
 def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
@@ -99,10 +100,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 total_changed += changed
                 print(f"updated {path} ({changed} line(s))")
 
-    print(
-        f"processed {len(files)} file(s); stripped '+' from {total_changed} line(s); {failures} failure(s)",
-        file=sys.stderr,
-    )
+    print(f"processed {len(files)} file(s); stripped '+' from {total_changed} line(s); {failures} failure(s)", file=sys.stderr)
     return 0 if failures == 0 else 2
 
 

@@ -33,490 +33,19 @@ import zlib
 
 from dh import atomic_write, should_skip
 import typer
+# fmt: off
 
 ROOT = Path.cwd().resolve()
 MAX_FILE_BYTES: int = 2 * 1024 * 1024
 MAX_LEX_TOKENS: int = 30000
 
-STOPWORDS = frozenset([
-    "a",
-    "about",
-    "above",
-    "after",
-    "again",
-    "against",
-    "all",
-    "also",
-    "am",
-    "an",
-    "and",
-    "any",
-    "are",
-    "as",
-    "at",
-    "be",
-    "because",
-    "been",
-    "before",
-    "being",
-    "below",
-    "between",
-    "both",
-    "but",
-    "by",
-    "can",
-    "cannot",
-    "could",
-    "did",
-    "do",
-    "does",
-    "doing",
-    "down",
-    "during",
-    "each",
-    "few",
-    "for",
-    "from",
-    "further",
-    "had",
-    "has",
-    "have",
-    "having",
-    "he",
-    "her",
-    "here",
-    "hers",
-    "herself",
-    "him",
-    "himself",
-    "his",
-    "how",
-    "i",
-    "if",
-    "in",
-    "into",
-    "is",
-    "it",
-    "its",
-    "itself",
-    "just",
-    "me",
-    "more",
-    "most",
-    "my",
-    "myself",
-    "no",
-    "nor",
-    "not",
-    "now",
-    "of",
-    "off",
-    "on",
-    "once",
-    "only",
-    "or",
-    "other",
-    "our",
-    "ours",
-    "ourselves",
-    "out",
-    "over",
-    "own",
-    "same",
-    "she",
-    "should",
-    "so",
-    "some",
-    "such",
-    "than",
-    "that",
-    "the",
-    "their",
-    "theirs",
-    "them",
-    "themselves",
-    "then",
-    "there",
-    "these",
-    "they",
-    "this",
-    "those",
-    "through",
-    "to",
-    "too",
-    "under",
-    "until",
-    "up",
-    "very",
-    "was",
-    "we",
-    "were",
-    "what",
-    "when",
-    "where",
-    "which",
-    "while",
-    "who",
-    "whom",
-    "why",
-    "will",
-    "with",
-    "would",
-    "you",
-    "your",
-    "yours",
-    "yourself",
-    "yourselves",
-    "args",
-    "argv",
-    "arg",
-    "argument",
-    "arguments",
-    "call",
-    "called",
-    "code",
-    "command",
-    "commands",
-    "data",
-    "default",
-    "defaults",
-    "file",
-    "filename",
-    "files",
-    "function",
-    "functions",
-    "get",
-    "help",
-    "import",
-    "input",
-    "line",
-    "lines",
-    "list",
-    "main",
-    "module",
-    "name",
-    "names",
-    "none",
-    "null",
-    "option",
-    "options",
-    "output",
-    "path",
-    "paths",
-    "print",
-    "program",
-    "return",
-    "returns",
-    "run",
-    "script",
-    "scripts",
-    "self",
-    "set",
-    "str",
-    "string",
-    "strings",
-    "sys",
-    "true",
-    "false",
-    "type",
-    "types",
-    "use",
-    "used",
-    "user",
-    "value",
-    "values",
-    "var",
-    "version",
-    "versions",
-    "via",
-    "working",
-    "work",
-    "your",
-    "cli",
-    "tool",
-    "tools",
-    "utility",
-    "utils",
-    "com",
-    "termux",
-    "usr",
-    "local",
-    "home",
-    "data",
-    "files",
-    "env",
-    "python3",
-    "python",
-    "env",
-    "bin",
-    "sbin",
-    "opt",
-    "tmp",
-    "etc",
-    "dev",
-    "var",
-    "coding",
-    "utf",
-    "indent",
-    "expandtab",
-    "tabstop",
-    "shiftwidth",
-    "fileencoding",
-    "http",
-    "https",
-    "www",
-    "html",
-    "wwwwww",
-    "newline",
-    "endcode",
-    "operator",
-    "todo",
-    "note",
-    "fixme",
-])
+STOPWORDS = frozenset(["a", "about", "above", "after", "again", "against", "all", "also", "am", "an", "and", "any", "are", "as", "at", "be", "because", "been", "before", "being", "below", "between", "both", "but", "by", "can", "cannot", "could", "did", "do", "does", "doing", "down", "during", "each", "few", "for", "from", "further", "had", "has", "have", "having", "he", "her", "here", "hers", "herself", "him", "himself", "his", "how", "i", "if", "in", "into", "is", "it", "its", "itself", "just", "me", "more", "most", "my", "myself", "no", "nor", "not", "now", "of", "off", "on", "once", "only", "or", "other", "our", "ours", "ourselves", "out", "over", "own", "same", "she", "should", "so", "some", "such", "than", "that", "the", "their", "theirs", "them", "themselves", "then", "there", "these", "they", "this", "those", "through", "to", "too", "under", "until", "up", "very", "was", "we", "were", "what", "when", "where", "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your", "yours", "yourself", "yourselves", "args", "argv", "arg", "argument", "arguments", "call", "called", "code", "command", "commands", "data", "default", "defaults", "file", "filename", "files", "function", "functions", "get", "help", "import", "input", "line", "lines", "list", "main", "module", "name", "names", "none", "null", "option", "options", "output", "path", "paths", "print", "program", "return", "returns", "run", "script", "scripts", "self", "set", "str", "string", "strings", "sys", "true", "false", "type", "types", "use", "used", "user", "value", "values", "var", "version", "versions", "via", "working", "work", "your", "cli", "tool", "tools", "utility", "utils", "com", "termux", "usr", "local", "home", "data", "files", "env", "python3", "python", "env", "bin", "sbin", "opt", "tmp", "etc", "dev", "var", "coding", "utf", "indent", "expandtab", "tabstop", "shiftwidth", "fileencoding", "http", "https", "www", "html", "wwwwww", "newline", "endcode", "operator", "todo", "note", "fixme"])
 
-GENERIC_STEM_TOKENS = frozenset([
-    "to",
-    "from",
-    "into",
-    "and",
-    "the",
-    "a",
-    "an",
-    "of",
-    "for",
-    "with",
-    "by",
-    "on",
-    "in",
-    "at",
-    "is",
-    "are",
-    "new",
-    "old",
-    "v1",
-    "v2",
-    "v3",
-    "py",
-    "python",
-    "simple",
-    "fast",
-    "auto",
-    "mini",
-    "test",
-    "tests",
-    "tools",
-    "tool",
-    "utils",
-    "util",
-    "utility",
-    "cli",
-    "x",
-    "xx",
-    "extra",
-    "super",
-    "better",
-    "best",
-    "small",
-    "big",
-    "my",
-    "run",
-    "runner",
-    "file",
-    "files",
-    "dir",
-    "dirs",
-    "the2",
-    "s",
-    "es",
-    "er",
-    "ing",
-    "ed",
-    "2",
-    "3",
-    "4",
-    "5",
-    "10",
-    "one",
-    "two",
-    "three",
-])
+GENERIC_STEM_TOKENS = frozenset(["to", "from", "into", "and", "the", "a", "an", "of", "for", "with", "by", "on", "in", "at", "is", "are", "new", "old", "v1", "v2", "v3", "py", "python", "simple", "fast", "auto", "mini", "test", "tests", "tools", "tool", "utils", "util", "utility", "cli", "x", "xx", "extra", "super", "better", "best", "small", "big", "my", "run", "runner", "file", "files", "dir", "dirs", "the2", "s", "es", "er", "ing", "ed", "2", "3", "4", "5", "10", "one", "two", "three"])
 
-STEM_SEED = frozenset([
-    "to",
-    "md",
-    "js",
-    "ts",
-    "rs",
-    "c",
-    "cpp",
-    "cc",
-    "py",
-    "ipynb",
-    "txt",
-    "csv",
-    "json",
-    "xml",
-    "yaml",
-    "yml",
-    "toml",
-    "ini",
-    "cfg",
-    "sql",
-    "sqlite",
-    "db",
-    "pdf",
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "svg",
-    "img",
-    "image",
-    "images",
-    "html",
-    "htm",
-    "css",
-    "lua",
-    "rst",
-    "srt",
-    "vcf",
-    "pkl",
-    "whl",
-    "tar",
-    "zip",
-    "xz",
-    "gz",
-    "bz2",
-    "rar",
-    "7z",
-    "ttf",
-    "otf",
-    "woff",
-    "woff2",
-    "url",
-    "uri",
-    "http",
-    "https",
-    "www",
-    "web",
-    "api",
-    "cli",
-    "gui",
-    "ai",
-    "ml",
-    "nlp",
-    "ocr",
-    "tts",
-    "wav",
-    "mp3",
-    "mp4",
-    "mkv",
-    "avi",
-    "mov",
-    "vid",
-    "video",
-    "audio",
-    "font",
-    "fonts",
-    "doc",
-    "docs",
-    "docx",
-    "xls",
-    "xlsx",
-    "ppt",
-    "pptx",
-    "git",
-    "gh",
-    "repo",
-    "repos",
-    "pip",
-    "pypi",
-    "pkg",
-    "pkgs",
-    "lib",
-    "libs",
-    "env",
-    "venv",
-    "req",
-    "reqs",
-    "github",
-    "gitlab",
-    "gist",
-    "ghpy",
-    "dh",
-    "log",
-    "logs",
-    "hash",
-    "dup",
-    "dedup",
-    "dups",
-    "dir",
-    "size",
-    "sizes",
-    "b64",
-    "base64",
-    "hex",
-    "bin",
-    "oct",
-    "elf",
-    "elf64",
-    "qr",
-    "qrc",
-    "em",
-    "emoji",
-    "utf",
-    "ascii",
-    "unicode",
-    "trans",
-    "transwords",
-    "translate",
-    "translator",
-    "langdict",
-    "dic",
-    "dict",
-    "word",
-    "words",
-    "list",
-    "clean",
-    "cleaner",
-    "cleanup",
-    "fmt",
-    "format",
-    "formatter",
-    "pretty",
-    "min",
-    "minify",
-    "strip",
-    "stripper",
-    "rmc",
-    "rmcts",
-    "rmca",
-    "rmcst",
-    "eximports",
-    "imports",
-    "importz",
-    "importtools",
-    "csv2json",
-    "pkl2json",
-    "sqltojson",
-    "sqlite2json",
-    "xml_yaml2json",
-    "vcf2json",
-])
+STEM_SEED = frozenset(["to", "md", "js", "ts", "rs", "c", "cpp", "cc", "py", "ipynb", "txt", "csv", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "sql", "sqlite", "db", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "img", "image", "images", "html", "htm", "css", "lua", "rst", "srt", "vcf", "pkl", "whl", "tar", "zip", "xz", "gz", "bz2", "rar", "7z", "ttf", "otf", "woff", "woff2", "url", "uri", "http", "https", "www", "web", "api", "cli", "gui", "ai", "ml", "nlp", "ocr", "tts", "wav", "mp3", "mp4", "mkv", "avi", "mov", "vid", "video", "audio", "font", "fonts", "doc", "docs", "docx", "xls", "xlsx", "ppt", "pptx", "git", "gh", "repo", "repos", "pip", "pypi", "pkg", "pkgs", "lib", "libs", "env", "venv", "req", "reqs", "github", "gitlab", "gist", "ghpy", "dh", "log", "logs", "hash", "dup", "dedup", "dups", "dir", "size", "sizes", "b64", "base64", "hex", "bin", "oct", "elf", "elf64", "qr", "qrc", "em", "emoji", "utf", "ascii", "unicode", "trans", "transwords", "translate", "translator", "langdict", "dic", "dict", "word", "words", "list", "clean", "cleaner", "cleanup", "fmt", "format", "formatter", "pretty", "min", "minify", "strip", "stripper", "rmc", "rmcts", "rmca", "rmcst", "eximports", "imports", "importz", "importtools", "csv2json", "pkl2json", "sqltojson", "sqlite2json", "xml_yaml2json", "vcf2json"])
 
-FEATURE_WEIGHTS: dict[str, float] = {
-    "lex": 1.0,
-    "anon": 0.7,
-    "ast": 0.9,
-    "call": 2.0,
-    "imp": 2.2,
-    "opt": 3.0,
-    "word": 1.1,
-    "stem": 3.2,
-    "def": 1.2,
-}
+FEATURE_WEIGHTS: dict[str, float] = {"lex": 1.0, "anon": 0.7, "ast": 0.9, "call": 2.0, "imp": 2.2, "opt": 3.0, "word": 1.1, "stem": 3.2, "def": 1.2}
 
 API_PREFIXES: tuple[str, str, str] = ("call", "imp", "opt")
 LEX_N: int = 5
@@ -624,16 +153,7 @@ def _python_lex_tokens(text: str) -> list[str]:
     try:
         for t in tokenize.generate_tokens(io.StringIO(text).readline):
             tt, s = t.type, t.string
-            if tt in (
-                tokenize.COMMENT,
-                tokenize.NL,
-                tokenize.NEWLINE,
-                tokenize.INDENT,
-                tokenize.DEDENT,
-                tokenize.ENCODING,
-                tokenize.ENDMARKER,
-                tokenize.ERRORTOKEN,
-            ):
+            if tt in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER, tokenize.ERRORTOKEN):
                 continue
             if tt == tokenize.NAME:
                 toks.append("kw:" + s if keyword.iskeyword(s) else "n:" + s.lower())
@@ -666,25 +186,7 @@ def _shingles(seq: Sequence[str], n: int, prefix: str, sampled: bool = False) ->
 def extract(path: Path, lexicon: set[str]) -> dict[str, Any]:
     is_python = path.suffix.lower() == ".py"
     text, enc = read_source(path)
-    info: dict[str, Any] = {
-        "name": path.name,
-        "is_python": is_python,
-        "extension": path.suffix,
-        "bytes": len(text.encode("utf-8", "replace")),
-        "lines": text.count("\n") + 1,
-        "sha256": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16],
-        "encoding": enc,
-        "ast_ok": True,
-        "parse_error": None,
-        "imports": [],
-        "calls": [],
-        "options": [],
-        "defs": [],
-        "doc_words": [],
-        "docstring": "",
-        "lex_shingles": set(),
-        "features": {},
-    }
+    info: dict[str, Any] = {"name": path.name, "is_python": is_python, "extension": path.suffix, "bytes": len(text.encode("utf-8", "replace")), "lines": text.count("\n") + 1, "sha256": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16], "encoding": enc, "ast_ok": True, "parse_error": None, "imports": [], "calls": [], "options": [], "defs": [], "doc_words": [], "docstring": "", "lex_shingles": set(), "features": {}}
 
     letters, stem_toks, stem_core = normalise_stem(path.name, lexicon)
     info["stem"] = letters
@@ -926,11 +428,7 @@ def approx_containment_pairs(sets: list[set[int]], min_score: float, max_df: int
                 i, j = pl[a], pl[b]
                 overlap[(i, j) if i < j else (j, i)] += 1
     sizes = [len(s) for s in sets]
-    return {
-        p: c / max(1, min(sizes[p[0]], sizes[p[1]]))
-        for p, c in overlap.items()
-        if c / max(1, min(sizes[p[0]], sizes[p[1]])) >= min_score
-    }
+    return {p: c / max(1, min(sizes[p[0]], sizes[p[1]])) for p, c in overlap.items() if c / max(1, min(sizes[p[0]], sizes[p[1]])) >= min_score}
 
 
 def final_score(cos_all: float, cont: float, cos_api: float, cos_purpose: float, name: float) -> float:
@@ -1079,13 +577,7 @@ def build_report(root: Path, threshold: float, workers: int, files: list[Path] |
         s = final_score(c_all, cont, c_api, c_purp, name)
         if s >= 0.22:
             scores[(i, j)] = s
-            components[(i, j)] = {
-                "cos_all": c_all,
-                "containment": cont,
-                "cos_api": c_api,
-                "cos_purpose": c_purp,
-                "name_sim": name,
-            }
+            components[(i, j)] = {"cos_all": c_all, "containment": cont, "cos_api": c_api, "cos_purpose": c_purp, "name_sim": name}
 
     print(f"[4/5] clustering {len(scores)} scored pairs ...", flush=True)
     raw_groups, density = cluster(n, scores, threshold)
@@ -1108,33 +600,11 @@ def build_report(root: Path, threshold: float, workers: int, files: list[Path] |
         members = []
         for i in g:
             nearest, ns = max(((j, score_of(i, j)) for j in g if j != i), key=lambda x: x[1], default=(None, 0.0))
-            members.append({
-                "file": infos[i]["name"],
-                "lines": infos[i]["lines"],
-                "bytes": infos[i]["bytes"],
-                "sha256": infos[i]["sha256"],
-                "ast_ok": infos[i]["ast_ok"],
-                "is_python": infos[i]["is_python"],
-                "nearest_in_group": infos[nearest]["name"] if nearest is not None else None,
-                "nearest_score": round(ns, 4),
-                "imports": infos[i]["imports"][:18],
-                "options": infos[i]["options"][:18],
-                "top_functions": infos[i]["defs"][:18],
-                "docstring": infos[i]["docstring"],
-            })
+            members.append({"file": infos[i]["name"], "lines": infos[i]["lines"], "bytes": infos[i]["bytes"], "sha256": infos[i]["sha256"], "ast_ok": infos[i]["ast_ok"], "is_python": infos[i]["is_python"], "nearest_in_group": infos[nearest]["name"] if nearest is not None else None, "nearest_score": round(ns, 4), "imports": infos[i]["imports"][:18], "options": infos[i]["options"][:18], "top_functions": infos[i]["defs"][:18], "docstring": infos[i]["docstring"]})
         members.sort(key=lambda m: (m["file"] != infos[medoid]["name"], m["file"]))
-        pairs = sorted(
-            (
-                (score_of(g[a], g[b]), infos[g[a]]["name"], infos[g[b]]["name"])
-                for a in range(len(g))
-                for b in range(a + 1, len(g))
-            ),
-            reverse=True,
-        )[:6]
+        pairs = sorted(((score_of(g[a], g[b]), infos[g[a]]["name"], infos[g[b]]["name"]) for a in range(len(g)) for b in range(a + 1, len(g))), reverse=True)[:6]
         avg = sum(intra) / len(intra) if intra else 0.0
-        strong_pairs = [
-            (g[a], g[b]) for a in range(len(g)) for b in range(a + 1, len(g)) if score_of(g[a], g[b]) >= threshold * 0.6
-        ]
+        strong_pairs = [(g[a], g[b]) for a in range(len(g)) for b in range(a + 1, len(g)) if score_of(g[a], g[b]) >= threshold * 0.6]
 
         def comp_avg(key: str) -> float:
             vals = []
@@ -1156,61 +626,9 @@ def build_report(root: Path, threshold: float, workers: int, files: list[Path] |
         else:
             basis = "loosely related (review before merging)"
         confidence = "high" if cohesion >= 0.72 else "medium" if cohesion >= 0.58 else "low"
-        groups_out.append({
-            "signal_averages": {
-                "cos_code": round(comp_avg("cos_all"), 4),
-                "containment": round(comp_avg("containment"), 4),
-                "cos_api": round(comp_avg("cos_api"), 4),
-                "cos_purpose": round(comp_avg("cos_purpose"), 4),
-                "name_sim": round(comp_avg("name_sim"), 4),
-            },
-            "id": f"G{gi:03d}",
-            "label": label,
-            "keywords": purpose,
-            "stem_family": base,
-            "size": len(g),
-            "medoid": infos[medoid]["name"],
-            "basis": basis,
-            "confidence": confidence,
-            "cohesion": round(cohesion, 4),
-            "strong_link_density": round(len(strong_pairs) / max(1, len(intra)), 4),
-            "avg_similarity": round(avg, 4),
-            "min_similarity": round(min(intra), 4) if intra else 0.0,
-            "max_similarity": round(max(intra), 4) if intra else 0.0,
-            "shared_imports": shared_imports[:15],
-            "shared_cli_options": shared_opts[:15],
-            "shared_definitions": shared_defs[:15],
-            "recommendation": (
-                "near-duplicate: consolidate into one file"
-                if (intra and max(intra) >= 0.88)
-                else (
-                    "strong overlap: pick one canonical file, retire the rest"
-                    if (intra and sum(intra) / len(intra) >= 0.7)
-                    else "review: files appear to do the same job"
-                )
-            ),
-            "members": members,
-            "top_pairs": [{"a": a, "b": b, "score": round(s, 4)} for s, a, b in pairs],
-        })
+        groups_out.append({"signal_averages": {"cos_code": round(comp_avg("cos_all"), 4), "containment": round(comp_avg("containment"), 4), "cos_api": round(comp_avg("cos_api"), 4), "cos_purpose": round(comp_avg("cos_purpose"), 4), "name_sim": round(comp_avg("name_sim"), 4)}, "id": f"G{gi:03d}", "label": label, "keywords": purpose, "stem_family": base, "size": len(g), "medoid": infos[medoid]["name"], "basis": basis, "confidence": confidence, "cohesion": round(cohesion, 4), "strong_link_density": round(len(strong_pairs) / max(1, len(intra)), 4), "avg_similarity": round(avg, 4), "min_similarity": round(min(intra), 4) if intra else 0.0, "max_similarity": round(max(intra), 4) if intra else 0.0, "shared_imports": shared_imports[:15], "shared_cli_options": shared_opts[:15], "shared_definitions": shared_defs[:15], "recommendation": ("near-duplicate: consolidate into one file" if (intra and max(intra) >= 0.88) else ("strong overlap: pick one canonical file, retire the rest" if (intra and sum(intra) / len(intra) >= 0.7) else "review: files appear to do the same job")), "members": members, "top_pairs": [{"a": a, "b": b, "score": round(s, 4)} for s, a, b in pairs]})
 
-    top_pairs = sorted(
-        (
-            {
-                "a": infos[i]["name"],
-                "b": infos[j]["name"],
-                "score": round(s, 4),
-                "cos_all": round(components[(i, j)]["cos_all"], 4),
-                "containment": round(components[(i, j)]["containment"], 4),
-                "cos_api": round(components[(i, j)]["cos_api"], 4),
-                "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
-                "name_sim": round(components[(i, j)]["name_sim"], 4),
-                "same_group": (i in members_of and j in members_of and members_of[i] == members_of[j]),
-            }
-            for (i, j), s in scores.items()
-            if s >= 0.45
-        ),
-        key=lambda x: -x["score"],
-    )[:80]
+    top_pairs = sorted(({"a": infos[i]["name"], "b": infos[j]["name"], "score": round(s, 4), "cos_all": round(components[(i, j)]["cos_all"], 4), "containment": round(components[(i, j)]["containment"], 4), "cos_api": round(components[(i, j)]["cos_api"], 4), "cos_purpose": round(components[(i, j)]["cos_purpose"], 4), "name_sim": round(components[(i, j)]["name_sim"], 4), "same_group": (i in members_of and j in members_of and members_of[i] == members_of[j])} for (i, j), s in scores.items() if s >= 0.45), key=lambda x: -x["score"])[:80]
 
     by_hash: dict[str, list[str]] = collections.defaultdict(list)
     for inf in infos:
@@ -1223,155 +641,20 @@ def build_report(root: Path, threshold: float, workers: int, files: list[Path] |
         for tok in set(inf["stem_core"]):
             if len(tok) >= 3 and tok not in GENERIC_STEM_TOKENS:
                 domains[tok].append(inf["name"])
-    functional_families = [
-        {
-            "keyword": tok,
-            "scripts": len(v),
-            "in_groups": sum(1 for x in v if x in grouped_names),
-            "examples": sorted(v)[:8],
-        }
-        for tok, v in domains.items()
-        if len(v) >= 5
-    ]
+    functional_families = [{"keyword": tok, "scripts": len(v), "in_groups": sum(1 for x in v if x in grouped_names), "examples": sorted(v)[:8]} for tok, v in domains.items() if len(v) >= 5]
     functional_families.sort(key=lambda d: (-d["scripts"], d["keyword"]))
 
     python_files = [i for i in infos if i["is_python"]]
     non_python_files = [i for i in infos if not i["is_python"]]
 
-    report: dict[str, Any] = {
-        "schema_version": "1.1",
-        "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "repository": "i4147/bin_oct",
-        "root": str(root),
-        "method": {
-            "goal": "group files that do nearly the same job",
-            "signals": dict(FEATURE_WEIGHTS.items()),
-            "score_formula": (
-                "0.52*(0.55*cos_all + 0.30*containment + 0.15*cos_api) + "
-                "0.48*(0.50*cos_purpose + 0.25*cos_api + 0.25*name_sim); "
-                "plus a filename-variant boost (name_sim >= 0.72) and a "
-                "near-literal-copy boost (containment >= 0.85)"
-            ),
-            "idf": "log((N+1)/(df+1)) + 0.15; features with df > 300 or df > 45% of N are dropped",
-            "candidate_generation": [
-                "cos_all >= 0.05",
-                "cos_api >= 0.12",
-                "cos_purpose >= 0.12",
-                "normalised filename variants (corpus-segmented words + prefixes)",
-                "approx. token containment >= 0.30",
-            ],
-            "clustering": "frontier expansion from the densest file (a group may grow through "
-            "any member) with a cohesion test and one conservative refinement pass",
-            "group_threshold": threshold,
-            "workers": workers,
-            "score_components": {
-                "cos_all": "IDF cosine over lexical/structural/semantic features",
-                "containment": "5-gram token overlap / smaller file",
-                "cos_api": "cosine over imports, called APIs and CLI flags",
-                "cos_purpose": "cosine over imports, calls, CLI flags, defined names, "
-                "doc/comment words and filename words (no code shingles)",
-                "name_sim": "similarity of normalised, corpus-segmented filename stems",
-            },
-            "caveats": [
-                "Static analysis only: no file was executed.",
-                "Non-Python files use lexical, filename, and vocabulary features only (no AST).",
-                "Python files that fail to parse on Python 3.11 use lexical features only.",
-                "Similarity measures implementation/purpose overlap, not proven equivalence.",
-            ],
-        },
-        "summary": {
-            "files_analyzed": n,
-            "python_files": len(python_files),
-            "non_python_files": len(non_python_files),
-            "groups": len(groups_out),
-            "files_in_groups": sum(g["size"] for g in groups_out),
-            "singletons": len(singles),
-            "largest_group": groups_out[0]["size"] if groups_out else 0,
-            "scored_pairs": len(scores),
-            "pairs_at_or_above_threshold": sum(1 for s in scores.values() if s >= threshold),
-            "near_duplicate_pairs": sum(1 for s in scores.values() if s >= 0.88),
-            "exact_duplicate_sets": len(exact),
-            "parse_failures": sum(1 for i in python_files if not i["ast_ok"]),
-            "total_lines": sum(i["lines"] for i in infos),
-        },
-        "exact_duplicate_sets": exact,
-        "functional_families": functional_families,
-        "unparseable_files": [i["name"] for i in python_files if not i["ast_ok"]],
-        "groups": groups_out,
-        "top_pairs": top_pairs,
-        "singletons": sorted(infos[i]["name"] for i in singles),
-        "files": [
-            {
-                "name": i["name"],
-                "is_python": i["is_python"],
-                "extension": i["extension"],
-                "lines": i["lines"],
-                "bytes": i["bytes"],
-                "sha256": i["sha256"],
-                "encoding": i["encoding"],
-                "ast_ok": i["ast_ok"],
-                "parse_error": i["parse_error"],
-                "stem": i["stem"],
-                "stem_words": i["stem_core"],
-                "docstring": i["docstring"],
-                "imports": i["imports"][:25],
-                "options": i["options"][:25],
-            }
-            for i in infos
-        ],
-        "pair_scores_for_heatmap": [
-            {
-                "a": infos[i]["name"],
-                "b": infos[j]["name"],
-                "score": round(s, 4),
-                "cos_all": round(components[(i, j)]["cos_all"], 4),
-                "containment": round(components[(i, j)]["containment"], 4),
-                "cos_api": round(components[(i, j)]["cos_api"], 4),
-                "cos_purpose": round(components[(i, j)]["cos_purpose"], 4),
-                "name_sim": round(components[(i, j)]["name_sim"], 4),
-            }
-            for (i, j), s in scores.items()
-        ],
-    }
+    report: dict[str, Any] = {"schema_version": "1.1", "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "repository": "i4147/bin_oct", "root": str(root), "method": {"goal": "group files that do nearly the same job", "signals": dict(FEATURE_WEIGHTS.items()), "score_formula": ("0.52*(0.55*cos_all + 0.30*containment + 0.15*cos_api) + " "0.48*(0.50*cos_purpose + 0.25*cos_api + 0.25*name_sim); " "plus a filename-variant boost (name_sim >= 0.72) and a " "near-literal-copy boost (containment >= 0.85)"), "idf": "log((N+1)/(df+1)) + 0.15; features with df > 300 or df > 45% of N are dropped", "candidate_generation": ["cos_all >= 0.05", "cos_api >= 0.12", "cos_purpose >= 0.12", "normalised filename variants (corpus-segmented words + prefixes)", "approx. token containment >= 0.30"], "clustering": "frontier expansion from the densest file (a group may grow through " "any member) with a cohesion test and one conservative refinement pass", "group_threshold": threshold, "workers": workers, "score_components": {"cos_all": "IDF cosine over lexical/structural/semantic features", "containment": "5-gram token overlap / smaller file", "cos_api": "cosine over imports, called APIs and CLI flags", "cos_purpose": "cosine over imports, calls, CLI flags, defined names, " "doc/comment words and filename words (no code shingles)", "name_sim": "similarity of normalised, corpus-segmented filename stems"}, "caveats": ["Static analysis only: no file was executed.", "Non-Python files use lexical, filename, and vocabulary features only (no AST).", "Python files that fail to parse on Python 3.11 use lexical features only.", "Similarity measures implementation/purpose overlap, not proven equivalence."]}, "summary": {"files_analyzed": n, "python_files": len(python_files), "non_python_files": len(non_python_files), "groups": len(groups_out), "files_in_groups": sum(g["size"] for g in groups_out), "singletons": len(singles), "largest_group": groups_out[0]["size"] if groups_out else 0, "scored_pairs": len(scores), "pairs_at_or_above_threshold": sum(1 for s in scores.values() if s >= threshold), "near_duplicate_pairs": sum(1 for s in scores.values() if s >= 0.88), "exact_duplicate_sets": len(exact), "parse_failures": sum(1 for i in python_files if not i["ast_ok"]), "total_lines": sum(i["lines"] for i in infos)}, "exact_duplicate_sets": exact, "functional_families": functional_families, "unparseable_files": [i["name"] for i in python_files if not i["ast_ok"]], "groups": groups_out, "top_pairs": top_pairs, "singletons": sorted(infos[i]["name"] for i in singles), "files": [{"name": i["name"], "is_python": i["is_python"], "extension": i["extension"], "lines": i["lines"], "bytes": i["bytes"], "sha256": i["sha256"], "encoding": i["encoding"], "ast_ok": i["ast_ok"], "parse_error": i["parse_error"], "stem": i["stem"], "stem_words": i["stem_core"], "docstring": i["docstring"], "imports": i["imports"][:25], "options": i["options"][:25]} for i in infos], "pair_scores_for_heatmap": [{"a": infos[i]["name"], "b": infos[j]["name"], "score": round(s, 4), "cos_all": round(components[(i, j)]["cos_all"], 4), "containment": round(components[(i, j)]["containment"], 4), "cos_api": round(components[(i, j)]["cos_api"], 4), "cos_purpose": round(components[(i, j)]["cos_purpose"], 4), "name_sim": round(components[(i, j)]["name_sim"], 4)} for (i, j), s in scores.items()]}
     return report
 
 
 def render_markdown(rep: dict[str, Any], out: Path) -> None:
     """Render markdown."""
     s = rep["summary"]
-    L = [
-        "# File similarity report",
-        "",
-        (
-            f"Generated {rep['generated_at']} · **{s['files_analyzed']} files** "
-            f"({s['python_files']} Python, {s['non_python_files']} other) · "
-            f"**{s['groups']} groups** · {s['files_in_groups']} files belong to a group "
-            f"({s['singletons']} singletons)."
-        ),
-        "",
-        (
-            "Files that do nearly the same job are placed in the same group. "
-            "The machine-readable version is `similarity_report.json`; the visual "
-            "version is `similarity_report.svg`."
-        ),
-        "",
-        "## Method (short)",
-        "",
-        (
-            "Each file is turned into a weighted feature vector built from normalised "
-            "token 5-grams, an AST node-type skeleton (Python only), imports, called APIs, "
-            "CLI flags, function names and documentation/filename vocabulary. Features are "
-            "IDF weighted so that boilerplate does not create false matches. Pairs are scored "
-            f"with `{rep['method']['score_formula']}`, and pairs at or above "
-            f"`{rep['method']['group_threshold']}` are grouped by density-based leader "
-            "clustering around a medoid file."
-        ),
-        "",
-        "## Overview",
-        "",
-        "| Group | Files | Avg. score | Medoid (best keeper) | What they do |",
-        "|---|---:|---:|---|---|",
-    ]
+    L = ["# File similarity report", "", (f"Generated {rep['generated_at']} · **{s['files_analyzed']} files** " f"({s['python_files']} Python, {s['non_python_files']} other) · " f"**{s['groups']} groups** · {s['files_in_groups']} files belong to a group " f"({s['singletons']} singletons)."), "", ("Files that do nearly the same job are placed in the same group. " "The machine-readable version is `similarity_report.json`; the visual " "version is `similarity_report.svg`."), "", "## Method (short)", "", ("Each file is turned into a weighted feature vector built from normalised " "token 5-grams, an AST node-type skeleton (Python only), imports, called APIs, " "CLI flags, function names and documentation/filename vocabulary. Features are " "IDF weighted so that boilerplate does not create false matches. Pairs are scored " f"with `{rep['method']['score_formula']}`, and pairs at or above " f"`{rep['method']['group_threshold']}` are grouped by density-based leader " "clustering around a medoid file."), "", "## Overview", "", "| Group | Files | Avg. score | Medoid (best keeper) | What they do |", "|---|---:|---:|---|---|"]
     for g in rep["groups"][:60]:
         label = g["label"].replace("|", "\\|")
         L.append(f"| {g['id']} | {g['size']} | {g['avg_similarity']:.3f} | `{g['medoid']}` | {label} |")
@@ -1380,17 +663,7 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
 
     L += ["", "## Groups in detail", ""]
     for g in rep["groups"]:
-        L += [
-            f"### {g['id']} — {g['label']}",
-            "",
-            (
-                f"- **{g['size']} files**, avg similarity **{g['avg_similarity']:.3f}** "
-                f"(range {g['min_similarity']:.3f}–{g['max_similarity']:.3f})"
-            ),
-            f"- **Suggested keeper:** `{g['medoid']}`",
-            f"- **Basis:** {g['basis']} (confidence: {g['confidence']}, cohesion {g['cohesion']:.2f})",
-            f"- **Recommendation:** {g['recommendation']}",
-        ]
+        L += [f"### {g['id']} — {g['label']}", "", (f"- **{g['size']} files**, avg similarity **{g['avg_similarity']:.3f}** " f"(range {g['min_similarity']:.3f}–{g['max_similarity']:.3f})"), f"- **Suggested keeper:** `{g['medoid']}`", f"- **Basis:** {g['basis']} (confidence: {g['confidence']}, cohesion {g['cohesion']:.2f})", f"- **Recommendation:** {g['recommendation']}"]
         if g["shared_imports"]:
             L.append(f"- **Shared imports:** {', '.join('`' + x + '`' for x in g['shared_imports'][:12])}")
         if g["shared_cli_options"]:
@@ -1399,51 +672,20 @@ def render_markdown(rep: dict[str, Any], out: Path) -> None:
             L.append(f"- **Shared definitions:** {', '.join('`' + x + '`' for x in g['shared_definitions'][:12])}")
         L += ["", "<details><summary>members</summary>", ""]
         for m in g["members"]:
-            L.append(
-                f"- `{m['file']}` — {m['lines']} lines"
-                + (f", nearest `{m['nearest_in_group']}` ({m['nearest_score']:.2f})" if m["nearest_in_group"] else "")
-            )
+            L.append(f"- `{m['file']}` — {m['lines']} lines" + (f", nearest `{m['nearest_in_group']}` ({m['nearest_score']:.2f})" if m["nearest_in_group"] else ""))
         L += ["", "</details>", ""]
 
     L += ["", "## Strongest pairs overall", "", "| A | B | score | containment | name |", "|---|---|---:|---:|---:|"]
     for p in rep["top_pairs"][:30]:
         L.append(f"| `{p['a']}` | `{p['b']}` | {p['score']:.3f} | {p['containment']:.3f} | {p['name_sim']:.3f} |")
-    L += [
-        "",
-        "## Functional domains",
-        "",
-        (
-            "Broad filename-derived job keywords, including files that remained "
-            "singletons (useful for deciding where to start consolidating)."
-        ),
-        "",
-        "| Keyword | Files | In a group | Examples |",
-        "|---|---:|---:|---|",
-    ]
+    L += ["", "## Functional domains", "", ("Broad filename-derived job keywords, including files that remained " "singletons (useful for deciding where to start consolidating)."), "", "| Keyword | Files | In a group | Examples |", "|---|---:|---:|---|"]
     for d in rep["functional_families"][:40]:
-        L.append(
-            f"| `{d['keyword']}` | {d['scripts']} | {d['in_groups']} | "
-            + ", ".join(f"`{x}`" for x in d["examples"][:4])
-            + " |"
-        )
+        L.append(f"| `{d['keyword']}` | {d['scripts']} | {d['in_groups']} | " + ", ".join(f"`{x}`" for x in d["examples"][:4]) + " |")
     L += ["", "## Caveats", ""] + [f"- {c}" for c in rep["method"]["caveats"]]
     atomic_write(out, "\n".join(L) + "\n", encoding="utf-8")
 
 
-PALETTE: list[str] = [
-    "#5eead4",
-    "#93c5fd",
-    "#fca5a5",
-    "#fcd34d",
-    "#c4b5fd",
-    "#86efac",
-    "#f9a8d4",
-    "#67e8f9",
-    "#fdba74",
-    "#a5b4fc",
-    "#bef264",
-    "#d8b4fe",
-]
+PALETTE: list[str] = ["#5eead4", "#93c5fd", "#fca5a5", "#fcd34d", "#c4b5fd", "#86efac", "#f9a8d4", "#67e8f9", "#fdba74", "#a5b4fc", "#bef264", "#d8b4fe"]
 
 E = lambda x: html.escape(str(x))
 
@@ -1455,21 +697,12 @@ def rect(x: float, y: float, w: float, h: float, fill: str, **kw: Any) -> str:
 
 def text(x: float, y: float, s: str, size: int = 12, fill: str = "#cbd5e1", anchor: str = "start", **kw: Any) -> str:
     extra = " ".join(f'{k.replace("_", "-")}="{E(v)}"' for k, v in kw.items())
-    return (
-        f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{E(s)}</text>'
-    )
+    return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{E(s)}</text>')
 
 
 def score_color(s: float) -> str:
     """Score color."""
-    stops = [
-        (0.0, (17, 30, 58)),
-        (0.25, (30, 64, 120)),
-        (0.5, (14, 116, 144)),
-        (0.7, (45, 175, 150)),
-        (0.85, (250, 204, 21)),
-        (1.0, (248, 113, 113)),
-    ]
+    stops = [(0.0, (17, 30, 58)), (0.25, (30, 64, 120)), (0.5, (14, 116, 144)), (0.7, (45, 175, 150)), (0.85, (250, 204, 21)), (1.0, (248, 113, 113))]
     s = max(0.0, min(1.0, s))
     for (a, ca), (b, cb) in itertools.pairwise(stops):
         if s <= b:
@@ -1479,9 +712,7 @@ def score_color(s: float) -> str:
     return "#f87171"
 
 
-def squarify(
-    items: list[tuple[float, Any]], x: float, y: float, w: float, h: float
-) -> list[tuple[Any, float, float, float, float]]:
+def squarify(items: list[tuple[float, Any]], x: float, y: float, w: float, h: float) -> list[tuple[Any, float, float, float, float]]:
     out: list[tuple[Any, float, float, float, float]] = []
     items = sorted(items, key=lambda it: -it[0])
     total = sum(v for v, _ in items)
@@ -1520,56 +751,13 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     """Render svg."""
     s = rep["summary"]
     W, H = 1920, 1980
-    svg: list[str] = [
-        (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
-            'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace">'
-        ),
-        (
-            '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
-            '<stop offset="0%" stop-color="#080e1d"/><stop offset="100%" stop-color="#101a30"/>'
-            "</linearGradient></defs>"
-        ),
-        rect(0, 0, W, H, "url(#bg)"),
-    ]
-    svg += [
-        text(48, 62, "bin_oct  /  file similarity", 30, "#f1f5f9", font_weight="700"),
-        text(
-            48,
-            92,
-            "Files that do nearly the same job are grouped together  ·  "
-            "IDF-weighted token + AST (Python) + API + purpose similarity",
-            15,
-            "#94a3b8",
-        ),
-        text(W - 48, 62, rep["generated_at"].replace("+00:00", "Z"), 14, "#64748b", anchor="end"),
-        text(
-            W - 48,
-            86,
-            f"threshold {rep['method']['group_threshold']}  ·  "
-            f"{s['files_analyzed']} files ({s['python_files']} Python)  ·  {s['total_lines']:,} lines",
-            14,
-            "#64748b",
-            anchor="end",
-        ),
-        rect(48, 112, W - 96, 2, "#1e293b"),
-    ]
-    kpis = [
-        ("FILES", s["files_analyzed"], "#e2e8f0"),
-        ("GROUPS", s["groups"], "#5eead4"),
-        ("IN A GROUP", s["files_in_groups"], "#93c5fd"),
-        ("LARGEST GROUP", s["largest_group"], "#fcd34d"),
-        ("NEAR-DUPLICATE PAIRS", s["near_duplicate_pairs"], "#fb923c"),
-        ("SINGLETONS", s["singletons"], "#94a3b8"),
-    ]
+    svg: list[str] = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" ' 'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace">'), ('<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">' '<stop offset="0%" stop-color="#080e1d"/><stop offset="100%" stop-color="#101a30"/>' "</linearGradient></defs>"), rect(0, 0, W, H, "url(#bg)")]
+    svg += [text(48, 62, "bin_oct  /  file similarity", 30, "#f1f5f9", font_weight="700"), text(48, 92, "Files that do nearly the same job are grouped together  ·  " "IDF-weighted token + AST (Python) + API + purpose similarity", 15, "#94a3b8"), text(W - 48, 62, rep["generated_at"].replace("+00:00", "Z"), 14, "#64748b", anchor="end"), text(W - 48, 86, f"threshold {rep['method']['group_threshold']}  ·  " f"{s['files_analyzed']} files ({s['python_files']} Python)  ·  {s['total_lines']:,} lines", 14, "#64748b", anchor="end"), rect(48, 112, W - 96, 2, "#1e293b")]
+    kpis = [("FILES", s["files_analyzed"], "#e2e8f0"), ("GROUPS", s["groups"], "#5eead4"), ("IN A GROUP", s["files_in_groups"], "#93c5fd"), ("LARGEST GROUP", s["largest_group"], "#fcd34d"), ("NEAR-DUPLICATE PAIRS", s["near_duplicate_pairs"], "#fb923c"), ("SINGLETONS", s["singletons"], "#94a3b8")]
     kw = (W - 96 - 5 * 16) / 6
     for i, (label, val, col) in enumerate(kpis):
         x = 48 + i * (kw + 16)
-        svg += [
-            rect(x, 136, kw, 92, "#111c33", rx=10, stroke="#22314f"),
-            text(x + 18, 168, label, 12, "#64748b"),
-            text(x + 18, 210, f"{val:,}", 32, col, font_weight="700"),
-        ]
+        svg += [rect(x, 136, kw, 92, "#111c33", rx=10, stroke="#22314f"), text(x + 18, 168, label, 12, "#64748b"), text(x + 18, 210, f"{val:,}", 32, col, font_weight="700")]
 
     def frame(x: int, y: int, w: Any, h: Any, title: str, sub: str = "") -> None:
         svg.append(rect(x, y, w, h, "#0d1729", rx=12, stroke="#22314f"))
@@ -1578,49 +766,17 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             svg.append(text(x + 20, y + 54, sub, 12, "#64748b"))
 
     groups = rep["groups"]
-    frame(
-        48, 250, 1100, 690, "Cluster map", "each block = one group of files doing the same job · area ≈ number of files"
-    )
-    frame(
-        1172,
-        250,
-        700,
-        690,
-        "Similarity network",
-        "top groups · each ring of nodes is a group · lines = strong pairwise similarity",
-    )
-    frame(
-        48,
-        962,
-        1100,
-        700,
-        "Similarity heatmap",
-        "pairwise scores for the largest groups · blocks along the diagonal are the groups",
-    )
+    frame(48, 250, 1100, 690, "Cluster map", "each block = one group of files doing the same job · area ≈ number of files")
+    frame(1172, 250, 700, 690, "Similarity network", "top groups · each ring of nodes is a group · lines = strong pairwise similarity")
+    frame(48, 962, 1100, 700, "Similarity heatmap", "pairwise scores for the largest groups · blocks along the diagonal are the groups")
     frame(1172, 962, 700, 700, "Strongest pairs & largest groups", "score = combined similarity")
-    frame(
-        48,
-        1680,
-        W - 96,
-        240,
-        "Functional domains across all files",
-        "filename-derived job keywords · teal = files already in a group, grey = singletons",
-    )
+    frame(48, 1680, W - 96, 240, "Functional domains across all files", "filename-derived job keywords · teal = files already in a group, grey = singletons")
 
     shown = groups[:18]
     other = groups[18:]
     sizes = [(max(1.0, g["size"] ** 0.85), i) for i, g in enumerate(shown)]
     cells = squarify(sizes, 68, 320, 1060, 558)
-    svg.append(
-        text(
-            68,
-            908,
-            f"+ {len(other)} smaller groups ({sum(g['size'] for g in other)} files) "
-            f"and {s['singletons']} singletons — full list in similarity_report.json",
-            12,
-            "#64748b",
-        )
-    )
+    svg.append(text(68, 908, f"+ {len(other)} smaller groups ({sum(g['size'] for g in other)} files) " f"and {s['singletons']} singletons — full list in similarity_report.json", 12, "#64748b"))
     for key, x, y, w, h in cells:
         col = "#334155" if key < 0 else PALETTE[key % len(PALETTE)]
         dark = "#152238" if key < 0 else "#132038"
@@ -1691,11 +847,7 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             mx = mx * 0.82 + cx * 0.18
             my = my * 0.82 + cy * 0.18
-            svg.append(
-                f'<path d="M{x1:.1f},{y1:.1f} Q{mx:.1f},{my:.1f} {x2:.1f},{y2:.1f}" '
-                f'fill="none" stroke="{score_color(v)}" stroke-width="{0.6 + 2.6 * v:.2f}" '
-                f'stroke-opacity="{0.18 + 0.5 * v:.2f}"/>'
-            )
+            svg.append(f'<path d="M{x1:.1f},{y1:.1f} Q{mx:.1f},{my:.1f} {x2:.1f},{y2:.1f}" ' f'fill="none" stroke="{score_color(v)}" stroke-width="{0.6 + 2.6 * v:.2f}" ' f'stroke-opacity="{0.18 + 0.5 * v:.2f}"/>')
             edges += 1
     for i, nm in enumerate(node_names):
         x, y = pos[nm]
@@ -1729,14 +881,8 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
         if b > m:
             break
         p = b * cell
-        svg.append(
-            f'<line x1="{hx - 2}" y1="{hy + p}" x2="{hx + m * cell + 2}" y2="{hy + p}" '
-            'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>'
-        )
-        svg.append(
-            f'<line x1="{hx + p}" y1="{hy - 2}" x2="{hx + p}" y2="{hy + m * cell + 2}" '
-            'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>'
-        )
+        svg.append(f'<line x1="{hx - 2}" y1="{hy + p}" x2="{hx + m * cell + 2}" y2="{hy + p}" ' 'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>')
+        svg.append(f'<line x1="{hx + p}" y1="{hy - 2}" x2="{hx + p}" y2="{hy + m * cell + 2}" ' 'stroke="#f8fafc" stroke-width="1.1" stroke-opacity="0.7"/>')
     for gi in range(len(bounds) - 1):
         a, b = bounds[gi], min(m, bounds[gi + 1])
         if a >= m:
@@ -1748,26 +894,8 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
     fontsize = 9 if m > 70 else 10
     for i, nm in enumerate(order):
         if cell >= 7 or i % 2 == 0:
-            svg.append(
-                text(
-                    hx - 10,
-                    hy + i * cell + cell * 0.78,
-                    nm if len(nm) <= 28 else nm[:27] + "…",
-                    fontsize,
-                    "#94a3b8",
-                    anchor="end",
-                )
-            )
-    svg.append(
-        text(
-            hx + m * cell,
-            hy + m * cell + 26,
-            f"{m} files from {len(bounds) - 1} groups · columns in the same order",
-            11,
-            "#64748b",
-            anchor="end",
-        )
-    )
+            svg.append(text(hx - 10, hy + i * cell + cell * 0.78, nm if len(nm) <= 28 else nm[:27] + "…", fontsize, "#94a3b8", anchor="end"))
+    svg.append(text(hx + m * cell, hy + m * cell + 26, f"{m} files from {len(bounds) - 1} groups · columns in the same order", 11, "#64748b", anchor="end"))
     lx, ly = 70, 1040
     svg.append(text(lx, ly, "SIMILARITY", 12, "#94a3b8"))
     for k in range(11):
@@ -1812,40 +940,16 @@ def render_svg(rep: dict[str, Any], out: Path) -> None:
             svg.append(text(bx + 416, by + 11, f"{d['scripts']:>2} files · {d['in_groups']} grouped", 10, "#94a3b8"))
 
     svg.append(rect(48, H - 52, W - 96, 1, "#1e293b"))
-    svg.append(
-        text(
-            48,
-            H - 24,
-            "score = code duplication (shingles, AST, API) blended with purpose (imports, CLI, names)"
-            "   |   static analysis only — no file was executed"
-            "   |   see similarity_report.json for full data",
-            12,
-            "#64748b",
-        )
-    )
+    svg.append(text(48, H - 24, "score = code duplication (shingles, AST, API) blended with purpose (imports, CLI, names)" "   |   static analysis only — no file was executed" "   |   see similarity_report.json for full data", 12, "#64748b"))
     svg.append("</svg>")
     atomic_write(out, "\n".join(svg) + "\n", encoding="utf-8")
 
 
-app = typer.Typer(
-    add_completion=False, context_settings={"help_option_names": ["--help"]}, pretty_exceptions_show_locals=False
-)
+app = typer.Typer(add_completion=False, context_settings={"help_option_names": ["--help"]}, pretty_exceptions_show_locals=False)
 
 
 @app.command()
-def main(
-    roots: Annotated[Optional[List[Path]], typer.Argument(help="files/directories to scan (default: --root)")] = None,
-    root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT,
-    out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(),
-    threshold: Annotated[
-        float, typer.Option("--threshold", help="minimum score for two files to share a group")
-    ] = 0.25,
-    workers: Annotated[
-        int, typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)")
-    ] = 0,
-    no_svg: Annotated[bool, typer.Option("--no-svg")] = False,
-    no_md: Annotated[bool, typer.Option("--no-md")] = True,
-) -> None:
+def main(roots: Annotated[Optional[List[Path]], typer.Argument(help="files/directories to scan (default: --root)")] = None, root: Annotated[Path, typer.Option("--root", help="root directory to walk recursively")] = ROOT, out_dir: Annotated[Path, typer.Option("--out-dir")] = Path.cwd().resolve(), threshold: Annotated[float, typer.Option("--threshold", help="minimum score for two files to share a group")] = 0.25, workers: Annotated[int, typer.Option("--workers", "-j", help="number of worker processes (default: cpu count)")] = 0, no_svg: Annotated[bool, typer.Option("--no-svg")] = False, no_md: Annotated[bool, typer.Option("--no-md")] = True) -> None:
     """Run the command-line interface."""
     args = SimpleNamespace(root=root, out_dir=out_dir, threshold=threshold, workers=workers, no_svg=no_svg, no_md=no_md)
 
@@ -1886,12 +990,7 @@ def main(
         render_svg(rep, sp)
         print(f"      wrote {sp} ({sp.stat().st_size / 1024:.0f} KiB)", flush=True)
     s = rep["summary"]
-    print(
-        f"done: {s['groups']} groups covering {s['files_in_groups']}/{s['files_analyzed']} "
-        f"files; {s['singletons']} singletons "
-        f"({s['python_files']} Python, {s['non_python_files']} other)",
-        flush=True,
-    )
+    print(f"done: {s['groups']} groups covering {s['files_in_groups']}/{s['files_analyzed']} " f"files; {s['singletons']} singletons " f"({s['python_files']} Python, {s['non_python_files']} other)", flush=True)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import tempfile
 import time
 import tomllib
 from typing import Any, Iterable
+# fmt: off
 
 MANIFEST_NAME: str = ".dotsync.toml"
 MAX_FILE_SIZE: int = 5 * 1024 * 1024
@@ -88,18 +89,12 @@ def render_template(path: Path) -> bytes:
     except (OSError, UnicodeDecodeError) as exc:
         raise DotSyncError(f"Cannot render template {path}: {exc}") from exc
 
-    values = {
-        "hostname": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""),
-        "home": str(Path.home()),
-        "user": os.environ.get("USER", os.environ.get("USERNAME", "")),
-    }
+    values = {"hostname": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""), "home": str(Path.home()), "user": os.environ.get("USER", os.environ.get("USERNAME", ""))}
 
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
         if name not in values:
-            raise DotSyncError(
-                f"Unsupported template variable {{ .{name} }} in {path}; supported: {', '.join(sorted(values))}"
-            )
+            raise DotSyncError(f"Unsupported template variable {{ .{name} }} in {path}; supported: {', '.join(sorted(values))}")
         return values[name]
 
     return TEMPLATE_RE.sub(replace, text).encode("utf-8")
@@ -172,31 +167,16 @@ def classify(repo: Path, home: Path, source: str, config: dict[str, str]) -> dic
         try:
             actual.relative_to(repo.resolve())
         except ValueError:
-            return {
-                "source": source,
-                "target": str(target),
-                "state": "conflict",
-                "detail": "symlink points outside the repo",
-            }
+            return {"source": source, "target": str(target), "state": "conflict", "detail": "symlink points outside the repo"}
         if mode == "symlink" and actual == source_file:
             return {"source": source, "target": str(target), "state": "linked", "detail": "healthy"}
-        return {
-            "source": source,
-            "target": str(target),
-            "state": "conflict",
-            "detail": "symlink does not point to the expected repo source",
-        }
+        return {"source": source, "target": str(target), "state": "conflict", "detail": "symlink does not point to the expected repo source"}
 
     if not target.exists():
         return {"source": source, "target": str(target), "state": "conflict", "detail": "target is missing"}
 
     if mode == "symlink":
-        return {
-            "source": source,
-            "target": str(target),
-            "state": "conflict",
-            "detail": "expected a symlink, found a real file or directory",
-        }
+        return {"source": source, "target": str(target), "state": "conflict", "detail": "expected a symlink, found a real file or directory"}
 
     try:
         identical = same_content(source_file, target, mode)
@@ -235,9 +215,7 @@ def find_untracked_candidates(home: Path, managed: set[Path], limit: int = 10000
 
     for root, dirs, files in os.walk(home, followlinks=False):
         root_path = Path(root)
-        dirs[:] = [
-            name for name in dirs if not is_skipped(root_path / name, home) and not (root_path / name).is_symlink()
-        ]
+        dirs[:] = [name for name in dirs if not is_skipped(root_path / name, home) and not (root_path / name).is_symlink()]
         for name in files:
             path = root_path / name
             if is_skipped(path, home) or path in managed:
@@ -508,9 +486,7 @@ def command_apply(args: argparse.Namespace, repo: Path, home: Path, manifest: di
         raise DotSyncError("apply requires --only PATH; broad apply is intentionally disabled")
 
     requested = expand_target(selected, home)
-    matches = [
-        (source, config) for source, config in manifest.items() if expand_target(config["target"], home) == requested
-    ]
+    matches = [(source, config) for source, config in manifest.items() if expand_target(config["target"], home) == requested]
     if not matches:
         raise DotSyncError(f"No manifest entry targets {requested}")
     if len(matches) > 1:
@@ -590,9 +566,7 @@ def discover_repo(value: str | None) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="dotsync", description="Audit dotfiles for drift, then apply one selected target safely."
-    )
+    parser = argparse.ArgumentParser(prog="dotsync", description="Audit dotfiles for drift, then apply one selected target safely.")
     parser.add_argument("-r", "--repo", help="dotfiles repo root (defaults to current/ancestor)")
     parser.add_argument("--home", default=str(Path.home()), help="home directory (default: %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -608,9 +582,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     adopt = sub.add_parser("adopt", help="copy an existing file into the repo and manage it")
     adopt.add_argument("path", help="existing path under HOME")
-    adopt.add_argument(
-        "-a", "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)"
-    )
+    adopt.add_argument("-a", "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)")
 
     sub.add_parser("secrets", help="report likely secrets in managed repo files")
     return parser

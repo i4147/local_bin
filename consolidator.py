@@ -7,6 +7,7 @@ self-contained file.
 """
 
 from __future__ import annotations
+import site
 import argparse
 import ast
 import base64
@@ -26,35 +27,14 @@ from typing import Any
 import zipfile
 
 from loguru import logger
+# fmt: off
 
 __version__: str = "1.4.7"
-__all__: list[str] = [
-    "BundledModule",
-    "ConsolidationPlan",
-    "ConsolidatorError",
-    "PlanWarning",
-    "analyze",
-    "build_parser",
-    "consolidate",
-    "main",
-    "render",
-]
+__all__: list[str] = ["BundledModule", "ConsolidationPlan", "ConsolidatorError", "PlanWarning", "analyze", "build_parser", "consolidate", "main", "render"]
 log = logger
 _DETERMINISTIC_TIMESTAMP: tuple[int, int, int, int, int, int] = (1980, 1, 1, 0, 0, 0)
-_DEFAULT_DATA_EXCLUDES: tuple[str, ...] = (
-    "**/__pycache__/**",
-    "**/*.pyc",
-    "**/*.pyo",
-    "**/*.pyd",
-    "**/*.egg-info/**",
-    "**/*.dist-info/**",
-)
-_COMPRESSIONS: dict[str, int] = {
-    "stored": zipfile.ZIP_STORED,
-    "deflate": zipfile.ZIP_DEFLATED,
-    "bzip2": zipfile.ZIP_BZIP2,
-    "lzma": zipfile.ZIP_LZMA,
-}
+_DEFAULT_DATA_EXCLUDES: tuple[str, ...] = ("**/__pycache__/**", "**/*.pyc", "**/*.pyo", "**/*.pyd", "**/*.egg-info/**", "**/*.dist-info/**")
+_COMPRESSIONS: dict[str, int] = {"stored": zipfile.ZIP_STORED, "deflate": zipfile.ZIP_DEFLATED, "bzip2": zipfile.ZIP_BZIP2, "lzma": zipfile.ZIP_LZMA}
 _BINARY_SUFFIXES: frozenset[str] = frozenset({".so", ".pyd", ".dylib"})
 _IGNORED_TOPS: frozenset[str] = frozenset({"__main__", "__builtins__", "builtins", "__future__"})
 _STRICT_WARNING_KINDS: frozenset[str] = frozenset({"unresolved", "broken"})
@@ -203,12 +183,7 @@ def _glob_match(pattern: str, rel_posix: str) -> bool:
     return regex.match(rel_posix) is not None
 
 
-def _walk_tree(
-    root: Path,
-    *,
-    prune_dir: Callable[[tuple[str, ...]], bool] | None = None,
-    prune_file: Callable[[tuple[str, ...]], bool] | None = None,
-) -> Iterator[tuple[Path, tuple[str, ...]]]:
+def _walk_tree(root: Path, *, prune_dir: Callable[[tuple[str, ...]], bool] | None = None, prune_file: Callable[[tuple[str, ...]], bool] | None = None) -> Iterator[tuple[Path, tuple[str, ...]]]:
 
     def recurse(directory: Path, seen: set[str]) -> Iterator[tuple[Path, tuple[str, ...]]]:
         try:
@@ -288,12 +263,7 @@ def _dynamic_import_target(func: ast.expr) -> str | None:
             return "__import__"
         if func.id == "import_module":
             return "import_module"
-    if (
-        isinstance(func, ast.Attribute)
-        and func.attr == "import_module"
-        and isinstance(func.value, ast.Name)
-        and func.value.id == "importlib"
-    ):
+    if (isinstance(func, ast.Attribute) and func.attr == "import_module" and isinstance(func.value, ast.Name) and func.value.id == "importlib"):
         return "importlib.import_module"
     return None
 
@@ -357,15 +327,7 @@ class _ImportScanner(ast.NodeVisitor):
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 self._add_strict_chain(arg.value)
             else:
-                self.notes.append(
-                    PlanWarning(
-                        "dynamic",
-                        f"{target}() with non-literal module name in "
-                        f"{self.filename}; static analysis cannot see it "
-                        "(whole-package embedding covers dynamic imports "
-                        "within bundled packages)",
-                    )
-                )
+                self.notes.append(PlanWarning("dynamic", f"{target}() with non-literal module name in " f"{self.filename}; static analysis cannot see it " "(whole-package embedding covers dynamic imports " "within bundled packages)"))
         self.generic_visit(node)
 
 
@@ -441,7 +403,6 @@ def _locate(name: str, search_paths: Sequence[Path]) -> _Located | None:
 def _site_dirs(extra: Sequence[Path]) -> list[Path]:
     dirs: list[Path] = [path for path in extra if path.is_dir()]
     try:
-        import site
 
         candidates = [*site.getsitepackages(), site.getusersitepackages()]
     except Exception:
@@ -494,15 +455,7 @@ def _find_package_dir(directory: Path) -> Path:
     resolved = Path(directory).resolve()
     if (resolved / "__init__.py").is_file():
         return resolved
-    candidates = sorted(
-        child
-        for child in resolved.iterdir()
-        if child.is_dir()
-        and (child / "__init__.py").is_file()
-        and not child.name.startswith(".")
-        and child.name != "__pycache__"
-        and not child.name.endswith((".egg-info", ".dist-info"))
-    )
+    candidates = sorted(child for child in resolved.iterdir() if child.is_dir() and (child / "__init__.py").is_file() and not child.name.startswith(".") and child.name != "__pycache__" and not child.name.endswith((".egg-info", ".dist-info")))
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
@@ -540,10 +493,7 @@ def _synthesize_main(pkg_name: str, pkg_dir: Path, override: str | None) -> tupl
         module_file = pkg_dir / ("/".join(parts) + ".py")
         package_init = pkg_dir / "/".join(parts) / "__init__.py"
         if not module_file.is_file() and not package_init.is_file():
-            msg = (
-                f"--main-module {override!r}: not found in package {pkg_name!r} "
-                f"(tried {module_file} and {package_init})"
-            )
+            msg = (f"--main-module {override!r}: not found in package {pkg_name!r} " f"(tried {module_file} and {package_init})")
             raise ConsolidatorError(msg)
         target = f"{pkg_name}.{override}"
         source = f"import runpy as _runpy\n_runpy.run_module({target!r}, run_name='__main__', alter_sys=True)\n"
@@ -555,39 +505,14 @@ def _synthesize_main(pkg_name: str, pkg_dir: Path, override: str | None) -> tupl
             return source, [target]
     init = pkg_dir / "__init__.py"
     if _has_main_function(init):
-        source = (
-            "import importlib as _importlib\n"
-            f"_mod = _importlib.import_module({pkg_name!r})\n"
-            "_main = getattr(_mod, 'main', None)\n"
-            "if _main is None:\n"
-            f"    raise SystemExit('package {pkg_name} has no callable main()')\n"
-            "_main()\n"
-        )
+        source = ("import importlib as _importlib\n" f"_mod = _importlib.import_module({pkg_name!r})\n" "_main = getattr(_mod, 'main', None)\n" "if _main is None:\n" f"    raise SystemExit('package {pkg_name} has no callable main()')\n" "_main()\n")
         return source, [pkg_name]
     tried = ", ".join(f"{candidate}.py" for candidate in _ENTRY_CANDIDATES)
-    msg = (
-        f"package {pkg_name!r} has no __main__.py and no obvious entry point "
-        f"(tried {tried}, and {pkg_name}.main()); add a __main__.py, define "
-        "a main() in __init__.py, or pass --main-module"
-    )
+    msg = (f"package {pkg_name!r} has no __main__.py and no obvious entry point " f"(tried {tried}, and {pkg_name}.main()); add a __main__.py, define " "a main() in __init__.py, or pass --main-module")
     raise ConsolidatorError(msg)
 
 
-def analyze(
-    entry: str | Path,
-    *,
-    add_python_path: Sequence[str | Path] = (),
-    module_mode: bool = False,
-    include_packages: Sequence[str | Path] = (),
-    site_paths: Sequence[str | Path] = (),
-    exclude_modules: Sequence[str] = (),
-    include_data: Sequence[str] = (),
-    include_package_data: Sequence[str] = (),
-    exclude_data: Sequence[str] = (),
-    whole_package: bool = True,
-    strict: bool = False,
-    main_module: str | None = None,
-) -> ConsolidationPlan:
+def analyze(entry: str | Path, *, add_python_path: Sequence[str | Path] = (), module_mode: bool = False, include_packages: Sequence[str | Path] = (), site_paths: Sequence[str | Path] = (), exclude_modules: Sequence[str] = (), include_data: Sequence[str] = (), include_package_data: Sequence[str] = (), exclude_data: Sequence[str] = (), whole_package: bool = True, strict: bool = False, main_module: str | None = None) -> ConsolidationPlan:
     extra_roots = _flatten_search_paths(add_python_path)
     entry_path = Path(str(entry))
     entry_file: Path | None = None
@@ -666,12 +591,7 @@ def analyze(
         package_dirs[top_name] = tuple(dict.fromkeys(merged))
         if offenders:
             listing = ", ".join(str(p) for p in offenders[:5])
-            msg = (
-                f"package {top_name!r} contains compiled extension(s): "
-                f"{listing}. condolidator bundles pure-Python packages only; "
-                "exclude the offending subtree with --exclude-module if it "
-                "is unused."
-            )
+            msg = (f"package {top_name!r} contains compiled extension(s): " f"{listing}. condolidator bundles pure-Python packages only; " "exclude the offending subtree with --exclude-module if it " "is unused.")
             raise ConsolidatorError(msg)
 
     def embed_thirdparty(top_name: str, package: _ThirdPartyPackage) -> None:
@@ -698,21 +618,12 @@ def analyze(
         if name in modules:
             return
         if strict and _is_excluded(name, exclude_modules):
-            warn(
-                "excluded",
-                f"{name!r} matches an exclusion pattern but is imported by "
-                f"{importer}; the bundle will fail if that import executes",
-            )
+            warn("excluded", f"{name!r} matches an exclusion pattern but is imported by " f"{importer}; the bundle will fail if that import executes")
             return
         located = _locate(name, search_paths)
         if located is not None:
             if _is_excluded(name, exclude_modules):
-                warn(
-                    "excluded",
-                    f"{name!r} matches an exclusion pattern but is imported "
-                    f"by {importer}; the bundle will fail if that import "
-                    "executes",
-                )
+                warn("excluded", f"{name!r} matches an exclusion pattern but is imported " f"by {importer}; the bundle will fail if that import " "executes")
                 return
             embed_located(located, name)
             return
@@ -726,18 +637,9 @@ def analyze(
         if not strict:
             return
         if name == top:
-            warn(
-                "unresolved",
-                f"cannot resolve import {name!r} (imported by {importer}); "
-                "not found in the search paths, not stdlib and not bundled. "
-                "Add its directory with --add-python-path, or use "
-                f"--include-package {top} if it is a third-party dependency.",
-            )
+            warn("unresolved", f"cannot resolve import {name!r} (imported by {importer}); " "not found in the search paths, not stdlib and not bundled. " "Add its directory with --add-python-path, or use " f"--include-package {top} if it is a third-party dependency.")
         elif top in modules:
-            warn(
-                "broken",
-                f"import chain {name!r} (imported by {importer}): {name!r} not found inside bundled package {top!r}",
-            )
+            warn("broken", f"import chain {name!r} (imported by {importer}): {name!r} not found inside bundled package {top!r}")
 
     def process_scan(result: _ScanResult, importer: str) -> None:
         "Process scan."
@@ -782,11 +684,7 @@ def analyze(
                 if located.file is not None:
                     ensure_main_module(located.file.parent, entry_module)
                 elif f"{entry_module}.__main__" not in modules:
-                    msg = (
-                        f"namespace package {entry_module!r} has no "
-                        "__main__.py; cannot synthesize one for namespace "
-                        "packages — add a __main__.py to one of its portions"
-                    )
+                    msg = (f"namespace package {entry_module!r} has no " "__main__.py; cannot synthesize one for namespace " "packages — add a __main__.py to one of its portions")
                     raise ConsolidatorError(msg)
     else:
         assert entry_file is not None
@@ -807,22 +705,10 @@ def analyze(
         if top_name in embedded_thirdparty:
             continue
         if any(m == top_name or m.startswith(top_name + ".") for m in modules):
-            warn(
-                "note",
-                f"--include-package {top_name}: a local copy was already bundled; the third-party entry was ignored",
-            )
+            warn("note", f"--include-package {top_name}: a local copy was already bundled; the third-party entry was ignored")
             continue
         embed_thirdparty(top_name, package)
-    data_files = _collect_data(
-        specs=include_data,
-        package_data=include_package_data,
-        data_excludes=exclude_data,
-        exclude_modules=exclude_modules,
-        data_roots=tuple(data_roots),
-        package_dirs=package_dirs,
-        modules=modules,
-        warn=warn,
-    )
+    data_files = _collect_data(specs=include_data, package_data=include_package_data, data_excludes=exclude_data, exclude_modules=exclude_modules, data_roots=tuple(data_roots), package_dirs=package_dirs, modules=modules, warn=warn)
     warnings.sort(key=lambda warning: (warning.kind, warning.message))
     if strict:
         failures = [w for w in warnings if w.kind in _STRICT_WARNING_KINDS]
@@ -830,25 +716,10 @@ def analyze(
             detail = "\n  ".join(str(w) for w in failures)
             msg = f"strict mode: {len(failures)} unresolved import(s):\n  {detail}"
             raise ConsolidatorError(msg)
-    return ConsolidationPlan(
-        entry=entry_file or entry_pkg_dir or Path(str(entry)).resolve(),
-        entry_module=entry_module,
-        entry_archive=entry_archive,
-        search_paths=tuple(search_paths),
-        modules=modules,
-        data_files=data_files,
-        package_dirs=package_dirs,
-        warnings=warnings,
-        synthetic_files=synthetic_files,
-    )
+    return ConsolidationPlan(entry=entry_file or entry_pkg_dir or Path(str(entry)).resolve(), entry_module=entry_module, entry_archive=entry_archive, search_paths=tuple(search_paths), modules=modules, data_files=data_files, package_dirs=package_dirs, warnings=warnings, synthetic_files=synthetic_files)
 
 
-def _parse_data_spec(
-    spec: str | Path,
-    data_roots: Sequence[Path],
-    package_dirs: dict[str, tuple[Path, ...]],
-    warn: Callable[[str, str], None],
-) -> tuple[list[tuple[Path, str]], str] | None:
+def _parse_data_spec(spec: str | Path, data_roots: Sequence[Path], package_dirs: dict[str, tuple[Path, ...]], warn: Callable[[str, str], None]) -> tuple[list[tuple[Path, str]], str] | None:
     spec = str(spec)
     prefix: str | None
     if ":" in spec:
@@ -875,17 +746,7 @@ def _parse_data_spec(
     return None
 
 
-def _collect_data(
-    *,
-    specs: Sequence[str],
-    package_data: Sequence[str],
-    data_excludes: Sequence[str],
-    exclude_modules: Sequence[str],
-    data_roots: tuple[Path, ...],
-    package_dirs: dict[str, tuple[Path, ...]],
-    modules: dict[str, BundledModule],
-    warn: Callable[[str, str], None],
-) -> dict[str, Path]:
+def _collect_data(*, specs: Sequence[str], package_data: Sequence[str], data_excludes: Sequence[str], exclude_modules: Sequence[str], data_roots: tuple[Path, ...], package_dirs: dict[str, tuple[Path, ...]], modules: dict[str, BundledModule], warn: Callable[[str, str], None]) -> dict[str, Path]:
     out: dict[str, Path] = {}
     module_archives = {module.archive_path for module in modules.values()}
     all_excludes = [*_DEFAULT_DATA_EXCLUDES, *data_excludes]
@@ -1082,14 +943,7 @@ def _archive_members(plan: ConsolidationPlan) -> dict[str, Path | bytes]:
 
 def _render_header(plan: ConsolidationPlan, *, compression: str, deterministic: bool) -> str:
     top_names = sorted({module.name.split(".")[0] for module in plan.modules.values()})
-    lines = [
-        "# " + "=" * 74,
-        "# consolidator self-contained bundle",
-        f"# entry    : {plan.entry_module or plan.entry_archive or plan.entry}",
-        f"# modules  : {len(plan.modules)} (top-level: {', '.join(top_names) or '-'})",
-        f"# data     : {len(plan.data_files)} file(s)",
-        f"# built by : consolidator(python {platform.python_version()}, {compression})",
-    ]
+    lines = ["# " + "=" * 74, "# consolidator self-contained bundle", f"# entry    : {plan.entry_module or plan.entry_archive or plan.entry}", f"# modules  : {len(plan.modules)} (top-level: {', '.join(top_names) or '-'})", f"# data     : {len(plan.data_files)} file(s)", f"# built by : consolidator(python {platform.python_version()}, {compression})"]
     if plan.synthetic_files:
         lines.append("synthetic: " + ", ".join(sorted(plan.synthetic_files)))
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
@@ -1097,25 +951,11 @@ def _render_header(plan: ConsolidationPlan, *, compression: str, deterministic: 
         lines.append(f"# built at : {time.strftime('%Y-%m-%dT%H:%M:%S%z')}")
     elif epoch:
         lines.append(f"# built at : SOURCE_DATE_EPOCH={epoch}")
-    lines += [
-        "#",
-        "# Running this file extracts the bundle into a private temp dir,",
-        "# prepends it to sys.path and executes the entry point unchanged.",
-        "# Debug: CONSOLIDATOR_DEBUG=1   Keep files: CONSOLIDATOR_KEEP=1",
-        "# " + "=" * 74,
-    ]
+    lines += ["#", "# Running this file extracts the bundle into a private temp dir,", "# prepends it to sys.path and executes the entry point unchanged.", "# Debug: CONSOLIDATOR_DEBUG=1   Keep files: CONSOLIDATOR_KEEP=1", "# " + "=" * 74]
     return "\n".join(lines)
 
 
-def render(
-    plan: ConsolidationPlan,
-    *,
-    python: str | None = None,
-    compression: str = "deflate",
-    runtime_debug: bool = False,
-    keep_tmpdir: bool = False,
-    deterministic: bool = True,
-) -> str:
+def render(plan: ConsolidationPlan, *, python: str | None = None, compression: str = "deflate", runtime_debug: bool = False, keep_tmpdir: bool = False, deterministic: bool = True) -> str:
     if compression not in _COMPRESSIONS:
         msg = f"unknown compression {compression!r}; expected one of {sorted(_COMPRESSIONS)}"
         raise ConsolidatorError(msg)
@@ -1141,14 +981,7 @@ def render(
     chunks = "\n".join(f'    "{payload[index : index + 76]}"' for index in range(0, len(payload), 76))
     if not chunks:
         chunks = '    ""'
-    body = (
-        _BOOTSTRAP_TEMPLATE
-        .replace("@@BUNDLE@@", chunks)
-        .replace("@@ENTRY_PATH@@", repr(plan.entry_archive))
-        .replace("@@ENTRY_MODULE@@", repr(plan.entry_module))
-        .replace("@@DEBUG@@", "True" if runtime_debug else "False")
-        .replace("@@KEEP@@", "True" if keep_tmpdir else "False")
-    )
+    body = (_BOOTSTRAP_TEMPLATE.replace("@@BUNDLE@@", chunks).replace("@@ENTRY_PATH@@", repr(plan.entry_archive)).replace("@@ENTRY_MODULE@@", repr(plan.entry_module)).replace("@@DEBUG@@", "True" if runtime_debug else "False").replace("@@KEEP@@", "True" if keep_tmpdir else "False"))
     header = _render_header(plan, compression=compression, deterministic=deterministic)
     return f"#!{interpreter}\n{header}\n{body}"
 
@@ -1168,19 +1001,7 @@ def write_output(text: str, output: str | Path | None) -> Path | None:
     return path
 
 
-_ANALYZE_KEYS: frozenset[str] = frozenset({
-    "add_python_path",
-    "module_mode",
-    "include_packages",
-    "site_paths",
-    "exclude_modules",
-    "include_data",
-    "include_package_data",
-    "exclude_data",
-    "whole_package",
-    "strict",
-    "main_module",
-})
+_ANALYZE_KEYS: frozenset[str] = frozenset({"add_python_path", "module_mode", "include_packages", "site_paths", "exclude_modules", "include_data", "include_package_data", "exclude_data", "whole_package", "strict", "main_module"})
 _RENDER_KEYS: frozenset[str] = frozenset({"python", "compression", "runtime_debug", "keep_tmpdir", "deterministic"})
 
 
@@ -1199,33 +1020,13 @@ def consolidate(entry: str | Path, output: str | Path | None = None, **options: 
     if path is not None:
         stem = path.stem
         if stem in sys.stdlib_module_names:
-            log.warning(
-                "output file %r shadows the standard-library module %r; "
-                "imports of %r inside the bundle may pick up the bundle "
-                "itself — pick another file name",
-                path.name,
-                stem,
-                stem,
-            )
-        log.info(
-            "wrote %s (%s, %d modules, %d synthetic, %d data files)",
-            path,
-            _human_size(len(text.encode("utf-8"))),
-            len(plan.modules),
-            len(plan.synthetic_files),
-            len(plan.data_files),
-        )
+            log.warning("output file %r shadows the standard-library module %r; " "imports of %r inside the bundle may pick up the bundle " "itself — pick another file name", path.name, stem, stem)
+        log.info("wrote %s (%s, %d modules, %d synthetic, %d data files)", path, _human_size(len(text.encode("utf-8"))), len(plan.modules), len(plan.synthetic_files), len(plan.data_files))
     return path
 
 
 class _PackageDataAction(argparse.Action):
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: Any,
-        option_string: str | None = None,
-    ) -> None:
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
         "Invoke the behavior represented by this object."
         names = list(values) if values else ["*"]
         current = list(getattr(namespace, self.dest, None) or [])
@@ -1246,143 +1047,28 @@ def _default_output_name(entry: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(
-        description="Consolidate a pure-Python package or script into a single self-contained file."
-    )
-    parser.add_argument(
-        "entry",
-        nargs="?",
-        default=None,
-        help="entry script, package directory, or module name (with -m) (default: current directory)",
-    )
-    parser.add_argument(
-        "-o", "--output", default=None, help="output file ('-' for stdout); default: ./output/<name>_standalone.py"
-    )
-    parser.add_argument(
-        "-m",
-        "--module",
-        action="store_true",
-        default=False,
-        help="treat ENTRY as a module name, emulating `python -m ENTRY`",
-    )
-    parser.add_argument(
-        "-p",
-        "--add-python-path",
-        action="append",
-        default=[],
-        metavar="DIR",
-        help="extra directories to search for local packages (repeatable; ':'-separated lists allowed)",
-    )
-    parser.add_argument(
-        "-i",
-        "--include-package",
-        action="append",
-        default=[],
-        metavar="PKG",
-        help="pure-Python third-party packages to bundle (name or path)",
-    )
-    parser.add_argument(
-        "-s",
-        "--site-path",
-        action="append",
-        default=[],
-        metavar="DIR",
-        help="extra directories searched for --include-package names",
-    )
-    parser.add_argument(
-        "-e",
-        "--exclude-module",
-        action="append",
-        default=[],
-        metavar="PAT",
-        help="exclude modules/packages (fnmatch on dotted names; a bare name excludes its whole subtree)",
-    )
-    parser.add_argument(
-        "-I",
-        "--include-data",
-        action="append",
-        default=[],
-        metavar="SPEC",
-        help="embed data files: 'PKG:GLOB', 'GLOB' (relative to the entry directory and --add-python-path roots), or an existing directory/file path",
-    )
-    parser.add_argument(
-        "-E",
-        "--exclude-data",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="exclude data files (glob matched against bundle-relative paths)",
-    )
-    parser.add_argument(
-        "-M",
-        "--main-module",
-        default=None,
-        metavar="MOD",
-        help="module inside the entry package to run as its __main__ (dotted, relative to the package; auto-detected if omitted)",
-    )
-    parser.add_argument(
-        "-n",
-        "--no-whole-package",
-        dest="whole_package",
-        action="store_false",
-        default=True,
-        help="embed only statically reachable modules instead of whole packages",
-    )
-    parser.add_argument(
-        "-P",
-        "--python",
-        default=None,
-        metavar="INTERP",
-        help="shebang interpreter (default: the python running consolidator)",
-    )
-    parser.add_argument(
-        "-c",
-        "--compression",
-        choices=sorted(_COMPRESSIONS),
-        default="deflate",
-        help="payload compression (default: deflate)",
-    )
-    parser.add_argument(
-        "-k",
-        "--keep-tmpdir",
-        action="store_true",
-        default=False,
-        help="the generated bundle keeps its extraction directory",
-    )
-    parser.add_argument(
-        "-r",
-        "--runtime-debug",
-        action="store_true",
-        default=False,
-        help="the generated bundle prints its extraction directory to stderr",
-    )
-    parser.add_argument(
-        "-S", "--strict", action="store_true", default=False, help="fail the build on unresolved imports"
-    )
-    parser.add_argument(
-        "-N",
-        "--no-deterministic",
-        dest="deterministic",
-        action="store_false",
-        default=True,
-        help="embed the build date instead of a fixed timestamp",
-    )
-    parser.add_argument(
-        "-d",
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="print the consolidation plan and exit without writing",
-    )
+    parser = argparse.ArgumentParser(description="Consolidate a pure-Python package or script into a single self-contained file.")
+    parser.add_argument("entry", nargs="?", default=None, help="entry script, package directory, or module name (with -m) (default: current directory)")
+    parser.add_argument("-o", "--output", default=None, help="output file ('-' for stdout); default: ./output/<name>_standalone.py")
+    parser.add_argument("-m", "--module", action="store_true", default=False, help="treat ENTRY as a module name, emulating `python -m ENTRY`")
+    parser.add_argument("-p", "--add-python-path", action="append", default=[], metavar="DIR", help="extra directories to search for local packages (repeatable; ':'-separated lists allowed)")
+    parser.add_argument("-i", "--include-package", action="append", default=[], metavar="PKG", help="pure-Python third-party packages to bundle (name or path)")
+    parser.add_argument("-s", "--site-path", action="append", default=[], metavar="DIR", help="extra directories searched for --include-package names")
+    parser.add_argument("-e", "--exclude-module", action="append", default=[], metavar="PAT", help="exclude modules/packages (fnmatch on dotted names; a bare name excludes its whole subtree)")
+    parser.add_argument("-I", "--include-data", action="append", default=[], metavar="SPEC", help="embed data files: 'PKG:GLOB', 'GLOB' (relative to the entry directory and --add-python-path roots), or an existing directory/file path")
+    parser.add_argument("-E", "--exclude-data", action="append", default=[], metavar="GLOB", help="exclude data files (glob matched against bundle-relative paths)")
+    parser.add_argument("-M", "--main-module", default=None, metavar="MOD", help="module inside the entry package to run as its __main__ (dotted, relative to the package; auto-detected if omitted)")
+    parser.add_argument("-n", "--no-whole-package", dest="whole_package", action="store_false", default=True, help="embed only statically reachable modules instead of whole packages")
+    parser.add_argument("-P", "--python", default=None, metavar="INTERP", help="shebang interpreter (default: the python running consolidator)")
+    parser.add_argument("-c", "--compression", choices=sorted(_COMPRESSIONS), default="deflate", help="payload compression (default: deflate)")
+    parser.add_argument("-k", "--keep-tmpdir", action="store_true", default=False, help="the generated bundle keeps its extraction directory")
+    parser.add_argument("-r", "--runtime-debug", action="store_true", default=False, help="the generated bundle prints its extraction directory to stderr")
+    parser.add_argument("-S", "--strict", action="store_true", default=False, help="fail the build on unresolved imports")
+    parser.add_argument("-N", "--no-deterministic", dest="deterministic", action="store_false", default=True, help="embed the build date instead of a fixed timestamp")
+    parser.add_argument("-d", "--dry-run", action="store_true", default=False, help="print the consolidation plan and exit without writing")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="only report errors")
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="log more detail while building")
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"consolidator {__version__}",
-        help="show program's version number and exit",
-    )
+    parser.add_argument("-V", "--version", action="version", version=f"consolidator {__version__}", help="show program's version number and exit")
     return parser
 
 
@@ -1406,42 +1092,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         for entry in entries:
             try:
                 if args.dry_run:
-                    plan = analyze(
-                        entry,
-                        add_python_path=args.add_python_path,
-                        module_mode=args.module,
-                        include_packages=args.include_package,
-                        site_paths=args.site_path,
-                        exclude_modules=args.exclude_module,
-                        include_data=args.include_data,
-                        include_package_data=args.include_package_data,
-                        exclude_data=args.exclude_data,
-                        whole_package=args.whole_package,
-                        strict=args.strict,
-                        main_module=args.main_module,
-                    )
+                    plan = analyze(entry, add_python_path=args.add_python_path, module_mode=args.module, include_packages=args.include_package, site_paths=args.site_path, exclude_modules=args.exclude_module, include_data=args.include_data, include_package_data=args.include_package_data, exclude_data=args.exclude_data, whole_package=args.whole_package, strict=args.strict, main_module=args.main_module)
                     print(plan.summary())
                     continue
-                consolidate(
-                    entry,
-                    output=(args.output or _default_output_name(entry)),
-                    add_python_path=args.add_python_path,
-                    module_mode=args.module,
-                    include_packages=args.include_package,
-                    site_paths=args.site_path,
-                    exclude_modules=args.exclude_module,
-                    include_data=args.include_data,
-                    include_package_data=args.include_package_data,
-                    exclude_data=args.exclude_data,
-                    whole_package=args.whole_package,
-                    strict=args.strict,
-                    main_module=args.main_module,
-                    python=args.python,
-                    compression=args.compression,
-                    runtime_debug=args.runtime_debug,
-                    keep_tmpdir=args.keep_tmpdir,
-                    deterministic=args.deterministic,
-                )
+                consolidate(entry, output=(args.output or _default_output_name(entry)), add_python_path=args.add_python_path, module_mode=args.module, include_packages=args.include_package, site_paths=args.site_path, exclude_modules=args.exclude_module, include_data=args.include_data, include_package_data=args.include_package_data, exclude_data=args.exclude_data, whole_package=args.whole_package, strict=args.strict, main_module=args.main_module, python=args.python, compression=args.compression, runtime_debug=args.runtime_debug, keep_tmpdir=args.keep_tmpdir, deterministic=args.deterministic)
             except ConsolidatorError as exc:
                 log.error("%s", exc)
                 exit_code = 2

@@ -5,6 +5,7 @@ import argparse
 import shutil
 from pathlib import Path
 import sys
+# fmt: off
 
 L1 = "[egg_info]"
 L2 = "tag_build = "
@@ -16,22 +17,10 @@ tag_date = 0
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Remove Python build artifacts: build/dist/target dirs, *.egg-info dirs, "
-        "PKG-INFO files and generated setup.cfg files."
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        help="files or directories to clean, searched recursively (default: current directory)",
-    )
-    parser.add_argument(
-        "-r",
-        "--recursive",
-        action="store_true",
-        help=argparse.SUPPRESS,  # kept for compatibility; directories are always searched recursively now
-    )
+    parser = argparse.ArgumentParser(description="Remove Python build artifacts: build/dist/target dirs, *.egg-info dirs, " "PKG-INFO files and generated setup.cfg files.")
+    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to clean, searched recursively (default: current directory)")
+    # kept for compatibility; directories are always searched recursively now
+    parser.add_argument("-r", "--recursive", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
 

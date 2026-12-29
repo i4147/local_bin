@@ -48,6 +48,7 @@ from libcst import RemovalSentinel
 from libcst.metadata import PositionProvider
 from rich.console import Console
 from rich.text import Text
+# fmt: off
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -73,19 +74,7 @@ class Config:
 # Helpers
 # ---------------------------------------------------------------------------
 
-SPECIAL_PREFIXES: tuple[str, ...] = (
-    "# type:",
-    "# TYPE:",
-    "# fmt:",
-    "# noqa",
-    "# pylint:",
-    "# pyright:",
-    "# mypy:",
-    "# flake8:",
-    "# isort:",
-    "# black:",
-    "# ruff:",
-)
+SPECIAL_PREFIXES: tuple[str, ...] = ("# type:", "# TYPE:", "# fmt:", "# noqa", "# pylint:", "# pyright:", "# mypy:", "# flake8:", "# isort:", "# black:", "# ruff:")
 
 
 def is_shebang(comment: str) -> bool:
@@ -181,23 +170,17 @@ class StripTransformer(cst.CSTTransformer):
         if len(node.body) != 1:
             return False
         expr = node.body[0]
-        return isinstance(expr, cst.Expr) and isinstance(
-            expr.value, (cst.SimpleString, cst.ConcatenatedString, cst.FormattedString)
-        )
+        return isinstance(expr, cst.Expr) and isinstance(expr.value, (cst.SimpleString, cst.ConcatenatedString, cst.FormattedString))
 
     # ---- visitors --------------------------------------------------------
 
     def leave_EmptyLine(self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine) -> Optional[cst.EmptyLine]:
         return self._filter_empty_line(updated_node)
 
-    def leave_TrailingWhitespace(
-        self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
-    ) -> cst.TrailingWhitespace:
+    def leave_TrailingWhitespace(self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace) -> cst.TrailingWhitespace:
         return self._filter_trailing_whitespace(updated_node)
 
-    def leave_SimpleStatementLine(
-        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
-    ) -> cst.BaseStatement | RemovalSentinel:
+    def leave_SimpleStatementLine(self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine) -> cst.BaseStatement | RemovalSentinel:
         # Strip trailing comment on the statement itself
         new_tw = self._filter_trailing_whitespace(updated_node.trailing_whitespace)
         updated_node = updated_node.with_changes(trailing_whitespace=new_tw)
@@ -205,11 +188,7 @@ class StripTransformer(cst.CSTTransformer):
         # Docstring removal
         if self.cfg.strip_docstrings and self._is_docstring(updated_node):
             # Module-level docstring preservation
-            if (
-                self.cfg.preserve_module_docstring
-                and self._in_module
-                and self._is_first_statement_of_module(original_node)
-            ):
+            if (self.cfg.preserve_module_docstring and self._in_module and self._is_first_statement_of_module(original_node)):
                 return updated_node
 
             self.removed_docstrings += 1
@@ -233,9 +212,7 @@ class StripTransformer(cst.CSTTransformer):
 
         return updated_node.with_changes(header=new_header, body=body)
 
-    def leave_IndentedBlock(
-        self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
-    ) -> cst.IndentedBlock:
+    def leave_IndentedBlock(self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock) -> cst.IndentedBlock:
         body = list(updated_node.body)
         if not body:
             # Empty body after docstring removal → insert pass
@@ -319,19 +296,7 @@ def process_file(path: Path, cfg: Config) -> tuple[Path, int, bool]:
 
 
 def walk_py_files(root: Path, excludes: Sequence[str], includes: Sequence[str]) -> Iterator[Path]:
-    skip_dirs = {
-        ".git",
-        "__pycache__",
-        ".hg",
-        ".svn",
-        ".tox",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        "node_modules",
-        "venv",
-        ".venv",
-    }
+    skip_dirs = {".git", "__pycache__", ".hg", ".svn", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules", "venv", ".venv"}
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
@@ -387,9 +352,7 @@ def format_bytes_delta(delta: int) -> Text:
     return Text("0", style="dim")
 
 
-def print_progress_line(
-    console: Console, index: int, total: int, filename: str, delta: int, col_idx: int, col_name: int
-) -> None:
+def print_progress_line(console: Console, index: int, total: int, filename: str, delta: int, col_idx: int, col_name: int) -> None:
     """Print one aligned progress line."""
     idx_str = f"[{index}/{total}]".ljust(col_idx)
     name_str = filename.ljust(col_name)
@@ -403,73 +366,36 @@ def print_progress_line(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        description="Strip comments and/or docstrings from Python files (LibCST).",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
-    )
+    p = argparse.ArgumentParser(description="Strip comments and/or docstrings from Python files (LibCST).", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("paths", nargs="*", type=Path, help="Files or directories to process (default: current directory)")
 
     mode = p.add_argument_group("what to strip")
-    mode.add_argument(
-        "-c", "--comments", action="store_true", help="Strip all comments (still respects preserve-* flags)"
-    )
+    mode.add_argument("-c", "--comments", action="store_true", help="Strip all comments (still respects preserve-* flags)")
     mode.add_argument("-d", "--docstrings", action="store_true", help="Strip all docstrings")
-    mode.add_argument(
-        "-a", "--all", action="store_true", help="Strip both comments and docstrings (shortcut for -c -d)"
-    )
+    mode.add_argument("-a", "--all", action="store_true", help="Strip both comments and docstrings (shortcut for -c -d)")
 
     preserve = p.add_argument_group("preserve options")
-    preserve.add_argument(
-        "--preserve-shebang", action="store_true", default=True, help="Keep shebang lines (default: on)"
-    )
-    preserve.add_argument(
-        "--no-preserve-shebang", action="store_false", dest="preserve_shebang", help="Do not keep shebang lines"
-    )
-    preserve.add_argument(
-        "--preserve-coding", action="store_true", default=True, help="Keep coding/encoding directives (default: on)"
-    )
+    preserve.add_argument("--preserve-shebang", action="store_true", default=True, help="Keep shebang lines (default: on)")
+    preserve.add_argument("--no-preserve-shebang", action="store_false", dest="preserve_shebang", help="Do not keep shebang lines")
+    preserve.add_argument("--preserve-coding", action="store_true", default=True, help="Keep coding/encoding directives (default: on)")
     preserve.add_argument("--no-preserve-coding", action="store_false", dest="preserve_coding")
-    preserve.add_argument(
-        "--preserve-type-comments", action="store_true", default=True, help="Keep # type: comments (default: on)"
-    )
+    preserve.add_argument("--preserve-type-comments", action="store_true", default=True, help="Keep # type: comments (default: on)")
     preserve.add_argument("--no-preserve-type-comments", action="store_false", dest="preserve_type_comments")
-    preserve.add_argument(
-        "--preserve-fmt-comments",
-        action="store_true",
-        default=True,
-        help="Keep # fmt:, # noqa, # pylint: etc. (default: on)",
-    )
+    preserve.add_argument("--preserve-fmt-comments", action="store_true", default=True, help="Keep # fmt:, # noqa, # pylint: etc. (default: on)")
     preserve.add_argument("--no-preserve-fmt-comments", action="store_false", dest="preserve_fmt_comments")
-    preserve.add_argument(
-        "--preserve-module-docstring",
-        action="store_true",
-        help="Keep the module-level docstring even when -d/--all is used",
-    )
-    preserve.add_argument(
-        "--preserve-all-special", action="store_true", help="Shortcut: keep shebang, coding, type and fmt comments"
-    )
+    preserve.add_argument("--preserve-module-docstring", action="store_true", help="Keep the module-level docstring even when -d/--all is used")
+    preserve.add_argument("--preserve-all-special", action="store_true", help="Shortcut: keep shebang, coding, type and fmt comments")
 
     output = p.add_argument_group("output control")
-    output.add_argument(
-        "-i", "--inplace", action="store_true", default=True, help="Write changes back to the files (default)"
-    )
+    output.add_argument("-i", "--inplace", action="store_true", default=True, help="Write changes back to the files (default)")
     output.add_argument("-n", "--dry-run", action="store_true", help="Report changes only; do not write any files")
     output.add_argument("-j", "--jobs", type=int, default=None, help="Number of parallel workers (default: CPU count)")
     output.add_argument("-q", "--quiet", action="store_true", help="Minimal output")
     output.add_argument("-v", "--verbose", action="store_true", help="Show every file examined")
 
     filt = p.add_argument_group("filtering")
-    filt.add_argument(
-        "--exclude", action="append", default=[], metavar="GLOB", help="Skip paths matching GLOB (can be repeated)"
-    )
-    filt.add_argument(
-        "--include",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="Only process paths matching GLOB (can be repeated)",
-    )
+    filt.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Skip paths matching GLOB (can be repeated)")
+    filt.add_argument("--include", action="append", default=[], metavar="GLOB", help="Only process paths matching GLOB (can be repeated)")
 
     return p
 
@@ -489,19 +415,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.preserve_type_comments = True
         args.preserve_fmt_comments = True
 
-    cfg = Config(
-        strip_inline_comments=True,
-        strip_all_comments=strip_all_comments,
-        strip_docstrings=strip_docstrings,
-        preserve_shebang=args.preserve_shebang,
-        preserve_coding=args.preserve_coding,
-        preserve_type_comments=args.preserve_type_comments,
-        preserve_fmt_comments=args.preserve_fmt_comments,
-        preserve_module_docstring=args.preserve_module_docstring,
-        dry_run=args.dry_run,
-        quiet=args.quiet,
-        verbose=args.verbose,
-    )
+    cfg = Config(strip_inline_comments=True, strip_all_comments=strip_all_comments, strip_docstrings=strip_docstrings, preserve_shebang=args.preserve_shebang, preserve_coding=args.preserve_coding, preserve_type_comments=args.preserve_type_comments, preserve_fmt_comments=args.preserve_fmt_comments, preserve_module_docstring=args.preserve_module_docstring, dry_run=args.dry_run, quiet=args.quiet, verbose=args.verbose)
 
     paths = args.paths or [Path(".")]
     files = collect_files(paths, args.exclude, args.include)
@@ -552,9 +466,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if len(fname) > col_name:
             fname = fname[: col_name - 1] + "…"
 
-        print_progress_line(
-            console, index=i, total=total, filename=fname, delta=delta, col_idx=col_idx, col_name=col_name
-        )
+        print_progress_line(console, index=i, total=total, filename=fname, delta=delta, col_idx=col_idx, col_name=col_name)
         total_delta += delta
 
     # Final summary

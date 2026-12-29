@@ -1,31 +1,38 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # -*- coding: utf-8 -*-
-r"""pinliner / consolidate.py — consolidate pure-Python packages into ONE .py file.
+"""
+pinliner / consolidate.py — consolidate pure-Python packages into ONE
+.py file.
 
 The generated file is a drop-in replacement for the original package:
-drop it in user site-packages (or any ``sys.path`` entry) and ``import``
-behaves as before — submodules, ``__init__`` exports, ``__all__``,
-metadata, data-file resources all work.  Internally the file carries a
-manifest of module sources (minified with **libcst**, optionally
-obfuscated or pre-compiled to bytecode) plus a small import-system
-runtime that materialises the modules lazily and rewrites tracebacks
-back to the original files/lines via an embedded **source map**.
+drop it in user site-packages (or any sys.path entry) and
+import behaves as before — submodules, __init__ exports,
+__all__, metadata, data-file resources all work.
+Internally the file carries a manifest of module sources (minified
+with **libcst**, optionally obfuscated or pre-compiled to bytecode)
+plus a small import-system runtime that materialises the modules
+lazily and rewrites tracebacks back to the original files/lines via an
+embedded **source map**.
 
 Usage::
 
-    python consolidate.py <package_dir> -o pkg.py
-    python consolidate.py <package_dir> -o pkg.pyz --format zipapp
-    python consolidate.py --config pyproject.toml
-    python consolidate.py <package_dir> --watch          # rebuild on change
+python consolidate.py <package_dir> -o pkg.py python consolidate.py
+<package_dir> -o pkg.pyz --format zipapp python consolidate.py
+--config pyproject.toml python consolidate.py <package_dir> --watch #
+rebuild on change
 
 Programmatic use::
 
-    from consolidate import Config, Pinliner
+from consolidate import Config, Pinliner
 
-    Pinliner(Config(source="src/jsbeautifier")).run()
+Pinliner(Config(source="src/jsbeautifier")).run()
+
 """
 
 from __future__ import annotations
+import tomllib
+import toml
+import subprocess
 
 import argparse
 import ast
@@ -48,6 +55,7 @@ import types
 import zipfile
 from pathlib import Path
 from typing import Any, Optional, Sequence, Union
+# fmt: off
 
 try:
     import libcst as _cst
@@ -104,11 +112,7 @@ def _parse_ini(text: str) -> dict:
         if val.startswith("[") and val.endswith("]"):
             inner = val[1:-1].strip()
             val = [x.strip().strip("'").strip('"') for x in inner.split(",") if x.strip()] if inner else []
-        elif (
-            key
-            in ("include", "exclude", "packages", "required_imports", "include_resources", "exclude_resources", "stubs")
-            and "," in val
-        ):
+        elif (key in ("include", "exclude", "packages", "required_imports", "include_resources", "exclude_resources", "stubs") and "," in val):
             val = [x.strip().strip("'").strip('"') for x in val.split(",") if x.strip()]
         elif val.lower() in ("true", "false"):
             val = val.lower() == "true"
@@ -191,11 +195,9 @@ class Config:
         text = p.read_text(encoding="utf-8")
         if p.suffix in (".toml",) or p.name == "pyproject.toml":
             try:
-                import tomllib
 
                 raw = tomllib.loads(text)
             except ModuleNotFoundError:  # pragma: no cover
-                import toml
 
                 raw = toml.loads(text)
             data = dict(raw.get("tool", {}).get("pinliner") or raw.get("pinliner") or {})
@@ -216,15 +218,7 @@ class Config:
         kwargs = {}
         for key, value in data.items():
             key = key.replace("-", "_")
-            if key in (
-                "source",
-                "output",
-                "dump_import_graph",
-                "test_after",
-                "obfuscate_key",
-                "config_file",
-                "entry_point",
-            ):
+            if key in ("source", "output", "dump_import_graph", "test_after", "obfuscate_key", "config_file", "entry_point"):
                 if value is None or value == "":
                     continue
             if key == "check_version":
@@ -380,24 +374,12 @@ class _ImportScanner(ast.NodeVisitor):
 
     def visit_If(self, node: ast.If) -> None:
         test = node.test
-        if (
-            isinstance(test, ast.Compare)
-            and isinstance(test.left, ast.Name)
-            and test.left.id == "__name__"
-            and test.comparators
-            and isinstance(test.comparators[0], ast.Constant)
-            and test.comparators[0].value == "__main__"
-        ):
+        if (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name) and test.left.id == "__name__" and test.comparators and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value == "__main__"):
             self.has_main_guard = True
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        if (
-            len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id == "__all__"
-            and isinstance(node.value, (ast.List, ast.Tuple))
-        ):
+        if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple))):
             self.all_names = [e.value for e in node.value.elts if isinstance(e, ast.Constant)]
         self.generic_visit(node)
 
@@ -434,12 +416,7 @@ def _resource_packages(source: str) -> set:
     Covers ``importlib.resources.files("pkg.mod")`` and the indirect
     ``pkg = "pkg.mod"`` pattern (the literal is still in the source).
     """
-    found = set(
-        re.findall(
-            r'(?:importlib\.resources|importlib_resources)\s*\.\s*files\s*\(\s*[\'"]([\w.]+)[\'"]',
-            source,
-        )
-    )
+    found = set(re.findall(r'(?:importlib\.resources|importlib_resources)\s*\.\s*files\s*\(\s*[\'"]([\w.]+)[\'"]', source))
     # any quoted dotted name that looks like a module path
     found.update(re.findall(r'[\'"]([A-Za-z_][\w]*(?:\.[\w]+)+)[\'"]', source))
     return found
@@ -507,10 +484,7 @@ class ImportGraph:
         total = len(self.modules)
         edges = sum(len(i.deps) for i in self.modules.values())
         ext = sorted({e for i in self.modules.values() for e in i.external})
-        return (
-            f"package {self.root!r}: {total} modules, {edges} internal edges\n"
-            f"external dependencies: {', '.join(ext) if ext else '(none)'}\n"
-        )
+        return (f"package {self.root!r}: {total} modules, {edges} internal edges\n" f"external dependencies: {', '.join(ext) if ext else '(none)'}\n")
 
 
 # ---------------------------------------------------------------------------
@@ -539,12 +513,7 @@ class SourceMap:
         return best
 
     def to_json(self) -> dict:
-        return {
-            "version": 3,
-            "file": self.name,
-            "sources": sorted({f for f, _ in self.entries.values()}),
-            "mappings": self._vlq_mappings(),
-        }
+        return {"version": 3, "file": self.name, "sources": sorted({f for f, _ in self.entries.values()}), "mappings": self._vlq_mappings()}
 
     def _vlq_mappings(self) -> str:
         """JS-style base64 VLQ mappings (one segment per generated line)."""
@@ -620,9 +589,7 @@ class _Minifier(_cst.CSTTransformer):
             st = st.with_changes(leading_lines=lines)
         tw = getattr(st, "trailing_whitespace", None)
         if tw is not None and tw.comment is not None:
-            st = st.with_changes(
-                trailing_whitespace=tw.with_changes(comment=None, whitespace=_cst.SimpleWhitespace(""))
-            )
+            st = st.with_changes(trailing_whitespace=tw.with_changes(comment=None, whitespace=_cst.SimpleWhitespace("")))
         return st
 
     # module ------------------------------------------------------------
@@ -644,13 +611,7 @@ class _Minifier(_cst.CSTTransformer):
 
     # statements ---------------------------------------------------------
     def leave_SimpleStatementLine(self, original, updated):
-        if (
-            self.strip_docstrings
-            and len(updated.body) == 1
-            and isinstance(updated.body[0], _cst.Expr)
-            and isinstance(updated.body[0].value, _cst.SimpleString)
-            and updated.body[0].value.value.startswith(('"""', "'''"))
-        ):
+        if (self.strip_docstrings and len(updated.body) == 1 and isinstance(updated.body[0], _cst.Expr) and isinstance(updated.body[0].value, _cst.SimpleString) and updated.body[0].value.value.startswith(('"""', "'''"))):
             pos = self.get_metadata(PositionProvider, original)
             if original.leading_lines and any(l.comment for l in original.leading_lines) or True:
                 # statement-level string: module/class/function docstring
@@ -1057,11 +1018,7 @@ class Pinliner:
         pkgname = cfg.package_name or root.name
         graph.root = pkgname if not graph.root else graph.root
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(
-                d
-                for d in dirnames
-                if d != "__pycache__" and not d.startswith(".") and Path(dirpath, d, "__init__.py").exists()
-            )
+            dirnames[:] = sorted(d for d in dirnames if d != "__pycache__" and not d.startswith(".") and Path(dirpath, d, "__init__.py").exists())
             has_init = "__init__.py" in filenames
             rel_dir = Path(dirpath).relative_to(root)
             subname = pkgname if str(rel_dir) == "." else f"{pkgname}.{'.'.join(rel_dir.parts)}"
@@ -1072,12 +1029,7 @@ class Pinliner:
                     graph.add(info)
                 continue
             init = Path(dirpath) / "__init__.py"
-            info = ModuleInfo(
-                name=subname,
-                path=init,
-                source=init.read_text(encoding="utf-8", errors="replace"),
-                is_init=True,
-            )
+            info = ModuleInfo(name=subname, path=init, source=init.read_text(encoding="utf-8", errors="replace"), is_init=True)
             self._attach_data_files(info, Path(dirpath), rel_dir)
             graph.add(info)
             for fname in sorted(filenames):
@@ -1176,11 +1128,7 @@ class Pinliner:
                         if isinstance(node.value, ast.Constant) and isinstance(node.value.value, (str, int, float)):
                             meta[t.id] = node.value.value
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                if (
-                    node.target.id.startswith("__")
-                    and node.target.id.endswith("__")
-                    and isinstance(node.value, ast.Constant)
-                ):
+                if (node.target.id.startswith("__") and node.target.id.endswith("__") and isinstance(node.value, ast.Constant)):
                     meta[node.target.id] = node.value.value
         return meta
 
@@ -1263,10 +1211,7 @@ class Pinliner:
             return
         for name in graph.modules:
             if _is_stdlib(name):
-                self.warnings.append(
-                    f"module {name!r} shadows a stdlib name; importing stdlib {name!r} "
-                    f"elsewhere may pick up your consolidated one"
-                )
+                self.warnings.append(f"module {name!r} shadows a stdlib name; importing stdlib {name!r} " f"elsewhere may pick up your consolidated one")
 
     # -- transform (libcst) -------------------------------------------------
     def transform_source(self, info: ModuleInfo) -> str:
@@ -1281,11 +1226,7 @@ class Pinliner:
             missing = self._version_check(module, cfg.check_version)
             for feat in missing:
                 self.warnings.append(f"{info.name}: uses {feat} (not in target {cfg.check_version})")
-        minifier = _Minifier(
-            keep_license=cfg.keep_license_headers,
-            compact=cfg.compact,
-            strip_docstrings=cfg.strip_docstrings,
-        )
+        minifier = _Minifier(keep_license=cfg.keep_license_headers, compact=cfg.compact, strip_docstrings=cfg.strip_docstrings)
         wrapper = MetadataWrapper(module)
         out = wrapper.visit(minifier)
         code = out.code
@@ -1322,11 +1263,7 @@ class Pinliner:
     def _module_payload(self, info: ModuleInfo) -> dict:
         """Build one manifest entry (source or bytecode, plus source map)."""
         cfg = self.cfg
-        entry: dict = {
-            "orig": str(info.path),
-            "lazy": cfg.lazy_imports,
-            "is_pkg": info.is_init,
-        }
+        entry: dict = {"orig": str(info.path), "lazy": cfg.lazy_imports, "is_pkg": info.is_init}
         code = self._cached_code(info)
         if cfg.bytecode:
             try:
@@ -1438,29 +1375,10 @@ class Pinliner:
             if root_info is not None:
                 metadata = dict(root_info.metadata)
             metadata.setdefault("__version__", metadata.get("version", ""))
-        manifest = {
-            "modules": modules_payload,
-            "resources": resources,
-            "metadata": metadata,
-            "entry_point": cfg.entry_point,
-            "sourcemap": cfg.sourcemap,
-            "reload_support": cfg.reload_support,
-            "package": graph.root,
-            "generator": f"pinliner {__version__}",
-            "all_names": (graph.modules.get(graph.root).all_names if graph.modules.get(graph.root) else None),
-        }
+        manifest = {"modules": modules_payload, "resources": resources, "metadata": metadata, "entry_point": cfg.entry_point, "sourcemap": cfg.sourcemap, "reload_support": cfg.reload_support, "package": graph.root, "generator": f"pinliner {__version__}", "all_names": (graph.modules.get(graph.root).all_names if graph.modules.get(graph.root) else None)}
         if cfg.debug_mode:
             manifest["debug"] = True
-        body = (
-            json
-            .dumps(manifest, indent=None, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-            .replace(":null", ":None")
-            .replace(":true", ":True")
-            .replace(":false", ":False")
-            .replace("[null", "[None")
-            .replace("[true", "[True")
-            .replace("[false", "[False")
-        )
+        body = (json.dumps(manifest, indent=None, sort_keys=True, separators=(",", ":"), ensure_ascii=False).replace(":null", ":None").replace(":true", ":True").replace(":false", ":False").replace("[null", "[None").replace("[true", "[True").replace("[false", "[False"))
         if cfg.debug_mode:
             manifest["debug"] = True
         header = ""
@@ -1471,23 +1389,8 @@ class Pinliner:
             lic = self._extract_license(graph.modules[graph.root].source)
             if lic.strip() and any(k in lic.lower() for k in ("license", "copyright", "(c)", "spdx")):
                 license_header = lic + "\n\n"
-        docstring = (
-            '"""Consolidated single-file build of package '
-            + repr(graph.root)
-            + " (pinliner "
-            + __version__
-            + ')."""'
-            + "\n"
-        )
-        parts = [
-            header,
-            license_header,
-            docstring,
-            "_MANIFEST = ",
-            body,
-            "\n",
-            _RUNTIME,
-        ]
+        docstring = ('"""Consolidated single-file build of package ' + repr(graph.root) + " (pinliner " + __version__ + ')."""' + "\n")
+        parts = [header, license_header, docstring, "_MANIFEST = ", body, "\n", _RUNTIME]
         text = "".join(p for p in parts if p)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
@@ -1524,11 +1427,7 @@ class Pinliner:
         single = self._emit_py(tmp)
         target = out_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        compress = {
-            "deflate": zipfile.ZIP_DEFLATED,
-            "bzip2": zipfile.ZIP_BZIP2,
-            "lzma": zipfile.ZIP_LZMA,
-        }.get(cfg.compression, zipfile.ZIP_STORED)
+        compress = {"deflate": zipfile.ZIP_DEFLATED, "bzip2": zipfile.ZIP_BZIP2, "lzma": zipfile.ZIP_LZMA}.get(cfg.compression, zipfile.ZIP_STORED)
         ep = cfg.entry_point or f"{root}:main"
         main_shim = textwrap.dedent(f"""
             import sys, zipfile, os
@@ -1556,15 +1455,8 @@ class Pinliner:
         shutil.copy(single, pkg_dir / "__init__.py")
         distinfo = out_path.parent / "wheel_tmp" / f"{root}-{__version__}.dist-info"
         distinfo.mkdir(parents=True, exist_ok=True)
-        (distinfo / "METADATA").write_text(
-            f"Metadata-Version: 2.1\nName: {root}\nVersion: "
-            f"{self.graph.modules[graph.root].metadata.get('__version__', __version__) if graph.modules.get(graph.root) else __version__}\n",
-            encoding="utf-8",
-        )
-        (distinfo / "WHEEL").write_text(
-            "Wheel-Version: 1.0\nGenerator: pinliner\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-            encoding="utf-8",
-        )
+        (distinfo / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {root}\nVersion: " f"{self.graph.modules[graph.root].metadata.get('__version__', __version__) if graph.modules.get(graph.root) else __version__}\n", encoding="utf-8")
+        (distinfo / "WHEEL").write_text("Wheel-Version: 1.0\nGenerator: pinliner\nRoot-Is-Purelib: true\nTag: py3-none-any\n", encoding="utf-8")
         (distinfo / "RECORD").write_text("", encoding="utf-8")
         # zip it
         whl_path = out_path if str(out_path).endswith(".whl") else out_path.with_suffix(".whl")
@@ -1596,7 +1488,6 @@ class Pinliner:
         return out
 
     def _test_after(self, out: Path) -> None:
-        import subprocess
 
         snippet = self.cfg.test_after
         code = textwrap.dedent(snippet).strip()
@@ -1619,7 +1510,6 @@ class Pinliner:
 
     def watch(self) -> None:  # pragma: no cover
         """Rebuild whenever any input file changes."""
-        import subprocess
 
         last = None
         while True:
@@ -1650,17 +1540,8 @@ def consolidate(source, **kwargs) -> Path:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="consolidate",
-        description="Consolidate pure-Python packages into a single-file module.",
-    )
-    p.add_argument(
-        "source",
-        nargs="*",
-        default=None,
-        metavar="SOURCE",
-        help="package director(y/ies) or .py file(s) (default: current directory; extras become additional --packages roots)",
-    )
+    p = argparse.ArgumentParser(prog="consolidate", description="Consolidate pure-Python packages into a single-file module.")
+    p.add_argument("source", nargs="*", default=None, metavar="SOURCE", help="package director(y/ies) or .py file(s) (default: current directory; extras become additional --packages roots)")
     p.add_argument("-o", "--output", help="output file")
     p.add_argument("--packages", nargs="*", default=[], help="extra package roots to inline")
     p.add_argument("--include", nargs="*", default=(), help="fnmatch patterns of modules to include")
@@ -1716,15 +1597,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     fields = {f.name for f in dataclasses.fields(Config)}
     for key, value in data.items():
         if key in fields and value is not None:
-            if value is False and key in (
-                "strip_comments",
-                "strip_docstrings",
-                "compact",
-                "lazy_imports",
-                "preserve_metadata",
-                "warn_stdlib_shadow",
-                "keep_license_headers",
-            ):
+            if value is False and key in ("strip_comments", "strip_docstrings", "compact", "lazy_imports", "preserve_metadata", "warn_stdlib_shadow", "keep_license_headers"):
                 continue  # untouched default flags
             if value is True or value or isinstance(value, (list, tuple)):
                 setattr(cfg, key, value)

@@ -53,58 +53,21 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 __version__: str = "12.0.0"
 # --------------------------------------------------------------------------
 # constants mirrored from upstream src/index.js
 # --------------------------------------------------------------------------
 #: Themes accepted by ``-t/--theme`` (upstream v12).
-THEMES: tuple[str, ...] = (
-    "base",
-    "dark",
-    "default",
-    "forest",
-    "neutral",
-    "neo",
-    "neo-dark",
-    "redux",
-    "redux-dark",
-    "redux-color",
-    "redux-dark-color",
-    "null",
-)
+THEMES: tuple[str, ...] = ("base", "dark", "default", "forest", "neutral", "neo", "neo-dark", "redux", "redux-dark", "redux-color", "redux-dark-color", "null")
 #: PDF paper formats accepted by ``--pdf-paper-format`` (values in points).
-PAPER_FORMATS: dict[str, tuple[float, float]] = {
-    "Letter": (612.0, 792.0),
-    "Legal": (612.0, 1008.0),
-    "Tabloid": (792.0, 1224.0),
-    "Ledger": (1224.0, 792.0),
-    "A0": (2384.0, 3370.0),
-    "A1": (1684.0, 2384.0),
-    "A2": (1191.0, 1684.0),
-    "A3": (842.0, 1191.0),
-    "A4": (595.0, 842.0),
-    "A5": (420.0, 595.0),
-    "A6": (298.0, 420.0),
-}
+PAPER_FORMATS: dict[str, tuple[float, float]] = {"Letter": (612.0, 792.0), "Legal": (612.0, 1008.0), "Tabloid": (792.0, 1224.0), "Ledger": (1224.0, 792.0), "A0": (2384.0, 3370.0), "A1": (1684.0, 2384.0), "A2": (1191.0, 1684.0), "A3": (842.0, 1191.0), "A4": (595.0, 842.0), "A5": (420.0, 595.0), "A6": (298.0, 420.0)}
 #: Diagram types this renderer understands.
-SUPPORTED_DIAGRAMS: tuple[str, ...] = (
-    "flowchart",
-    "graph",
-    "sequenceDiagram",
-    "classDiagram",
-    "stateDiagram",
-    "stateDiagram-v2",
-    "erDiagram",
-    "pie",
-)
+SUPPORTED_DIAGRAMS: tuple[str, ...] = ("flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram", "stateDiagram-v2", "erDiagram", "pie")
 #: Outer margin (px) kept around every rendered diagram.
 DIAGRAM_MARGIN: float = 10.0
 
@@ -126,10 +89,7 @@ class UnsupportedDiagramError(MermaidParseError):
     def __init__(self, diagram_type: str) -> None:
         "Initialize the instance state from the supplied arguments."
         self.diagram_type = diagram_type
-        super().__init__(
-            f"Diagram type '{diagram_type}' is not supported by the "
-            "pure-Python renderer. Supported types: " + ", ".join(SUPPORTED_DIAGRAMS)
-        )
+        super().__init__(f"Diagram type '{diagram_type}' is not supported by the " "pure-Python renderer. Supported types: " + ", ".join(SUPPORTED_DIAGRAMS))
 
 
 # --------------------------------------------------------------------------
@@ -217,16 +177,7 @@ _UPPER_DIGIT = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$+=")
 
 def _is_cjk(ch: str) -> bool:
     cp = ord(ch)
-    return (
-        0x1100 <= cp <= 0x115F
-        or 0x2E80 <= cp <= 0xA4CF
-        or 0xAC00 <= cp <= 0xD7A3
-        or 0xF900 <= cp <= 0xFAFF
-        or 0xFE30 <= cp <= 0xFE4F
-        or 0xFF00 <= cp <= 0xFF60
-        or 0xFFE0 <= cp <= 0xFFE6
-        or 0x20000 <= cp <= 0x3FFFD
-    )
+    return (0x1100 <= cp <= 0x115F or 0x2E80 <= cp <= 0xA4CF or 0xAC00 <= cp <= 0xD7A3 or 0xF900 <= cp <= 0xFAFF or 0xFE30 <= cp <= 0xFE4F or 0xFF00 <= cp <= 0xFF60 or 0xFFE0 <= cp <= 0xFFE6 or 0x20000 <= cp <= 0x3FFFD)
 
 
 def char_width(ch: str, size: float, bold: bool = False) -> float:
@@ -318,71 +269,7 @@ def lines_size(lines: Sequence[str], size: float) -> tuple[float, float]:
 # --------------------------------------------------------------------------
 # colors
 # --------------------------------------------------------------------------
-_NAMED_COLORS: dict[str, str] = {
-    "black": "#000000",
-    "white": "#ffffff",
-    "red": "#ff0000",
-    "green": "#008000",
-    "lime": "#00ff00",
-    "blue": "#0000ff",
-    "yellow": "#ffff00",
-    "orange": "#ffa500",
-    "purple": "#800080",
-    "pink": "#ffc0cb",
-    "gray": "#808080",
-    "grey": "#808080",
-    "silver": "#c0c0c0",
-    "maroon": "#800000",
-    "olive": "#808000",
-    "navy": "#000080",
-    "teal": "#008080",
-    "aqua": "#00ffff",
-    "cyan": "#00ffff",
-    "fuchsia": "#ff00ff",
-    "magenta": "#ff00ff",
-    "brown": "#a52a2a",
-    "beige": "#f5f5dc",
-    "gold": "#ffd700",
-    "indigo": "#4b0082",
-    "ivory": "#fffff0",
-    "khaki": "#f0e68c",
-    "lavender": "#e6e6fa",
-    "linen": "#faf0e6",
-    "salmon": "#fa8072",
-    "sienna": "#a0522d",
-    "snow": "#fffafa",
-    "tan": "#d2b48c",
-    "thistle": "#d8bfd8",
-    "tomato": "#ff6347",
-    "turquoise": "#40e0d0",
-    "violet": "#ee82ee",
-    "wheat": "#f5deb3",
-    "azure": "#f0ffff",
-    "bisque": "#ffe4c4",
-    "coral": "#ff7f50",
-    "crimson": "#dc143c",
-    "darkblue": "#00008b",
-    "darkgreen": "#006400",
-    "darkred": "#8b0000",
-    "dimgray": "#696969",
-    "firebrick": "#b22222",
-    "gainsboro": "#dcdcdc",
-    "goldenrod": "#daa520",
-    "hotpink": "#ff69b4",
-    "lightblue": "#add8e6",
-    "lightgray": "#d3d3d3",
-    "lightgreen": "#90ee90",
-    "lightyellow": "#ffffe0",
-    "limegreen": "#32cd32",
-    "midnightblue": "#191970",
-    "orangered": "#ff4500",
-    "orchid": "#da70d6",
-    "plum": "#dda0dd",
-    "seagreen": "#2e8b57",
-    "skyblue": "#87ceeb",
-    "slategray": "#708090",
-    "steelblue": "#4682b4",
-}
+_NAMED_COLORS: dict[str, str] = {"black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000", "lime": "#00ff00", "blue": "#0000ff", "yellow": "#ffff00", "orange": "#ffa500", "purple": "#800080", "pink": "#ffc0cb", "gray": "#808080", "grey": "#808080", "silver": "#c0c0c0", "maroon": "#800000", "olive": "#808000", "navy": "#000080", "teal": "#008080", "aqua": "#00ffff", "cyan": "#00ffff", "fuchsia": "#ff00ff", "magenta": "#ff00ff", "brown": "#a52a2a", "beige": "#f5f5dc", "gold": "#ffd700", "indigo": "#4b0082", "ivory": "#fffff0", "khaki": "#f0e68c", "lavender": "#e6e6fa", "linen": "#faf0e6", "salmon": "#fa8072", "sienna": "#a0522d", "snow": "#fffafa", "tan": "#d2b48c", "thistle": "#d8bfd8", "tomato": "#ff6347", "turquoise": "#40e0d0", "violet": "#ee82ee", "wheat": "#f5deb3", "azure": "#f0ffff", "bisque": "#ffe4c4", "coral": "#ff7f50", "crimson": "#dc143c", "darkblue": "#00008b", "darkgreen": "#006400", "darkred": "#8b0000", "dimgray": "#696969", "firebrick": "#b22222", "gainsboro": "#dcdcdc", "goldenrod": "#daa520", "hotpink": "#ff69b4", "lightblue": "#add8e6", "lightgray": "#d3d3d3", "lightgreen": "#90ee90", "lightyellow": "#ffffe0", "limegreen": "#32cd32", "midnightblue": "#191970", "orangered": "#ff4500", "orchid": "#da70d6", "plum": "#dda0dd", "seagreen": "#2e8b57", "skyblue": "#87ceeb", "slategray": "#708090", "steelblue": "#4682b4"}
 _RGB_RE = re.compile(r"^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$")
 
 
@@ -471,231 +358,14 @@ class Theme:
     activation_fill: str = "#dddddd"
     label_box_fill: str = "#ececff"
     label_box_stroke: str = "#9370db"
-    pie_colors: tuple[str, ...] = (
-        "#6f42c1",
-        "#00cfce",
-        "#fa8f16",
-        "#5aa469",
-        "#967aa8",
-        "#f9db6d",
-        "#7fb7be",
-        "#d7263d",
-        "#a3d9ff",
-        "#865d36",
-        "#c3f584",
-        "#9e0031",
-    )
+    pie_colors: tuple[str, ...] = ("#6f42c1", "#00cfce", "#fa8f16", "#5aa469", "#967aa8", "#f9db6d", "#7fb7be", "#d7263d", "#a3d9ff", "#865d36", "#c3f584", "#9e0031")
 
 
 #: Per-theme overrides on top of :class:`Theme` defaults.
 # mermaid's "null" theme falls back to built-in defaults
-_THEME_OVERRIDES: dict[str, dict[str, Any]] = {
-    "default": {},
-    "null": {},
-    "neutral": {
-        "node_fill": "#f6f6f6",
-        "node_stroke": "#999999",
-        "cluster_fill": "rgba(246, 246, 246, 0.5)",
-        "cluster_stroke": "#999999",
-        "actor_fill": "#f6f6f6",
-        "actor_stroke": "#999999",
-        "label_box_fill": "#f6f6f6",
-    },
-    "base": {
-        "node_fill": "#efefef",
-        "node_stroke": "#9a9a9a",
-        "cluster_fill": "rgba(239, 239, 239, 0.5)",
-        "cluster_stroke": "#9a9a9a",
-        "actor_fill": "#efefef",
-        "actor_stroke": "#9a9a9a",
-        "edge_label_bg": "#ffffff",
-    },
-    "dark": {
-        "background": "#14161f",
-        "node_fill": "#1f2024",
-        "node_stroke": "#9370db",
-        "node_text": "#e8e8f0",
-        "edge_stroke": "#c8c8d4",
-        "edge_text": "#e8e8f0",
-        "edge_label_bg": "#14161f",
-        "cluster_fill": "rgba(31, 32, 36, 0.6)",
-        "cluster_stroke": "#6f6f9d",
-        "cluster_text": "#e8e8f0",
-        "text_color": "#e8e8f0",
-        "note_fill": "#4a4a33",
-        "note_text": "#e8e8f0",
-        "note_stroke": "#777755",
-        "actor_fill": "#1f2024",
-        "actor_stroke": "#9370db",
-        "actor_text": "#e8e8f0",
-        "signal_color": "#c8c8d4",
-        "signal_text": "#e8e8f0",
-        "loop_text": "#9db4ff",
-        "activation_fill": "#3a3a44",
-        "label_box_fill": "#1f2024",
-        "label_box_stroke": "#6f6f9d",
-    },
-    "forest": {
-        "node_fill": "#cde498",
-        "node_stroke": "#13540c",
-        "node_text": "#1f3905",
-        "edge_stroke": "#576d41",
-        "edge_text": "#1f3905",
-        "edge_label_bg": "#ffffff",
-        "cluster_fill": "rgba(205, 228, 152, 0.5)",
-        "cluster_stroke": "#62933f",
-        "cluster_text": "#1f3905",
-        "text_color": "#1f3905",
-        "note_fill": "#d9e8b5",
-        "note_stroke": "#8a9a5b",
-        "actor_fill": "#cde498",
-        "actor_stroke": "#13540c",
-        "actor_text": "#1f3905",
-        "signal_color": "#576d41",
-        "signal_text": "#1f3905",
-        "loop_text": "#13540c",
-        "label_box_fill": "#cde498",
-        "label_box_stroke": "#62933f",
-    },
-    "neo": {
-        "node_fill": "#eef2ff",
-        "node_stroke": "#3b82f6",
-        "node_text": "#1e293b",
-        "edge_stroke": "#64748b",
-        "edge_text": "#1e293b",
-        "cluster_fill": "rgba(238, 242, 255, 0.5)",
-        "cluster_stroke": "#93a5f0",
-        "cluster_text": "#1e293b",
-        "text_color": "#1e293b",
-        "actor_fill": "#eef2ff",
-        "actor_stroke": "#3b82f6",
-        "signal_color": "#64748b",
-        "loop_text": "#2563eb",
-        "label_box_fill": "#eef2ff",
-        "label_box_stroke": "#3b82f6",
-    },
-    "neo-dark": {
-        "background": "#0f172a",
-        "node_fill": "#1e293b",
-        "node_stroke": "#38bdf8",
-        "node_text": "#e2e8f0",
-        "edge_stroke": "#94a3b8",
-        "edge_text": "#e2e8f0",
-        "edge_label_bg": "#0f172a",
-        "cluster_fill": "rgba(30, 41, 59, 0.6)",
-        "cluster_stroke": "#38bdf8",
-        "cluster_text": "#e2e8f0",
-        "text_color": "#e2e8f0",
-        "actor_fill": "#1e293b",
-        "actor_stroke": "#38bdf8",
-        "actor_text": "#e2e8f0",
-        "signal_color": "#94a3b8",
-        "signal_text": "#e2e8f0",
-        "loop_text": "#7dd3fc",
-        "activation_fill": "#334155",
-        "label_box_fill": "#1e293b",
-        "label_box_stroke": "#38bdf8",
-    },
-    "redux": {
-        "node_fill": "#f3e8ff",
-        "node_stroke": "#764abc",
-        "node_text": "#2a1a4a",
-        "edge_stroke": "#8a7fa8",
-        "edge_text": "#2a1a4a",
-        "cluster_fill": "rgba(243, 232, 255, 0.5)",
-        "cluster_stroke": "#a98bd4",
-        "cluster_text": "#2a1a4a",
-        "text_color": "#2a1a4a",
-        "actor_fill": "#f3e8ff",
-        "actor_stroke": "#764abc",
-        "actor_text": "#2a1a4a",
-        "signal_color": "#8a7fa8",
-        "loop_text": "#764abc",
-        "label_box_fill": "#f3e8ff",
-        "label_box_stroke": "#764abc",
-    },
-    "redux-dark": {
-        "background": "#1b1b23",
-        "node_fill": "#2d2d44",
-        "node_stroke": "#b57bee",
-        "node_text": "#efe6ff",
-        "edge_stroke": "#8f8fb0",
-        "edge_text": "#efe6ff",
-        "edge_label_bg": "#1b1b23",
-        "cluster_fill": "rgba(45, 45, 68, 0.6)",
-        "cluster_stroke": "#b57bee",
-        "cluster_text": "#efe6ff",
-        "text_color": "#efe6ff",
-        "actor_fill": "#2d2d44",
-        "actor_stroke": "#b57bee",
-        "actor_text": "#efe6ff",
-        "signal_color": "#8f8fb0",
-        "signal_text": "#efe6ff",
-        "loop_text": "#c9a4ff",
-        "activation_fill": "#3d3d58",
-        "label_box_fill": "#2d2d44",
-        "label_box_stroke": "#b57bee",
-    },
-    "redux-color": {
-        "node_fill": "#ede7f6",
-        "node_stroke": "#5e35b1",
-        "node_text": "#311b92",
-        "edge_stroke": "#5e35b1",
-        "cluster_fill": "rgba(237, 230, 246, 0.5)",
-        "cluster_stroke": "#7e57c2",
-        "actor_fill": "#ede7f6",
-        "actor_stroke": "#5e35b1",
-        "label_box_fill": "#ede7f6",
-        "label_box_stroke": "#5e35b1",
-    },
-    "redux-dark-color": {
-        "background": "#17151e",
-        "node_fill": "#292536",
-        "node_stroke": "#7e57c2",
-        "node_text": "#ede7f6",
-        "edge_stroke": "#9f94c9",
-        "edge_text": "#ede7f6",
-        "edge_label_bg": "#17151e",
-        "cluster_fill": "rgba(41, 37, 54, 0.6)",
-        "cluster_stroke": "#7e57c2",
-        "cluster_text": "#ede7f6",
-        "text_color": "#ede7f6",
-        "actor_fill": "#292536",
-        "actor_stroke": "#7e57c2",
-        "actor_text": "#ede7f6",
-        "signal_color": "#9f94c9",
-        "signal_text": "#ede7f6",
-        "activation_fill": "#3a3450",
-        "label_box_fill": "#292536",
-        "label_box_stroke": "#7e57c2",
-    },
-}
+_THEME_OVERRIDES: dict[str, dict[str, Any]] = {"default": {}, "null": {}, "neutral": {"node_fill": "#f6f6f6", "node_stroke": "#999999", "cluster_fill": "rgba(246, 246, 246, 0.5)", "cluster_stroke": "#999999", "actor_fill": "#f6f6f6", "actor_stroke": "#999999", "label_box_fill": "#f6f6f6"}, "base": {"node_fill": "#efefef", "node_stroke": "#9a9a9a", "cluster_fill": "rgba(239, 239, 239, 0.5)", "cluster_stroke": "#9a9a9a", "actor_fill": "#efefef", "actor_stroke": "#9a9a9a", "edge_label_bg": "#ffffff"}, "dark": {"background": "#14161f", "node_fill": "#1f2024", "node_stroke": "#9370db", "node_text": "#e8e8f0", "edge_stroke": "#c8c8d4", "edge_text": "#e8e8f0", "edge_label_bg": "#14161f", "cluster_fill": "rgba(31, 32, 36, 0.6)", "cluster_stroke": "#6f6f9d", "cluster_text": "#e8e8f0", "text_color": "#e8e8f0", "note_fill": "#4a4a33", "note_text": "#e8e8f0", "note_stroke": "#777755", "actor_fill": "#1f2024", "actor_stroke": "#9370db", "actor_text": "#e8e8f0", "signal_color": "#c8c8d4", "signal_text": "#e8e8f0", "loop_text": "#9db4ff", "activation_fill": "#3a3a44", "label_box_fill": "#1f2024", "label_box_stroke": "#6f6f9d"}, "forest": {"node_fill": "#cde498", "node_stroke": "#13540c", "node_text": "#1f3905", "edge_stroke": "#576d41", "edge_text": "#1f3905", "edge_label_bg": "#ffffff", "cluster_fill": "rgba(205, 228, 152, 0.5)", "cluster_stroke": "#62933f", "cluster_text": "#1f3905", "text_color": "#1f3905", "note_fill": "#d9e8b5", "note_stroke": "#8a9a5b", "actor_fill": "#cde498", "actor_stroke": "#13540c", "actor_text": "#1f3905", "signal_color": "#576d41", "signal_text": "#1f3905", "loop_text": "#13540c", "label_box_fill": "#cde498", "label_box_stroke": "#62933f"}, "neo": {"node_fill": "#eef2ff", "node_stroke": "#3b82f6", "node_text": "#1e293b", "edge_stroke": "#64748b", "edge_text": "#1e293b", "cluster_fill": "rgba(238, 242, 255, 0.5)", "cluster_stroke": "#93a5f0", "cluster_text": "#1e293b", "text_color": "#1e293b", "actor_fill": "#eef2ff", "actor_stroke": "#3b82f6", "signal_color": "#64748b", "loop_text": "#2563eb", "label_box_fill": "#eef2ff", "label_box_stroke": "#3b82f6"}, "neo-dark": {"background": "#0f172a", "node_fill": "#1e293b", "node_stroke": "#38bdf8", "node_text": "#e2e8f0", "edge_stroke": "#94a3b8", "edge_text": "#e2e8f0", "edge_label_bg": "#0f172a", "cluster_fill": "rgba(30, 41, 59, 0.6)", "cluster_stroke": "#38bdf8", "cluster_text": "#e2e8f0", "text_color": "#e2e8f0", "actor_fill": "#1e293b", "actor_stroke": "#38bdf8", "actor_text": "#e2e8f0", "signal_color": "#94a3b8", "signal_text": "#e2e8f0", "loop_text": "#7dd3fc", "activation_fill": "#334155", "label_box_fill": "#1e293b", "label_box_stroke": "#38bdf8"}, "redux": {"node_fill": "#f3e8ff", "node_stroke": "#764abc", "node_text": "#2a1a4a", "edge_stroke": "#8a7fa8", "edge_text": "#2a1a4a", "cluster_fill": "rgba(243, 232, 255, 0.5)", "cluster_stroke": "#a98bd4", "cluster_text": "#2a1a4a", "text_color": "#2a1a4a", "actor_fill": "#f3e8ff", "actor_stroke": "#764abc", "actor_text": "#2a1a4a", "signal_color": "#8a7fa8", "loop_text": "#764abc", "label_box_fill": "#f3e8ff", "label_box_stroke": "#764abc"}, "redux-dark": {"background": "#1b1b23", "node_fill": "#2d2d44", "node_stroke": "#b57bee", "node_text": "#efe6ff", "edge_stroke": "#8f8fb0", "edge_text": "#efe6ff", "edge_label_bg": "#1b1b23", "cluster_fill": "rgba(45, 45, 68, 0.6)", "cluster_stroke": "#b57bee", "cluster_text": "#efe6ff", "text_color": "#efe6ff", "actor_fill": "#2d2d44", "actor_stroke": "#b57bee", "actor_text": "#efe6ff", "signal_color": "#8f8fb0", "signal_text": "#efe6ff", "loop_text": "#c9a4ff", "activation_fill": "#3d3d58", "label_box_fill": "#2d2d44", "label_box_stroke": "#b57bee"}, "redux-color": {"node_fill": "#ede7f6", "node_stroke": "#5e35b1", "node_text": "#311b92", "edge_stroke": "#5e35b1", "cluster_fill": "rgba(237, 230, 246, 0.5)", "cluster_stroke": "#7e57c2", "actor_fill": "#ede7f6", "actor_stroke": "#5e35b1", "label_box_fill": "#ede7f6", "label_box_stroke": "#5e35b1"}, "redux-dark-color": {"background": "#17151e", "node_fill": "#292536", "node_stroke": "#7e57c2", "node_text": "#ede7f6", "edge_stroke": "#9f94c9", "edge_text": "#ede7f6", "edge_label_bg": "#17151e", "cluster_fill": "rgba(41, 37, 54, 0.6)", "cluster_stroke": "#7e57c2", "cluster_text": "#ede7f6", "text_color": "#ede7f6", "actor_fill": "#292536", "actor_stroke": "#7e57c2", "actor_text": "#ede7f6", "signal_color": "#9f94c9", "signal_text": "#ede7f6", "activation_fill": "#3a3450", "label_box_fill": "#292536", "label_box_stroke": "#7e57c2"}}
 #: ``themeVariables`` keys (camelCase, like mermaid) mapped to Theme fields.
-_THEME_VARIABLE_MAP: dict[str, str] = {
-    "background": "background",
-    "fontFamily": "font_family",
-    "fontSize": "font_size",
-    "primaryColor": "node_fill",
-    "primaryBorderColor": "node_stroke",
-    "primaryTextColor": "node_text",
-    "lineColor": "edge_stroke",
-    "edgeLabelBackground": "edge_label_bg",
-    "clusterBkg": "cluster_fill",
-    "clusterBorder": "cluster_stroke",
-    "textColor": "text_color",
-    "noteBkgColor": "note_fill",
-    "noteBorderColor": "note_stroke",
-    "noteTextColor": "note_text",
-    "actorBkg": "actor_fill",
-    "actorBorder": "actor_stroke",
-    "actorTextColor": "actor_text",
-    "signalColor": "signal_color",
-    "signalTextColor": "signal_text",
-    "loopTextColor": "loop_text",
-    "labelBoxBkgColor": "label_box_fill",
-    "labelBoxBorderColor": "label_box_stroke",
-    "activationBkgColor": "activation_fill",
-}
+_THEME_VARIABLE_MAP: dict[str, str] = {"background": "background", "fontFamily": "font_family", "fontSize": "font_size", "primaryColor": "node_fill", "primaryBorderColor": "node_stroke", "primaryTextColor": "node_text", "lineColor": "edge_stroke", "edgeLabelBackground": "edge_label_bg", "clusterBkg": "cluster_fill", "clusterBorder": "cluster_stroke", "textColor": "text_color", "noteBkgColor": "note_fill", "noteBorderColor": "note_stroke", "noteTextColor": "note_text", "actorBkg": "actor_fill", "actorBorder": "actor_stroke", "actorTextColor": "actor_text", "signalColor": "signal_color", "signalTextColor": "signal_text", "loopTextColor": "loop_text", "labelBoxBkgColor": "label_box_fill", "labelBoxBorderColor": "label_box_stroke", "activationBkgColor": "activation_fill"}
 
 
 def get_theme(name: str | None, theme_variables: dict[str, Any] | None = None) -> Theme:
@@ -717,22 +387,7 @@ def get_theme(name: str | None, theme_variables: dict[str, Any] | None = None) -
 # --------------------------------------------------------------------------
 Pt: TypeAlias = tuple[float, float]
 #: Shape names understood by :func:`shape_prims`.
-NODE_SHAPES: tuple[str, ...] = (
-    "rect",
-    "rounded",
-    "stadium",
-    "circle",
-    "double_circle",
-    "rhombus",
-    "hexagon",
-    "para",
-    "para_alt",
-    "trapezoid",
-    "trapezoid_alt",
-    "cylinder",
-    "subroutine",
-    "asym",
-)
+NODE_SHAPES: tuple[str, ...] = ("rect", "rounded", "stadium", "circle", "double_circle", "rhombus", "hexagon", "para", "para_alt", "trapezoid", "trapezoid_alt", "cylinder", "subroutine", "asym")
 
 
 @dataclass
@@ -826,67 +481,24 @@ def with_margin(canvas: Canvas, margin: float) -> Canvas:
 # --------------------------------------------------------------------------
 # text helper
 # --------------------------------------------------------------------------
-def center_text(
-    cx: float,
-    cy: float,
-    lines: Sequence[str],
-    size: float,
-    color: str,
-    bold: bool = False,
-    cls: str = "label",
-    eid: str | None = None,
-) -> Prim:
+def center_text(cx: float, cy: float, lines: Sequence[str], size: float, color: str, bold: bool = False, cls: str = "label", eid: str | None = None) -> Prim:
     """A centered text block whose middle is ``(cx, cy)``."""
     total_h = len(lines) * size * LINE_H
-    return Prim(
-        kind="text",
-        x=cx,
-        y=cy - total_h / 2,
-        lines=tuple(lines),
-        size=size,
-        anchor="middle",
-        color=color,
-        bold=bold,
-        cls=cls,
-        eid=eid,
-    )
+    return Prim(kind="text", x=cx, y=cy - total_h / 2, lines=tuple(lines), size=size, anchor="middle", color=color, bold=bold, cls=cls, eid=eid)
 
 
-def left_text(
-    x: float, y_top: float, lines: Sequence[str], size: float, color: str, bold: bool = False, cls: str = "label"
-) -> Prim:
+def left_text(x: float, y_top: float, lines: Sequence[str], size: float, color: str, bold: bool = False, cls: str = "label") -> Prim:
     """A left-aligned text block starting at ``(x, y_top)``."""
-    return Prim(
-        kind="text", x=x, y=y_top, lines=tuple(lines), size=size, anchor="start", color=color, bold=bold, cls=cls
-    )
+    return Prim(kind="text", x=x, y=y_top, lines=tuple(lines), size=size, anchor="start", color=color, bold=bold, cls=cls)
 
 
 # --------------------------------------------------------------------------
 # node shapes
 # --------------------------------------------------------------------------
-def shape_prims(
-    shape: str,
-    cx: float,
-    cy: float,
-    w: float,
-    h: float,
-    fill: str | None,
-    stroke: str | None,
-    stroke_width: float = 1.0,
-    dash: tuple[float, ...] | None = None,
-    cls: str = "node",
-    eid: str | None = None,
-) -> list[Prim]:
+def shape_prims(shape: str, cx: float, cy: float, w: float, h: float, fill: str | None, stroke: str | None, stroke_width: float = 1.0, dash: tuple[float, ...] | None = None, cls: str = "node", eid: str | None = None) -> list[Prim]:
     """Build the outline primitives for a node of the given shape."""
     x, y = cx - w / 2, cy - h / 2
-    kw: dict[str, Any] = {
-        "fill": fill,
-        "stroke": stroke,
-        "stroke_width": stroke_width,
-        "dash": dash,
-        "cls": cls,
-        "eid": eid,
-    }
+    kw: dict[str, Any] = {"fill": fill, "stroke": stroke, "stroke_width": stroke_width, "dash": dash, "cls": cls, "eid": eid}
 
     def rect(r: float) -> list[Prim]:
         return [Prim(kind="rect", x=x, y=y, w=w, h=h, rx=r, **kw)]
@@ -900,21 +512,7 @@ def shape_prims(
     if shape == "circle":
         return [Prim(kind="ellipse", x=cx, y=cy, rx=w / 2, ry=h / 2, **kw)]
     if shape == "double_circle":
-        return [
-            Prim(kind="ellipse", x=cx, y=cy, rx=w / 2, ry=h / 2, **kw),
-            Prim(
-                kind="ellipse",
-                x=cx,
-                y=cy,
-                rx=max(1.0, w / 2 - 5),
-                ry=max(1.0, h / 2 - 5),
-                fill=None,
-                stroke=stroke,
-                stroke_width=stroke_width,
-                dash=dash,
-                cls=cls,
-            ),
-        ]
+        return [Prim(kind="ellipse", x=cx, y=cy, rx=w / 2, ry=h / 2, **kw), Prim(kind="ellipse", x=cx, y=cy, rx=max(1.0, w / 2 - 5), ry=max(1.0, h / 2 - 5), fill=None, stroke=stroke, stroke_width=stroke_width, dash=dash, cls=cls)]
     if shape == "rhombus":
         pts = ((cx, y), (x + w, cy), (cx, y + h), (x, cy))
         return [Prim(kind="polygon", pts=pts, **kw)]
@@ -940,34 +538,14 @@ def shape_prims(
     if shape == "cylinder":
         ry = min(8.0, h * 0.15)
         body = Prim(kind="rect", x=x, y=y + ry, w=w, h=max(1.0, h - 2 * ry), fill=fill, stroke=None, cls=cls)
-        left = Prim(
-            kind="polyline", pts=((x, y + ry), (x, y + h - ry)), stroke=stroke, stroke_width=stroke_width, cls=cls
-        )
-        right = Prim(
-            kind="polyline",
-            pts=((x + w, y + ry), (x + w, y + h - ry)),
-            stroke=stroke,
-            stroke_width=stroke_width,
-            cls=cls,
-        )
+        left = Prim(kind="polyline", pts=((x, y + ry), (x, y + h - ry)), stroke=stroke, stroke_width=stroke_width, cls=cls)
+        right = Prim(kind="polyline", pts=((x + w, y + ry), (x + w, y + h - ry)), stroke=stroke, stroke_width=stroke_width, cls=cls)
         top = Prim(kind="ellipse", x=cx, y=y + ry, rx=w / 2, ry=ry, **kw)
         bottom = Prim(kind="ellipse", x=cx, y=y + h - ry, rx=w / 2, ry=ry, **kw)
         return [body, left, right, top, bottom]
     if shape == "subroutine":
         ins = min(8.0, w * 0.12)
-        return [
-            Prim(kind="rect", x=x, y=y, w=w, h=h, rx=0.0, **kw),
-            Prim(
-                kind="polyline", pts=((x + ins, y), (x + ins, y + h)), stroke=stroke, stroke_width=stroke_width, cls=cls
-            ),
-            Prim(
-                kind="polyline",
-                pts=((x + w - ins, y), (x + w - ins, y + h)),
-                stroke=stroke,
-                stroke_width=stroke_width,
-                cls=cls,
-            ),
-        ]
+        return [Prim(kind="rect", x=x, y=y, w=w, h=h, rx=0.0, **kw), Prim(kind="polyline", pts=((x + ins, y), (x + ins, y + h)), stroke=stroke, stroke_width=stroke_width, cls=cls), Prim(kind="polyline", pts=((x + w - ins, y), (x + w - ins, y + h)), stroke=stroke, stroke_width=stroke_width, cls=cls)]
     if shape == "asym":
         ins = min(24.0, w * 0.3)
         pts = ((x, y), (x + w - ins, y), (x + w, cy), (x + w - ins, y + h), (x, y + h))
@@ -1013,28 +591,11 @@ def arrowhead(p_from: Pt, p_to: Pt, kind: str, color: str, size: float = 10.5) -
         a = (p_to[0] - ux * L, p_to[1] - uy * L)
         b = (p_to[0] - ux * L * 0.45 + px * W, p_to[1] - uy * L * 0.45 + py * W)
         c = (p_to[0] - ux * L * 0.45 - px * W, p_to[1] - uy * L * 0.45 - py * W)
-        return Prim(
-            kind="polygon",
-            pts=(a, b, p_to, c),
-            fill=color if kind == "diamond_fill" else "white",
-            stroke=color,
-            stroke_width=1.3,
-            cls="arrowHead",
-        )
+        return Prim(kind="polygon", pts=(a, b, p_to, c), fill=color if kind == "diamond_fill" else "white", stroke=color, stroke_width=1.3, cls="arrowHead")
     if kind in ("circle_fill", "circle_hollow", "dot"):
         r = size * 0.4
         center = (p_to[0] - ux * r, p_to[1] - uy * r)
-        return Prim(
-            kind="ellipse",
-            x=center[0],
-            y=center[1],
-            rx=r,
-            ry=r,
-            fill=color if kind != "circle_hollow" else "white",
-            stroke=color,
-            stroke_width=1.2,
-            cls="arrowHead",
-        )
+        return Prim(kind="ellipse", x=center[0], y=center[1], rx=r, ry=r, fill=color if kind != "circle_hollow" else "white", stroke=color, stroke_width=1.2, cls="arrowHead")
     return None
 
 
@@ -1053,10 +614,7 @@ def crosshead(p_from: Pt, p_to: Pt, color: str, size: float = 10.5) -> list[Prim
     b = (c[0] - px * W, c[1] - py * W)
     d = (c[0] + ux * W, c[1] + uy * W)
     e = (c[0] - ux * W, c[1] - uy * W)
-    return [
-        Prim(kind="polyline", pts=(a, b), stroke=color, stroke_width=1.8),
-        Prim(kind="polyline", pts=(d, e), stroke=color, stroke_width=1.8),
-    ]
+    return [Prim(kind="polyline", pts=(a, b), stroke=color, stroke_width=1.8), Prim(kind="polyline", pts=(d, e), stroke=color, stroke_width=1.8)]
 
 
 # --------------------------------------------------------------------------
@@ -1234,17 +792,7 @@ def _prim_svg(p: Prim) -> str:
     return ""
 
 
-def canvas_to_svg(
-    canvas: Canvas,
-    *,
-    background: str | None = "white",
-    svg_id: str = "my-svg",
-    css: str | None = None,
-    font_family: str = '"trebuchet ms", verdana, arial, sans-serif',
-    size: int | None = None,
-    title: str | None = None,
-    desc: str | None = None,
-) -> str:
+def canvas_to_svg(canvas: Canvas, *, background: str | None = "white", svg_id: str = "my-svg", css: str | None = None, font_family: str = '"trebuchet ms", verdana, arial, sans-serif', size: int | None = None, title: str | None = None, desc: str | None = None) -> str:
     """Serialize a :class:`Canvas` to an SVG string."""
     W, H = canvas.w, canvas.h
     attrs = ['xmlns="http://www.w3.org/2000/svg"', f'width="{_num(W)}"']
@@ -1314,29 +862,12 @@ def _rounded_rect_ops(x: float, y: float, w: float, h: float, r: float) -> list[
     if r <= 0.01:
         return [f"{x:.2f} {y:.2f} {w:.2f} {h:.2f} re"]
     k = r * _KAPPA
-    return [
-        f"{x + r:.2f} {y:.2f} m",
-        f"{x + w - r:.2f} {y:.2f} l",
-        f"{x + w - r + k:.2f} {y:.2f} {x + w:.2f} {y + r - k:.2f} {x + w:.2f} {y + r:.2f} c",
-        f"{x + w:.2f} {y + h - r:.2f} l",
-        f"{x + w:.2f} {y + h - r + k:.2f} {x + w - r + k:.2f} {y + h:.2f} {x + w - r:.2f} {y + h:.2f} c",
-        f"{x + r:.2f} {y + h:.2f} l",
-        f"{x + r - k:.2f} {y + h:.2f} {x:.2f} {y + h - r + k:.2f} {x:.2f} {y + h - r:.2f} c",
-        f"{x:.2f} {y + r:.2f} l",
-        f"{x:.2f} {y + r - k:.2f} {x + r - k:.2f} {y:.2f} {x + r:.2f} {y:.2f} c",
-        "h",
-    ]
+    return [f"{x + r:.2f} {y:.2f} m", f"{x + w - r:.2f} {y:.2f} l", f"{x + w - r + k:.2f} {y:.2f} {x + w:.2f} {y + r - k:.2f} {x + w:.2f} {y + r:.2f} c", f"{x + w:.2f} {y + h - r:.2f} l", f"{x + w:.2f} {y + h - r + k:.2f} {x + w - r + k:.2f} {y + h:.2f} {x + w - r:.2f} {y + h:.2f} c", f"{x + r:.2f} {y + h:.2f} l", f"{x + r - k:.2f} {y + h:.2f} {x:.2f} {y + h - r + k:.2f} {x:.2f} {y + h - r:.2f} c", f"{x:.2f} {y + r:.2f} l", f"{x:.2f} {y + r - k:.2f} {x + r - k:.2f} {y:.2f} {x + r:.2f} {y:.2f} c", "h"]
 
 
 def _ellipse_ops(cx: float, cy: float, rx: float, ry: float) -> list[str]:
     kx, ky = rx * _KAPPA, ry * _KAPPA
-    return [
-        f"{cx + rx:.2f} {cy:.2f} m",
-        f"{cx + rx:.2f} {cy + ky:.2f} {cx + kx:.2f} {cy + ry:.2f} {cx:.2f} {cy + ry:.2f} c",
-        f"{cx - kx:.2f} {cy + ry:.2f} {cx - rx:.2f} {cy + ky:.2f} {cx - rx:.2f} {cy:.2f} c",
-        f"{cx - rx:.2f} {cy - ky:.2f} {cx - kx:.2f} {cy - ry:.2f} {cx:.2f} {cy - ry:.2f} c",
-        f"{cx + kx:.2f} {cy - ry:.2f} {cx + rx:.2f} {cy - ky:.2f} {cx + rx:.2f} {cy:.2f} c",
-    ]
+    return [f"{cx + rx:.2f} {cy:.2f} m", f"{cx + rx:.2f} {cy + ky:.2f} {cx + kx:.2f} {cy + ry:.2f} {cx:.2f} {cy + ry:.2f} c", f"{cx - kx:.2f} {cy + ry:.2f} {cx - rx:.2f} {cy + ky:.2f} {cx - rx:.2f} {cy:.2f} c", f"{cx - rx:.2f} {cy - ky:.2f} {cx - kx:.2f} {cy - ry:.2f} {cx:.2f} {cy - ry:.2f} c", f"{cx + kx:.2f} {cy - ry:.2f} {cx + rx:.2f} {cy - ky:.2f} {cx + rx:.2f} {cy:.2f} c"]
 
 
 def _paint_op(prim: Prim) -> str:
@@ -1348,9 +879,7 @@ def _paint_op(prim: Prim) -> str:
     return "S"
 
 
-def canvas_to_pdf(
-    canvas: Canvas, *, background: str | None = "white", paper: str | None = None, size: int | None = None
-) -> bytes:
+def canvas_to_pdf(canvas: Canvas, *, background: str | None = "white", paper: str | None = None, size: int | None = None) -> bytes:
     """Serialize a :class:`Canvas` to a single-page PDF file."""
 
     px2pt = 0.75  # CSS px (1/96 in) to PDF points (1/72 in)
@@ -1474,16 +1003,12 @@ def canvas_to_pdf(
     num_stream = 4
     num_f1 = 5
     num_f2 = 6
-    gs_names: list[tuple[str, float]] = sorted(
-        ((name, opacity) for opacity, name in gstates.items()), key=lambda kv: kv[0]
-    )
+    gs_names: list[tuple[str, float]] = sorted(((name, opacity) for opacity, name in gstates.items()), key=lambda kv: kv[0])
     gs_num: dict[str, int] = {name: 7 + i for i, (name, _key) in enumerate(gs_names)}
     objects: dict[int, bytes] = {}
     objects[num_catalog] = b"<< /Type /Catalog /Pages " + str(num_pages).encode() + b" 0 R >>"
     objects[num_pages] = b"<< /Type /Pages /Kids [" + str(num_page).encode() + b" 0 R] /Count 1 >>"
-    objects[num_stream] = (
-        b"<< /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\nstream\n" + stream + b"\nendstream"
-    )
+    objects[num_stream] = (b"<< /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\nstream\n" + stream + b"\nendstream")
     objects[num_f1] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     objects[num_f2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
     for name, key in gs_names:
@@ -1497,17 +1022,7 @@ def canvas_to_pdf(
     res_parts.append(b" >>")
     resources = b"".join(res_parts)
     # rebuild the page object now that resources is final
-    objects[num_page] = (
-        b"<< /Type /Page /Parent "
-        + str(num_pages).encode()
-        + b" 0 R /MediaBox [0 0 "
-        + f"{page_w:.2f} {page_h:.2f}".encode()
-        + b"] /Resources "
-        + resources
-        + b" /Contents "
-        + str(num_stream).encode()
-        + b" 0 R >>"
-    )
+    objects[num_page] = (b"<< /Type /Page /Parent " + str(num_pages).encode() + b" 0 R /MediaBox [0 0 " + f"{page_w:.2f} {page_h:.2f}".encode() + b"] /Resources " + resources + b" /Contents " + str(num_stream).encode() + b" 0 R >>")
     total = max(objects)
     out = bytearray()
     out += b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
@@ -1521,15 +1036,7 @@ def canvas_to_pdf(
     out += b"0000000000 65535 f \n"
     for i in range(1, total + 1):
         out += f"{offsets[i]:010d} 00000 n \n".encode()
-    out += (
-        b"trailer\n<< /Size "
-        + str(n).encode()
-        + b" /Root "
-        + str(num_catalog).encode()
-        + b" 0 R >>\nstartxref\n"
-        + str(xref_pos).encode()
-        + b"\n%%EOF\n"
-    )
+    out += (b"trailer\n<< /Size " + str(n).encode() + b" /Root " + str(num_catalog).encode() + b" 0 R >>\nstartxref\n" + str(xref_pos).encode() + b"\n%%EOF\n")
     return bytes(out)
 
 
@@ -1540,29 +1047,8 @@ def canvas_to_pdf(
 # Debian/Ubuntu
 # Arch/Fedora
 # macOS
-_FONT_CANDIDATES: tuple[str, ...] = (
-    "/system/fonts/Roboto-Regular.ttf",
-    "/system/fonts/DroidSans.ttf",
-    "/system/fonts/NotoSans-Regular.ttf",
-    "/system/fonts/NotoSansSC-Regular.otf",
-    "/system/fonts/NotoSansCJK-Regular.ttc",
-    "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/data/data/com.termux/files/usr/share/fonts/TTF/Tinos-Regular.ttf",
-    "/data/data/com.termux/files/usr/share/fonts/TTF/Roboto-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-)
-_FONT_GLOBS: tuple[tuple[str, str], ...] = (
-    ("/usr/share/fonts", "**/DejaVuSans.ttf"),
-    ("/usr/share/fonts", "**/NotoSans-Regular.ttf"),
-    ("/usr/share/fonts", "**/NotoSansSC-Regular.ttf"),
-    ("/usr/share/fonts", "**/LiberationSans-Regular.ttf"),
-)
+_FONT_CANDIDATES: tuple[str, ...] = ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/NotoSansSC-Regular.otf", "/system/fonts/NotoSansCJK-Regular.ttc", "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf", "/data/data/com.termux/files/usr/share/fonts/TTF/Tinos-Regular.ttf", "/data/data/com.termux/files/usr/share/fonts/TTF/Roboto-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf", "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf")
+_FONT_GLOBS: tuple[tuple[str, str], ...] = (("/usr/share/fonts", "**/DejaVuSans.ttf"), ("/usr/share/fonts", "**/NotoSans-Regular.ttf"), ("/usr/share/fonts", "**/NotoSansSC-Regular.ttf"), ("/usr/share/fonts", "**/LiberationSans-Regular.ttf"))
 
 
 def _font_candidates(bold: bool) -> list[str]:
@@ -1647,20 +1133,13 @@ def _dashed_segments(pts: Sequence[Pt], dash: Sequence[float]) -> list[tuple[Pt,
     return segs
 
 
-def canvas_to_png(
-    canvas: Canvas, *, background: str | None = "white", scale: float = 1.0, size: int | None = None
-) -> bytes:
+def canvas_to_png(canvas: Canvas, *, background: str | None = "white", scale: float = 1.0, size: int | None = None) -> bytes:
     """Rasterize a :class:`Canvas` to PNG bytes using Pillow."""
 
     try:
         from PIL import Image, ImageDraw
     except ImportError as exc:  # pragma: no cover - depends on environment
-        msg = (
-            "PNG output requires the optional Pillow library. "
-            "Install it with 'pip install pillow' (on Termux: "
-            "'pkg install python-pillow'). SVG and PDF output work without "
-            "any extra libraries."
-        )
+        msg = ("PNG output requires the optional Pillow library. " "Install it with 'pip install pillow' (on Termux: " "'pkg install python-pillow'). SVG and PDF output work without " "any extra libraries.")
         raise MermaidError(msg) from exc
     eff = min(1.0, size / max(canvas.w, canvas.h)) if size else 1.0
     final = max(0.05, float(scale)) * eff
@@ -1719,12 +1198,7 @@ def canvas_to_png(
         elif p.kind == "ellipse":
             fill, stroke = fill_c(), stroke_c()
             if fill or stroke:
-                d.ellipse(
-                    ((p.x - p.rx) * k, (p.y - p.ry) * k, (p.x + p.rx) * k, (p.y + p.ry) * k),
-                    fill=fill,
-                    outline=stroke,
-                    width=max(1, round(p.stroke_width * k)) if stroke else 0,
-                )
+                d.ellipse(((p.x - p.rx) * k, (p.y - p.ry) * k, (p.x + p.rx) * k, (p.y + p.ry) * k), fill=fill, outline=stroke, width=max(1, round(p.stroke_width * k)) if stroke else 0)
         elif p.kind == "polygon":
             if not p.pts:
                 return
@@ -2130,22 +1604,7 @@ def _split_amp(s: str) -> list[str]:
 
 
 # ---- node reference parsing ---------------------------------------------
-_SHAPE_RES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"^\(\(\((.*)\)\)\)$", re.DOTALL), "double_circle"),
-    (re.compile(r"^\(\[(.*)\]\)$", re.DOTALL), "stadium"),
-    (re.compile(r"^\(\((.*)\)\)$", re.DOTALL), "circle"),
-    (re.compile(r"^\[\[(.*)\]\]$", re.DOTALL), "subroutine"),
-    (re.compile(r"^\[\((.*)\)\]$", re.DOTALL), "cylinder"),
-    (re.compile(r"^\{\{(.*)\}\}$", re.DOTALL), "hexagon"),
-    (re.compile(r"^\{(.*)\}$", re.DOTALL), "rhombus"),
-    (re.compile(r"^\[/(.*)\\\]$", re.DOTALL), "trapezoid"),
-    (re.compile(r"^\[\\(.*)/\]$", re.DOTALL), "trapezoid_alt"),
-    (re.compile(r"^\[/(.*)/\]$", re.DOTALL), "para"),
-    (re.compile(r"^\[\\(.*)\\\]$", re.DOTALL), "para_alt"),
-    (re.compile(r"^\[(.*)\]$", re.DOTALL), "rect"),
-    (re.compile(r"^\((.*)\)$", re.DOTALL), "rounded"),
-    (re.compile(r"^>(.*)\]$", re.DOTALL), "asym"),
-]
+_SHAPE_RES: list[tuple[re.Pattern[str], str]] = [(re.compile(r"^\(\(\((.*)\)\)\)$", re.DOTALL), "double_circle"), (re.compile(r"^\(\[(.*)\]\)$", re.DOTALL), "stadium"), (re.compile(r"^\(\((.*)\)\)$", re.DOTALL), "circle"), (re.compile(r"^\[\[(.*)\]\]$", re.DOTALL), "subroutine"), (re.compile(r"^\[\((.*)\)\]$", re.DOTALL), "cylinder"), (re.compile(r"^\{\{(.*)\}\}$", re.DOTALL), "hexagon"), (re.compile(r"^\{(.*)\}$", re.DOTALL), "rhombus"), (re.compile(r"^\[/(.*)\\\]$", re.DOTALL), "trapezoid"), (re.compile(r"^\[\\(.*)/\]$", re.DOTALL), "trapezoid_alt"), (re.compile(r"^\[/(.*)/\]$", re.DOTALL), "para"), (re.compile(r"^\[\\(.*)\\\]$", re.DOTALL), "para_alt"), (re.compile(r"^\[(.*)\]$", re.DOTALL), "rect"), (re.compile(r"^\((.*)\)$", re.DOTALL), "rounded"), (re.compile(r"^>(.*)\]$", re.DOTALL), "asym")]
 
 
 def _match_shape(s: str) -> tuple[str, str] | None:
@@ -2154,14 +1613,7 @@ def _match_shape(s: str) -> tuple[str, str] | None:
         m = rx.match(s.strip())
         if m:
             label = m.group(1).strip()
-            if (
-                len(label) >= 2
-                and label[0] == '"'
-                and label[-1] == '"'
-                or len(label) >= 2
-                and label[0] == "`"
-                and label[-1] == "`"
-            ):
+            if (len(label) >= 2 and label[0] == '"' and label[-1] == '"' or len(label) >= 2 and label[0] == "`" and label[-1] == "`"):
                 label = label[1:-1]
             return (label, shape)
     return None
@@ -2235,12 +1687,7 @@ def parse_flowchart(statements: Sequence[str]) -> FlowIR:
     def ensure_node(nid: str, label: str | None, shape: str | None, classes: list[str]) -> str:
         "Ensure node."
         if nid not in ir.nodes:
-            ir.nodes[nid] = FNode(
-                id=nid,
-                label=label if label is not None else nid,
-                shape=shape or "rect",
-                group=group_stack[-1] if group_stack else None,
-            )
+            ir.nodes[nid] = FNode(id=nid, label=label if label is not None else nid, shape=shape or "rect", group=group_stack[-1] if group_stack else None)
         else:
             node = ir.nodes[nid]
             if label is not None:
@@ -2347,31 +1794,14 @@ def parse_flowchart(statements: Sequence[str]) -> FlowIR:
                     if not rref:
                         continue
                     rid = ensure_node(rref[0], rref[1], rref[2], rref[3])
-                    ir.edges.append(
-                        FEdge(
-                            src=lid,
-                            dst=rid,
-                            style=op["style"],
-                            head=op["head"],
-                            tail=op["tail"],
-                            label=op.get("label") or "",
-                            weight=op.get("weight", 2),
-                        )
-                    )
+                    ir.edges.append(FEdge(src=lid, dst=rid, style=op["style"], head=op["head"], tail=op["tail"], label=op.get("label") or "", weight=op.get("weight", 2)))
     return ir
 
 
 # --------------------------------------------------------------------------
 # layered (Sugiyama-lite) layout shared by flowchart/class/ER/state
 # --------------------------------------------------------------------------
-def layered_layout(
-    sizes: dict[str, tuple[float, float]],
-    edges: list[tuple[str, str]],
-    *,
-    node_spacing: float = 45.0,
-    rank_spacing: float = 70.0,
-    group_of: dict[str, str] | None = None,
-) -> tuple[dict[str, tuple[float, float]], dict[str, int]]:
+def layered_layout(sizes: dict[str, tuple[float, float]], edges: list[tuple[str, str]], *, node_spacing: float = 45.0, rank_spacing: float = 70.0, group_of: dict[str, str] | None = None) -> tuple[dict[str, tuple[float, float]], dict[str, int]]:
     """Compute node center positions for a layered drawing (top-down).
     Returns ``(positions, ranks)``.  Uses longest-path layering, barycenter
     crossing reduction with group contiguity, and simple centered ranks.
@@ -2517,14 +1947,7 @@ def _css_float(v: str, default: float) -> float:
         return default
 
 
-def _apply_style_dict(
-    style: dict[str, str],
-    fill: str | None,
-    stroke: str | None,
-    text: str | None,
-    sw: float,
-    dash: tuple[float, ...] | None,
-) -> tuple[str | None, str | None, str | None, float, tuple[float, ...] | None]:
+def _apply_style_dict(style: dict[str, str], fill: str | None, stroke: str | None, text: str | None, sw: float, dash: tuple[float, ...] | None) -> tuple[str | None, str | None, str | None, float, tuple[float, ...] | None]:
     for k, v in style.items():
         lk = k.lower()
         if lk == "fill":
@@ -2541,13 +1964,7 @@ def _apply_style_dict(
     return fill, stroke, text, sw, dash
 
 
-def _group_boxes(
-    groups: dict[str, Any],
-    node_rects: dict[str, tuple[float, float, float, float]],
-    node_group_of: Callable[[str], str | None],
-    pad: float = 16.0,
-    title_h: float = 30.0,
-) -> dict[str, tuple[float, float, float, float]]:
+def _group_boxes(groups: dict[str, Any], node_rects: dict[str, tuple[float, float, float, float]], node_group_of: Callable[[str], str | None], pad: float = 16.0, title_h: float = 30.0) -> dict[str, tuple[float, float, float, float]]:
     """Compute bounding boxes ``(x, y, w, h)`` for nested groups."""
     boxes: dict[str, tuple[float, float, float, float]] = {}
     children: dict[str | None, list[str]] = {}
@@ -2641,16 +2058,7 @@ def _flow_edge_style(edge: FEdge, ir: FlowIR, theme: Theme, idx: int) -> dict[st
     return {"color": color, "text": text, "sw": sw, "dash": dash}
 
 
-def _route_flow_edge(
-    sc: tuple[float, float],
-    ss: tuple[float, float],
-    dc: tuple[float, float],
-    ds: tuple[float, float],
-    r_src: int,
-    r_dst: int,
-    rank_spacing: float,
-    loop_idx: int,
-) -> tuple[list[Pt], Pt]:
+def _route_flow_edge(sc: tuple[float, float], ss: tuple[float, float], dc: tuple[float, float], ds: tuple[float, float], r_src: int, r_dst: int, rank_spacing: float, loop_idx: int) -> tuple[list[Pt], Pt]:
     """Route one edge in abstract top-down space. Returns (points, label_pt)."""
     sx, sy = sc
     sw_, sh_ = ss
@@ -2709,17 +2117,8 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         sizes[nid] = (w, h)
         label_lines[nid] = lines
     group_of = {nid: node.group for nid, node in ir.nodes.items() if node.group}
-    positions, ranks = layered_layout(
-        sizes,
-        [(e.src, e.dst) for e in ir.edges],
-        node_spacing=node_spacing,
-        rank_spacing=rank_spacing,
-        group_of=group_of,
-    )
-    node_rects = {
-        nid: (cx - sizes[nid][0] / 2, cy - sizes[nid][1] / 2, sizes[nid][0], sizes[nid][1])
-        for nid, (cx, cy) in positions.items()
-    }
+    positions, ranks = layered_layout(sizes, [(e.src, e.dst) for e in ir.edges], node_spacing=node_spacing, rank_spacing=rank_spacing, group_of=group_of)
+    node_rects = {nid: (cx - sizes[nid][0] / 2, cy - sizes[nid][1] / 2, sizes[nid][0], sizes[nid][1]) for nid, (cx, cy) in positions.items()}
     prims: list[Prim] = []
     heads: list[tuple[list[Pt], str, str, str | None]] = []  # pts, head, tail, color
     # --- groups (outer first) --------------------------------------------
@@ -2739,20 +2138,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         if gw <= 0:
             continue
         grp = ir.groups[gid]
-        prims.append(
-            Prim(
-                kind="rect",
-                x=gx,
-                y=gy,
-                w=gw,
-                h=gh,
-                rx=6.0,
-                fill=theme.cluster_fill,
-                stroke=theme.cluster_stroke,
-                stroke_width=1.0,
-                cls="cluster",
-            )
-        )
+        prims.append(Prim(kind="rect", x=gx, y=gy, w=gw, h=gh, rx=6.0, fill=theme.cluster_fill, stroke=theme.cluster_stroke, stroke_width=1.0, cls="cluster"))
         t_lines = fit_label(grp.title, theme.font_size - 3, gw - 12)
         prims.append(left_text(gx + 8, gy + 7, t_lines, theme.font_size - 3, theme.cluster_text, cls="cluster-label"))
     # --- edges -------------------------------------------------------------
@@ -2768,40 +2154,15 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         if edge.src == edge.dst:
             pts, label_pt = _route_self_loop(positions[edge.src], sizes[edge.src])
         else:
-            pts, label_pt = _route_flow_edge(
-                positions[edge.src],
-                sizes[edge.src],
-                positions[edge.dst],
-                sizes[edge.dst],
-                ranks[edge.src],
-                ranks[edge.dst],
-                rank_spacing,
-                loop_idx,
-            )
-        prims.append(
-            Prim(kind="polyline", pts=tuple(pts), stroke=color, stroke_width=est["sw"], dash=est["dash"], cls="edge")
-        )
+            pts, label_pt = _route_flow_edge(positions[edge.src], sizes[edge.src], positions[edge.dst], sizes[edge.dst], ranks[edge.src], ranks[edge.dst], rank_spacing, loop_idx)
+        prims.append(Prim(kind="polyline", pts=tuple(pts), stroke=color, stroke_width=est["sw"], dash=est["dash"], cls="edge"))
         heads.append((pts, edge.head, edge.tail, color))
         if edge.label:
             lsize = theme.font_size - 3
             l_lines = fit_label(edge.label, lsize, 170)
             lw, lh = lines_size(l_lines, lsize)
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=label_pt[0] - lw / 2 - 4,
-                    y=label_pt[1] - lh / 2 - 3,
-                    w=lw + 8,
-                    h=lh + 6,
-                    rx=3.0,
-                    fill=theme.edge_label_bg,
-                    stroke=None,
-                    cls="edgeLabel",
-                )
-            )
-            prims.append(
-                center_text(label_pt[0], label_pt[1], l_lines, lsize, est["text"] or theme.edge_text, cls="edgeLabel")
-            )
+            prims.append(Prim(kind="rect", x=label_pt[0] - lw / 2 - 4, y=label_pt[1] - lh / 2 - 3, w=lw + 8, h=lh + 6, rx=3.0, fill=theme.edge_label_bg, stroke=None, cls="edgeLabel"))
+            prims.append(center_text(label_pt[0], label_pt[1], l_lines, lsize, est["text"] or theme.edge_text, cls="edgeLabel"))
     # --- nodes --------------------------------------------------------------
     for nid, node in ir.nodes.items():
         if nid not in positions:
@@ -2810,9 +2171,7 @@ def render_flowchart(statements: Sequence[str], theme: Theme, config: dict[str, 
         w, h = sizes[nid]
         st = _flow_node_style(node, ir, theme)
         prims.extend(shape_prims(node.shape, cx, cy, w, h, st["fill"], st["stroke"], st["sw"], st["dash"], cls="node"))
-        prims.append(
-            center_text(cx, cy, label_lines[nid], theme.font_size - 2, st["text"] or theme.node_text, cls="label")
-        )
+        prims.append(center_text(cx, cy, label_lines[nid], theme.font_size - 2, st["text"] or theme.node_text, cls="label"))
     # --- direction transform + arrow heads ---------------------------------
     bx, by, bw, bh = prim_bbox(prims)
     prims = shift_prims(prims, -bx, -by)
@@ -2971,9 +2330,7 @@ def parse_sequence(statements: Sequence[str]) -> SeqIR:
         if m:
             pid = m.group(2)
             if not find_part(pid):
-                ir.participants.append(
-                    SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor")
-                )
+                ir.participants.append(SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor"))
             continue
         if low.startswith(("participant ", "actor ")):
             m = _SEQ_PART_RE.match(stmt)
@@ -2981,9 +2338,7 @@ def parse_sequence(statements: Sequence[str]) -> SeqIR:
                 pid = m.group(2)
                 existing = find_part(pid)
                 if existing is None:
-                    ir.participants.append(
-                        SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor")
-                    )
+                    ir.participants.append(SeqParticipant(pid, m.group(3).strip() if m.group(3) else pid, m.group(1).lower() == "actor"))
                 elif m.group(3):
                     existing.label = m.group(3).strip()
                 continue
@@ -3098,27 +2453,9 @@ def render_sequence(statements: Sequence[str], theme: Theme, config: dict[str, A
     # ---- emit -------------------------------------------------------------
     prims: list[Prim] = []
     if ir.title:
-        prims.append(
-            center_text(
-                (st.cx[ir.participants[0].id] + st.cx[ir.participants[-1].id]) / 2,
-                title_h / 2 + 2,
-                fit_label(ir.title, st.size + 2, 420),
-                st.size + 2,
-                theme.text_color,
-                bold=True,
-            )
-        )
+        prims.append(center_text((st.cx[ir.participants[0].id] + st.cx[ir.participants[-1].id]) / 2, title_h / 2 + 2, fit_label(ir.title, st.size + 2, 420), st.size + 2, theme.text_color, bold=True))
     for p in ir.participants:
-        st.lifelines.append(
-            Prim(
-                kind="polyline",
-                pts=((st.cx[p.id], st.top_y + st.ph[p.id]), (st.cx[p.id], st.mirror_top)),
-                stroke=theme.signal_color,
-                stroke_width=1.0,
-                dash=(4, 4),
-                cls="actor-line",
-            )
-        )
+        st.lifelines.append(Prim(kind="polyline", pts=((st.cx[p.id], st.top_y + st.ph[p.id]), (st.cx[p.id], st.mirror_top)), stroke=theme.signal_color, stroke_width=1.0, dash=(4, 4), cls="actor-line"))
     for p in ir.participants:
         _seq_actor(st, p, st.top_y)
         if st.mirror:
@@ -3162,20 +2499,7 @@ def _seq_targets(item: Any) -> set[str]:
 
 def _seq_emit_bar(st: _SeqState, pid: str, y0: float, y1: float, depth: int) -> None:
     x = st.cx[pid] - 5 + (depth - 1) * 4
-    st.bars.append(
-        Prim(
-            kind="rect",
-            x=x,
-            y=y0,
-            w=10,
-            h=max(1.0, y1 - y0),
-            rx=1,
-            fill=st.theme.activation_fill,
-            stroke=st.theme.actor_stroke,
-            stroke_width=1.0,
-            cls="activation",
-        )
-    )
+    st.bars.append(Prim(kind="rect", x=x, y=y0, w=10, h=max(1.0, y1 - y0), rx=1, fill=st.theme.activation_fill, stroke=st.theme.actor_stroke, stroke_width=1.0, cls="activation"))
 
 
 def _seq_open(st: _SeqState, pid: str, y: float) -> None:
@@ -3210,31 +2534,8 @@ def _seq_block(st: _SeqState, blk: SeqBlock) -> None:
             x1 = st.cx[ids[-1]] + st.pw[ids[-1]] / 2 + 10
             label = blk.label
             if label and label.lower() != "transparent":
-                st.frames.append(
-                    Prim(
-                        kind="rect",
-                        x=x0,
-                        y=y_start,
-                        w=x1 - x0,
-                        h=y_end - y_start,
-                        rx=4,
-                        fill=st.theme.label_box_fill,
-                        stroke=st.theme.label_box_stroke,
-                        stroke_width=1.0,
-                        opacity=0.3,
-                        cls="actor-box",
-                    )
-                )
-                st.frames.append(
-                    left_text(
-                        x0 + 6,
-                        y_start + 4,
-                        fit_label(label, st.size - 2, x1 - x0 - 12),
-                        st.size - 2,
-                        st.theme.actor_text,
-                        bold=True,
-                    )
-                )
+                st.frames.append(Prim(kind="rect", x=x0, y=y_start, w=x1 - x0, h=y_end - y_start, rx=4, fill=st.theme.label_box_fill, stroke=st.theme.label_box_stroke, stroke_width=1.0, opacity=0.3, cls="actor-box"))
+                st.frames.append(left_text(x0 + 6, y_start + 4, fit_label(label, st.size - 2, x1 - x0 - 12), st.size - 2, st.theme.actor_text, bold=True))
         return
     if blk.kind == "rect":
         y_start = st.y
@@ -3245,20 +2546,7 @@ def _seq_block(st: _SeqState, blk: SeqBlock) -> None:
             x0 = st.cx[ids[0]] - st.pw[ids[0]] / 2 - 12
             x1 = st.cx[ids[-1]] + st.pw[ids[-1]] / 2 + 12
             fill = blk.label or "rgba(0, 0, 0, 0.2)"
-            st.frames.append(
-                Prim(
-                    kind="rect",
-                    x=x0,
-                    y=y_start - 4,
-                    w=x1 - x0,
-                    h=y_end - y_start + 8,
-                    rx=2,
-                    fill=fill,
-                    stroke=None,
-                    opacity=0.3,
-                    cls="rect",
-                )
-            )
+            st.frames.append(Prim(kind="rect", x=x0, y=y_start - 4, w=x1 - x0, h=y_end - y_start + 8, rx=2, fill=fill, stroke=None, opacity=0.3, cls="rect"))
         return
     # loop / alt / opt / par / critical / break frames
     y_start = st.y
@@ -3276,32 +2564,10 @@ def _seq_block(st: _SeqState, blk: SeqBlock) -> None:
             if child.label:
                 lbl = fit_label(child.label, st.size - 3, x1 - x0 - 12)
                 lw, lh = lines_size(lbl, st.size - 3)
-                st.frames.append(
-                    Prim(
-                        kind="rect",
-                        x=x0 + 6,
-                        y=st.y,
-                        w=lw + 10,
-                        h=lh + 6,
-                        rx=2,
-                        fill=st.theme.label_box_fill,
-                        stroke=st.theme.label_box_stroke,
-                        stroke_width=1.0,
-                        cls="labelBox",
-                    )
-                )
+                st.frames.append(Prim(kind="rect", x=x0 + 6, y=st.y, w=lw + 10, h=lh + 6, rx=2, fill=st.theme.label_box_fill, stroke=st.theme.label_box_stroke, stroke_width=1.0, cls="labelBox"))
                 st.frames.append(left_text(x0 + 11, st.y + 3, lbl, st.size - 3, st.theme.loop_text))
                 st.y += lh + 10
-            st.frames.append(
-                Prim(
-                    kind="polyline",
-                    pts=((x0, st.y), (x1, st.y)),
-                    stroke=st.theme.label_box_stroke,
-                    stroke_width=1.0,
-                    dash=(4, 3),
-                    cls="loopLine",
-                )
-            )
+            st.frames.append(Prim(kind="polyline", pts=((x0, st.y), (x1, st.y)), stroke=st.theme.label_box_stroke, stroke_width=1.0, dash=(4, 3), cls="loopLine"))
             st.y += 12
         else:
             _seq_walk(st, [child])
@@ -3311,34 +2577,8 @@ def _seq_block(st: _SeqState, blk: SeqBlock) -> None:
     lbl_text = f"[{kind_lbl}] {text}".strip() if text else f"[{kind_lbl}]"
     lbl_lines = fit_label(lbl_text, st.size - 3, max(60.0, x1 - x0 - 12))
     lw, lh = lines_size(lbl_lines, st.size - 3)
-    st.frames.append(
-        Prim(
-            kind="rect",
-            x=x0,
-            y=y_start - 6,
-            w=x1 - x0,
-            h=y_end - y_start + 12,
-            rx=2,
-            fill=None,
-            stroke=st.theme.label_box_stroke,
-            stroke_width=1.2,
-            cls="loopLine",
-        )
-    )
-    st.frames.append(
-        Prim(
-            kind="rect",
-            x=x0,
-            y=y_start - 6,
-            w=lw + 14,
-            h=lh + 8,
-            rx=2,
-            fill=st.theme.label_box_fill,
-            stroke=st.theme.label_box_stroke,
-            stroke_width=1.0,
-            cls="labelBox",
-        )
-    )
+    st.frames.append(Prim(kind="rect", x=x0, y=y_start - 6, w=x1 - x0, h=y_end - y_start + 12, rx=2, fill=None, stroke=st.theme.label_box_stroke, stroke_width=1.2, cls="loopLine"))
+    st.frames.append(Prim(kind="rect", x=x0, y=y_start - 6, w=lw + 14, h=lh + 8, rx=2, fill=st.theme.label_box_fill, stroke=st.theme.label_box_stroke, stroke_width=1.0, cls="labelBox"))
     st.frames.append(left_text(x0 + 7, y_start - 2, lbl_lines, st.size - 3, st.theme.loop_text))
     st.y = y_end + 6
 
@@ -3351,64 +2591,15 @@ def _seq_actor(st: _SeqState, p: SeqParticipant, y: float) -> None:
     if p.actor:
         head_r = 6.0
         top = y + 2
-        st.actors.append(
-            Prim(
-                kind="ellipse",
-                x=cx,
-                y=top + head_r,
-                rx=head_r,
-                ry=head_r,
-                fill=st.theme.actor_fill,
-                stroke=st.theme.actor_stroke,
-                stroke_width=1.2,
-                cls="actor",
-            )
-        )
+        st.actors.append(Prim(kind="ellipse", x=cx, y=top + head_r, rx=head_r, ry=head_r, fill=st.theme.actor_fill, stroke=st.theme.actor_stroke, stroke_width=1.2, cls="actor"))
         body_top = top + 2 * head_r
         body_bot = body_top + 14
-        st.actors.append(
-            Prim(
-                kind="polyline",
-                pts=((cx, body_top), (cx, body_bot)),
-                stroke=st.theme.actor_stroke,
-                stroke_width=1.4,
-                cls="actor",
-            )
-        )
-        st.actors.append(
-            Prim(
-                kind="polyline",
-                pts=((cx - 9, body_top + 4), (cx, body_top + 1), (cx + 9, body_top + 4)),
-                stroke=st.theme.actor_stroke,
-                stroke_width=1.4,
-                cls="actor",
-            )
-        )
-        st.actors.append(
-            Prim(
-                kind="polyline",
-                pts=((cx - 8, body_bot + 10), (cx, body_bot), (cx + 8, body_bot + 10)),
-                stroke=st.theme.actor_stroke,
-                stroke_width=1.4,
-                cls="actor",
-            )
-        )
+        st.actors.append(Prim(kind="polyline", pts=((cx, body_top), (cx, body_bot)), stroke=st.theme.actor_stroke, stroke_width=1.4, cls="actor"))
+        st.actors.append(Prim(kind="polyline", pts=((cx - 9, body_top + 4), (cx, body_top + 1), (cx + 9, body_top + 4)), stroke=st.theme.actor_stroke, stroke_width=1.4, cls="actor"))
+        st.actors.append(Prim(kind="polyline", pts=((cx - 8, body_bot + 10), (cx, body_bot), (cx + 8, body_bot + 10)), stroke=st.theme.actor_stroke, stroke_width=1.4, cls="actor"))
         st.actors.append(center_text(cx, body_bot + 26, lines, st.size, st.theme.actor_text, cls="actor"))
     else:
-        st.actors.append(
-            Prim(
-                kind="rect",
-                x=cx - w / 2,
-                y=y,
-                w=w,
-                h=h,
-                rx=2,
-                fill=st.theme.actor_fill,
-                stroke=st.theme.actor_stroke,
-                stroke_width=1.2,
-                cls="actor",
-            )
-        )
+        st.actors.append(Prim(kind="rect", x=cx - w / 2, y=y, w=w, h=h, rx=2, fill=st.theme.actor_fill, stroke=st.theme.actor_stroke, stroke_width=1.2, cls="actor"))
         st.actors.append(center_text(cx, y + h / 2, lines, st.size, st.theme.actor_text, cls="actor"))
 
 
@@ -3426,16 +2617,7 @@ def _seq_message(st: _SeqState, msg: SeqMessage) -> None:
         lw, lh = lines_size(lines, lsize)
         y0 = st.y + lh + 4
         pts = ((cx, y0), (cx + 40, y0), (cx + 40, y0 + 22), (cx, y0 + 22))
-        st.messages.append(
-            Prim(
-                kind="polyline",
-                pts=pts,
-                stroke=theme.signal_color,
-                stroke_width=1.5,
-                dash=(6, 4) if dashed else None,
-                cls="message",
-            )
-        )
+        st.messages.append(Prim(kind="polyline", pts=pts, stroke=theme.signal_color, stroke_width=1.5, dash=(6, 4) if dashed else None, cls="message"))
         if msg.arrow.endswith("x"):
             st.messages.extend(crosshead(pts[2], pts[3], theme.signal_color, 9))
         else:
@@ -3443,18 +2625,7 @@ def _seq_message(st: _SeqState, msg: SeqMessage) -> None:
             hp = arrowhead(pts[2], pts[3], head, theme.signal_color, 9)
             if hp:
                 st.messages.append(hp)
-        st.messages.append(
-            Prim(
-                kind="text",
-                x=cx + 46,
-                y=st.y,
-                lines=tuple(lines),
-                size=lsize,
-                anchor="start",
-                color=theme.signal_text,
-                cls="messageText",
-            )
-        )
+        st.messages.append(Prim(kind="text", x=cx + 46, y=st.y, lines=tuple(lines), size=lsize, anchor="start", color=theme.signal_text, cls="messageText"))
         st.y = y0 + 22 + st.message_margin
         _seq_flags_apply(st, msg, y0 + 22)
         return
@@ -3463,16 +2634,7 @@ def _seq_message(st: _SeqState, msg: SeqMessage) -> None:
     lines = fit_label(label, lsize, 260)
     _lw, lh = lines_size(lines, lsize)
     arrow_y = st.y + lh + 4
-    st.messages.append(
-        Prim(
-            kind="polyline",
-            pts=((src_x, arrow_y), (dst_x, arrow_y)),
-            stroke=theme.signal_color,
-            stroke_width=1.5,
-            dash=(6, 4) if dashed else None,
-            cls="message",
-        )
-    )
+    st.messages.append(Prim(kind="polyline", pts=((src_x, arrow_y), (dst_x, arrow_y)), stroke=theme.signal_color, stroke_width=1.5, dash=(6, 4) if dashed else None, cls="message"))
     p_from = (src_x, arrow_y)
     p_to = (dst_x, arrow_y)
     if msg.arrow.endswith(")"):
@@ -3485,18 +2647,7 @@ def _seq_message(st: _SeqState, msg: SeqMessage) -> None:
     if hp:
         st.messages.append(hp)
     mid = (src_x + dst_x) / 2
-    st.messages.append(
-        Prim(
-            kind="text",
-            x=mid,
-            y=st.y,
-            lines=tuple(lines),
-            size=lsize,
-            anchor="middle",
-            color=theme.signal_text,
-            cls="messageText",
-        )
-    )
+    st.messages.append(Prim(kind="text", x=mid, y=st.y, lines=tuple(lines), size=lsize, anchor="middle", color=theme.signal_text, cls="messageText"))
     st.y = arrow_y + 10 + st.message_margin
     _seq_flags_apply(st, msg, arrow_y)
 
@@ -3548,20 +2699,7 @@ def _seq_note(st: _SeqState, note: SeqNote) -> None:
         x = st.cx[targets[0]] - st.pw[targets[0]] / 2 - w - 10
     else:
         x = st.cx[targets[0]] + st.pw[targets[0]] / 2 + 10
-    st.notes.append(
-        Prim(
-            kind="rect",
-            x=x,
-            y=st.y,
-            w=w,
-            h=h,
-            rx=2,
-            fill=theme.note_fill,
-            stroke=theme.note_stroke,
-            stroke_width=1.0,
-            cls="note",
-        )
-    )
+    st.notes.append(Prim(kind="rect", x=x, y=st.y, w=w, h=h, rx=2, fill=theme.note_fill, stroke=theme.note_stroke, stroke_width=1.0, cls="note"))
     st.notes.append(center_text(x + w / 2, st.y + h / 2, lines, lsize, theme.note_text, cls="noteText"))
     st.y += h + 28
 
@@ -3600,31 +2738,8 @@ class ClassIR:
     rels: list[ClsRel] = field(default_factory=list)
 
 
-_CLS_OPS: list[str] = [
-    "<|--",
-    "--|>",
-    "<|..",
-    "..|>",
-    "*--",
-    "--*",
-    "*..",
-    "..*",
-    "o--",
-    "--o",
-    "o..",
-    "..o",
-    "-->",
-    "<--",
-    "..>",
-    "<..",
-    "--",
-    "..",
-]
-_CLS_REL_RE = re.compile(
-    r'^\s*(?:"([^"]*)")?\s*([\w~$]+)\s*(?:"([^"]*)")?\s*('
-    + "|".join(re.escape(op) for op in _CLS_OPS)
-    + r')\s*(?:"([^"]*)")?\s*([\w~$]+)\s*(?:"([^"]*)")?\s*(?::\s*(.*))?$'
-)
+_CLS_OPS: list[str] = ["<|--", "--|>", "<|..", "..|>", "*--", "--*", "*..", "..*", "o--", "--o", "o..", "..o", "-->", "<--", "..>", "<..", "--", ".."]
+_CLS_REL_RE = re.compile(r'^\s*(?:"([^"]*)")?\s*([\w~$]+)\s*(?:"([^"]*)")?\s*(' + "|".join(re.escape(op) for op in _CLS_OPS) + r')\s*(?:"([^"]*)")?\s*([\w~$]+)\s*(?:"([^"]*)")?\s*(?::\s*(.*))?$')
 _CLS_NOTE_RE = re.compile(r'^note\s+for\s+([\w~$]+)\s+"(.*)"$', re.IGNORECASE)
 
 
@@ -3690,16 +2805,7 @@ def parse_class(statements: Sequence[str]) -> ClassIR:
             for nm in (left, right):
                 if nm not in ir.classes:
                     ir.classes[nm] = ClsClass(name=_clean_cls_name(nm))
-            ir.rels.append(
-                ClsRel(
-                    left=left,
-                    right=right,
-                    op=m.group(4),
-                    left_card=m.group(1) or m.group(3),
-                    right_card=m.group(5) or m.group(7),
-                    label=(m.group(8) or "").strip(),
-                )
-            )
+            ir.rels.append(ClsRel(left=left, right=right, op=m.group(4), left_card=m.group(1) or m.group(3), right_card=m.group(5) or m.group(7), label=(m.group(8) or "").strip()))
             continue
         m = re.match(r"^([\w~$]+)\s*:\s*(.+)$", stmt)
         if m and not re.search(r"[<>*o]|--|\.\.", stmt.split(":")[0]):
@@ -3769,10 +2875,7 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
     for cid, cls in ir.classes.items():
         sizes[cid] = _cls_node_size(cls, theme)
     positions, _ranks = layered_layout(sizes, [(r.left, r.right) for r in ir.rels], node_spacing=60, rank_spacing=80)
-    {
-        cid: (cx - sizes[cid][0] / 2, cy - sizes[cid][1] / 2, sizes[cid][0], sizes[cid][1])
-        for cid, (cx, cy) in positions.items()
-    }
+    {cid: (cx - sizes[cid][0] / 2, cy - sizes[cid][1] / 2, sizes[cid][0], sizes[cid][1]) for cid, (cx, cy) in positions.items()}
     prims: list[Prim] = []
     heads: list[tuple[list[Pt], str, str]] = []
     end_labels: list[tuple[Pt, str, str]] = []
@@ -3799,29 +2902,10 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
         else:
             midx, midy = (lx + rx_) / 2, (ly + ry_) / 2
             if abs(ly - ry_) > abs(lx - rx_):
-                pts = [
-                    (lx, ly + (lh / 2 if ry_ > ly else -lh / 2)),
-                    (lx, midy),
-                    (rx_, midy),
-                    (rx_, ry_ - (rh / 2 if ry_ > ly else -rh / 2)),
-                ]
+                pts = [(lx, ly + (lh / 2 if ry_ > ly else -lh / 2)), (lx, midy), (rx_, midy), (rx_, ry_ - (rh / 2 if ry_ > ly else -rh / 2))]
             else:
-                pts = [
-                    (lx + (lw / 2 if rx_ > lx else -lw / 2), ly),
-                    (midx, ly),
-                    (midx, ry_),
-                    (rx_ - (rw / 2 if rx_ > lx else -rw / 2), ry_),
-                ]
-        prims.append(
-            Prim(
-                kind="polyline",
-                pts=tuple(pts),
-                stroke=theme.edge_stroke,
-                stroke_width=1.4,
-                dash=(6, 4) if dashed else None,
-                cls="relation",
-            )
-        )
+                pts = [(lx + (lw / 2 if rx_ > lx else -lw / 2), ly), (midx, ly), (midx, ry_), (rx_ - (rw / 2 if rx_ > lx else -rw / 2), ry_)]
+        prims.append(Prim(kind="polyline", pts=tuple(pts), stroke=theme.edge_stroke, stroke_width=1.4, dash=(6, 4) if dashed else None, cls="relation"))
         heads.append((pts, head_left, head_right))
         if rel.left_card:
             end_labels.append((pts[0], rel.left_card, "end"))
@@ -3832,19 +2916,7 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             lsize = theme.font_size - 3
             lines = fit_label(rel.label, lsize, 140)
             lw2, lh2 = lines_size(lines, lsize)
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=mid[0] - lw2 / 2 - 3,
-                    y=mid[1] - lh2 / 2 - 2,
-                    w=lw2 + 6,
-                    h=lh2 + 4,
-                    rx=2,
-                    fill=theme.edge_label_bg,
-                    stroke=None,
-                    cls="edgeLabel",
-                )
-            )
+            prims.append(Prim(kind="rect", x=mid[0] - lw2 / 2 - 3, y=mid[1] - lh2 / 2 - 2, w=lw2 + 6, h=lh2 + 4, rx=2, fill=theme.edge_label_bg, stroke=None, cls="edgeLabel"))
             prims.append(center_text(mid[0], mid[1], lines, lsize, theme.edge_text, cls="edgeLabel"))
     # class boxes
     for cid, cls in ir.classes.items():
@@ -3855,49 +2927,15 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
         x, y = cx - w / 2, cy - h / 2
         tsize = theme.font_size - 2
         msize = theme.font_size - 3
-        prims.append(
-            Prim(
-                kind="rect",
-                x=x,
-                y=y,
-                w=w,
-                h=h,
-                rx=0,
-                fill=theme.node_fill,
-                stroke=theme.node_stroke,
-                stroke_width=1.0,
-                cls="classBox",
-            )
-        )
+        prims.append(Prim(kind="rect", x=x, y=y, w=w, h=h, rx=0, fill=theme.node_fill, stroke=theme.node_stroke, stroke_width=1.0, cls="classBox"))
         cursor = y + 6
         for anno in cls.annotations:
-            prims.append(
-                center_text(
-                    cx,
-                    cursor + msize * LINE_H / 2,
-                    [f"\u00ab{anno}\u00bb"],
-                    msize,
-                    theme.node_text,
-                    cls="classAnnotation",
-                )
-            )
+            prims.append(center_text(cx, cursor + msize * LINE_H / 2, [f"\u00ab{anno}\u00bb"], msize, theme.node_text, cls="classAnnotation"))
             cursor += msize * LINE_H
-        prims.append(
-            center_text(
-                cx, cursor + tsize * LINE_H / 2, [cls.name], tsize, theme.node_text, bold=True, cls="classTitle"
-            )
-        )
+        prims.append(center_text(cx, cursor + tsize * LINE_H / 2, [cls.name], tsize, theme.node_text, bold=True, cls="classTitle"))
         cursor += tsize * LINE_H + 4
         if cls.members:
-            prims.append(
-                Prim(
-                    kind="polyline",
-                    pts=((x, cursor), (x + w, cursor)),
-                    stroke=theme.node_stroke,
-                    stroke_width=1.0,
-                    cls="classDivider",
-                )
-            )
+            prims.append(Prim(kind="polyline", pts=((x, cursor), (x + w, cursor)), stroke=theme.node_stroke, stroke_width=1.0, cls="classDivider"))
             cursor += 4
             for mm in cls.members:
                 prims.append(left_text(x + 8, cursor, [mm], msize, theme.node_text, cls="classMember"))
@@ -3906,20 +2944,7 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             nsize = theme.font_size - 3
             lines = fit_label(cls.note, nsize, 180)
             nw, nh = lines_size(lines, nsize)
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=cx - nw / 2 - 8,
-                    y=y - nh - 18,
-                    w=nw + 16,
-                    h=nh + 10,
-                    rx=2,
-                    fill=theme.note_fill,
-                    stroke=theme.note_stroke,
-                    stroke_width=1.0,
-                    cls="note",
-                )
-            )
+            prims.append(Prim(kind="rect", x=cx - nw / 2 - 8, y=y - nh - 18, w=nw + 16, h=nh + 10, rx=2, fill=theme.note_fill, stroke=theme.note_stroke, stroke_width=1.0, cls="note"))
             prims.append(center_text(cx, y - nh / 2 - 13, lines, nsize, theme.note_text, cls="noteText"))
     # arrow heads + cardinality labels
     for pts, head_left, head_right in heads:
@@ -3934,18 +2959,7 @@ def render_class(statements: Sequence[str], theme: Theme, config: dict[str, Any]
     csize = theme.font_size - 4
     for pt, text, anchor in end_labels:
         dx = -10 if anchor == "end" else 10
-        prims.append(
-            Prim(
-                kind="text",
-                x=pt[0] + dx,
-                y=pt[1] - csize * LINE_H / 2 - 4,
-                lines=(text,),
-                size=csize,
-                anchor=anchor,
-                color=theme.edge_text,
-                cls="cardinality",
-            )
-        )
+        prims.append(Prim(kind="text", x=pt[0] + dx, y=pt[1] - csize * LINE_H / 2 - 4, lines=(text,), size=csize, anchor=anchor, color=theme.edge_text, cls="cardinality"))
     bx, by, bw, bh = prim_bbox(prims)
     prims = shift_prims(prims, -bx + 4, -by + 4)
     return Canvas(w=math.ceil(bw + 8), h=math.ceil(bh + 8), prims=prims)
@@ -4032,16 +3046,7 @@ def parse_er(statements: Sequence[str]) -> ErIR:
             for nm in (m.group(1), m.group(5)):
                 if nm not in ir.entities:
                     ir.entities[nm] = ErEntity(name=nm)
-            ir.rels.append(
-                ErRel(
-                    left=m.group(1),
-                    right=m.group(5),
-                    ltoken=m.group(2),
-                    rtoken=m.group(4),
-                    dashed=m.group(3) == "..",
-                    label=m.group(6).strip(),
-                )
-            )
+            ir.rels.append(ErRel(left=m.group(1), right=m.group(5), ltoken=m.group(2), rtoken=m.group(4), dashed=m.group(3) == "..", label=m.group(6).strip()))
             continue
     return ir
 
@@ -4097,54 +3102,16 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
             pts = [(lx + lw / 2, ly), (rx_ - rw / 2, ry_)]
         else:
             pts = [(lx - lw / 2, ly), (rx_ + rw / 2, ry_)]
-        prims.append(
-            Prim(
-                kind="polyline",
-                pts=tuple(pts),
-                stroke=theme.edge_stroke,
-                stroke_width=1.4,
-                dash=(6, 4) if rel.dashed else None,
-                cls="relation",
-            )
-        )
+        prims.append(Prim(kind="polyline", pts=tuple(pts), stroke=theme.edge_stroke, stroke_width=1.4, dash=(6, 4) if rel.dashed else None, cls="relation"))
         csize = theme.font_size - 4
         # cardinality tokens near each end, offset off the line
         off_l = perp(pts[0], pts[1], 14)
         off_r = perp(pts[-1], pts[-2], 14)
-        lpos = (
-            pts[0][0] + (pts[1][0] - pts[0][0]) * 0.30 + off_l[0],
-            pts[0][1] + (pts[1][1] - pts[0][1]) * 0.30 + off_l[1],
-        )
-        rpos = (
-            pts[-1][0] + (pts[-2][0] - pts[-1][0]) * 0.30 + off_r[0],
-            pts[-1][1] + (pts[-2][1] - pts[-1][1]) * 0.30 + off_r[1],
-        )
+        lpos = (pts[0][0] + (pts[1][0] - pts[0][0]) * 0.30 + off_l[0], pts[0][1] + (pts[1][1] - pts[0][1]) * 0.30 + off_l[1])
+        rpos = (pts[-1][0] + (pts[-2][0] - pts[-1][0]) * 0.30 + off_r[0], pts[-1][1] + (pts[-2][1] - pts[-1][1]) * 0.30 + off_r[1])
         for pos, token in ((lpos, rel.ltoken), (rpos, rel.rtoken)):
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=pos[0] - 12,
-                    y=pos[1] - csize * 0.7,
-                    w=24,
-                    h=csize * 1.25,
-                    rx=2,
-                    fill=theme.background if theme.background not in ("transparent", "none") else "#ffffff",
-                    stroke=None,
-                    cls="cardinality-bg",
-                )
-            )
-            prims.append(
-                Prim(
-                    kind="text",
-                    x=pos[0],
-                    y=pos[1] - csize * 0.6,
-                    lines=(token,),
-                    size=csize,
-                    anchor="middle",
-                    color=theme.edge_text,
-                    cls="cardinality",
-                )
-            )
+            prims.append(Prim(kind="rect", x=pos[0] - 12, y=pos[1] - csize * 0.7, w=24, h=csize * 1.25, rx=2, fill=theme.background if theme.background not in ("transparent", "none") else "#ffffff", stroke=None, cls="cardinality-bg"))
+            prims.append(Prim(kind="text", x=pos[0], y=pos[1] - csize * 0.6, lines=(token,), size=csize, anchor="middle", color=theme.edge_text, cls="cardinality"))
         if rel.label:
             mid = pts[len(pts) // 2] if len(pts) > 2 else ((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2)
             seg0 = pts[len(pts) // 2 - 1]
@@ -4152,19 +3119,7 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
             lpos2 = (mid[0] + off[0], mid[1] + off[1])
             lines = fit_label(rel.label, csize, 140)
             lw2, lh2 = lines_size(lines, csize)
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=lpos2[0] - lw2 / 2 - 4,
-                    y=lpos2[1] - lh2 / 2 - 3,
-                    w=lw2 + 8,
-                    h=lh2 + 6,
-                    rx=3,
-                    fill=theme.edge_label_bg,
-                    stroke=None,
-                    cls="edgeLabel",
-                )
-            )
+            prims.append(Prim(kind="rect", x=lpos2[0] - lw2 / 2 - 4, y=lpos2[1] - lh2 / 2 - 3, w=lw2 + 8, h=lh2 + 6, rx=3, fill=theme.edge_label_bg, stroke=None, cls="edgeLabel"))
             prims.append(center_text(lpos2[0], lpos2[1], lines, csize, theme.edge_text, cls="edgeLabel"))
     for name, ent in ir.entities.items():
         if name not in positions:
@@ -4172,40 +3127,11 @@ def render_er(statements: Sequence[str], theme: Theme, config: dict[str, Any]) -
         cx, cy = positions[name]
         w, h = sizes[name]
         x, y = cx - w / 2, cy - h / 2
-        prims.append(
-            Prim(
-                kind="rect",
-                x=x,
-                y=y,
-                w=w,
-                h=h,
-                rx=0,
-                fill=theme.node_fill,
-                stroke=theme.node_stroke,
-                stroke_width=1.0,
-                cls="erBox",
-            )
-        )
-        prims.append(
-            Prim(
-                kind="rect",
-                x=x,
-                y=y,
-                w=w,
-                h=30,
-                rx=0,
-                fill=theme.node_stroke,
-                stroke=theme.node_stroke,
-                stroke_width=1.0,
-                opacity=0.25,
-                cls="erHeader",
-            )
-        )
+        prims.append(Prim(kind="rect", x=x, y=y, w=w, h=h, rx=0, fill=theme.node_fill, stroke=theme.node_stroke, stroke_width=1.0, cls="erBox"))
+        prims.append(Prim(kind="rect", x=x, y=y, w=w, h=30, rx=0, fill=theme.node_stroke, stroke=theme.node_stroke, stroke_width=1.0, opacity=0.25, cls="erHeader"))
         prims.append(center_text(cx, y + 15, [name], tsize, theme.node_text, bold=True, cls="erTitle"))
         if ent.attrs:
-            prims.append(
-                Prim(kind="polyline", pts=((x, y + 30), (x + w, y + 30)), stroke=theme.node_stroke, stroke_width=1.0)
-            )
+            prims.append(Prim(kind="polyline", pts=((x, y + 30), (x + w, y + 30)), stroke=theme.node_stroke, stroke_width=1.0))
         cursor = y + 34
         for a in ent.attrs:
             row = f"{a.type} {a.name}".strip()
@@ -4275,9 +3201,7 @@ def parse_state(statements: Sequence[str]) -> StateIR:
             if label is not None and kind == "state":
                 ir.states[sid].label = label
             return sid
-        st = StState(
-            id=sid, label=label if label is not None else sid, kind=kind, group=group_stack[-1] if group_stack else None
-        )
+        st = StState(id=sid, label=label if label is not None else sid, kind=kind, group=group_stack[-1] if group_stack else None)
         ir.states[sid] = st
         return sid
 
@@ -4367,17 +3291,12 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             sizes[sid] = (max(tw + 28, 60.0), max(th + 16, 36.0))
             lines_of[sid] = lines
     group_of = {sid: st.group for sid, st in ir.states.items() if st.group}
-    positions, ranks = layered_layout(
-        sizes, [(t.src, t.dst) for t in ir.trans], node_spacing=50, rank_spacing=65, group_of=group_of
-    )
+    positions, ranks = layered_layout(sizes, [(t.src, t.dst) for t in ir.trans], node_spacing=50, rank_spacing=65, group_of=group_of)
     # composite groups need entries in ir.groups keyed the same as st.group
     for sid, st in ir.states.items():
         if st.group and st.group not in ir.groups:
             ir.groups[st.group] = StState(id=st.group, label=st.group, kind="state")
-    node_rects = {
-        sid: (cx - sizes[sid][0] / 2, cy - sizes[sid][1] / 2, sizes[sid][0], sizes[sid][1])
-        for sid, (cx, cy) in positions.items()
-    }
+    node_rects = {sid: (cx - sizes[sid][0] / 2, cy - sizes[sid][1] / 2, sizes[sid][0], sizes[sid][1]) for sid, (cx, cy) in positions.items()}
     prims: list[Prim] = []
     heads: list[tuple[list[Pt], str]] = []
     # composite boxes behind everything
@@ -4394,30 +3313,8 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
         gx, gy, gw, gh = boxes[gid]
         if gw <= 0:
             continue
-        prims.append(
-            Prim(
-                kind="rect",
-                x=gx,
-                y=gy,
-                w=gw,
-                h=gh,
-                rx=6,
-                fill=theme.cluster_fill,
-                stroke=theme.cluster_stroke,
-                stroke_width=1.0,
-                cls="cluster",
-            )
-        )
-        prims.append(
-            left_text(
-                gx + 8,
-                gy + 7,
-                fit_label(ir.groups[gid].label, lsize - 2, gw - 12),
-                lsize - 2,
-                theme.cluster_text,
-                cls="cluster-label",
-            )
-        )
+        prims.append(Prim(kind="rect", x=gx, y=gy, w=gw, h=gh, rx=6, fill=theme.cluster_fill, stroke=theme.cluster_stroke, stroke_width=1.0, cls="cluster"))
+        prims.append(left_text(gx + 8, gy + 7, fit_label(ir.groups[gid].label, lsize - 2, gw - 12), lsize - 2, theme.cluster_text, cls="cluster-label"))
     # transitions
     loop_counter: dict[tuple[str, str], int] = {}
     for tr in ir.trans:
@@ -4434,37 +3331,14 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             pts = [(sx, bottom), (sx, bottom + 18), (out_x, bottom + 18), (out_x, sy), (sx + w / 2, sy)]
             label_pt = (out_x, sy + h / 2 + 4)
         else:
-            pts, label_pt = _route_flow_edge(
-                positions[tr.src],
-                sizes[tr.src],
-                positions[tr.dst],
-                sizes[tr.dst],
-                ranks[tr.src],
-                ranks[tr.dst],
-                65,
-                loop_idx,
-            )
-        prims.append(
-            Prim(kind="polyline", pts=tuple(pts), stroke=theme.edge_stroke, stroke_width=1.5, cls="transition")
-        )
+            pts, label_pt = _route_flow_edge(positions[tr.src], sizes[tr.src], positions[tr.dst], sizes[tr.dst], ranks[tr.src], ranks[tr.dst], 65, loop_idx)
+        prims.append(Prim(kind="polyline", pts=tuple(pts), stroke=theme.edge_stroke, stroke_width=1.5, cls="transition"))
         heads.append((pts, "arrow"))
         if tr.label:
             els = theme.font_size - 3
             lines = fit_label(tr.label, els, 150)
             lw, lh = lines_size(lines, els)
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=label_pt[0] - lw / 2 - 4,
-                    y=label_pt[1] - lh / 2 - 3,
-                    w=lw + 8,
-                    h=lh + 6,
-                    rx=3,
-                    fill=theme.edge_label_bg,
-                    stroke=None,
-                    cls="edgeLabel",
-                )
-            )
+            prims.append(Prim(kind="rect", x=label_pt[0] - lw / 2 - 4, y=label_pt[1] - lh / 2 - 3, w=lw + 8, h=lh + 6, rx=3, fill=theme.edge_label_bg, stroke=None, cls="edgeLabel"))
             prims.append(center_text(label_pt[0], label_pt[1], lines, els, theme.edge_text, cls="edgeLabel"))
     # states
     for sid, st in ir.states.items():
@@ -4473,76 +3347,16 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
         cx, cy = positions[sid]
         w, h = sizes[sid]
         if st.kind == "start":
-            prims.append(
-                Prim(
-                    kind="ellipse",
-                    x=cx,
-                    y=cy,
-                    rx=w / 2,
-                    ry=h / 2,
-                    fill=theme.edge_stroke,
-                    stroke=theme.edge_stroke,
-                    stroke_width=1.5,
-                    cls="startState",
-                )
-            )
+            prims.append(Prim(kind="ellipse", x=cx, y=cy, rx=w / 2, ry=h / 2, fill=theme.edge_stroke, stroke=theme.edge_stroke, stroke_width=1.5, cls="startState"))
         elif st.kind == "end":
-            prims.append(
-                Prim(
-                    kind="ellipse",
-                    x=cx,
-                    y=cy,
-                    rx=w / 2,
-                    ry=h / 2,
-                    fill=None,
-                    stroke=theme.edge_stroke,
-                    stroke_width=1.5,
-                    cls="endState",
-                )
-            )
-            prims.append(
-                Prim(
-                    kind="ellipse",
-                    x=cx,
-                    y=cy,
-                    rx=w / 2 - 4,
-                    ry=h / 2 - 4,
-                    fill=theme.edge_stroke,
-                    stroke=theme.edge_stroke,
-                    stroke_width=1.0,
-                    cls="endState",
-                )
-            )
+            prims.append(Prim(kind="ellipse", x=cx, y=cy, rx=w / 2, ry=h / 2, fill=None, stroke=theme.edge_stroke, stroke_width=1.5, cls="endState"))
+            prims.append(Prim(kind="ellipse", x=cx, y=cy, rx=w / 2 - 4, ry=h / 2 - 4, fill=theme.edge_stroke, stroke=theme.edge_stroke, stroke_width=1.0, cls="endState"))
         elif st.kind in ("fork", "join"):
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=cx - w / 2,
-                    y=cy - h / 2,
-                    w=w,
-                    h=h,
-                    rx=1,
-                    fill=theme.edge_stroke,
-                    stroke=theme.edge_stroke,
-                    stroke_width=1.0,
-                    cls="forkJoin",
-                )
-            )
+            prims.append(Prim(kind="rect", x=cx - w / 2, y=cy - h / 2, w=w, h=h, rx=1, fill=theme.edge_stroke, stroke=theme.edge_stroke, stroke_width=1.0, cls="forkJoin"))
         elif st.kind == "choice":
-            prims.append(
-                Prim(
-                    kind="polygon",
-                    pts=((cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2), (cx - w / 2, cy)),
-                    fill=theme.node_fill,
-                    stroke=theme.node_stroke,
-                    stroke_width=1.2,
-                    cls="choice",
-                )
-            )
+            prims.append(Prim(kind="polygon", pts=((cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2), (cx - w / 2, cy)), fill=theme.node_fill, stroke=theme.node_stroke, stroke_width=1.2, cls="choice"))
         else:
-            prims.extend(
-                shape_prims("rounded", cx, cy, w, h, theme.node_fill, theme.node_stroke, 1.2, None, cls="state")
-            )
+            prims.extend(shape_prims("rounded", cx, cy, w, h, theme.node_fill, theme.node_stroke, 1.2, None, cls="state"))
             prims.append(center_text(cx, cy, lines_of[sid], lsize, theme.node_text, cls="label"))
         if st.note:
             side, text = st.note
@@ -4556,23 +3370,8 @@ def render_state(statements: Sequence[str], theme: Theme, config: dict[str, Any]
             else:
                 nx = cx - nw / 2 - 8
             ny = cy - nh / 2 - 6
-            prims.append(
-                Prim(
-                    kind="rect",
-                    x=nx,
-                    y=ny,
-                    w=nw + 16,
-                    h=nh + 10,
-                    rx=2,
-                    fill=theme.note_fill,
-                    stroke=theme.note_stroke,
-                    stroke_width=1.0,
-                    cls="note",
-                )
-            )
-            prims.append(
-                center_text(nx + (nw + 16) / 2, ny + (nh + 10) / 2, lines, nsize, theme.note_text, cls="noteText")
-            )
+            prims.append(Prim(kind="rect", x=nx, y=ny, w=nw + 16, h=nh + 10, rx=2, fill=theme.note_fill, stroke=theme.note_stroke, stroke_width=1.0, cls="note"))
+            prims.append(center_text(nx + (nw + 16) / 2, ny + (nh + 10) / 2, lines, nsize, theme.note_text, cls="noteText"))
     bx, by, bw, bh = prim_bbox(prims)
     prims = shift_prims(prims, -bx, -by)
     prims = transform_prims(prims, ir.direction, bw, bh)
@@ -4653,49 +3452,18 @@ def render_pie(statements: Sequence[str], theme: Theme, config: dict[str, Any]) 
         for s in range(steps + 1):
             a = angle + sweep * s / steps
             pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        prims.append(
-            Prim(
-                kind="polygon",
-                pts=tuple(pts),
-                fill=color,
-                stroke=theme.background if theme.background != "transparent" else "#ffffff",
-                stroke_width=2.0,
-                cls="pieSlice",
-            )
-        )
+        prims.append(Prim(kind="polygon", pts=tuple(pts), fill=color, stroke=theme.background if theme.background != "transparent" else "#ffffff", stroke_width=2.0, cls="pieSlice"))
         # percentage label
         pct = frac * 100
         mid_a = angle + sweep / 2
         lr = r * (0.62 if pct >= 8 else 1.16)
         label = f"{pct:.1f}%"
-        prims.append(
-            Prim(
-                kind="text",
-                x=cx + lr * math.cos(mid_a),
-                y=cy + lr * math.sin(mid_a) - lsize * 0.4,
-                lines=(label,),
-                size=lsize - 2,
-                anchor="middle",
-                color=theme.text_color,
-                cls="sliceLabel",
-            )
-        )
+        prims.append(Prim(kind="text", x=cx + lr * math.cos(mid_a), y=cy + lr * math.sin(mid_a) - lsize * 0.4, lines=(label,), size=lsize - 2, anchor="middle", color=theme.text_color, cls="sliceLabel"))
         # legend entry
         ly = title_h + 16 + i * 26
         prims.append(Prim(kind="rect", x=legend_x, y=ly, w=14, h=14, rx=2, fill=color, stroke=None, cls="legendSwatch"))
         legend_text = f"{key} ({value:g})" if ir.show_data else key
-        prims.append(
-            Prim(
-                kind="text",
-                x=legend_x + 22,
-                y=ly - 1,
-                lines=(legend_text,),
-                size=lsize,
-                anchor="start",
-                color=theme.text_color,
-                cls="legendText",
-            )
-        )
+        prims.append(Prim(kind="text", x=legend_x + 22, y=ly - 1, lines=(legend_text,), size=lsize, anchor="start", color=theme.text_color, cls="legendText"))
         angle += sweep
     return Canvas(w=math.ceil(canvas_w), h=math.ceil(canvas_h), prims=prims)
 
@@ -4703,9 +3471,7 @@ def render_pie(statements: Sequence[str], theme: Theme, config: dict[str, Any]) 
 # --------------------------------------------------------------------------
 # diagram dispatch
 # --------------------------------------------------------------------------
-def render_diagram(
-    definition: str, mermaid_config: dict[str, Any] | None = None
-) -> tuple[Canvas, str | None, str | None, Theme]:
+def render_diagram(definition: str, mermaid_config: dict[str, Any] | None = None) -> tuple[Canvas, str | None, str | None, Theme]:
     """Render a mermaid definition to a :class:`Canvas`.
     Returns ``(canvas, title, desc, theme)``.
     """
@@ -4746,9 +3512,7 @@ def render_diagram(
 #
 #   export { run, renderMermaid, cli, error }
 # --------------------------------------------------------------------------
-def renderMermaid(
-    browser: Any, definition: Any, outputFormat: str, opt: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def renderMermaid(browser: Any, definition: Any, outputFormat: str, opt: dict[str, Any] | None = None) -> dict[str, Any]:
     """Render a mermaid diagram (mirror of the JS ``renderMermaid``).
     ``browser`` is accepted for API compatibility with the JS module but is
     unused -- this implementation needs no browser.  Returns a dict with
@@ -4768,16 +3532,7 @@ def renderMermaid(
         scale = 1.0
     size = opt.get("size")
     if outputFormat == "svg":
-        data = canvas_to_svg(
-            canvas,
-            background=background,
-            svg_id=opt.get("svgId") or "my-svg",
-            css=mermaid_config.get("themeCSS"),
-            font_family=theme.font_family,
-            size=int(size) if size else None,
-            title=title,
-            desc=desc,
-        ).encode("utf-8")
+        data = canvas_to_svg(canvas, background=background, svg_id=opt.get("svgId") or "my-svg", css=mermaid_config.get("themeCSS"), font_family=theme.font_family, size=int(size) if size else None, title=title, desc=desc).encode("utf-8")
     elif outputFormat == "png":
         data = canvas_to_png(canvas, background=background, scale=scale, size=size)
     else:
@@ -4801,9 +3556,7 @@ def markdownImage(params: dict[str, Any]) -> str:
 MERMAID_MD_RE = re.compile(r"^[^\S\n]*[`:]{3}mermaid([^\S\n]*\r?\n([\s\S]*?))[`:]{3}[^\S\n]*$", re.MULTILINE)
 
 
-def _render_to_file(
-    definition: str, output_file: str, output_format: str, parse_opts: dict[str, Any]
-) -> dict[str, Any]:
+def _render_to_file(definition: str, output_file: str, output_format: str, parse_opts: dict[str, Any]) -> dict[str, Any]:
     result = renderMermaid(None, definition, output_format, parse_opts)
     atomic_write(Path(output_file), result["data"])
     return result
@@ -4815,16 +3568,7 @@ def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> N
     ``quiet``, ``outputFormat``, ``parseMMDOptions``, ``limiter``,
     ``artefacts`` (plus the pythonic ``jobs`` used when no limiter is given).
     """
-    o: dict[str, Any] = {
-        "browser": None,
-        "puppeteerConfig": {},
-        "quiet": False,
-        "outputFormat": None,
-        "parseMMDOptions": None,
-        "limiter": None,
-        "artefacts": None,
-        "jobs": None,
-    }
+    o: dict[str, Any] = {"browser": None, "puppeteerConfig": {}, "quiet": False, "outputFormat": None, "parseMMDOptions": None, "limiter": None, "artefacts": None, "jobs": None}
     o.update(opts or {})
     set_quiet(bool(o.get("quiet")))
     parse_opts = o.get("parseMMDOptions") or {}
@@ -4861,9 +3605,7 @@ def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> N
                 if artefacts:
                     out_file = str(Path(artefacts).resolve() / Path(out_file).name)
                 out_file_rel = "./" + relative_to(out_file, Path(output).parent)
-                fut = limiter(
-                    lambda d=mermaid_definition, of=out_file: _render_to_file(d, of, outputFormat, parse_opts)
-                )
+                fut = limiter(lambda d=mermaid_definition, of=out_file: _render_to_file(d, of, outputFormat, parse_opts))
                 futures.append((fut, out_file_rel))
             if futures:
                 info(f"Found {len(futures)} mermaid charts in Markdown input")
@@ -5016,133 +3758,27 @@ def _collect_mermaid_inputs(paths: Sequence[str]) -> list[str]:
 
 def _build_parser() -> _CommanderParser:
     jobs_default = max((os.cpu_count() or 1) // 2, 1)
-    parser = _CommanderParser(
-        prog="mmdc", description="Render a mermaid diagram definition into various formats", add_help=False
-    )
+    parser = _CommanderParser(prog="mmdc", description="Render a mermaid diagram definition into various formats", add_help=False)
     parser.add_argument("-V", "--version", action="version", version=__version__, help="output the version number")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=[],
-        metavar="path",
-        help="Input mermaid files and/or directories (directories are scanned recursively for "
-        ".mmd/.md/.markdown files). With no -i/--input and no paths, the current directory is "
-        "scanned recursively.",
-    )
-    parser.add_argument(
-        "-t",
-        "--theme",
-        choices=list(THEMES),
-        default=None,
-        help='Theme of the chart\n(default: "Mermaid default (depends on diagram type)")',
-    )
-    parser.add_argument(
-        "-S",
-        "--size",
-        type=_positive_int,
-        default=None,
-        help=(
-            "Size of the diagram.\n"
-            "This will attempt to create a PNG with a maximum height or width equal to the given size.\n"
-            "For `.svg`s, this will set the `max-width` attribute.\n"
-            "For `.pdf`s, this is in CSS px, which is 1/96 of an inch."
-        ),
-    )
-    parser.add_argument(
-        "-i",
-        "--input",
-        default=None,
-        help=(
-            "Input mermaid file. Files ending in .md will be treated as Markdown and all charts "
-            "(e.g. ```mermaid (...)``` or :::mermaid (...):::) will be extracted and generated. "
-            "Use `-` to read from stdin."
-        ),
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=_output_value,
-        default=None,
-        help="Output file. It should be either md, svg, png, pdf or use `-` to output to stdout. "
-        'Optional. Default: input + ".svg"',
-    )
-    parser.add_argument(
-        "-a",
-        "--artefacts",
-        default=None,
-        help="Output artefacts path. Only used with Markdown input file. Optional. Default: output directory",
-    )
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        type=_positive_int,
-        default=jobs_default,
-        help="Number of parallel jobs to run when rendering multiple diagrams. "
-        "Defaults to half the available CPUs. "
-        f"(default: {jobs_default})",
-    )
-    parser.add_argument(
-        "-e",
-        "--outputFormat",
-        choices=["svg", "png", "pdf"],
-        default=None,
-        help='Output format for the generated image.\n(default: "Loaded from the output file extension")',
-    )
-    parser.add_argument(
-        "-b",
-        "--backgroundColor",
-        default="white",
-        help="Background color for pngs/svgs (not pdfs). Example: transparent, red, '#F0F0F0'. (default: \"white\")",
-    )
+    parser.add_argument("paths", nargs="*", default=[], metavar="path", help="Input mermaid files and/or directories (directories are scanned recursively for " ".mmd/.md/.markdown files). With no -i/--input and no paths, the current directory is " "scanned recursively.")
+    parser.add_argument("-t", "--theme", choices=list(THEMES), default=None, help='Theme of the chart\n(default: "Mermaid default (depends on diagram type)")')
+    parser.add_argument("-S", "--size", type=_positive_int, default=None, help=("Size of the diagram.\n" "This will attempt to create a PNG with a maximum height or width equal to the given size.\n" "For `.svg`s, this will set the `max-width` attribute.\n" "For `.pdf`s, this is in CSS px, which is 1/96 of an inch."))
+    parser.add_argument("-i", "--input", default=None, help=("Input mermaid file. Files ending in .md will be treated as Markdown and all charts " "(e.g. ```mermaid (...)``` or :::mermaid (...):::) will be extracted and generated. " "Use `-` to read from stdin."))
+    parser.add_argument("-o", "--output", type=_output_value, default=None, help="Output file. It should be either md, svg, png, pdf or use `-` to output to stdout. " 'Optional. Default: input + ".svg"')
+    parser.add_argument("-a", "--artefacts", default=None, help="Output artefacts path. Only used with Markdown input file. Optional. Default: output directory")
+    parser.add_argument("-j", "--jobs", type=_positive_int, default=jobs_default, help="Number of parallel jobs to run when rendering multiple diagrams. " "Defaults to half the available CPUs. " f"(default: {jobs_default})")
+    parser.add_argument("-e", "--outputFormat", choices=["svg", "png", "pdf"], default=None, help='Output format for the generated image.\n(default: "Loaded from the output file extension")')
+    parser.add_argument("-b", "--backgroundColor", default="white", help="Background color for pngs/svgs (not pdfs). Example: transparent, red, '#F0F0F0'. (default: \"white\")")
     parser.add_argument("-c", "--configFile", default=None, help="JSON configuration file for mermaid.")
     parser.add_argument("-C", "--cssFile", default=None, help="CSS file for the page, used as Mermaid's `themeCSS`")
     parser.add_argument("-I", "--svgId", default=None, help="The id attribute for the SVG element to be rendered.")
     parser.add_argument("-s", "--scale", type=_positive_float, default=1.0, help="Puppeteer scale factor (default: 1)")
-    parser.add_argument(
-        "-n",
-        "--no-font-embed",
-        dest="font_embed",
-        action="store_false",
-        help="Disable embedding fonts into the SVG. This cuts down on SVG size, but would "
-        "result in missing fonts if they are not available on the system.",
-    )
-    parser.add_argument(
-        "-P",
-        "--pdf-paper-format",
-        dest="pdf_paper_format",
-        metavar="paperFormat",
-        choices=list(PAPER_FORMATS),
-        default=None,
-        help="If set, output a PDF with the given paper size, instead of fitting the diagram.",
-    )
+    parser.add_argument("-n", "--no-font-embed", dest="font_embed", action="store_false", help="Disable embedding fonts into the SVG. This cuts down on SVG size, but would " "result in missing fonts if they are not available on the system.")
+    parser.add_argument("-P", "--pdf-paper-format", dest="pdf_paper_format", metavar="paperFormat", choices=list(PAPER_FORMATS), default=None, help="If set, output a PDF with the given paper size, instead of fitting the diagram.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress log output")
     parser.add_argument("-p", "--puppeteerConfigFile", default=None, help="JSON configuration file for puppeteer.")
-    parser.add_argument(
-        "-O",
-        "--iconPacks",
-        action="append",
-        default=None,
-        help=(
-            "Installed icon packs to use, e.g. @iconify-json/logos.\n"
-            "These should be Iconify NPM packages that expose a icons.json file, see "
-            "https://iconify.design/docs/icons/json.html.\n"
-            "They can be installed via `npm install <icon pack>`."
-        ),
-    )
-    parser.add_argument(
-        "-N",
-        "--iconPacksNamesAndUrls",
-        action="append",
-        default=None,
-        help=(
-            "Icon packs to use, e.g. azure#file:///tmp/icons.json where the name (prefix) of the "
-            'icon pack is defined before the "#" and the url of the json definition after the "#".\n'
-            "These should be Iconify json file formatted as IconifyJson, see "
-            "https://iconify.design/docs/icons/json.html.\n"
-            "These will be downloaded when needed.\n"
-            "Use `file://` URIs to reference local files."
-        ),
-    )
+    parser.add_argument("-O", "--iconPacks", action="append", default=None, help=("Installed icon packs to use, e.g. @iconify-json/logos.\n" "These should be Iconify NPM packages that expose a icons.json file, see " "https://iconify.design/docs/icons/json.html.\n" "They can be installed via `npm install <icon pack>`."))
+    parser.add_argument("-N", "--iconPacksNamesAndUrls", action="append", default=None, help=("Icon packs to use, e.g. azure#file:///tmp/icons.json where the name (prefix) of the " 'icon pack is defined before the "#" and the url of the json definition after the "#".\n' "These should be Iconify json file formatted as IconifyJson, see " "https://iconify.design/docs/icons/json.html.\n" "These will be downloaded when needed.\n" "Use `file://` URIs to reference local files."))
     parser.add_argument("--help", action="help", help="display help for command")
     return parser
 
@@ -5197,21 +3833,12 @@ def _cli(argv: Sequence[str] | None) -> None:
         auto_inputs = _collect_mermaid_inputs(["."])
         if auto_inputs:
             positional_inputs = auto_inputs
-            info(
-                f"No input file specified; scanning the current directory recursively "
-                f"({len(auto_inputs)} file(s) found). Use `-i -` to read from stdin instead."
-            )
+            info(f"No input file specified; scanning the current directory recursively " f"({len(auto_inputs)} file(s) found). Use `-i -` to read from stdin instead.")
             input_path: str | None = None
         elif sys.stdin.isatty():
-            error(
-                "No input file specified and no mermaid files (.mmd/.md/.markdown) found "
-                "in the current directory. You can use `-i -` to read from stdin."
-            )
+            error("No input file specified and no mermaid files (.mmd/.md/.markdown) found " "in the current directory. You can use `-i -` to read from stdin.")
         else:
-            warn(
-                "No input file specified and no mermaid files found in the current directory, "
-                "reading from stdin. You can use `-i -` to read from stdin and to suppress this warning."
-            )
+            warn("No input file specified and no mermaid files found in the current directory, " "reading from stdin. You can use `-i -` to read from stdin and to suppress this warning.")
             input_path = None
     elif input_arg and input_arg != "-":
         if not Path(input_arg).exists():
@@ -5226,11 +3853,7 @@ def _cli(argv: Sequence[str] | None) -> None:
                 error("Output to stdout is only possible with a single input file")
             if not outputFormat:
                 outputFormat = "svg"
-                warn(
-                    "No output format specified, using svg. "
-                    "If you want to specify an output format and suppress this warning, "
-                    "please use `-e .` "
-                )
+                warn("No output format specified, using svg. " "If you want to specify an output format and suppress this warning, " "please use `-e .` ")
             if output == "/dev/stdout":
                 quiet = True
         elif output:
@@ -5246,11 +3869,7 @@ def _cli(argv: Sequence[str] | None) -> None:
             quiet = True
             if not outputFormat:
                 outputFormat = "svg"
-                warn(
-                    "No output format specified, using svg. "
-                    "If you want to specify an output format and suppress this warning, "
-                    "please use `-e .` "
-                )
+                warn("No output format specified, using svg. " "If you want to specify an output format and suppress this warning, " "please use `-e .` ")
     if args.artefacts:
         if positional_inputs:
             if not any(Path(p).suffix.lower() in (".md", ".markdown") for p in positional_inputs):
@@ -5322,32 +3941,7 @@ def _cli(argv: Sequence[str] | None) -> None:
     pool = ThreadPoolExecutor(max_workers=max(1, int(args.jobs)))
     try:
         for tgt_input, tgt_output in targets:
-            run(
-                tgt_input,
-                tgt_output,
-                {
-                    "puppeteerConfig": {},
-                    "quiet": quiet,
-                    "outputFormat": outputFormat,
-                    "limiter": _pool_limiter(pool),
-                    "jobs": args.jobs,
-                    "parseMMDOptions": {
-                        "mermaidConfig": mermaid_config,
-                        "backgroundColor": args.backgroundColor,
-                        "fontEmbed": args.font_embed,
-                        "pdfPaperFormat": args.pdf_paper_format,
-                        "size": size,
-                        "viewport": {
-                            "width": (size + 16) if size else 0,
-                            "height": (size + 16) if size else 0,
-                            "deviceScaleFactor": args.scale,
-                        },
-                        "svgId": args.svgId,
-                        "iconPacks": icon_packs,
-                    },
-                    "artefacts": args.artefacts,
-                },
-            )
+            run(tgt_input, tgt_output, {"puppeteerConfig": {}, "quiet": quiet, "outputFormat": outputFormat, "limiter": _pool_limiter(pool), "jobs": args.jobs, "parseMMDOptions": {"mermaidConfig": mermaid_config, "backgroundColor": args.backgroundColor, "fontEmbed": args.font_embed, "pdfPaperFormat": args.pdf_paper_format, "size": size, "viewport": {"width": (size + 16) if size else 0, "height": (size + 16) if size else 0, "deviceScaleFactor": args.scale}, "svgId": args.svgId, "iconPacks": icon_packs}, "artefacts": args.artefacts})
     finally:
         pool.shutdown()
 

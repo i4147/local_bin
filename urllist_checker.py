@@ -31,6 +31,7 @@ import threading
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
+# fmt: off
 
 try:
     import pycurl
@@ -40,29 +41,8 @@ except ImportError:
 
 MAX_BODY_BYTES: int = 1_000_000
 REDIRECT_CODES: set[int] = {301, 302, 303, 307, 308}
-RETRYABLE_CURL_ERRORS: set[Any] = {
-    pycurl.E_COULDNT_CONNECT,
-    pycurl.E_OPERATION_TIMEDOUT,
-    pycurl.E_COULDNT_RESOLVE_HOST,
-    pycurl.E_COULDNT_RESOLVE_PROXY,
-}
-CSV_FIELDS: list[str] = [
-    "url",
-    "status",
-    "redirect_chain",
-    "total_seconds",
-    "ttfb_seconds",
-    "tls_subject",
-    "tls_issuer",
-    "tls_not_after",
-    "tls_days_remaining",
-    "content_type",
-    "body_bytes",
-    "body_truncated",
-    "assertion_failures",
-    "transport_error",
-    "curl_command",
-]
+RETRYABLE_CURL_ERRORS: set[Any] = {pycurl.E_COULDNT_CONNECT, pycurl.E_OPERATION_TIMEDOUT, pycurl.E_COULDNT_RESOLVE_HOST, pycurl.E_COULDNT_RESOLVE_PROXY}
+CSV_FIELDS: list[str] = ["url", "status", "redirect_chain", "total_seconds", "ttfb_seconds", "tls_subject", "tls_issuer", "tls_not_after", "tls_days_remaining", "content_type", "body_bytes", "body_truncated", "assertion_failures", "transport_error", "curl_command"]
 
 
 @dataclass
@@ -223,9 +203,7 @@ def _certificate_info(curl: Any) -> tuple[str | None, str | None, str | None, fl
         return subject, issuer, expiry, None
 
 
-def _perform_hop(
-    url: str, *, timeout: float, insecure: bool, http2: bool, limiter: HostLimiter, retries: int
-) -> dict[str, Any]:
+def _perform_hop(url: str, *, timeout: float, insecure: bool, http2: bool, limiter: HostLimiter, retries: int) -> dict[str, Any]:
     parsed = urlsplit(url)
     host = (parsed.hostname or "").casefold()
     if parsed.port:
@@ -308,19 +286,7 @@ def _perform_hop(
                 # the HTTP result rather than treating that cap as a network error.
                 intentional_truncation = body_truncated and curl_code == getattr(pycurl, "E_WRITE_ERROR", -999)
                 if curl_code == 0 or intentional_truncation:
-                    return {
-                        "status": response_status,
-                        "headers": headers,
-                        "body": bytes(body),
-                        "body_truncated": body_truncated,
-                        "total_seconds": total_seconds,
-                        "ttfb_seconds": ttfb_seconds,
-                        "tls_subject": cert_subject,
-                        "tls_issuer": cert_issuer,
-                        "tls_not_after": cert_expiry,
-                        "tls_days_remaining": cert_days,
-                        "error": None,
-                    }
+                    return {"status": response_status, "headers": headers, "body": bytes(body), "body_truncated": body_truncated, "total_seconds": total_seconds, "ttfb_seconds": ttfb_seconds, "tls_subject": cert_subject, "tls_issuer": cert_issuer, "tls_not_after": cert_expiry, "tls_days_remaining": cert_days, "error": None}
 
                 last_error = f"curl error {curl_code}: {curl_message}"
                 if curl_code not in RETRYABLE_CURL_ERRORS or attempt >= retries:
@@ -332,34 +298,12 @@ def _perform_hop(
             # response, not a curl error, and is never retried.
             time.sleep(min(0.25 * (2**attempt) + random.uniform(0, 0.15), 1.5))
 
-        return {
-            "status": response_status,
-            "headers": headers,
-            "body": bytes(body),
-            "body_truncated": body_truncated,
-            "total_seconds": None,
-            "ttfb_seconds": None,
-            "tls_subject": None,
-            "tls_issuer": None,
-            "tls_not_after": None,
-            "tls_days_remaining": None,
-            "error": last_error or "request failed",
-        }
+        return {"status": response_status, "headers": headers, "body": bytes(body), "body_truncated": body_truncated, "total_seconds": None, "ttfb_seconds": None, "tls_subject": None, "tls_issuer": None, "tls_not_after": None, "tls_days_remaining": None, "error": last_error or "request failed"}
     finally:
         semaphore.release()
 
 
-def check_one(
-    original_url: str,
-    *,
-    timeout: float,
-    follow: bool,
-    max_redirects: int,
-    insecure: bool,
-    http2: bool,
-    retries: int,
-    limiter: HostLimiter,
-) -> tuple[Result, bytes]:
+def check_one(original_url: str, *, timeout: float, follow: bool, max_redirects: int, insecure: bool, http2: bool, retries: int, limiter: HostLimiter) -> tuple[Result, bytes]:
     result = Result(url=original_url, curl_command=make_curl_command(original_url, timeout, follow, max_redirects))
 
     try:
@@ -378,9 +322,7 @@ def check_one(
             break
         seen.add(current_url)
 
-        hop = _perform_hop(
-            current_url, timeout=timeout, insecure=insecure, http2=http2, limiter=limiter, retries=retries
-        )
+        hop = _perform_hop(current_url, timeout=timeout, insecure=insecure, http2=http2, limiter=limiter, retries=retries)
         result.redirects.append(Hop(status=hop["status"], url=current_url))
         final_body = hop["body"]
         result.status = hop["status"]
@@ -418,13 +360,7 @@ def check_one(
     return result, final_body
 
 
-def apply_assertions(
-    result: Result,
-    body: bytes,
-    expected_statuses: list[tuple[str, str]],
-    expected_content: list[tuple[str, str]],
-    fail_on: list[str],
-) -> None:
+def apply_assertions(result: Result, body: bytes, expected_statuses: list[tuple[str, str]], expected_content: list[tuple[str, str]], fail_on: list[str]) -> None:
     for pattern, expected in expected_statuses:
         if not matches_pattern(pattern, result.url):
             continue
@@ -462,14 +398,7 @@ def apply_assertions(
 
 
 def compare(actual: float, operator: str, threshold: float) -> bool:
-    return {
-        ">": actual > threshold,
-        ">=": actual >= threshold,
-        "<": actual < threshold,
-        "<=": actual <= threshold,
-        "=": actual == threshold,
-        "==": actual == threshold,
-    }[operator]
+    return {">": actual > threshold, ">=": actual >= threshold, "<": actual < threshold, "<=": actual <= threshold, "=": actual == threshold, "==": actual == threshold}[operator]
 
 
 def redirect_text(result: Result) -> str:
@@ -488,16 +417,7 @@ def format_table(results: list[Result]) -> str:
         failures = list(result.assertion_failures)
         if result.transport_error:
             failures.append(result.transport_error)
-        rows.append([
-            str(result.status if result.status is not None else "-"),
-            result.url,
-            redirect_text(result),
-            f"{result.total_seconds:.3f}s" if result.total_seconds is not None else "-",
-            f"{result.ttfb_seconds:.3f}s" if result.ttfb_seconds is not None else "-",
-            f"{result.tls_days_remaining:.1f}" if result.tls_days_remaining is not None else "-",
-            str(result.body_bytes),
-            "; ".join(failures),
-        ])
+        rows.append([str(result.status if result.status is not None else "-"), result.url, redirect_text(result), f"{result.total_seconds:.3f}s" if result.total_seconds is not None else "-", f"{result.ttfb_seconds:.3f}s" if result.ttfb_seconds is not None else "-", f"{result.tls_days_remaining:.1f}" if result.tls_days_remaining is not None else "-", str(result.body_bytes), "; ".join(failures)])
 
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(value.ljust(widths[i]) for i, value in enumerate(row)).rstrip() for row in rows)
@@ -508,23 +428,7 @@ def format_csv(results: list[Result]) -> str:
     writer = csv.DictWriter(output, fieldnames=CSV_FIELDS, lineterminator="\n")
     writer.writeheader()
     for result in results:
-        writer.writerow({
-            "url": result.url,
-            "status": result.status,
-            "redirect_chain": redirect_text(result),
-            "total_seconds": result.total_seconds,
-            "ttfb_seconds": result.ttfb_seconds,
-            "tls_subject": result.tls_subject,
-            "tls_issuer": result.tls_issuer,
-            "tls_not_after": result.tls_not_after,
-            "tls_days_remaining": result.tls_days_remaining,
-            "content_type": result.content_type,
-            "body_bytes": result.body_bytes,
-            "body_truncated": result.body_truncated,
-            "assertion_failures": " | ".join(result.assertion_failures),
-            "transport_error": result.transport_error or "",
-            "curl_command": result.curl_command,
-        })
+        writer.writerow({"url": result.url, "status": result.status, "redirect_chain": redirect_text(result), "total_seconds": result.total_seconds, "ttfb_seconds": result.ttfb_seconds, "tls_subject": result.tls_subject, "tls_issuer": result.tls_issuer, "tls_not_after": result.tls_not_after, "tls_days_remaining": result.tls_days_remaining, "content_type": result.content_type, "body_bytes": result.body_bytes, "body_truncated": result.body_truncated, "assertion_failures": " | ".join(result.assertion_failures), "transport_error": result.transport_error or "", "curl_command": result.curl_command})
     return output.getvalue()
 
 
@@ -534,31 +438,13 @@ def main() -> int:
     parser.add_argument("--concurrency", type=int, default=20, help="Maximum concurrent requests (default: 20).")
     parser.add_argument("--per-host", type=int, default=2, help="Maximum simultaneous requests per host (default: 2).")
     parser.add_argument("--timeout", type=float, default=10, help="Per-request timeout in seconds (default: 10).")
-    parser.add_argument(
-        "--expect",
-        action="append",
-        default=[],
-        metavar="PATTERN=STATUS",
-        help="Expected status; repeatable. Status may be comma-separated.",
-    )
-    parser.add_argument(
-        "--expect-content",
-        action="append",
-        default=[],
-        metavar="PATTERN=TEXT",
-        help="Expected body text, or JSON to validate JSON syntax; repeatable.",
-    )
-    parser.add_argument(
-        "--fail-on", action="append", default=[], help="Failure condition such as status>=500 or tls<14d; repeatable."
-    )
+    parser.add_argument("--expect", action="append", default=[], metavar="PATTERN=STATUS", help="Expected status; repeatable. Status may be comma-separated.")
+    parser.add_argument("--expect-content", action="append", default=[], metavar="PATTERN=TEXT", help="Expected body text, or JSON to validate JSON syntax; repeatable.")
+    parser.add_argument("--fail-on", action="append", default=[], help="Failure condition such as status>=500 or tls<14d; repeatable.")
     parser.add_argument("--format", choices=("table", "json", "csv"), default="table")
     parser.add_argument("--follow", action="store_true", help="Follow redirects and report each hop.")
     parser.add_argument("--max-redirects", type=int, default=5)
-    parser.add_argument(
-        "--insecure",
-        action="store_true",
-        help="Disable TLS verification but still report certificate details when available.",
-    )
+    parser.add_argument("--insecure", action="store_true", help="Disable TLS verification but still report certificate details when available.")
     parser.add_argument("--http2", action="store_true", help="Request HTTP/2 when supported by the installed libcurl.")
     parser.add_argument("--retries", type=int, default=2, help="Retries for connect/timeout errors only (default: 2).")
     args = parser.parse_args()
@@ -576,10 +462,7 @@ def main() -> int:
         # Validate conditions even if no requests match them.
         for condition in args.fail_on:
             condition = condition.strip().casefold()
-            if not (
-                re.fullmatch(r"status\s*(>=|<=|==|=|>|<)\s*\d{3}", condition)
-                or re.fullmatch(r"tls\s*(>=|<=|==|=|>|<)\s*\d+(?:\.\d+)?d", condition)
-            ):
+            if not (re.fullmatch(r"status\s*(>=|<=|==|=|>|<)\s*\d{3}", condition) or re.fullmatch(r"tls\s*(>=|<=|==|=|>|<)\s*\d+(?:\.\d+)?d", condition)):
                 raise ValueError(f"unsupported --fail-on condition {condition!r}")
         raw_urls = read_urls(args.inputs)
     except (OSError, ValueError) as exc:
@@ -596,16 +479,7 @@ def main() -> int:
     limiter = HostLimiter(args.per_host)
 
     def worker(url: str) -> tuple[Result, bytes]:
-        return check_one(
-            url,
-            timeout=args.timeout,
-            follow=args.follow,
-            max_redirects=args.max_redirects,
-            insecure=args.insecure,
-            http2=args.http2,
-            retries=args.retries,
-            limiter=limiter,
-        )
+        return check_one(url, timeout=args.timeout, follow=args.follow, max_redirects=args.max_redirects, insecure=args.insecure, http2=args.http2, retries=args.retries, limiter=limiter)
 
     results: list[Result] = list(invalid)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as executor:

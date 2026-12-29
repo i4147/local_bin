@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from black import DEFAULT_LINE_LENGTH
 from loguru import logger
 from rich.console import Console
+# fmt: off
 
 try:
     from black import TargetVersion
@@ -68,32 +69,7 @@ if _HAS_TARGET_VERSION:
     for _name in ("PY33", "PY34", "PY35", "PY36", "PY37", "PY38", "PY39", "PY310", "PY311", "PY312", "PY313"):
         if hasattr(TargetVersion, _name):
             TARGET_VERSIONS[_name.lower()] = getattr(TargetVersion, _name)
-PROFILES: dict[str, dict[str, Any]] = {
-    "default": {},
-    "strict": {
-        "line_length": 88,
-        "string_normalization": True,
-        "autoflake_remove_unused_variables": True,
-        "strip_magics": True,
-        "dedupe_cells": True,
-        "drop_empty_cells": True,
-        "strip_metadata": True,
-        "normalize_outputs": True,
-        "add_trailing_newline": True,
-    },
-    "minimal": {
-        "autoflake": False,
-        "isort": False,
-        "black": True,
-        "strip_magics": False,
-        "dedupe_cells": False,
-        "drop_empty_cells": False,
-        "clear_output": False,
-        "strip_metadata": False,
-        "normalize_outputs": False,
-    },
-    "notebook-only": {"py": False, "ipynb": True},
-}
+PROFILES: dict[str, dict[str, Any]] = {"default": {}, "strict": {"line_length": 88, "string_normalization": True, "autoflake_remove_unused_variables": True, "strip_magics": True, "dedupe_cells": True, "drop_empty_cells": True, "strip_metadata": True, "normalize_outputs": True, "add_trailing_newline": True}, "minimal": {"autoflake": False, "isort": False, "black": True, "strip_magics": False, "dedupe_cells": False, "drop_empty_cells": False, "clear_output": False, "strip_metadata": False, "normalize_outputs": False}, "notebook-only": {"py": False, "ipynb": True}}
 console = Console()
 log = logger
 
@@ -174,13 +150,7 @@ def _build_file_mode(config: Config):
     from black import FileMode
 
     tv = TARGET_VERSIONS.get(config.target_version) if config.target_version else None
-    return FileMode(
-        line_length=config.line_length,
-        is_pyi=False,
-        string_normalization=config.string_normalization,
-        magic_trailing_comma=config.magic_trailing_comma,
-        target_versions={tv} if tv is not None else set(),
-    )
+    return FileMode(line_length=config.line_length, is_pyi=False, string_normalization=config.string_normalization, magic_trailing_comma=config.magic_trailing_comma, target_versions={tv} if tv is not None else set())
 
 
 def remove_duplicate_cells(cells: Iterable[Any]):
@@ -238,14 +208,7 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
                 formatted = format_file_contents(formatted, fast=True, mode=mode)
         return formatted
     if config.autoflake:
-        formatted = fix_code(
-            formatted,
-            expand_star_imports=True,
-            remove_all_unused_imports=True,
-            remove_duplicate_keys=True,
-            remove_unused_variables=config.autoflake_remove_unused_variables,
-            ignore_init_module_imports=config.autoflake_ignore_init_module_imports,
-        )
+        formatted = fix_code(formatted, expand_star_imports=True, remove_all_unused_imports=True, remove_duplicate_keys=True, remove_unused_variables=config.autoflake_remove_unused_variables, ignore_init_module_imports=config.autoflake_ignore_init_module_imports)
     if config.isort:
         formatted = isort_code(formatted, profile=config.isort_profile, line_length=config.line_length)
     if config.black:
@@ -257,9 +220,7 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
 
 def _print_diff(path: Path, old: str, new: str) -> None:
 
-    diff = difflib.unified_diff(
-        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
-    )
+    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path))
     for line in diff:
         console.print(line.rstrip("\n"), highlight=False, markup=False)
 
@@ -321,10 +282,7 @@ def clean_py(py_file_path: Path, config: Config):
 def clear_ipynb_output(ipynb_file_path: Path) -> None:
     """Clear ipynb output."""
 
-    run(
-        ("jupyter", "nbconvert", "--ClearOutputPreprocessor.enabled=True", "--inplace", str(ipynb_file_path)),
-        check=True,
-    )
+    run(("jupyter", "nbconvert", "--ClearOutputPreprocessor.enabled=True", "--inplace", str(ipynb_file_path)), check=True)
 
 
 def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
@@ -493,12 +451,7 @@ def find_config_file(start: Path) -> Path | None:
 def _git_changed_files(rev: str, root: Path) -> list[Path]:
 
     try:
-        result = run(
-            ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", rev],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", rev], capture_output=True, text=True, check=False)
     except FileNotFoundError:
         return []
     if result.returncode != 0:
@@ -589,69 +542,27 @@ def run_watch(paths: list[Path], runner: Any, config: Config) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        prog="clean-py", description="Auto-lint .py and .ipynb files with autoflake, isort and black"
-    )
-    parser.add_argument(
-        "path",
-        nargs="*",
-        type=Path,
-        default=None,
-        help="File(s) or director(y/ies) to clean (default: current directory, recursive)",
-    )
-    parser.add_argument(
-        "--stdin", dest="stdin", action="store_true", default=False, help="Read source from stdin, write to stdout"
-    )
-    parser.add_argument(
-        "--py", dest="py", action=argparse.BooleanOptionalAction, default=True, help="Apply to .py source"
-    )
-    parser.add_argument(
-        "--ipynb", dest="ipynb", action=argparse.BooleanOptionalAction, default=True, help="Apply to .ipynb source"
-    )
-    parser.add_argument(
-        "--autoflake",
-        dest="autoflake",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Apply autoflake to source",
-    )
-    parser.add_argument(
-        "--isort", dest="isort", action=argparse.BooleanOptionalAction, default=True, help="Apply isort to source"
-    )
-    parser.add_argument(
-        "--black", dest="black", action=argparse.BooleanOptionalAction, default=True, help="Apply black to source"
-    )
+    parser = argparse.ArgumentParser(prog="clean-py", description="Auto-lint .py and .ipynb files with autoflake, isort and black")
+    parser.add_argument("path", nargs="*", type=Path, default=None, help="File(s) or director(y/ies) to clean (default: current directory, recursive)")
+    parser.add_argument("--stdin", dest="stdin", action="store_true", default=False, help="Read source from stdin, write to stdout")
+    parser.add_argument("--py", dest="py", action=argparse.BooleanOptionalAction, default=True, help="Apply to .py source")
+    parser.add_argument("--ipynb", dest="ipynb", action=argparse.BooleanOptionalAction, default=True, help="Apply to .ipynb source")
+    parser.add_argument("--autoflake", dest="autoflake", action=argparse.BooleanOptionalAction, default=True, help="Apply autoflake to source")
+    parser.add_argument("--isort", dest="isort", action=argparse.BooleanOptionalAction, default=True, help="Apply isort to source")
+    parser.add_argument("--black", dest="black", action=argparse.BooleanOptionalAction, default=True, help="Apply black to source")
     parser.add_argument("--verbose", dest="verbose", action="store_true", default=False, help="Enable verbose output")
     parser.add_argument("-q", "--quiet", dest="quiet", action="store_true", default=False, help="Suppress info output")
     parser.add_argument("--no-color", dest="no_color", action="store_true", default=False, help="Disable color output")
     parser.add_argument("--line-length", dest="line_length", default=DEFAULT_LINE_LENGTH, type=int, help="Line length")
-    parser.add_argument(
-        "--skip-string-normalization", dest="skip_string_normalization", action="store_true", default=False
-    )
-    parser.add_argument(
-        "--skip-magic-trailing-comma", dest="skip_magic_trailing_comma", action="store_true", default=False
-    )
+    parser.add_argument("--skip-string-normalization", dest="skip_string_normalization", action="store_true", default=False)
+    parser.add_argument("--skip-magic-trailing-comma", dest="skip_magic_trailing_comma", action="store_true", default=False)
     parser.add_argument("--target-version", dest="target_version", default=None)
     parser.add_argument("--isort-profile", dest="isort_profile", default="black")
-    parser.add_argument(
-        "--autoflake-remove-unused-variables",
-        dest="autoflake_remove_unused_variables",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-    )
-    parser.add_argument(
-        "--autoflake-ignore-init-module-imports",
-        dest="autoflake_ignore_init_module_imports",
-        action="store_true",
-        default=False,
-    )
-    parser.add_argument(
-        "--check", dest="check", action="store_true", default=False, help="Do not write; fail if changes needed"
-    )
+    parser.add_argument("--autoflake-remove-unused-variables", dest="autoflake_remove_unused_variables", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--autoflake-ignore-init-module-imports", dest="autoflake_ignore_init_module_imports", action="store_true", default=False)
+    parser.add_argument("--check", dest="check", action="store_true", default=False, help="Do not write; fail if changes needed")
     parser.add_argument("--diff", dest="diff", action="store_true", default=False, help="Print unified diff")
-    parser.add_argument(
-        "--backup", dest="backup", action="store_true", default=False, help="Backup files before writing"
-    )
+    parser.add_argument("--backup", dest="backup", action="store_true", default=False, help="Backup files before writing")
     parser.add_argument("--backup-suffix", dest="backup_suffix", default=".bak")
     parser.add_argument("--fail-fast", dest="fail_fast", action="store_true", default=False)
     parser.add_argument("--clear-output", dest="clear_output", action="store_true", default=True)
@@ -659,29 +570,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--strip-magics", dest="strip_magics", action="store_true", default=True)
     parser.add_argument("--keep-magics", dest="strip_magics", action="store_false")
     parser.add_argument("--dedupe-cells", dest="dedupe_cells", action=argparse.BooleanOptionalAction, default=False)
-    parser.add_argument(
-        "--drop-empty-cells", dest="drop_empty_cells", action=argparse.BooleanOptionalAction, default=False
-    )
+    parser.add_argument("--drop-empty-cells", dest="drop_empty_cells", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--strip-metadata", dest="strip_metadata", action="store_true", default=False)
     parser.add_argument("--normalize-outputs", dest="normalize_outputs", action="store_true", default=False)
     parser.add_argument("--strict-cell-errors", dest="strict_cell_errors", action="store_true", default=False)
     parser.add_argument("--skip-header", dest="skip_header", action="store_true", default=False)
-    parser.add_argument(
-        "--add-trailing-newline", dest="add_trailing_newline", action=argparse.BooleanOptionalAction, default=True
-    )
+    parser.add_argument("--add-trailing-newline", dest="add_trailing_newline", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--remove-trailing-newline", dest="remove_trailing_newline", action="store_true", default=False)
-    parser.add_argument(
-        "--respect-fmt-off", dest="respect_fmt_off", action=argparse.BooleanOptionalAction, default=True
-    )
+    parser.add_argument("--respect-fmt-off", dest="respect_fmt_off", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("-j", "--jobs", dest="jobs", default=cpu_count(), type=int)
     parser.add_argument("--no-parallel", dest="no_parallel", action="store_true", default=False)
     parser.add_argument("--cache", dest="cache", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--include", dest="include", default=None)
     parser.add_argument("--exclude", dest="exclude", action="append", default=[])
     parser.add_argument("--respect-gitignore", dest="respect_gitignore", action="store_true", default=False)
-    parser.add_argument(
-        "--follow-symlinks", dest="follow_symlinks", action=argparse.BooleanOptionalAction, default=False
-    )
+    parser.add_argument("--follow-symlinks", dest="follow_symlinks", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--max-depth", dest="max_depth", default=None, type=int)
     parser.add_argument("--extensions", dest="extensions", default=".py,.pyi,.ipynb")
     parser.add_argument("--notebook-version", dest="notebook_version", default=None, type=int)
@@ -701,64 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(
-    path: list[Path] | None = None,
-    stdin: Any = False,
-    py: Any = True,
-    ipynb: Any = True,
-    autoflake: Any = True,
-    isort: Any = True,
-    black: Any = True,
-    verbose: bool = False,
-    quiet: bool = False,
-    no_color: Any = False,
-    line_length: Any = DEFAULT_LINE_LENGTH,
-    skip_string_normalization: Any = False,
-    skip_magic_trailing_comma: Any = False,
-    target_version: str | None = None,
-    isort_profile: Any = "black",
-    autoflake_remove_unused_variables: Any = True,
-    autoflake_ignore_init_module_imports: Any = False,
-    check: bool = False,
-    diff: Any = False,
-    backup: Any = False,
-    backup_suffix: str = ".bak",
-    fail_fast: Any = False,
-    clear_output: Any = True,
-    strip_magics: Any = True,
-    dedupe_cells: Any = False,
-    drop_empty_cells: Any = False,
-    strip_metadata: Any = False,
-    normalize_outputs: Any = False,
-    strict_cell_errors: Any = False,
-    skip_header: Any = False,
-    add_trailing_newline: Any = True,
-    remove_trailing_newline: Any = False,
-    respect_fmt_off: Any = True,
-    jobs: Any = cpu_count(),
-    no_parallel: Any = False,
-    cache: bool = False,
-    include: Any = None,
-    exclude: list[str] | None = None,
-    respect_gitignore: Any = False,
-    follow_symlinks: Any = False,
-    max_depth: int | None = None,
-    extensions: str = ".py,.pyi,.ipynb",
-    notebook_version: int | None = None,
-    config_path: Path | None = None,
-    profile: Any = "default",
-    show_stats: Any = False,
-    json_report: Any = None,
-    progress: Any = False,
-    list_files: bool = False,
-    show_unchanged: Any = False,
-    error_format: str = "plain",
-    require_changes: Any = False,
-    since: Any = None,
-    watch: Any = False,
-    linters: Any = None,
-    doctor: Any = False,
-) -> None:
+def main(path: list[Path] | None = None, stdin: Any = False, py: Any = True, ipynb: Any = True, autoflake: Any = True, isort: Any = True, black: Any = True, verbose: bool = False, quiet: bool = False, no_color: Any = False, line_length: Any = DEFAULT_LINE_LENGTH, skip_string_normalization: Any = False, skip_magic_trailing_comma: Any = False, target_version: str | None = None, isort_profile: Any = "black", autoflake_remove_unused_variables: Any = True, autoflake_ignore_init_module_imports: Any = False, check: bool = False, diff: Any = False, backup: Any = False, backup_suffix: str = ".bak", fail_fast: Any = False, clear_output: Any = True, strip_magics: Any = True, dedupe_cells: Any = False, drop_empty_cells: Any = False, strip_metadata: Any = False, normalize_outputs: Any = False, strict_cell_errors: Any = False, skip_header: Any = False, add_trailing_newline: Any = True, remove_trailing_newline: Any = False, respect_fmt_off: Any = True, jobs: Any = cpu_count(), no_parallel: Any = False, cache: bool = False, include: Any = None, exclude: list[str] | None = None, respect_gitignore: Any = False, follow_symlinks: Any = False, max_depth: int | None = None, extensions: str = ".py,.pyi,.ipynb", notebook_version: int | None = None, config_path: Path | None = None, profile: Any = "default", show_stats: Any = False, json_report: Any = None, progress: Any = False, list_files: bool = False, show_unchanged: Any = False, error_format: str = "plain", require_changes: Any = False, since: Any = None, watch: Any = False, linters: Any = None, doctor: Any = False) -> None:
     """Run the command-line interface."""
 
     from dh import atomic_write
@@ -775,48 +621,7 @@ def main(
     paths = list(path or [])
     if not paths and not stdin:
         paths = [Path(".")]
-    cfg = Config(
-        py=py,
-        ipynb=ipynb,
-        autoflake=autoflake,
-        isort=isort,
-        black=black,
-        line_length=line_length,
-        string_normalization=not skip_string_normalization,
-        magic_trailing_comma=not skip_magic_trailing_comma,
-        target_version=target_version,
-        isort_profile=isort_profile,
-        autoflake_remove_unused_variables=autoflake_remove_unused_variables,
-        autoflake_ignore_init_module_imports=autoflake_ignore_init_module_imports,
-        check=check,
-        diff=diff,
-        backup=backup,
-        backup_suffix=backup_suffix,
-        quiet=quiet,
-        fail_fast=fail_fast,
-        clear_output=clear_output,
-        strip_magics=strip_magics,
-        dedupe_cells=dedupe_cells,
-        drop_empty_cells=drop_empty_cells,
-        strip_metadata=strip_metadata,
-        normalize_outputs=normalize_outputs,
-        strict_cell_errors=strict_cell_errors,
-        skip_header=skip_header,
-        add_trailing_newline=add_trailing_newline,
-        remove_trailing_newline=remove_trailing_newline,
-        respect_fmt_off=respect_fmt_off,
-        jobs=jobs,
-        parallel=not no_parallel,
-        verbose=verbose,
-        cache=cache,
-        include=include,
-        exclude=tuple(exclude),
-        respect_gitignore=respect_gitignore,
-        follow_symlinks=follow_symlinks,
-        max_depth=max_depth,
-        extensions=tuple(e.strip() for e in extensions.split(",") if e.strip()),
-        notebook_version=notebook_version,
-    )
+    cfg = Config(py=py, ipynb=ipynb, autoflake=autoflake, isort=isort, black=black, line_length=line_length, string_normalization=not skip_string_normalization, magic_trailing_comma=not skip_magic_trailing_comma, target_version=target_version, isort_profile=isort_profile, autoflake_remove_unused_variables=autoflake_remove_unused_variables, autoflake_ignore_init_module_imports=autoflake_ignore_init_module_imports, check=check, diff=diff, backup=backup, backup_suffix=backup_suffix, quiet=quiet, fail_fast=fail_fast, clear_output=clear_output, strip_magics=strip_magics, dedupe_cells=dedupe_cells, drop_empty_cells=drop_empty_cells, strip_metadata=strip_metadata, normalize_outputs=normalize_outputs, strict_cell_errors=strict_cell_errors, skip_header=skip_header, add_trailing_newline=add_trailing_newline, remove_trailing_newline=remove_trailing_newline, respect_fmt_off=respect_fmt_off, jobs=jobs, parallel=not no_parallel, verbose=verbose, cache=cache, include=include, exclude=tuple(exclude), respect_gitignore=respect_gitignore, follow_symlinks=follow_symlinks, max_depth=max_depth, extensions=tuple(e.strip() for e in extensions.split(",") if e.strip()), notebook_version=notebook_version)
     profile_overrides = PROFILES.get(profile)
     if profile_overrides:
         cfg = replace(cfg, **profile_overrides)
@@ -912,13 +717,7 @@ def main(
         stats.errors = 0
         stats.files = []
         if progress:
-            with Progress(
-                SpinnerColumn(),
-                TextColumn("[progress.description]{task.description}"),
-                BarColumn(),
-                TaskProgressColumn(),
-                console=console,
-            ) as bar:
+            with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), TaskProgressColumn(), console=console) as bar:
                 task = bar.add_task("Cleaning", total=len(files))
                 for f in files:
                     process_file(f)
@@ -956,20 +755,7 @@ def main(
         table.add_row("Errors", str(stats.errors))
         console.print(table)
     if json_report:
-        atomic_write(
-            json_report,
-            json.dumps(
-                {
-                    "scanned": stats.scanned,
-                    "changed": stats.changed,
-                    "unchanged": stats.unchanged,
-                    "errors": stats.errors,
-                    "files": stats.files,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        atomic_write(json_report, json.dumps({"scanned": stats.scanned, "changed": stats.changed, "unchanged": stats.unchanged, "errors": stats.errors, "files": stats.files}, indent=2), encoding="utf-8")
     if check and stats.changed > 0:
         console.print(f"[red]{stats.changed} file(s) need formatting[/red]")
         raise SystemExit(1)

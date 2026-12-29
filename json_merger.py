@@ -20,13 +20,10 @@ import sys
 from typing import Any, NoReturn
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 MMAP_THRESHOLD: int = 5 * 1024 * 1024
 
@@ -169,49 +166,14 @@ def write_json_exclusively(path: Path, value: Any, sort_keys: bool = False) -> N
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Merge JSON files with matching schemas, including bilingual string dictionaries."
-    )
-    parser.add_argument(
-        "inputs",
-        nargs="*",
-        default=["."],
-        help="Input JSON files, directories, or glob patterns (default: current directory, recursive)",
-    )
-    parser.add_argument(
-        "-o",
-        "--output-dir",
-        type=Path,
-        default=Path.cwd(),
-        help="Directory for a randomly named output file (default: current directory)",
-    )
-    parser.add_argument(
-        "-O", "--output", type=Path, default=None, help="Write to this exact path; existing files are not overwritten"
-    )
-    parser.add_argument(
-        "-c",
-        "--conflict",
-        choices=["last", "first", "list", "error"],
-        default="last",
-        help="How to handle keys with different values (default: last)",
-    )
-    parser.add_argument(
-        "-d",
-        "--dedup",
-        action="store_true",
-        default=False,
-        help="Remove duplicate list items and repeated values after merging",
-    )
-    parser.add_argument(
-        "-s", "--sort-keys", action="store_true", default=False, help="Sort object keys in the output JSON"
-    )
-    parser.add_argument(
-        "-D",
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="Report which files would be merged without writing an output file",
-    )
+    parser = argparse.ArgumentParser(description="Merge JSON files with matching schemas, including bilingual string dictionaries.")
+    parser.add_argument("inputs", nargs="*", default=["."], help="Input JSON files, directories, or glob patterns (default: current directory, recursive)")
+    parser.add_argument("-o", "--output-dir", type=Path, default=Path.cwd(), help="Directory for a randomly named output file (default: current directory)")
+    parser.add_argument("-O", "--output", type=Path, default=None, help="Write to this exact path; existing files are not overwritten")
+    parser.add_argument("-c", "--conflict", choices=["last", "first", "list", "error"], default="last", help="How to handle keys with different values (default: last)")
+    parser.add_argument("-d", "--dedup", action="store_true", default=False, help="Remove duplicate list items and repeated values after merging")
+    parser.add_argument("-s", "--sort-keys", action="store_true", default=False, help="Sort object keys in the output JSON")
+    parser.add_argument("-D", "--dry-run", action="store_true", default=False, help="Report which files would be merged without writing an output file")
     return parser
 
 

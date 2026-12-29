@@ -2,12 +2,12 @@
 """
 simreport.py — similarity report (HTML + SVG) for *.py files.
 
-- Recursively scans a directory for .py files (pathlib)
-- Jaccard + containment prefilter, then difflib line-level SequenceMatcher ratio
-- Multiprocessing via ProcessPoolExecutor (--jobs)
-- Pluggable similarity backends (-b/--backend)
-- -m/--folderize moves clustered similar files into folders
-- -p/--progress shows rich progress bars
+- Recursively scans a directory for .py files (pathlib) - Jaccard +
+containment prefilter, then difflib line-level SequenceMatcher ratio -
+Multiprocessing via ProcessPoolExecutor (--jobs) - Pluggable
+similarity backends (-b/--backend) - -m/--folderize moves clustered
+similar files into folders - -p/--progress shows rich progress bars
+
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+# fmt: off
 
 try:
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
@@ -32,24 +33,7 @@ except ImportError:  # rich is optional; only needed for -p
     Progress = BarColumn = TextColumn = TimeRemainingColumn = None
 
 
-EXCLUDE_DIRS = {
-    "__pycache__",
-    ".git",
-    ".hg",
-    ".svn",
-    ".tox",
-    ".nox",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "build",
-    "dist",
-    ".eggs",
-}
+EXCLUDE_DIRS = {"__pycache__", ".git", ".hg", ".svn", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".venv", "venv", "env", "node_modules", "build", "dist", ".eggs"}
 
 
 # --------------------------------------------------------------------------- #
@@ -63,12 +47,7 @@ def progress_context(enabled: bool):
         return
     if not RICH_AVAILABLE:
         raise SystemExit("--progress requires: pip install rich")
-    with Progress(
-        TextColumn("[bold blue]{task.description}"),
-        BarColumn(),
-        TextColumn("{task.completed}/{task.total}"),
-        TimeRemainingColumn(),
-    ) as p:
+    with Progress(TextColumn("[bold blue]{task.description}"), BarColumn(), TextColumn("{task.completed}/{task.total}"), TimeRemainingColumn()) as p:
         yield p
 
 
@@ -119,11 +98,7 @@ class JaccardBackend:
         return len(sa & sb) / len(sa | sb)
 
 
-BACKENDS = {
-    "difflib": DifflibBackend,
-    "rapidfuzz": RapidFuzzBackend,
-    "jaccard": JaccardBackend,
-}
+BACKENDS = {"difflib": DifflibBackend, "rapidfuzz": RapidFuzzBackend, "jaccard": JaccardBackend}
 
 
 def make_backend(name: str):
@@ -219,11 +194,7 @@ def compute_similarity(files: list[Path], args, progress=None):
         chunksize = max(1, len(candidates) // (args.jobs * 4))
         if progress:
             score_task = progress.add_task("Scoring pairs", total=len(candidates))
-        with ProcessPoolExecutor(
-            max_workers=args.jobs,
-            initializer=_init_worker,
-            initargs=(paths, args.backend),
-        ) as ex:
+        with ProcessPoolExecutor(max_workers=args.jobs, initializer=_init_worker, initargs=(paths, args.backend)) as ex:
             # ex.map preserves order; iterating updates progress as
             # results become available.
             for (i, j), s in zip(candidates, ex.map(_score_pair, candidates, chunksize=chunksize)):
@@ -274,9 +245,7 @@ def common_ancestor(paths: list[Path]) -> Path:
     return p
 
 
-def folderize(
-    files: list[Path], edges: list[tuple[int, int, float]], threshold: float, dry_run: bool = False, progress=None
-):
+def folderize(files: list[Path], edges: list[tuple[int, int, float]], threshold: float, dry_run: bool = False, progress=None):
     groups = cluster_groups(len(files), edges, threshold)
     total_files = sum(len(g) for g in groups)
     if progress:
@@ -323,39 +292,23 @@ def score_color(v: float) -> str:
 def svg_matrix(files: list[Path], edges: list[tuple[int, int, float]], cell: int = 14, pad: int = 60) -> str:
     n = len(files)
     if n > 200:
-        return (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="60">'
-            '<text x="10" y="30" font-size="14" fill="#555">'
-            f"Similarity matrix hidden: {n} files (&gt;200).</text></svg>"
-        )
+        return ('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="60">' '<text x="10" y="30" font-size="14" fill="#555">' f"Similarity matrix hidden: {n} files (&gt;200).</text></svg>")
     sim: dict[tuple[int, int], float] = {}
     for i, j, s in edges:
         sim[(i, j)] = s
         sim[(j, i)] = s
     size = n * cell + pad
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
-        f'viewBox="0 0 {size} {size}" font-family="sans-serif">'
-    ]
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">']
     parts.append(f'<rect width="{size}" height="{size}" fill="#fff"/>')
     for i in range(n):
         for j in range(n):
             v = 1.0 if i == j else sim.get((i, j), 0.0)
-            parts.append(
-                f'<rect x="{pad + j * cell}" y="{pad + i * cell}" '
-                f'width="{cell - 0.5}" height="{cell - 0.5}" fill="{score_color(v)}"/>'
-            )
+            parts.append(f'<rect x="{pad + j * cell}" y="{pad + i * cell}" ' f'width="{cell - 0.5}" height="{cell - 0.5}" fill="{score_color(v)}"/>')
     for i in range(n):
-        parts.append(
-            f'<text x="{pad - 4}" y="{pad + i * cell + cell * 0.7}" '
-            f'font-size="9" text-anchor="end" fill="#333">{i}</text>'
-        )
+        parts.append(f'<text x="{pad - 4}" y="{pad + i * cell + cell * 0.7}" ' f'font-size="9" text-anchor="end" fill="#333">{i}</text>')
     for j in range(n):
         x = pad + j * cell + cell * 0.5
-        parts.append(
-            f'<text x="{x}" y="{pad - 4}" font-size="9" text-anchor="end" fill="#333" '
-            f'transform="rotate(-90 {x} {pad - 4})">{j}</text>'
-        )
+        parts.append(f'<text x="{x}" y="{pad - 4}" font-size="9" text-anchor="end" fill="#333" ' f'transform="rotate(-90 {x} {pad - 4})">{j}</text>')
     parts.append("</svg>")
     return "\n".join(parts)
 
@@ -363,11 +316,7 @@ def svg_matrix(files: list[Path], edges: list[tuple[int, int, float]], cell: int
 def svg_graph(files: list[Path], edges: list[tuple[int, int, float]], size: int = 720, pad: int = 40) -> str:
     n = len(files)
     if n > 80:
-        return (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="60">'
-            '<text x="10" y="30" font-size="14" fill="#555">'
-            f"Graph hidden: {n} files (&gt;80).</text></svg>"
-        )
+        return ('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="60">' '<text x="10" y="30" font-size="14" fill="#555">' f"Graph hidden: {n} files (&gt;80).</text></svg>")
     if n == 0:
         return '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"></svg>'
 
@@ -379,19 +328,12 @@ def svg_graph(files: list[Path], edges: list[tuple[int, int, float]], size: int 
         ang = 2 * math.pi * i / n - math.pi / 2
         positions.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
 
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
-        f'viewBox="0 0 {size} {size}" font-family="sans-serif">'
-    ]
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" ' f'viewBox="0 0 {size} {size}" font-family="sans-serif">']
     parts.append(f'<rect width="{size}" height="{size}" fill="#fff"/>')
     for i, j, s in sorted(show_edges, key=lambda e: e[2]):
         x1, y1 = positions[i]
         x2, y2 = positions[j]
-        parts.append(
-            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-            f'stroke="{score_color(s)}" stroke-opacity="{0.25 + 0.6 * s:.2f}" '
-            f'stroke-width="{1 + 3 * s:.2f}"/>'
-        )
+        parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" ' f'stroke="{score_color(s)}" stroke-opacity="{0.25 + 0.6 * s:.2f}" ' f'stroke-width="{1 + 3 * s:.2f}"/>')
     for i, (x, y) in enumerate(positions):
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="#2b6cb0" stroke="#fff" stroke-width="1.5"/>')
         parts.append(f'<text x="{x:.1f}" y="{y - 10:.1f}" font-size="10" text-anchor="middle" fill="#333">{i}</text>')
@@ -406,33 +348,22 @@ def esc(s) -> str:
     return html.escape(str(s))
 
 
-def build_html(
-    files: list[Path], edges: list[tuple[int, int, float]], lines_list: list[list[str]], score_thresh: float
-) -> str:
+def build_html(files: list[Path], edges: list[tuple[int, int, float]], lines_list: list[list[str]], score_thresh: float) -> str:
     n = len(files)
     matrix_svg = svg_matrix(files, edges)
     graph_svg = svg_graph(files, edges)
 
     rows = []
     for i, j, s in sorted(edges, key=lambda e: -e[2]):
-        rows.append(
-            f"<tr><td>{i}</td><td>{j}</td>"
-            f"<td><code>{esc(files[i])}</code></td>"
-            f"<td><code>{esc(files[j])}</code></td>"
-            f'<td class="num">{s:.3f}</td></tr>'
-        )
+        rows.append(f"<tr><td>{i}</td><td>{j}</td>" f"<td><code>{esc(files[i])}</code></td>" f"<td><code>{esc(files[j])}</code></td>" f'<td class="num">{s:.3f}</td></tr>')
     edge_table = "\n".join(rows) if rows else '<tr><td colspan="5">No similar pairs found.</td></tr>'
 
     file_rows = []
     for i, p in enumerate(files):
-        file_rows.append(
-            f'<tr><td>{i}</td><td><code>{esc(p)}</code></td><td class="num">{len(lines_list[i])}</td></tr>'
-        )
+        file_rows.append(f'<tr><td>{i}</td><td><code>{esc(p)}</code></td><td class="num">{len(lines_list[i])}</td></tr>')
     file_table = "\n".join(file_rows)
 
-    legend_swatches = "".join(
-        f'<span style="background:{score_color(v)}"></span>{v:g}' for v in (0.0, 0.25, 0.5, 0.75, 1.0)
-    )
+    legend_swatches = "".join(f'<span style="background:{score_color(v)}"></span>{v:g}' for v in (0.0, 0.25, 0.5, 0.75, 1.0))
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -508,31 +439,16 @@ def should_include(root: Path, p: Path) -> bool:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
-        description="Similarity report for .py files (HTML + SVG).",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    ap.add_argument(
-        "roots",
-        nargs="*",
-        default=["."],
-        metavar="ROOT",
-        help="Root director(y/ies) or .py file(s) to scan recursively (default: .)",
-    )
+    ap = argparse.ArgumentParser(description="Similarity report for .py files (HTML + SVG).", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    ap.add_argument("roots", nargs="*", default=["."], metavar="ROOT", help="Root director(y/ies) or .py file(s) to scan recursively (default: .)")
     ap.add_argument("-o", "--output", default="similarity_report.html", help="Output HTML file")
     ap.add_argument("-b", "--backend", default="difflib", choices=list(BACKENDS), help="Similarity backend")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="Worker processes")
-    ap.add_argument(
-        "--jaccard-thresh", type=float, default=0.2, help="Jaccard prefilter threshold (OR with containment)"
-    )
-    ap.add_argument(
-        "--containment-thresh", type=float, default=0.5, help="Containment prefilter threshold (OR with Jaccard)"
-    )
+    ap.add_argument("--jaccard-thresh", type=float, default=0.2, help="Jaccard prefilter threshold (OR with containment)")
+    ap.add_argument("--containment-thresh", type=float, default=0.5, help="Containment prefilter threshold (OR with Jaccard)")
     ap.add_argument("--score-thresh", type=float, default=0.5, help="Final similarity threshold")
     ap.add_argument("-m", "--folderize", action="store_true", help="Move clustered similar files into folders")
-    ap.add_argument(
-        "--folderize-thresh", type=float, default=None, help="Score threshold for clustering (default: --score-thresh)"
-    )
+    ap.add_argument("--folderize-thresh", type=float, default=None, help="Score threshold for clustering (default: --score-thresh)")
     ap.add_argument("--dry-run", action="store_true", help="With -m: print planned moves without moving anything")
     ap.add_argument("-p", "--progress", action="store_true", help="Show progress bars via rich (pip install rich)")
     args = ap.parse_args()

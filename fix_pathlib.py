@@ -21,6 +21,7 @@ from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
+# fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4
@@ -64,12 +65,7 @@ def _filter_line(line: cst.SimpleStatementLine) -> cst.SimpleStatementLine | Non
 
 
 def _is_docstring(stmt: cst.BaseStatement) -> bool:
-    return (
-        isinstance(stmt, cst.SimpleStatementLine)
-        and bool(stmt.body)
-        and isinstance(stmt.body[0], cst.Expr)
-        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
-    )
+    return (isinstance(stmt, cst.SimpleStatementLine) and bool(stmt.body) and isinstance(stmt.body[0], cst.Expr) and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
 
 
 def _has_top_level_path_import(body: Sequence[cst.BaseStatement]) -> bool:
@@ -150,9 +146,7 @@ class PathImportFixer(cst.CSTTransformer):
 
         last_import = None
         for i, stmt in enumerate(updated.body):
-            if isinstance(stmt, cst.SimpleStatementLine) and any(
-                isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body
-            ):
+            if isinstance(stmt, cst.SimpleStatementLine) and any(isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body):
                 last_import = i
 
         if last_import is not None:
@@ -162,9 +156,7 @@ class PathImportFixer(cst.CSTTransformer):
         else:
             index = 0
 
-        path_import = cst.SimpleStatementLine(
-            body=[cst.ImportFrom(module=cst.Name("pathlib"), names=[cst.ImportAlias(name=cst.Name("Path"))])]
-        )
+        path_import = cst.SimpleStatementLine(body=[cst.ImportFrom(module=cst.Name("pathlib"), names=[cst.ImportAlias(name=cst.Name("Path"))])])
         body = list(updated.body)
         body.insert(index, path_import)
         self.added = True
@@ -178,15 +170,7 @@ def _validate(code: str, path: Path) -> str | None:
     except SyntaxError as exc:
         return f"syntax check failed: {exc}"
 
-    path_imports = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom)
-        and n.module == "pathlib"
-        and len(n.names) == 1
-        and n.names[0].name == "Path"
-        and n.names[0].asname is None
-    ]
+    path_imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "pathlib" and len(n.names) == 1 and n.names[0].name == "Path" and n.names[0].asname is None]
     top_level = [n for n in tree.body if n in path_imports]
 
     if not top_level:
@@ -217,14 +201,7 @@ def process(path: Path) -> Result:
     if problem:
         return Result(path, error=f"validation rejected: {problem}")
 
-    diff = "".join(
-        difflib.unified_diff(
-            source.splitlines(keepends=True),
-            new_code.splitlines(keepends=True),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
-        )
-    )
+    diff = "".join(difflib.unified_diff(source.splitlines(keepends=True), new_code.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"))
     return Result(path, new_code=new_code, diff=diff)
 
 
@@ -258,13 +235,7 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        default=[Path(".")],
-        help="files or directories to process (default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="files or directories to process (default: current directory, recursive)")
     parser.add_argument("-w", "--write", action="store_true", help="write fixes to disk")
     args = parser.parse_args()
 

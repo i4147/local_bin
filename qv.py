@@ -47,13 +47,10 @@ import time
 from typing import Any, ContextManager
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 try:  # optional: TOML for config files
     import tomllib  # py3.11+
@@ -99,11 +96,7 @@ DEFAULT_BACKEND: str = "rich"
 DEFAULT_TAB_WIDTH: int = 4
 DEFAULT_BINARY_BYTES: int = 512
 
-CONFIG_PATHS: tuple[Path, ...] = (
-    Path.home() / ".config" / "fileview" / "config.toml",
-    Path.home() / ".fileviewrc.toml",
-    Path(".fileviewrc.toml"),
-)
+CONFIG_PATHS: tuple[Path, ...] = (Path.home() / ".config" / "fileview" / "config.toml", Path.home() / ".fileviewrc.toml", Path(".fileviewrc.toml"))
 
 COMMENT_PREFIXES: tuple[str, str, str, str] = ("#", "//", ";", "--")
 
@@ -260,12 +253,7 @@ def io_timeout(seconds: float | None) -> Generator[None]:
 
 
 def git_files(mode: str, root: Path) -> list[Path]:
-    cmds = {
-        "modified": ["git", "diff", "--name-only"],
-        "staged": ["git", "diff", "--cached", "--name-only"],
-        "diff": ["git", "diff", "--name-only", "HEAD"],
-        "untracked": ["git", "ls-files", "--others", "--exclude-standard"],
-    }
+    cmds = {"modified": ["git", "diff", "--name-only"], "staged": ["git", "diff", "--cached", "--name-only"], "diff": ["git", "diff", "--name-only", "HEAD"], "untracked": ["git", "ls-files", "--others", "--exclude-standard"]}
     try:
         result = subprocess.run(cmds[mode], cwd=root, capture_output=True, text=True, check=True)
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
@@ -279,11 +267,7 @@ def load_gitignore(root: Path) -> list[str]:
     if not path.is_file():
         return []
     try:
-        return [
-            ln.strip()
-            for ln in path.read_text(encoding="utf-8", errors="replace").splitlines()
-            if ln.strip() and not ln.lstrip().startswith("#")
-        ]
+        return [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     except OSError:
         return []
 
@@ -590,14 +574,7 @@ def load_file(path: Path, root: Path, args: argparse.Namespace) -> LoadedFile:
         return LoadedFile(path, rel, [], size, binary=True, binary_dump=dump, sha256=sha)
 
     text, note = _decode(raw, args.encoding, args.encoding_detect)
-    return LoadedFile(
-        path,
-        rel,
-        text.splitlines(),
-        size,
-        error=note if note and "errors='replace'" in (note or "") else None,
-        sha256=sha,
-    )
+    return LoadedFile(path, rel, text.splitlines(), size, error=note if note and "errors='replace'" in (note or "") else None, sha256=sha)
 
 
 def resolve_policy(rel: Path, args: argparse.Namespace, grep: re.Pattern[str] | None) -> ContentPolicy | None:
@@ -616,18 +593,7 @@ def resolve_policy(rel: Path, args: argparse.Namespace, grep: re.Pattern[str] | 
     if any(fnmatch.fnmatch(rel_str, p) for p in args.full_for):
         head = None
 
-    return ContentPolicy(
-        head=head,
-        tail=args.tail,
-        range_start=args.range[0] if args.range else None,
-        range_end=args.range[1] if args.range else None,
-        grep=grep,
-        invert=args.invert_match,
-        context=args.context,
-        strip_trailing=args.strip_trailing_ws,
-        strip_comments=args.no_comments,
-        max_lines=args.max_lines,
-    )
+    return ContentPolicy(head=head, tail=args.tail, range_start=args.range[0] if args.range else None, range_end=args.range[1] if args.range else None, grep=grep, invert=args.invert_match, context=args.context, strip_trailing=args.strip_trailing_ws, strip_comments=args.no_comments, max_lines=args.max_lines)
 
 
 def _is_comment_line(line: str) -> bool:
@@ -635,9 +601,7 @@ def _is_comment_line(line: str) -> bool:
     return any(s.startswith(p) for p in COMMENT_PREFIXES)
 
 
-def _grep_filter(
-    items: list[tuple[int, str]], pattern: re.Pattern[str], invert: bool, context: int
-) -> list[tuple[int, str]]:
+def _grep_filter(items: list[tuple[int, str]], pattern: re.Pattern[str], invert: bool, context: int) -> list[tuple[int, str]]:
     if not items:
         return []
     texts = [t for _, t in items]
@@ -661,12 +625,7 @@ def apply_content_policy(all_lines: list[str], policy: ContentPolicy) -> tuple[l
         items = [(i, t.rstrip()) for i, t in items]
 
     if policy.range_start is not None or policy.range_end is not None:
-        items = [
-            (i, t)
-            for i, t in items
-            if (policy.range_start is None or i >= policy.range_start)
-            and (policy.range_end is None or i <= policy.range_end)
-        ]
+        items = [(i, t) for i, t in items if (policy.range_start is None or i >= policy.range_start) and (policy.range_end is None or i <= policy.range_end)]
 
     if policy.grep is not None:
         items = _grep_filter(items, policy.grep, policy.invert, policy.context)
@@ -849,17 +808,7 @@ def _record(view: LoadedFile) -> dict[str, Any]:
     matched = 0
     if view.policy is not None and not view.binary:
         items, matched, _ = apply_content_policy(view.all_lines, view.policy)
-    return {
-        "path": str(view.relative),
-        "size": view.size,
-        "lines": len(view.all_lines),
-        "matched": matched,
-        "shown": len(items),
-        "truncated": len(items) < matched,
-        "binary": view.binary,
-        "error": view.error,
-        "sha256": view.sha256,
-    }
+    return {"path": str(view.relative), "size": view.size, "lines": len(view.all_lines), "matched": matched, "shown": len(items), "truncated": len(items) < matched, "binary": view.binary, "error": view.error, "sha256": view.sha256}
 
 
 def output_structured(views: Sequence[LoadedFile], args: argparse.Namespace) -> str:
@@ -974,17 +923,7 @@ def interactive_loop(views: list[LoadedFile], args: argparse.Namespace) -> None:
             policy = dataclass_replace(policy, head=overrides[i])
 
         # Render single file
-        single = LoadedFile(
-            view.path,
-            view.relative,
-            view.all_lines,
-            view.size,
-            error=view.error,
-            binary=view.binary,
-            binary_dump=view.binary_dump,
-            sha256=view.sha256,
-            policy=policy,
-        )
+        single = LoadedFile(view.path, view.relative, view.all_lines, view.size, error=view.error, binary=view.binary, binary_dump=view.binary_dump, sha256=view.sha256, policy=policy)
         if RICH_AVAILABLE and args.backend == "rich":
             saved = args.no_pager
             args.no_pager = True
@@ -1031,33 +970,16 @@ def dataclass_replace(obj: ContentPolicy, **kw: Any) -> ContentPolicy:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="fileview",
-        description=(
-            "Page through files. By default only the head of each file is shown; use -f/--full for complete content."
-        ),
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    p.add_argument(
-        "paths", nargs="*", default=["."], help="files or directories to view (default: current directory, recursive)"
-    )
+    p = argparse.ArgumentParser(prog="fileview", description=("Page through files. By default only the head of each file is shown; use -f/--full for complete content."), formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("paths", nargs="*", default=["."], help="files or directories to view (default: current directory, recursive)")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
 
     # Display / mode
     p.add_argument("-f", "--full", action="store_true", help="show full file content instead of just the head")
     p.add_argument("-n", "--head", type=int, default=DEFAULT_HEAD_LINES, help="number of head lines to show")
     p.add_argument("-t", "--tail", type=int, default=None, help="show last N lines instead of head")
-    p.add_argument(
-        "-R",
-        "--range",
-        type=parse_range,
-        default=None,
-        metavar="A:B",
-        help="show only lines A–B (1-indexed, inclusive; either side optional)",
-    )
-    p.add_argument(
-        "-m", "--max-lines", type=int, default=None, help="hard cap on lines shown per file (after other filters)"
-    )
+    p.add_argument("-R", "--range", type=parse_range, default=None, metavar="A:B", help="show only lines A–B (1-indexed, inclusive; either side optional)")
+    p.add_argument("-m", "--max-lines", type=int, default=None, help="hard cap on lines shown per file (after other filters)")
     p.add_argument("-b", "--backend", choices=("rich", "pydoc"), default=DEFAULT_BACKEND, help="pager backend")
     p.add_argument("-N", "--no-pager", action="store_true", help="write to stdout instead of using a pager")
     p.add_argument("-s", "--stream", action="store_true", help="stream output to stdout/file (implies --no-pager)")
@@ -1066,24 +988,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Display formatting
     p.add_argument("-l", "--line-numbers", action="store_true", help="prefix lines with numbers")
-    p.add_argument(
-        "-u", "--number-style", choices=("left", "right", "hex"), default="left", help="line-number formatting"
-    )
+    p.add_argument("-u", "--number-style", choices=("left", "right", "hex"), default="left", help="line-number formatting")
     p.add_argument("-T", "--tab-width", type=int, default=DEFAULT_TAB_WIDTH, help="tab expansion width (0 disables)")
-    p.add_argument(
-        "-U", "--truncate-lines", type=int, default=None, metavar="N", help="truncate long lines to N chars (with …)"
-    )
-    p.add_argument(
-        "-w", "--wrap", action=argparse.BooleanOptionalAction, default=True, help="soft-wrap long lines (rich backend)"
-    )
+    p.add_argument("-U", "--truncate-lines", type=int, default=None, metavar="N", help="truncate long lines to N chars (with …)")
+    p.add_argument("-w", "--wrap", action=argparse.BooleanOptionalAction, default=True, help="soft-wrap long lines (rich backend)")
     p.add_argument("-c", "--color", choices=("auto", "always", "never"), default="auto", help="color output control")
     p.add_argument("--theme", default=None, help="syntax theme (rich backend)")
     p.add_argument("-S", "--syntax", action="store_true", help="enable syntax highlighting (rich)")
     p.add_argument("-P", "--panel", action="store_true", help="draw a box around each file (rich)")
     p.add_argument("-O", "--no-header", action="store_true", help="omit per-file headers")
-    p.add_argument(
-        "-M", "--compact", action="store_true", help="compact mode: no headers, single separator between files"
-    )
+    p.add_argument("-M", "--compact", action="store_true", help="compact mode: no headers, single separator between files")
     p.add_argument("-a", "--page-break", action="store_true", help="insert form feeds between files")
     p.add_argument("-e", "--separator", default=None, help="override inter-file separator (default: \\n)")
     p.add_argument("-H", "--show-size", action="store_true", help="include file size in header")
@@ -1092,63 +1006,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Selection
     p.add_argument("-r", "--recursive", action="store_true", help="recurse into subdirectories")
-    p.add_argument(
-        "-A", "--max-depth", type=int, default=-1, metavar="N", help="limit recursion depth (-1 = unlimited)"
-    )
-    p.add_argument(
-        "-i",
-        "--include",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="only include files matching GLOB (repeatable)",
-    )
-    p.add_argument(
-        "-E", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB (repeatable)"
-    )
-    p.add_argument(
-        "-x",
-        "--ext",
-        action="append",
-        default=[],
-        metavar="EXT",
-        help="include by extension (repeatable, comma-separated ok)",
-    )
+    p.add_argument("-A", "--max-depth", type=int, default=-1, metavar="N", help="limit recursion depth (-1 = unlimited)")
+    p.add_argument("-i", "--include", action="append", default=[], metavar="GLOB", help="only include files matching GLOB (repeatable)")
+    p.add_argument("-E", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB (repeatable)")
+    p.add_argument("-x", "--ext", action="append", default=[], metavar="EXT", help="include by extension (repeatable, comma-separated ok)")
     p.add_argument("-X", "--exclude-ext", action="append", default=[], metavar="EXT", help="exclude by extension")
     p.add_argument("--name", default=None, metavar="REGEX", help="regex filter on relative filename")
     p.add_argument("-I", "--hidden", action="store_true", help="include hidden files/directories")
     p.add_argument("-y", "--follow-symlinks", action="store_true", help="follow symlinks (off by default)")
     p.add_argument("-z", "--min-size", type=parse_size, default=0, metavar="N[KMG]", help="minimum file size")
-    p.add_argument(
-        "-Z", "--max-size", type=parse_size, default=DEFAULT_MAX_BYTES, metavar="N[KMG]", help="maximum file size"
-    )
-    p.add_argument(
-        "--newer-than",
-        type=parse_time,
-        default=None,
-        metavar="TIME",
-        help="only files newer than TIME (e.g. 7d, 2024-01-01)",
-    )
-    p.add_argument(
-        "-d", "--older-than", type=parse_time, default=None, metavar="TIME", help="only files older than TIME"
-    )
-    p.add_argument(
-        "-g", "--gitignore", action=argparse.BooleanOptionalAction, default=False, help="respect .gitignore in root"
-    )
-    p.add_argument(
-        "-D", "--dedupe", action=argparse.BooleanOptionalAction, default=True, help="drop duplicate paths (by realpath)"
-    )
+    p.add_argument("-Z", "--max-size", type=parse_size, default=DEFAULT_MAX_BYTES, metavar="N[KMG]", help="maximum file size")
+    p.add_argument("--newer-than", type=parse_time, default=None, metavar="TIME", help="only files newer than TIME (e.g. 7d, 2024-01-01)")
+    p.add_argument("-d", "--older-than", type=parse_time, default=None, metavar="TIME", help="only files older than TIME")
+    p.add_argument("-g", "--gitignore", action=argparse.BooleanOptionalAction, default=False, help="respect .gitignore in root")
+    p.add_argument("-D", "--dedupe", action=argparse.BooleanOptionalAction, default=True, help="drop duplicate paths (by realpath)")
     p.add_argument("--stdin", action="store_true", help="read newline-separated paths from stdin")
-    p.add_argument(
-        "--files-from", action="append", default=[], metavar="FILE", help="read paths from FILE ('-' for stdin)"
-    )
-    p.add_argument(
-        "-G",
-        "--git",
-        choices=("modified", "staged", "diff", "untracked"),
-        default=None,
-        help="restrict to git-changed files",
-    )
+    p.add_argument("--files-from", action="append", default=[], metavar="FILE", help="read paths from FILE ('-' for stdin)")
+    p.add_argument("-G", "--git", choices=("modified", "staged", "diff", "untracked"), default=None, help="restrict to git-changed files")
     p.add_argument("--sort", choices=("name", "size", "mtime", "none"), default="name", help="sort order")
     p.add_argument("--reverse", action="store_true", help="reverse sort order")
 
@@ -1162,49 +1036,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-comments", action="store_true", help="drop lines that start with #, //, ;, or --")
 
     # Per-file policy
-    p.add_argument(
-        "--full-for", action="append", default=[], metavar="GLOB", help="force full content for files matching GLOB"
-    )
-    p.add_argument(
-        "--head-for",
-        action="append",
-        default=[],
-        type=parse_glob_eq,
-        metavar="GLOB=N",
-        help="override head length for matching files",
-    )
+    p.add_argument("--full-for", action="append", default=[], metavar="GLOB", help="force full content for files matching GLOB")
+    p.add_argument("--head-for", action="append", default=[], type=parse_glob_eq, metavar="GLOB=N", help="override head length for matching files")
     p.add_argument("-k", "--skip-for", action="append", default=[], metavar="GLOB", help="skip files matching GLOB")
 
     # Reading
     p.add_argument("--encoding", default=DEFAULT_ENCODING, help="file encoding")
     p.add_argument("--encoding-detect", action="store_true", help="fall back to charset detection if --encoding fails")
-    p.add_argument(
-        "-B", "--binary", choices=("skip", "hex", "base64"), default="skip", help="how to handle binary files"
-    )
-    p.add_argument(
-        "-Y", "--binary-bytes", type=int, default=DEFAULT_BINARY_BYTES, help="bytes to dump for --binary hex/base64"
-    )
+    p.add_argument("-B", "--binary", choices=("skip", "hex", "base64"), default="skip", help="how to handle binary files")
+    p.add_argument("-Y", "--binary-bytes", type=int, default=DEFAULT_BINARY_BYTES, help="bytes to dump for --binary hex/base64")
     p.add_argument("--timeout", type=float, default=None, help="per-file read timeout in seconds (Unix only)")
 
     # Structured output
     p.add_argument("--list-only", action="store_true", help="print paths only")
     p.add_argument("--count", action="store_true", help="print path and line count per file")
     p.add_argument("-j", "--json", action="store_true", help="emit JSON metadata")
-    p.add_argument(
-        "--format",
-        default=None,
-        metavar="TPL",
-        help="custom output template (fields: path,size,lines,shown,truncated,error,sha256)",
-    )
+    p.add_argument("--format", default=None, metavar="TPL", help="custom output template (fields: path,size,lines,shown,truncated,error,sha256)")
 
     # Modes / integrations
-    p.add_argument(
-        "--diff",
-        nargs=2,
-        metavar=("A", "B"),
-        default=None,
-        help="show unified diff of two files (bypasses normal view)",
-    )
+    p.add_argument("--diff", nargs=2, metavar=("A", "B"), default=None, help="show unified diff of two files (bypasses normal view)")
     p.add_argument("--editor", action="store_true", help="open each selected file in $EDITOR before paging")
     p.add_argument("--interactive", action="store_true", help="prompt per file: next/prev/full/edit/skip/copy/quit")
     p.add_argument("--copy-path", action="store_true", help="copy all selected paths to clipboard")

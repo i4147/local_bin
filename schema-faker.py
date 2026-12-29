@@ -30,6 +30,7 @@ import re
 import sys
 from typing import Any
 from urllib.parse import unquote
+# fmt: off
 
 
 class GenerationError(RuntimeError):
@@ -111,30 +112,7 @@ def semantic_value(name: str, schema: dict[str, Any], fake: Any) -> Any:
     if fake is None:
         return _MISSING
 
-    providers = {
-        "email": lambda: fake.email(),
-        "name": lambda: fake.name(),
-        "firstname": lambda: fake.first_name(),
-        "givenname": lambda: fake.first_name(),
-        "lastname": lambda: fake.last_name(),
-        "surname": lambda: fake.last_name(),
-        "username": lambda: fake.user_name(),
-        "phone": lambda: fake.phone_number(),
-        "phonenumber": lambda: fake.phone_number(),
-        "company": lambda: fake.company(),
-        "address": lambda: fake.address().replace("\n", ", "),
-        "street": lambda: fake.street_address(),
-        "city": lambda: fake.city(),
-        "zipcode": lambda: fake.postcode(),
-        "postalcode": lambda: fake.postcode(),
-        "url": lambda: fake.url(),
-        "uuid": lambda: fake.uuid4(),
-        "date": lambda: fake.date(),
-        "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc),
-        "country": lambda: fake.country_code(),
-        "currency": lambda: fake.currency_code(),
-        "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-"),
-    }
+    providers = {"email": lambda: fake.email(), "name": lambda: fake.name(), "firstname": lambda: fake.first_name(), "givenname": lambda: fake.first_name(), "lastname": lambda: fake.last_name(), "surname": lambda: fake.last_name(), "username": lambda: fake.user_name(), "phone": lambda: fake.phone_number(), "phonenumber": lambda: fake.phone_number(), "company": lambda: fake.company(), "address": lambda: fake.address().replace("\n", ", "), "street": lambda: fake.street_address(), "city": lambda: fake.city(), "zipcode": lambda: fake.postcode(), "postalcode": lambda: fake.postcode(), "url": lambda: fake.url(), "uuid": lambda: fake.uuid4(), "date": lambda: fake.date(), "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc), "country": lambda: fake.country_code(), "currency": lambda: fake.currency_code(), "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-")}
     provider = providers.get(key)
     if provider:
         try:
@@ -148,16 +126,7 @@ _MISSING = object()
 
 
 class Generator:
-    def __init__(
-        self,
-        document: dict[str, Any],
-        rng: random.Random,
-        seed: int,
-        *,
-        use_examples: bool = False,
-        max_depth: int = 12,
-        field_attempts: int = 100,
-    ) -> None:
+    def __init__(self, document: dict[str, Any], rng: random.Random, seed: int, *, use_examples: bool = False, max_depth: int = 12, field_attempts: int = 100) -> None:
         self.document = document
         self.rng = rng
         self.use_examples = use_examples
@@ -288,9 +257,7 @@ class Generator:
         fmt = schema.get("format")
         for _ in range(self.field_attempts):
             if fmt == "date-time":
-                value = dt.datetime(2020 + self.rng.randrange(7), 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(
-                    seconds=self.rng.randrange(365 * 24 * 3600)
-                )
+                value = dt.datetime(2020 + self.rng.randrange(7), 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=self.rng.randrange(365 * 24 * 3600))
                 candidate = value.isoformat().replace("+00:00", "Z")
             elif fmt == "date":
                 candidate = dt.date(2020 + self.rng.randrange(7), 1, 1).isoformat()
@@ -325,11 +292,7 @@ class Generator:
             if len(candidate) >= min_length and matches:
                 return candidate
 
-        raise GenerationError(
-            f"Could not generate a string satisfying constraints at {field_name!r} "
-            f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, "
-            f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r})."
-        )
+        raise GenerationError(f"Could not generate a string satisfying constraints at {field_name!r} " f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, " f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r}).")
 
     def _plain_string(self, schema: dict[str, Any]) -> str:
         minimum = max(0, int(schema.get("minLength", 1)))
@@ -352,10 +315,7 @@ class Generator:
 
         multiple = schema.get("multipleOf")
         if kind == "integer":
-            low, high = (
-                int(minimum.to_integral_value(rounding=decimal.ROUND_CEILING)),
-                int(maximum.to_integral_value(rounding=decimal.ROUND_FLOOR)),
-            )
+            low, high = (int(minimum.to_integral_value(rounding=decimal.ROUND_CEILING)), int(maximum.to_integral_value(rounding=decimal.ROUND_FLOOR)))
             if multiple is not None:
                 step = int(decimal.Decimal(str(multiple)))
                 if step <= 0:
@@ -415,25 +375,9 @@ def json_dumps(value: Any, *, indent: int | None = 2) -> str:
         if not value:
             return "{}"
         if indent is None:
-            return (
-                "{"
-                + ",".join(
-                    json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None)
-                    for key, item in value.items()
-                )
-                + "}"
-            )
+            return ("{" + ",".join(json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None) for key, item in value.items()) + "}")
         pad, child_pad = " " * indent, " " * (indent * 2)
-        return (
-            "{\n"
-            + ",\n".join(
-                child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent)
-                for key, item in value.items()
-            )
-            + "\n"
-            + pad
-            + "}"
-        )
+        return ("{\n" + ",\n".join(child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent) for key, item in value.items()) + "\n" + pad + "}")
     raise TypeError(f"Cannot serialize {type(value).__name__} to JSON.")
 
 
@@ -445,9 +389,7 @@ def entity_id_property(schema: dict[str, Any], document: dict[str, Any]) -> str 
     return None
 
 
-def infer_foreign_target(
-    field_name: str, entities: dict[str, dict[str, Any]], pools: dict[str, list[Any]]
-) -> str | None:
+def infer_foreign_target(field_name: str, entities: dict[str, dict[str, Any]], pools: dict[str, list[Any]]) -> str | None:
     normalized = field_name.lower()
     if not normalized.endswith("_id"):
         return None
@@ -460,9 +402,7 @@ def infer_foreign_target(
     return None
 
 
-def apply_relations(
-    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], rng: random.Random
-) -> None:
+def apply_relations(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], rng: random.Random) -> None:
     """Fill conventional or x-faker-declared FK fields from generated ID pools."""
     pools: dict[str, list[Any]] = {}
     for entity, entity_rows in rows.items():
@@ -486,9 +426,7 @@ def apply_relations(
                     row[field] = rng.choice(pools[target])
 
 
-def validate_rows(
-    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int
-) -> int:
+def validate_rows(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int) -> int:
     try:
         # type: ignore[import-not-found]
         from jsonschema import Draft202012Validator, RefResolver
@@ -505,20 +443,11 @@ def validate_rows(
             if errors:
                 error = errors[0]
                 location = ".".join(str(part) for part in error.path) or "<root>"
-                raise GenerationError(
-                    f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}."
-                )
+                raise GenerationError(f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}.")
     return checked
 
 
-def generate(
-    document: dict[str, Any],
-    entities: dict[str, dict[str, Any]],
-    count: int,
-    seed: int,
-    attempts: int,
-    use_examples: bool,
-) -> dict[str, list[Any]]:
+def generate(document: dict[str, Any], entities: dict[str, dict[str, Any]], count: int, seed: int, attempts: int, use_examples: bool) -> dict[str, list[Any]]:
     rng = random.Random(seed)
     generator = Generator(document, rng, seed, use_examples=use_examples)
     rows: dict[str, list[Any]] = {}
@@ -533,9 +462,7 @@ def generate(
                     break
                 except GenerationError as exc:
                     if attempt + 1 == attempts:
-                        raise GenerationError(
-                            f"Unable to generate {entity}[{index}] after {attempts} attempts: {exc}"
-                        ) from exc
+                        raise GenerationError(f"Unable to generate {entity}[{index}] after {attempts} attempts: {exc}") from exc
             else:
                 raise GenerationError(f"Unable to generate {entity}[{index}].")
         rows[entity] = entity_rows
@@ -564,14 +491,7 @@ def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> N
                 writer = csv.DictWriter(stream, fieldnames=fieldnames)
                 writer.writeheader()
                 for item in documents:
-                    writer.writerow({
-                        key: (
-                            json_dumps(item.get(key), indent=None)
-                            if isinstance(item.get(key), (dict, list, decimal.Decimal))
-                            else item.get(key)
-                        )
-                        for key in fieldnames
-                    })
+                    writer.writerow({key: (json_dumps(item.get(key), indent=None) if isinstance(item.get(key), (dict, list, decimal.Decimal)) else item.get(key)) for key in fieldnames})
         elif output_format == "sql":
             path = out / f"{entity}.sql"
             with path.open("w", encoding="utf-8") as stream:
@@ -623,13 +543,7 @@ def collect_schema_paths(paths: "list[Path]") -> "list[Path]":
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        metavar="SCHEMA",
-        help="Schema files or directories (default: collect *.json/*.yaml/*.yml recursively from '.').",
-    )
+    parser.add_argument("paths", nargs="*", type=Path, metavar="SCHEMA", help="Schema files or directories (default: collect *.json/*.yaml/*.yml recursively from '.').")
     parser.add_argument("--pydantic", help="Import model as module:ClassName")
     parser.add_argument("--out", type=Path, default=Path("fixtures"))
     parser.add_argument("--entities", type=int, default=10, help="Rows per named schema")

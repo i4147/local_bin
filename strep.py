@@ -20,13 +20,10 @@ import subprocess
 import sys
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 SO_PATTERN = re.compile(r"\.so(\.\d+)*$")
 NUM_WORKERS: int = 4
@@ -100,9 +97,7 @@ def collect_files(paths: list[str]) -> list[Path]:
 def main() -> None:
     """Run the command-line interface."""
     parser = argparse.ArgumentParser(description="Recursively strip all shared libraries (.so*) in the given paths.")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], help="files or directories to strip (default: current directory, recursive)"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to strip (default: current directory, recursive)")
     args = parser.parse_args()
 
     from rich.console import Console
@@ -166,11 +161,7 @@ def main() -> None:
             console.print(line, soft_wrap=True)
 
     console.print()
-    console.print(
-        f"[bold]Total space freed:[/bold] "
-        f"[green]{total_saved}[/green] B "
-        f"([bold green]{fmt_bytes(total_saved)}[/bold green])"
-    )
+    console.print(f"[bold]Total space freed:[/bold] " f"[green]{total_saved}[/green] B " f"([bold green]{fmt_bytes(total_saved)}[/bold green])")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,8 @@ machine readable output.
 """
 
 from __future__ import annotations
+from validate_pyproject.api import Validator
+import build as _build
 import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -50,13 +52,10 @@ from typing import Any
 from loguru import logger
 import tomlkit
 from tomlkit.items import Table
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 # ---------------------------------------------------------------------------
 # Backend identifiers
@@ -64,15 +63,7 @@ logger.add(
 
 HATCH_BACKENDS: frozenset[str] = frozenset({"hatchling.build", "hatchling.build_meta"})
 SETUPTOOLS_BACKENDS: frozenset[str] = frozenset({"setuptools.build_meta"})
-KNOWN_BACKENDS: dict[str, str] = {
-    "hatchling.build": "hatch",
-    "hatchling.build_meta": "hatch",
-    "setuptools.build_meta": "setuptools",
-    "poetry.core.masonry.api": "poetry",
-    "flit_core.buildapi": "flit",
-    "pdm.backend": "pdm",
-    "uv_build": "uv",
-}
+KNOWN_BACKENDS: dict[str, str] = {"hatchling.build": "hatch", "hatchling.build_meta": "hatch", "setuptools.build_meta": "setuptools", "poetry.core.masonry.api": "poetry", "flit_core.buildapi": "flit", "pdm.backend": "pdm", "uv_build": "uv"}
 
 # ---------------------------------------------------------------------------
 # Stable diagnostic codes
@@ -97,26 +88,7 @@ CODE_VERSION_FILE_CONFLICT: str = "version-file-conflict"
 CODE_VALIDATION: str = "validation-failed"
 CODE_BUILD_CHECK: str = "build-check-failed"
 
-ALL_CODES: frozenset[str] = frozenset({
-    CODE_ALREADY_SETUPTOOLS,
-    CODE_UNKNOWN_BACKEND,
-    CODE_UNSUPPORTED_SOURCE,
-    CODE_HATCH_VERSION_CODE,
-    CODE_HATCH_VERSION_REGEX,
-    CODE_HATCH_VERSION_PATH,
-    CODE_HATCH_ENVS,
-    CODE_HATCH_HOOKS,
-    CODE_HATCH_METADATA,
-    CODE_WHEEL_PACKAGES,
-    CODE_WHEEL_SOURCES,
-    CODE_WHEEL_FORCE_INCLUDE,
-    CODE_WHEEL_ARTIFACTS,
-    CODE_WHEEL_INCLUDE_EXCLUDE,
-    CODE_SDIST_INCLUDE,
-    CODE_VERSION_FILE_CONFLICT,
-    CODE_VALIDATION,
-    CODE_BUILD_CHECK,
-})
+ALL_CODES: frozenset[str] = frozenset({CODE_ALREADY_SETUPTOOLS, CODE_UNKNOWN_BACKEND, CODE_UNSUPPORTED_SOURCE, CODE_HATCH_VERSION_CODE, CODE_HATCH_VERSION_REGEX, CODE_HATCH_VERSION_PATH, CODE_HATCH_ENVS, CODE_HATCH_HOOKS, CODE_HATCH_METADATA, CODE_WHEEL_PACKAGES, CODE_WHEEL_SOURCES, CODE_WHEEL_FORCE_INCLUDE, CODE_WHEEL_ARTIFACTS, CODE_WHEEL_INCLUDE_EXCLUDE, CODE_SDIST_INCLUDE, CODE_VERSION_FILE_CONFLICT, CODE_VALIDATION, CODE_BUILD_CHECK})
 
 # ---------------------------------------------------------------------------
 # Errors, diagnostics, options, results
@@ -241,14 +213,7 @@ def _path_to_attr(path: str) -> str | None:
 
 def _render_diff(original: str, converted: str, path: Path) -> str:
 
-    return "".join(
-        difflib.unified_diff(
-            original.splitlines(keepends=True),
-            converted.splitlines(keepends=True),
-            fromfile=f"{path} (original)",
-            tofile=f"{path} (setuptools)",
-        )
-    )
+    return "".join(difflib.unified_diff(original.splitlines(keepends=True), converted.splitlines(keepends=True), fromfile=f"{path} (original)", tofile=f"{path} (setuptools)"))
 
 
 def _filter_diagnostics(diags: list[Diagnostic], opts: ConvertOptions) -> tuple[list[Diagnostic], bool]:
@@ -278,18 +243,7 @@ def _print_diagnostics(result: ConversionResult, opts: ConvertOptions) -> None:
 
 
 def _print_json(results: Sequence[ConversionResult]) -> None:
-    payload = {
-        "results": [
-            {
-                "path": str(r.path),
-                "changed": r.changed,
-                "wrote_to": str(r.wrote_to) if r.wrote_to else None,
-                "exit_code": r.exit_code,
-                "diagnostics": [{"code": d.code, "level": d.level, "message": d.message} for d in r.diagnostics],
-            }
-            for r in results
-        ]
-    }
+    payload = {"results": [{"path": str(r.path), "changed": r.changed, "wrote_to": str(r.wrote_to) if r.wrote_to else None, "exit_code": r.exit_code, "diagnostics": [{"code": d.code, "level": d.level, "message": d.message} for d in r.diagnostics]} for r in results]}
     print(json.dumps(payload, indent=2))
 
 
@@ -320,12 +274,7 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
     hatch_version = hatch.get("version") if isinstance(hatch, Table) else None
 
     if not isinstance(hatch_version, Table):
-        _diag(
-            diags,
-            CODE_UNSUPPORTED_SOURCE,
-            "warning",
-            "project.dynamic contains 'version' but no [tool.hatch.version]; assuming setuptools-scm.",
-        )
+        _diag(diags, CODE_UNSUPPORTED_SOURCE, "warning", "project.dynamic contains 'version' but no [tool.hatch.version]; assuming setuptools-scm.")
         return True, "vcs"
 
     source = hatch_version.get("source")
@@ -340,23 +289,13 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
             return True, None
         attr = _path_to_attr(path_val)
         if attr is None:
-            _diag(
-                diags,
-                CODE_HATCH_VERSION_PATH,
-                "warning",
-                f"cannot derive import path from {path_val!r}; add [tool.setuptools.dynamic].version manually.",
-            )
+            _diag(diags, CODE_HATCH_VERSION_PATH, "warning", f"cannot derive import path from {path_val!r}; add [tool.setuptools.dynamic].version manually.")
             return True, None
         st_tool = _get_table(document, "tool")
         setuptools = st_tool.get("setuptools") if isinstance(st_tool, Table) else None
         dyn = setuptools.get("dynamic") if isinstance(setuptools, Table) else None
         if isinstance(dyn, Table) and "version" in dyn:
-            _diag(
-                diags,
-                CODE_HATCH_VERSION_PATH,
-                "warning",
-                "[tool.setuptools.dynamic].version already set; not overwriting.",
-            )
+            _diag(diags, CODE_HATCH_VERSION_PATH, "warning", "[tool.setuptools.dynamic].version already set; not overwriting.")
             return True, None
         tool_t = _ensure_table(document, "tool", super_table=True)
         setuptools_t = _ensure_table(tool_t, "setuptools", super_table=True)
@@ -364,12 +303,7 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
         inline = tomlkit.inline_table()
         inline["attr"] = attr
         dynamic_t["version"] = inline
-        _diag(
-            diags,
-            CODE_HATCH_VERSION_PATH,
-            "info",
-            f"mapped source='path' to [tool.setuptools.dynamic].version = {{attr = {attr!r}}}.",
-        )
+        _diag(diags, CODE_HATCH_VERSION_PATH, "info", f"mapped source='path' to [tool.setuptools.dynamic].version = {{attr = {attr!r}}}.")
         return True, None
 
     if source == "regex":
@@ -385,13 +319,7 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
             return True, None
         match = re.search(pattern, text)
         if not match or match.lastindex is None:
-            _diag(
-                diags,
-                CODE_HATCH_VERSION_REGEX,
-                "warning",
-                f"pattern {pattern!r} did not match with a capture group; "
-                "add [tool.setuptools.dynamic].version manually.",
-            )
+            _diag(diags, CODE_HATCH_VERSION_REGEX, "warning", f"pattern {pattern!r} did not match with a capture group; " "add [tool.setuptools.dynamic].version manually.")
             return True, None
         version = match.group(1)
         project["version"] = version
@@ -401,12 +329,7 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
         return False, None
 
     if source == "code":
-        _diag(
-            diags,
-            CODE_HATCH_VERSION_CODE,
-            "error",
-            "source='code' cannot be converted automatically; refactor to a static version or use setuptools-scm.",
-        )
+        _diag(diags, CODE_HATCH_VERSION_CODE, "error", "source='code' cannot be converted automatically; refactor to a static version or use setuptools-scm.")
         return True, None
 
     _diag(diags, CODE_UNSUPPORTED_SOURCE, "error", f"[tool.hatch.version].source = {source!r} is not supported.")
@@ -443,29 +366,13 @@ def _convert_wheel_targets(document: Any, opts: ConvertOptions, diags: list[Diag
 
     force_include = wheel.get("force-include")
     if force_include:
-        _diag(
-            diags,
-            CODE_WHEEL_FORCE_INCLUDE,
-            "warning",
-            f"[tool.hatch.build.targets.wheel].force-include has no automatic setuptools mapping: {force_include!r}",
-        )
+        _diag(diags, CODE_WHEEL_FORCE_INCLUDE, "warning", f"[tool.hatch.build.targets.wheel].force-include has no automatic setuptools mapping: {force_include!r}")
 
     if wheel.get("artifacts"):
-        _diag(
-            diags,
-            CODE_WHEEL_ARTIFACTS,
-            "warning",
-            "[tool.hatch.build.targets.wheel].artifacts has no setuptools equivalent; not migrated.",
-        )
+        _diag(diags, CODE_WHEEL_ARTIFACTS, "warning", "[tool.hatch.build.targets.wheel].artifacts has no setuptools equivalent; not migrated.")
 
     if wheel.get("include") or wheel.get("exclude") or wheel.get("only-include"):
-        _diag(
-            diags,
-            CODE_WHEEL_INCLUDE_EXCLUDE,
-            "warning",
-            "[tool.hatch.build.targets.wheel] include/exclude/only-include "
-            "needs MANIFEST.in or package-data; not migrated.",
-        )
+        _diag(diags, CODE_WHEEL_INCLUDE_EXCLUDE, "warning", "[tool.hatch.build.targets.wheel] include/exclude/only-include " "needs MANIFEST.in or package-data; not migrated.")
 
 
 def _convert_wheel_packages(document: Any, packages: Sequence[str], diags: list[Diagnostic]) -> None:
@@ -497,12 +404,7 @@ def _convert_wheel_packages(document: Any, packages: Sequence[str], diags: list[
         find["where"] = where
     if "include" not in find:
         find["include"] = include
-    _diag(
-        diags,
-        CODE_WHEEL_PACKAGES,
-        "info",
-        f"mapped wheel.packages {list(packages)!r} -> packages.find where={where} include={include}.",
-    )
+    _diag(diags, CODE_WHEEL_PACKAGES, "info", f"mapped wheel.packages {list(packages)!r} -> packages.find where={where} include={include}.")
 
 
 def _convert_wheel_sources(document: Any, sources: Table, diags: list[Diagnostic]) -> None:
@@ -511,12 +413,7 @@ def _convert_wheel_sources(document: Any, sources: Table, diags: list[Diagnostic
         src_s = str(src)
         dst_s = str(dst)
         if not dst_s or dst_s == ".":
-            _diag(
-                diags,
-                CODE_WHEEL_SOURCES,
-                "warning",
-                f"wheel.sources entry {src_s!r} = {dst_s!r} has no clean package-dir mapping; not migrated.",
-            )
+            _diag(diags, CODE_WHEEL_SOURCES, "warning", f"wheel.sources entry {src_s!r} = {dst_s!r} has no clean package-dir mapping; not migrated.")
             continue
         pkg_dir[dst_s] = src_s
     if not pkg_dir:
@@ -540,14 +437,7 @@ def _handle_hatch_metadata(hatch: Table, diags: list[Diagnostic]) -> None:
         return
     for key in meta:
         if key == "allow-direct-references":
-            _diag(
-                diags,
-                CODE_HATCH_METADATA,
-                "warning",
-                "[tool.hatch.metadata].allow-direct-references has no "
-                "setuptools equivalent; PEP 508 direct refs will not be "
-                "validated.",
-            )
+            _diag(diags, CODE_HATCH_METADATA, "warning", "[tool.hatch.metadata].allow-direct-references has no " "setuptools equivalent; PEP 508 direct refs will not be " "validated.")
         else:
             _diag(diags, CODE_HATCH_METADATA, "warning", f"[tool.hatch.metadata].{key} is not migrated.")
 
@@ -557,14 +447,7 @@ def _handle_hatch_envs(hatch: Table, opts: ConvertOptions, diags: list[Diagnosti
     if not isinstance(envs, Table) or not envs:
         return
     names = [str(k) for k in envs]
-    _diag(
-        diags,
-        CODE_HATCH_ENVS,
-        "warning",
-        f"[tool.hatch.envs] contains {len(names)} env(s) "
-        f"({', '.join(names)}); setuptools does not cover this — consider "
-        "nox or tox (see --emit-nox).",
-    )
+    _diag(diags, CODE_HATCH_ENVS, "warning", f"[tool.hatch.envs] contains {len(names)} env(s) " f"({', '.join(names)}); setuptools does not cover this — consider " "nox or tox (see --emit-nox).")
 
 
 def _handle_hatch_hooks(hatch: Table, diags: list[Diagnostic]) -> None:
@@ -577,12 +460,7 @@ def _handle_hatch_hooks(hatch: Table, diags: list[Diagnostic]) -> None:
     for name in hooks:
         if name == "vcs":
             continue
-        _diag(
-            diags,
-            CODE_HATCH_HOOKS,
-            "warning",
-            f"[tool.hatch.build.hooks.{name}] cannot be reproduced by setuptools and is not migrated.",
-        )
+        _diag(diags, CODE_HATCH_HOOKS, "warning", f"[tool.hatch.build.hooks.{name}] cannot be reproduced by setuptools and is not migrated.")
 
 
 def _handle_hatch_sdist(hatch: Table, opts: ConvertOptions, diags: list[Diagnostic]) -> None:
@@ -596,14 +474,7 @@ def _handle_hatch_sdist(hatch: Table, opts: ConvertOptions, diags: list[Diagnost
     if not isinstance(sdist, Table):
         return
     if sdist.get("include") or sdist.get("exclude"):
-        _diag(
-            diags,
-            CODE_SDIST_INCLUDE,
-            "warning",
-            "[tool.hatch.build.targets.sdist] include/exclude is not "
-            "migrated automatically; setuptools uses MANIFEST.in "
-            "(use --emit-manifest to generate one).",
-        )
+        _diag(diags, CODE_SDIST_INCLUDE, "warning", "[tool.hatch.build.targets.sdist] include/exclude is not " "migrated automatically; setuptools uses MANIFEST.in " "(use --emit-manifest to generate one).")
 
 
 # ---------------------------------------------------------------------------
@@ -631,21 +502,9 @@ def _apply_version_file(document: Any, hatch: Table, opts: ConvertOptions, diags
     existing = st_scm.get("version_file")
     if existing is not None and str(existing) != version_file_str:
         if opts.merge_policy == "abort":
-            raise ConversionError(
-                f"[tool.setuptools_scm].version_file is already "
-                f"{str(existing)!r}, conflicting with Hatch "
-                f"{version_file_str!r}. Use --merge-policy=keep or "
-                "--merge-policy=overwrite."
-            )
+            raise ConversionError(f"[tool.setuptools_scm].version_file is already " f"{str(existing)!r}, conflicting with Hatch " f"{version_file_str!r}. Use --merge-policy=keep or " "--merge-policy=overwrite.")
         if opts.merge_policy == "keep":
-            _diag(
-                diags,
-                CODE_VERSION_FILE_CONFLICT,
-                "warning",
-                f"kept existing [tool.setuptools_scm].version_file="
-                f"{str(existing)!r}; ignoring Hatch value "
-                f"{version_file_str!r}.",
-            )
+            _diag(diags, CODE_VERSION_FILE_CONFLICT, "warning", f"kept existing [tool.setuptools_scm].version_file=" f"{str(existing)!r}; ignoring Hatch value " f"{version_file_str!r}.")
             return
     st_scm["version_file"] = version_file_str
 
@@ -698,15 +557,7 @@ def _write_nox(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> 
         _diag(diags, CODE_HATCH_ENVS, "warning", f"{nox_path} already exists; not overwriting.")
         return
 
-    lines: list[str] = [
-        "# Generated by pyproject-convert from [tool.hatch.envs].",
-        "# Review before committing: matrices, templates, detached envs,",
-        "# custom install commands and env-level overrides are not fully",
-        "# reproduced.",
-        "",
-        "import nox",
-        "",
-    ]
+    lines: list[str] = ["# Generated by pyproject-convert from [tool.hatch.envs].", "# Review before committing: matrices, templates, detached envs,", "# custom install commands and env-level overrides are not fully", "# reproduced.", "", "import nox", ""]
     for name, env in envs.items():
         if not isinstance(env, Table):
             continue
@@ -737,7 +588,7 @@ def _write_nox(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> 
 
 def _validate_toml(text: str) -> None:
     try:
-        from validate_pyproject.api import Validator
+        pass
     except ImportError as exc:
         raise ConversionError("--validate requires 'validate-pyproject' (pip install validate-pyproject).") from exc
     data = tomlkit.parse(text).unwrap()
@@ -746,26 +597,15 @@ def _validate_toml(text: str) -> None:
 
 def _build_check(source_dir: Path, converted_pyproject: str) -> None:
     try:
-        import build as _build  # noqa: F401
+        pass
     except ImportError as exc:
         raise ConversionError("--build-check requires the 'build' package (pip install build).") from exc
 
     with tempfile.TemporaryDirectory() as td:
         work = Path(td) / "project"
-        shutil.copytree(
-            source_dir,
-            work,
-            ignore=shutil.ignore_patterns(
-                ".git", "__pycache__", "*.egg-info", ".venv", "build", "dist", ".tox", ".nox"
-            ),
-        )
+        shutil.copytree(source_dir, work, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.egg-info", ".venv", "build", "dist", ".tox", ".nox"))
         (work / "pyproject.toml").write_text(converted_pyproject, encoding="utf-8")
-        proc = subprocess.run(
-            [sys.executable, "-m", "build", "--sdist", "--wheel", "--no-isolation"],
-            cwd=work,
-            capture_output=True,
-            text=True,
-        )
+        proc = subprocess.run([sys.executable, "-m", "build", "--sdist", "--wheel", "--no-isolation"], cwd=work, capture_output=True, text=True)
         if proc.returncode != 0:
             raise ConversionError("--build-check failed:\n" + proc.stdout + proc.stderr)
 
@@ -919,9 +759,7 @@ def run_one(path: Path, opts: ConvertOptions) -> ConversionResult:
             _write_nox(target_for_side, original, raw_diags)
         filtered, has_error = _filter_diagnostics(raw_diags, opts)
 
-    result = ConversionResult(
-        path=display_path, original=original, converted=converted, diagnostics=filtered, changed=changed
-    )
+    result = ConversionResult(path=display_path, original=original, converted=converted, diagnostics=filtered, changed=changed)
 
     _print_diagnostics(result, opts)
 
@@ -1048,35 +886,13 @@ def _expand_paths(paths: Sequence[Path], *, recursive: bool, excludes: Sequence[
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="pyproject-convert", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+    p = argparse.ArgumentParser(prog="pyproject-convert", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 
-    p.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        metavar="PATH",
-        help="pyproject.toml file(s) or directories (default: current directory, recursive); '-' for stdin",
-    )
+    p.add_argument("paths", nargs="*", type=Path, metavar="PATH", help="pyproject.toml file(s) or directories (default: current directory, recursive); '-' for stdin")
 
     # Backend selection
-    p.add_argument(
-        "-F",
-        "--from",
-        dest="source_backend",
-        choices=["hatch"],
-        default="hatch",
-        help="source build backend (only 'hatch' is implemented)",
-    )
-    p.add_argument(
-        "-t",
-        "--to",
-        dest="target_backend",
-        choices=["setuptools"],
-        default="setuptools",
-        help="target build backend (only 'setuptools' is implemented)",
-    )
+    p.add_argument("-F", "--from", dest="source_backend", choices=["hatch"], default="hatch", help="source build backend (only 'hatch' is implemented)")
+    p.add_argument("-t", "--to", dest="target_backend", choices=["setuptools"], default="setuptools", help="target build backend (only 'setuptools' is implemented)")
 
     # Output modes
     p.add_argument("-d", "--dry-run", action="store_true", help="print the converted TOML to stdout; do not write")
@@ -1090,68 +906,32 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--force", action="store_true", help="rewrite even if the file already uses setuptools")
     p.add_argument("-S", "--strict", action="store_true", help="treat warnings as errors")
     p.add_argument("-k", "--keep-hatch", action="store_true", help="keep [tool.hatch] (staged migration)")
-    p.add_argument(
-        "-n", "--no-version-file", action="store_true", help="do not migrate Hatch's vcs version-file setting"
-    )
-    p.add_argument(
-        "-m",
-        "--merge-policy",
-        choices=["abort", "keep", "overwrite"],
-        default="abort",
-        help="how to resolve [tool.setuptools_scm].version_file conflicts (default: abort)",
-    )
+    p.add_argument("-n", "--no-version-file", action="store_true", help="do not migrate Hatch's vcs version-file setting")
+    p.add_argument("-m", "--merge-policy", choices=["abort", "keep", "overwrite"], default="abort", help="how to resolve [tool.setuptools_scm].version_file conflicts (default: abort)")
     p.add_argument("-O", "--follow-symlinks", action="store_true", help="resolve symlinks before reading/writing")
     p.add_argument("-p", "--preserve-mtime", action="store_true", help="preserve mtime on the rewritten file")
 
     # Dependencies
-    p.add_argument(
-        "-e",
-        "--setuptools-version",
-        default=">=61",
-        metavar="SPEC",
-        help="version specifier for setuptools (default: >=61)",
-    )
-    p.add_argument(
-        "-C", "--scm-version", default=">=8", metavar="SPEC", help="version specifier for setuptools-scm (default: >=8)"
-    )
+    p.add_argument("-e", "--setuptools-version", default=">=61", metavar="SPEC", help="version specifier for setuptools (default: >=61)")
+    p.add_argument("-C", "--scm-version", default=">=8", metavar="SPEC", help="version specifier for setuptools-scm (default: >=8)")
 
     # Extra checks
-    p.add_argument(
-        "-V", "--validate", action="store_true", help="validate the converted pyproject with validate-pyproject"
-    )
-    p.add_argument(
-        "-B", "--build-check", action="store_true", help="run 'python -m build' in a temp copy of the project"
-    )
+    p.add_argument("-V", "--validate", action="store_true", help="validate the converted pyproject with validate-pyproject")
+    p.add_argument("-B", "--build-check", action="store_true", help="run 'python -m build' in a temp copy of the project")
 
     # Diagnostics
     p.add_argument("-j", "--json", dest="json_output", action="store_true", help="emit diagnostics as JSON on stdout")
-    p.add_argument(
-        "-i",
-        "--ignore-check",
-        action="append",
-        default=[],
-        metavar="CODE[,CODE...]",
-        help="suppress specific diagnostic codes (repeatable, comma-separated)",
-    )
+    p.add_argument("-i", "--ignore-check", action="append", default=[], metavar="CODE[,CODE...]", help="suppress specific diagnostic codes (repeatable, comma-separated)")
     p.add_argument("-q", "--quiet", action="count", default=0, help="reduce output (repeatable)")
     p.add_argument("-v", "--verbose", action="count", default=0, help="increase output (repeatable)")
 
     # Batch / config
     p.add_argument("-r", "--recursive", action="store_true", help="walk directories looking for pyproject.toml")
-    p.add_argument(
-        "-E",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="glob pattern to exclude when recursing (repeatable)",
-    )
+    p.add_argument("-E", "--exclude", action="append", default=[], metavar="GLOB", help="glob pattern to exclude when recursing (repeatable)")
     p.add_argument("-N", "--config", type=Path, help="TOML file with default option values")
 
     # Side emissions
-    p.add_argument(
-        "-M", "--emit-manifest", action="store_true", help="generate MANIFEST.in from [tool.hatch.build.targets.sdist]"
-    )
+    p.add_argument("-M", "--emit-manifest", action="store_true", help="generate MANIFEST.in from [tool.hatch.build.targets.sdist]")
     p.add_argument("-I", "--emit-nox", action="store_true", help="generate noxfile.py from [tool.hatch.envs]")
 
     return p
@@ -1179,32 +959,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error(f"--ignore-check: unknown code {part!r}; valid codes: {sorted(ALL_CODES)}")
             ignore_codes.add(part)
 
-    opts = ConvertOptions(
-        dry_run=args.dry_run,
-        stdout=args.stdout,
-        diff=args.diff,
-        check=args.check,
-        output=args.output,
-        backup=args.backup,
-        force=args.force,
-        strict=args.strict,
-        keep_hatch=args.keep_hatch,
-        no_version_file=args.no_version_file,
-        setuptools_version=args.setuptools_version,
-        scm_version=args.scm_version,
-        validate=args.validate,
-        build_check=args.build_check,
-        json_output=args.json_output,
-        ignore_checks=frozenset(ignore_codes),
-        follow_symlinks=args.follow_symlinks,
-        preserve_mtime=args.preserve_mtime,
-        merge_policy=args.merge_policy,
-        source_backend=args.source_backend,
-        emit_manifest=args.emit_manifest,
-        emit_nox=args.emit_nox,
-        verbose=args.verbose,
-        quiet=args.quiet,
-    )
+    opts = ConvertOptions(dry_run=args.dry_run, stdout=args.stdout, diff=args.diff, check=args.check, output=args.output, backup=args.backup, force=args.force, strict=args.strict, keep_hatch=args.keep_hatch, no_version_file=args.no_version_file, setuptools_version=args.setuptools_version, scm_version=args.scm_version, validate=args.validate, build_check=args.build_check, json_output=args.json_output, ignore_checks=frozenset(ignore_codes), follow_symlinks=args.follow_symlinks, preserve_mtime=args.preserve_mtime, merge_policy=args.merge_policy, source_backend=args.source_backend, emit_manifest=args.emit_manifest, emit_nox=args.emit_nox, verbose=args.verbose, quiet=args.quiet)
 
     paths = _expand_paths(args.paths, recursive=args.recursive, excludes=args.exclude)
 

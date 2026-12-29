@@ -16,6 +16,7 @@ from dh import SKIP_DIRS
 from loguru import logger
 from rich.console import Console
 from rich.live import Live
+# fmt: off
 
 Status = Literal["changed", "unchanged", "skipped", "unsupported", "invalid", "error"]
 VetoFn = Callable[[Node, bytes], bool]
@@ -34,102 +35,31 @@ DEFAULT_WORKERS: Final[int] = 4
 DEFAULT_MAX_SIZE: Final[int] = 5 * 1024 * 1024
 LIVE_REFRESH_HZ: Final[int] = 12
 LIVE_MIN_INTERVAL: Final[float] = 1.0 / LIVE_REFRESH_HZ
-_DEFAULT_COMMENT_TYPES: Final[frozenset[str]] = frozenset({
-    "comment",
-    "line_comment",
-    "block_comment",
-    "comment_line",
-    "comment_block",
-    "doc_comment",
-    "documentation_comment",
-    "multiline_comment",
-    "js_comment",
-})
+_DEFAULT_COMMENT_TYPES: Final[frozenset[str]] = frozenset({"comment", "line_comment", "block_comment", "comment_line", "comment_block", "doc_comment", "documentation_comment", "multiline_comment", "js_comment"})
 _XML_COMMENT_TYPES: Final[frozenset[str]] = _DEFAULT_COMMENT_TYPES | frozenset({"Comment"})
 # _LATEX_COMMENT_TYPES: Final[frozenset[str]] = _DEFAULT_COMMENT_TYPES | frozenset({"comment_environment"})
 _ALL_COMMENT_TYPES: Final[frozenset[str]] = _XML_COMMENT_TYPES
 _TEXT_NODE_TYPES: Final[frozenset[str]] = frozenset({"text", "CharData"})
 _DOC_PREFIXES: Final[tuple[bytes, bytes, bytes]] = (b"/**", b"///", b"//!")
-_PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({
-    "template_string",
-    "heredoc_body",
-    "here_document",
-    "heredoc",
-    "chomped_heredoc",
-    "raw_string_literal",
-    "raw_string",
-    "string_literal",
-    "interpreted_string_literal",
-    "multiline_string_literal",
-    "triple_quoted_string",
-    "concatenated_string",
-    "verbatim_string_literal",
-    "verbatim_string",
-    "string",
-    "block_string",
-    "long_string",
-    "text_block",
-    "block_scalar",
-    "preproc_arg",
-})
+_PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({"template_string", "heredoc_body", "here_document", "heredoc", "chomped_heredoc", "raw_string_literal", "raw_string", "string_literal", "interpreted_string_literal", "multiline_string_literal", "triple_quoted_string", "concatenated_string", "verbatim_string_literal", "verbatim_string", "string", "block_string", "long_string", "text_block", "block_scalar", "preproc_arg"})
 _HTML_PREFORMATTED_TAGS: Final[frozenset[bytes]] = frozenset({b"pre", b"textarea"})
 _PROSE_LANGUAGES: Final[frozenset[str]] = frozenset({"markdown", "rst", "org"})
-_SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {
-    "": "javascript",
-    "module": "javascript",
-    "text/javascript": "javascript",
-    "application/javascript": "javascript",
-    "text/ecmascript": "javascript",
-    "application/ecmascript": "javascript",
-    "application/x-javascript": "javascript",
-    "text/x-javascript": "javascript",
-    "text/jscript": "javascript",
-    "text/livescript": "javascript",
-    "text/babel": "javascript",
-    "text/jsx": "javascript",
-    "text/typescript": "typescript",
-    "application/typescript": "typescript",
-    "text/tsx": "tsx",
-    "text/ts": "typescript",
-}
-_STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {
-    "": "css",
-    "text/css": "css",
-}
-_COMMON_VITAL: Final[str] = (
-    r"copyright|\(c\)\s*\d|\u00a9|spdx-|spdx\b|licen[cs]e|all rights reserved"
-    r"|permission is hereby granted|licensed (?:under|to)|@license|@preserve"
-    r"|@generated|code generated|auto-?generated|do not (?:remove|delete|edit|modify)"
-    r"|noqa|nosec|nolint|nosonar|\bvim?:|-\*-|coding[:=]\s*[-\w.]+"
-    r"|prettier-ignore|fmt:\s*(?:on|off|skip)|pragma|[#/]\s*(?:end)?region\b"
-    r"|sourceMappingURL|sourceURL"
-)
+_SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "javascript", "module": "javascript", "text/javascript": "javascript", "application/javascript": "javascript", "text/ecmascript": "javascript", "application/ecmascript": "javascript", "application/x-javascript": "javascript", "text/x-javascript": "javascript", "text/jscript": "javascript", "text/livescript": "javascript", "text/babel": "javascript", "text/jsx": "javascript", "text/typescript": "typescript", "application/typescript": "typescript", "text/tsx": "tsx", "text/ts": "typescript"}
+_STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "css", "text/css": "css"}
+_COMMON_VITAL: Final[str] = (r"copyright|\(c\)\s*\d|\u00a9|spdx-|spdx\b|licen[cs]e|all rights reserved" r"|permission is hereby granted|licensed (?:under|to)|@license|@preserve" r"|@generated|code generated|auto-?generated|do not (?:remove|delete|edit|modify)" r"|noqa|nosec|nolint|nosonar|\bvim?:|-\*-|coding[:=]\s*[-\w.]+" r"|prettier-ignore|fmt:\s*(?:on|off|skip)|pragma|[#/]\s*(?:end)?region\b" r"|sourceMappingURL|sourceURL")
 _C_VITAL: Final[str] = r"\A/\*!|clang-format|clang-tidy|coverity|fallthrough|-Wno-|cppcheck-suppress"
-_JS_VITAL: Final[str] = (
-    r"\A/\*!|\A///\s*<|@cc_on|eslint|@ts-|tslint|jshint|biome-ignore|oxlint"
-    r"|istanbul|c8 ignore|v8 ignore|webpack(?:Chunk|Mode|Prefetch|Preload|Ignore|Include|Exclude|Exports)"
-    r"|@jsx|@flow|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__"
-)
+_JS_VITAL: Final[str] = (r"\A/\*!|\A///\s*<|@cc_on|eslint|@ts-|tslint|jshint|biome-ignore|oxlint" r"|istanbul|c8 ignore|v8 ignore|webpack(?:Chunk|Mode|Prefetch|Preload|Ignore|Include|Exclude|Exports)" r"|@jsx|@flow|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__")
 _SHELL_VITAL: Final[str] = r"\A#!|shellcheck|shfmt"
-_JVM_VITAL: Final[str] = (
-    r"noinspection|checkstyle|spotbugs|nopmd|@formatter:|formatter:\s*(?:on|off)" r"|ktlint|detekt|scalafmt|wartremover"
-)
+_JVM_VITAL: Final[str] = (r"noinspection|checkstyle|spotbugs|nopmd|@formatter:|formatter:\s*(?:on|off)" r"|ktlint|detekt|scalafmt|wartremover")
 _CSS_VITAL: Final[str] = r"\A/\*!|@charset|stylelint|postcss|autoprefixer|rtl:"
-_HTML_VITAL: Final[str] = (
-    r"\A<!--\s*\[if|\[endif\]|\A<!--!|svelte-ignore|@vite-ignore|eslint-"
-    r"|\A<!--\s*#(?:include|exec|echo|config|set|if|else|endif)"
-)
+_HTML_VITAL: Final[str] = (r"\A<!--\s*\[if|\[endif\]|\A<!--!|svelte-ignore|@vite-ignore|eslint-" r"|\A<!--\s*#(?:include|exec|echo|config|set|if|else|endif)")
 
 
 def _is_cgo_preamble(node: Node, src: bytes) -> bool:
     sibling: Node | None = node.next_sibling
     while sibling is not None and sibling.type in _ALL_COMMENT_TYPES:
         sibling = sibling.next_sibling
-    return (
-        sibling is not None
-        and sibling.type == "import_declaration"
-        and b'"C"' in src[sibling.start_byte : sibling.end_byte]
-    )
+    return (sibling is not None and sibling.type == "import_declaration" and b'"C"' in src[sibling.start_byte:sibling.end_byte])
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,174 +72,14 @@ class LangSpec:
     veto: VetoFn | None = None
 
 
-def _spec(
-    factories: tuple[tuple[str, str], ...],
-    suffixes: str,
-    extra_vital: str = "",
-    *,
-    comment_types: frozenset[str] = _DEFAULT_COMMENT_TYPES,
-    filenames: str = "",
-    veto: VetoFn | None = None,
-) -> LangSpec:
+def _spec(factories: tuple[tuple[str, str], ...], suffixes: str, extra_vital: str = "", *, comment_types: frozenset[str] = _DEFAULT_COMMENT_TYPES, filenames: str = "", veto: VetoFn | None = None) -> LangSpec:
     pattern: str = "|".join(part for part in (_COMMON_VITAL, extra_vital) if part)
-    return LangSpec(
-        factories=factories,
-        suffixes=frozenset(suffixes.split()),
-        vital_re=re.compile(pattern, re.IGNORECASE | re.DOTALL),
-        comment_types=comment_types,
-        filenames=frozenset(filenames.split()),
-        veto=veto,
-    )
+    return LangSpec(factories=factories, suffixes=frozenset(suffixes.split()), vital_re=re.compile(pattern, re.IGNORECASE | re.DOTALL), comment_types=comment_types, filenames=frozenset(filenames.split()), veto=veto)
 
 
-LANGUAGES: Final[dict[str, LangSpec]] = {
-    "bash": _spec((("tree_sitter_bash", "language"),), ".sh .bash .ksh", _SHELL_VITAL),
-    "zsh": _spec((("tree_sitter_zsh", "language"), ("tree_sitter_bash", "language")), ".zsh", _SHELL_VITAL),
-    "fish": _spec((("tree_sitter_fish", "language"),), ".fish", _SHELL_VITAL),
-    "powershell": _spec(
-        (("tree_sitter_powershell", "language"),),
-        ".ps1 .psm1 .psd1",
-        r"\A#!|requires\s+-|psscriptanalyzer|<#\s*\.",
-    ),
-    "c": _spec((("tree_sitter_c", "language"),), ".c .h", _C_VITAL),
-    "cpp": _spec(
-        (("tree_sitter_cpp", "language"),),
-        ".cc .cpp .cxx .c++ .hh .hpp .hxx .h++",
-        _C_VITAL,
-    ),
-    "c_sharp": _spec(
-        (("tree_sitter_c_sharp", "language"),),
-        ".cs",
-        r"\A/\*!|resharper|<auto-generated",
-    ),
-    "css": _spec((("tree_sitter_css", "language"),), ".css", _CSS_VITAL),
-    "scss": _spec((("tree_sitter_scss", "language"),), ".scss", _CSS_VITAL),
-    "sass": _spec((("tree_sitter_sass", "language"),), ".sass", _CSS_VITAL),
-    "less": _spec((("tree_sitter_less", "language"),), ".less", _CSS_VITAL),
-    "go": _spec(
-        (("tree_sitter_go", "language"),),
-        ".go",
-        r"\A//go:|\A//\s*\+build|\A//line |\A//export |#cgo|lint:ignore|\A//\s*Code generated",
-        veto=_is_cgo_preamble,
-    ),
-    "html": _spec((("tree_sitter_html", "language"),), ".html .htm .xhtml", _HTML_VITAL),
-    "vue": _spec((("tree_sitter_vue", "language"),), ".vue", _HTML_VITAL),
-    "svelte": _spec((("tree_sitter_svelte", "language"),), ".svelte", _HTML_VITAL),
-    "java": _spec((("tree_sitter_java", "language"),), ".java", _JVM_VITAL),
-    "kotlin": _spec((("tree_sitter_kotlin", "language"),), ".kt .kts", _JVM_VITAL),
-    "scala": _spec((("tree_sitter_scala", "language"),), ".scala .sc", _JVM_VITAL),
-    "javascript": _spec((("tree_sitter_javascript", "language"),), ".js .mjs .cjs .jsx", _JS_VITAL),
-    "typescript": _spec(
-        (("tree_sitter_typescript", "language_typescript"), ("tree_sitter_typescript", "language")),
-        ".ts .mts .cts .d.ts",
-        _JS_VITAL,
-    ),
-    "tsx": _spec(
-        (("tree_sitter_typescript", "language_tsx"), ("tree_sitter_tsx", "language")),
-        ".tsx",
-        _JS_VITAL,
-    ),
-    "json": _spec((("tree_sitter_json", "language"),), ".json .jsonc"),
-    "lua": _spec(
-        (("tree_sitter_lua", "language"),),
-        ".lua",
-        r"\A#!|\A---\s*@|luacheck|stylua|selene|luacov|@diagnostic|@class|@param|@return|@type",
-    ),
-    "php": _spec(
-        (("tree_sitter_php", "language_php"), ("tree_sitter_php", "language")),
-        ".php .phtml",
-        r"\A#!|phpcs|phpstan|psalm|php-cs-fixer|noinspection|@var|@codeCoverageIgnore|@psalm-|@phpstan-",
-    ),
-    "python": _spec(
-        (("tree_sitter_python", "language"),),
-        ".py .pyw",
-        r"\A#!|type:\s*ignore|pylint:|pyright:|mypy:|ruff:|isort:|bandit:|pyre-",
-    ),
-    "query": _spec((("tree_sitter_query", "language"),), ".scm"),
-    "rst": _spec((("tree_sitter_rst", "language"),), ".rst"),
-    "markdown": _spec((("tree_sitter_markdown", "language"),), ".md .markdown", r"markdownlint|vale"),
-    "org": _spec((("tree_sitter_org", "language"),), ".org", r"\A#\+"),
-    "ruby": _spec(
-        (("tree_sitter_ruby", "language"),),
-        ".rb .rake .gemspec",
-        r"\A#!|frozen_string_literal|rubocop|:nodoc:|:nocov:|typed:|sorbet|steep:"
-        r"|shareable_constant_value|warn_indent|encoding:",
-        filenames="gemfile rakefile",
-    ),
-    "rust": _spec((("tree_sitter_rust", "language"),), ".rs", r"rustfmt|clippy|SAFETY:|cbindgen"),
-    "swift": _spec((("tree_sitter_swift", "language"),), ".swift", r"swiftlint|swiftformat|\bMARK:"),
-    "dart": _spec((("tree_sitter_dart", "language"),), ".dart", r"ignore:|ignore_for_file:|dartfmt"),
-    "r": _spec((("tree_sitter_r", "language"),), ".r", r"\A#!|\A#'"),
-    "julia": _spec((("tree_sitter_julia", "language"),), ".jl", r"\A#!|format:\s*(?:on|off)"),
-    "elixir": _spec((("tree_sitter_elixir", "language"),), ".ex .exs", r"\A#!|credo:"),
-    "erlang": _spec((("tree_sitter_erlang", "language"),), ".erl .hrl", r"dialyzer|elvis|eqwalizer"),
-    "haskell": _spec((("tree_sitter_haskell", "language"),), ".hs", r"\A\{-#|hlint"),
-    "elm": _spec((("tree_sitter_elm", "language"),), ".elm", r"elm-review"),
-    "clojure": _spec((("tree_sitter_clojure", "language"),), ".clj .cljs .cljc", r"clj-kondo|kibit|eastwood"),
-    "fsharp": _spec(
-        (("tree_sitter_fsharp", "language_fsharp"), ("tree_sitter_fsharp", "language")),
-        ".fs .fsx .fsi",
-        r"#nowarn|fsharplint|fantomas",
-    ),
-    "nim": _spec((("tree_sitter_nim", "language"),), ".nim", r"nimfmt"),
-    "zig": _spec((("tree_sitter_zig", "language"),), ".zig", r"zig fmt:"),
-    "v": _spec((("tree_sitter_v", "language"),), ".v", r"vfmt"),
-    "solidity": _spec((("tree_sitter_solidity", "language"),), ".sol", r"solhint|slither-disable|@custom:"),
-    "sql": _spec((("tree_sitter_sql", "language"),), ".sql", r"\A/\*\+|\A/\*!"),
-    "graphql": _spec((("tree_sitter_graphql", "language"),), ".graphql .gql"),
-    "toml": _spec((("tree_sitter_toml", "language"),), ".toml", r"taplo|\A#:schema|:schema"),
-    "yaml": _spec(
-        (("tree_sitter_yaml", "language"),),
-        ".yaml .yml",
-        r"yamllint|yaml-language-server:|checkov:|hadolint",
-    ),
-    "ini": _spec((("tree_sitter_ini", "language"),), ".ini .cfg .conf"),
-    "vim": _spec((("tree_sitter_vim", "language"),), ".vim", r"vint:"),
-    "xml": _spec(
-        (("tree_sitter_xml", "language_xml"), ("tree_sitter_xml", "language")),
-        ".xml .svg .xsl .xslt .xsd",
-        r"\A<!--!|\A<!--\s*\[if|\[endif\]|noinspection|xmllint",
-        comment_types=_XML_COMMENT_TYPES,
-    ),
-    "proto": _spec((("tree_sitter_proto", "language"),), ".proto", r"buf:lint|clang-format"),
-    "cmake": _spec(
-        (("tree_sitter_cmake", "language"),),
-        ".cmake",
-        r"cmake-format|cmakelint",
-        filenames="cmakelists.txt",
-    ),
-    "dockerfile": _spec(
-        (("tree_sitter_dockerfile", "language"),),
-        ".dockerfile",
-        r"\A#\s*(?:syntax|escape|check)\s*=|hadolint",
-        filenames="dockerfile",
-    ),
-    "make": _spec(
-        (("tree_sitter_make", "language"),),
-        ".make .mk",
-        _SHELL_VITAL,
-        filenames="makefile gnumakefile",
-    ),
-    "nix": _spec((("tree_sitter_nix", "language"),), ".nix", r"nixfmt|statix"),
-    "pug": _spec((("tree_sitter_pug", "language"),), ".pug"),
-    "wasm": _spec((("tree_sitter_wasm", "language"),), ".wasm .wat"),
-    "wgsl": _spec((("tree_sitter_wgsl", "language"),), ".wgsl"),
-}
-_INTERPRETERS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    (re.compile(r"python[\d.]*", re.IGNORECASE), "python"),
-    (re.compile(r"zsh", re.IGNORECASE), "zsh"),
-    (re.compile(r"(?:ba|da|k|mk|pdk|a)?sh", re.IGNORECASE), "bash"),
-    (re.compile(r"fish", re.IGNORECASE), "fish"),
-    (re.compile(r"pwsh|powershell", re.IGNORECASE), "powershell"),
-    (re.compile(r"node(?:js)?|deno|bun", re.IGNORECASE), "javascript"),
-    #    (re.compile(r"perl[\d.]*", re.IGNORECASE), "perl"),
-    (re.compile(r"php[\d.]*", re.IGNORECASE), "php"),
-    (re.compile(r"ruby[\d.]*", re.IGNORECASE), "ruby"),
-    (re.compile(r"lua[\d.]*", re.IGNORECASE), "lua"),
-    (re.compile(r"rscript", re.IGNORECASE), "r"),
-    (re.compile(r"julia", re.IGNORECASE), "julia"),
-    (re.compile(r"elixir", re.IGNORECASE), "elixir"),
-)
+LANGUAGES: Final[dict[str, LangSpec]] = {"bash": _spec((("tree_sitter_bash", "language"),), ".sh .bash .ksh", _SHELL_VITAL), "zsh": _spec((("tree_sitter_zsh", "language"), ("tree_sitter_bash", "language")), ".zsh", _SHELL_VITAL), "fish": _spec((("tree_sitter_fish", "language"),), ".fish", _SHELL_VITAL), "powershell": _spec((("tree_sitter_powershell", "language"),), ".ps1 .psm1 .psd1", r"\A#!|requires\s+-|psscriptanalyzer|<#\s*\."), "c": _spec((("tree_sitter_c", "language"),), ".c .h", _C_VITAL), "cpp": _spec((("tree_sitter_cpp", "language"),), ".cc .cpp .cxx .c++ .hh .hpp .hxx .h++", _C_VITAL), "c_sharp": _spec((("tree_sitter_c_sharp", "language"),), ".cs", r"\A/\*!|resharper|<auto-generated"), "css": _spec((("tree_sitter_css", "language"),), ".css", _CSS_VITAL), "scss": _spec((("tree_sitter_scss", "language"),), ".scss", _CSS_VITAL), "sass": _spec((("tree_sitter_sass", "language"),), ".sass", _CSS_VITAL), "less": _spec((("tree_sitter_less", "language"),), ".less", _CSS_VITAL), "go": _spec((("tree_sitter_go", "language"),), ".go", r"\A//go:|\A//\s*\+build|\A//line |\A//export |#cgo|lint:ignore|\A//\s*Code generated", veto=_is_cgo_preamble), "html": _spec((("tree_sitter_html", "language"),), ".html .htm .xhtml", _HTML_VITAL), "vue": _spec((("tree_sitter_vue", "language"),), ".vue", _HTML_VITAL), "svelte": _spec((("tree_sitter_svelte", "language"),), ".svelte", _HTML_VITAL), "java": _spec((("tree_sitter_java", "language"),), ".java", _JVM_VITAL), "kotlin": _spec((("tree_sitter_kotlin", "language"),), ".kt .kts", _JVM_VITAL), "scala": _spec((("tree_sitter_scala", "language"),), ".scala .sc", _JVM_VITAL), "javascript": _spec((("tree_sitter_javascript", "language"),), ".js .mjs .cjs .jsx", _JS_VITAL), "typescript": _spec((("tree_sitter_typescript", "language_typescript"), ("tree_sitter_typescript", "language")), ".ts .mts .cts .d.ts", _JS_VITAL), "tsx": _spec((("tree_sitter_typescript", "language_tsx"), ("tree_sitter_tsx", "language")), ".tsx", _JS_VITAL), "json": _spec((("tree_sitter_json", "language"),), ".json .jsonc"), "lua": _spec((("tree_sitter_lua", "language"),), ".lua", r"\A#!|\A---\s*@|luacheck|stylua|selene|luacov|@diagnostic|@class|@param|@return|@type"), "php": _spec((("tree_sitter_php", "language_php"), ("tree_sitter_php", "language")), ".php .phtml", r"\A#!|phpcs|phpstan|psalm|php-cs-fixer|noinspection|@var|@codeCoverageIgnore|@psalm-|@phpstan-"), "python": _spec((("tree_sitter_python", "language"),), ".py .pyw", r"\A#!|type:\s*ignore|pylint:|pyright:|mypy:|ruff:|isort:|bandit:|pyre-"), "query": _spec((("tree_sitter_query", "language"),), ".scm"), "rst": _spec((("tree_sitter_rst", "language"),), ".rst"), "markdown": _spec((("tree_sitter_markdown", "language"),), ".md .markdown", r"markdownlint|vale"), "org": _spec((("tree_sitter_org", "language"),), ".org", r"\A#\+"), "ruby": _spec((("tree_sitter_ruby", "language"),), ".rb .rake .gemspec", r"\A#!|frozen_string_literal|rubocop|:nodoc:|:nocov:|typed:|sorbet|steep:" r"|shareable_constant_value|warn_indent|encoding:", filenames="gemfile rakefile"), "rust": _spec((("tree_sitter_rust", "language"),), ".rs", r"rustfmt|clippy|SAFETY:|cbindgen"), "swift": _spec((("tree_sitter_swift", "language"),), ".swift", r"swiftlint|swiftformat|\bMARK:"), "dart": _spec((("tree_sitter_dart", "language"),), ".dart", r"ignore:|ignore_for_file:|dartfmt"), "r": _spec((("tree_sitter_r", "language"),), ".r", r"\A#!|\A#'"), "julia": _spec((("tree_sitter_julia", "language"),), ".jl", r"\A#!|format:\s*(?:on|off)"), "elixir": _spec((("tree_sitter_elixir", "language"),), ".ex .exs", r"\A#!|credo:"), "erlang": _spec((("tree_sitter_erlang", "language"),), ".erl .hrl", r"dialyzer|elvis|eqwalizer"), "haskell": _spec((("tree_sitter_haskell", "language"),), ".hs", r"\A\{-#|hlint"), "elm": _spec((("tree_sitter_elm", "language"),), ".elm", r"elm-review"), "clojure": _spec((("tree_sitter_clojure", "language"),), ".clj .cljs .cljc", r"clj-kondo|kibit|eastwood"), "fsharp": _spec((("tree_sitter_fsharp", "language_fsharp"), ("tree_sitter_fsharp", "language")), ".fs .fsx .fsi", r"#nowarn|fsharplint|fantomas"), "nim": _spec((("tree_sitter_nim", "language"),), ".nim", r"nimfmt"), "zig": _spec((("tree_sitter_zig", "language"),), ".zig", r"zig fmt:"), "v": _spec((("tree_sitter_v", "language"),), ".v", r"vfmt"), "solidity": _spec((("tree_sitter_solidity", "language"),), ".sol", r"solhint|slither-disable|@custom:"), "sql": _spec((("tree_sitter_sql", "language"),), ".sql", r"\A/\*\+|\A/\*!"), "graphql": _spec((("tree_sitter_graphql", "language"),), ".graphql .gql"), "toml": _spec((("tree_sitter_toml", "language"),), ".toml", r"taplo|\A#:schema|:schema"), "yaml": _spec((("tree_sitter_yaml", "language"),), ".yaml .yml", r"yamllint|yaml-language-server:|checkov:|hadolint"), "ini": _spec((("tree_sitter_ini", "language"),), ".ini .cfg .conf"), "vim": _spec((("tree_sitter_vim", "language"),), ".vim", r"vint:"), "xml": _spec((("tree_sitter_xml", "language_xml"), ("tree_sitter_xml", "language")), ".xml .svg .xsl .xslt .xsd", r"\A<!--!|\A<!--\s*\[if|\[endif\]|noinspection|xmllint", comment_types=_XML_COMMENT_TYPES), "proto": _spec((("tree_sitter_proto", "language"),), ".proto", r"buf:lint|clang-format"), "cmake": _spec((("tree_sitter_cmake", "language"),), ".cmake", r"cmake-format|cmakelint", filenames="cmakelists.txt"), "dockerfile": _spec((("tree_sitter_dockerfile", "language"),), ".dockerfile", r"\A#\s*(?:syntax|escape|check)\s*=|hadolint", filenames="dockerfile"), "make": _spec((("tree_sitter_make", "language"),), ".make .mk", _SHELL_VITAL, filenames="makefile gnumakefile"), "nix": _spec((("tree_sitter_nix", "language"),), ".nix", r"nixfmt|statix"), "pug": _spec((("tree_sitter_pug", "language"),), ".pug"), "wasm": _spec((("tree_sitter_wasm", "language"),), ".wasm .wat"), "wgsl": _spec((("tree_sitter_wgsl", "language"),), ".wgsl")}
+#    (re.compile(r"perl[\d.]*", re.IGNORECASE), "perl"),
+_INTERPRETERS: Final[tuple[tuple[re.Pattern[str], str], ...]] = ((re.compile(r"python[\d.]*", re.IGNORECASE), "python"), (re.compile(r"zsh", re.IGNORECASE), "zsh"), (re.compile(r"(?:ba|da|k|mk|pdk|a)?sh", re.IGNORECASE), "bash"), (re.compile(r"fish", re.IGNORECASE), "fish"), (re.compile(r"pwsh|powershell", re.IGNORECASE), "powershell"), (re.compile(r"node(?:js)?|deno|bun", re.IGNORECASE), "javascript"), (re.compile(r"php[\d.]*", re.IGNORECASE), "php"), (re.compile(r"ruby[\d.]*", re.IGNORECASE), "ruby"), (re.compile(r"lua[\d.]*", re.IGNORECASE), "lua"), (re.compile(r"rscript", re.IGNORECASE), "r"), (re.compile(r"julia", re.IGNORECASE), "julia"), (re.compile(r"elixir", re.IGNORECASE), "elixir"))
 
 
 def _load_tspack() -> tuple[_TsPackModule | None, frozenset[str]]:
@@ -355,35 +125,11 @@ def _probe_fallback_factories(skip_langs: frozenset[str]) -> dict[str, tuple[str
 
 _TSPACK_MOD, _TSPACK_LANGS = _load_tspack()
 _FALLBACK_FACTORIES: Final[dict[str, tuple[str, str]]] = _probe_fallback_factories(_TSPACK_LANGS)
-_TSPACK_ZSH_FALLBACK: Final[bool] = (
-    "zsh" not in _TSPACK_LANGS and "zsh" not in _FALLBACK_FACTORIES and "bash" in _TSPACK_LANGS
-)
-AVAILABLE_LANGS: Final[frozenset[str]] = (
-    _TSPACK_LANGS | frozenset(_FALLBACK_FACTORIES) | (frozenset({"zsh"}) if _TSPACK_ZSH_FALLBACK else frozenset())
-)
-_MULTI_SUFFIX_TO_LANG: Final[tuple[tuple[str, str], ...]] = tuple(
-    sorted(
-        (
-            (suffix, lang)
-            for lang, spec in LANGUAGES.items()
-            if lang in AVAILABLE_LANGS
-            for suffix in spec.suffixes
-            if suffix.count(".") > 1
-        ),
-        key=lambda item: len(item[0]),
-        reverse=True,
-    )
-)
-_SUFFIX_TO_LANG: Final[dict[str, str]] = {
-    suffix: lang
-    for lang, spec in LANGUAGES.items()
-    if lang in AVAILABLE_LANGS
-    for suffix in spec.suffixes
-    if suffix.count(".") == 1
-}
-_FILENAME_TO_LANG: Final[dict[str, str]] = {
-    filename: lang for lang, spec in LANGUAGES.items() if lang in AVAILABLE_LANGS for filename in spec.filenames
-}
+_TSPACK_ZSH_FALLBACK: Final[bool] = ("zsh" not in _TSPACK_LANGS and "zsh" not in _FALLBACK_FACTORIES and "bash" in _TSPACK_LANGS)
+AVAILABLE_LANGS: Final[frozenset[str]] = (_TSPACK_LANGS | frozenset(_FALLBACK_FACTORIES) | (frozenset({"zsh"}) if _TSPACK_ZSH_FALLBACK else frozenset()))
+_MULTI_SUFFIX_TO_LANG: Final[tuple[tuple[str, str], ...]] = tuple(sorted(((suffix, lang) for lang, spec in LANGUAGES.items() if lang in AVAILABLE_LANGS for suffix in spec.suffixes if suffix.count(".") > 1), key=lambda item: len(item[0]), reverse=True))
+_SUFFIX_TO_LANG: Final[dict[str, str]] = {suffix: lang for lang, spec in LANGUAGES.items() if lang in AVAILABLE_LANGS for suffix in spec.suffixes if suffix.count(".") == 1}
+_FILENAME_TO_LANG: Final[dict[str, str]] = {filename: lang for lang, spec in LANGUAGES.items() if lang in AVAILABLE_LANGS for filename in spec.filenames}
 _PARSERS: dict[str, Parser] = {}
 _UNAVAILABLE_PARSERS: set[str] = set()
 
@@ -449,9 +195,7 @@ def _get_parser(lang: str) -> Parser | None:
     if cached is not None:
         return cached
     if _TSPACK_MOD is not None:
-        tspack_key: str | None = (
-            lang if lang in _TSPACK_LANGS else ("bash" if lang == "zsh" and _TSPACK_ZSH_FALLBACK else None)
-        )
+        tspack_key: str | None = (lang if lang in _TSPACK_LANGS else ("bash" if lang == "zsh" and _TSPACK_ZSH_FALLBACK else None))
         if tspack_key is not None:
             try:
                 parser: Parser = _TSPACK_MOD.get_parser(tspack_key)
@@ -608,12 +352,7 @@ def _is_vital_comment(src: bytes, start: int, end: int, spec: LangSpec, keep_doc
     return spec.vital_re.search(raw.decode("utf-8", "replace")) is not None
 
 
-def _collect_removable_comments(
-    root: Node,
-    src: bytes,
-    spec: LangSpec,
-    keep_doc: bool,
-) -> list[tuple[int, int]]:
+def _collect_removable_comments(root: Node, src: bytes, spec: LangSpec, keep_doc: bool) -> list[tuple[int, int]]:
     ranges: list[tuple[int, int]] = []
     comment_types: frozenset[str] = spec.comment_types
     veto: VetoFn | None = spec.veto
@@ -685,17 +424,13 @@ def _html_raw_text_blocks(root: Node) -> list[_EmbeddedBlock]:
                 if child.type != "start_tag":
                     continue
                 tag_name: Node | None = next((item for item in child.children if item.type == "tag_name"), None)
-                tag_kind: str = (
-                    (tag_name.text or b"").lower().decode("utf-8", "replace") if tag_name is not None else ""
-                )
+                tag_kind: str = ((tag_name.text or b"").lower().decode("utf-8", "replace") if tag_name is not None else "")
                 if tag_kind not in {"script", "style"}:
                     continue
                 following: Node | None = node.children[index + 1] if index + 1 < len(node.children) else None
                 if following is None or following.type != "raw_text":
                     continue
-                blocks.append(
-                    _EmbeddedBlock(_embedded_language(child, tag_kind), following.start_byte, following.end_byte)
-                )
+                blocks.append(_EmbeddedBlock(_embedded_language(child, tag_kind), following.start_byte, following.end_byte))
             stack.extend(reversed(node.children))
             continue
         if node.children:
@@ -723,11 +458,7 @@ def _legacy_html_comment_ranges(embedded: bytes, root: Node, spec: LangSpec, kee
     return ranges
 
 
-def _html_embedded_comments(
-    blocks: Sequence[_EmbeddedBlock],
-    source: bytes,
-    keep_doc: bool,
-) -> tuple[list[tuple[int, int]], list[_EmbeddedValidation]]:
+def _html_embedded_comments(blocks: Sequence[_EmbeddedBlock], source: bytes, keep_doc: bool) -> tuple[list[tuple[int, int]], list[_EmbeddedValidation]]:
     ranges: list[tuple[int, int]] = []
     validations: list[_EmbeddedValidation] = []
     for block_index, block in enumerate(blocks):
@@ -739,37 +470,16 @@ def _html_embedded_comments(
         embedded_spec: LangSpec = LANGUAGES[block.language]
         embedded: bytes = source[block.start : block.end]
         embedded_tree: Tree = embedded_parser.parse(embedded)
-        embedded_ranges: list[tuple[int, int]] = _collect_removable_comments(
-            embedded_tree.root_node,
-            embedded,
-            embedded_spec,
-            keep_doc,
-        )
+        embedded_ranges: list[tuple[int, int]] = _collect_removable_comments(embedded_tree.root_node, embedded, embedded_spec, keep_doc)
         if block.language in {"javascript", "typescript", "tsx"}:
-            embedded_ranges.extend(
-                _legacy_html_comment_ranges(embedded, embedded_tree.root_node, embedded_spec, keep_doc)
-            )
+            embedded_ranges.extend(_legacy_html_comment_ranges(embedded, embedded_tree.root_node, embedded_spec, keep_doc))
         if embedded_ranges:
             ranges.extend((block.start + left, block.start + right) for left, right in embedded_ranges)
-        validations.append(
-            _EmbeddedValidation(
-                block_index=block_index,
-                language=block.language,
-                original_root=embedded_tree.root_node,
-                original_bytes=embedded,
-                removed_spans=frozenset(embedded_ranges),
-            )
-        )
+        validations.append(_EmbeddedValidation(block_index=block_index, language=block.language, original_root=embedded_tree.root_node, original_bytes=embedded, removed_spans=frozenset(embedded_ranges)))
     return ranges, validations
 
 
-def _scan_json_comment_ranges(
-    source: bytes,
-    spec: LangSpec,
-    keep_doc: bool,
-    *,
-    preserve_vital: bool = True,
-) -> list[tuple[int, int]]:
+def _scan_json_comment_ranges(source: bytes, spec: LangSpec, keep_doc: bool, *, preserve_vital: bool = True) -> list[tuple[int, int]]:
     ranges: list[tuple[int, int]] = []
     length: int = len(source)
     i: int = 0
@@ -890,10 +600,7 @@ def _protected_regions(root: Node, source: bytes, lang: str) -> list[tuple[int, 
             continue
         embedded: bytes = source[block.start : block.end]
         embedded_root: Node = embedded_parser.parse(embedded).root_node
-        spans.extend(
-            (block.start + left, block.start + right)
-            for left, right in _protected_spans(embedded_root, embedded, block.language)
-        )
+        spans.extend((block.start + left, block.start + right) for left, right in _protected_spans(embedded_root, embedded, block.language))
     return spans
 
 
@@ -961,13 +668,7 @@ def _flush_text(digest: _DigestLike, pending: list[bytes]) -> None:
         pending.clear()
 
 
-def _fingerprint(
-    root: Node,
-    src: bytes,
-    comment_types: frozenset[str],
-    removed_spans: frozenset[tuple[int, int]],
-    embedded_spans: frozenset[tuple[int, int]] = frozenset(),
-) -> bytes:
+def _fingerprint(root: Node, src: bytes, comment_types: frozenset[str], removed_spans: frozenset[tuple[int, int]], embedded_spans: frozenset[tuple[int, int]] = frozenset()) -> bytes:
     import hashlib
 
     digest = hashlib.blake2b(digest_size=16)
@@ -1005,32 +706,11 @@ def _fingerprint(
     return digest.digest()
 
 
-def _validate_tree(
-    original_root: Node,
-    original_src: bytes,
-    cleaned_root: Node,
-    cleaned_src: bytes,
-    comment_types: frozenset[str],
-    removed_spans: frozenset[tuple[int, int]],
-    orig_embedded_spans: frozenset[tuple[int, int]] = frozenset(),
-    clean_embedded_spans: frozenset[tuple[int, int]] = frozenset(),
-) -> str | None:
+def _validate_tree(original_root: Node, original_src: bytes, cleaned_root: Node, cleaned_src: bytes, comment_types: frozenset[str], removed_spans: frozenset[tuple[int, int]], orig_embedded_spans: frozenset[tuple[int, int]] = frozenset(), clean_embedded_spans: frozenset[tuple[int, int]] = frozenset()) -> str | None:
     if _regressed(original_root, cleaned_root):
         return "cleaned output introduces tree-sitter parse errors"
-    before_fp: bytes = _fingerprint(
-        original_root,
-        original_src,
-        comment_types,
-        removed_spans,
-        orig_embedded_spans,
-    )
-    after_fp: bytes = _fingerprint(
-        cleaned_root,
-        cleaned_src,
-        comment_types,
-        frozenset(),
-        clean_embedded_spans,
-    )
+    before_fp: bytes = _fingerprint(original_root, original_src, comment_types, removed_spans, orig_embedded_spans)
+    after_fp: bytes = _fingerprint(cleaned_root, cleaned_src, comment_types, frozenset(), clean_embedded_spans)
     if before_fp != after_fp:
         return "token stream changed beyond intended comment removal"
     return None
@@ -1048,36 +728,19 @@ def _process_json(path: Path, source: bytes, task: Task, ref: os.stat_result) ->
         return ProcessResult(path, len(source), 0, "invalid", "cleanup would drop non-whitespace bytes")
     if cleaned == source:
         return ProcessResult(path, len(source), 0, "unchanged")
-    all_orig_comments: list[tuple[int, int]] = _scan_json_comment_ranges(
-        source, spec, task.keep_doc, preserve_vital=False
-    )
-    all_clean_comments: list[tuple[int, int]] = _scan_json_comment_ranges(
-        cleaned, spec, task.keep_doc, preserve_vital=False
-    )
+    all_orig_comments: list[tuple[int, int]] = _scan_json_comment_ranges(source, spec, task.keep_doc, preserve_vital=False)
+    all_clean_comments: list[tuple[int, int]] = _scan_json_comment_ranges(cleaned, spec, task.keep_doc, preserve_vital=False)
     strict_orig: bytes = _remove_comment_ranges(source, all_orig_comments)
     strict_clean: bytes = _remove_comment_ranges(cleaned, all_clean_comments)
     orig_tree: Tree = parser.parse(strict_orig)
     clean_tree: Tree = parser.parse(strict_clean)
-    problem: str | None = _validate_tree(
-        orig_tree.root_node,
-        strict_orig,
-        clean_tree.root_node,
-        strict_clean,
-        spec.comment_types,
-        frozenset(),
-    )
+    problem: str | None = _validate_tree(orig_tree.root_node, strict_orig, clean_tree.root_node, strict_clean, spec.comment_types, frozenset())
     if problem is not None:
         return ProcessResult(path, len(source), 0, "invalid", f"JSON validation failed: {problem}")
     return _commit_result(path, source, cleaned, task, ref)
 
 
-def _commit_result(
-    path: Path,
-    source: bytes,
-    cleaned: bytes,
-    task: Task,
-    ref: os.stat_result,
-) -> ProcessResult:
+def _commit_result(path: Path, source: bytes, cleaned: bytes, task: Task, ref: os.stat_result) -> ProcessResult:
     import shutil
     from dh import atomic_write
 
@@ -1117,21 +780,12 @@ def process_file(task: Task) -> ProcessResult:
             return ProcessResult(path, len(source), 0, "skipped", f"grammar not installed: {lang}")
         spec: LangSpec = LANGUAGES[lang]
         original_tree: Tree = parser.parse(source)
-        comment_ranges: list[tuple[int, int]] = _collect_removable_comments(
-            original_tree.root_node,
-            source,
-            spec,
-            task.keep_doc,
-        )
+        comment_ranges: list[tuple[int, int]] = _collect_removable_comments(original_tree.root_node, source, spec, task.keep_doc)
         embedded_validations: list[_EmbeddedValidation] = []
         orig_html_blocks: list[_EmbeddedBlock] = []
         if lang == "html":
             orig_html_blocks = _html_raw_text_blocks(original_tree.root_node)
-            embedded_ranges, embedded_validations = _html_embedded_comments(
-                orig_html_blocks,
-                source,
-                task.keep_doc,
-            )
+            embedded_ranges, embedded_validations = _html_embedded_comments(orig_html_blocks, source, task.keep_doc)
             comment_ranges.extend(embedded_ranges)
         comment_free: bytes = _remove_comment_ranges(source, comment_ranges)
         if lang in _PROSE_LANGUAGES:
@@ -1152,12 +806,8 @@ def process_file(task: Task) -> ProcessResult:
             if len(cleaned_html_blocks) != len(orig_html_blocks):
                 return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block count changed")
             validated_indices: set[int] = {item.block_index for item in embedded_validations}
-            orig_embedded_spans = frozenset(
-                (orig_html_blocks[idx].start, orig_html_blocks[idx].end) for idx in validated_indices
-            )
-            clean_embedded_spans = frozenset(
-                (cleaned_html_blocks[idx].start, cleaned_html_blocks[idx].end) for idx in validated_indices
-            )
+            orig_embedded_spans = frozenset((orig_html_blocks[idx].start, orig_html_blocks[idx].end) for idx in validated_indices)
+            clean_embedded_spans = frozenset((cleaned_html_blocks[idx].start, cleaned_html_blocks[idx].end) for idx in validated_indices)
             for item in embedded_validations:
                 if item.block_index >= len(cleaned_html_blocks):
                     return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block missing")
@@ -1169,31 +819,11 @@ def process_file(task: Task) -> ProcessResult:
                     return ProcessResult(path, len(source), 0, "skipped", f"grammar not installed: {item.language}")
                 clean_emb_bytes: bytes = cleaned[clean_block.start : clean_block.end]
                 clean_emb_root: Node = emb_parser.parse(clean_emb_bytes).root_node
-                emb_problem: str | None = _validate_tree(
-                    item.original_root,
-                    item.original_bytes,
-                    clean_emb_root,
-                    clean_emb_bytes,
-                    LANGUAGES[item.language].comment_types,
-                    item.removed_spans,
-                )
+                emb_problem: str | None = _validate_tree(item.original_root, item.original_bytes, clean_emb_root, clean_emb_bytes, LANGUAGES[item.language].comment_types, item.removed_spans)
                 if emb_problem is not None:
                     return ProcessResult(path, len(source), 0, "invalid", f"embedded {item.language}: {emb_problem}")
-        outer_removed: frozenset[tuple[int, int]] = frozenset(
-            span
-            for span in comment_ranges
-            if not any(left <= span[0] and span[1] <= right for left, right in orig_embedded_spans)
-        )
-        problem: str | None = _validate_tree(
-            original_tree.root_node,
-            source,
-            cleaned_tree.root_node,
-            cleaned,
-            spec.comment_types,
-            outer_removed,
-            orig_embedded_spans,
-            clean_embedded_spans,
-        )
+        outer_removed: frozenset[tuple[int, int]] = frozenset(span for span in comment_ranges if not any(left <= span[0] and span[1] <= right for left, right in orig_embedded_spans))
+        problem: str | None = _validate_tree(original_tree.root_node, source, cleaned_tree.root_node, cleaned, spec.comment_types, outer_removed, orig_embedded_spans, clean_embedded_spans)
         if problem is not None:
             return ProcessResult(path, len(source), 0, "invalid", problem)
         return _commit_result(path, source, cleaned, task, ref)
@@ -1220,11 +850,7 @@ def _configure_logging(verbose: bool, log_file: Path | None) -> None:
     from loguru import logger
 
     logger.remove()
-    logger.add(
-        sys.stderr,
-        level="DEBUG" if verbose else "ERROR",
-        format="{time:HH:mm:ss} | {level: <8} | {message}",
-    )
+    logger.add(sys.stderr, level="DEBUG" if verbose else "ERROR", format="{time:HH:mm:ss} | {level: <8} | {message}")
     if log_file is not None:
         logger.add(log_file, level="DEBUG", rotation="10 MB", encoding="utf-8")
 
@@ -1255,68 +881,16 @@ def _positive_int(raw: str) -> int:
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="tsclean",
-        description="Strip non-vital comments and blank lines using tree-sitter, safely and in parallel.",
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        metavar="PATH",
-        help="files/directories (default: current directory)",
-    )
-    parser.add_argument(
-        "-c",
-        "--check",
-        action="store_true",
-        help="report potential savings without writing",
-    )
-    parser.add_argument(
-        "-b",
-        "--backup",
-        action="store_true",
-        help="save .bak copy before modifying files",
-    )
-    parser.add_argument(
-        "--keep-doc",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="preserve doc comments (/**, ///, //!)",
-    )
-    parser.add_argument(
-        "-w",
-        "--workers",
-        type=_positive_int,
-        default=DEFAULT_WORKERS,
-        help=f"number of parallel worker processes (default: {DEFAULT_WORKERS})",
-    )
-    parser.add_argument(
-        "--max-size",
-        type=_positive_int,
-        default=DEFAULT_MAX_SIZE,
-        help=f"maximum file size in bytes to process (default: {DEFAULT_MAX_SIZE})",
-    )
-    parser.add_argument(
-        "-x",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="additional directory names to skip",
-    )
-    parser.add_argument(
-        "--log-file",
-        type=Path,
-        default=None,
-        help="optional path to write loguru logs",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="enable verbose loguru output",
-    )
+    parser = argparse.ArgumentParser(prog="tsclean", description="Strip non-vital comments and blank lines using tree-sitter, safely and in parallel.")
+    parser.add_argument("paths", nargs="*", type=Path, metavar="PATH", help="files/directories (default: current directory)")
+    parser.add_argument("-c", "--check", action="store_true", help="report potential savings without writing")
+    parser.add_argument("-b", "--backup", action="store_true", help="save .bak copy before modifying files")
+    parser.add_argument("--keep-doc", action=argparse.BooleanOptionalAction, default=False, help="preserve doc comments (/**, ///, //!)")
+    parser.add_argument("-w", "--workers", type=_positive_int, default=DEFAULT_WORKERS, help=f"number of parallel worker processes (default: {DEFAULT_WORKERS})")
+    parser.add_argument("--max-size", type=_positive_int, default=DEFAULT_MAX_SIZE, help=f"maximum file size in bytes to process (default: {DEFAULT_MAX_SIZE})")
+    parser.add_argument("-x", "--exclude", action="append", default=[], metavar="NAME", help="additional directory names to skip")
+    parser.add_argument("--log-file", type=Path, default=None, help="optional path to write loguru logs")
+    parser.add_argument("-v", "--verbose", action="store_true", help="enable verbose loguru output")
     return parser
 
 
@@ -1324,17 +898,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> CliArgs:
     ns: argparse.Namespace = _build_arg_parser().parse_args(argv)
     raw_paths: list[Path] = list(ns.paths)
     raw_excludes: list[str] = list(ns.exclude)
-    return CliArgs(
-        paths=tuple(raw_paths),
-        check=bool(ns.check),
-        backup=bool(ns.backup),
-        keep_doc=bool(ns.keep_doc),
-        workers=int(ns.workers),
-        max_size=int(ns.max_size),
-        exclude=tuple(raw_excludes),
-        log_file=ns.log_file if isinstance(ns.log_file, Path) else None,
-        verbose=bool(ns.verbose),
-    )
+    return CliArgs(paths=tuple(raw_paths), check=bool(ns.check), backup=bool(ns.backup), keep_doc=bool(ns.keep_doc), workers=int(ns.workers), max_size=int(ns.max_size), exclude=tuple(raw_excludes), log_file=ns.log_file if isinstance(ns.log_file, Path) else None, verbose=bool(ns.verbose))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1345,11 +909,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("No tree-sitter grammar libraries are installed.")
         console.print("[yellow]No supported tree-sitter grammars installed.[/]")
         return 0
-    logger.debug(
-        "grammars loaded: tspack={} fallback={}",
-        len(_TSPACK_LANGS),
-        len(_FALLBACK_FACTORIES),
-    )
+    logger.debug("grammars loaded: tspack={} fallback={}", len(_TSPACK_LANGS), len(_FALLBACK_FACTORIES))
     excludes: frozenset[str] = frozenset(SKIP_DIRS) | frozenset(args.exclude)
     target_paths: Sequence[Path] = args.paths if args.paths else (Path.cwd(),)
     files: list[Path] = collect_supported_files(target_paths, excludes)
@@ -1363,11 +923,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     total_freed: int = 0
     with mp.Pool(processes=args.workers) as pool:
         last_refresh: float = 0.0
-        with Live(
-            _build_table(results, total, console.width),
-            console=console,
-            refresh_per_second=LIVE_REFRESH_HZ,
-        ) as live:
+        with Live(_build_table(results, total, console.width), console=console, refresh_per_second=LIVE_REFRESH_HZ) as live:
             for result in pool.imap_unordered(process_file, tasks, chunksize=chunksize):
                 results.append(result)
                 total_freed += result.reduced_bytes

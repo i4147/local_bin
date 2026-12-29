@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+# fmt: off
 
 ROOT: Path = Path(".")
 ASSETS = ROOT / "assets"
@@ -104,13 +105,7 @@ def collect_html_files(paths) -> list:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        metavar="PATH",
-        help="HTML file(s) or director(ies) to process (default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="HTML file(s) or director(ies) to process (default: current directory, recursive)")
     args = parser.parse_args()
     html_files = collect_html_files(args.paths)
     print(f"Found {len(html_files)} HTML files")

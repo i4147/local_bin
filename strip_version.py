@@ -26,6 +26,7 @@ import shutil
 import sys
 
 import libcst as cst
+# fmt: off
 
 VERSION_NAMES = {"version", "__version__"}
 BACKUP_DIR = ".version_removal_backups"
@@ -236,9 +237,7 @@ def process_file(path: Path, mode: str) -> bool:
         return True
 
     if mode == "diff":
-        diff = difflib.unified_diff(
-            source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
-        )
+        diff = difflib.unified_diff(source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=str(path), tofile=str(path))
         sys.stdout.writelines(colorize_diff(diff))
         return True
 
@@ -262,9 +261,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print the resulting source, don't modify")
     parser.add_argument("--diff", action="store_true", help="Show a colored unified diff")
     parser.add_argument("--undo", action="store_true", help="Restore files from backups")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], metavar="PATH", help="File(s) or director(y/ies) to process (default: .)"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="File(s) or director(y/ies) to process (default: .)")
     args = parser.parse_args()
 
     flags = [args.check, args.dry_run, args.diff, args.undo]
@@ -294,11 +291,7 @@ def main() -> int:
             found = [root]
         else:
             found = sorted(root.rglob("*.py"))
-            found = [
-                f
-                for f in found
-                if not any(part.startswith(".") for part in f.relative_to(root).parts) and BACKUP_DIR not in f.parts
-            ]
+            found = [f for f in found if not any(part.startswith(".") for part in f.relative_to(root).parts) and BACKUP_DIR not in f.parts]
         for f in found:
             if f not in seen:
                 seen.add(f)

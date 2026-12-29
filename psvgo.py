@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable, Iterator, Mapping, Sequence
 import urllib.parse
 from xml.parsers import expat
+# fmt: off
 
 __version__: str = "4.1.0"
 VERSION: str = __version__
@@ -155,1757 +156,22 @@ def js_parse_int(text: str) -> float:
     return float(match.group(0))
 
 
-ELEMS_GROUPS: dict[str, frozenset[str]] = {
-    "animation": frozenset(("animate", "animateColor", "animateMotion", "animateTransform", "set")),
-    "descriptive": frozenset(("desc", "metadata", "title")),
-    "shape": frozenset(("circle", "ellipse", "line", "path", "polygon", "polyline", "rect")),
-    "structural": frozenset(("defs", "g", "svg", "symbol", "use")),
-    "paintServer": frozenset(("hatch", "linearGradient", "meshGradient", "pattern", "radialGradient", "solidColor")),
-    "nonRendering": frozenset((
-        "clipPath",
-        "filter",
-        "linearGradient",
-        "marker",
-        "mask",
-        "pattern",
-        "radialGradient",
-        "solidColor",
-        "symbol",
-    )),
-    "container": frozenset((
-        "a",
-        "defs",
-        "foreignObject",
-        "g",
-        "marker",
-        "mask",
-        "missing-glyph",
-        "pattern",
-        "svg",
-        "switch",
-        "symbol",
-    )),
-    "textContent": frozenset((
-        "a",
-        "altGlyph",
-        "altGlyphDef",
-        "altGlyphItem",
-        "glyph",
-        "glyphRef",
-        "text",
-        "textPath",
-        "tref",
-        "tspan",
-    )),
-    "textContentChild": frozenset(("altGlyph", "textPath", "tref", "tspan")),
-    "lightSource": frozenset((
-        "feDiffuseLighting",
-        "feDistantLight",
-        "fePointLight",
-        "feSpecularLighting",
-        "feSpotLight",
-    )),
-    "filterPrimitive": frozenset((
-        "feBlend",
-        "feColorMatrix",
-        "feComponentTransfer",
-        "feComposite",
-        "feConvolveMatrix",
-        "feDiffuseLighting",
-        "feDisplacementMap",
-        "feDropShadow",
-        "feFlood",
-        "feFuncA",
-        "feFuncB",
-        "feFuncG",
-        "feFuncR",
-        "feGaussianBlur",
-        "feImage",
-        "feMerge",
-        "feMergeNode",
-        "feMorphology",
-        "feOffset",
-        "feSpecularLighting",
-        "feTile",
-        "feTurbulence",
-    )),
-}
+ELEMS_GROUPS: dict[str, frozenset[str]] = {"animation": frozenset(("animate", "animateColor", "animateMotion", "animateTransform", "set")), "descriptive": frozenset(("desc", "metadata", "title")), "shape": frozenset(("circle", "ellipse", "line", "path", "polygon", "polyline", "rect")), "structural": frozenset(("defs", "g", "svg", "symbol", "use")), "paintServer": frozenset(("hatch", "linearGradient", "meshGradient", "pattern", "radialGradient", "solidColor")), "nonRendering": frozenset(("clipPath", "filter", "linearGradient", "marker", "mask", "pattern", "radialGradient", "solidColor", "symbol")), "container": frozenset(("a", "defs", "foreignObject", "g", "marker", "mask", "missing-glyph", "pattern", "svg", "switch", "symbol")), "textContent": frozenset(("a", "altGlyph", "altGlyphDef", "altGlyphItem", "glyph", "glyphRef", "text", "textPath", "tref", "tspan")), "textContentChild": frozenset(("altGlyph", "textPath", "tref", "tspan")), "lightSource": frozenset(("feDiffuseLighting", "feDistantLight", "fePointLight", "feSpecularLighting", "feSpotLight")), "filterPrimitive": frozenset(("feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "feSpecularLighting", "feTile", "feTurbulence"))}
 TEXT_ELEMS: frozenset[str] = ELEMS_GROUPS["textContent"] | frozenset(("pre", "title"))
 PATH_ELEMS: frozenset[str] = frozenset({"glyph", "missing-glyph", "path"})
-ATTRS_GROUPS: dict[str, frozenset[str]] = {
-    "animationAddition": frozenset(("additive", "accumulate")),
-    "animationAttributeTarget": frozenset(("attributeType", "attributeName")),
-    "animationEvent": frozenset(("onbegin", "onend", "onrepeat", "onload")),
-    "animationTiming": frozenset(("begin", "dur", "end", "fill", "max", "min", "repeatCount", "repeatDur", "restart")),
-    "animationValue": frozenset(("by", "calcMode", "from", "keySplines", "keyTimes", "to", "values")),
-    "conditionalProcessing": frozenset(("requiredExtensions", "requiredFeatures", "systemLanguage")),
-    "core": frozenset(("id", "tabindex", "xml:base", "xml:lang", "xml:space")),
-    "graphicalEvent": frozenset((
-        "onactivate",
-        "onclick",
-        "onfocusin",
-        "onfocusout",
-        "onload",
-        "onmousedown",
-        "onmousemove",
-        "onmouseout",
-        "onmouseover",
-        "onmouseup",
-    )),
-    "presentation": frozenset((
-        "alignment-baseline",
-        "baseline-shift",
-        "clip-path",
-        "clip-rule",
-        "clip",
-        "color-interpolation-filters",
-        "color-interpolation",
-        "color-profile",
-        "color-rendering",
-        "color",
-        "cursor",
-        "direction",
-        "display",
-        "dominant-baseline",
-        "enable-background",
-        "fill-opacity",
-        "fill-rule",
-        "fill",
-        "filter",
-        "flood-color",
-        "flood-opacity",
-        "font-family",
-        "font-size-adjust",
-        "font-size",
-        "font-stretch",
-        "font-style",
-        "font-variant",
-        "font-weight",
-        "glyph-orientation-horizontal",
-        "glyph-orientation-vertical",
-        "image-rendering",
-        "letter-spacing",
-        "lighting-color",
-        "marker-end",
-        "marker-mid",
-        "marker-start",
-        "mask",
-        "opacity",
-        "overflow",
-        "paint-order",
-        "pointer-events",
-        "shape-rendering",
-        "stop-color",
-        "stop-opacity",
-        "stroke-dasharray",
-        "stroke-dashoffset",
-        "stroke-linecap",
-        "stroke-linejoin",
-        "stroke-miterlimit",
-        "stroke-opacity",
-        "stroke-width",
-        "stroke",
-        "text-anchor",
-        "text-decoration",
-        "text-overflow",
-        "text-rendering",
-        "transform-origin",
-        "transform",
-        "unicode-bidi",
-        "vector-effect",
-        "visibility",
-        "word-spacing",
-        "writing-mode",
-    )),
-    "xlink": frozenset((
-        "xlink:actuate",
-        "xlink:arcrole",
-        "xlink:href",
-        "xlink:role",
-        "xlink:show",
-        "xlink:title",
-        "xlink:type",
-    )),
-    "documentEvent": frozenset(("onabort", "onerror", "onresize", "onscroll", "onunload", "onzoom")),
-    "documentElementEvent": frozenset(("oncopy", "oncut", "onpaste")),
-    "globalEvent": frozenset((
-        "oncancel",
-        "oncanplay",
-        "oncanplaythrough",
-        "onchange",
-        "onclick",
-        "onclose",
-        "oncuechange",
-        "ondblclick",
-        "ondrag",
-        "ondragend",
-        "ondragenter",
-        "ondragleave",
-        "ondragover",
-        "ondragstart",
-        "ondrop",
-        "ondurationchange",
-        "onemptied",
-        "onended",
-        "onerror",
-        "onfocus",
-        "oninput",
-        "oninvalid",
-        "onkeydown",
-        "onkeypress",
-        "onkeyup",
-        "onload",
-        "onloadeddata",
-        "onloadedmetadata",
-        "onloadstart",
-        "onmousedown",
-        "onmouseenter",
-        "onmouseleave",
-        "onmousemove",
-        "onmouseout",
-        "onmouseover",
-        "onmouseup",
-        "onmousewheel",
-        "onpause",
-        "onplay",
-        "onplaying",
-        "onprogress",
-        "onratechange",
-        "onreset",
-        "onresize",
-        "onscroll",
-        "onseeked",
-        "onseeking",
-        "onselect",
-        "onshow",
-        "onstalled",
-        "onsubmit",
-        "onsuspend",
-        "ontimeupdate",
-        "ontoggle",
-        "onvolumechange",
-        "onwaiting",
-    )),
-    "filterPrimitive": frozenset(("x", "y", "width", "height", "result")),
-    "transferFunction": frozenset(("amplitude", "exponent", "intercept", "offset", "slope", "tableValues", "type")),
-}
-ATTRS_GROUPS_DEFAULTS: dict[str, dict[str, str]] = {
-    "core": {"xml:space": "default"},
-    "presentation": {
-        "clip": "auto",
-        "clip-path": "none",
-        "clip-rule": "nonzero",
-        "mask": "none",
-        "opacity": "1",
-        "stop-color": "#000",
-        "stop-opacity": "1",
-        "fill-opacity": "1",
-        "fill-rule": "nonzero",
-        "fill": "#000",
-        "stroke": "none",
-        "stroke-width": "1",
-        "stroke-linecap": "butt",
-        "stroke-linejoin": "miter",
-        "stroke-miterlimit": "4",
-        "stroke-dasharray": "none",
-        "stroke-dashoffset": "0",
-        "stroke-opacity": "1",
-        "paint-order": "normal",
-        "vector-effect": "none",
-        "display": "inline",
-        "visibility": "visible",
-        "marker-start": "none",
-        "marker-mid": "none",
-        "marker-end": "none",
-        "color-interpolation": "sRGB",
-        "color-interpolation-filters": "linearRGB",
-        "color-rendering": "auto",
-        "shape-rendering": "auto",
-        "text-rendering": "auto",
-        "image-rendering": "auto",
-        "font-style": "normal",
-        "font-variant": "normal",
-        "font-weight": "normal",
-        "font-stretch": "normal",
-        "font-size": "medium",
-        "font-size-adjust": "none",
-        "kerning": "auto",
-        "letter-spacing": "normal",
-        "word-spacing": "normal",
-        "text-decoration": "none",
-        "text-anchor": "start",
-        "text-overflow": "clip",
-        "writing-mode": "lr-tb",
-        "glyph-orientation-vertical": "auto",
-        "glyph-orientation-horizontal": "0deg",
-        "direction": "ltr",
-        "unicode-bidi": "normal",
-        "dominant-baseline": "auto",
-        "alignment-baseline": "baseline",
-        "baseline-shift": "baseline",
-    },
-    "transferFunction": {"slope": "1", "intercept": "0", "amplitude": "1", "exponent": "1", "offset": "0"},
-}
-ATTRS_GROUPS_DEPRECATED: dict[str, dict[str, frozenset[str]]] = {
-    "animationAttributeTarget": {"unsafe": frozenset(("attributeType",))},
-    "conditionalProcessing": {"unsafe": frozenset(("requiredFeatures",))},
-    "core": {"unsafe": frozenset(("xml:base", "xml:lang", "xml:space"))},
-    "presentation": {
-        "unsafe": frozenset((
-            "clip",
-            "color-profile",
-            "enable-background",
-            "glyph-orientation-horizontal",
-            "glyph-orientation-vertical",
-            "kerning",
-        ))
-    },
-}
-ELEMS: dict[str, dict[str, Any]] = {
-    "a": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "style", "target", "transform")),
-        "defaults": {"target": "_self"},
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-            "tspan",
-        )),
-    },
-    "altGlyph": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "dx",
-            "dy",
-            "externalResourcesRequired",
-            "format",
-            "glyphRef",
-            "rotate",
-            "style",
-            "x",
-            "y",
-        )),
-    },
-    "altGlyphDef": {"attrsGroups": frozenset(("core",)), "content": frozenset(("glyphRef",))},
-    "altGlyphItem": {"attrsGroups": frozenset(("core",)), "content": frozenset(("glyphRef", "altGlyphItem"))},
-    "animate": {
-        "attrsGroups": frozenset((
-            "animationAddition",
-            "animationAttributeTarget",
-            "animationEvent",
-            "animationTiming",
-            "animationValue",
-            "conditionalProcessing",
-            "core",
-            "presentation",
-            "xlink",
-        )),
-        "attrs": frozenset(("externalResourcesRequired",)),
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "animateColor": {
-        "attrsGroups": frozenset((
-            "animationAddition",
-            "animationAttributeTarget",
-            "animationEvent",
-            "animationTiming",
-            "animationValue",
-            "conditionalProcessing",
-            "core",
-            "presentation",
-            "xlink",
-        )),
-        "attrs": frozenset(("externalResourcesRequired",)),
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "animateMotion": {
-        "attrsGroups": frozenset((
-            "animationAddition",
-            "animationEvent",
-            "animationTiming",
-            "animationValue",
-            "conditionalProcessing",
-            "core",
-            "xlink",
-        )),
-        "attrs": frozenset(("externalResourcesRequired", "keyPoints", "origin", "path", "rotate")),
-        "defaults": {"rotate": "0"},
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("mpath",)),
-    },
-    "animateTransform": {
-        "attrsGroups": frozenset((
-            "animationAddition",
-            "animationAttributeTarget",
-            "animationEvent",
-            "animationTiming",
-            "animationValue",
-            "conditionalProcessing",
-            "core",
-            "xlink",
-        )),
-        "attrs": frozenset(("externalResourcesRequired", "type")),
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "circle": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "cx", "cy", "externalResourcesRequired", "r", "style", "transform")),
-        "defaults": {"cx": "0", "cy": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "clipPath": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "presentation")),
-        "attrs": frozenset(("class", "clipPathUnits", "externalResourcesRequired", "style", "transform")),
-        "defaults": {"clipPathUnits": "userSpaceOnUse"},
-        "contentGroups": frozenset(("animation", "descriptive", "shape")),
-        "content": frozenset(("text", "use")),
-    },
-    "color-profile": {
-        "attrsGroups": frozenset(("core", "xlink")),
-        "attrs": frozenset(("local", "name", "rendering-intent")),
-        "defaults": {"name": "sRGB", "rendering-intent": "auto"},
-        "deprecated": {"unsafe": frozenset(("name",))},
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "cursor": {
-        "attrsGroups": frozenset(("core", "conditionalProcessing", "xlink")),
-        "attrs": frozenset(("externalResourcesRequired", "x", "y")),
-        "defaults": {"x": "0", "y": "0"},
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "defs": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "desc": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("class", "style"))},
-    "ellipse": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "cx", "cy", "externalResourcesRequired", "rx", "ry", "style", "transform")),
-        "defaults": {"cx": "0", "cy": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "feBlend": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in", "in2", "mode")),
-        "defaults": {"mode": "normal"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feColorMatrix": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in", "type", "values")),
-        "defaults": {"type": "matrix"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feComponentTransfer": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in")),
-        "content": frozenset(("feFuncA", "feFuncB", "feFuncG", "feFuncR")),
-    },
-    "feComposite": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "in", "in2", "k1", "k2", "k3", "k4", "operator", "style")),
-        "defaults": {"operator": "over", "k1": "0", "k2": "0", "k3": "0", "k4": "0"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feConvolveMatrix": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset((
-            "class",
-            "in",
-            "kernelMatrix",
-            "order",
-            "style",
-            "bias",
-            "divisor",
-            "edgeMode",
-            "targetX",
-            "targetY",
-            "kernelUnitLength",
-            "preserveAlpha",
-        )),
-        "defaults": {"order": "3", "bias": "0", "edgeMode": "duplicate", "preserveAlpha": "false"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feDiffuseLighting": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "diffuseConstant", "in", "kernelUnitLength", "style", "surfaceScale")),
-        "defaults": {"surfaceScale": "1", "diffuseConstant": "1"},
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("feDistantLight", "fePointLight", "feSpotLight")),
-    },
-    "feDisplacementMap": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "in", "in2", "scale", "style", "xChannelSelector", "yChannelSelector")),
-        "defaults": {"scale": "0", "xChannelSelector": "A", "yChannelSelector": "A"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feDistantLight": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("azimuth", "elevation")),
-        "defaults": {"azimuth": "0", "elevation": "0"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feFlood": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style")),
-        "content": frozenset(("animate", "animateColor", "set")),
-    },
-    "feFuncA": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))},
-    "feFuncB": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))},
-    "feFuncG": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))},
-    "feFuncR": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))},
-    "feGaussianBlur": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in", "stdDeviation")),
-        "defaults": {"stdDeviation": "0"},
-        "content": frozenset(("set", "animate")),
-    },
-    "feImage": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "href",
-            "preserveAspectRatio",
-            "style",
-            "xlink:href",
-        )),
-        "defaults": {"preserveAspectRatio": "xMidYMid meet"},
-        "content": frozenset(("animate", "animateTransform", "set")),
-    },
-    "feMerge": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style")),
-        "content": frozenset(("feMergeNode",)),
-    },
-    "feMergeNode": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("in",)),
-        "content": frozenset(("animate", "set")),
-    },
-    "feMorphology": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in", "operator", "radius")),
-        "defaults": {"operator": "erode", "radius": "0"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feOffset": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in", "dx", "dy")),
-        "defaults": {"dx": "0", "dy": "0"},
-        "content": frozenset(("animate", "set")),
-    },
-    "fePointLight": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("x", "y", "z")),
-        "defaults": {"x": "0", "y": "0", "z": "0"},
-        "content": frozenset(("animate", "set")),
-    },
-    "feSpecularLighting": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset((
-            "class",
-            "in",
-            "kernelUnitLength",
-            "specularConstant",
-            "specularExponent",
-            "style",
-            "surfaceScale",
-        )),
-        "defaults": {"surfaceScale": "1", "specularConstant": "1", "specularExponent": "1"},
-        "contentGroups": frozenset(("descriptive", "lightSource")),
-    },
-    "feSpotLight": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset((
-            "limitingConeAngle",
-            "pointsAtX",
-            "pointsAtY",
-            "pointsAtZ",
-            "specularExponent",
-            "x",
-            "y",
-            "z",
-        )),
-        "defaults": {
-            "x": "0",
-            "y": "0",
-            "z": "0",
-            "pointsAtX": "0",
-            "pointsAtY": "0",
-            "pointsAtZ": "0",
-            "specularExponent": "1",
-        },
-        "content": frozenset(("animate", "set")),
-    },
-    "feTile": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("class", "style", "in")),
-        "content": frozenset(("animate", "set")),
-    },
-    "feTurbulence": {
-        "attrsGroups": frozenset(("core", "presentation", "filterPrimitive")),
-        "attrs": frozenset(("baseFrequency", "class", "numOctaves", "seed", "stitchTiles", "style", "type")),
-        "defaults": {
-            "baseFrequency": "0",
-            "numOctaves": "1",
-            "seed": "0",
-            "stitchTiles": "noStitch",
-            "type": "turbulence",
-        },
-        "content": frozenset(("animate", "set")),
-    },
-    "filter": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "filterRes",
-            "filterUnits",
-            "height",
-            "href",
-            "primitiveUnits",
-            "style",
-            "width",
-            "x",
-            "xlink:href",
-            "y",
-        )),
-        "defaults": {"primitiveUnits": "userSpaceOnUse", "x": "-10%", "y": "-10%", "width": "120%", "height": "120%"},
-        "deprecated": {"unsafe": frozenset(("filterRes",))},
-        "contentGroups": frozenset(("descriptive", "filterPrimitive")),
-        "content": frozenset(("animate", "set")),
-    },
-    "font": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "horiz-adv-x",
-            "horiz-origin-x",
-            "horiz-origin-y",
-            "style",
-            "vert-adv-y",
-            "vert-origin-x",
-            "vert-origin-y",
-        )),
-        "defaults": {"horiz-origin-x": "0", "horiz-origin-y": "0"},
-        "deprecated": {
-            "unsafe": frozenset(("horiz-origin-x", "horiz-origin-y", "vert-adv-y", "vert-origin-x", "vert-origin-y"))
-        },
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("font-face", "glyph", "hkern", "missing-glyph", "vkern")),
-    },
-    "font-face": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset((
-            "font-family",
-            "font-style",
-            "font-variant",
-            "font-weight",
-            "font-stretch",
-            "font-size",
-            "unicode-range",
-            "units-per-em",
-            "panose-1",
-            "stemv",
-            "stemh",
-            "slope",
-            "cap-height",
-            "x-height",
-            "accent-height",
-            "ascent",
-            "descent",
-            "widths",
-            "bbox",
-            "ideographic",
-            "alphabetic",
-            "mathematical",
-            "hanging",
-            "v-ideographic",
-            "v-alphabetic",
-            "v-mathematical",
-            "v-hanging",
-            "underline-position",
-            "underline-thickness",
-            "strikethrough-position",
-            "strikethrough-thickness",
-            "overline-position",
-            "overline-thickness",
-        )),
-        "defaults": {
-            "font-style": "all",
-            "font-variant": "normal",
-            "font-weight": "all",
-            "font-stretch": "normal",
-            "unicode-range": "U+0-10FFFF",
-            "units-per-em": "1000",
-            "panose-1": "0 0 0 0 0 0 0 0 0 0",
-            "slope": "0",
-        },
-        "deprecated": {
-            "unsafe": frozenset((
-                "accent-height",
-                "alphabetic",
-                "ascent",
-                "bbox",
-                "cap-height",
-                "descent",
-                "hanging",
-                "ideographic",
-                "mathematical",
-                "panose-1",
-                "slope",
-                "stemh",
-                "stemv",
-                "unicode-range",
-                "units-per-em",
-                "v-alphabetic",
-                "v-hanging",
-                "v-ideographic",
-                "v-mathematical",
-                "widths",
-                "x-height",
-            ))
-        },
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("font-face-src",)),
-    },
-    "font-face-format": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("string",)),
-        "deprecated": {"unsafe": frozenset(("string",))},
-    },
-    "font-face-name": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("name",)),
-        "deprecated": {"unsafe": frozenset(("name",))},
-    },
-    "font-face-src": {"attrsGroups": frozenset(("core",)), "content": frozenset(("font-face-name", "font-face-uri"))},
-    "font-face-uri": {
-        "attrsGroups": frozenset(("core", "xlink")),
-        "attrs": frozenset(("href", "xlink:href")),
-        "content": frozenset(("font-face-format",)),
-    },
-    "foreignObject": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "height", "style", "transform", "width", "x", "y")),
-        "defaults": {"x": "0", "y": "0"},
-    },
-    "g": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "glyph": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset((
-            "arabic-form",
-            "class",
-            "d",
-            "glyph-name",
-            "horiz-adv-x",
-            "lang",
-            "orientation",
-            "style",
-            "unicode",
-            "vert-adv-y",
-            "vert-origin-x",
-            "vert-origin-y",
-        )),
-        "defaults": {"arabic-form": "initial"},
-        "deprecated": {
-            "unsafe": frozenset((
-                "arabic-form",
-                "glyph-name",
-                "horiz-adv-x",
-                "orientation",
-                "unicode",
-                "vert-adv-y",
-                "vert-origin-x",
-                "vert-origin-y",
-            ))
-        },
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "glyphRef": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "d", "horiz-adv-x", "style", "vert-adv-y", "vert-origin-x", "vert-origin-y")),
-        "deprecated": {"unsafe": frozenset(("horiz-adv-x", "vert-adv-y", "vert-origin-x", "vert-origin-y"))},
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "hatch": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "hatchContentUnits",
-            "hatchUnits",
-            "pitch",
-            "rotate",
-            "style",
-            "transform",
-            "x",
-            "y",
-        )),
-        "defaults": {
-            "hatchUnits": "objectBoundingBox",
-            "hatchContentUnits": "userSpaceOnUse",
-            "x": "0",
-            "y": "0",
-            "pitch": "0",
-            "rotate": "0",
-        },
-        "contentGroups": frozenset(("animation", "descriptive")),
-        "content": frozenset(("hatchPath",)),
-    },
-    "hatchPath": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset(("class", "style", "d", "offset")),
-        "defaults": {"offset": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "hkern": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("u1", "g1", "u2", "g2", "k")),
-        "deprecated": {"unsafe": frozenset(("g1", "g2", "k", "u1", "u2"))},
-    },
-    "image": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "height",
-            "href",
-            "preserveAspectRatio",
-            "style",
-            "transform",
-            "width",
-            "x",
-            "xlink:href",
-            "y",
-        )),
-        "defaults": {"x": "0", "y": "0", "preserveAspectRatio": "xMidYMid meet"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "line": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform", "x1", "x2", "y1", "y2")),
-        "defaults": {"x1": "0", "y1": "0", "x2": "0", "y2": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "linearGradient": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "gradientTransform",
-            "gradientUnits",
-            "href",
-            "spreadMethod",
-            "style",
-            "x1",
-            "x2",
-            "xlink:href",
-            "y1",
-            "y2",
-        )),
-        "defaults": {"x1": "0", "y1": "0", "x2": "100%", "y2": "0", "spreadMethod": "pad"},
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("animate", "animateTransform", "set", "stop")),
-    },
-    "marker": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "markerHeight",
-            "markerUnits",
-            "markerWidth",
-            "orient",
-            "preserveAspectRatio",
-            "refX",
-            "refY",
-            "style",
-            "viewBox",
-        )),
-        "defaults": {"markerUnits": "strokeWidth", "refX": "0", "refY": "0", "markerWidth": "3", "markerHeight": "3"},
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "mask": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "height",
-            "mask-type",
-            "maskContentUnits",
-            "maskUnits",
-            "style",
-            "width",
-            "x",
-            "y",
-        )),
-        "defaults": {
-            "maskUnits": "objectBoundingBox",
-            "maskContentUnits": "userSpaceOnUse",
-            "x": "-10%",
-            "y": "-10%",
-            "width": "120%",
-            "height": "120%",
-        },
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "metadata": {"attrsGroups": frozenset(("core",))},
-    "missing-glyph": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "d", "horiz-adv-x", "style", "vert-adv-y", "vert-origin-x", "vert-origin-y")),
-        "deprecated": {"unsafe": frozenset(("horiz-adv-x", "vert-adv-y", "vert-origin-x", "vert-origin-y"))},
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "mpath": {
-        "attrsGroups": frozenset(("core", "xlink")),
-        "attrs": frozenset(("externalResourcesRequired", "href", "xlink:href")),
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "path": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "d", "externalResourcesRequired", "pathLength", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "pattern": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "height",
-            "href",
-            "patternContentUnits",
-            "patternTransform",
-            "patternUnits",
-            "preserveAspectRatio",
-            "style",
-            "viewBox",
-            "width",
-            "x",
-            "xlink:href",
-            "y",
-        )),
-        "defaults": {
-            "patternUnits": "objectBoundingBox",
-            "patternContentUnits": "userSpaceOnUse",
-            "x": "0",
-            "y": "0",
-            "width": "0",
-            "height": "0",
-            "preserveAspectRatio": "xMidYMid meet",
-        },
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "polygon": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "points", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "polyline": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "points", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "radialGradient": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "cx",
-            "cy",
-            "externalResourcesRequired",
-            "fr",
-            "fx",
-            "fy",
-            "gradientTransform",
-            "gradientUnits",
-            "href",
-            "r",
-            "spreadMethod",
-            "style",
-            "xlink:href",
-        )),
-        "defaults": {"gradientUnits": "objectBoundingBox", "cx": "50%", "cy": "50%", "r": "50%"},
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("animate", "animateTransform", "set", "stop")),
-    },
-    "meshGradient": {
-        "attrsGroups": frozenset(("core", "presentation", "xlink")),
-        "attrs": frozenset(("class", "style", "x", "y", "gradientUnits", "transform")),
-        "contentGroups": frozenset(("descriptive", "paintServer", "animation")),
-        "content": frozenset(("meshRow",)),
-    },
-    "meshRow": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "style")),
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("meshPatch",)),
-    },
-    "meshPatch": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "style")),
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("stop",)),
-    },
-    "rect": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "height",
-            "rx",
-            "ry",
-            "style",
-            "transform",
-            "width",
-            "x",
-            "y",
-        )),
-        "defaults": {"x": "0", "y": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "script": {
-        "attrsGroups": frozenset(("core", "xlink")),
-        "attrs": frozenset(("externalResourcesRequired", "type", "href", "xlink:href")),
-    },
-    "set": {
-        "attrsGroups": frozenset((
-            "animation",
-            "animationAttributeTarget",
-            "animationTiming",
-            "conditionalProcessing",
-            "core",
-            "xlink",
-        )),
-        "attrs": frozenset(("externalResourcesRequired", "to")),
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "solidColor": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "style")),
-        "contentGroups": frozenset(("paintServer",)),
-    },
-    "stop": {
-        "attrsGroups": frozenset(("core", "presentation")),
-        "attrs": frozenset(("class", "style", "offset", "path")),
-        "content": frozenset(("animate", "animateColor", "set")),
-    },
-    "style": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("type", "media", "title")),
-        "defaults": {"type": "text/css"},
-    },
-    "svg": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "documentEvent", "graphicalEvent", "presentation")),
-        "attrs": frozenset((
-            "baseProfile",
-            "class",
-            "contentScriptType",
-            "contentStyleType",
-            "height",
-            "preserveAspectRatio",
-            "style",
-            "version",
-            "viewBox",
-            "width",
-            "x",
-            "y",
-            "zoomAndPan",
-        )),
-        "defaults": {
-            "x": "0",
-            "y": "0",
-            "width": "100%",
-            "height": "100%",
-            "preserveAspectRatio": "xMidYMid meet",
-            "zoomAndPan": "magnify",
-            "version": "1.1",
-            "baseProfile": "none",
-            "contentScriptType": "application/ecmascript",
-            "contentStyleType": "text/css",
-        },
-        "deprecated": {
-            "safe": frozenset(("version",)),
-            "unsafe": frozenset(("baseProfile", "contentScriptType", "contentStyleType", "zoomAndPan")),
-        },
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "switch": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")),
-        "contentGroups": frozenset(("animation", "descriptive", "shape")),
-        "content": frozenset(("a", "foreignObject", "g", "image", "svg", "switch", "text", "use")),
-    },
-    "symbol": {
-        "attrsGroups": frozenset(("core", "graphicalEvent", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "preserveAspectRatio",
-            "refX",
-            "refY",
-            "style",
-            "viewBox",
-        )),
-        "defaults": {"refX": "0", "refY": "0"},
-        "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")),
-        "content": frozenset((
-            "a",
-            "altGlyphDef",
-            "clipPath",
-            "color-profile",
-            "cursor",
-            "filter",
-            "font-face",
-            "font",
-            "foreignObject",
-            "image",
-            "marker",
-            "mask",
-            "pattern",
-            "script",
-            "style",
-            "switch",
-            "text",
-            "view",
-        )),
-    },
-    "text": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "dx",
-            "dy",
-            "externalResourcesRequired",
-            "lengthAdjust",
-            "rotate",
-            "style",
-            "textLength",
-            "transform",
-            "x",
-            "y",
-        )),
-        "defaults": {"x": "0", "y": "0", "lengthAdjust": "spacing"},
-        "contentGroups": frozenset(("animation", "descriptive", "textContentChild")),
-        "content": frozenset(("a",)),
-    },
-    "textPath": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "d",
-            "externalResourcesRequired",
-            "href",
-            "method",
-            "spacing",
-            "startOffset",
-            "style",
-            "xlink:href",
-        )),
-        "defaults": {"startOffset": "0", "method": "align", "spacing": "exact"},
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("a", "altGlyph", "animate", "animateColor", "set", "tref", "tspan")),
-    },
-    "title": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("class", "style"))},
-    "tref": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset(("class", "externalResourcesRequired", "href", "style", "xlink:href")),
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("animate", "animateColor", "set")),
-    },
-    "tspan": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")),
-        "attrs": frozenset((
-            "class",
-            "dx",
-            "dy",
-            "externalResourcesRequired",
-            "lengthAdjust",
-            "rotate",
-            "style",
-            "textLength",
-            "x",
-            "y",
-        )),
-        "contentGroups": frozenset(("descriptive",)),
-        "content": frozenset(("a", "altGlyph", "animate", "animateColor", "set", "tref", "tspan")),
-    },
-    "use": {
-        "attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")),
-        "attrs": frozenset((
-            "class",
-            "externalResourcesRequired",
-            "height",
-            "href",
-            "style",
-            "transform",
-            "width",
-            "x",
-            "xlink:href",
-            "y",
-        )),
-        "defaults": {"x": "0", "y": "0"},
-        "contentGroups": frozenset(("animation", "descriptive")),
-    },
-    "view": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("externalResourcesRequired", "preserveAspectRatio", "viewBox", "viewTarget", "zoomAndPan")),
-        "deprecated": {"unsafe": frozenset(("viewTarget", "zoomAndPan"))},
-        "contentGroups": frozenset(("descriptive",)),
-    },
-    "vkern": {
-        "attrsGroups": frozenset(("core",)),
-        "attrs": frozenset(("u1", "g1", "u2", "g2", "k")),
-        "deprecated": {"unsafe": frozenset(("g1", "g2", "k", "u1", "u2"))},
-    },
-}
-EDITOR_NAMESPACES: frozenset[str] = frozenset((
-    "http://creativecommons.org/ns#",
-    "http://inkscape.sourceforge.net/DTD/sodipodi-0.dtd",
-    "http://krita.org/namespaces/svg/krita",
-    "http://ns.adobe.com/AdobeIllustrator/10.0/",
-    "http://ns.adobe.com/AdobeSVGViewerExtensions/3.0/",
-    "http://ns.adobe.com/Extensibility/1.0/",
-    "http://ns.adobe.com/Flows/1.0/",
-    "http://ns.adobe.com/GenericCustomNamespace/1.0/",
-    "http://ns.adobe.com/Graphs/1.0/",
-    "http://ns.adobe.com/ImageReplacement/1.0/",
-    "http://ns.adobe.com/SaveForWeb/1.0/",
-    "http://ns.adobe.com/Variables/1.0/",
-    "http://ns.adobe.com/XPath/1.0/",
-    "http://purl.org/dc/elements/1.1/",
-    "http://schemas.microsoft.com/visio/2003/SVGExtensions/",
-    "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
-    "http://taptrix.com/vectorillustrator/svg_extensions",
-    "http://www.bohemiancoding.com/sketch/ns",
-    "http://www.figma.com/figma/ns",
-    "http://www.inkscape.org/namespaces/inkscape",
-    "http://www.serif.com/",
-    "http://www.vector.evaxdesign.sk",
-    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-    "https://boxy-svg.com",
-))
-REFERENCES_PROPS: frozenset[str] = frozenset((
-    "clip-path",
-    "color-profile",
-    "fill",
-    "filter",
-    "marker-end",
-    "marker-mid",
-    "marker-start",
-    "mask",
-    "stroke",
-    "style",
-))
-INHERITABLE_ATTRS: frozenset[str] = frozenset((
-    "clip-rule",
-    "color-interpolation-filters",
-    "color-interpolation",
-    "color-profile",
-    "color-rendering",
-    "color",
-    "cursor",
-    "direction",
-    "dominant-baseline",
-    "fill-opacity",
-    "fill-rule",
-    "fill",
-    "font-family",
-    "font-size-adjust",
-    "font-size",
-    "font-stretch",
-    "font-style",
-    "font-variant",
-    "font-weight",
-    "font",
-    "glyph-orientation-horizontal",
-    "glyph-orientation-vertical",
-    "image-rendering",
-    "letter-spacing",
-    "marker-end",
-    "marker-mid",
-    "marker-start",
-    "marker",
-    "paint-order",
-    "pointer-events",
-    "shape-rendering",
-    "stroke-dasharray",
-    "stroke-dashoffset",
-    "stroke-linecap",
-    "stroke-linejoin",
-    "stroke-miterlimit",
-    "stroke-opacity",
-    "stroke-width",
-    "stroke",
-    "text-anchor",
-    "text-rendering",
-    "transform",
-    "visibility",
-    "word-spacing",
-    "writing-mode",
-))
-PRESENTATION_NON_INHERITABLE_GROUP_ATTRS: frozenset[str] = frozenset((
-    "clip-path",
-    "display",
-    "filter",
-    "mask",
-    "opacity",
-    "text-decoration",
-    "transform",
-    "unicode-bidi",
-))
-COLORS_NAMES: dict[str, str] = {
-    "aliceblue": "#f0f8ff",
-    "antiquewhite": "#faebd7",
-    "aqua": "#0ff",
-    "aquamarine": "#7fffd4",
-    "azure": "#f0ffff",
-    "beige": "#f5f5dc",
-    "bisque": "#ffe4c4",
-    "black": "#000",
-    "blanchedalmond": "#ffebcd",
-    "blue": "#00f",
-    "blueviolet": "#8a2be2",
-    "brown": "#a52a2a",
-    "burlywood": "#deb887",
-    "cadetblue": "#5f9ea0",
-    "chartreuse": "#7fff00",
-    "chocolate": "#d2691e",
-    "coral": "#ff7f50",
-    "cornflowerblue": "#6495ed",
-    "cornsilk": "#fff8dc",
-    "crimson": "#dc143c",
-    "cyan": "#0ff",
-    "darkblue": "#00008b",
-    "darkcyan": "#008b8b",
-    "darkgoldenrod": "#b8860b",
-    "darkgray": "#a9a9a9",
-    "darkgreen": "#006400",
-    "darkgrey": "#a9a9a9",
-    "darkkhaki": "#bdb76b",
-    "darkmagenta": "#8b008b",
-    "darkolivegreen": "#556b2f",
-    "darkorange": "#ff8c00",
-    "darkorchid": "#9932cc",
-    "darkred": "#8b0000",
-    "darksalmon": "#e9967a",
-    "darkseagreen": "#8fbc8f",
-    "darkslateblue": "#483d8b",
-    "darkslategray": "#2f4f4f",
-    "darkslategrey": "#2f4f4f",
-    "darkturquoise": "#00ced1",
-    "darkviolet": "#9400d3",
-    "deeppink": "#ff1493",
-    "deepskyblue": "#00bfff",
-    "dimgray": "#696969",
-    "dimgrey": "#696969",
-    "dodgerblue": "#1e90ff",
-    "firebrick": "#b22222",
-    "floralwhite": "#fffaf0",
-    "forestgreen": "#228b22",
-    "fuchsia": "#f0f",
-    "gainsboro": "#dcdcdc",
-    "ghostwhite": "#f8f8ff",
-    "gold": "#ffd700",
-    "goldenrod": "#daa520",
-    "gray": "#808080",
-    "green": "#008000",
-    "greenyellow": "#adff2f",
-    "grey": "#808080",
-    "honeydew": "#f0fff0",
-    "hotpink": "#ff69b4",
-    "indianred": "#cd5c5c",
-    "indigo": "#4b0082",
-    "ivory": "#fffff0",
-    "khaki": "#f0e68c",
-    "lavender": "#e6e6fa",
-    "lavenderblush": "#fff0f5",
-    "lawngreen": "#7cfc00",
-    "lemonchiffon": "#fffacd",
-    "lightblue": "#add8e6",
-    "lightcoral": "#f08080",
-    "lightcyan": "#e0ffff",
-    "lightgoldenrodyellow": "#fafad2",
-    "lightgray": "#d3d3d3",
-    "lightgreen": "#90ee90",
-    "lightgrey": "#d3d3d3",
-    "lightpink": "#ffb6c1",
-    "lightsalmon": "#ffa07a",
-    "lightseagreen": "#20b2aa",
-    "lightskyblue": "#87cefa",
-    "lightslategray": "#789",
-    "lightslategrey": "#789",
-    "lightsteelblue": "#b0c4de",
-    "lightyellow": "#ffffe0",
-    "lime": "#0f0",
-    "limegreen": "#32cd32",
-    "linen": "#faf0e6",
-    "magenta": "#f0f",
-    "maroon": "#800000",
-    "mediumaquamarine": "#66cdaa",
-    "mediumblue": "#0000cd",
-    "mediumorchid": "#ba55d3",
-    "mediumpurple": "#9370db",
-    "mediumseagreen": "#3cb371",
-    "mediumslateblue": "#7b68ee",
-    "mediumspringgreen": "#00fa9a",
-    "mediumturquoise": "#48d1cc",
-    "mediumvioletred": "#c71585",
-    "midnightblue": "#191970",
-    "mintcream": "#f5fffa",
-    "mistyrose": "#ffe4e1",
-    "moccasin": "#ffe4b5",
-    "navajowhite": "#ffdead",
-    "navy": "#000080",
-    "oldlace": "#fdf5e6",
-    "olive": "#808000",
-    "olivedrab": "#6b8e23",
-    "orange": "#ffa500",
-    "orangered": "#ff4500",
-    "orchid": "#da70d6",
-    "palegoldenrod": "#eee8aa",
-    "palegreen": "#98fb98",
-    "paleturquoise": "#afeeee",
-    "palevioletred": "#db7093",
-    "papayawhip": "#ffefd5",
-    "peachpuff": "#ffdab9",
-    "peru": "#cd853f",
-    "pink": "#ffc0cb",
-    "plum": "#dda0dd",
-    "powderblue": "#b0e0e6",
-    "purple": "#800080",
-    "rebeccapurple": "#639",
-    "red": "#f00",
-    "rosybrown": "#bc8f8f",
-    "royalblue": "#4169e1",
-    "saddlebrown": "#8b4513",
-    "salmon": "#fa8072",
-    "sandybrown": "#f4a460",
-    "seagreen": "#2e8b57",
-    "seashell": "#fff5ee",
-    "sienna": "#a0522d",
-    "silver": "#c0c0c0",
-    "skyblue": "#87ceeb",
-    "slateblue": "#6a5acd",
-    "slategray": "#708090",
-    "slategrey": "#708090",
-    "snow": "#fffafa",
-    "springgreen": "#00ff7f",
-    "steelblue": "#4682b4",
-    "tan": "#d2b48c",
-    "teal": "#008080",
-    "thistle": "#d8bfd8",
-    "tomato": "#ff6347",
-    "turquoise": "#40e0d0",
-    "violet": "#ee82ee",
-    "wheat": "#f5deb3",
-    "white": "#fff",
-    "whitesmoke": "#f5f5f5",
-    "yellow": "#ff0",
-    "yellowgreen": "#9acd32",
-}
-COLORS_SHORT_NAMES: dict[str, str] = {
-    "#f0ffff": "azure",
-    "#f5f5dc": "beige",
-    "#ffe4c4": "bisque",
-    "#a52a2a": "brown",
-    "#ff7f50": "coral",
-    "#ffd700": "gold",
-    "#808080": "gray",
-    "#008000": "green",
-    "#4b0082": "indigo",
-    "#fffff0": "ivory",
-    "#f0e68c": "khaki",
-    "#faf0e6": "linen",
-    "#800000": "maroon",
-    "#000080": "navy",
-    "#808000": "olive",
-    "#ffa500": "orange",
-    "#da70d6": "orchid",
-    "#cd853f": "peru",
-    "#ffc0cb": "pink",
-    "#dda0dd": "plum",
-    "#800080": "purple",
-    "#f00": "red",
-    "#ff0000": "red",
-    "#fa8072": "salmon",
-    "#a0522d": "sienna",
-    "#c0c0c0": "silver",
-    "#fffafa": "snow",
-    "#d2b48c": "tan",
-    "#008080": "teal",
-    "#ff6347": "tomato",
-    "#ee82ee": "violet",
-    "#f5deb3": "wheat",
-}
+ATTRS_GROUPS: dict[str, frozenset[str]] = {"animationAddition": frozenset(("additive", "accumulate")), "animationAttributeTarget": frozenset(("attributeType", "attributeName")), "animationEvent": frozenset(("onbegin", "onend", "onrepeat", "onload")), "animationTiming": frozenset(("begin", "dur", "end", "fill", "max", "min", "repeatCount", "repeatDur", "restart")), "animationValue": frozenset(("by", "calcMode", "from", "keySplines", "keyTimes", "to", "values")), "conditionalProcessing": frozenset(("requiredExtensions", "requiredFeatures", "systemLanguage")), "core": frozenset(("id", "tabindex", "xml:base", "xml:lang", "xml:space")), "graphicalEvent": frozenset(("onactivate", "onclick", "onfocusin", "onfocusout", "onload", "onmousedown", "onmousemove", "onmouseout", "onmouseover", "onmouseup")), "presentation": frozenset(("alignment-baseline", "baseline-shift", "clip-path", "clip-rule", "clip", "color-interpolation-filters", "color-interpolation", "color-profile", "color-rendering", "color", "cursor", "direction", "display", "dominant-baseline", "enable-background", "fill-opacity", "fill-rule", "fill", "filter", "flood-color", "flood-opacity", "font-family", "font-size-adjust", "font-size", "font-stretch", "font-style", "font-variant", "font-weight", "glyph-orientation-horizontal", "glyph-orientation-vertical", "image-rendering", "letter-spacing", "lighting-color", "marker-end", "marker-mid", "marker-start", "mask", "opacity", "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color", "stop-opacity", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width", "stroke", "text-anchor", "text-decoration", "text-overflow", "text-rendering", "transform-origin", "transform", "unicode-bidi", "vector-effect", "visibility", "word-spacing", "writing-mode")), "xlink": frozenset(("xlink:actuate", "xlink:arcrole", "xlink:href", "xlink:role", "xlink:show", "xlink:title", "xlink:type")), "documentEvent": frozenset(("onabort", "onerror", "onresize", "onscroll", "onunload", "onzoom")), "documentElementEvent": frozenset(("oncopy", "oncut", "onpaste")), "globalEvent": frozenset(("oncancel", "oncanplay", "oncanplaythrough", "onchange", "onclick", "onclose", "oncuechange", "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "oninput", "oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove", "onmouseout", "onmouseover", "onmouseup", "onmousewheel", "onpause", "onplay", "onplaying", "onprogress", "onratechange", "onreset", "onresize", "onscroll", "onseeked", "onseeking", "onselect", "onshow", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "onvolumechange", "onwaiting")), "filterPrimitive": frozenset(("x", "y", "width", "height", "result")), "transferFunction": frozenset(("amplitude", "exponent", "intercept", "offset", "slope", "tableValues", "type"))}
+ATTRS_GROUPS_DEFAULTS: dict[str, dict[str, str]] = {"core": {"xml:space": "default"}, "presentation": {"clip": "auto", "clip-path": "none", "clip-rule": "nonzero", "mask": "none", "opacity": "1", "stop-color": "#000", "stop-opacity": "1", "fill-opacity": "1", "fill-rule": "nonzero", "fill": "#000", "stroke": "none", "stroke-width": "1", "stroke-linecap": "butt", "stroke-linejoin": "miter", "stroke-miterlimit": "4", "stroke-dasharray": "none", "stroke-dashoffset": "0", "stroke-opacity": "1", "paint-order": "normal", "vector-effect": "none", "display": "inline", "visibility": "visible", "marker-start": "none", "marker-mid": "none", "marker-end": "none", "color-interpolation": "sRGB", "color-interpolation-filters": "linearRGB", "color-rendering": "auto", "shape-rendering": "auto", "text-rendering": "auto", "image-rendering": "auto", "font-style": "normal", "font-variant": "normal", "font-weight": "normal", "font-stretch": "normal", "font-size": "medium", "font-size-adjust": "none", "kerning": "auto", "letter-spacing": "normal", "word-spacing": "normal", "text-decoration": "none", "text-anchor": "start", "text-overflow": "clip", "writing-mode": "lr-tb", "glyph-orientation-vertical": "auto", "glyph-orientation-horizontal": "0deg", "direction": "ltr", "unicode-bidi": "normal", "dominant-baseline": "auto", "alignment-baseline": "baseline", "baseline-shift": "baseline"}, "transferFunction": {"slope": "1", "intercept": "0", "amplitude": "1", "exponent": "1", "offset": "0"}}
+ATTRS_GROUPS_DEPRECATED: dict[str, dict[str, frozenset[str]]] = {"animationAttributeTarget": {"unsafe": frozenset(("attributeType",))}, "conditionalProcessing": {"unsafe": frozenset(("requiredFeatures",))}, "core": {"unsafe": frozenset(("xml:base", "xml:lang", "xml:space"))}, "presentation": {"unsafe": frozenset(("clip", "color-profile", "enable-background", "glyph-orientation-horizontal", "glyph-orientation-vertical", "kerning"))}}
+ELEMS: dict[str, dict[str, Any]] = {"a": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "style", "target", "transform")), "defaults": {"target": "_self"}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view", "tspan"))}, "altGlyph": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "dx", "dy", "externalResourcesRequired", "format", "glyphRef", "rotate", "style", "x", "y"))}, "altGlyphDef": {"attrsGroups": frozenset(("core",)), "content": frozenset(("glyphRef",))}, "altGlyphItem": {"attrsGroups": frozenset(("core",)), "content": frozenset(("glyphRef", "altGlyphItem"))}, "animate": {"attrsGroups": frozenset(("animationAddition", "animationAttributeTarget", "animationEvent", "animationTiming", "animationValue", "conditionalProcessing", "core", "presentation", "xlink")), "attrs": frozenset(("externalResourcesRequired",)), "contentGroups": frozenset(("descriptive",))}, "animateColor": {"attrsGroups": frozenset(("animationAddition", "animationAttributeTarget", "animationEvent", "animationTiming", "animationValue", "conditionalProcessing", "core", "presentation", "xlink")), "attrs": frozenset(("externalResourcesRequired",)), "contentGroups": frozenset(("descriptive",))}, "animateMotion": {"attrsGroups": frozenset(("animationAddition", "animationEvent", "animationTiming", "animationValue", "conditionalProcessing", "core", "xlink")), "attrs": frozenset(("externalResourcesRequired", "keyPoints", "origin", "path", "rotate")), "defaults": {"rotate": "0"}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("mpath",))}, "animateTransform": {"attrsGroups": frozenset(("animationAddition", "animationAttributeTarget", "animationEvent", "animationTiming", "animationValue", "conditionalProcessing", "core", "xlink")), "attrs": frozenset(("externalResourcesRequired", "type")), "contentGroups": frozenset(("descriptive",))}, "circle": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "cx", "cy", "externalResourcesRequired", "r", "style", "transform")), "defaults": {"cx": "0", "cy": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "clipPath": {"attrsGroups": frozenset(("conditionalProcessing", "core", "presentation")), "attrs": frozenset(("class", "clipPathUnits", "externalResourcesRequired", "style", "transform")), "defaults": {"clipPathUnits": "userSpaceOnUse"}, "contentGroups": frozenset(("animation", "descriptive", "shape")), "content": frozenset(("text", "use"))}, "color-profile": {"attrsGroups": frozenset(("core", "xlink")), "attrs": frozenset(("local", "name", "rendering-intent")), "defaults": {"name": "sRGB", "rendering-intent": "auto"}, "deprecated": {"unsafe": frozenset(("name",))}, "contentGroups": frozenset(("descriptive",))}, "cursor": {"attrsGroups": frozenset(("core", "conditionalProcessing", "xlink")), "attrs": frozenset(("externalResourcesRequired", "x", "y")), "defaults": {"x": "0", "y": "0"}, "contentGroups": frozenset(("descriptive",))}, "defs": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "desc": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("class", "style"))}, "ellipse": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "cx", "cy", "externalResourcesRequired", "rx", "ry", "style", "transform")), "defaults": {"cx": "0", "cy": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "feBlend": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in", "in2", "mode")), "defaults": {"mode": "normal"}, "content": frozenset(("animate", "set"))}, "feColorMatrix": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in", "type", "values")), "defaults": {"type": "matrix"}, "content": frozenset(("animate", "set"))}, "feComponentTransfer": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in")), "content": frozenset(("feFuncA", "feFuncB", "feFuncG", "feFuncR"))}, "feComposite": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "in", "in2", "k1", "k2", "k3", "k4", "operator", "style")), "defaults": {"operator": "over", "k1": "0", "k2": "0", "k3": "0", "k4": "0"}, "content": frozenset(("animate", "set"))}, "feConvolveMatrix": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "in", "kernelMatrix", "order", "style", "bias", "divisor", "edgeMode", "targetX", "targetY", "kernelUnitLength", "preserveAlpha")), "defaults": {"order": "3", "bias": "0", "edgeMode": "duplicate", "preserveAlpha": "false"}, "content": frozenset(("animate", "set"))}, "feDiffuseLighting": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "diffuseConstant", "in", "kernelUnitLength", "style", "surfaceScale")), "defaults": {"surfaceScale": "1", "diffuseConstant": "1"}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("feDistantLight", "fePointLight", "feSpotLight"))}, "feDisplacementMap": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "in", "in2", "scale", "style", "xChannelSelector", "yChannelSelector")), "defaults": {"scale": "0", "xChannelSelector": "A", "yChannelSelector": "A"}, "content": frozenset(("animate", "set"))}, "feDistantLight": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("azimuth", "elevation")), "defaults": {"azimuth": "0", "elevation": "0"}, "content": frozenset(("animate", "set"))}, "feFlood": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style")), "content": frozenset(("animate", "animateColor", "set"))}, "feFuncA": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))}, "feFuncB": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))}, "feFuncG": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))}, "feFuncR": {"attrsGroups": frozenset(("core", "transferFunction")), "content": frozenset(("set", "animate"))}, "feGaussianBlur": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in", "stdDeviation")), "defaults": {"stdDeviation": "0"}, "content": frozenset(("set", "animate"))}, "feImage": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "href", "preserveAspectRatio", "style", "xlink:href")), "defaults": {"preserveAspectRatio": "xMidYMid meet"}, "content": frozenset(("animate", "animateTransform", "set"))}, "feMerge": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style")), "content": frozenset(("feMergeNode",))}, "feMergeNode": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("in",)), "content": frozenset(("animate", "set"))}, "feMorphology": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in", "operator", "radius")), "defaults": {"operator": "erode", "radius": "0"}, "content": frozenset(("animate", "set"))}, "feOffset": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in", "dx", "dy")), "defaults": {"dx": "0", "dy": "0"}, "content": frozenset(("animate", "set"))}, "fePointLight": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("x", "y", "z")), "defaults": {"x": "0", "y": "0", "z": "0"}, "content": frozenset(("animate", "set"))}, "feSpecularLighting": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "in", "kernelUnitLength", "specularConstant", "specularExponent", "style", "surfaceScale")), "defaults": {"surfaceScale": "1", "specularConstant": "1", "specularExponent": "1"}, "contentGroups": frozenset(("descriptive", "lightSource"))}, "feSpotLight": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("limitingConeAngle", "pointsAtX", "pointsAtY", "pointsAtZ", "specularExponent", "x", "y", "z")), "defaults": {"x": "0", "y": "0", "z": "0", "pointsAtX": "0", "pointsAtY": "0", "pointsAtZ": "0", "specularExponent": "1"}, "content": frozenset(("animate", "set"))}, "feTile": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("class", "style", "in")), "content": frozenset(("animate", "set"))}, "feTurbulence": {"attrsGroups": frozenset(("core", "presentation", "filterPrimitive")), "attrs": frozenset(("baseFrequency", "class", "numOctaves", "seed", "stitchTiles", "style", "type")), "defaults": {"baseFrequency": "0", "numOctaves": "1", "seed": "0", "stitchTiles": "noStitch", "type": "turbulence"}, "content": frozenset(("animate", "set"))}, "filter": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "filterRes", "filterUnits", "height", "href", "primitiveUnits", "style", "width", "x", "xlink:href", "y")), "defaults": {"primitiveUnits": "userSpaceOnUse", "x": "-10%", "y": "-10%", "width": "120%", "height": "120%"}, "deprecated": {"unsafe": frozenset(("filterRes",))}, "contentGroups": frozenset(("descriptive", "filterPrimitive")), "content": frozenset(("animate", "set"))}, "font": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "horiz-adv-x", "horiz-origin-x", "horiz-origin-y", "style", "vert-adv-y", "vert-origin-x", "vert-origin-y")), "defaults": {"horiz-origin-x": "0", "horiz-origin-y": "0"}, "deprecated": {"unsafe": frozenset(("horiz-origin-x", "horiz-origin-y", "vert-adv-y", "vert-origin-x", "vert-origin-y"))}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("font-face", "glyph", "hkern", "missing-glyph", "vkern"))}, "font-face": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("font-family", "font-style", "font-variant", "font-weight", "font-stretch", "font-size", "unicode-range", "units-per-em", "panose-1", "stemv", "stemh", "slope", "cap-height", "x-height", "accent-height", "ascent", "descent", "widths", "bbox", "ideographic", "alphabetic", "mathematical", "hanging", "v-ideographic", "v-alphabetic", "v-mathematical", "v-hanging", "underline-position", "underline-thickness", "strikethrough-position", "strikethrough-thickness", "overline-position", "overline-thickness")), "defaults": {"font-style": "all", "font-variant": "normal", "font-weight": "all", "font-stretch": "normal", "unicode-range": "U+0-10FFFF", "units-per-em": "1000", "panose-1": "0 0 0 0 0 0 0 0 0 0", "slope": "0"}, "deprecated": {"unsafe": frozenset(("accent-height", "alphabetic", "ascent", "bbox", "cap-height", "descent", "hanging", "ideographic", "mathematical", "panose-1", "slope", "stemh", "stemv", "unicode-range", "units-per-em", "v-alphabetic", "v-hanging", "v-ideographic", "v-mathematical", "widths", "x-height"))}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("font-face-src",))}, "font-face-format": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("string",)), "deprecated": {"unsafe": frozenset(("string",))}}, "font-face-name": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("name",)), "deprecated": {"unsafe": frozenset(("name",))}}, "font-face-src": {"attrsGroups": frozenset(("core",)), "content": frozenset(("font-face-name", "font-face-uri"))}, "font-face-uri": {"attrsGroups": frozenset(("core", "xlink")), "attrs": frozenset(("href", "xlink:href")), "content": frozenset(("font-face-format",))}, "foreignObject": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "style", "transform", "width", "x", "y")), "defaults": {"x": "0", "y": "0"}}, "g": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "glyph": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("arabic-form", "class", "d", "glyph-name", "horiz-adv-x", "lang", "orientation", "style", "unicode", "vert-adv-y", "vert-origin-x", "vert-origin-y")), "defaults": {"arabic-form": "initial"}, "deprecated": {"unsafe": frozenset(("arabic-form", "glyph-name", "horiz-adv-x", "orientation", "unicode", "vert-adv-y", "vert-origin-x", "vert-origin-y"))}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "glyphRef": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "d", "horiz-adv-x", "style", "vert-adv-y", "vert-origin-x", "vert-origin-y")), "deprecated": {"unsafe": frozenset(("horiz-adv-x", "vert-adv-y", "vert-origin-x", "vert-origin-y"))}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "hatch": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "hatchContentUnits", "hatchUnits", "pitch", "rotate", "style", "transform", "x", "y")), "defaults": {"hatchUnits": "objectBoundingBox", "hatchContentUnits": "userSpaceOnUse", "x": "0", "y": "0", "pitch": "0", "rotate": "0"}, "contentGroups": frozenset(("animation", "descriptive")), "content": frozenset(("hatchPath",))}, "hatchPath": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "style", "d", "offset")), "defaults": {"offset": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "hkern": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("u1", "g1", "u2", "g2", "k")), "deprecated": {"unsafe": frozenset(("g1", "g2", "k", "u1", "u2"))}}, "image": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "href", "preserveAspectRatio", "style", "transform", "width", "x", "xlink:href", "y")), "defaults": {"x": "0", "y": "0", "preserveAspectRatio": "xMidYMid meet"}, "contentGroups": frozenset(("animation", "descriptive"))}, "line": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform", "x1", "x2", "y1", "y2")), "defaults": {"x1": "0", "y1": "0", "x2": "0", "y2": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "linearGradient": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "gradientTransform", "gradientUnits", "href", "spreadMethod", "style", "x1", "x2", "xlink:href", "y1", "y2")), "defaults": {"x1": "0", "y1": "0", "x2": "100%", "y2": "0", "spreadMethod": "pad"}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("animate", "animateTransform", "set", "stop"))}, "marker": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "markerHeight", "markerUnits", "markerWidth", "orient", "preserveAspectRatio", "refX", "refY", "style", "viewBox")), "defaults": {"markerUnits": "strokeWidth", "refX": "0", "refY": "0", "markerWidth": "3", "markerHeight": "3"}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "mask": {"attrsGroups": frozenset(("conditionalProcessing", "core", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "mask-type", "maskContentUnits", "maskUnits", "style", "width", "x", "y")), "defaults": {"maskUnits": "objectBoundingBox", "maskContentUnits": "userSpaceOnUse", "x": "-10%", "y": "-10%", "width": "120%", "height": "120%"}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "metadata": {"attrsGroups": frozenset(("core",))}, "missing-glyph": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "d", "horiz-adv-x", "style", "vert-adv-y", "vert-origin-x", "vert-origin-y")), "deprecated": {"unsafe": frozenset(("horiz-adv-x", "vert-adv-y", "vert-origin-x", "vert-origin-y"))}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "mpath": {"attrsGroups": frozenset(("core", "xlink")), "attrs": frozenset(("externalResourcesRequired", "href", "xlink:href")), "contentGroups": frozenset(("descriptive",))}, "path": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "d", "externalResourcesRequired", "pathLength", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive"))}, "pattern": {"attrsGroups": frozenset(("conditionalProcessing", "core", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "href", "patternContentUnits", "patternTransform", "patternUnits", "preserveAspectRatio", "style", "viewBox", "width", "x", "xlink:href", "y")), "defaults": {"patternUnits": "objectBoundingBox", "patternContentUnits": "userSpaceOnUse", "x": "0", "y": "0", "width": "0", "height": "0", "preserveAspectRatio": "xMidYMid meet"}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "polygon": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "points", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive"))}, "polyline": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "points", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive"))}, "radialGradient": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "cx", "cy", "externalResourcesRequired", "fr", "fx", "fy", "gradientTransform", "gradientUnits", "href", "r", "spreadMethod", "style", "xlink:href")), "defaults": {"gradientUnits": "objectBoundingBox", "cx": "50%", "cy": "50%", "r": "50%"}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("animate", "animateTransform", "set", "stop"))}, "meshGradient": {"attrsGroups": frozenset(("core", "presentation", "xlink")), "attrs": frozenset(("class", "style", "x", "y", "gradientUnits", "transform")), "contentGroups": frozenset(("descriptive", "paintServer", "animation")), "content": frozenset(("meshRow",))}, "meshRow": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "style")), "contentGroups": frozenset(("descriptive",)), "content": frozenset(("meshPatch",))}, "meshPatch": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "style")), "contentGroups": frozenset(("descriptive",)), "content": frozenset(("stop",))}, "rect": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "rx", "ry", "style", "transform", "width", "x", "y")), "defaults": {"x": "0", "y": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "script": {"attrsGroups": frozenset(("core", "xlink")), "attrs": frozenset(("externalResourcesRequired", "type", "href", "xlink:href"))}, "set": {"attrsGroups": frozenset(("animation", "animationAttributeTarget", "animationTiming", "conditionalProcessing", "core", "xlink")), "attrs": frozenset(("externalResourcesRequired", "to")), "contentGroups": frozenset(("descriptive",))}, "solidColor": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "style")), "contentGroups": frozenset(("paintServer",))}, "stop": {"attrsGroups": frozenset(("core", "presentation")), "attrs": frozenset(("class", "style", "offset", "path")), "content": frozenset(("animate", "animateColor", "set"))}, "style": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("type", "media", "title")), "defaults": {"type": "text/css"}}, "svg": {"attrsGroups": frozenset(("conditionalProcessing", "core", "documentEvent", "graphicalEvent", "presentation")), "attrs": frozenset(("baseProfile", "class", "contentScriptType", "contentStyleType", "height", "preserveAspectRatio", "style", "version", "viewBox", "width", "x", "y", "zoomAndPan")), "defaults": {"x": "0", "y": "0", "width": "100%", "height": "100%", "preserveAspectRatio": "xMidYMid meet", "zoomAndPan": "magnify", "version": "1.1", "baseProfile": "none", "contentScriptType": "application/ecmascript", "contentStyleType": "text/css"}, "deprecated": {"safe": frozenset(("version",)), "unsafe": frozenset(("baseProfile", "contentScriptType", "contentStyleType", "zoomAndPan"))}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "switch": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "style", "transform")), "contentGroups": frozenset(("animation", "descriptive", "shape")), "content": frozenset(("a", "foreignObject", "g", "image", "svg", "switch", "text", "use"))}, "symbol": {"attrsGroups": frozenset(("core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "externalResourcesRequired", "preserveAspectRatio", "refX", "refY", "style", "viewBox")), "defaults": {"refX": "0", "refY": "0"}, "contentGroups": frozenset(("animation", "descriptive", "paintServer", "shape", "structural")), "content": frozenset(("a", "altGlyphDef", "clipPath", "color-profile", "cursor", "filter", "font-face", "font", "foreignObject", "image", "marker", "mask", "pattern", "script", "style", "switch", "text", "view"))}, "text": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "dx", "dy", "externalResourcesRequired", "lengthAdjust", "rotate", "style", "textLength", "transform", "x", "y")), "defaults": {"x": "0", "y": "0", "lengthAdjust": "spacing"}, "contentGroups": frozenset(("animation", "descriptive", "textContentChild")), "content": frozenset(("a",))}, "textPath": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "d", "externalResourcesRequired", "href", "method", "spacing", "startOffset", "style", "xlink:href")), "defaults": {"startOffset": "0", "method": "align", "spacing": "exact"}, "contentGroups": frozenset(("descriptive",)), "content": frozenset(("a", "altGlyph", "animate", "animateColor", "set", "tref", "tspan"))}, "title": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("class", "style"))}, "tref": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "href", "style", "xlink:href")), "contentGroups": frozenset(("descriptive",)), "content": frozenset(("animate", "animateColor", "set"))}, "tspan": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation")), "attrs": frozenset(("class", "dx", "dy", "externalResourcesRequired", "lengthAdjust", "rotate", "style", "textLength", "x", "y")), "contentGroups": frozenset(("descriptive",)), "content": frozenset(("a", "altGlyph", "animate", "animateColor", "set", "tref", "tspan"))}, "use": {"attrsGroups": frozenset(("conditionalProcessing", "core", "graphicalEvent", "presentation", "xlink")), "attrs": frozenset(("class", "externalResourcesRequired", "height", "href", "style", "transform", "width", "x", "xlink:href", "y")), "defaults": {"x": "0", "y": "0"}, "contentGroups": frozenset(("animation", "descriptive"))}, "view": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("externalResourcesRequired", "preserveAspectRatio", "viewBox", "viewTarget", "zoomAndPan")), "deprecated": {"unsafe": frozenset(("viewTarget", "zoomAndPan"))}, "contentGroups": frozenset(("descriptive",))}, "vkern": {"attrsGroups": frozenset(("core",)), "attrs": frozenset(("u1", "g1", "u2", "g2", "k")), "deprecated": {"unsafe": frozenset(("g1", "g2", "k", "u1", "u2"))}}}
+EDITOR_NAMESPACES: frozenset[str] = frozenset(("http://creativecommons.org/ns#", "http://inkscape.sourceforge.net/DTD/sodipodi-0.dtd", "http://krita.org/namespaces/svg/krita", "http://ns.adobe.com/AdobeIllustrator/10.0/", "http://ns.adobe.com/AdobeSVGViewerExtensions/3.0/", "http://ns.adobe.com/Extensibility/1.0/", "http://ns.adobe.com/Flows/1.0/", "http://ns.adobe.com/GenericCustomNamespace/1.0/", "http://ns.adobe.com/Graphs/1.0/", "http://ns.adobe.com/ImageReplacement/1.0/", "http://ns.adobe.com/SaveForWeb/1.0/", "http://ns.adobe.com/Variables/1.0/", "http://ns.adobe.com/XPath/1.0/", "http://purl.org/dc/elements/1.1/", "http://schemas.microsoft.com/visio/2003/SVGExtensions/", "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd", "http://taptrix.com/vectorillustrator/svg_extensions", "http://www.bohemiancoding.com/sketch/ns", "http://www.figma.com/figma/ns", "http://www.inkscape.org/namespaces/inkscape", "http://www.serif.com/", "http://www.vector.evaxdesign.sk", "http://www.w3.org/1999/02/22-rdf-syntax-ns#", "https://boxy-svg.com"))
+REFERENCES_PROPS: frozenset[str] = frozenset(("clip-path", "color-profile", "fill", "filter", "marker-end", "marker-mid", "marker-start", "mask", "stroke", "style"))
+INHERITABLE_ATTRS: frozenset[str] = frozenset(("clip-rule", "color-interpolation-filters", "color-interpolation", "color-profile", "color-rendering", "color", "cursor", "direction", "dominant-baseline", "fill-opacity", "fill-rule", "fill", "font-family", "font-size-adjust", "font-size", "font-stretch", "font-style", "font-variant", "font-weight", "font", "glyph-orientation-horizontal", "glyph-orientation-vertical", "image-rendering", "letter-spacing", "marker-end", "marker-mid", "marker-start", "marker", "paint-order", "pointer-events", "shape-rendering", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width", "stroke", "text-anchor", "text-rendering", "transform", "visibility", "word-spacing", "writing-mode"))
+PRESENTATION_NON_INHERITABLE_GROUP_ATTRS: frozenset[str] = frozenset(("clip-path", "display", "filter", "mask", "opacity", "text-decoration", "transform", "unicode-bidi"))
+COLORS_NAMES: dict[str, str] = {"aliceblue": "#f0f8ff", "antiquewhite": "#faebd7", "aqua": "#0ff", "aquamarine": "#7fffd4", "azure": "#f0ffff", "beige": "#f5f5dc", "bisque": "#ffe4c4", "black": "#000", "blanchedalmond": "#ffebcd", "blue": "#00f", "blueviolet": "#8a2be2", "brown": "#a52a2a", "burlywood": "#deb887", "cadetblue": "#5f9ea0", "chartreuse": "#7fff00", "chocolate": "#d2691e", "coral": "#ff7f50", "cornflowerblue": "#6495ed", "cornsilk": "#fff8dc", "crimson": "#dc143c", "cyan": "#0ff", "darkblue": "#00008b", "darkcyan": "#008b8b", "darkgoldenrod": "#b8860b", "darkgray": "#a9a9a9", "darkgreen": "#006400", "darkgrey": "#a9a9a9", "darkkhaki": "#bdb76b", "darkmagenta": "#8b008b", "darkolivegreen": "#556b2f", "darkorange": "#ff8c00", "darkorchid": "#9932cc", "darkred": "#8b0000", "darksalmon": "#e9967a", "darkseagreen": "#8fbc8f", "darkslateblue": "#483d8b", "darkslategray": "#2f4f4f", "darkslategrey": "#2f4f4f", "darkturquoise": "#00ced1", "darkviolet": "#9400d3", "deeppink": "#ff1493", "deepskyblue": "#00bfff", "dimgray": "#696969", "dimgrey": "#696969", "dodgerblue": "#1e90ff", "firebrick": "#b22222", "floralwhite": "#fffaf0", "forestgreen": "#228b22", "fuchsia": "#f0f", "gainsboro": "#dcdcdc", "ghostwhite": "#f8f8ff", "gold": "#ffd700", "goldenrod": "#daa520", "gray": "#808080", "green": "#008000", "greenyellow": "#adff2f", "grey": "#808080", "honeydew": "#f0fff0", "hotpink": "#ff69b4", "indianred": "#cd5c5c", "indigo": "#4b0082", "ivory": "#fffff0", "khaki": "#f0e68c", "lavender": "#e6e6fa", "lavenderblush": "#fff0f5", "lawngreen": "#7cfc00", "lemonchiffon": "#fffacd", "lightblue": "#add8e6", "lightcoral": "#f08080", "lightcyan": "#e0ffff", "lightgoldenrodyellow": "#fafad2", "lightgray": "#d3d3d3", "lightgreen": "#90ee90", "lightgrey": "#d3d3d3", "lightpink": "#ffb6c1", "lightsalmon": "#ffa07a", "lightseagreen": "#20b2aa", "lightskyblue": "#87cefa", "lightslategray": "#789", "lightslategrey": "#789", "lightsteelblue": "#b0c4de", "lightyellow": "#ffffe0", "lime": "#0f0", "limegreen": "#32cd32", "linen": "#faf0e6", "magenta": "#f0f", "maroon": "#800000", "mediumaquamarine": "#66cdaa", "mediumblue": "#0000cd", "mediumorchid": "#ba55d3", "mediumpurple": "#9370db", "mediumseagreen": "#3cb371", "mediumslateblue": "#7b68ee", "mediumspringgreen": "#00fa9a", "mediumturquoise": "#48d1cc", "mediumvioletred": "#c71585", "midnightblue": "#191970", "mintcream": "#f5fffa", "mistyrose": "#ffe4e1", "moccasin": "#ffe4b5", "navajowhite": "#ffdead", "navy": "#000080", "oldlace": "#fdf5e6", "olive": "#808000", "olivedrab": "#6b8e23", "orange": "#ffa500", "orangered": "#ff4500", "orchid": "#da70d6", "palegoldenrod": "#eee8aa", "palegreen": "#98fb98", "paleturquoise": "#afeeee", "palevioletred": "#db7093", "papayawhip": "#ffefd5", "peachpuff": "#ffdab9", "peru": "#cd853f", "pink": "#ffc0cb", "plum": "#dda0dd", "powderblue": "#b0e0e6", "purple": "#800080", "rebeccapurple": "#639", "red": "#f00", "rosybrown": "#bc8f8f", "royalblue": "#4169e1", "saddlebrown": "#8b4513", "salmon": "#fa8072", "sandybrown": "#f4a460", "seagreen": "#2e8b57", "seashell": "#fff5ee", "sienna": "#a0522d", "silver": "#c0c0c0", "skyblue": "#87ceeb", "slateblue": "#6a5acd", "slategray": "#708090", "slategrey": "#708090", "snow": "#fffafa", "springgreen": "#00ff7f", "steelblue": "#4682b4", "tan": "#d2b48c", "teal": "#008080", "thistle": "#d8bfd8", "tomato": "#ff6347", "turquoise": "#40e0d0", "violet": "#ee82ee", "wheat": "#f5deb3", "white": "#fff", "whitesmoke": "#f5f5f5", "yellow": "#ff0", "yellowgreen": "#9acd32"}
+COLORS_SHORT_NAMES: dict[str, str] = {"#f0ffff": "azure", "#f5f5dc": "beige", "#ffe4c4": "bisque", "#a52a2a": "brown", "#ff7f50": "coral", "#ffd700": "gold", "#808080": "gray", "#008000": "green", "#4b0082": "indigo", "#fffff0": "ivory", "#f0e68c": "khaki", "#faf0e6": "linen", "#800000": "maroon", "#000080": "navy", "#808000": "olive", "#ffa500": "orange", "#da70d6": "orchid", "#cd853f": "peru", "#ffc0cb": "pink", "#dda0dd": "plum", "#800080": "purple", "#f00": "red", "#ff0000": "red", "#fa8072": "salmon", "#a0522d": "sienna", "#c0c0c0": "silver", "#fffafa": "snow", "#d2b48c": "tan", "#008080": "teal", "#ff6347": "tomato", "#ee82ee": "violet", "#f5deb3": "wheat"}
 COLORS_PROPS: frozenset[str] = frozenset(("color", "fill", "flood-color", "lighting-color", "stop-color", "stroke"))
-PSEUDO_CLASSES: dict[str, frozenset[str]] = {
-    "displayState": frozenset(("fullscreen", "modal", "picture-in-picture")),
-    "input": frozenset((
-        "autofill",
-        "blank",
-        "checked",
-        "default",
-        "disabled",
-        "enabled",
-        "in-range",
-        "indeterminate",
-        "invalid",
-        "optional",
-        "out-of-range",
-        "placeholder-shown",
-        "read-only",
-        "read-write",
-        "required",
-        "user-invalid",
-        "valid",
-    )),
-    "linguistic": frozenset(("dir", "lang")),
-    "location": frozenset(("any-link", "link", "local-link", "scope", "target-within", "target", "visited")),
-    "resourceState": frozenset(("playing", "paused")),
-    "timeDimensional": frozenset(("current", "past", "future")),
-    "treeStructural": frozenset((
-        "empty",
-        "first-child",
-        "first-of-type",
-        "last-child",
-        "last-of-type",
-        "nth-child",
-        "nth-last-child",
-        "nth-last-of-type",
-        "nth-of-type",
-        "only-child",
-        "only-of-type",
-        "root",
-    )),
-    "userAction": frozenset(("active", "focus-visible", "focus-within", "focus", "hover")),
-    "functional": frozenset(("is", "not", "where", "has")),
-}
-ARGS_COUNT_PER_COMMAND: dict[str, int] = {
-    "M": 2,
-    "m": 2,
-    "Z": 0,
-    "z": 0,
-    "L": 2,
-    "l": 2,
-    "H": 1,
-    "h": 1,
-    "V": 1,
-    "v": 1,
-    "C": 6,
-    "c": 6,
-    "S": 4,
-    "s": 4,
-    "Q": 4,
-    "q": 4,
-    "T": 2,
-    "t": 2,
-    "A": 7,
-    "a": 7,
-}
+PSEUDO_CLASSES: dict[str, frozenset[str]] = {"displayState": frozenset(("fullscreen", "modal", "picture-in-picture")), "input": frozenset(("autofill", "blank", "checked", "default", "disabled", "enabled", "in-range", "indeterminate", "invalid", "optional", "out-of-range", "placeholder-shown", "read-only", "read-write", "required", "user-invalid", "valid")), "linguistic": frozenset(("dir", "lang")), "location": frozenset(("any-link", "link", "local-link", "scope", "target-within", "target", "visited")), "resourceState": frozenset(("playing", "paused")), "timeDimensional": frozenset(("current", "past", "future")), "treeStructural": frozenset(("empty", "first-child", "first-of-type", "last-child", "last-of-type", "nth-child", "nth-last-child", "nth-last-of-type", "nth-of-type", "only-child", "only-of-type", "root")), "userAction": frozenset(("active", "focus-visible", "focus-within", "focus", "hover")), "functional": frozenset(("is", "not", "where", "has"))}
+ARGS_COUNT_PER_COMMAND: dict[str, int] = {"M": 2, "m": 2, "Z": 0, "z": 0, "L": 2, "l": 2, "H": 1, "h": 1, "V": 1, "v": 1, "C": 6, "c": 6, "S": 4, "s": 4, "Q": 4, "q": 4, "T": 2, "t": 2, "A": 7, "a": 7}
 _WHITESPACE: frozenset[str] = frozenset(" \t\r\n")
 _DIGITS: frozenset[str] = frozenset("0123456789")
 
@@ -2065,9 +331,7 @@ def _stringify_args(command: str, args: Sequence[float], precision: int | None, 
     return result
 
 
-def stringify_path_data(
-    path_data: Sequence[PathDataItem], precision: int | None = None, disable_space_after_flags: bool = False
-) -> str:
+def stringify_path_data(path_data: Sequence[PathDataItem], precision: int | None = None, disable_space_after_flags: bool = False) -> str:
     if not path_data:
         return ""
     if len(path_data) == 1:
@@ -2084,11 +348,7 @@ def stringify_path_data(
         item = path_data[i]
         command = item.command
         args = item.args
-        if (
-            (prev.command == command and prev.command not in ("M", "m"))
-            or (prev.command == "M" and command == "L")
-            or (prev.command == "m" and command == "l")
-        ):
+        if ((prev.command == command and prev.command not in ("M", "m")) or (prev.command == "M" and command == "L") or (prev.command == "m" and command == "l")):
             prev.args.extend(args)
             if i == last:
                 result += prev.command + _stringify_args(prev.command, prev.args, precision, disable_space_after_flags)
@@ -2101,13 +361,7 @@ def stringify_path_data(
     return result
 
 
-def cleanup_out_data(
-    data: Sequence[float],
-    no_space_after_flags: bool = False,
-    leading_zero: bool = True,
-    negative_extra_space: bool = True,
-    command: str | None = None,
-) -> str:
+def cleanup_out_data(data: Sequence[float], no_space_after_flags: bool = False, leading_zero: bool = True, negative_extra_space: bool = True, command: str | None = None) -> str:
     text = ""
     previous: float | None = None
     for i, item in enumerate(data):
@@ -2119,11 +373,7 @@ def cleanup_out_data(
             if pos in (4, 5):
                 delimiter = ""
         item_str = remove_leading_zero(item) if leading_zero else js_number_string(item)
-        if (
-            negative_extra_space
-            and delimiter != ""
-            and (item < 0 or (item_str[:1] == "." and previous is not None and previous % 1 != 0))
-        ):
+        if (negative_extra_space and delimiter != "" and (item < 0 or (item_str[:1] == "." and previous is not None and previous % 1 != 0))):
             delimiter = ""
         previous = item
         text += delimiter + item_str
@@ -2141,9 +391,7 @@ def path2js(node: "Element") -> list[PathDataItem]:
     return path_data
 
 
-def js2path(
-    node: "Element", data: Sequence[PathDataItem], float_precision: int | None = 3, no_space_after_flags: bool = False
-) -> None:
+def js2path(node: "Element", data: Sequence[PathDataItem], float_precision: int | None = 3, no_space_after_flags: bool = False) -> None:
     path_data: list[PathDataItem] = []
     for item in data:
         if path_data and item.command in ("M", "m"):
@@ -2152,23 +400,10 @@ def js2path(
                 path_data.pop()
         path_data.append(PathDataItem(command=item.command, args=list(item.args)))
     node._path_js = list(data)
-    node.attributes["d"] = stringify_path_data(
-        path_data, precision=float_precision, disable_space_after_flags=no_space_after_flags
-    )
+    node.attributes["d"] = stringify_path_data(path_data, precision=float_precision, disable_space_after_flags=no_space_after_flags)
 
 
-def a2c(
-    x1: float,
-    y1: float,
-    rx: float,
-    ry: float,
-    angle: float,
-    large_arc_flag: float,
-    sweep_flag: float,
-    x2: float,
-    y2: float,
-    recursive: list[float] | None = None,
-) -> list[float]:
+def a2c(x1: float, y1: float, rx: float, ry: float, angle: float, large_arc_flag: float, sweep_flag: float, x2: float, y2: float, recursive: list[float] | None = None) -> list[float]:
 
     _120 = math.pi * 120 / 180
     rad = math.pi / 180 * (angle or 0)
@@ -2186,9 +421,7 @@ def a2c(
             rx, ry = h * rx, h * ry
         rx2 = rx * rx
         ry2 = ry * ry
-        k = (-1 if large_arc_flag == sweep_flag else 1) * math.sqrt(
-            abs((rx2 * ry2 - rx2 * y * y - ry2 * x * x) / (rx2 * y * y + ry2 * x * x))
-        )
+        k = (-1 if large_arc_flag == sweep_flag else 1) * math.sqrt(abs((rx2 * ry2 - rx2 * y * y - ry2 * x * x) / (rx2 * y * y + ry2 * x * x)))
         cx = k * rx * y / ry + (x1 + x2) / 2
         cy = k * -ry * x / rx + (y1 + y2) / 2
         f1 = math.asin(js_to_fixed((y1 - cy) / ry, 9))
@@ -2373,10 +606,7 @@ def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
             prev_ctrl_point = [data[2] - data[0], data[3] - data[1]]
         elif command == "T":
             if base_point is not None and prev is not None and prev.command in ("Q", "T"):
-                ctrl_point = [
-                    base_point[0] + (prev_ctrl_point or [0, 0])[0],
-                    base_point[1] + (prev_ctrl_point or [0, 0])[1],
-                ]
+                ctrl_point = [base_point[0] + (prev_ctrl_point or [0, 0])[0], base_point[1] + (prev_ctrl_point or [0, 0])[1]]
                 add_point(current, ctrl_point)
                 prev_ctrl_point = [data[0] - ctrl_point[0], data[1] - ctrl_point[1]]
         elif command == "C":
@@ -2387,17 +617,8 @@ def _gather_points(absolute_data: Sequence[PathDataItem]) -> _Points:
             prev_ctrl_point = [data[4] - data[2], data[5] - data[3]]
         elif command == "S":
             if base_point is not None and prev is not None and prev.command in ("C", "S"):
-                add_point(
-                    current,
-                    [
-                        base_point[0] + 0.5 * (prev_ctrl_point or [0, 0])[0],
-                        base_point[1] + 0.5 * (prev_ctrl_point or [0, 0])[1],
-                    ],
-                )
-                ctrl_point = [
-                    base_point[0] + (prev_ctrl_point or [0, 0])[0],
-                    base_point[1] + (prev_ctrl_point or [0, 0])[1],
-                ]
+                add_point(current, [base_point[0] + 0.5 * (prev_ctrl_point or [0, 0])[0], base_point[1] + 0.5 * (prev_ctrl_point or [0, 0])[1]])
+                ctrl_point = [base_point[0] + (prev_ctrl_point or [0, 0])[0], base_point[1] + (prev_ctrl_point or [0, 0])[1]]
             if ctrl_point is not None:
                 add_point(current, [0.5 * (ctrl_point[0] + data[0]), 0.5 * (ctrl_point[1] + data[1])])
             add_point(current, [0.5 * (data[0] + data[2]), 0.5 * (data[1] + data[3])])
@@ -2455,13 +676,7 @@ def _convex_hull(sub: _SubPathPoints) -> _SubPathPoints:
     upper.pop()
     lower.pop()
     hull_list = lower + upper
-    return _SubPathPoints(
-        points=hull_list,
-        min_x=0,
-        max_x=len(lower),
-        min_y=bottom,
-        max_y=(len(lower) + top) % len(hull_list) if hull_list else 0,
-    )
+    return _SubPathPoints(points=hull_list, min_x=0, max_x=len(lower), min_y=bottom, max_y=(len(lower) + top) % len(hull_list) if hull_list else 0)
 
 
 def _dot(a: Sequence[float], b: Sequence[float]) -> float:
@@ -2546,20 +761,9 @@ def paths_intersect(path1: Sequence[PathDataItem], path2: Sequence[PathDataItem]
         return False
 
     def separated(set1: _SubPathPoints, set2: _SubPathPoints) -> bool:
-        return (
-            set1.points[set1.max_x][0] <= set2.points[set2.min_x][0]
-            or set2.points[set2.max_x][0] <= set1.points[set1.min_x][0]
-            or set1.points[set1.max_y][1] <= set2.points[set2.min_y][1]
-            or set2.points[set2.max_y][1] <= set1.points[set1.min_y][1]
-        )
+        return (set1.points[set1.max_x][0] <= set2.points[set2.min_x][0] or set2.points[set2.max_x][0] <= set1.points[set1.min_x][0] or set1.points[set1.max_y][1] <= set2.points[set2.min_y][1] or set2.points[set2.max_y][1] <= set1.points[set1.min_y][1])
 
-    if (
-        points1.max_x <= points2.min_x
-        or points2.max_x <= points1.min_x
-        or points1.max_y <= points2.min_y
-        or points2.max_y <= points1.min_y
-        or all(separated(set1, set2) for set1 in points1.sets for set2 in points2.sets)
-    ):
+    if (points1.max_x <= points2.min_x or points2.max_x <= points1.min_x or points1.max_y <= points2.min_y or points2.max_y <= points1.min_y or all(separated(set1, set2) for set1 in points1.sets for set2 in points2.sets)):
         return False
     hull_nest1 = [_convex_hull(s) for s in points1.sets]
     hull_nest2 = [_convex_hull(s) for s in points2.sets]
@@ -2654,14 +858,7 @@ def _mth_atan(value: float, float_precision: int) -> float:
 
 
 def _multiply_transform_matrices(a: Sequence[float], b: Sequence[float]) -> list[float]:
-    return [
-        a[0] * b[0] + a[2] * b[1],
-        a[1] * b[0] + a[3] * b[1],
-        a[0] * b[2] + a[2] * b[3],
-        a[1] * b[2] + a[3] * b[3],
-        a[0] * b[4] + a[2] * b[5] + a[4],
-        a[1] * b[4] + a[3] * b[5] + a[5],
-    ]
+    return [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
 
 
 def transform_to_matrix(transform: TransformItem) -> list[float]:
@@ -2729,12 +926,7 @@ def transform_arc(cursor: Sequence[float], arc: list[float], transform_matrix: S
         term2 = m[1] * sub + m[3] * rows_sum
         arc[0] = math.sqrt(major_axis_sqr)
         arc[1] = math.sqrt(minor_axis_sqr)
-        arc[2] = (
-            (-1 if (term2 < 0 if major else term1 > 0) else 1)
-            * math.acos((term1 if major else term2) / math.hypot(term1, term2))
-            * 180
-            / math.pi
-        )
+        arc[2] = ((-1 if (term2 < 0 if major else term1 > 0) else 1) * math.acos((term1 if major else term2) / math.hypot(term1, term2)) * 180 / math.pi)
     if (transform_matrix[0] < 0) != (transform_matrix[3] < 0):
         arc[4] = 1 - arc[4]
     return arc
@@ -2856,19 +1048,10 @@ def _optimize(rounded: list[TransformItem], raw: list[TransformItem]) -> list[Tr
             optimized.append(TransformItem(name=transform.name, data=data[:1]))
         elif transform.name == "translate":
             nxt = rounded[index + 1] if index + 1 < len(rounded) else None
-            if (
-                nxt is not None
-                and nxt.name == "rotate"
-                and nxt.data[0] not in (180, -180, 0)
-                and len(nxt.data) > 2
-                and nxt.data[1] == 0
-                and nxt.data[2] == 0
-            ):
+            if (nxt is not None and nxt.name == "rotate" and nxt.data[0] not in (180, -180, 0) and len(nxt.data) > 2 and nxt.data[1] == 0 and nxt.data[2] == 0):
                 raw_data = raw[index].data
                 raw_next = raw[index + 1].data
-                optimized.append(
-                    _merge_translate_and_rotate(raw_data[0], raw_data[1] if len(raw_data) > 1 else 0.0, raw_next[0])
-                )
+                optimized.append(_merge_translate_and_rotate(raw_data[0], raw_data[1] if len(raw_data) > 1 else 0.0, raw_next[0]))
                 index += 2
                 continue
             count = 2 if (len(data) > 1 and data[1]) else 1
@@ -2895,11 +1078,7 @@ def _decompose_qrab(matrix: TransformItem) -> list[TransformItem] | None:
     cos_of_rotation_angle = a / r
     if cos_of_rotation_angle != 1:
         rotation_angle_rads = math.acos(cos_of_rotation_angle)
-        decomposition.append(
-            TransformItem(
-                name="rotate", data=[_mth_deg(-rotation_angle_rads if b < 0 else rotation_angle_rads), 0.0, 0.0]
-            )
-        )
+        decomposition.append(TransformItem(name="rotate", data=[_mth_deg(-rotation_angle_rads if b < 0 else rotation_angle_rads), 0.0, 0.0]))
     sx = r
     sy = delta / sx
     if sx != 1 or sy != 1:
@@ -2947,9 +1126,7 @@ def matrix_to_transform(orig_matrix: TransformItem, params: _TransformParams) ->
     shortest: list[TransformItem] | None = None
     shortest_len = math.inf
     for decomposition in decompositions:
-        rounded_transforms = [
-            round_transform(TransformItem(name=t.name, data=list(t.data)), params) for t in decomposition
-        ]
+        rounded_transforms = [round_transform(TransformItem(name=t.name, data=list(t.data)), params) for t in decomposition]
         optimized = _optimize(rounded_transforms, decomposition)
         length = len(js2transform(optimized, params))
         if length < shortest_len:
@@ -2962,18 +1139,7 @@ def js2transform(transform_js: Sequence[TransformItem], params: _TransformParams
     parts = []
     for transform in transform_js:
         round_transform(transform, params)
-        parts.append(
-            "%s(%s)"
-            % (
-                transform.name,
-                cleanup_out_data(
-                    transform.data,
-                    no_space_after_flags=False,
-                    leading_zero=params.leading_zero,
-                    negative_extra_space=params.negative_extra_space,
-                ),
-            )
-        )
+        parts.append("%s(%s)" % (transform.name, cleanup_out_data(transform.data, no_space_after_flags=False, leading_zero=params.leading_zero, negative_extra_space=params.negative_extra_space)))
     return "".join(parts)
 
 
@@ -3397,24 +1563,9 @@ def stringify_svg(root: Document, user_options: Mapping[str, Any] | None = None)
     else:
         new_indent = "    "
     eol = "\r\n" if options.eol == "crlf" else "\n"
-    state: dict[str, Any] = {
-        "indent": new_indent,
-        "textContext": None,
-        "indentLevel": 0,
-        "pretty": options.pretty,
-        "useShortTags": options.use_short_tags,
-    }
+    state: dict[str, Any] = {"indent": new_indent, "textContext": None, "indentLevel": 0, "pretty": options.pretty, "useShortTags": options.use_short_tags}
     suffix = eol if options.pretty else ""
-    suffixes = {
-        "doctype_end": ">" + suffix,
-        "proc_inst_end": "?>" + suffix,
-        "comment_end": "-->" + suffix,
-        "cdata_end": "]]>" + suffix,
-        "tag_short_end": "/>" + suffix,
-        "tag_open_end": ">" + suffix,
-        "tag_close_end": ">" + suffix,
-        "text_end": suffix,
-    }
+    suffixes = {"doctype_end": ">" + suffix, "proc_inst_end": "?>" + suffix, "comment_end": "-->" + suffix, "cdata_end": "]]>" + suffix, "tag_short_end": "/>" + suffix, "tag_open_end": ">" + suffix, "tag_close_end": ">" + suffix, "text_end": suffix}
     svg = _stringify_node(root, state, suffixes)
     if options.final_newline and svg and not svg.endswith("\n"):
         svg += eol
@@ -3451,16 +1602,7 @@ def _stringify_element(node: Element, state: dict[str, Any], suffixes: dict[str,
     if not node.children:
         if state["useShortTags"]:
             return _create_indent(state) + "<" + node.name + _stringify_attributes(node) + suffixes["tag_short_end"]
-        return (
-            _create_indent(state)
-            + "<"
-            + node.name
-            + _stringify_attributes(node)
-            + suffixes["tag_open_end"]
-            + "</"
-            + node.name
-            + suffixes["tag_close_end"]
-        )
+        return (_create_indent(state) + "<" + node.name + _stringify_attributes(node) + suffixes["tag_open_end"] + "</" + node.name + suffixes["tag_close_end"])
     tag_open_end = suffixes["tag_open_end"]
     tag_close_start = "</"
     open_indent = _create_indent(state)
@@ -3475,18 +1617,7 @@ def _stringify_element(node: Element, state: dict[str, Any], suffixes: dict[str,
     children = _stringify_node(node, state, suffixes)
     if state["textContext"] is node:
         state["textContext"] = None
-    return (
-        open_indent
-        + "<"
-        + node.name
-        + _stringify_attributes(node)
-        + tag_open_end
-        + children
-        + close_indent
-        + tag_close_start
-        + node.name
-        + suffixes["tag_close_end"]
-    )
+    return (open_indent + "<" + node.name + _stringify_attributes(node) + tag_open_end + children + close_indent + tag_close_start + node.name + suffixes["tag_close_end"])
 
 
 def _stringify_attributes(node: Element) -> str:
@@ -3499,11 +1630,7 @@ def _stringify_attributes(node: Element) -> str:
 
 
 def _stringify_text(node: TextNode, state: dict[str, Any], suffixes: dict[str, str]) -> str:
-    return (
-        _create_indent(state)
-        + _encode_text_entities(node.value)
-        + ("" if state["textContext"] else suffixes["text_end"])
-    )
+    return (_create_indent(state) + _encode_text_entities(node.value) + ("" if state["textContext"] else suffixes["text_end"]))
 
 
 EnterCallback = Callable[[Node, Node], Any]
@@ -3867,9 +1994,7 @@ def _compound_matches(compound: CompoundSelector, node: Element) -> bool:
     return all(_part_matches(part, node) for part in compound.parts)
 
 
-def _matches_sequence(
-    sequence: list[CompoundSelector], node: Element, parents: Mapping[Node, Document | Element]
-) -> bool:
+def _matches_sequence(sequence: list[CompoundSelector], node: Element, parents: Mapping[Node, Document | Element]) -> bool:
     if not _compound_matches(sequence[-1], node):
         return False
     if len(sequence) == 1:
@@ -3949,12 +2074,7 @@ def _as_document(element: Element) -> Document:
     return document
 
 
-def _collect_matches(
-    node: Document | Element,
-    sequence: list[CompoundSelector],
-    parents: Mapping[Node, Document | Element],
-    results: list[Element],
-) -> None:
+def _collect_matches(node: Document | Element, sequence: list[CompoundSelector], parents: Mapping[Node, Document | Element], results: list[Element]) -> None:
     for child in list(node.children):
         if isinstance(child, Element):
             if _matches_sequence(sequence, child, parents):
@@ -4032,11 +2152,7 @@ def parse_stylesheet(css: str, dynamic: bool = False) -> list[CssRule]:
                 continue
             cleaned, has_pseudo = _strip_pseudo_classes(selector)
             specificity = _selector_specificity(selector)
-            rules.append(
-                CssRule(
-                    selector=cleaned, specificity=specificity, dynamic=dynamic or has_pseudo, declarations=declarations
-                )
-            )
+            rules.append(CssRule(selector=cleaned, specificity=specificity, dynamic=dynamic or has_pseudo, declarations=declarations))
     return rules
 
 
@@ -4198,9 +2314,7 @@ def collect_stylesheet(root: Document) -> Stylesheet:
     return Stylesheet(rules=rules, parents=parents)
 
 
-def _collect_style_element(
-    node: Element, parent: Node, rules: list[CssRule], parents: dict[Node, Document | Element]
-) -> None:
+def _collect_style_element(node: Element, parent: Node, rules: list[CssRule], parents: dict[Node, Document | Element]) -> None:
     parents[node] = parent
     if node.name != "style":
         return
@@ -4213,9 +2327,7 @@ def _collect_style_element(
             rules.extend(parse_stylesheet(child.value, dynamic))
 
 
-def compute_own_style(
-    stylesheet: Stylesheet, node: Element, parents: Mapping[Node, Document | Element]
-) -> dict[str, dict[str, Any]]:
+def compute_own_style(stylesheet: Stylesheet, node: Element, parents: Mapping[Node, Document | Element]) -> dict[str, dict[str, Any]]:
     computed: dict[str, dict[str, Any]] = {}
     important_styles: dict[str, bool] = {}
     for name, value in node.attributes.items():
@@ -4253,11 +2365,7 @@ def compute_style(stylesheet: Stylesheet, node: Element) -> dict[str, dict[str, 
     while parent is not None and parent.type != "root":
         inherited_styles = compute_own_style(stylesheet, parent, parents)
         for name, computed_style in inherited_styles.items():
-            if (
-                name not in computed
-                and name in INHERITABLE_ATTRS
-                and name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS
-            ):
+            if (name not in computed and name in INHERITABLE_ATTRS and name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS):
                 computed[name] = {**computed_style, "inherited": True}
         parent = parents.get(parent)
     return computed
@@ -4308,9 +2416,7 @@ def _remove_comments(root: Document, params: dict[str, Any], info: dict[str, Any
             return
         if preserve_patterns:
             if not isinstance(preserve_patterns, (list, tuple)):
-                raise SvgoError(
-                    f"Expected array in removeComments preservePatterns parameter but received {preserve_patterns}"
-                )
+                raise SvgoError(f"Expected array in removeComments preservePatterns parameter but received {preserve_patterns}")
             for pattern in preserve_patterns:
                 if isinstance(pattern, str):
                     if re.search(pattern, node.value):
@@ -4367,12 +2473,7 @@ def _remove_deprecated_attrs(root: Document, params: dict[str, Any], info: dict[
         if not elem_config:
             return
         attrs_groups = elem_config["attrsGroups"]
-        if (
-            "core" in attrs_groups
-            and element.attributes.get("xml:lang")
-            and "xml:lang" not in attributes_in_stylesheet
-            and element.attributes.get("lang")
-        ):
+        if ("core" in attrs_groups and element.attributes.get("xml:lang") and "xml:lang" not in attributes_in_stylesheet and element.attributes.get("lang")):
             del element.attributes["xml:lang"]
         for group in attrs_groups:
             process_attributes(element, ATTRS_GROUPS_DEPRECATED.get(group))
@@ -4542,18 +2643,14 @@ def _inline_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
                 style_items: dict[str, CssDeclaration] = dict((d.name, d) for d in inline)
                 for rule_declaration in selector["rule"].declarations:
                     property_name = rule_declaration.name
-                    if property_name in ATTRS_GROUPS["presentation"] and not any(
-                        includes_attr_selector(other["node"], property_name) for other in selectors
-                    ):
+                    if property_name in ATTRS_GROUPS["presentation"] and not any(includes_attr_selector(other["node"], property_name) for other in selectors):
                         selected.attributes.pop(property_name, None)
                     existing = style_items.get(property_name)
                     if existing is None:
                         style_items[property_name] = rule_declaration
                     elif not existing.important and rule_declaration.important:
                         style_items[property_name] = rule_declaration
-                new_styles = ";".join(
-                    f"{d.name}:{d.value}{' !important' if d.important else ''}" for d in style_items.values()
-                )
+                new_styles = ";".join(f"{d.name}:{d.value}{' !important' if d.important else ''}" for d in style_items.values())
                 if new_styles:
                     selected.attributes["style"] = new_styles
             if remove_matched_selectors and matched_elements:
@@ -4565,22 +2662,14 @@ def _inline_styles(root: Document, params: dict[str, Any], info: dict[str, Any])
                 for selected in selector["matched"]:
                     class_list = [c for c in (selected.attributes.get("class") or "").split(" ") if c]
                     for class_name in re.findall(r"\.([\w-]+)", selector["node"]):
-                        if class_name in class_list and not any(
-                            includes_attr_selector(other["node"], "class", class_name, True) for other in selectors
-                        ):
+                        if class_name in class_list and not any(includes_attr_selector(other["node"], "class", class_name, True) for other in selectors):
                             class_list = [c for c in class_list if c != class_name]
                     if not class_list:
                         selected.attributes.pop("class", None)
                     else:
                         selected.attributes["class"] = " ".join(class_list)
                     id_match = re.match(r"^#([\w-]+)", selector["node"])
-                    if (
-                        id_match
-                        and selected.attributes.get("id") == id_match.group(1)
-                        and not any(
-                            includes_attr_selector(other["node"], "id", id_match.group(1), True) for other in selectors
-                        )
-                    ):
+                    if (id_match and selected.attributes.get("id") == id_match.group(1) and not any(includes_attr_selector(other["node"], "id", id_match.group(1), True) for other in selectors)):
                         selected.attributes.pop("id", None)
         for style_node, style_parent, rules in styles:
             kept = [rule for rule in rules if not _is_rule_consumed(rule, selectors)]
@@ -4721,9 +2810,7 @@ def minify_css(css: str, usage: dict[str, Any] | None = None) -> str:
     return "".join(rendered)
 
 
-def _selector_cannot_match(
-    selector: str, tags: set[str] | None, ids: set[str] | None, classes: set[str] | None
-) -> bool:
+def _selector_cannot_match(selector: str, tags: set[str] | None, ids: set[str] | None, classes: set[str] | None) -> bool:
     for compound in parse_selector(selector) or []:
         for part in compound.parts:
             if part.kind == "type" and tags is not None:
@@ -4868,9 +2955,7 @@ def _cleanup_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) -
                 deoptimized = True
                 return None
             if element.name == "svg":
-                has_defs_only = all(
-                    child.type == "element" and child.name == "defs" for child in element.children
-                ) and bool(element.children)
+                has_defs_only = all(child.type == "element" and child.name == "defs" for child in element.children) and bool(element.children)
                 if has_defs_only:
                     return VISIT_SKIP
         for name, value in list(element.attributes.items()):
@@ -4895,10 +2980,7 @@ def _cleanup_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) -
                     while True:
                         current_id = _generate_id(current_id)
                         current_id_string = _get_id_string(current_id)
-                        if not (
-                            is_id_preserved(current_id_string)
-                            or (current_id_string in references_by_id and current_id_string not in node_by_id)
-                        ):
+                        if not (is_id_preserved(current_id_string) or (current_id_string in references_by_id and current_id_string not in node_by_id)):
                             break
                     node.attributes["id"] = current_id_string
                     for ref_element, name in refs:
@@ -4931,9 +3013,7 @@ def _remove_useless_defs(root: Document, params: dict[str, Any], info: dict[str,
         if node.type != "element":
             return
         element = node
-        if element.name == "defs" or (
-            element.name in ELEMS_GROUPS["nonRendering"] and element.attributes.get("id") is None
-        ):
+        if element.name == "defs" or (element.name in ELEMS_GROUPS["nonRendering"] and element.attributes.get("id") is None):
             useful: list[Element] = []
             _collect_useful_nodes(element, useful)
             if not useful:
@@ -4947,9 +3027,7 @@ _REG_NUMERIC_VALUE = re.compile(r"^([-+]?\d*\.?\d+([eE][-+]?\d+)?)(px|pt|pc|mm|c
 _ABSOLUTE_LENGTHS: dict[str, float] = {"cm": 96 / 2.54, "mm": 96 / 25.4, "in": 96.0, "pt": 4 / 3, "pc": 16.0, "px": 1.0}
 
 
-def _round_value(
-    match: re.Match, float_precision: int, leading_zero: bool, default_px: bool, convert_to_px: bool
-) -> str:
+def _round_value(match: re.Match, float_precision: int, leading_zero: bool, default_px: bool, convert_to_px: bool) -> str:
     number_text = match.group(1)
     unit = match.group(3) or ""
     num = js_to_fixed(float(number_text), float_precision)
@@ -4981,9 +3059,7 @@ def _cleanup_numeric_values(root: Document, params: dict[str, Any], info: dict[s
         view_box = element.attributes.get("viewBox")
         if view_box is not None:
             numbers = re.split(r"(?:\s,?|,)\s*", view_box.strip())
-            element.attributes["viewBox"] = " ".join(
-                _round_view_box_number(value, float_precision) for value in numbers
-            )
+            element.attributes["viewBox"] = " ".join(_round_view_box_number(value, float_precision) for value in numbers)
         for name, value in list(element.attributes.items()):
             if name == "version":
                 continue
@@ -5003,9 +3079,7 @@ def _round_view_box_number(value: str, precision: int) -> str:
 
 _R_NUMBER_COLOR: str = r"([+-]?(?:\d*\.?\d+|\d+\.?)%?)"
 _R_COMMA_COLOR: str = r"(?:\s*,\s*|\s+)"
-_REG_RGB_COLOR = re.compile(
-    r"^rgb\(\s*" + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + r"\s*\)$"
-)
+_REG_RGB_COLOR = re.compile(r"^rgb\(\s*" + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + _R_COMMA_COLOR + _R_NUMBER_COLOR + r"\s*\)$")
 _REG_HEX_COLOR = re.compile(r"^#(([a-fA-F0-9])\2){3}$")
 
 
@@ -5068,12 +3142,7 @@ def _convert_colors(root: Document, params: dict[str, Any], info: dict[str, Any]
                             numbers.append(max(0, min(int(parsed), 255)))
                     if len(numbers) == 3:
                         val = _convert_rgb_to_hex(numbers)
-            if (
-                convert_case
-                and not includes_url_reference(val)
-                and not includes_css_var_reference(val)
-                and val != "currentColor"
-            ):
+            if (convert_case and not includes_url_reference(val) and not includes_css_var_reference(val) and val != "currentColor"):
                 if convert_case == "lower":
                     val = val.lower()
                 elif convert_case == "upper":
@@ -5123,11 +3192,7 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
                 return
         computed_style = compute_style(stylesheet, element)
         transform_style = computed_style.get("transform")
-        if (
-            transform_style is not None
-            and transform_style["type"] == "static"
-            and transform_style.get("value") != transform
-        ):
+        if (transform_style is not None and transform_style["type"] == "static" and transform_style.get("value") != transform):
             return
         transforms = transform2js(transform)
         if not transforms:
@@ -5135,16 +3200,10 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
         matrix = transforms_multiply(transforms)
         stroke_style = computed_style.get("stroke")
         stroke_width_style = computed_style.get("stroke-width")
-        if (stroke_style is not None and stroke_style["type"] == "dynamic") or (
-            stroke_width_style is not None and stroke_width_style["type"] == "dynamic"
-        ):
+        if (stroke_style is not None and stroke_style["type"] == "dynamic") or (stroke_width_style is not None and stroke_width_style["type"] == "dynamic"):
             return
         stroke = stroke_style.get("value") if stroke_style is not None and stroke_style["type"] == "static" else None
-        stroke_width = (
-            stroke_width_style.get("value")
-            if stroke_width_style is not None and stroke_width_style["type"] == "static"
-            else None
-        )
+        stroke_width = (stroke_width_style.get("value") if stroke_width_style is not None and stroke_width_style["type"] == "static" else None)
         scale = js_to_fixed(math.hypot(matrix.data[0], matrix.data[1]), transform_precision)
         if stroke is not None and stroke != "none":
             if not apply_transforms_stroked:
@@ -5157,13 +3216,9 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
                     base_stroke_width = stroke_width or ATTRS_GROUPS_DEFAULTS["presentation"]["stroke-width"]
                     element.attributes["stroke-width"] = _scale_numeric_attr(base_stroke_width, scale)
                     if element.attributes.get("stroke-dashoffset") is not None:
-                        element.attributes["stroke-dashoffset"] = _scale_numeric_attr(
-                            element.attributes["stroke-dashoffset"], scale
-                        )
+                        element.attributes["stroke-dashoffset"] = _scale_numeric_attr(element.attributes["stroke-dashoffset"], scale)
                     if element.attributes.get("stroke-dasharray") is not None:
-                        element.attributes["stroke-dasharray"] = _scale_numeric_attr(
-                            element.attributes["stroke-dasharray"], scale
-                        )
+                        element.attributes["stroke-dasharray"] = _scale_numeric_attr(element.attributes["stroke-dasharray"], scale)
         path_data = path2js(element)
         apply_matrix_to_path_data(path_data, matrix.data)
         del element.attributes["transform"]
@@ -5172,12 +3227,7 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
 
 
 def _scale_numeric_attr(value: str, scale: float) -> str:
-    return _REG_NUMERIC_IN_ATTR.sub(
-        lambda m: remove_leading_zero(
-            js_parse_float(m.group()) * scale if js_parse_float(m.group()) is not None else js_parse_float(m.group())
-        ),
-        value.strip(),
-    )
+    return _REG_NUMERIC_IN_ATTR.sub(lambda m: remove_leading_zero(js_parse_float(m.group()) * scale if js_parse_float(m.group()) is not None else js_parse_float(m.group())), value.strip())
 
 
 def _get_intersection(coords: Sequence[float]) -> list[float] | None:
@@ -5201,12 +3251,7 @@ def _is_convex(data: Sequence[float]) -> bool:
     center = _get_intersection([0, 0, data[2], data[3], data[0], data[1], data[4], data[5]])
     if center is None:
         return False
-    return (
-        data[2] < center[0] == center[0] < 0
-        and data[3] < center[1] == center[1] < 0
-        and data[4] < center[0] == center[0] < data[0]
-        and data[5] < center[1] == center[1] < data[1]
-    )
+    return (data[2] < center[0] == center[0] < 0 and data[3] < center[1] == center[1] < 0 and data[4] < center[0] == center[0] < data[0] and data[5] < center[1] == center[1] < data[1])
 
 
 def _get_cubic_bezier_point(curve: Sequence[float], t: float) -> list[float]:
@@ -5214,10 +3259,7 @@ def _get_cubic_bezier_point(curve: Sequence[float], t: float) -> list[float]:
     cub_t = sqr_t * t
     mt = 1 - t
     sqr_mt = mt * mt
-    return [
-        3 * sqr_mt * t * curve[0] + 3 * mt * sqr_t * curve[2] + cub_t * curve[4],
-        3 * sqr_mt * t * curve[1] + 3 * mt * sqr_t * curve[3] + cub_t * curve[5],
-    ]
+    return [3 * sqr_mt * t * curve[0] + 3 * mt * sqr_t * curve[2] + cub_t * curve[4], 3 * sqr_mt * t * curve[1] + 3 * mt * sqr_t * curve[3] + cub_t * curve[5]]
 
 
 def _get_distance(point1: Sequence[float], point2: Sequence[float]) -> float:
@@ -5225,47 +3267,23 @@ def _get_distance(point1: Sequence[float], point2: Sequence[float]) -> float:
     return math.hypot(point1[0] - point2[0], point1[1] - point2[1])
 
 
-def _find_circle(
-    curve: Sequence[float], arc_threshold: float, arc_tolerance: float, error: float
-) -> tuple[list[float], float] | None:
+def _find_circle(curve: Sequence[float], arc_threshold: float, arc_tolerance: float, error: float) -> tuple[list[float], float] | None:
     mid_point = _get_cubic_bezier_point(curve, 1 / 2)
     m1 = [mid_point[0] / 2, mid_point[1] / 2]
     m2 = [(mid_point[0] + curve[4]) / 2, (mid_point[1] + curve[5]) / 2]
-    center = _get_intersection([
-        m1[0],
-        m1[1],
-        m1[0] + m1[1],
-        m1[1] - m1[0],
-        m2[0],
-        m2[1],
-        m2[0] + (m2[1] - mid_point[1]),
-        m2[1] - (m2[0] - mid_point[0]),
-    ])
+    center = _get_intersection([m1[0], m1[1], m1[0] + m1[1], m1[1] - m1[0], m2[0], m2[1], m2[0] + (m2[1] - mid_point[1]), m2[1] - (m2[0] - mid_point[0])])
     radius = _get_distance([0, 0], center) if center is not None else None
     if center is None or radius is None:
         return None
     tolerance = min(arc_threshold * error, (arc_tolerance * radius) / 100)
-    if radius < 1e15 and all(
-        abs(_get_distance(_get_cubic_bezier_point(curve, point), center) - radius) <= tolerance
-        for point in (1 / 4, 3 / 4)
-    ):
+    if radius < 1e15 and all(abs(_get_distance(_get_cubic_bezier_point(curve, point), center) - radius) <= tolerance for point in (1 / 4, 3 / 4)):
         return center, radius
     return None
 
 
-def _is_arc(
-    curve: Sequence[float],
-    center: Sequence[float],
-    radius: float,
-    arc_threshold: float,
-    arc_tolerance: float,
-    error: float,
-) -> bool:
+def _is_arc(curve: Sequence[float], center: Sequence[float], radius: float, arc_threshold: float, arc_tolerance: float, error: float) -> bool:
     tolerance = min(arc_threshold * error, (arc_tolerance * radius) / 100)
-    return all(
-        abs(_get_distance(_get_cubic_bezier_point(curve, point), center) - radius) <= tolerance
-        for point in (0, 1 / 4, 1 / 2, 3 / 4, 1)
-    )
+    return all(abs(_get_distance(_get_cubic_bezier_point(curve, point), center) - radius) <= tolerance for point in (0, 1 / 4, 1 / 2, 3 / 4, 1))
 
 
 def _find_arc_angle(curve: Sequence[float], rel_center: Sequence[float]) -> float:
@@ -5356,15 +3374,7 @@ def _data2path(state: _ConvertPathState, params: dict[str, Any]) -> Callable[[Se
         parts: list[str] = []
         for item in path_data:
             if item.args:
-                parts.append(
-                    item.command
-                    + cleanup_out_data(
-                        state.round_data(list(item.args)),
-                        no_space_after_flags=params.get("noSpaceAfterFlags", False),
-                        leading_zero=params.get("leadingZero", True),
-                        negative_extra_space=params.get("negativeExtraSpace", True),
-                    )
-                )
+                parts.append(item.command + cleanup_out_data(state.round_data(list(item.args)), no_space_after_flags=params.get("noSpaceAfterFlags", False), leading_zero=params.get("leadingZero", True), negative_extra_space=params.get("negativeExtraSpace", True)))
             else:
                 parts.append(item.command)
         return "".join(parts)
@@ -5472,14 +3482,7 @@ def _convert_to_relative(path_data: list[PathDataItem]) -> list[PathDataItem]:
     return path_data
 
 
-def _filters(
-    path: list[PathDataItem],
-    params: dict[str, Any],
-    state: _ConvertPathState,
-    is_safe_to_use_z: bool,
-    is_safe_to_remove: Callable[[bool, bool], bool],
-    has_marker_mid: bool,
-) -> list[PathDataItem]:
+def _filters(path: list[PathDataItem], params: dict[str, Any], state: _ConvertPathState, is_safe_to_use_z: bool, is_safe_to_remove: Callable[[bool, bool], bool], has_marker_mid: bool) -> list[PathDataItem]:
 
     stringify = _data2path(state, params)
     make_arcs = params.get("makeArcs")
@@ -5513,12 +3516,7 @@ def _filters(
                 r = state.round_data([radius])[0]
                 angle = _find_arc_angle(sdata, center)
                 sweep = 1 if sdata[5] * sdata[0] - sdata[4] * sdata[1] > 0 else 0
-                arc = PathDataItem(
-                    command="a",
-                    args=[r, r, 0.0, 0.0, float(sweep), sdata[4], sdata[5]],
-                    coords=list(item.coords),
-                    base=list(item.base),
-                )
+                arc = PathDataItem(command="a", args=[r, r, 0.0, 0.0, float(sweep), sdata[4], sdata[5]], coords=list(item.coords), base=list(item.base))
                 output: list[PathDataItem] = [arc]
                 rel_center = [center[0] - sdata[4], center[1] - sdata[5]]
                 rel_circle_center = list(rel_center)
@@ -5526,21 +3524,7 @@ def _filters(
                 arc_curves = [item]
                 has_prev = 0
                 suffix = ""
-                if (
-                    prev.command == "c"
-                    and _is_convex(prev.args)
-                    and _is_arc(
-                        prev.args,
-                        [center[0] + prev.args[4], center[1] + prev.args[5]],
-                        radius,
-                        arc_threshold,
-                        arc_tolerance,
-                        state.error,
-                    )
-                ) or (
-                    prev.command == "a"
-                    and _arc_prev_fits(prev, center, radius, arc_threshold, arc_tolerance, state.error)
-                ):
+                if (prev.command == "c" and _is_convex(prev.args) and _is_arc(prev.args, [center[0] + prev.args[4], center[1] + prev.args[5]], radius, arc_threshold, arc_tolerance, state.error)) or (prev.command == "a" and _arc_prev_fits(prev, center, radius, arc_threshold, arc_tolerance, state.error)):
                     arc_curves.insert(0, prev)
                     arc.base = list(prev.base)
                     arc.args[5] = arc.coords[0] - arc.base[0]
@@ -5561,18 +3545,10 @@ def _filters(
                         break
                     next_data = next_item.args
                     if next_item.command == "s":
-                        longhand = _make_longhand(
-                            PathDataItem(command="s", args=list(next_item.args)), source[j - 1].args
-                        )
+                        longhand = _make_longhand(PathDataItem(command="s", args=list(next_item.args)), source[j - 1].args)
                         next_data = longhand.args
-                        suffix = (
-                            stringify([PathDataItem(command="q", args=next_data[:2])])
-                            if longhand.command == "q"
-                            else stringify([PathDataItem(command="c", args=next_data[:2])])
-                        )
-                    if _is_convex(next_data) and _is_arc(
-                        next_data, rel_circle_center, rel_circle_radius, arc_threshold, arc_tolerance, state.error
-                    ):
+                        suffix = (stringify([PathDataItem(command="q", args=next_data[:2])]) if longhand.command == "q" else stringify([PathDataItem(command="c", args=next_data[:2])]))
+                    if _is_convex(next_data) and _is_arc(next_data, rel_circle_center, rel_circle_radius, arc_threshold, arc_tolerance, state.error):
                         angle += _find_arc_angle(next_data, rel_circle_center)
                         if angle - 2 * math.pi > 1e-3:
                             break
@@ -5587,20 +3563,7 @@ def _filters(
                             arc.args[5] = 2 * (rel_circle_center[0] - next_data[4])
                             arc.args[6] = 2 * (rel_circle_center[1] - next_data[5])
                             arc.coords = [arc.base[0] + arc.args[5], arc.base[1] + arc.args[6]]
-                            arc = PathDataItem(
-                                command="a",
-                                args=[
-                                    r,
-                                    r,
-                                    0.0,
-                                    0.0,
-                                    float(sweep),
-                                    next_item.coords[0] - arc.coords[0],
-                                    next_item.coords[1] - arc.coords[1],
-                                ],
-                                coords=list(next_item.coords),
-                                base=list(arc.coords),
-                            )
+                            arc = PathDataItem(command="a", args=[r, r, 0.0, 0.0, float(sweep), next_item.coords[0] - arc.coords[0], next_item.coords[1] - arc.coords[1]], coords=list(next_item.coords), base=list(arc.coords))
                             output.append(arc)
                             j += 1
                             break
@@ -5663,16 +3626,12 @@ def _filters(
                     else:
                         break
             if params.get("straightCurves", True):
-                if (command == "c" and _is_curve_straight_line(data, state.error)) or (
-                    command == "s" and _is_curve_straight_line(sdata, state.error)
-                ):
+                if (command == "c" and _is_curve_straight_line(data, state.error)) or (command == "s" and _is_curve_straight_line(sdata, state.error)):
                     if nxt is not None and nxt.command == "s":
                         _make_longhand(nxt, data)
                     command = "l"
                     data = list(data[-2:])
-                elif (command == "q" and _is_curve_straight_line(data, state.error)) or (
-                    command == "t" and prev.command not in ("q", "t")
-                ):
+                elif (command == "q" and _is_curve_straight_line(data, state.error)) or (command == "t" and prev.command not in ("q", "t")):
                     if command == "q" and nxt is not None and nxt.command == "t":
                         _make_longhand(nxt, data)
                     if command == "t" and nxt is not None and nxt.command == "t":
@@ -5681,9 +3640,7 @@ def _filters(
                         nxt.args.insert(1, (2 * item.coords[1] - item.base[1]) - item.coords[1])
                     command = "l"
                     data = list(data[-2:])
-                elif command == "a" and (
-                    data[0] == 0 or data[1] == 0 or (sagitta is not None and sagitta < state.error)
-                ):
+                elif command == "a" and (data[0] == 0 or data[1] == 0 or (sagitta is not None and sagitta < state.error)):
                     command = "l"
                     data = list(data[-2:])
             if params.get("convertToQ", True) and command == "c":
@@ -5696,22 +3653,8 @@ def _filters(
                         new_data = list(data)
                         new_data[0:4] = [x1 + x2 - item.base[0], y1 + y2 - item.base[1]]
                         state.round_data(new_data)
-                        original_length = len(
-                            cleanup_out_data(
-                                data,
-                                params.get("noSpaceAfterFlags", False),
-                                params.get("leadingZero", True),
-                                params.get("negativeExtraSpace", True),
-                            )
-                        )
-                        new_length = len(
-                            cleanup_out_data(
-                                new_data,
-                                params.get("noSpaceAfterFlags", False),
-                                params.get("leadingZero", True),
-                                params.get("negativeExtraSpace", True),
-                            )
-                        )
+                        original_length = len(cleanup_out_data(data, params.get("noSpaceAfterFlags", False), params.get("leadingZero", True), params.get("negativeExtraSpace", True)))
+                        new_length = len(cleanup_out_data(new_data, params.get("noSpaceAfterFlags", False), params.get("leadingZero", True), params.get("negativeExtraSpace", True)))
                         if new_length < original_length:
                             command = "q"
                             data = new_data
@@ -5724,14 +3667,7 @@ def _filters(
                 elif data[0] == 0:
                     command = "v"
                     data = data[1:]
-            if (
-                params.get("collapseRepeated", True)
-                and not has_marker_mid
-                and command in ("m", "h", "v")
-                and prev.command
-                and command == prev.command.lower()
-                and (command not in ("h", "v") or (data and (prev.args[0] >= 0) == (data[0] >= 0)))
-            ):
+            if (params.get("collapseRepeated", True) and not has_marker_mid and command in ("m", "h", "v") and prev.command and command == prev.command.lower() and (command not in ("h", "v") or (data and (prev.args[0] >= 0) == (data[0] >= 0)))):
                 prev.args[0] += data[0]
                 if command not in ("h", "v"):
                     prev.args[1] += data[1]
@@ -5740,29 +3676,17 @@ def _filters(
                 continue
             if params.get("curveSmoothShorthands", True) and prev.command:
                 if command == "c":
-                    if (
-                        prev.command == "c"
-                        and abs(data[0] - -(prev.args[2] - prev.args[4])) < state.error
-                        and abs(data[1] - -(prev.args[3] - prev.args[5])) < state.error
-                    ):
+                    if (prev.command == "c" and abs(data[0] - -(prev.args[2] - prev.args[4])) < state.error and abs(data[1] - -(prev.args[3] - prev.args[5])) < state.error):
                         command = "s"
                         data = data[2:]
-                    elif (
-                        prev.command == "s"
-                        and abs(data[0] - -(prev.args[0] - prev.args[2])) < state.error
-                        and abs(data[1] - -(prev.args[1] - prev.args[3])) < state.error
-                    ):
+                    elif (prev.command == "s" and abs(data[0] - -(prev.args[0] - prev.args[2])) < state.error and abs(data[1] - -(prev.args[1] - prev.args[3])) < state.error):
                         command = "s"
                         data = data[2:]
                     elif prev.command not in ("c", "s") and abs(data[0]) < state.error and abs(data[1]) < state.error:
                         command = "s"
                         data = data[2:]
                 elif command == "q":
-                    if (
-                        prev.command == "q"
-                        and abs(data[0] - (prev.args[2] - prev.args[0])) < state.error
-                        and abs(data[1] - (prev.args[3] - prev.args[1])) < state.error
-                    ):
+                    if (prev.command == "q" and abs(data[0] - (prev.args[2] - prev.args[0])) < state.error and abs(data[1] - (prev.args[3] - prev.args[1])) < state.error):
                         command = "t"
                         data = data[2:]
                     elif prev.command == "t" and q_control_point is not None:
@@ -5778,15 +3702,8 @@ def _filters(
                 if command == "a" and data[5] == 0 and data[6] == 0:
                     index += 1
                     continue
-            if (
-                params.get("convertToZ", True)
-                and (is_safe_to_use_z or (nxt is not None and nxt.command in ("Z", "z")))
-                and command in ("l", "h", "v")
-            ):
-                if (
-                    abs(path_base[0] - item.coords[0]) < state.error
-                    and abs(path_base[1] - item.coords[1]) < state.error
-                ):
+            if (params.get("convertToZ", True) and (is_safe_to_use_z or (nxt is not None and nxt.command in ("Z", "z"))) and command in ("l", "h", "v")):
+                if (abs(path_base[0] - item.coords[0]) < state.error and abs(path_base[1] - item.coords[1]) < state.error):
                     command = "z"
                     data = []
         else:
@@ -5795,13 +3712,7 @@ def _filters(
             if prev.command in ("Z", "z"):
                 index += 1
                 continue
-        if (
-            command in ("Z", "z")
-            and params.get("removeUseless", True)
-            and is_safe_to_remove(prev.command in ("m", "M"), is_safe_to_use_z)
-            and abs(item.base[0] - item.coords[0]) < state.error / 10
-            and abs(item.base[1] - item.coords[1]) < state.error / 10
-        ):
+        if (command in ("Z", "z") and params.get("removeUseless", True) and is_safe_to_remove(prev.command in ("m", "M"), is_safe_to_use_z) and abs(item.base[0] - item.coords[0]) < state.error / 10 and abs(item.base[1] - item.coords[1]) < state.error / 10):
             index += 1
             continue
         if command == "q":
@@ -5821,9 +3732,7 @@ def _filters(
     return result
 
 
-def _arc_prev_fits(
-    prev: PathDataItem, center: Sequence[float], radius: float, arc_threshold: float, arc_tolerance: float, error: float
-) -> bool:
+def _arc_prev_fits(prev: PathDataItem, center: Sequence[float], radius: float, arc_threshold: float, arc_tolerance: float, error: float) -> bool:
     sdata = getattr(prev, "_sdata", None)
     if sdata is None:
         return False
@@ -5867,17 +3776,7 @@ def _convert_to_mixed(path: list[PathDataItem], state: _ConvertPathState, params
         if params.get("forceAbsolutePath", False):
             use_absolute = True
         elif len(absolute_str) < len(relative_str):
-            continuity_exception = (
-                params.get("negativeExtraSpace", True)
-                and command == prev.command
-                and len(prev.command) == 1
-                and prev.command.islower()
-                and len(absolute_str) == len(relative_str) - 1
-                and (
-                    data[0] < 0
-                    or (math.floor(data[0]) == 0 and data[0] != int(data[0]) and prev.args and prev.args[-1] % 1 != 0)
-                )
-            )
+            continuity_exception = (params.get("negativeExtraSpace", True) and command == prev.command and len(prev.command) == 1 and prev.command.islower() and len(absolute_str) == len(relative_str) - 1 and (data[0] < 0 or (math.floor(data[0]) == 0 and data[0] != int(data[0]) and prev.args and prev.args[-1] % 1 != 0)))
             use_absolute = not continuity_exception
         if use_absolute:
             item.command = command.upper()
@@ -5888,35 +3787,9 @@ def _convert_to_mixed(path: list[PathDataItem], state: _ConvertPathState, params
 
 
 def _convert_path_data(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
-    new_params = {
-        "applyTransforms": params.get("applyTransforms", True),
-        "applyTransformsStroked": params.get("applyTransformsStroked", True),
-        "makeArcs": params.get("makeArcs", {"threshold": 2.5, "tolerance": 0.5}),
-        "straightCurves": params.get("straightCurves", True),
-        "convertToQ": params.get("convertToQ", True),
-        "lineShorthands": params.get("lineShorthands", True),
-        "convertToZ": params.get("convertToZ", True),
-        "curveSmoothShorthands": params.get("curveSmoothShorthands", True),
-        "floatPrecision": params.get("floatPrecision", 3),
-        "transformPrecision": params.get("transformPrecision", 5),
-        "smartArcRounding": params.get("smartArcRounding", True),
-        "removeUseless": params.get("removeUseless", True),
-        "collapseRepeated": params.get("collapseRepeated", True),
-        "utilizeAbsolute": params.get("utilizeAbsolute", True),
-        "leadingZero": params.get("leadingZero", True),
-        "negativeExtraSpace": params.get("negativeExtraSpace", True),
-        "noSpaceAfterFlags": params.get("noSpaceAfterFlags", False),
-        "forceAbsolutePath": params.get("forceAbsolutePath", False),
-    }
+    new_params = {"applyTransforms": params.get("applyTransforms", True), "applyTransformsStroked": params.get("applyTransformsStroked", True), "makeArcs": params.get("makeArcs", {"threshold": 2.5, "tolerance": 0.5}), "straightCurves": params.get("straightCurves", True), "convertToQ": params.get("convertToQ", True), "lineShorthands": params.get("lineShorthands", True), "convertToZ": params.get("convertToZ", True), "curveSmoothShorthands": params.get("curveSmoothShorthands", True), "floatPrecision": params.get("floatPrecision", 3), "transformPrecision": params.get("transformPrecision", 5), "smartArcRounding": params.get("smartArcRounding", True), "removeUseless": params.get("removeUseless", True), "collapseRepeated": params.get("collapseRepeated", True), "utilizeAbsolute": params.get("utilizeAbsolute", True), "leadingZero": params.get("leadingZero", True), "negativeExtraSpace": params.get("negativeExtraSpace", True), "noSpaceAfterFlags": params.get("noSpaceAfterFlags", False), "forceAbsolutePath": params.get("forceAbsolutePath", False)}
     if new_params["applyTransforms"]:
-        visitor = _apply_transforms_plugin(
-            root,
-            {
-                "transformPrecision": new_params["transformPrecision"],
-                "applyTransformsStroked": new_params["applyTransformsStroked"],
-            },
-            info,
-        )
+        visitor = _apply_transforms_plugin(root, {"transformPrecision": new_params["transformPrecision"], "applyTransformsStroked": new_params["applyTransformsStroked"]}, info)
         if visitor is not None:
             visit(root, visitor)
     stylesheet = collect_stylesheet(root)
@@ -5940,24 +3813,13 @@ def _convert_path_data(root: Document, params: dict[str, Any], info: dict[str, A
             state = _ConvertPathState(precision=precision, error=error, round_data=_plain_round_fn)
         has_marker_mid = computed_style.get("marker-mid") is not None
         stroke_style = computed_style.get("stroke")
-        maybe_has_stroke = bool(stroke_style) and (
-            stroke_style["type"] == "dynamic" or stroke_style.get("value") != "none"
-        )
+        maybe_has_stroke = bool(stroke_style) and (stroke_style["type"] == "dynamic" or stroke_style.get("value") != "none")
         linecap_style = computed_style.get("stroke-linecap")
-        maybe_has_linecap = bool(linecap_style) and (
-            linecap_style["type"] == "dynamic" or linecap_style.get("value") != "butt"
-        )
+        maybe_has_linecap = bool(linecap_style) and (linecap_style["type"] == "dynamic" or linecap_style.get("value") != "butt")
         if maybe_has_stroke:
             cap = computed_style.get("stroke-linecap")
             join = computed_style.get("stroke-linejoin")
-            is_safe_to_use_z = bool(
-                cap
-                and cap["type"] == "static"
-                and cap.get("value") == "round"
-                and join
-                and join["type"] == "static"
-                and join.get("value") == "round"
-            )
+            is_safe_to_use_z = bool(cap and cap["type"] == "static" and cap.get("value") == "round" and join and join["type"] == "static" and join.get("value") == "round")
         else:
             is_safe_to_use_z = True
 
@@ -5976,18 +3838,11 @@ def _convert_path_data(root: Document, params: dict[str, Any], info: dict[str, A
         data = _filters(data, new_params, state, is_safe_to_use_z, is_safe_to_remove, has_marker_mid)
         if new_params["utilizeAbsolute"]:
             data = _convert_to_mixed(data, state, new_params)
-        has_marker = (
-            element.attributes.get("marker-start") is not None or element.attributes.get("marker-end") is not None
-        )
+        has_marker = (element.attributes.get("marker-start") is not None or element.attributes.get("marker-end") is not None)
         is_markers_only_path = has_marker and includes_vertices and all(item.command in ("m", "M") for item in data)
         if is_markers_only_path:
             data.append(PathDataItem(command="z", args=[]))
-        js2path(
-            element,
-            data,
-            float_precision=(None if precision is False else precision),
-            no_space_after_flags=new_params["noSpaceAfterFlags"],
-        )
+        js2path(element, data, float_precision=(None if precision is False else precision), no_space_after_flags=new_params["noSpaceAfterFlags"])
 
     return {"element": {"enter": enter}}
 
@@ -6074,23 +3929,11 @@ def _remove_unknowns_and_defaults(root: Document, params: dict[str, Any], info: 
                     continue
             if unknown_attrs and allowed_attributes is not None and name not in allowed_attributes:
                 del element.attributes[name]
-            if (
-                default_attrs
-                and element.attributes.get("id") is None
-                and attributes_defaults is not None
-                and attributes_defaults.get(name) == value
-                and (computed_parent_style is None or computed_parent_style.get(name) is None)
-                and not attribute_used_in_stylesheet(name)
-            ):
+            if (default_attrs and element.attributes.get("id") is None and attributes_defaults is not None and attributes_defaults.get(name) == value and (computed_parent_style is None or computed_parent_style.get(name) is None) and not attribute_used_in_stylesheet(name)):
                 del element.attributes[name]
             if useless_overrides and element.attributes.get("id") is None:
                 style = computed_parent_style.get(name) if computed_parent_style else None
-                if (
-                    name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS
-                    and style is not None
-                    and style["type"] == "static"
-                    and style.get("value") == value
-                ):
+                if (name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS and style is not None and style["type"] == "static" and style.get("value") == value):
                     del element.attributes[name]
         return None
 
@@ -6103,19 +3946,13 @@ def _remove_non_inheritable_group_attrs(root: Document, params: dict[str, Any], 
         if node.type != "element" or node.name != "g":
             return
         for name in list(node.attributes):
-            if (
-                name in ATTRS_GROUPS["presentation"]
-                and name not in INHERITABLE_ATTRS
-                and name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS
-            ):
+            if (name in ATTRS_GROUPS["presentation"] and name not in INHERITABLE_ATTRS and name not in PRESENTATION_NON_INHERITABLE_GROUP_ATTRS):
                 del node.attributes[name]
 
     return {"element": {"enter": enter}}
 
 
-def _remove_useless_stroke_and_fill(
-    root: Document, params: dict[str, Any], info: dict[str, Any]
-) -> dict[str, Any] | None:
+def _remove_useless_stroke_and_fill(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any] | None:
     remove_stroke = params.get("stroke", True)
     remove_fill = params.get("fill", True)
     remove_none = params.get("removeNone", False)
@@ -6149,51 +3986,29 @@ def _remove_useless_stroke_and_fill(
         computed_parent_style = compute_style(stylesheet, parent) if parent.type == "element" else None
         parent_stroke = computed_parent_style.get("stroke") if computed_parent_style else None
         if remove_stroke:
-            if (
-                stroke is None
-                or (stroke["type"] == "static" and stroke.get("value") == "none")
-                or (
-                    stroke_opacity is not None
-                    and stroke_opacity["type"] == "static"
-                    and stroke_opacity.get("value") == "0"
-                )
-                or (stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0")
-            ):
-                if (
-                    stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0"
-                ) or marker_end is None:
+            if (stroke is None or (stroke["type"] == "static" and stroke.get("value") == "none") or (stroke_opacity is not None and stroke_opacity["type"] == "static" and stroke_opacity.get("value") == "0") or (stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0")):
+                if (stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0") or marker_end is None:
                     for name in list(element.attributes):
                         if name.startswith("stroke"):
                             del element.attributes[name]
-                    if (
-                        parent_stroke is not None
-                        and parent_stroke["type"] == "static"
-                        and parent_stroke.get("value") != "none"
-                    ):
+                    if (parent_stroke is not None and parent_stroke["type"] == "static" and parent_stroke.get("value") != "none"):
                         element.attributes["stroke"] = "none"
         if remove_fill:
-            if (fill is not None and fill["type"] == "static" and fill.get("value") == "none") or (
-                fill_opacity is not None and fill_opacity["type"] == "static" and fill_opacity.get("value") == "0"
-            ):
+            if (fill is not None and fill["type"] == "static" and fill.get("value") == "none") or (fill_opacity is not None and fill_opacity["type"] == "static" and fill_opacity.get("value") == "0"):
                 for name in list(element.attributes):
                     if name.startswith("fill-"):
                         del element.attributes[name]
                 if fill is None or (fill["type"] == "static" and fill.get("value") != "none"):
                     element.attributes["fill"] = "none"
         if remove_none:
-            if (stroke is None or element.attributes.get("stroke") == "none") and (
-                (fill is not None and fill["type"] == "static" and fill.get("value") == "none")
-                or element.attributes.get("fill") == "none"
-            ):
+            if (stroke is None or element.attributes.get("stroke") == "none") and ((fill is not None and fill["type"] == "static" and fill.get("value") == "none") or element.attributes.get("fill") == "none"):
                 detach_node_from_parent(element, parent)
         return None
 
     return {"element": {"enter": enter}}
 
 
-_REG_ENABLE_BACKGROUND = re.compile(
-    r"^new\s0\s0\s([-+]?\d*\.?\d+([eE][-+]?\d+)?)\s" r"([-+]?\d*\.?\d+([eE][-+]?\d+)?)$"
-)
+_REG_ENABLE_BACKGROUND = re.compile(r"^new\s0\s0\s([-+]?\d*\.?\d+([eE][-+]?\d+)?)\s" r"([-+]?\d*\.?\d+([eE][-+]?\d+)?)$")
 
 
 def _cleanup_enable_background(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -6231,9 +4046,7 @@ def _cleanup_enable_background(root: Document, params: dict[str, Any], info: dic
         if element.name in ("svg", "mask", "pattern") and has_dimensions:
             attr_value = element.attributes.get("enable-background")
             if attr_value is not None:
-                cleaned = cleanup_value(
-                    attr_value, element.name, element.attributes["width"], element.attributes["height"]
-                )
+                cleaned = cleanup_value(attr_value, element.name, element.attributes["width"], element.attributes["height"])
                 if cleaned is None:
                     del element.attributes["enable-background"]
                 else:
@@ -6244,9 +4057,7 @@ def _cleanup_enable_background(root: Document, params: dict[str, Any], info: dic
                 kept: list[CssDeclaration] = []
                 for declaration in declarations:
                     if declaration.name == "enable-background":
-                        cleaned = cleanup_value(
-                            declaration.value, element.name, element.attributes["width"], element.attributes["height"]
-                        )
+                        cleaned = cleanup_value(declaration.value, element.name, element.attributes["width"], element.attributes["height"])
                         if cleaned is not None:
                             kept.append(CssDeclaration(declaration.name, cleaned, declaration.important))
                     else:
@@ -6341,13 +4152,7 @@ def _remove_hidden_elems(root: Document, params: dict[str, Any], info: dict[str,
         if rect_width0 and element.name == "rect" and not element.children and element.attributes.get("width") == "0":
             remove_element(element, parent)
             return None
-        if (
-            rect_height0
-            and rect_width0
-            and element.name == "rect"
-            and not element.children
-            and element.attributes.get("height") == "0"
-        ):
+        if (rect_height0 and rect_width0 and element.name == "rect" and not element.children and element.attributes.get("height") == "0"):
             remove_element(element, parent)
             return None
         if pattern_width0 and element.name == "pattern" and element.attributes.get("width") == "0":
@@ -6370,23 +4175,11 @@ def _remove_hidden_elems(root: Document, params: dict[str, Any], info: dict[str,
             return None
         computed_style = compute_style(stylesheet, element)
         visibility = computed_style.get("visibility")
-        if (
-            is_hidden
-            and visibility is not None
-            and visibility["type"] == "static"
-            and visibility.get("value") == "hidden"
-            and query_selector(element, "[visibility=visible]") is None
-        ):
+        if (is_hidden and visibility is not None and visibility["type"] == "static" and visibility.get("value") == "hidden" and query_selector(element, "[visibility=visible]") is None):
             remove_element(element, parent)
             return None
         display = computed_style.get("display")
-        if (
-            display_none
-            and display is not None
-            and display["type"] == "static"
-            and display.get("value") == "none"
-            and element.name != "marker"
-        ):
+        if (display_none and display is not None and display["type"] == "static" and display.get("value") == "none" and element.name != "marker"):
             remove_element(element, parent)
             return None
         if path_empty_d and element.name == "path":
@@ -6397,11 +4190,7 @@ def _remove_hidden_elems(root: Document, params: dict[str, Any], info: dict[str,
             if not path_data:
                 remove_element(element, parent)
                 return None
-            if (
-                len(path_data) == 1
-                and computed_style.get("marker-start") is None
-                and computed_style.get("marker-end") is None
-            ):
+            if (len(path_data) == 1 and computed_style.get("marker-start") is None and computed_style.get("marker-end") is None):
                 remove_element(element, parent)
                 return None
         for name, value in element.attributes.items():
@@ -6455,26 +4244,14 @@ def _convert_shape_to_path(root: Document, params: dict[str, Any], info: dict[st
             return
         element = node
         attrs = element.attributes
-        if (
-            element.name == "rect"
-            and attrs.get("width") is not None
-            and attrs.get("height") is not None
-            and attrs.get("rx") is None
-            and attrs.get("ry") is None
-        ):
+        if (element.name == "rect" and attrs.get("width") is not None and attrs.get("height") is not None and attrs.get("rx") is None and attrs.get("ry") is None):
             x = _js_number_or_nan(attrs.get("x") or "0")
             y = _js_number_or_nan(attrs.get("y") or "0")
             width = _js_number_or_nan(attrs["width"])
             height = _js_number_or_nan(attrs["height"])
             if _any_nan(x, y, width, height):
                 return
-            path_data = [
-                PathDataItem(command="M", args=[x, y]),
-                PathDataItem(command="H", args=[x + width]),
-                PathDataItem(command="V", args=[y + height]),
-                PathDataItem(command="H", args=[x]),
-                PathDataItem(command="z", args=[]),
-            ]
+            path_data = [PathDataItem(command="M", args=[x, y]), PathDataItem(command="H", args=[x + width]), PathDataItem(command="V", args=[y + height]), PathDataItem(command="H", args=[x]), PathDataItem(command="z", args=[])]
             element.name = "path"
             attrs["d"] = stringify_path_data(path_data, precision=precision)
             for name in ("x", "y", "width", "height"):
@@ -6510,12 +4287,7 @@ def _convert_shape_to_path(root: Document, params: dict[str, Any], info: dict[st
             r = _js_number_or_nan(attrs.get("r") or "0")
             if _any_nan(cx, cy, r):
                 return
-            path_data = [
-                PathDataItem(command="M", args=[cx, cy - r]),
-                PathDataItem(command="A", args=[r, r, 0, 1, 0, cx, cy + r]),
-                PathDataItem(command="A", args=[r, r, 0, 1, 0, cx, cy - r]),
-                PathDataItem(command="z", args=[]),
-            ]
+            path_data = [PathDataItem(command="M", args=[cx, cy - r]), PathDataItem(command="A", args=[r, r, 0, 1, 0, cx, cy + r]), PathDataItem(command="A", args=[r, r, 0, 1, 0, cx, cy - r]), PathDataItem(command="z", args=[])]
             element.name = "path"
             attrs["d"] = stringify_path_data(path_data, precision=precision)
             for name in ("cx", "cy", "r"):
@@ -6527,12 +4299,7 @@ def _convert_shape_to_path(root: Document, params: dict[str, Any], info: dict[st
             ry = _js_number_or_nan(attrs.get("ry") or "0")
             if _any_nan(ecx, ecy, rx, ry):
                 return
-            path_data = [
-                PathDataItem(command="M", args=[ecx, ecy - ry]),
-                PathDataItem(command="A", args=[rx, ry, 0, 1, 0, ecx, ecy + ry]),
-                PathDataItem(command="A", args=[rx, ry, 0, 1, 0, ecx, ecy - ry]),
-                PathDataItem(command="z", args=[]),
-            ]
+            path_data = [PathDataItem(command="M", args=[ecx, ecy - ry]), PathDataItem(command="A", args=[rx, ry, 0, 1, 0, ecx, ecy + ry]), PathDataItem(command="A", args=[rx, ry, 0, 1, 0, ecx, ecy - ry]), PathDataItem(command="z", args=[])]
             element.name = "path"
             attrs["d"] = stringify_path_data(path_data, precision=precision)
             for name in ("cx", "cy", "rx", "ry"):
@@ -6598,11 +4365,7 @@ def _move_elems_attrs_to_group(root: Document, params: dict[str, Any], info: dic
                     for name, value in list(common_attributes.items()):
                         if child.attributes.get(name) != value:
                             del common_attributes[name]
-        if (
-            node.attributes.get("filter") is not None
-            or node.attributes.get("clip-path") is not None
-            or node.attributes.get("mask") is not None
-        ):
+        if (node.attributes.get("filter") is not None or node.attributes.get("clip-path") is not None or node.attributes.get("mask") is not None):
             common_attributes.pop("transform", None)
         if every_child_is_path:
             common_attributes.pop("transform", None)
@@ -6633,15 +4396,10 @@ def _move_group_attrs_to_elems(root: Document, params: dict[str, Any], info: dic
             return
         if element.attributes.get("transform") is None:
             return
-        has_reference = any(
-            name in REFERENCES_PROPS and includes_url_reference(value) for name, value in element.attributes.items()
-        )
+        has_reference = any(name in REFERENCES_PROPS and includes_url_reference(value) for name, value in element.attributes.items())
         if has_reference:
             return
-        if not all(
-            isinstance(child, Element) and child.name in allowed_children and child.attributes.get("id") is None
-            for child in element.children
-        ):
+        if not all(isinstance(child, Element) and child.name in allowed_children and child.attributes.get("id") is None for child in element.children):
             return
         value = element.attributes["transform"]
         for child in element.children:
@@ -6679,21 +4437,7 @@ def _collapse_groups(root: Document, params: dict[str, Any], info: dict[str, Any
         if element.attributes and len(element.children) == 1:
             first_child = element.children[0]
             node_has_filter = bool(element.attributes.get("filter") or compute_style(stylesheet, element).get("filter"))
-            if (
-                isinstance(first_child, Element)
-                and first_child.attributes.get("id") is None
-                and not node_has_filter
-                and (element.attributes.get("class") is None or first_child.attributes.get("class") is None)
-                and (
-                    element.attributes.get("clip-path") is None
-                    and element.attributes.get("mask") is None
-                    or (
-                        first_child.name == "g"
-                        and element.attributes.get("transform") is None
-                        and first_child.attributes.get("transform") is None
-                    )
-                )
-            ):
+            if (isinstance(first_child, Element) and first_child.attributes.get("id") is None and not node_has_filter and (element.attributes.get("class") is None or first_child.attributes.get("class") is None) and (element.attributes.get("clip-path") is None and element.attributes.get("mask") is None or (first_child.name == "g" and element.attributes.get("transform") is None and first_child.attributes.get("transform") is None))):
                 new_child_attrs = dict(first_child.attributes)
                 aborted = False
                 for name, value in element.attributes.items():
@@ -6727,20 +4471,7 @@ def _collapse_groups(root: Document, params: dict[str, Any], info: dict[str, Any
 
 
 def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
-    transform_params = _TransformParams(
-        convert_to_shorts=params.get("convertToShorts", True),
-        deg_precision=params.get("degPrecision"),
-        float_precision=params.get("floatPrecision", 3),
-        transform_precision=params.get("transformPrecision", 5),
-        matrix_to_transform=params.get("matrixToTransform", True),
-        short_translate=params.get("shortTranslate", True),
-        short_scale=params.get("shortScale", True),
-        short_rotate=params.get("shortRotate", True),
-        remove_useless=params.get("removeUseless", True),
-        collapse_into_one=params.get("collapseIntoOne", True),
-        leading_zero=params.get("leadingZero", True),
-        negative_extra_space=params.get("negativeExtraSpace", False),
-    )
+    transform_params = _TransformParams(convert_to_shorts=params.get("convertToShorts", True), deg_precision=params.get("degPrecision"), float_precision=params.get("floatPrecision", 3), transform_precision=params.get("transformPrecision", 5), matrix_to_transform=params.get("matrixToTransform", True), short_translate=params.get("shortTranslate", True), short_scale=params.get("shortScale", True), short_rotate=params.get("shortRotate", True), remove_useless=params.get("removeUseless", True), collapse_into_one=params.get("collapseIntoOne", True), leading_zero=params.get("leadingZero", True), negative_extra_space=params.get("negativeExtraSpace", False))
 
     def _float_digits(n: float) -> int:
         text = js_number_string(n)
@@ -6754,26 +4485,11 @@ def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, A
         for item in data:
             if item.name == "matrix":
                 matrix_data.extend(item.data[:4])
-        params_local = _TransformParams(
-            convert_to_shorts=base.convert_to_shorts,
-            deg_precision=base.deg_precision,
-            float_precision=base.float_precision,
-            transform_precision=base.transform_precision,
-            matrix_to_transform=base.matrix_to_transform,
-            short_translate=base.short_translate,
-            short_scale=base.short_scale,
-            short_rotate=base.short_rotate,
-            remove_useless=base.remove_useless,
-            collapse_into_one=base.collapse_into_one,
-            leading_zero=base.leading_zero,
-            negative_extra_space=base.negative_extra_space,
-        )
+        params_local = _TransformParams(convert_to_shorts=base.convert_to_shorts, deg_precision=base.deg_precision, float_precision=base.float_precision, transform_precision=base.transform_precision, matrix_to_transform=base.matrix_to_transform, short_translate=base.short_translate, short_scale=base.short_scale, short_rotate=base.short_rotate, remove_useless=base.remove_useless, collapse_into_one=base.collapse_into_one, leading_zero=base.leading_zero, negative_extra_space=base.negative_extra_space)
         number_of_digits = params_local.transform_precision
         if matrix_data:
             digits = [_float_digits(n) for n in matrix_data]
-            params_local.transform_precision = min(
-                params_local.transform_precision, max(digits) if digits else params_local.transform_precision
-            )
+            params_local.transform_precision = min(params_local.transform_precision, max(digits) if digits else params_local.transform_precision)
             number_of_digits = max(len(re.sub(r"\D+", "", js_number_string(n))) for n in matrix_data)
         if params_local.deg_precision is None:
             params_local.deg_precision = max(0, min(params_local.float_precision, number_of_digits - 2))
@@ -6783,22 +4499,13 @@ def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, A
         kept: list[TransformItem] = []
         for transform in transforms:
             data = transform.data
-            if (
-                transform.name in ("translate", "rotate", "skewX", "skewY")
-                and (len(data) == 1 or transform.name == "rotate")
-                and not data[0]
-            ):
+            if (transform.name in ("translate", "rotate", "skewX", "skewY") and (len(data) == 1 or transform.name == "rotate") and not data[0]):
                 continue
             if transform.name == "translate" and not data[0] and (len(data) < 2 or not data[1]):
                 continue
             if transform.name == "scale" and data[0] == 1 and (len(data) < 2 or data[1] == 1):
                 continue
-            if (
-                transform.name == "matrix"
-                and data[0] == 1
-                and data[3] == 1
-                and not (data[1] or data[2] or data[4] or data[5])
-            ):
+            if (transform.name == "matrix" and data[0] == 1 and data[3] == 1 and not (data[1] or data[2] or data[4] or data[5])):
                 continue
             kept.append(transform)
         return kept
@@ -6813,35 +4520,12 @@ def _convert_transform(root: Document, params: dict[str, Any], info: dict[str, A
                     transforms[i : i + 1] = decomposed
                 transform = transforms[i]
             round_transform(transform, tp)
-            if (
-                tp.short_translate
-                and transform.name == "translate"
-                and len(transform.data) == 2
-                and not transform.data[1]
-            ):
+            if (tp.short_translate and transform.name == "translate" and len(transform.data) == 2 and not transform.data[1]):
                 transform.data.pop()
-            if (
-                tp.short_scale
-                and transform.name == "scale"
-                and len(transform.data) == 2
-                and transform.data[0] == transform.data[1]
-            ):
+            if (tp.short_scale and transform.name == "scale" and len(transform.data) == 2 and transform.data[0] == transform.data[1]):
                 transform.data.pop()
-            if (
-                tp.short_rotate
-                and i >= 2
-                and transforms[i - 2].name == "translate"
-                and transforms[i - 1].name == "rotate"
-                and transforms[i].name == "translate"
-                and transforms[i - 2].data[0] == -transforms[i].data[0]
-                and transforms[i - 2].data[1] == -transforms[i].data[1]
-            ):
-                transforms[i - 2 : i + 1] = [
-                    TransformItem(
-                        name="rotate",
-                        data=[transforms[i - 1].data[0], transforms[i - 2].data[0], transforms[i - 2].data[1]],
-                    )
-                ]
+            if (tp.short_rotate and i >= 2 and transforms[i - 2].name == "translate" and transforms[i - 1].name == "rotate" and transforms[i].name == "translate" and transforms[i - 2].data[0] == -transforms[i].data[0] and transforms[i - 2].data[1] == -transforms[i].data[1]):
+                transforms[i - 2 : i + 1] = [TransformItem(name="rotate", data=[transforms[i - 1].data[0], transforms[i - 2].data[0], transforms[i - 2].data[1]])]
                 i -= 2
             i += 1
         return transforms
@@ -6915,9 +4599,7 @@ def _remove_empty_containers(root: Document, params: dict[str, Any], info: dict[
             return
         if parent.type == "element" and parent.name == "switch":
             return
-        if element.name == "g" and (
-            element.attributes.get("filter") is not None or compute_style(stylesheet, element).get("filter")
-        ):
+        if element.name == "g" and (element.attributes.get("filter") is not None or compute_style(stylesheet, element).get("filter")):
             return
         detach_node_from_parent(element, parent)
         if element.attributes.get("id"):
@@ -6957,36 +4639,18 @@ def _merge_paths(root: Document, params: dict[str, Any], info: dict[str, Any]) -
 
         for i in range(1, len(node.children)):
             child = node.children[i]
-            if (
-                not isinstance(prev_child, Element)
-                or prev_child.name != "path"
-                or prev_child.children
-                or prev_child.attributes.get("d") is None
-            ):
+            if (not isinstance(prev_child, Element) or prev_child.name != "path" or prev_child.children or prev_child.attributes.get("d") is None):
                 if prev_path_data is not None and isinstance(prev_child, Element):
                     update_previous_path(prev_child, prev_path_data)
                 prev_child = child
                 continue
-            if (
-                not isinstance(child, Element)
-                or child.name != "path"
-                or child.children
-                or child.attributes.get("d") is None
-            ):
+            if (not isinstance(child, Element) or child.name != "path" or child.children or child.attributes.get("d") is None):
                 if prev_path_data is not None:
                     update_previous_path(prev_child, prev_path_data)
                 prev_child = child
                 continue
             computed_style = compute_style(stylesheet, child)
-            if (
-                computed_style.get("marker-start")
-                or computed_style.get("marker-mid")
-                or computed_style.get("marker-end")
-                or computed_style.get("clip-path")
-                or computed_style.get("mask")
-                or computed_style.get("mask-image")
-                or any(element_has_url(computed_style, name) for name in ("fill", "filter", "stroke"))
-            ):
+            if (computed_style.get("marker-start") or computed_style.get("marker-mid") or computed_style.get("marker-end") or computed_style.get("clip-path") or computed_style.get("mask") or computed_style.get("mask-image") or any(element_has_url(computed_style, name) for name in ("fill", "filter", "stroke"))):
                 if prev_path_data is not None:
                     update_previous_path(prev_child, prev_path_data)
                 prev_child = child
@@ -6997,9 +4661,7 @@ def _merge_paths(root: Document, params: dict[str, Any], info: dict[str, Any]) -
                     update_previous_path(prev_child, prev_path_data)
                 prev_child = child
                 continue
-            attrs_equal = any(
-                attr != "d" and prev_child.attributes.get(attr) != child.attributes.get(attr) for attr in child_attrs
-            )
+            attrs_equal = any(attr != "d" and prev_child.attributes.get(attr) != child.attributes.get(attr) for attr in child_attrs)
             if attrs_equal:
                 if prev_path_data is not None:
                     update_previous_path(prev_child, prev_path_data)
@@ -7053,28 +4715,7 @@ def _remove_unused_ns(root: Document, params: dict[str, Any], info: dict[str, An
 
 
 def _sort_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
-    order = list(
-        params.get("order")
-        or [
-            "id",
-            "width",
-            "height",
-            "x",
-            "x1",
-            "x2",
-            "y",
-            "y1",
-            "y2",
-            "cx",
-            "cy",
-            "r",
-            "fill",
-            "stroke",
-            "marker",
-            "d",
-            "points",
-        ]
-    )
+    order = list(params.get("order") or ["id", "width", "height", "x", "x1", "x2", "y", "y1", "y2", "cx", "cy", "r", "fill", "stroke", "marker", "d", "points"])
     xmlns_order = params.get("xmlnsOrder", "front")
 
     def get_ns_priority(name: str) -> int:
@@ -7154,11 +4795,7 @@ def _remove_desc(root: Document, params: dict[str, Any], info: dict[str, Any]) -
     def enter(node: Node, parent: Node) -> None:
         if node.type != "element" or node.name != "desc":
             return
-        if (
-            remove_any
-            or not node.children
-            or (node.children[0].type == "text" and _REG_STANDARD_DESCS.match(node.children[0].value))
-        ):
+        if (remove_any or not node.children or (node.children[0].type == "text" and _REG_STANDARD_DESCS.match(node.children[0].value))):
             detach_node_from_parent(node, parent)
 
     return {"element": {"enter": enter}}
@@ -7228,9 +4865,7 @@ def _remove_scripts(root: Document, params: dict[str, Any], info: dict[str, Any]
             local_attr = attr[attr.rfind(":") + 1 :].lower()
             is_event_attr = attr in event_attrs or (foreign_object_depth > 0 and local_attr.startswith("on"))
             is_embedded_document_attr = foreign_object_depth > 0 and local_attr == "srcdoc"
-            is_executable_html_url = (
-                foreign_object_depth > 0 and local_attr in html_url_attrs and is_executable_url(value)
-            )
+            is_executable_html_url = (foreign_object_depth > 0 and local_attr in html_url_attrs and is_executable_url(value))
             if is_event_attr or is_embedded_document_attr or is_executable_html_url:
                 del node.attributes[attr]
 
@@ -7268,22 +4903,12 @@ def _remove_view_box(root: Document, params: dict[str, Any], info: dict[str, Any
             return
         if node.name not in ("pattern", "svg", "symbol"):
             return
-        if (
-            node.attributes.get("viewBox") is None
-            or node.attributes.get("width") is None
-            or node.attributes.get("height") is None
-        ):
+        if (node.attributes.get("viewBox") is None or node.attributes.get("width") is None or node.attributes.get("height") is None):
             return
         if node.name == "svg" and parent.type != "root":
             return
         numbers = re.split(r"[ ,]+", node.attributes["viewBox"])
-        if (
-            len(numbers) >= 4
-            and numbers[0] == "0"
-            and numbers[1] == "0"
-            and re.sub(r"px$", "", node.attributes["width"]) == numbers[2]
-            and re.sub(r"px$", "", node.attributes["height"]) == numbers[3]
-        ):
+        if (len(numbers) >= 4 and numbers[0] == "0" and numbers[1] == "0" and re.sub(r"px$", "", node.attributes["width"]) == numbers[2] and re.sub(r"px$", "", node.attributes["height"]) == numbers[3]):
             del node.attributes["viewBox"]
 
     return {"element": {"enter": enter}}
@@ -7318,50 +4943,10 @@ def _remove_xmlns(root: Document, params: dict[str, Any], info: dict[str, Any]) 
     return {"element": {"enter": enter}}
 
 
-_ADD_ATTRIBUTES_ENOCLS: str = (
-    'Error in plugin "addAttributesToSVGElement": absent parameters.\n'
-    'It should have a list of "attributes" or one "attribute".\n'
-    "Config example:\n"
-    "\n"
-    "plugins: [\n"
-    "  {\n"
-    '    name: "addAttributesToSVGElement",\n'
-    "    params: {\n"
-    '      attribute: "mySvg"\n'
-    "    }\n"
-    "  }\n"
-    "]\n"
-    "\n"
-    "plugins: [\n"
-    "  {\n"
-    '    name: "addAttributesToSVGElement",\n'
-    "    params: {\n"
-    '      attributes: ["mySvg", "size-big"]\n'
-    "    }\n"
-    "  }\n"
-    "]\n"
-    "\n"
-    "plugins: [\n"
-    "  {\n"
-    '    name: "addAttributesToSVGElement",\n'
-    "    params: {\n"
-    "      attributes: [\n"
-    "        {\n"
-    "          focusable: false\n"
-    "        },\n"
-    "        {\n"
-    "          'data-image': icon\n"
-    "        }\n"
-    "      ]\n"
-    "    }\n"
-    "  }\n"
-    "]\n"
-)
+_ADD_ATTRIBUTES_ENOCLS: str = ('Error in plugin "addAttributesToSVGElement": absent parameters.\n' 'It should have a list of "attributes" or one "attribute".\n' "Config example:\n" "\n" "plugins: [\n" "  {\n" '    name: "addAttributesToSVGElement",\n' "    params: {\n" '      attribute: "mySvg"\n' "    }\n" "  }\n" "]\n" "\n" "plugins: [\n" "  {\n" '    name: "addAttributesToSVGElement",\n' "    params: {\n" '      attributes: ["mySvg", "size-big"]\n' "    }\n" "  }\n" "]\n" "\n" "plugins: [\n" "  {\n" '    name: "addAttributesToSVGElement",\n' "    params: {\n" "      attributes: [\n" "        {\n" "          focusable: false\n" "        },\n" "        {\n" "          'data-image': icon\n" "        }\n" "      ]\n" "    }\n" "  }\n" "]\n")
 
 
-def _add_attributes_to_svg_element(
-    root: Document, params: dict[str, Any], info: dict[str, Any]
-) -> dict[str, Any] | None:
+def _add_attributes_to_svg_element(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any] | None:
     attributes = params.get("attributes")
     attribute = params.get("attribute")
     if not isinstance(attributes, list) and not attribute:
@@ -7386,29 +4971,7 @@ def _add_attributes_to_svg_element(
     return {"element": {"enter": enter}}
 
 
-_ADD_CLASSES_ENOCLS: str = (
-    'Error in plugin "addClassesToSVGElement": absent parameters.\n'
-    'It should have a list of classes in "classNames" or one "className".\n'
-    "Config example:\n"
-    "\n"
-    "plugins: [\n"
-    "  {\n"
-    '    name: "addClassesToSVGElement",\n'
-    "    params: {\n"
-    '      className: "mySvg"\n'
-    "    }\n"
-    "  }\n"
-    "]\n"
-    "\n"
-    "plugins: [\n"
-    "  {\n"
-    '    name: "addClassesToSVGElement",\n'
-    "    params: {\n"
-    '      classNames: ["mySvg", "size-big"]\n'
-    "    }\n"
-    "  }\n"
-    "]\n"
-)
+_ADD_CLASSES_ENOCLS: str = ('Error in plugin "addClassesToSVGElement": absent parameters.\n' 'It should have a list of classes in "classNames" or one "className".\n' "Config example:\n" "\n" "plugins: [\n" "  {\n" '    name: "addClassesToSVGElement",\n' "    params: {\n" '      className: "mySvg"\n' "    }\n" "  }\n" "]\n" "\n" "plugins: [\n" "  {\n" '    name: "addClassesToSVGElement",\n' "    params: {\n" '      classNames: ["mySvg", "size-big"]\n' "    }\n" "  }\n" "]\n")
 
 
 def _add_classes_to_svg_element(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any] | None:
@@ -7527,9 +5090,7 @@ def _convert_one_stop_gradients(root: Document, params: dict[str, Any], info: di
                         matched.attributes.pop(attr, None)
         for matched in query_selector_all(root, f"[style*={selector_val}]"):
             style = matched.attributes.get("style") or ""
-            matched.attributes["style"] = style.replace(
-                selector_val, color or ATTRS_GROUPS_DEFAULTS["presentation"]["stop-color"]
-            )
+            matched.attributes["style"] = style.replace(selector_val, color or ATTRS_GROUPS_DEFAULTS["presentation"]["stop-color"])
 
     def exit(node: Node, parent: Node) -> None:
         nonlocal xlink_href_count
@@ -7643,9 +5204,7 @@ def _prefix_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) ->
         if prefix_ids_enabled and element.attributes.get("id") and element.attributes["id"]:
             element.attributes["id"] = prefix_id(element.attributes["id"])
         if prefix_class_names and element.attributes.get("class") and element.attributes["class"]:
-            element.attributes["class"] = " ".join(
-                prefix_id(name) for name in re.split(r"\s+", element.attributes["class"])
-            )
+            element.attributes["class"] = " ".join(prefix_id(name) for name in re.split(r"\s+", element.attributes["class"]))
         for name in ("href", "xlink:href"):
             value = element.attributes.get(name)
             if value:
@@ -7655,12 +5214,7 @@ def _prefix_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) ->
         for name in REFERENCES_PROPS:
             value = element.attributes.get(name)
             if value:
-                element.attributes[name] = re.sub(
-                    r"\burl\((['\"]?)(#.+?)\1\)",
-                    lambda m: "url(" + (prefix_reference(m.group(2)) or m.group(2)) + ")",
-                    value,
-                    flags=re.I,
-                )
+                element.attributes[name] = re.sub(r"\burl\((['\"]?)(#.+?)\1\)", lambda m: "url(" + (prefix_reference(m.group(2)) or m.group(2)) + ")", value, flags=re.I)
         for name in ("begin", "end"):
             value = element.attributes.get(name)
             if value:
@@ -7677,23 +5231,14 @@ def _prefix_ids(root: Document, params: dict[str, Any], info: dict[str, Any]) ->
     return {"element": {"enter": enter}}
 
 
-def _remove_attributes_by_selector(
-    root: Document, params: dict[str, Any], info: dict[str, Any]
-) -> dict[str, Any] | None:
+def _remove_attributes_by_selector(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any] | None:
     selectors = params.get("selectors")
     single_selector = params.get("selector")
     attributes = params.get("attributes")
     if not isinstance(selectors, list) and (not single_selector or not attributes):
-        sys.stderr.write(
-            'Warning: The plugin "removeAttributesBySelector" is missing'
-            ' parameters.\nIt should have a list of "selectors", or one'
-            ' "selector" and one "attributes".\nWithout either, the plugin'
-            " is a noop.\n"
-        )
+        sys.stderr.write('Warning: The plugin "removeAttributesBySelector" is missing' ' parameters.\nIt should have a list of "selectors", or one' ' "selector" and one "attributes".\nWithout either, the plugin' " is a noop.\n")
         return None
-    selector_list = (
-        selectors if isinstance(selectors, list) else [{"selector": single_selector, "attributes": attributes}]
-    )
+    selector_list = (selectors if isinstance(selectors, list) else [{"selector": single_selector, "attributes": attributes}])
     for item in selector_list:
         nodes = query_selector_all(root, item["selector"])
         attribute_list = item["attributes"]
@@ -7707,13 +5252,7 @@ def _remove_attributes_by_selector(
 
 def _remove_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) -> dict[str, Any] | None:
     if "attrs" not in params:
-        sys.stderr.write(
-            'Warning: The plugin "removeAttrs" requires the "attrs"'
-            " parameter.\nIt should have a pattern to remove, otherwise the"
-            " plugin is a noop.\nConfig example:\n\nplugins: [\n  {\n"
-            '    name: "removeAttrs",\n    params: {\n'
-            '      attrs: "(fill|stroke)"\n    }\n  }\n]\n'
-        )
+        sys.stderr.write('Warning: The plugin "removeAttrs" requires the "attrs"' " parameter.\nIt should have a pattern to remove, otherwise the" " plugin is a noop.\nConfig example:\n\nplugins: [\n  {\n" '    name: "removeAttrs",\n    params: {\n' '      attrs: "(fill|stroke)"\n    }\n  }\n]\n')
         return None
     elem_separator = params.get("elemSeparator")
     if not isinstance(elem_separator, str):
@@ -7746,12 +5285,7 @@ def _remove_attrs(root: Document, params: dict[str, Any], info: dict[str, Any]) 
                     is_current_color = value.lower() == "currentcolor"
                     is_fill_current_color = preserve_current_color and name == "fill" and is_current_color
                     is_stroke_current_color = preserve_current_color and name == "stroke" and is_current_color
-                    if (
-                        not is_fill_current_color
-                        and not is_stroke_current_color
-                        and regexes[1].search(name)
-                        and regexes[2].search(value)
-                    ):
+                    if (not is_fill_current_color and not is_stroke_current_color and regexes[1].search(name) and regexes[2].search(value)):
                         del node.attributes[name]
 
     return {"element": {"enter": enter}}
@@ -7803,14 +5337,7 @@ def _remove_off_canvas_paths(root: Document, params: dict[str, Any], info: dict[
             top = float(match.group(2))
             width = float(match.group(3))
             height = float(match.group(4))
-            view_box_data = {
-                "left": left,
-                "top": top,
-                "right": left + width,
-                "bottom": top + height,
-                "width": width,
-                "height": height,
-            }
+            view_box_data = {"left": left, "top": top, "right": left + width, "bottom": top + height, "width": width, "height": height}
         if element.attributes.get("transform") is not None:
             return VISIT_SKIP
         if element.name == "path" and element.attributes.get("d") is not None and view_box_data is not None:
@@ -7819,10 +5346,7 @@ def _remove_off_canvas_paths(root: Document, params: dict[str, Any], info: dict[
             for path_data_item in path_data:
                 if path_data_item.command == "M":
                     x, y = path_data_item.args[0], path_data_item.args[1]
-                    if (
-                        view_box_data["left"] <= x <= view_box_data["right"]
-                        and view_box_data["top"] <= y <= view_box_data["bottom"]
-                    ):
+                    if (view_box_data["left"] <= x <= view_box_data["right"] and view_box_data["top"] <= y <= view_box_data["bottom"]):
                         visible = True
             if visible:
                 return None
@@ -7830,13 +5354,7 @@ def _remove_off_canvas_paths(root: Document, params: dict[str, Any], info: dict[
                 path_data.append(PathDataItem(command="z", args=[]))
             left = view_box_data["left"]
             top = view_box_data["top"]
-            view_box_path_data = [
-                PathDataItem(command="M", args=[left, top]),
-                PathDataItem(command="h", args=[view_box_data["width"]]),
-                PathDataItem(command="v", args=[view_box_data["height"]]),
-                PathDataItem(command="H", args=[left]),
-                PathDataItem(command="z", args=[]),
-            ]
+            view_box_path_data = [PathDataItem(command="M", args=[left, top]), PathDataItem(command="h", args=[view_box_data["width"]]), PathDataItem(command="v", args=[view_box_data["height"]]), PathDataItem(command="H", args=[left]), PathDataItem(command="z", args=[])]
             if not paths_intersect(view_box_path_data, path_data):
                 detach_node_from_parent(element, parent)
         return None
@@ -7920,12 +5438,7 @@ def _remove_xlink(root: Document, params: dict[str, Any], info: dict[str, Any]) 
                 prefix, attr = parts
             else:
                 prefix, attr = key, ""
-            if (
-                prefix in xlink_prefixes
-                and prefix not in overridden_prefixes
-                and prefix not in used_in_legacy_element
-                and not include_legacy
-            ):
+            if (prefix in xlink_prefixes and prefix not in overridden_prefixes and prefix not in used_in_legacy_element and not include_legacy):
                 element.attributes.pop(key, None)
                 continue
             if key.startswith("xmlns:") and attr not in used_in_legacy_element:
@@ -7984,11 +5497,7 @@ def _reuse_paths(root: Document, params: dict[str, Any], info: dict[str, Any]) -
                 if path_list[0].attributes.get(attr) is not None:
                     reusable_path.attributes[attr] = path_list[0].attributes[attr]
             original_id = path_list[0].attributes.get("id")
-            if (
-                original_id is None
-                or original_id in hrefs
-                or any(rule.selector == f"#{original_id}" for rule in stylesheet.rules)
-            ):
+            if (original_id is None or original_id in hrefs or any(rule.selector == f"#{original_id}" for rule in stylesheet.rules)):
                 reusable_path.attributes["id"] = f"reuse-{index}"
                 index += 1
             else:
@@ -8026,13 +5535,7 @@ def _noop_plugin(root: Document, params: dict[str, Any], info: dict[str, Any]) -
     return None
 
 
-def _invoke_plugins(
-    ast: Document,
-    info: dict[str, Any],
-    plugins: Sequence[PluginConfig],
-    overrides: Mapping[str, Any] | None,
-    global_overrides: Mapping[str, Any] | None,
-) -> None:
+def _invoke_plugins(ast: Document, info: dict[str, Any], plugins: Sequence[PluginConfig], overrides: Mapping[str, Any] | None, global_overrides: Mapping[str, Any] | None) -> None:
     for plugin in plugins:
         override = (overrides or {}).get(plugin.name)
         if override is False:
@@ -8059,300 +5562,22 @@ def _make_preset(name: str, plugins: Sequence[BuiltinPlugin]) -> BuiltinPlugin:
             plugin_names = [plugin.name for plugin in plugins]
             for plugin_name in overrides:
                 if plugin_name not in plugin_names:
-                    sys.stderr.write(
-                        f"You are trying to configure {plugin_name} which is"
-                        f" not part of {name}.\n"
-                        "Try to put it before or after, for example\n\n"
-                        "plugins: [\n"
-                        "  {\n"
-                        f"    name: '{name}',\n"
-                        "  },\n"
-                        f"  '{plugin_name}'\n"
-                        "]\n"
-                    )
+                    sys.stderr.write(f"You are trying to configure {plugin_name} which is" f" not part of {name}.\n" "Try to put it before or after, for example\n\n" "plugins: [\n" "  {\n" f"    name: '{name}',\n" "  },\n" f"  '{plugin_name}'\n" "]\n")
         plugin_configs = [PluginConfig(name=plugin.name, params={}, fn=plugin.fn) for plugin in plugins]
         _invoke_plugins(ast := root, info, plugin_configs, overrides, global_overrides)
 
     return BuiltinPlugin(name=name, description="", fn=preset_fn, is_preset=True, plugins=tuple(plugins))
 
 
-_PRESET_DEFAULT_PLUGINS: tuple[BuiltinPlugin, ...] = (
-    BuiltinPlugin(name="removeDoctype", description="removes doctype declaration", fn=_remove_doctype),
-    BuiltinPlugin(
-        name="removeXMLProcInst", description="removes XML processing instructions", fn=_remove_xml_proc_inst
-    ),
-    BuiltinPlugin(name="removeComments", description="removes comments", fn=_remove_comments),
-    BuiltinPlugin(
-        name="removeDeprecatedAttrs", description="removes deprecated attributes", fn=_remove_deprecated_attrs
-    ),
-    BuiltinPlugin(name="removeMetadata", description="removes <metadata>", fn=_remove_metadata),
-    BuiltinPlugin(
-        name="removeEditorsNSData",
-        description="removes editors namespaces, elements and attributes",
-        fn=_remove_editors_ns_data,
-    ),
-    BuiltinPlugin(
-        name="cleanupAttrs",
-        description="cleanups attributes from newlines, trailing and repeating spaces",
-        fn=_cleanup_attrs,
-    ),
-    BuiltinPlugin(name="mergeStyles", description="merge multiple style elements into one", fn=_merge_styles),
-    BuiltinPlugin(name="inlineStyles", description="inline styles (additional options)", fn=_inline_styles),
-    BuiltinPlugin(name="minifyStyles", description="minifies styles and removes unused styles", fn=_minify_styles),
-    BuiltinPlugin(name="cleanupIds", description="removes unused IDs and minifies used", fn=_cleanup_ids),
-    BuiltinPlugin(
-        name="removeUselessDefs", description="removes elements in <defs> without id", fn=_remove_useless_defs
-    ),
-    BuiltinPlugin(
-        name="cleanupNumericValues",
-        description='rounds numeric values to the fixed precision, removes default "px" units',
-        fn=_cleanup_numeric_values,
-    ),
-    BuiltinPlugin(
-        name="convertColors", description="converts colors: rgb() to #rrggbb and #rrggbb to #rgb", fn=_convert_colors
-    ),
-    BuiltinPlugin(
-        name="removeUnknownsAndDefaults",
-        description="removes unknown elements content and attributes, removes attrs with default values",
-        fn=_remove_unknowns_and_defaults,
-    ),
-    BuiltinPlugin(
-        name="removeNonInheritableGroupAttrs",
-        description="removes non-inheritable group's presentational attributes",
-        fn=_remove_non_inheritable_group_attrs,
-    ),
-    BuiltinPlugin(
-        name="removeUselessStrokeAndFill",
-        description="removes useless stroke and fill attributes",
-        fn=_remove_useless_stroke_and_fill,
-    ),
-    BuiltinPlugin(
-        name="cleanupEnableBackground",
-        description="remove or cleanup enable-background attribute when possible",
-        fn=_cleanup_enable_background,
-    ),
-    BuiltinPlugin(
-        name="removeHiddenElems",
-        description="removes hidden elements (zero sized, with absent attributes)",
-        fn=_remove_hidden_elems,
-    ),
-    BuiltinPlugin(name="removeEmptyText", description="removes empty <text> elements", fn=_remove_empty_text),
-    BuiltinPlugin(
-        name="convertShapeToPath",
-        description="converts basic shapes to more compact path form",
-        fn=_convert_shape_to_path,
-    ),
-    BuiltinPlugin(
-        name="convertEllipseToCircle",
-        description="converts non-eccentric <ellipse>s to <circle>s",
-        fn=_convert_ellipse_to_circle,
-    ),
-    BuiltinPlugin(
-        name="moveElemsAttrsToGroup",
-        description="Move common attributes of group children to the group",
-        fn=_move_elems_attrs_to_group,
-    ),
-    BuiltinPlugin(
-        name="moveGroupAttrsToElems",
-        description="moves some group attributes to the content elements",
-        fn=_move_group_attrs_to_elems,
-    ),
-    BuiltinPlugin(name="collapseGroups", description="collapses useless groups", fn=_collapse_groups),
-    BuiltinPlugin(
-        name="convertPathData",
-        description="optimizes path data: writes in shorter form, applies transformations",
-        fn=_convert_path_data,
-    ),
-    BuiltinPlugin(
-        name="convertTransform",
-        description="collapses multiple transformations and optimizes it",
-        fn=_convert_transform,
-    ),
-    BuiltinPlugin(name="removeEmptyAttrs", description="removes empty attributes", fn=_remove_empty_attrs),
-    BuiltinPlugin(
-        name="removeEmptyContainers", description="removes empty container elements", fn=_remove_empty_containers
-    ),
-    BuiltinPlugin(name="mergePaths", description="merges multiple paths in one if possible", fn=_merge_paths),
-    BuiltinPlugin(name="removeUnusedNS", description="removes unused namespaces declaration", fn=_remove_unused_ns),
-    BuiltinPlugin(name="sortAttrs", description="Sort element attributes for better compression", fn=_sort_attrs),
-    BuiltinPlugin(
-        name="sortDefsChildren", description="Sorts children of <defs> to improve compression", fn=_sort_defs_children
-    ),
-    BuiltinPlugin(name="removeDesc", description="removes <desc>", fn=_remove_desc),
-)
+_PRESET_DEFAULT_PLUGINS: tuple[BuiltinPlugin, ...] = (BuiltinPlugin(name="removeDoctype", description="removes doctype declaration", fn=_remove_doctype), BuiltinPlugin(name="removeXMLProcInst", description="removes XML processing instructions", fn=_remove_xml_proc_inst), BuiltinPlugin(name="removeComments", description="removes comments", fn=_remove_comments), BuiltinPlugin(name="removeDeprecatedAttrs", description="removes deprecated attributes", fn=_remove_deprecated_attrs), BuiltinPlugin(name="removeMetadata", description="removes <metadata>", fn=_remove_metadata), BuiltinPlugin(name="removeEditorsNSData", description="removes editors namespaces, elements and attributes", fn=_remove_editors_ns_data), BuiltinPlugin(name="cleanupAttrs", description="cleanups attributes from newlines, trailing and repeating spaces", fn=_cleanup_attrs), BuiltinPlugin(name="mergeStyles", description="merge multiple style elements into one", fn=_merge_styles), BuiltinPlugin(name="inlineStyles", description="inline styles (additional options)", fn=_inline_styles), BuiltinPlugin(name="minifyStyles", description="minifies styles and removes unused styles", fn=_minify_styles), BuiltinPlugin(name="cleanupIds", description="removes unused IDs and minifies used", fn=_cleanup_ids), BuiltinPlugin(name="removeUselessDefs", description="removes elements in <defs> without id", fn=_remove_useless_defs), BuiltinPlugin(name="cleanupNumericValues", description='rounds numeric values to the fixed precision, removes default "px" units', fn=_cleanup_numeric_values), BuiltinPlugin(name="convertColors", description="converts colors: rgb() to #rrggbb and #rrggbb to #rgb", fn=_convert_colors), BuiltinPlugin(name="removeUnknownsAndDefaults", description="removes unknown elements content and attributes, removes attrs with default values", fn=_remove_unknowns_and_defaults), BuiltinPlugin(name="removeNonInheritableGroupAttrs", description="removes non-inheritable group's presentational attributes", fn=_remove_non_inheritable_group_attrs), BuiltinPlugin(name="removeUselessStrokeAndFill", description="removes useless stroke and fill attributes", fn=_remove_useless_stroke_and_fill), BuiltinPlugin(name="cleanupEnableBackground", description="remove or cleanup enable-background attribute when possible", fn=_cleanup_enable_background), BuiltinPlugin(name="removeHiddenElems", description="removes hidden elements (zero sized, with absent attributes)", fn=_remove_hidden_elems), BuiltinPlugin(name="removeEmptyText", description="removes empty <text> elements", fn=_remove_empty_text), BuiltinPlugin(name="convertShapeToPath", description="converts basic shapes to more compact path form", fn=_convert_shape_to_path), BuiltinPlugin(name="convertEllipseToCircle", description="converts non-eccentric <ellipse>s to <circle>s", fn=_convert_ellipse_to_circle), BuiltinPlugin(name="moveElemsAttrsToGroup", description="Move common attributes of group children to the group", fn=_move_elems_attrs_to_group), BuiltinPlugin(name="moveGroupAttrsToElems", description="moves some group attributes to the content elements", fn=_move_group_attrs_to_elems), BuiltinPlugin(name="collapseGroups", description="collapses useless groups", fn=_collapse_groups), BuiltinPlugin(name="convertPathData", description="optimizes path data: writes in shorter form, applies transformations", fn=_convert_path_data), BuiltinPlugin(name="convertTransform", description="collapses multiple transformations and optimizes it", fn=_convert_transform), BuiltinPlugin(name="removeEmptyAttrs", description="removes empty attributes", fn=_remove_empty_attrs), BuiltinPlugin(name="removeEmptyContainers", description="removes empty container elements", fn=_remove_empty_containers), BuiltinPlugin(name="mergePaths", description="merges multiple paths in one if possible", fn=_merge_paths), BuiltinPlugin(name="removeUnusedNS", description="removes unused namespaces declaration", fn=_remove_unused_ns), BuiltinPlugin(name="sortAttrs", description="Sort element attributes for better compression", fn=_sort_attrs), BuiltinPlugin(name="sortDefsChildren", description="Sorts children of <defs> to improve compression", fn=_sort_defs_children), BuiltinPlugin(name="removeDesc", description="removes <desc>", fn=_remove_desc))
 _PRESET_DEFAULT: BuiltinPlugin = _make_preset("preset-default", _PRESET_DEFAULT_PLUGINS)
-BUILTIN_PLUGINS: tuple[BuiltinPlugin, ...] = (
-    _PRESET_DEFAULT,
-    BuiltinPlugin(
-        name="addAttributesToSVGElement",
-        description="adds attributes to an outer <svg> element",
-        fn=_add_attributes_to_svg_element,
-    ),
-    BuiltinPlugin(
-        name="addClassesToSVGElement",
-        description="adds classnames to an outer <svg> element",
-        fn=_add_classes_to_svg_element,
-    ),
-    BuiltinPlugin(
-        name="cleanupAttrs",
-        description="cleanups attributes from newlines, trailing and repeating spaces",
-        fn=_cleanup_attrs,
-    ),
-    BuiltinPlugin(
-        name="cleanupEnableBackground",
-        description="remove or cleanup enable-background attribute when possible",
-        fn=_cleanup_enable_background,
-    ),
-    BuiltinPlugin(name="cleanupIds", description="removes unused IDs and minifies used", fn=_cleanup_ids),
-    BuiltinPlugin(
-        name="cleanupListOfValues",
-        description="rounds list of values to the fixed precision",
-        fn=_cleanup_list_of_values,
-    ),
-    BuiltinPlugin(
-        name="cleanupNumericValues",
-        description='rounds numeric values to the fixed precision, removes default "px" units',
-        fn=_cleanup_numeric_values,
-    ),
-    BuiltinPlugin(name="collapseGroups", description="collapses useless groups", fn=_collapse_groups),
-    BuiltinPlugin(
-        name="convertColors", description="converts colors: rgb() to #rrggbb and #rrggbb to #rgb", fn=_convert_colors
-    ),
-    BuiltinPlugin(
-        name="convertEllipseToCircle",
-        description="converts non-eccentric <ellipse>s to <circle>s",
-        fn=_convert_ellipse_to_circle,
-    ),
-    BuiltinPlugin(
-        name="convertOneStopGradients",
-        description="converts one-stop (single color) gradients to a plain color",
-        fn=_convert_one_stop_gradients,
-    ),
-    BuiltinPlugin(
-        name="convertPathData",
-        description="optimizes path data: writes in shorter form, applies transformations",
-        fn=_convert_path_data,
-    ),
-    BuiltinPlugin(
-        name="convertShapeToPath",
-        description="converts basic shapes to more compact path form",
-        fn=_convert_shape_to_path,
-    ),
-    BuiltinPlugin(name="convertStyleToAttrs", description="converts style to attributes", fn=_convert_style_to_attrs),
-    BuiltinPlugin(
-        name="convertTransform",
-        description="collapses multiple transformations and optimizes it",
-        fn=_convert_transform,
-    ),
-    BuiltinPlugin(name="inlineStyles", description="inline styles (additional options)", fn=_inline_styles),
-    BuiltinPlugin(name="mergePaths", description="merges multiple paths in one if possible", fn=_merge_paths),
-    BuiltinPlugin(name="mergeStyles", description="merge multiple style elements into one", fn=_merge_styles),
-    BuiltinPlugin(name="minifyStyles", description="minifies styles and removes unused styles", fn=_minify_styles),
-    BuiltinPlugin(
-        name="moveElemsAttrsToGroup",
-        description="Move common attributes of group children to the group",
-        fn=_move_elems_attrs_to_group,
-    ),
-    BuiltinPlugin(
-        name="moveGroupAttrsToElems",
-        description="moves some group attributes to the content elements",
-        fn=_move_group_attrs_to_elems,
-    ),
-    BuiltinPlugin(name="prefixIds", description="prefix IDs", fn=_prefix_ids),
-    BuiltinPlugin(
-        name="removeAttributesBySelector",
-        description="removes attributes of elements that match a css selector",
-        fn=_remove_attributes_by_selector,
-    ),
-    BuiltinPlugin(name="removeAttrs", description="removes specified attributes", fn=_remove_attrs),
-    BuiltinPlugin(name="removeComments", description="removes comments", fn=_remove_comments),
-    BuiltinPlugin(
-        name="removeDeprecatedAttrs", description="removes deprecated attributes", fn=_remove_deprecated_attrs
-    ),
-    BuiltinPlugin(name="removeDesc", description="removes <desc>", fn=_remove_desc),
-    BuiltinPlugin(
-        name="removeDimensions",
-        description="removes width and height in presence of viewBox (opposite to removeViewBox)",
-        fn=_remove_dimensions,
-    ),
-    BuiltinPlugin(name="removeDoctype", description="removes doctype declaration", fn=_remove_doctype),
-    BuiltinPlugin(
-        name="removeEditorsNSData",
-        description="removes editors namespaces, elements and attributes",
-        fn=_remove_editors_ns_data,
-    ),
-    BuiltinPlugin(
-        name="removeElementsByAttr",
-        description="removes arbitrary elements by ID or className",
-        fn=_remove_elements_by_attr,
-    ),
-    BuiltinPlugin(name="removeEmptyAttrs", description="removes empty attributes", fn=_remove_empty_attrs),
-    BuiltinPlugin(
-        name="removeEmptyContainers", description="removes empty container elements", fn=_remove_empty_containers
-    ),
-    BuiltinPlugin(name="removeEmptyText", description="removes empty <text> elements", fn=_remove_empty_text),
-    BuiltinPlugin(
-        name="removeHiddenElems",
-        description="removes hidden elements (zero sized, with absent attributes)",
-        fn=_remove_hidden_elems,
-    ),
-    BuiltinPlugin(name="removeMetadata", description="removes <metadata>", fn=_remove_metadata),
-    BuiltinPlugin(
-        name="removeNonInheritableGroupAttrs",
-        description="removes non-inheritable group's presentational attributes",
-        fn=_remove_non_inheritable_group_attrs,
-    ),
-    BuiltinPlugin(
-        name="removeOffCanvasPaths",
-        description="removes elements that are drawn outside of the viewBox",
-        fn=_remove_off_canvas_paths,
-    ),
-    BuiltinPlugin(name="removeRasterImages", description="removes raster images", fn=_remove_raster_images),
-    BuiltinPlugin(name="removeScripts", description="removes scripts", fn=_remove_scripts),
-    BuiltinPlugin(name="removeStyleElement", description="removes <style> element", fn=_remove_style_element),
-    BuiltinPlugin(name="removeTitle", description="removes <title>", fn=_remove_title),
-    BuiltinPlugin(
-        name="removeUnknownsAndDefaults",
-        description="removes unknown elements content and attributes, removes attrs with default values",
-        fn=_remove_unknowns_and_defaults,
-    ),
-    BuiltinPlugin(name="removeUnusedNS", description="removes unused namespaces declaration", fn=_remove_unused_ns),
-    BuiltinPlugin(
-        name="removeUselessDefs", description="removes elements in <defs> without id", fn=_remove_useless_defs
-    ),
-    BuiltinPlugin(
-        name="removeUselessStrokeAndFill",
-        description="removes useless stroke and fill attributes",
-        fn=_remove_useless_stroke_and_fill,
-    ),
-    BuiltinPlugin(name="removeViewBox", description="removes viewBox attribute when possible", fn=_remove_view_box),
-    BuiltinPlugin(
-        name="removeXlink",
-        description="remove xlink namespace and replaces attributes with the SVG 2 equivalent where applicable",
-        fn=_remove_xlink,
-    ),
-    BuiltinPlugin(name="removeXMLNS", description="removes xmlns attribute (for inline svg)", fn=_remove_xmlns),
-    BuiltinPlugin(
-        name="removeXMLProcInst", description="removes XML processing instructions", fn=_remove_xml_proc_inst
-    ),
-    BuiltinPlugin(
-        name="reusePaths",
-        description="Finds <path> elements with the same d, fill, and stroke, and converts them to <use> elements referencing a single <path> def.",
-        fn=_reuse_paths,
-    ),
-    BuiltinPlugin(name="sortAttrs", description="Sort element attributes for better compression", fn=_sort_attrs),
-    BuiltinPlugin(
-        name="sortDefsChildren", description="Sorts children of <defs> to improve compression", fn=_sort_defs_children
-    ),
-)
+BUILTIN_PLUGINS: tuple[BuiltinPlugin, ...] = (_PRESET_DEFAULT, BuiltinPlugin(name="addAttributesToSVGElement", description="adds attributes to an outer <svg> element", fn=_add_attributes_to_svg_element), BuiltinPlugin(name="addClassesToSVGElement", description="adds classnames to an outer <svg> element", fn=_add_classes_to_svg_element), BuiltinPlugin(name="cleanupAttrs", description="cleanups attributes from newlines, trailing and repeating spaces", fn=_cleanup_attrs), BuiltinPlugin(name="cleanupEnableBackground", description="remove or cleanup enable-background attribute when possible", fn=_cleanup_enable_background), BuiltinPlugin(name="cleanupIds", description="removes unused IDs and minifies used", fn=_cleanup_ids), BuiltinPlugin(name="cleanupListOfValues", description="rounds list of values to the fixed precision", fn=_cleanup_list_of_values), BuiltinPlugin(name="cleanupNumericValues", description='rounds numeric values to the fixed precision, removes default "px" units', fn=_cleanup_numeric_values), BuiltinPlugin(name="collapseGroups", description="collapses useless groups", fn=_collapse_groups), BuiltinPlugin(name="convertColors", description="converts colors: rgb() to #rrggbb and #rrggbb to #rgb", fn=_convert_colors), BuiltinPlugin(name="convertEllipseToCircle", description="converts non-eccentric <ellipse>s to <circle>s", fn=_convert_ellipse_to_circle), BuiltinPlugin(name="convertOneStopGradients", description="converts one-stop (single color) gradients to a plain color", fn=_convert_one_stop_gradients), BuiltinPlugin(name="convertPathData", description="optimizes path data: writes in shorter form, applies transformations", fn=_convert_path_data), BuiltinPlugin(name="convertShapeToPath", description="converts basic shapes to more compact path form", fn=_convert_shape_to_path), BuiltinPlugin(name="convertStyleToAttrs", description="converts style to attributes", fn=_convert_style_to_attrs), BuiltinPlugin(name="convertTransform", description="collapses multiple transformations and optimizes it", fn=_convert_transform), BuiltinPlugin(name="inlineStyles", description="inline styles (additional options)", fn=_inline_styles), BuiltinPlugin(name="mergePaths", description="merges multiple paths in one if possible", fn=_merge_paths), BuiltinPlugin(name="mergeStyles", description="merge multiple style elements into one", fn=_merge_styles), BuiltinPlugin(name="minifyStyles", description="minifies styles and removes unused styles", fn=_minify_styles), BuiltinPlugin(name="moveElemsAttrsToGroup", description="Move common attributes of group children to the group", fn=_move_elems_attrs_to_group), BuiltinPlugin(name="moveGroupAttrsToElems", description="moves some group attributes to the content elements", fn=_move_group_attrs_to_elems), BuiltinPlugin(name="prefixIds", description="prefix IDs", fn=_prefix_ids), BuiltinPlugin(name="removeAttributesBySelector", description="removes attributes of elements that match a css selector", fn=_remove_attributes_by_selector), BuiltinPlugin(name="removeAttrs", description="removes specified attributes", fn=_remove_attrs), BuiltinPlugin(name="removeComments", description="removes comments", fn=_remove_comments), BuiltinPlugin(name="removeDeprecatedAttrs", description="removes deprecated attributes", fn=_remove_deprecated_attrs), BuiltinPlugin(name="removeDesc", description="removes <desc>", fn=_remove_desc), BuiltinPlugin(name="removeDimensions", description="removes width and height in presence of viewBox (opposite to removeViewBox)", fn=_remove_dimensions), BuiltinPlugin(name="removeDoctype", description="removes doctype declaration", fn=_remove_doctype), BuiltinPlugin(name="removeEditorsNSData", description="removes editors namespaces, elements and attributes", fn=_remove_editors_ns_data), BuiltinPlugin(name="removeElementsByAttr", description="removes arbitrary elements by ID or className", fn=_remove_elements_by_attr), BuiltinPlugin(name="removeEmptyAttrs", description="removes empty attributes", fn=_remove_empty_attrs), BuiltinPlugin(name="removeEmptyContainers", description="removes empty container elements", fn=_remove_empty_containers), BuiltinPlugin(name="removeEmptyText", description="removes empty <text> elements", fn=_remove_empty_text), BuiltinPlugin(name="removeHiddenElems", description="removes hidden elements (zero sized, with absent attributes)", fn=_remove_hidden_elems), BuiltinPlugin(name="removeMetadata", description="removes <metadata>", fn=_remove_metadata), BuiltinPlugin(name="removeNonInheritableGroupAttrs", description="removes non-inheritable group's presentational attributes", fn=_remove_non_inheritable_group_attrs), BuiltinPlugin(name="removeOffCanvasPaths", description="removes elements that are drawn outside of the viewBox", fn=_remove_off_canvas_paths), BuiltinPlugin(name="removeRasterImages", description="removes raster images", fn=_remove_raster_images), BuiltinPlugin(name="removeScripts", description="removes scripts", fn=_remove_scripts), BuiltinPlugin(name="removeStyleElement", description="removes <style> element", fn=_remove_style_element), BuiltinPlugin(name="removeTitle", description="removes <title>", fn=_remove_title), BuiltinPlugin(name="removeUnknownsAndDefaults", description="removes unknown elements content and attributes, removes attrs with default values", fn=_remove_unknowns_and_defaults), BuiltinPlugin(name="removeUnusedNS", description="removes unused namespaces declaration", fn=_remove_unused_ns), BuiltinPlugin(name="removeUselessDefs", description="removes elements in <defs> without id", fn=_remove_useless_defs), BuiltinPlugin(name="removeUselessStrokeAndFill", description="removes useless stroke and fill attributes", fn=_remove_useless_stroke_and_fill), BuiltinPlugin(name="removeViewBox", description="removes viewBox attribute when possible", fn=_remove_view_box), BuiltinPlugin(name="removeXlink", description="remove xlink namespace and replaces attributes with the SVG 2 equivalent where applicable", fn=_remove_xlink), BuiltinPlugin(name="removeXMLNS", description="removes xmlns attribute (for inline svg)", fn=_remove_xmlns), BuiltinPlugin(name="removeXMLProcInst", description="removes XML processing instructions", fn=_remove_xml_proc_inst), BuiltinPlugin(name="reusePaths", description="Finds <path> elements with the same d, fill, and stroke, and converts them to <use> elements referencing a single <path> def.", fn=_reuse_paths), BuiltinPlugin(name="sortAttrs", description="Sort element attributes for better compression", fn=_sort_attrs), BuiltinPlugin(name="sortDefsChildren", description="Sorts children of <defs> to improve compression", fn=_sort_defs_children))
 _PLUGINS_MAP: dict[str, BuiltinPlugin] = {plugin.name: plugin for plugin in BUILTIN_PLUGINS}
 
 
 def _get_plugin(name: str) -> BuiltinPlugin | None:
     if name == "removeScriptElement":
-        sys.stderr.write(
-            "Warning: removeScriptElement has been renamed to removeScripts, please update your SVGO config"
-        )
+        sys.stderr.write("Warning: removeScriptElement has been renamed to removeScripts, please update your SVGO config")
         return _PLUGINS_MAP.get("removeScripts")
     return _PLUGINS_MAP.get(name)
 
@@ -8407,11 +5632,7 @@ def load_config(config_file: str | None = None, cwd: str | None = None) -> dict[
         for legacy_name in ("svgo.config.js", "svgo.config.mjs", "svgo.config.cjs"):
             legacy = directory / legacy_name
             if legacy.is_file():
-                sys.stderr.write(
-                    f"Warning: found {legacy_name} but JavaScript config"
-                    " files are not supported by the Python port;"
-                    " use svgo.config.json\n"
-                )
+                sys.stderr.write(f"Warning: found {legacy_name} but JavaScript config" " files are not supported by the Python port;" " use svgo.config.json\n")
         parent = directory.parent
         if directory == parent:
             return None
@@ -8441,14 +5662,8 @@ def optimize(input_svg: str, config: Mapping[str, Any] | None = None) -> dict[st
         if plugins is None:
             plugins = ["preset-default"]
         if not isinstance(plugins, (list, tuple)):
-            raise SvgoConfigError(
-                "malformed config, `plugins` property must be an array.\n"
-                "See more info here:"
-                " https://github.com/svg/svgo#configuration"
-            )
-        resolved_plugins = [
-            resolved for resolved in (_resolve_plugin_config(plugin) for plugin in plugins) if resolved is not None
-        ]
+            raise SvgoConfigError("malformed config, `plugins` property must be an array.\n" "See more info here:" " https://github.com/svg/svgo#configuration")
+        resolved_plugins = [resolved for resolved in (_resolve_plugin_config(plugin) for plugin in plugins) if resolved is not None]
         if len(resolved_plugins) < len(plugins):
             sys.stderr.write("Warning: plugins list includes null or undefined elements, these will be ignored.\n")
         global_overrides: dict[str, Any] = {}
@@ -8466,45 +5681,7 @@ def optimize(input_svg: str, config: Mapping[str, Any] | None = None) -> dict[st
     return {"data": output}
 
 
-HELP_TEXT: str = (
-    "Usage: svgo [options] [INPUT...]\n"
-    "\n"
-    "SVGO is a Node.js library and command-line application for optimizing vector\n"
-    "images.\n"
-    "\n"
-    "Arguments:\n"
-    "  INPUT                      Alias to --input\n"
-    "\n"
-    "Options:\n"
-    "  -v, --version              output the version number\n"
-    '  -i, --input <INPUT...>     Input files, "-" for STDIN\n'
-    "  -s, --string <STRING>      Input SVG data string\n"
-    "  -f, --folder <FOLDER>      Input folder, optimize and rewrite all *.svg files\n"
-    "  -o, --output <OUTPUT...>   Output file or folder (by default the same as the\n"
-    '                             input), "-" for STDOUT\n'
-    "  -p, --precision <INTEGER>  Set number of digits in the fractional part,\n"
-    "                             overrides plugins params\n"
-    "  --config <CONFIG>          Custom config file, only .js, .mjs, and .cjs is\n"
-    "                             supported\n"
-    "  --datauri <FORMAT>         Output as Data URI string (base64), URI encoded\n"
-    "                             (enc) or unencoded (unenc)\n"
-    "  --multipass                Pass over SVGs multiple times to ensure all\n"
-    "                             optimizations are applied\n"
-    "  --pretty                   Make SVG pretty printed\n"
-    "  --indent <INTEGER>         Indent number when pretty printing SVGs\n"
-    "  --eol <EOL>                Line break to use when outputting SVG: lf, crlf.\n"
-    "                             If unspecified, uses platform default.\n"
-    "  --final-newline            Ensure SVG ends with a line break\n"
-    "  -r, --recursive            Use with '--folder'. Optimizes *.svg files in\n"
-    "                             folders recursively.\n"
-    "  --exclude <PATTERN...>     Use with '--folder'. Exclude files matching\n"
-    "                             regular expression pattern.\n"
-    "  -q, --quiet                Only output error messages, not regular status\n"
-    "                             messages\n"
-    "  --show-plugins             Show available plugins and exit\n"
-    "  --no-color                 Output plain text without color\n"
-    "  -h, --help                 display help for command\n"
-)
+HELP_TEXT: str = ("Usage: svgo [options] [INPUT...]\n" "\n" "SVGO is a Node.js library and command-line application for optimizing vector\n" "images.\n" "\n" "Arguments:\n" "  INPUT                      Alias to --input\n" "\n" "Options:\n" "  -v, --version              output the version number\n" '  -i, --input <INPUT...>     Input files, "-" for STDIN\n' "  -s, --string <STRING>      Input SVG data string\n" "  -f, --folder <FOLDER>      Input folder, optimize and rewrite all *.svg files\n" "  -o, --output <OUTPUT...>   Output file or folder (by default the same as the\n" '                             input), "-" for STDOUT\n' "  -p, --precision <INTEGER>  Set number of digits in the fractional part,\n" "                             overrides plugins params\n" "  --config <CONFIG>          Custom config file, only .js, .mjs, and .cjs is\n" "                             supported\n" "  --datauri <FORMAT>         Output as Data URI string (base64), URI encoded\n" "                             (enc) or unencoded (unenc)\n" "  --multipass                Pass over SVGs multiple times to ensure all\n" "                             optimizations are applied\n" "  --pretty                   Make SVG pretty printed\n" "  --indent <INTEGER>         Indent number when pretty printing SVGs\n" "  --eol <EOL>                Line break to use when outputting SVG: lf, crlf.\n" "                             If unspecified, uses platform default.\n" "  --final-newline            Ensure SVG ends with a line break\n" "  -r, --recursive            Use with '--folder'. Optimizes *.svg files in\n" "                             folders recursively.\n" "  --exclude <PATTERN...>     Use with '--folder'. Exclude files matching\n" "                             regular expression pattern.\n" "  -q, --quiet                Only output error messages, not regular status\n" "                             messages\n" "  --show-plugins             Show available plugins and exit\n" "  --no-color                 Output plain text without color\n" "  -h, --help                 display help for command\n")
 VERSION_TEXT: str = "4.1.0\n"
 
 
@@ -8556,28 +5733,9 @@ class _CliOptions:
         return self.final_newline
 
 
-_VALUE_OPTIONS: dict[str, str] = {
-    "input": "INPUT",
-    "string": "STRING",
-    "folder": "FOLDER",
-    "output": "OUTPUT",
-    "precision": "INTEGER",
-    "config": "CONFIG",
-    "datauri": "FORMAT",
-    "indent": "INTEGER",
-    "eol": "EOL",
-    "exclude": "PATTERN",
-}
+_VALUE_OPTIONS: dict[str, str] = {"input": "INPUT", "string": "STRING", "folder": "FOLDER", "output": "OUTPUT", "precision": "INTEGER", "config": "CONFIG", "datauri": "FORMAT", "indent": "INTEGER", "eol": "EOL", "exclude": "PATTERN"}
 _BOOL_OPTIONS: tuple[str, ...] = ("multipass", "pretty", "final-newline", "recursive", "quiet", "show-plugins")
-_SHORT_TO_LONG: dict[str, str] = {
-    "i": "input",
-    "s": "string",
-    "f": "folder",
-    "o": "output",
-    "p": "precision",
-    "r": "recursive",
-    "q": "quiet",
-}
+_SHORT_TO_LONG: dict[str, str] = {"i": "input", "s": "string", "f": "folder", "o": "output", "p": "precision", "r": "recursive", "q": "quiet"}
 _LONG_FLAG_NAMES: tuple[str, ...] = tuple(list(_VALUE_OPTIONS) + list(_BOOL_OPTIONS) + ["version", "help", "color"])
 
 
@@ -8804,9 +5962,7 @@ def _check_is_dir(path: str) -> bool:
         return path.endswith(os.sep)
 
 
-def _iter_svg_file_descriptions(
-    config: Mapping[str, Any], directory: Path, output: Path
-) -> Iterator[tuple[Path, Path]]:
+def _iter_svg_file_descriptions(config: Mapping[str, Any], directory: Path, output: Path) -> Iterator[tuple[Path, Path]]:
 
     exclude: list[re.Pattern[str]] = list(config.get("exclude") or [])
     entries = list(os.scandir(directory))
@@ -8870,15 +6026,7 @@ def _optimize_file_task(payload: tuple[str, str, str]) -> tuple[str, str, int, i
     except OSError as exc:
         return input_path, output_path, 0, 0, _format_os_error(output_path, exc), 0, None
     elapsed_ms = int((time.monotonic() - start_time) * 1000)
-    return (
-        input_path,
-        output_path,
-        len(data.encode("utf-8")),
-        len(output.encode("utf-8")),
-        None,
-        elapsed_ms,
-        output if output_path == "-" else None,
-    )
+    return (input_path, output_path, len(data.encode("utf-8")), len(output.encode("utf-8")), None, elapsed_ms, output if output_path == "-" else None)
 
 
 _EXECUTOR: ProcessPoolExecutor | None = None
@@ -8903,9 +6051,7 @@ class _RunState:
     color: bool = False
 
 
-def _handle_task_result(
-    task: tuple[str, str, int, int, str | None, int, str | None], config: Mapping[str, Any], state: _RunState
-) -> None:
+def _handle_task_result(task: tuple[str, str, int, int, str | None, int, str | None], config: Mapping[str, Any], state: _RunState) -> None:
 
     input_path, output_path, input_size, output_size, error, elapsed_ms, stdout_data = task
     if error is not None:
@@ -8941,9 +6087,7 @@ def _print_profit(input_size: int, output_size: int, color: bool) -> None:
     _print_line(f"{js_number_string(in_kib)} KiB {sign} {styled} = {js_number_string(out_kib)} KiB")
 
 
-def _process_file_descriptions(
-    config: dict[str, Any], descriptions: Iterator[tuple[Path, Path]], state: _RunState
-) -> None:
+def _process_file_descriptions(config: dict[str, Any], descriptions: Iterator[tuple[Path, Path]], state: _RunState) -> None:
 
     pool_config = {key: value for key, value in config.items() if key not in ("quiet", "recursive", "exclude")}
     config_json = json.dumps(pool_config)
@@ -8963,10 +6107,7 @@ def _process_file_descriptions(
         else:
             executor = _get_executor()
             batch = buffered[:]
-            futures = [
-                executor.submit(_optimize_file_task, (str(input_path), str(output_path), config_json))
-                for input_path, output_path in batch
-            ]
+            futures = [executor.submit(_optimize_file_task, (str(input_path), str(output_path), config_json)) for input_path, output_path in batch]
             for future in futures:
                 _handle_task_result(future.result(), config, state)
         buffered = []
@@ -8992,14 +6133,7 @@ def _optimize_folder(config: Mapping[str, Any], folder: str, output: str, state:
     _process_file_descriptions(dict(config), iter(descriptions), state)
 
 
-def _process_svg_data(
-    config: Mapping[str, Any],
-    info: dict[str, Any] | None,
-    data: str,
-    output: str,
-    state: _RunState,
-    input_name: str | None = None,
-) -> None:
+def _process_svg_data(config: Mapping[str, Any], info: dict[str, Any] | None, data: str, output: str, state: _RunState, input_name: str | None = None) -> None:
 
     start_time = time.monotonic()
     prev_file_size = len(data.encode("utf-8"))
@@ -9055,11 +6189,7 @@ def _run_cli(argv: Sequence[str]) -> int:
     expanded: list[str] = []
     for item in input_list:
         if item != "-" and _check_is_dir(item):
-            descriptions = _iter_svg_file_descriptions(
-                {"recursive": True, "exclude": [re.compile(pattern) for pattern in options.exclude]},
-                Path(item),
-                Path(item),
-            )
+            descriptions = _iter_svg_file_descriptions({"recursive": True, "exclude": [re.compile(pattern) for pattern in options.exclude]}, Path(item), Path(item))
             expanded.extend(str(source) for source, _ in descriptions)
         else:
             expanded.append(item)
@@ -9067,9 +6197,7 @@ def _run_cli(argv: Sequence[str]) -> int:
     output = list(options.outputs)
     config: dict[str, Any] = {}
     if options.datauri is not None and options.datauri not in ("base64", "enc", "unenc"):
-        _print_error(
-            "error: option '--datauri' must have one of the following values: 'base64', 'enc' or 'unenc'", False
-        )
+        _print_error("error: option '--datauri' must have one of the following values: 'base64', 'enc' or 'unenc'", False)
         return EXIT_FAILURE
     if options.indent is not None:
         number = js_parse_int(options.indent)
@@ -9118,11 +6246,7 @@ def _run_cli(argv: Sequence[str]) -> int:
             if len(output) == 1 and _check_is_dir(output[0]):
                 directory = output[0]
                 for i in range(len(input_list)):
-                    output[i] = (
-                        input_list[i]
-                        if _check_is_dir(input_list[i])
-                        else os.path.join(directory, os.path.basename(input_list[i]))
-                    )
+                    output[i] = (input_list[i] if _check_is_dir(input_list[i]) else os.path.join(directory, os.path.basename(input_list[i])))
             elif len(output) < len(input_list):
                 output = output + input_list[len(output) :]
     elif input_list:
@@ -9142,10 +6266,7 @@ def _run_cli(argv: Sequence[str]) -> int:
                 data = sys.stdin.read()
                 _process_svg_data(config, None, data, output[0] if output else "-", state)
             else:
-                descriptions = iter([
-                    (Path(input_list[i]), Path(output[i] if i < len(output) else input_list[i]))
-                    for i in range(len(input_list))
-                ])
+                descriptions = iter([(Path(input_list[i]), Path(output[i] if i < len(output) else input_list[i])) for i in range(len(input_list))])
                 _process_file_descriptions(config, descriptions, state)
         elif options.string is not None:
             data = decode_svg_datauri(options.string)

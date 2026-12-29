@@ -17,59 +17,22 @@ import tokenize
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 BUILTIN_NAMES: frozenset[str] = frozenset(dir(builtins))
 
 STRING_PREFIXES: frozenset[str] = frozenset({"r", "u", "f", "b", "fr", "rf", "br", "rb"})
 
-ALWAYS_COMPOUND_KEYWORDS: frozenset[str] = frozenset({
-    "def",
-    "class",
-    "elif",
-    "try",
-    "except",
-    "finally",
-    "while",
-    "with",
-    "async",
-    "for",
-})
+ALWAYS_COMPOUND_KEYWORDS: frozenset[str] = frozenset({"def", "class", "elif", "try", "except", "finally", "while", "with", "async", "for"})
 
-METHOD_DECORATOR_NAMES: frozenset[str] = frozenset({
-    "staticmethod",
-    "classmethod",
-    "property",
-    "cached_property",
-    "abstractmethod",
-    "overload",
-})
+METHOD_DECORATOR_NAMES: frozenset[str] = frozenset({"staticmethod", "classmethod", "property", "cached_property", "abstractmethod", "overload"})
 
-HEREDOC_BRIDGE_RE: re.Pattern[str] = re.compile(
-    r"(PY|EOF|HEREDOC|END_PY|END_PYTHON)\s+[^\n]*?\bpython3?\b[^\n]*?"
-    r"<<-?\s*(?:'[A-Za-z_]\w*'|\"[A-Za-z_]\w*\"|[A-Za-z_]\w*)"
-)
+HEREDOC_BRIDGE_RE: re.Pattern[str] = re.compile(r"(PY|EOF|HEREDOC|END_PY|END_PYTHON)\s+[^\n]*?\bpython3?\b[^\n]*?" r"<<-?\s*(?:'[A-Za-z_]\w*'|\"[A-Za-z_]\w*\"|[A-Za-z_]\w*)")
 
-EXCLUDED_SCAN_DIRS: frozenset[str] = frozenset({
-    ".git",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".venv",
-    "venv",
-    "node_modules",
-    "build",
-    "dist",
-    "result",
-    "tests",
-})
+EXCLUDED_SCAN_DIRS: frozenset[str] = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", "build", "dist", "result", "tests"})
 
 
 class ReformatterError(ValueError):
@@ -284,15 +247,7 @@ def collect_structural_counts(tree: ast.AST) -> StructuralCounts:
         elif isinstance(node, try_types):
             try_blocks += 1
 
-    return StructuralCounts(
-        ast_nodes=ast_nodes,
-        statements=statements,
-        functions=functions,
-        classes=classes,
-        loops=loops,
-        conditionals=conditionals,
-        try_blocks=try_blocks,
-    )
+    return StructuralCounts(ast_nodes=ast_nodes, statements=statements, functions=functions, classes=classes, loops=loops, conditionals=conditionals, try_blocks=try_blocks)
 
 
 def count_physical_lines(text: str) -> int:
@@ -464,15 +419,7 @@ def _tokenize_clean(code: str) -> list[tokenize.TokenInfo] | None:
         for tok in tokenize.generate_tokens(io.StringIO(code).readline):
             if tok.type == tokenize.ERRORTOKEN:
                 return None
-            if tok.type in (
-                tokenize.NL,
-                tokenize.NEWLINE,
-                tokenize.INDENT,
-                tokenize.DEDENT,
-                tokenize.ENCODING,
-                tokenize.ENDMARKER,
-                tokenize.COMMENT,
-            ):
+            if tok.type in (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER, tokenize.COMMENT):
                 continue
             toks.append(tok)
         return toks
@@ -480,9 +427,7 @@ def _tokenize_clean(code: str) -> list[tokenize.TokenInfo] | None:
         return None
 
 
-def _reconstruct_slice(
-    code: str, toks: Sequence[tokenize.TokenInfo], start_idx: int, end_idx: int, *, lines: Sequence[str] | None = None
-) -> str:
+def _reconstruct_slice(code: str, toks: Sequence[tokenize.TokenInfo], start_idx: int, end_idx: int, *, lines: Sequence[str] | None = None) -> str:
     """Extract exact source substring spanning ``toks[start_idx : end_idx]``."""
     if lines is None:
         lines = code.splitlines(keepends=True)
@@ -530,9 +475,7 @@ def _find_lambda_colons(toks: Sequence[tokenize.TokenInfo], before: Sequence[int
     return colons
 
 
-def _is_statement_if(
-    toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], idx: int
-) -> int | None:
+def _is_statement_if(toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], idx: int) -> int | None:
     """Return the suite ``:`` index if ``toks[idx]`` is a statement ``if``, else ``None``."""
     balance = 1
     n = len(toks)
@@ -543,9 +486,7 @@ def _is_statement_if(
         if tj.type == tokenize.NAME and tj.string == "if":
             balance += 1
         elif tj.type == tokenize.NAME and tj.string == "else":
-            is_else_suite = (
-                j + 1 < n and before[j + 1] == 0 and toks[j + 1].type == tokenize.OP and toks[j + 1].string == ":"
-            )
+            is_else_suite = (j + 1 < n and before[j + 1] == 0 and toks[j + 1].type == tokenize.OP and toks[j + 1].string == ":")
             if is_else_suite:
                 return None
             balance -= 1
@@ -556,9 +497,7 @@ def _is_statement_if(
     return None
 
 
-def _find_header_colon(
-    toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], start: int
-) -> int | None:
+def _find_header_colon(toks: Sequence[tokenize.TokenInfo], before: Sequence[int], lam_colons: set[int], start: int) -> int | None:
     """Return the index of the first depth-0 non-lambda ``:`` after ``start``."""
     n = len(toks)
     for j in range(start + 1, n):
@@ -626,29 +565,7 @@ def _is_valid_simple_line(stmt_src: str, *, is_split: bool = False, from_comment
         return False
 
     for node in body:
-        if (
-            not isinstance(
-                node,
-                (
-                    ast.Assign,
-                    ast.AugAssign,
-                    ast.AnnAssign,
-                    ast.Expr,
-                    ast.Import,
-                    ast.ImportFrom,
-                    ast.Return,
-                    ast.Raise,
-                    ast.Assert,
-                    ast.Delete,
-                    ast.Pass,
-                    ast.Break,
-                    ast.Continue,
-                    ast.Global,
-                    ast.Nonlocal,
-                ),
-            )
-            and type(node).__name__ != "TypeAlias"
-        ):
+        if (not isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr, ast.Import, ast.ImportFrom, ast.Return, ast.Raise, ast.Assert, ast.Delete, ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal)) and type(node).__name__ != "TypeAlias"):
             return False
 
         if from_comment and isinstance(node, ast.AnnAssign) and node.value is None:
@@ -658,26 +575,14 @@ def _is_valid_simple_line(stmt_src: str, *, is_split: bool = False, from_comment
             val = node.value
             if isinstance(val, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom)):
                 continue
-            if (
-                not from_comment
-                and isinstance(val, ast.Constant)
-                and (isinstance(val.value, str) or val.value is Ellipsis)
-            ):
+            if (not from_comment and isinstance(val, ast.Constant) and (isinstance(val.value, str) or val.value is Ellipsis)):
                 continue
             return False
 
     return True
 
 
-def _segment_simple_run(
-    code: str,
-    toks: Sequence[tokenize.TokenInfo],
-    after: Sequence[int],
-    start: int,
-    end: int,
-    *,
-    from_comment: bool = False,
-) -> list[str] | None:
+def _segment_simple_run(code: str, toks: Sequence[tokenize.TokenInfo], after: Sequence[int], start: int, end: int, *, from_comment: bool = False) -> list[str] | None:
     """Segment ``toks[start:end]`` into simple statements via DP backed by ``ast.parse``."""
     if start >= end:
         return []
@@ -755,9 +660,7 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
             for j in range(i + 1, n):
                 if before[j] != 0:
                     continue
-                if (toks[j].type == tokenize.OP and toks[j].string == "@") or (
-                    toks[j].type == tokenize.NAME and toks[j].string in ("def", "async", "class")
-                ):
+                if (toks[j].type == tokenize.OP and toks[j].string == "@") or (toks[j].type == tokenize.NAME and toks[j].string in ("def", "async", "class")):
                     dec_end = j
                     break
 
@@ -805,17 +708,9 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
                     hdr_candidate = _reconstruct_slice(code, toks, i, c + 1)
                     if _parse_header_probe(hdr_candidate) is not None:
                         if kw == "case":
-                            if i == simple_start or flush_simple_possible(
-                                code, toks, after, simple_start, i, from_comment and not out
-                            ):
+                            if i == simple_start or flush_simple_possible(code, toks, after, simple_start, i, from_comment and not out):
                                 header_colon = c
-                        elif (
-                            (c + 1 < n and toks[c + 1].type == tokenize.NAME and toks[c + 1].string == "case")
-                            or c == n - 1
-                        ) and (
-                            i == simple_start
-                            or flush_simple_possible(code, toks, after, simple_start, i, from_comment and not out)
-                        ):
+                        elif ((c + 1 < n and toks[c + 1].type == tokenize.NAME and toks[c + 1].string == "case") or c == n - 1) and (i == simple_start or flush_simple_possible(code, toks, after, simple_start, i, from_comment and not out)):
                             header_colon = c
 
         if header_colon is not None:
@@ -836,16 +731,12 @@ def segment_code_chunk(code: str, *, from_comment: bool = False) -> list[str] | 
     return out
 
 
-def flush_simple_possible(
-    code: str, toks: Sequence[tokenize.TokenInfo], after: Sequence[int], start: int, upto: int, from_comment: bool
-) -> bool:
+def flush_simple_possible(code: str, toks: Sequence[tokenize.TokenInfo], after: Sequence[int], start: int, upto: int, from_comment: bool) -> bool:
     """Return ``True`` if ``toks[start:upto]`` can be segmented into valid simple statements."""
     return _segment_simple_run(code, toks, after, start, upto, from_comment=from_comment) is not None
 
 
-def extract_logical_chunks(
-    source_after_bridges: str, *, split_inline_comments: bool
-) -> tuple[list[LogicalChunk], int] | None:
+def extract_logical_chunks(source_after_bridges: str, *, split_inline_comments: bool) -> tuple[list[LogicalChunk], int] | None:
     """Segment pre-processed source into logical chunks.
 
     Args:
@@ -869,17 +760,8 @@ def extract_logical_chunks(
         if indent_hint == 0:
             indent_hint = None
 
-        def emit(
-            code: str, inline_comment: str = "", blank_lines_before: int = 0, _indent_hint: int | None = indent_hint
-        ) -> None:
-            chunks.append(
-                LogicalChunk(
-                    code=code,
-                    inline_comment=inline_comment,
-                    blank_lines_before=blank_lines_before,
-                    source_indent=_indent_hint,
-                )
-            )
+        def emit(code: str, inline_comment: str = "", blank_lines_before: int = 0, _indent_hint: int | None = indent_hint) -> None:
+            chunks.append(LogicalChunk(code=code, inline_comment=inline_comment, blank_lines_before=blank_lines_before, source_indent=_indent_hint))
 
         stripped = phys.strip()
         if not stripped:
@@ -893,9 +775,7 @@ def extract_logical_chunks(
             continue
 
         is_multiline_chunk = "\n" in stripped
-        hashes = _find_hashes_outside_strings(
-            stripped, final_line_only=(is_multiline_chunk and not split_inline_comments)
-        )
+        hashes = _find_hashes_outside_strings(stripped, final_line_only=(is_multiline_chunk and not split_inline_comments))
         if not hashes:
             segs = segment_code_chunk(stripped)
             if segs is None:
@@ -970,9 +850,7 @@ def extract_logical_chunks(
 # ---------------------------------------------------------------------------
 
 
-def _extract_expr_reads_and_attrs(
-    roots: Sequence[ast.AST],
-) -> tuple[frozenset[str], frozenset[tuple[str, str]], frozenset[str]]:
+def _extract_expr_reads_and_attrs(roots: Sequence[ast.AST]) -> tuple[frozenset[str], frozenset[tuple[str, str]], frozenset[str]]:
     """Extract outer variable loads, ``(var, attr)`` reads, and direct ``fn(...)`` calls."""
     loads: set[str] = set()
     attrs: set[tuple[str, str]] = set()
@@ -1030,20 +908,10 @@ def _extract_expr_reads_and_attrs(
                 loads.add(node.id)
             return
 
-        if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.ctx, ast.Load)
-            and (
-                isinstance(node.value, ast.Name)
-                and node.value.id not in local_bound
-                and node.value.id not in BUILTIN_NAMES
-            )
-        ):
+        if (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (isinstance(node.value, ast.Name) and node.value.id not in local_bound and node.value.id not in BUILTIN_NAMES)):
             attrs.add((node.value.id, node.attr))
 
-        if isinstance(node, ast.Call) and (
-            isinstance(node.func, ast.Name) and node.func.id not in local_bound and node.func.id not in BUILTIN_NAMES
-        ):
+        if isinstance(node, ast.Call) and (isinstance(node.func, ast.Name) and node.func.id not in local_bound and node.func.id not in BUILTIN_NAMES):
             calls.add(node.func.id)
 
         for child in ast.iter_child_nodes(node):
@@ -1071,33 +939,16 @@ def _extract_target_stores(target: ast.AST, stores: set[str], expr_roots: list[a
         expr_roots.append(target.slice)
 
 
-def _analyze_condition(
-    test: ast.AST,
-) -> tuple[frozenset[str], frozenset[tuple[str, str]], tuple[str, str] | None, bool]:
+def _analyze_condition(test: ast.AST) -> tuple[frozenset[str], frozenset[tuple[str, str]], tuple[str, str] | None, bool]:
     """Analyze an ``if``/``elif``/``while`` test for type narrowing and ``__main__`` guard."""
     isinst: set[str] = set()
     hasat: set[tuple[str, str]] = set()
     sig: tuple[str, str] | None = None
     is_main = False
 
-    if (
-        isinstance(test, ast.Compare)
-        and len(test.ops) == 1
-        and isinstance(test.ops[0], ast.Eq)
-        and len(test.comparators) == 1
-    ):
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq) and len(test.comparators) == 1):
         left, right = test.left, test.comparators[0]
-        if (
-            isinstance(left, ast.Name)
-            and left.id == "__name__"
-            and isinstance(right, ast.Constant)
-            and right.value == "__main__"
-        ) or (
-            isinstance(right, ast.Name)
-            and right.id == "__name__"
-            and isinstance(left, ast.Constant)
-            and left.value == "__main__"
-        ):
+        if (isinstance(left, ast.Name) and left.id == "__name__" and isinstance(right, ast.Constant) and right.value == "__main__") or (isinstance(right, ast.Name) and right.id == "__name__" and isinstance(left, ast.Constant) and left.value == "__main__"):
             is_main = True
 
     for node in ast.walk(test):
@@ -1106,13 +957,7 @@ def _analyze_condition(
                 isinst.add(node.args[0].id)
                 if sig is None:
                     sig = ("isinstance", node.args[0].id)
-            elif (
-                node.func.id == "hasattr"
-                and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Name)
-                and isinstance(node.args[1], ast.Constant)
-                and isinstance(node.args[1].value, str)
-            ):
+            elif (node.func.id == "hasattr" and len(node.args) >= 2 and isinstance(node.args[0], ast.Name) and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
                 hasat.add((node.args[0].id, node.args[1].value))
                 if sig is None:
                     sig = ("hasattr", node.args[0].id)
@@ -1132,13 +977,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
     inline_comment = chunk.inline_comment
 
     if text.startswith("#"):
-        return ParsedLine(
-            text=text,
-            inline_comment=inline_comment,
-            kind="comment",
-            subkind="comment",
-            blank_lines_before=chunk.blank_lines_before,
-        )
+        return ParsedLine(text=text, inline_comment=inline_comment, kind="comment", subkind="comment", blank_lines_before=chunk.blank_lines_before)
 
     if text.startswith("@"):
         tree = ast.parse(f"{text}\ndef _d():\n    pass\n")
@@ -1150,25 +989,10 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
         else:
             dec_head = dec_expr
         is_method_dec = False
-        if (
-            isinstance(dec_head, ast.Name)
-            and dec_head.id in METHOD_DECORATOR_NAMES
-            or isinstance(dec_head, ast.Attribute)
-            and (dec_head.attr in METHOD_DECORATOR_NAMES or dec_head.attr in ("setter", "deleter", "getter"))
-        ):
+        if (isinstance(dec_head, ast.Name) and dec_head.id in METHOD_DECORATOR_NAMES or isinstance(dec_head, ast.Attribute) and (dec_head.attr in METHOD_DECORATOR_NAMES or dec_head.attr in ("setter", "deleter", "getter"))):
             is_method_dec = True
         loads, attrs, calls = _extract_expr_reads_and_attrs(list(fn.decorator_list))
-        return ParsedLine(
-            text=text,
-            inline_comment=inline_comment,
-            kind="decorator",
-            subkind="decorator",
-            reads=loads,
-            attr_reads=attrs,
-            calls=calls,
-            is_method_decorator=is_method_dec,
-            blank_lines_before=chunk.blank_lines_before,
-        )
+        return ParsedLine(text=text, inline_comment=inline_comment, kind="decorator", subkind="decorator", reads=loads, attr_reads=attrs, calls=calls, is_method_decorator=is_method_dec, blank_lines_before=chunk.blank_lines_before)
 
     if text.endswith(":"):
         m_kw = re.match(r"^[A-Za-z_]\w*", text)
@@ -1208,31 +1032,13 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
                 if case_node.guard is not None:
                     expr_roots.append(case_node.guard)
                 for pat_sub in ast.walk(case_node.pattern):
-                    if (
-                        isinstance(pat_sub, ast.MatchAs)
-                        and pat_sub.name
-                        or isinstance(pat_sub, ast.MatchStar)
-                        and pat_sub.name
-                    ):
+                    if (isinstance(pat_sub, ast.MatchAs) and pat_sub.name or isinstance(pat_sub, ast.MatchStar) and pat_sub.name):
                         frame_bound.add(pat_sub.name)
                     elif isinstance(pat_sub, ast.MatchMapping) and pat_sub.rest:
                         frame_bound.add(pat_sub.rest)
 
             loads, attrs, calls = _extract_expr_reads_and_attrs(expr_roots)
-            return ParsedLine(
-                text=text,
-                inline_comment=inline_comment,
-                kind="clause",
-                subkind=kw,
-                reads=loads,
-                attr_reads=attrs,
-                calls=calls,
-                frame_bound=frozenset(frame_bound),
-                isinstance_vars=isinst,
-                hasattr_pairs=hasat,
-                cond_sig=sig,
-                blank_lines_before=chunk.blank_lines_before,
-            )
+            return ParsedLine(text=text, inline_comment=inline_comment, kind="clause", subkind=kw, reads=loads, attr_reads=attrs, calls=calls, frame_bound=frozenset(frame_bound), isinstance_vars=isinst, hasattr_pairs=hasat, cond_sig=sig, blank_lines_before=chunk.blank_lines_before)
 
         if probe is not None:
             stmt: ast.AST = probe.body[0]
@@ -1314,26 +1120,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
 
             loads, attrs, calls = _extract_expr_reads_and_attrs(expr_roots)
             cond_vars = loads if subkind == "while" else frozenset()
-            return ParsedLine(
-                text=text,
-                inline_comment=inline_comment,
-                kind="primary",
-                subkind=subkind,
-                defined_name=defined_name,
-                reads=loads,
-                attr_reads=attrs,
-                calls=calls,
-                writes=frozenset(stores),
-                frame_bound=frozenset(frame_bound),
-                cond_vars=cond_vars,
-                isinstance_vars=isinst,
-                hasattr_pairs=hasat,
-                cond_sig=sig,
-                needs_async=needs_async,
-                is_method_def=is_method,
-                is_main_guard=is_main,
-                blank_lines_before=chunk.blank_lines_before,
-            )
+            return ParsedLine(text=text, inline_comment=inline_comment, kind="primary", subkind=subkind, defined_name=defined_name, reads=loads, attr_reads=attrs, calls=calls, writes=frozenset(stores), frame_bound=frozenset(frame_bound), cond_vars=cond_vars, isinstance_vars=isinst, hasattr_pairs=hasat, cond_sig=sig, needs_async=needs_async, is_method_def=is_method, is_main_guard=is_main, blank_lines_before=chunk.blank_lines_before)
 
     # Simple statement(s)
     try:
@@ -1356,12 +1143,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
     needs_loop = False
     is_valueless_ann = False
     is_ann_assign = False
-    is_docstring = (
-        len(body) == 1
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    )
+    is_docstring = (len(body) == 1 and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str))
     is_import = bool(body) and all(isinstance(s, (ast.Import, ast.ImportFrom)) for s in body)
 
     for st in body:
@@ -1430,29 +1212,7 @@ def analyze_chunk(chunk: LogicalChunk) -> ParsedLine:
     is_return_or_raise = isinstance(last_st, (ast.Return, ast.Raise))
     loads, attrs, calls = _extract_expr_reads_and_attrs(expr_roots)
 
-    return ParsedLine(
-        text=text,
-        inline_comment=inline_comment,
-        kind="simple",
-        subkind="simple",
-        reads=loads,
-        attr_reads=attrs,
-        calls=calls,
-        writes=frozenset(stores),
-        global_decl=frozenset(g_decl),
-        is_terminal=is_terminal,
-        is_return_or_raise=is_return_or_raise,
-        needs_func=needs_func,
-        needs_nonlocal=needs_nonlocal,
-        is_global_stmt=is_global_stmt,
-        needs_async=needs_async,
-        needs_loop=needs_loop,
-        is_valueless_ann=is_valueless_ann,
-        is_ann_assign=is_ann_assign,
-        is_docstring=is_docstring,
-        is_import=is_import,
-        blank_lines_before=chunk.blank_lines_before,
-    )
+    return ParsedLine(text=text, inline_comment=inline_comment, kind="simple", subkind="simple", reads=loads, attr_reads=attrs, calls=calls, writes=frozenset(stores), global_decl=frozenset(g_decl), is_terminal=is_terminal, is_return_or_raise=is_return_or_raise, needs_func=needs_func, needs_nonlocal=needs_nonlocal, is_global_stmt=is_global_stmt, needs_async=needs_async, needs_loop=needs_loop, is_valueless_ann=is_valueless_ann, is_ann_assign=is_ann_assign, is_docstring=is_docstring, is_import=is_import, blank_lines_before=chunk.blank_lines_before)
 
 
 def _has_enclosing_func(stack: Sequence[BlockFrame]) -> bool:
@@ -1507,9 +1267,7 @@ def _can_pop_frame(frame: BlockFrame) -> bool:
     return not (frame.kind == "try" and frame.clause == "body")
 
 
-def _pop_frames_with_try_lift(
-    module_vars: frozenset[str], stack: tuple[BlockFrame, ...], target_depth: int
-) -> tuple[frozenset[str], tuple[BlockFrame, ...]]:
+def _pop_frames_with_try_lift(module_vars: frozenset[str], stack: tuple[BlockFrame, ...], target_depth: int) -> tuple[frozenset[str], tuple[BlockFrame, ...]]:
     """Pop frames down to ``target_depth``, lifting ``try`` variables to their parent frame."""
     cur_list = list(stack)
     mod_set = set(module_vars)
@@ -1622,9 +1380,7 @@ def render_chunks(chunks: Sequence[LogicalChunk], indents: Sequence[int]) -> str
     return "\n".join(render_chunk_at_indent(chunks[i], indents[i]) for i in range(len(chunks))) + "\n"
 
 
-def _build_lookahead_requirements(
-    parsed: Sequence[ParsedLine], code_indices: Sequence[int]
-) -> tuple[list[bool], list[bool], list[bool], list[bool], list[bool]]:
+def _build_lookahead_requirements(parsed: Sequence[ParsedLine], code_indices: Sequence[int]) -> tuple[list[bool], list[bool], list[bool], list[bool], list[bool]]:
     """Compute exact backward grammar-legality lookahead flags for each code step."""
     k_len = len(code_indices)
     req_func = [False] * k_len
@@ -1675,13 +1431,7 @@ def _build_lookahead_requirements(
     return req_func, req_async, req_loop, req_try, req_match
 
 
-def infer_indents(
-    chunks: Sequence[LogicalChunk],
-    *,
-    beam_width: int = 64,
-    filename: str = "<reconstructed>",
-    indent_hints: bool = True,
-) -> list[int] | None:
+def infer_indents(chunks: Sequence[LogicalChunk], *, beam_width: int = 64, filename: str = "<reconstructed>", indent_hints: bool = True) -> list[int] | None:
     """Infer optimal 4-space indentation levels for ``chunks`` via beam search."""
     if beam_width < 1:
         raise ValueError("beam_width must be at least 1")
@@ -1692,15 +1442,7 @@ def infer_indents(
 
     fut_func, fut_async, fut_loop, fut_try, fut_match = _build_lookahead_requirements(parsed, code_indices)
 
-    init = SearchState(
-        stack=(),
-        module_vars=frozenset(),
-        module_unread=frozenset(),
-        pending_dec=None,
-        pending_method_dec=False,
-        score=0.0,
-        indents=(),
-    )
+    init = SearchState(stack=(), module_vars=frozenset(), module_unread=frozenset(), pending_dec=None, pending_method_dec=False, score=0.0, indents=())
     beam: list[SearchState] = [init]
 
     for step_idx, line_idx in enumerate(code_indices):
@@ -1714,16 +1456,7 @@ def infer_indents(
 
         next_states: dict[tuple[object, ...], SearchState] = {}
 
-        def register(
-            st: SearchState,
-            *,
-            need_fn_after: bool = need_fn_after,
-            need_as_after: bool = need_as_after,
-            need_lp_after: bool = need_lp_after,
-            need_tr_after: bool = need_tr_after,
-            need_ma_after: bool = need_ma_after,
-            next_states: dict[tuple[object, ...], SearchState] = next_states,
-        ) -> None:
+        def register(st: SearchState, *, need_fn_after: bool = need_fn_after, need_as_after: bool = need_as_after, need_lp_after: bool = need_lp_after, need_tr_after: bool = need_tr_after, need_ma_after: bool = need_ma_after, next_states: dict[tuple[object, ...], SearchState] = next_states) -> None:
             """Keep the highest-scoring state per equivalent stack signature."""
             stk = st.stack
             if need_fn_after and not any(f.kind in ("def", "async_def") for f in stk):
@@ -1737,29 +1470,7 @@ def infer_indents(
             if need_ma_after and not any(f.kind == "match" for f in stk):
                 return
 
-            sig = (
-                tuple(
-                    (
-                        f.kind,
-                        f.clause,
-                        f.had_except,
-                        f.name,
-                        f.stmt_count > 0,
-                        f.only_docstring,
-                        f.has_methods,
-                        f.terminal,
-                        f.bound_vars,
-                        f.local_vars,
-                        f.shared_vars,
-                        f.unread_writes,
-                        f.isinstance_vars,
-                        f.cond_sig,
-                    )
-                    for f in stk
-                ),
-                st.pending_dec,
-                st.pending_method_dec,
-            )
+            sig = (tuple((f.kind, f.clause, f.had_except, f.name, f.stmt_count > 0, f.only_docstring, f.has_methods, f.terminal, f.bound_vars, f.local_vars, f.shared_vars, f.unread_writes, f.isinstance_vars, f.cond_sig) for f in stk), st.pending_dec, st.pending_method_dec)
             prev = next_states.get(sig)
             if prev is None or st.score > prev.score:
                 next_states[sig] = st
@@ -1771,15 +1482,7 @@ def infer_indents(
             if st.pending_dec is not None:
                 d_dec = st.pending_dec
                 if pl.kind == "decorator":
-                    register(
-                        replace(
-                            st,
-                            module_unread=st.module_unread - pl.reads,
-                            pending_method_dec=(st.pending_method_dec or pl.is_method_decorator),
-                            score=st.score + 5.0,
-                            indents=st.indents + (d_dec,),
-                        )
-                    )
+                    register(replace(st, module_unread=st.module_unread - pl.reads, pending_method_dec=(st.pending_method_dec or pl.is_method_decorator), score=st.score + 5.0, indents=st.indents + (d_dec,)))
                 elif pl.kind == "primary" and pl.subkind in ("def", "async_def", "class"):
                     dec_bonus = 10.0
                     if pl.subkind in ("def", "async_def") and d_dec > 0 and st.stack[d_dec - 1].kind == "class":
@@ -1794,32 +1497,10 @@ def infer_indents(
                         pf = new_stack_list[d_dec - 1]
                         outer = _same_lexical_scope_vars(new_mod, st.stack, d_dec - 1)
                         added_local = pl.writes - outer - pf.global_vars
-                        new_stack_list[d_dec - 1] = replace(
-                            pf,
-                            local_vars=pf.local_vars | added_local,
-                            stmt_count=pf.stmt_count + 1,
-                            only_docstring=False,
-                            has_methods=(pf.has_methods or pl.subkind in ("def", "async_def")),
-                            terminal=False,
-                        )
-                    new_frame = BlockFrame(
-                        kind=pl.subkind,
-                        name=pl.defined_name,
-                        params=(pl.frame_bound if pl.subkind in ("def", "async_def") else frozenset()),
-                        bound_vars=pl.frame_bound,
-                    )
+                        new_stack_list[d_dec - 1] = replace(pf, local_vars=pf.local_vars | added_local, stmt_count=pf.stmt_count + 1, only_docstring=False, has_methods=(pf.has_methods or pl.subkind in ("def", "async_def")), terminal=False)
+                    new_frame = BlockFrame(kind=pl.subkind, name=pl.defined_name, params=(pl.frame_bound if pl.subkind in ("def", "async_def") else frozenset()), bound_vars=pl.frame_bound)
                     new_stack_list.append(new_frame)
-                    register(
-                        SearchState(
-                            stack=tuple(new_stack_list),
-                            module_vars=new_mod,
-                            module_unread=new_mod_unread,
-                            pending_dec=None,
-                            pending_method_dec=False,
-                            score=st.score + dec_bonus,
-                            indents=st.indents + (d_dec,),
-                        )
-                    )
+                    register(SearchState(stack=tuple(new_stack_list), module_vars=new_mod, module_unread=new_mod_unread, pending_dec=None, pending_method_dec=False, score=st.score + dec_bonus, indents=st.indents + (d_dec,)))
                 continue
 
             min_d = 0
@@ -1834,15 +1515,7 @@ def infer_indents(
                     cleaned = tuple(replace(f, unread_writes=f.unread_writes - pl.reads) for f in st.stack[:-1])
                     mf = replace(st.stack[-1], unread_writes=st.stack[-1].unread_writes - pl.reads, stmt_count=1)
                     cf = BlockFrame(kind="case", clause="case", bound_vars=pl.frame_bound)
-                    register(
-                        replace(
-                            st,
-                            module_unread=st.module_unread - pl.reads,
-                            stack=cleaned + (mf, cf),
-                            score=st.score + 20.0,
-                            indents=st.indents + (depth,),
-                        )
-                    )
+                    register(replace(st, module_unread=st.module_unread - pl.reads, stack=cleaned + (mf, cf), score=st.score + 20.0, indents=st.indents + (depth,)))
                 continue
 
             # Case 2: Continuation clauses (`elif`, `else`, `except`, `finally`, `case`)
@@ -1856,28 +1529,11 @@ def infer_indents(
                     popped_clauses = st.stack[d + 1 :]
 
                     if kw == "case":
-                        if (
-                            target.kind == "match"
-                            and d + 1 <= depth
-                            and all(_can_pop_frame(st.stack[m]) for m in range(d + 1, depth))
-                        ):
-                            cleaned_anc = tuple(
-                                replace(f, unread_writes=f.unread_writes - pl.reads) for f in stack_upto_target[:d]
-                            )
-                            mf = replace(
-                                target, unread_writes=target.unread_writes - pl.reads, stmt_count=target.stmt_count + 1
-                            )
+                        if (target.kind == "match" and d + 1 <= depth and all(_can_pop_frame(st.stack[m]) for m in range(d + 1, depth))):
+                            cleaned_anc = tuple(replace(f, unread_writes=f.unread_writes - pl.reads) for f in stack_upto_target[:d])
+                            mf = replace(target, unread_writes=target.unread_writes - pl.reads, stmt_count=target.stmt_count + 1)
                             cf = BlockFrame(kind="case", clause="case", bound_vars=pl.frame_bound)
-                            register(
-                                replace(
-                                    st,
-                                    module_vars=mod_after_pop,
-                                    module_unread=st.module_unread - pl.reads,
-                                    stack=cleaned_anc + (mf, cf),
-                                    score=st.score + 15.0,
-                                    indents=st.indents + (d + 1,),
-                                )
-                            )
+                            register(replace(st, module_vars=mod_after_pop, module_unread=st.module_unread - pl.reads, stack=cleaned_anc + (mf, cf), score=st.score + 15.0, indents=st.indents + (d + 1,)))
                         continue
 
                     if target.stmt_count == 0:
@@ -1887,9 +1543,7 @@ def infer_indents(
                     new_clause = kw
                     new_had_exc = target.had_except
                     bonus = 0.0
-                    unclosed_inner_ifs = sum(
-                        1 for pf in popped_clauses if pf.kind == "if" and pf.clause in ("body", "elif")
-                    )
+                    unclosed_inner_ifs = sum(1 for pf in popped_clauses if pf.kind == "if" and pf.clause in ("body", "elif"))
 
                     for pf in popped_clauses:
                         if pf.only_docstring and pf.kind in ("def", "async_def", "class"):
@@ -1898,11 +1552,7 @@ def infer_indents(
                     if kw == "elif":
                         if target.kind == "if" and target.clause in ("body", "elif"):
                             compatible = True
-                            if (
-                                target.cond_sig is not None
-                                and pl.cond_sig is not None
-                                and target.cond_sig == pl.cond_sig
-                            ):
+                            if (target.cond_sig is not None and pl.cond_sig is not None and target.cond_sig == pl.cond_sig):
                                 bonus += 55.0
                             else:
                                 bonus -= 10.0 * unclosed_inner_ifs
@@ -1929,39 +1579,9 @@ def infer_indents(
                         continue
 
                     carried_shared = target.shared_vars | (target.local_vars if target.kind == "try" else frozenset())
-                    cleaned_anc = tuple(
-                        replace(f, unread_writes=f.unread_writes - pl.reads) for f in stack_upto_target[:d]
-                    )
-                    updated = BlockFrame(
-                        kind=target.kind,
-                        clause=new_clause,
-                        had_except=new_had_exc,
-                        name=target.name,
-                        params=target.params,
-                        bound_vars=pl.frame_bound,
-                        cond_vars=target.cond_vars,
-                        local_vars=frozenset(),
-                        shared_vars=carried_shared,
-                        unread_writes=frozenset(),
-                        global_vars=target.global_vars,
-                        isinstance_vars=pl.isinstance_vars,
-                        hasattr_pairs=pl.hasattr_pairs,
-                        cond_sig=pl.cond_sig or target.cond_sig,
-                        stmt_count=0,
-                        only_docstring=False,
-                        has_methods=target.has_methods,
-                        terminal=False,
-                    )
-                    register(
-                        replace(
-                            st,
-                            module_vars=mod_after_pop,
-                            module_unread=st.module_unread - pl.reads,
-                            stack=cleaned_anc + (updated,),
-                            score=st.score + bonus,
-                            indents=st.indents + (d,),
-                        )
-                    )
+                    cleaned_anc = tuple(replace(f, unread_writes=f.unread_writes - pl.reads) for f in stack_upto_target[:d])
+                    updated = BlockFrame(kind=target.kind, clause=new_clause, had_except=new_had_exc, name=target.name, params=target.params, bound_vars=pl.frame_bound, cond_vars=target.cond_vars, local_vars=frozenset(), shared_vars=carried_shared, unread_writes=frozenset(), global_vars=target.global_vars, isinstance_vars=pl.isinstance_vars, hasattr_pairs=pl.hasattr_pairs, cond_sig=pl.cond_sig or target.cond_sig, stmt_count=0, only_docstring=False, has_methods=target.has_methods, terminal=False)
+                    register(replace(st, module_vars=mod_after_pop, module_unread=st.module_unread - pl.reads, stack=cleaned_anc + (updated,), score=st.score + bonus, indents=st.indents + (d,)))
                 continue
 
             # Case 3: Decorator, Primary Header, or Simple Statement
@@ -1997,12 +1617,7 @@ def infer_indents(
                 if pl.is_global_stmt:
                     delta += 40.0 if _has_enclosing_func(kept) else -60.0
 
-                if (
-                    pl.is_docstring
-                    and d > 0
-                    and kept[-1].stmt_count == 0
-                    and kept[-1].kind in ("def", "async_def", "class")
-                ):
+                if (pl.is_docstring and d > 0 and kept[-1].stmt_count == 0 and kept[-1].kind in ("def", "async_def", "class")):
                     delta += 30.0
 
                 if pl.needs_loop:
@@ -2023,12 +1638,7 @@ def infer_indents(
                     delta += 25.0
 
                 # PEP-8 ALL_CAPS constant assignments strongly belong at module/class scope
-                if (
-                    pl.kind == "simple"
-                    and pl.writes
-                    and not pl.is_import
-                    and all(len(w) >= 2 and w.isupper() for w in pl.writes)
-                ):
+                if (pl.kind == "simple" and pl.writes and not pl.is_import and all(len(w) >= 2 and w.isupper() for w in pl.writes)):
                     if d == 0 or (d > 0 and kept[-1].kind == "class"):
                         delta += 18.0
                     elif _has_enclosing_func(kept):
@@ -2043,11 +1653,7 @@ def infer_indents(
                         delta -= 25.0
                     elif d > 0 and vw in kept[d - 1].unread_writes:
                         delta -= 35.0
-                    elif (
-                        d > 0
-                        and kept[d - 1].kind in ("if", "try", "case")
-                        and (vw in st.module_unread or any(vw in kept[anc].unread_writes for anc in range(d - 1)))
-                    ):
+                    elif (d > 0 and kept[d - 1].kind in ("if", "try", "case") and (vw in st.module_unread or any(vw in kept[anc].unread_writes for anc in range(d - 1)))):
                         delta += 22.0
 
                 if pl.kind == "primary" and pl.subkind in ("for", "async_for") and pl.frame_bound:
@@ -2057,13 +1663,7 @@ def infer_indents(
 
                 for m, kf in enumerate(kept):
                     # Class name does not exist directly inside its own class body!
-                    if (
-                        kf.kind == "class"
-                        and kf.name
-                        and kf.name in pl.reads
-                        and not pl.is_ann_assign
-                        and all(inner.kind not in ("def", "async_def") for inner in kept[m + 1 :])
-                    ):
+                    if (kf.kind == "class" and kf.name and kf.name in pl.reads and not pl.is_ann_assign and all(inner.kind not in ("def", "async_def") for inner in kept[m + 1:])):
                         delta -= 120.0
 
                     if kf.kind in ("def", "async_def", "class") and kf.name and kf.name in pl.calls:
@@ -2071,32 +1671,18 @@ def infer_indents(
                             delta -= 120.0
                         elif kf.params and not (pl.reads & (kf.params | kf.local_vars)):
                             delta -= 60.0
-                    if (
-                        kf.kind in ("def", "async_def")
-                        and kf.params
-                        and kf.stmt_count >= 1
-                        and (pl.writes & kf.params)
-                        and not (pl.reads & (kf.params | kf.local_vars))
-                    ):
+                    if (kf.kind in ("def", "async_def") and kf.params and kf.stmt_count >= 1 and (pl.writes & kf.params) and not (pl.reads & (kf.params | kf.local_vars))):
                         delta -= 45.0
 
                 outer_at_d = _outer_defined_vars(mod_at_d, kept, d)
-                is_def_or_class_or_dec = pl.kind == "decorator" or (
-                    pl.kind == "primary" and pl.subkind in ("def", "async_def", "class")
-                )
+                is_def_or_class_or_dec = pl.kind == "decorator" or (pl.kind == "primary" and pl.subkind in ("def", "async_def", "class"))
 
                 for pf in popped:
                     if pf.only_docstring and pf.kind in ("def", "async_def", "class") and not is_def_or_class_or_dec:
                         delta -= 55.0
                     if pf.kind == "while" and (pl.writes & pf.cond_vars):
                         delta -= 18.0
-                    is_parallel_isinst = (
-                        pl.kind == "primary"
-                        and pl.subkind == "if"
-                        and pl.cond_sig is not None
-                        and pl.cond_sig[0] == "isinstance"
-                        and pl.cond_sig == pf.cond_sig
-                    )
+                    is_parallel_isinst = (pl.kind == "primary" and pl.subkind == "if" and pl.cond_sig is not None and pl.cond_sig[0] == "isinstance" and pl.cond_sig == pf.cond_sig)
                     for v in pl.reads:
                         if v in pf.bound_vars and v not in outer_at_d:
                             delta -= 90.0 if pf.kind in ("def", "async_def") else 45.0
@@ -2116,12 +1702,7 @@ def infer_indents(
                             active_frame_indices.add(m)
                             delta += 24.0
                             break
-                        if (
-                            pl.kind == "primary"
-                            and pl.subkind == "if"
-                            and next_pl is not None
-                            and (next_pl.writes & kept[m].cond_vars)
-                        ):
+                        if (pl.kind == "primary" and pl.subkind == "if" and next_pl is not None and (next_pl.writes & kept[m].cond_vars)):
                             active_frame_indices.add(m)
                             delta += 28.0
                             break
@@ -2151,12 +1732,7 @@ def infer_indents(
                             crossed_func = True
                     for m in range(d - 1, -1, -1):
                         kf = kept[m]
-                        is_parallel = (
-                            pl.kind == "primary"
-                            and pl.subkind == "if"
-                            and pl.cond_sig is not None
-                            and pl.cond_sig == kf.cond_sig
-                        )
+                        is_parallel = (pl.kind == "primary" and pl.subkind == "if" and pl.cond_sig is not None and pl.cond_sig == kf.cond_sig)
                         if v in kf.isinstance_vars and not is_parallel:
                             active_frame_indices.add(m)
                             delta += 22.0
@@ -2196,13 +1772,7 @@ def infer_indents(
                             delta -= 18.0
                         elif kf.has_methods and not pl.writes and not pl.is_docstring:
                             delta -= 20.0
-                        elif (
-                            not pl.writes
-                            and not pl.is_docstring
-                            and not (
-                                pl.kind == "decorator" or (pl.kind == "primary" and pl.subkind in ("def", "async_def"))
-                            )
-                        ):
+                        elif (not pl.writes and not pl.is_docstring and not (pl.kind == "decorator" or (pl.kind == "primary" and pl.subkind in ("def", "async_def")))):
                             delta -= 10.0
                     elif kf.kind in ("def", "async_def"):
                         if pl.is_global_stmt or pl.needs_func or pl.needs_nonlocal:
@@ -2216,17 +1786,7 @@ def infer_indents(
                 new_mod_unread = st.module_unread - pl.reads
 
                 if pl.kind == "decorator":
-                    register(
-                        SearchState(
-                            stack=tuple(cleaned_kept),
-                            module_vars=mod_at_d,
-                            module_unread=new_mod_unread,
-                            pending_dec=d,
-                            pending_method_dec=pl.is_method_decorator,
-                            score=st.score + delta,
-                            indents=st.indents + (d,),
-                        )
-                    )
+                    register(SearchState(stack=tuple(cleaned_kept), module_vars=mod_at_d, module_unread=new_mod_unread, pending_dec=d, pending_method_dec=pl.is_method_decorator, score=st.score + delta, indents=st.indents + (d,)))
                 elif pl.kind == "primary":
                     new_mod = mod_at_d | (pl.writes if d == 0 else frozenset())
                     if d == 0 and not pl.is_import:
@@ -2235,36 +1795,10 @@ def infer_indents(
                         pf = cleaned_kept[d - 1]
                         outer_p = _same_lexical_scope_vars(new_mod, kept, d - 1)
                         added_local = pl.writes - outer_p - pf.global_vars
-                        cleaned_kept[d - 1] = replace(
-                            pf,
-                            local_vars=pf.local_vars | added_local,
-                            stmt_count=pf.stmt_count + 1,
-                            only_docstring=False,
-                            has_methods=(pf.has_methods or pl.subkind in ("def", "async_def")),
-                            terminal=False,
-                        )
-                    new_frame = BlockFrame(
-                        kind=pl.subkind,
-                        name=pl.defined_name,
-                        params=(pl.frame_bound if pl.subkind in ("def", "async_def") else frozenset()),
-                        bound_vars=pl.frame_bound,
-                        cond_vars=pl.cond_vars,
-                        isinstance_vars=pl.isinstance_vars,
-                        hasattr_pairs=pl.hasattr_pairs,
-                        cond_sig=pl.cond_sig,
-                    )
+                        cleaned_kept[d - 1] = replace(pf, local_vars=pf.local_vars | added_local, stmt_count=pf.stmt_count + 1, only_docstring=False, has_methods=(pf.has_methods or pl.subkind in ("def", "async_def")), terminal=False)
+                    new_frame = BlockFrame(kind=pl.subkind, name=pl.defined_name, params=(pl.frame_bound if pl.subkind in ("def", "async_def") else frozenset()), bound_vars=pl.frame_bound, cond_vars=pl.cond_vars, isinstance_vars=pl.isinstance_vars, hasattr_pairs=pl.hasattr_pairs, cond_sig=pl.cond_sig)
                     cleaned_kept.append(new_frame)
-                    register(
-                        SearchState(
-                            stack=tuple(cleaned_kept),
-                            module_vars=new_mod,
-                            module_unread=new_mod_unread,
-                            pending_dec=None,
-                            pending_method_dec=False,
-                            score=st.score + delta,
-                            indents=st.indents + (d,),
-                        )
-                    )
+                    register(SearchState(stack=tuple(cleaned_kept), module_vars=new_mod, module_unread=new_mod_unread, pending_dec=None, pending_method_dec=False, score=st.score + delta, indents=st.indents + (d,)))
                 else:
                     new_mod = mod_at_d | (pl.writes if d == 0 else frozenset())
                     if d == 0 and not pl.is_import:
@@ -2277,26 +1811,8 @@ def infer_indents(
                         outer_p = _same_lexical_scope_vars(new_mod, kept, d - 1)
                         added_local = pl.writes - outer_p - new_globals
                         added_unread = (pure_writes - new_globals) if not pl.is_import else frozenset()
-                        cleaned_kept[d - 1] = replace(
-                            pf,
-                            local_vars=pf.local_vars | added_local,
-                            unread_writes=pf.unread_writes | added_unread,
-                            global_vars=new_globals,
-                            stmt_count=pf.stmt_count + 1,
-                            only_docstring=(pf.stmt_count == 0 and pl.is_docstring),
-                            terminal=pl.is_terminal,
-                        )
-                    register(
-                        SearchState(
-                            stack=tuple(cleaned_kept),
-                            module_vars=new_mod,
-                            module_unread=new_mod_unread,
-                            pending_dec=None,
-                            pending_method_dec=False,
-                            score=st.score + delta,
-                            indents=st.indents + (d,),
-                        )
-                    )
+                        cleaned_kept[d - 1] = replace(pf, local_vars=pf.local_vars | added_local, unread_writes=pf.unread_writes | added_unread, global_vars=new_globals, stmt_count=pf.stmt_count + 1, only_docstring=(pf.stmt_count == 0 and pl.is_docstring), terminal=pl.is_terminal)
+                    register(SearchState(stack=tuple(cleaned_kept), module_vars=new_mod, module_unread=new_mod_unread, pending_dec=None, pending_method_dec=False, score=st.score + delta, indents=st.indents + (d,)))
 
         if not next_states:
             return None
@@ -2310,9 +1826,7 @@ def infer_indents(
             core_limit = beam_width - reserve
             selected: list[SearchState] = ranked[:core_limit]
             seen_ids = {id(s) for s in selected}
-            seen_buckets: set[tuple[int, int]] = {
-                (len(s.stack), sum(1 for f in s.stack if f.kind in ("def", "async_def"))) for s in selected
-            }
+            seen_buckets: set[tuple[int, int]] = {(len(s.stack), sum(1 for f in s.stack if f.kind in ("def", "async_def"))) for s in selected}
             for cand in ranked[core_limit:]:
                 bkt = (len(cand.stack), sum(1 for f in cand.stack if f.kind in ("def", "async_def")))
                 if bkt not in seen_buckets:
@@ -2356,9 +1870,7 @@ def infer_indents(
 # ---------------------------------------------------------------------------
 
 
-def reformat_source(
-    source: str, *, filename: str = "<source>", force: bool = False, beam_width: int = 64, indent_hints: bool = True
-) -> ReformatResult:
+def reformat_source(source: str, *, filename: str = "<source>", force: bool = False, beam_width: int = 64, indent_hints: bool = True) -> ReformatResult:
     """Reconstruct newlines and 4-space indentations for a Python source string.
 
     Args:
@@ -2398,17 +1910,7 @@ def reformat_source(
                 max_indent = max(max_indent, leading // 4)
             if stripped.startswith("#"):
                 comments += 1
-        return ReformatResult(
-            source=source,
-            was_valid_before=True,
-            changed=False,
-            logical_statements=counts.statements,
-            comments_preserved=comments,
-            inline_comments_split=0,
-            shell_bridges_commented=0,
-            max_indent_level=max_indent,
-            counts=counts,
-        )
+        return ReformatResult(source=source, was_valid_before=True, changed=False, logical_statements=counts.statements, comments_preserved=comments, inline_comments_split=0, shell_bridges_commented=0, max_indent_level=max_indent, counts=counts)
 
     preprocessed, bridges = isolate_shell_heredoc_bridges(normalized_source)
 
@@ -2444,22 +1946,10 @@ def reformat_source(
     comments_preserved = sum(1 for ch in chosen_chunks if ch.code.startswith("#") or bool(ch.inline_comment))
     max_ind = max(chosen_indents, default=0)
 
-    return ReformatResult(
-        source=repaired,
-        was_valid_before=(was_valid and not swallowed_code_in_comment),
-        changed=(repaired != source),
-        logical_statements=counts.statements,
-        comments_preserved=comments_preserved,
-        inline_comments_split=chosen_split_comments,
-        shell_bridges_commented=bridges,
-        max_indent_level=max_ind,
-        counts=counts,
-    )
+    return ReformatResult(source=repaired, was_valid_before=(was_valid and not swallowed_code_in_comment), changed=(repaired != source), logical_statements=counts.statements, comments_preserved=comments_preserved, inline_comments_split=chosen_split_comments, shell_bridges_commented=bridges, max_indent_level=max_ind, counts=counts)
 
 
-def reformat_file(
-    path: pathlib.Path, *, in_place: bool = True, force: bool = False, beam_width: int = 64, indent_hints: bool = True
-) -> FileStats:
+def reformat_file(path: pathlib.Path, *, in_place: bool = True, force: bool = False, beam_width: int = 64, indent_hints: bool = True) -> FileStats:
     """Repair a single Python file (in-place by default) and return :class:`FileStats`."""
     t0 = time.perf_counter()
     raw = path.read_text(encoding="utf-8")
@@ -2470,30 +1960,7 @@ def reformat_file(
         res = reformat_source(raw, filename=str(path), force=force, beam_width=beam_width, indent_hints=indent_hints)
     except ReformatterError as exc:
         elapsed = (time.perf_counter() - t0) * 1000.0
-        return FileStats(
-            path=str(path),
-            status="failed",
-            changed=False,
-            was_valid_before=False,
-            is_valid_after=False,
-            original_lines=orig_lines,
-            fixed_lines=orig_lines,
-            original_bytes=orig_bytes,
-            fixed_bytes=orig_bytes,
-            logical_statements=0,
-            comments_preserved=0,
-            inline_comments_split=0,
-            shell_bridges_commented=0,
-            max_indent_level=0,
-            functions=0,
-            classes=0,
-            loops=0,
-            conditionals=0,
-            try_blocks=0,
-            ast_nodes=0,
-            elapsed_ms=elapsed,
-            error=str(exc),
-        )
+        return FileStats(path=str(path), status="failed", changed=False, was_valid_before=False, is_valid_after=False, original_lines=orig_lines, fixed_lines=orig_lines, original_bytes=orig_bytes, fixed_bytes=orig_bytes, logical_statements=0, comments_preserved=0, inline_comments_split=0, shell_bridges_commented=0, max_indent_level=0, functions=0, classes=0, loops=0, conditionals=0, try_blocks=0, ast_nodes=0, elapsed_ms=elapsed, error=str(exc))
 
     if in_place and res.changed:
         atomic_write(path, res.source, encoding="utf-8")
@@ -2503,29 +1970,7 @@ def reformat_file(
     fixed_bytes = len(res.source.encode("utf-8"))
     status = "fixed" if res.changed else "unchanged"
 
-    return FileStats(
-        path=str(path),
-        status=status,
-        changed=res.changed,
-        was_valid_before=res.was_valid_before,
-        is_valid_after=True,
-        original_lines=orig_lines,
-        fixed_lines=fixed_lines,
-        original_bytes=orig_bytes,
-        fixed_bytes=fixed_bytes,
-        logical_statements=res.logical_statements,
-        comments_preserved=res.comments_preserved,
-        inline_comments_split=res.inline_comments_split,
-        shell_bridges_commented=res.shell_bridges_commented,
-        max_indent_level=res.max_indent_level,
-        functions=res.counts.functions,
-        classes=res.counts.classes,
-        loops=res.counts.loops,
-        conditionals=res.counts.conditionals,
-        try_blocks=res.counts.try_blocks,
-        ast_nodes=res.counts.ast_nodes,
-        elapsed_ms=elapsed,
-    )
+    return FileStats(path=str(path), status=status, changed=res.changed, was_valid_before=res.was_valid_before, is_valid_after=True, original_lines=orig_lines, fixed_lines=fixed_lines, original_bytes=orig_bytes, fixed_bytes=fixed_bytes, logical_statements=res.logical_statements, comments_preserved=res.comments_preserved, inline_comments_split=res.inline_comments_split, shell_bridges_commented=res.shell_bridges_commented, max_indent_level=res.max_indent_level, functions=res.counts.functions, classes=res.counts.classes, loops=res.counts.loops, conditionals=res.counts.conditionals, try_blocks=res.counts.try_blocks, ast_nodes=res.counts.ast_nodes, elapsed_ms=elapsed)
 
 
 def _natural_sort_key(path: pathlib.Path) -> tuple[tuple[int, int | str], ...]:
@@ -2540,9 +1985,7 @@ def _natural_sort_key(path: pathlib.Path) -> tuple[tuple[int, int | str], ...]:
     return tuple(key)
 
 
-def discover_python_files(
-    targets: Sequence[pathlib.Path], *, excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS
-) -> list[pathlib.Path]:
+def discover_python_files(targets: Sequence[pathlib.Path], *, excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS) -> list[pathlib.Path]:
     """Find naturally sorted Python files while pruning excluded subtrees early."""
     found: list[pathlib.Path] = []
     seen: set[pathlib.Path] = set()
@@ -2570,62 +2013,22 @@ def discover_python_files(
     return found
 
 
-def reformat_paths(
-    targets: Sequence[pathlib.Path],
-    *,
-    in_place: bool = True,
-    force: bool = False,
-    beam_width: int = 64,
-    indent_hints: bool = True,
-    excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS,
-) -> BatchStats:
+def reformat_paths(targets: Sequence[pathlib.Path], *, in_place: bool = True, force: bool = False, beam_width: int = 64, indent_hints: bool = True, excluded_dirs: frozenset[str] = EXCLUDED_SCAN_DIRS) -> BatchStats:
     """Process multiple files or directories and return aggregate :class:`BatchStats`."""
     files = discover_python_files(targets, excluded_dirs=excluded_dirs)
-    file_stats: list[FileStats] = [
-        reformat_file(file_path, in_place=in_place, force=force, beam_width=beam_width, indent_hints=indent_hints)
-        for file_path in files
-    ]
+    file_stats: list[FileStats] = [reformat_file(file_path, in_place=in_place, force=force, beam_width=beam_width, indent_hints=indent_hints) for file_path in files]
 
     fixed_files = sum(1 for s in file_stats if s.status == "fixed")
     unchanged_files = sum(1 for s in file_stats if s.status == "unchanged")
     failed_files = sum(1 for s in file_stats if s.status == "failed")
 
-    return BatchStats(
-        total_files=len(file_stats),
-        fixed_files=fixed_files,
-        unchanged_files=unchanged_files,
-        failed_files=failed_files,
-        original_total_lines=sum(s.original_lines for s in file_stats),
-        fixed_total_lines=sum(s.fixed_lines for s in file_stats),
-        original_total_bytes=sum(s.original_bytes for s in file_stats),
-        fixed_total_bytes=sum(s.fixed_bytes for s in file_stats),
-        total_logical_statements=sum(s.logical_statements for s in file_stats),
-        total_comments_preserved=sum(s.comments_preserved for s in file_stats),
-        total_inline_comments_split=sum(s.inline_comments_split for s in file_stats),
-        total_shell_bridges_commented=sum(s.shell_bridges_commented for s in file_stats),
-        max_indent_observed=max((s.max_indent_level for s in file_stats), default=0),
-        total_functions=sum(s.functions for s in file_stats),
-        total_classes=sum(s.classes for s in file_stats),
-        total_loops=sum(s.loops for s in file_stats),
-        total_conditionals=sum(s.conditionals for s in file_stats),
-        total_try_blocks=sum(s.try_blocks for s in file_stats),
-        total_ast_nodes=sum(s.ast_nodes for s in file_stats),
-        total_elapsed_ms=sum(s.elapsed_ms for s in file_stats),
-        files=tuple(file_stats),
-    )
+    return BatchStats(total_files=len(file_stats), fixed_files=fixed_files, unchanged_files=unchanged_files, failed_files=failed_files, original_total_lines=sum(s.original_lines for s in file_stats), fixed_total_lines=sum(s.fixed_lines for s in file_stats), original_total_bytes=sum(s.original_bytes for s in file_stats), fixed_total_bytes=sum(s.fixed_bytes for s in file_stats), total_logical_statements=sum(s.logical_statements for s in file_stats), total_comments_preserved=sum(s.comments_preserved for s in file_stats), total_inline_comments_split=sum(s.inline_comments_split for s in file_stats), total_shell_bridges_commented=sum(s.shell_bridges_commented for s in file_stats), max_indent_observed=max((s.max_indent_level for s in file_stats), default=0), total_functions=sum(s.functions for s in file_stats), total_classes=sum(s.classes for s in file_stats), total_loops=sum(s.loops for s in file_stats), total_conditionals=sum(s.conditionals for s in file_stats), total_try_blocks=sum(s.try_blocks for s in file_stats), total_ast_nodes=sum(s.ast_nodes for s in file_stats), total_elapsed_ms=sum(s.elapsed_ms for s in file_stats), files=tuple(file_stats))
 
 
 def format_stats_report(stats: BatchStats, *, dry_run: bool = False) -> str:
     """Format a human-readable summary table and aggregate statistics report."""
     mode_label = "DRY-RUN (no files written)" if dry_run else "IN-PLACE"
-    header = (
-        f"Python Indentation Autofixer Report [{mode_label}]\n"
-        + "=" * 92
-        + "\n"
-        + f"{'File':<18} {'Status':<10} {'Lines':>11} {'Bytes':>15} "
-        + f"{'Stmts':>6} {'Cmts':>5} {'MaxInd':>6} {'AST':>6} {'Time(ms)':>9}\n"
-        + "-" * 92
-    )
+    header = (f"Python Indentation Autofixer Report [{mode_label}]\n" + "=" * 92 + "\n" + f"{'File':<18} {'Status':<10} {'Lines':>11} {'Bytes':>15} " + f"{'Stmts':>6} {'Cmts':>5} {'MaxInd':>6} {'AST':>6} {'Time(ms)':>9}\n" + "-" * 92)
     rows: list[str] = [header]
 
     for fs in stats.files:
@@ -2634,35 +2037,16 @@ def format_stats_report(stats: BatchStats, *, dry_run: bool = False) -> str:
             name = name[:14] + "..."
         lines_col = f"{fs.original_lines}->{fs.fixed_lines}"
         bytes_col = f"{fs.original_bytes}->{fs.fixed_bytes}"
-        rows.append(
-            f"{name:<18} {fs.status:<10} {lines_col:>11} {bytes_col:>15} "
-            f"{fs.logical_statements:>6} {fs.comments_preserved:>5} "
-            f"{fs.max_indent_level:>6} {fs.ast_nodes:>6} {fs.elapsed_ms:>9.2f}"
-        )
+        rows.append(f"{name:<18} {fs.status:<10} {lines_col:>11} {bytes_col:>15} " f"{fs.logical_statements:>6} {fs.comments_preserved:>5} " f"{fs.max_indent_level:>6} {fs.ast_nodes:>6} {fs.elapsed_ms:>9.2f}")
         if fs.error:
             rows.append(f"  ERROR: {fs.error}")
 
     rows.append("-" * 92)
     tot_lines = f"{stats.original_total_lines}->{stats.fixed_total_lines}"
     tot_bytes = f"{stats.original_total_bytes}->{stats.fixed_total_bytes}"
-    rows.append(
-        f"{'TOTAL':<18} {f'{stats.fixed_files}/{stats.total_files} fixed':<10} "
-        f"{tot_lines:>11} {tot_bytes:>15} "
-        f"{stats.total_logical_statements:>6} {stats.total_comments_preserved:>5} "
-        f"{stats.max_indent_observed:>6} {stats.total_ast_nodes:>6} "
-        f"{stats.total_elapsed_ms:>9.2f}"
-    )
+    rows.append(f"{'TOTAL':<18} {f'{stats.fixed_files}/{stats.total_files} fixed':<10} " f"{tot_lines:>11} {tot_bytes:>15} " f"{stats.total_logical_statements:>6} {stats.total_comments_preserved:>5} " f"{stats.max_indent_observed:>6} {stats.total_ast_nodes:>6} " f"{stats.total_elapsed_ms:>9.2f}")
     rows.append("=" * 92)
-    rows.append(
-        "Summary: "
-        f"files={stats.total_files} (fixed={stats.fixed_files}, "
-        f"unchanged={stats.unchanged_files}, failed={stats.failed_files}), "
-        f"inline_comments_recovered={stats.total_inline_comments_split}, "
-        f"shell_bridges_commented={stats.total_shell_bridges_commented}, "
-        f"functions={stats.total_functions}, classes={stats.total_classes}, "
-        f"loops={stats.total_loops}, conditionals={stats.total_conditionals}, "
-        f"try_blocks={stats.total_try_blocks}"
-    )
+    rows.append("Summary: " f"files={stats.total_files} (fixed={stats.fixed_files}, " f"unchanged={stats.unchanged_files}, failed={stats.failed_files}), " f"inline_comments_recovered={stats.total_inline_comments_split}, " f"shell_bridges_commented={stats.total_shell_bridges_commented}, " f"functions={stats.total_functions}, classes={stats.total_classes}, " f"loops={stats.total_loops}, conditionals={stats.total_conditionals}, " f"try_blocks={stats.total_try_blocks}")
     return "\n".join(rows)
 
 
@@ -2679,50 +2063,17 @@ def _positive_int(value: str) -> int:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build the standard-library argparse command-line interface."""
-    parser = argparse.ArgumentParser(
-        description=("Reconstruct missing newlines and 4-space indentation in broken Python files.")
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=pathlib.Path,
-        help="Python files or directories; defaults to a recursive scan of the current directory.",
-    )
-    parser.add_argument(
-        "--dry-run", "--check", action="store_true", help="Analyze and report changes without writing files."
-    )
+    parser = argparse.ArgumentParser(description=("Reconstruct missing newlines and 4-space indentation in broken Python files."))
+    parser.add_argument("paths", nargs="*", type=pathlib.Path, help="Python files or directories; defaults to a recursive scan of the current directory.")
+    parser.add_argument("--dry-run", "--check", action="store_true", help="Analyze and report changes without writing files.")
     parser.add_argument("--force", action="store_true", help="Re-infer indentation even when a file already compiles.")
-    parser.add_argument(
-        "--beam-width",
-        type=_positive_int,
-        default=64,
-        metavar="N",
-        help="Beam width for dataflow-guided indentation search (default: 64).",
-    )
+    parser.add_argument("--beam-width", type=_positive_int, default=64, metavar="N", help="Beam width for dataflow-guided indentation search (default: 64).")
     parser.add_argument("--json", dest="json_output", action="store_true", help="Output batch statistics as JSON.")
     hint_group = parser.add_mutually_exclusive_group()
-    hint_group.add_argument(
-        "--indent-hints",
-        dest="indent_hints",
-        action="store_true",
-        default=argparse.SUPPRESS,
-        help="Use retained source indentation as a weak search hint.",
-    )
-    hint_group.add_argument(
-        "--no-indent-hints",
-        dest="indent_hints",
-        action="store_false",
-        default=argparse.SUPPRESS,
-        help="Ignore retained source indentation during inference.",
-    )
+    hint_group.add_argument("--indent-hints", dest="indent_hints", action="store_true", default=argparse.SUPPRESS, help="Use retained source indentation as a weak search hint.")
+    hint_group.add_argument("--no-indent-hints", dest="indent_hints", action="store_false", default=argparse.SUPPRESS, help="Ignore retained source indentation during inference.")
     parser.set_defaults(indent_hints=True)
-    parser.add_argument(
-        "--exclude-dir",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="Also skip this directory name during recursive scans; may be repeated.",
-    )
+    parser.add_argument("--exclude-dir", action="append", default=[], metavar="NAME", help="Also skip this directory name during recursive scans; may be repeated.")
     return parser
 
 
@@ -2745,14 +2096,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
 
     excluded_dirs = EXCLUDED_SCAN_DIRS | frozenset(args.exclude_dir)
-    stats = reformat_paths(
-        target_paths,
-        in_place=not args.dry_run,
-        force=args.force,
-        beam_width=args.beam_width,
-        indent_hints=args.indent_hints,
-        excluded_dirs=excluded_dirs,
-    )
+    stats = reformat_paths(target_paths, in_place=not args.dry_run, force=args.force, beam_width=args.beam_width, indent_hints=args.indent_hints, excluded_dirs=excluded_dirs)
     if args.json_output:
         print(json.dumps(asdict(stats), indent=2))
     else:

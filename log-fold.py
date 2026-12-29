@@ -41,6 +41,7 @@ import sys
 import time
 from typing import Any, Iterator, Optional
 import os
+# fmt: off
 
 # ---------------------------------------------------------------------------
 # Constants / defaults
@@ -66,11 +67,7 @@ PATH_RE = re.compile(r"(?:/[\w.\-]+)+/?")
 QUOTED_RE = re.compile(r"""(['"])(?:(?!\1).)*\1""")
 NUM_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
 # Common timestamp patterns (ISO, common syslog, etc.)
-TS_RE = re.compile(
-    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
-    r"|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b"
-    r"|\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b"
-)
+TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b" r"|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b" r"|\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b")
 
 
 def mask_token(token: str, keep: set[str]) -> str:
@@ -155,15 +152,7 @@ def extract_from_logfmt(line: str) -> tuple[str, dict]:
 # ---------------------------------------------------------------------------
 
 # JSON
-TIMESTAMP_OR_LEVEL_START = re.compile(
-    r"^(?:"
-    r"\d{4}-\d{2}-\d{2}"
-    r"|\[?\d{2}:\d{2}:\d{2}"
-    r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b"
-    r"|(?:DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL|TRACE)\b"
-    r"|\{"
-    r")"
-)
+TIMESTAMP_OR_LEVEL_START = re.compile(r"^(?:" r"\d{4}-\d{2}-\d{2}" r"|\[?\d{2}:\d{2}:\d{2}" r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b" r"|(?:DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL|TRACE)\b" r"|\{" r")")
 
 
 def join_multiline(lines: Iterator[str], max_join: int = 40) -> Iterator[str]:
@@ -205,15 +194,7 @@ class Template:
         return " ".join(self.tokens)
 
     def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "template": self.pattern(),
-            "count": self.count,
-            "first": self.first_ts,
-            "last": self.last_ts,
-            "first_raw": self.first_raw,
-            "last_raw": self.last_raw,
-        }
+        return {"id": self.id, "template": self.pattern(), "count": self.count, "first": self.first_ts, "last": self.last_ts, "first_raw": self.first_raw, "last_raw": self.last_raw}
 
 
 class Node:
@@ -227,14 +208,7 @@ class Node:
 
 
 class Drain:
-    def __init__(
-        self,
-        depth: int = DEFAULT_DEPTH,
-        sim_th: float = DEFAULT_SIM_TH,
-        max_children: int = DEFAULT_MAX_CHILDREN,
-        max_templates: int = DEFAULT_MAX_TEMPLATES,
-        keep_tokens: Optional[set[str]] = None,
-    ) -> None:
+    def __init__(self, depth: int = DEFAULT_DEPTH, sim_th: float = DEFAULT_SIM_TH, max_children: int = DEFAULT_MAX_CHILDREN, max_templates: int = DEFAULT_MAX_TEMPLATES, keep_tokens: Optional[set[str]] = None) -> None:
         self.depth = depth
         self.sim_th = sim_th
         self.max_children = max_children
@@ -390,9 +364,7 @@ class Config:
     save_baseline: Optional[Path] = None
 
 
-def process_line(
-    line: str, drain: Drain, cfg: Config, seen_templates: set[int], baseline: Optional[set[str]] = None
-) -> Optional[Template]:
+def process_line(line: str, drain: Drain, cfg: Config, seen_templates: set[int], baseline: Optional[set[str]] = None) -> Optional[Template]:
     if len(line) > cfg.truncate:
         line = line[: cfg.truncate] + "…"
 
@@ -474,28 +446,19 @@ def render_json(templates: list[Template]) -> str:
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        prog="logfold", description="Collapse repeated log lines into templates (streaming capable)"
-    )
+    p = argparse.ArgumentParser(prog="logfold", description="Collapse repeated log lines into templates (streaming capable)")
     p.add_argument("files", nargs="*", help="Log files (default: stdin)")
     p.add_argument("-s", "--stream", action="store_true", help="Streaming mode (online)")
     p.add_argument("-a", "--alert-on", choices=["new-template"], help="Emit alerts for new templates to stderr")
     p.add_argument("-d", "--diff", type=Path, metavar="BASELINE", help="Baseline .fold.json for new-template detection")
     p.add_argument("-S", "--save-baseline", type=Path, metavar="OUT", help="Write final template set as baseline")
-    p.add_argument(
-        "-e", "--exit-after", type=float, metavar="SECS", help="Exit after N seconds (useful with -f streams)"
-    )
+    p.add_argument("-e", "--exit-after", type=float, metavar="SECS", help="Exit after N seconds (useful with -f streams)")
     p.add_argument("-j", "--json", action="store_true", help="JSON output")
     p.add_argument("-n", "--no-join", action="store_true", help="Disable multi-line joining")
     p.add_argument("-m", "--max-templates", type=int, default=DEFAULT_MAX_TEMPLATES)
     p.add_argument("-D", "--depth", type=int, default=DEFAULT_DEPTH)
     p.add_argument("-i", "--sim", type=float, default=DEFAULT_SIM_TH, dest="sim_th")
-    p.add_argument(
-        "-k",
-        "--keep-tokens",
-        default=",".join(sorted(KEEP_TOKENS)),
-        help="Comma-separated tokens that must never be masked",
-    )
+    p.add_argument("-k", "--keep-tokens", default=",".join(sorted(KEEP_TOKENS)), help="Comma-separated tokens that must never be masked")
     p.add_argument("-t", "--truncate", type=int, default=DEFAULT_TRUNCATE, help="Max line length")
     p.add_argument("-N", "--no-examples", action="store_true", help="Do not show example raw lines")
     return p.parse_args(argv)
@@ -539,21 +502,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
 
     keep = {t.strip().upper() for t in args.keep_tokens.split(",") if t.strip()}
-    cfg = Config(
-        depth=args.depth,
-        sim_th=args.sim_th,
-        max_templates=args.max_templates,
-        keep_tokens=keep,
-        truncate=args.truncate,
-        join_multiline=not args.no_join,
-        stream=args.stream,
-        alert_on_new=args.alert_on == "new-template",
-        json_out=args.json,
-        keep_first_last=not args.no_examples,
-        exit_after=args.exit_after,
-        baseline_path=args.diff,
-        save_baseline=args.save_baseline,
-    )
+    cfg = Config(depth=args.depth, sim_th=args.sim_th, max_templates=args.max_templates, keep_tokens=keep, truncate=args.truncate, join_multiline=not args.no_join, stream=args.stream, alert_on_new=args.alert_on == "new-template", json_out=args.json, keep_first_last=not args.no_examples, exit_after=args.exit_after, baseline_path=args.diff, save_baseline=args.save_baseline)
 
     baseline: Optional[set[str]] = None
     if cfg.baseline_path:
@@ -576,9 +525,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         yield from fh
 
     start = time.monotonic()
-    records = (
-        join_multiline(line_source(), cfg.max_join) if cfg.join_multiline else (ln.rstrip("\n") for ln in line_source())
-    )
+    records = (join_multiline(line_source(), cfg.max_join) if cfg.join_multiline else (ln.rstrip("\n") for ln in line_source()))
 
     try:
         for rec in records:

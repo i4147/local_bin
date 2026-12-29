@@ -17,6 +17,7 @@ import sys
 import tempfile
 from typing import Any, TextIO
 import unicodedata
+# fmt: off
 
 try:
     from wcwidth import wcswidth as _wcswidth
@@ -34,10 +35,7 @@ def _width(text: str) -> int:
 
     # Fallback for environments without wcwidth. Install wcwidth for more
     # accurate handling of emoji and other extended grapheme sequences.
-    return sum(
-        0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
-        for char in text
-    )
+    return sum(0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1 for char in text)
 
 
 def _stringify(value: Any) -> str:
@@ -205,11 +203,7 @@ def _pad(text: str, width: int, alignment: str) -> str:
 
 
 def _table_line(cells: Sequence[str], widths: Sequence[int], alignments: Sequence[str]) -> str:
-    return (
-        "| "
-        + " | ".join(_pad(cell, width, alignment) for cell, width, alignment in zip(cells, widths, alignments))
-        + " |"
-    )
+    return ("| " + " | ".join(_pad(cell, width, alignment) for cell, width, alignment in zip(cells, widths, alignments)) + " |")
 
 
 def _separator(widths: Sequence[int], alignments: Sequence[str]) -> str:
@@ -225,15 +219,7 @@ def _separator(widths: Sequence[int], alignments: Sequence[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
-def render(
-    rows: Iterable[Mapping[str, Any] | Sequence[Any]],
-    columns: Sequence[Any] | None = None,
-    *,
-    align: Mapping[Any, str] | None = None,
-    escape: bool = True,
-    max_width: int | None = None,
-    truncate_marker: str = "…",
-) -> str:
+def render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[Any] | None = None, *, align: Mapping[Any, str] | None = None, escape: bool = True, max_width: int | None = None, truncate_marker: str = "…") -> str:
     """Render rows as a Markdown table.
 
     When columns are omitted, keys are taken from the first mapping row.
@@ -270,17 +256,9 @@ def render(
     alignments = [explicit_align.get(column, _infer_alignment(values)) for column, values in zip(columns, raw_columns)]
 
     headers = [_cell(column, escape=escape, max_width=max_width, marker=truncate_marker) for column in columns]
-    rendered_rows = [
-        [
-            _cell(value, escape=escape, max_width=max_width, marker=truncate_marker)
-            for value in _row_values(row, columns)
-        ]
-        for row in materialized
-    ]
+    rendered_rows = [[_cell(value, escape=escape, max_width=max_width, marker=truncate_marker) for value in _row_values(row, columns)] for row in materialized]
 
-    widths = [
-        max(3, _width(headers[index]), *(_width(row[index]) for row in rendered_rows)) for index in range(len(columns))
-    ]
+    widths = [max(3, _width(headers[index]), *(_width(row[index]) for row in rendered_rows)) for index in range(len(columns))]
 
     lines = [_table_line(headers, widths, ["left"] * len(columns)), _separator(widths, alignments)]
     lines.extend(_table_line(row, widths, alignments) for row in rendered_rows)
@@ -336,18 +314,7 @@ def _schema_type(value: Any) -> str:
     return "string"
 
 
-def _write_streaming_table(
-    rows: Iterable[Mapping[str, Any]],
-    output: TextIO,
-    *,
-    requested_columns: list[str] | None,
-    align: Mapping[str, str],
-    escape: bool,
-    max_width: int | None,
-    truncate_marker: str,
-    sample: int | None,
-    show_schema: bool,
-) -> None:
+def _write_streaming_table(rows: Iterable[Mapping[str, Any]], output: TextIO, *, requested_columns: list[str] | None, align: Mapping[str, str], escape: bool, max_width: int | None, truncate_marker: str, sample: int | None, show_schema: bool) -> None:
 
     schema: dict[str, set[str]] = {}
     columns = requested_columns
@@ -389,13 +356,8 @@ def _write_streaming_table(
             return
 
         headers = [_cell(name, escape=escape, max_width=max_width, marker=truncate_marker) for name in columns]
-        width_values = [
-            max(width_values[index] if index < len(width_values) else 0, 3, _width(header))
-            for index, header in enumerate(headers)
-        ]
-        alignments = [
-            align.get(column, _infer_alignment(alignment_values[index])) for index, column in enumerate(columns)
-        ]
+        width_values = [max(width_values[index] if index < len(width_values) else 0, 3, _width(header)) for index, header in enumerate(headers)]
+        alignments = [align.get(column, _infer_alignment(alignment_values[index])) for index, column in enumerate(columns)]
 
         print(_table_line(headers, width_values, ["left"] * len(columns)), file=output)
         print(_separator(width_values, alignments), file=output)
@@ -438,26 +400,12 @@ def _collect_inputs(paths: Sequence[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(
-        prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table."
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=[],
-        help="JSON/JSONL files or directories (default: current directory, recursive); '-' reads stdin",
-    )
+    parser = argparse.ArgumentParser(prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table.")
+    parser.add_argument("paths", nargs="*", default=[], help="JSON/JSONL files or directories (default: current directory, recursive); '-' reads stdin")
     parser.add_argument("--input", "-i", default=argparse.SUPPRESS, help="input path, or - for stdin")
     parser.add_argument("-f", "--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")
     parser.add_argument("-c", "--columns", help="comma-separated column names; default: keys from the first row")
-    parser.add_argument(
-        "-a",
-        "--align",
-        action="append",
-        default=[],
-        metavar="COLUMN=ALIGNMENT",
-        help="override alignment (left, right, or center); may be repeated",
-    )
+    parser.add_argument("-a", "--align", action="append", default=[], metavar="COLUMN=ALIGNMENT", help="override alignment (left, right, or center); may be repeated")
     parser.add_argument("-m", "--max-width", type=int, help="truncate cells to this display width")
     parser.add_argument("-t", "--truncate-marker", default="…", help="marker appended to truncated cells")
     parser.add_argument("-s", "--sample", type=int, help="include only the first N rows in the table")
@@ -487,9 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     failed = False
     for path in sources:
-        input_format = args.format or (
-            "jsonl" if path != "-" and Path(path).suffix.lower() in {".jsonl", ".ndjson"} else "json"
-        )
+        input_format = args.format or ("jsonl" if path != "-" and Path(path).suffix.lower() in {".jsonl", ".ndjson"} else "json")
 
         try:
             if path == "-":
@@ -501,17 +447,7 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 rows = _jsonl_rows(stream) if input_format == "jsonl" else _json_rows(stream)
-                _write_streaming_table(
-                    rows,
-                    sys.stdout,
-                    requested_columns=args.columns.split(",") if args.columns else None,
-                    align=align,
-                    escape=not args.no_escape,
-                    max_width=args.max_width,
-                    truncate_marker=args.truncate_marker,
-                    sample=args.sample,
-                    show_schema=args.schema,
-                )
+                _write_streaming_table(rows, sys.stdout, requested_columns=args.columns.split(",") if args.columns else None, align=align, escape=not args.no_escape, max_width=args.max_width, truncate_marker=args.truncate_marker, sample=args.sample, show_schema=args.schema)
             finally:
                 if should_close:
                     stream.close()

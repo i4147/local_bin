@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tomllib
 from typing import Any
+# fmt: off
 
 SNAPSHOT_VERSION: int = 1
 EFFECTS_VERSION: str = "v1"
@@ -31,63 +32,11 @@ MAX_GIT_INCLUDE_DEPTH: int = 10
 
 # Curated, deliberately conservative starter catalog. Extend and review this
 # table as product knowledge grows; unknown keys are never assigned guessed effects.
-EFFECTS: dict[str, tuple[str, str]] = {
-    "user.signingkey": ("behavioral", "Commits may be signed with a different key; signature checks can fail."),
-    "commit.gpgsign": ("behavioral", "Commits may be signed on one machine but not the other."),
-    "core.autocrlf": ("behavioral", "Git may convert line endings differently, causing checkout or diff churn."),
-    "pull.rebase": ("behavioral", "Pulls may rebase on one machine and merge on the other."),
-    "init.defaultbranch": ("behavioral", "New repositories may use different initial branch names."),
-    "core.editor": ("behavioral", "Git may launch a different editor."),
-    "index-url": ("behavioral", "Packages may resolve from different Python package indexes."),
-    "extra-index-url": ("behavioral", "Package lookup may include a different Python package index."),
-    "addopts": ("behavioral", "Pytest may enable different options, plugins, or marker validation."),
-    "pythonhashseed": ("behavioral", "Hash randomization differs; ordering-dependent bugs may be masked or exposed."),
-    "pythonpath": ("behavioral", "Python may import modules from different paths."),
-    "tz": ("behavioral", "Programs may observe different local time zones."),
-    "lang": ("behavioral", "Programs may use different locale and character encoding behavior."),
-    "lc_all": ("behavioral", "Programs may use different locale and character encoding behavior."),
-    "no_color": ("cosmetic", "Colorized output may be disabled."),
-    "http_proxy": ("behavioral", "HTTP requests may use a different proxy."),
-    "https_proxy": ("behavioral", "HTTPS requests may use a different proxy."),
-    "all_proxy": ("behavioral", "Network requests may use a different proxy."),
-    "no_proxy": ("behavioral", "A different set of hosts may bypass the proxy."),
-    "ruff.line-length": ("behavioral", "Ruff may report different lint or format results."),
-    "ruff.target-version": ("behavioral", "Ruff may apply different Python syntax rules."),
-    "mypy.python_version": ("behavioral", "Mypy may check against a different Python version."),
-    "black.line-length": ("behavioral", "Black may format code differently."),
-    "docker.context": ("behavioral", "Docker commands may target a different context."),
-    "docker.currentcontext": ("behavioral", "Docker commands may target a different context."),
-}
+EFFECTS: dict[str, tuple[str, str]] = {"user.signingkey": ("behavioral", "Commits may be signed with a different key; signature checks can fail."), "commit.gpgsign": ("behavioral", "Commits may be signed on one machine but not the other."), "core.autocrlf": ("behavioral", "Git may convert line endings differently, causing checkout or diff churn."), "pull.rebase": ("behavioral", "Pulls may rebase on one machine and merge on the other."), "init.defaultbranch": ("behavioral", "New repositories may use different initial branch names."), "core.editor": ("behavioral", "Git may launch a different editor."), "index-url": ("behavioral", "Packages may resolve from different Python package indexes."), "extra-index-url": ("behavioral", "Package lookup may include a different Python package index."), "addopts": ("behavioral", "Pytest may enable different options, plugins, or marker validation."), "pythonhashseed": ("behavioral", "Hash randomization differs; ordering-dependent bugs may be masked or exposed."), "pythonpath": ("behavioral", "Python may import modules from different paths."), "tz": ("behavioral", "Programs may observe different local time zones."), "lang": ("behavioral", "Programs may use different locale and character encoding behavior."), "lc_all": ("behavioral", "Programs may use different locale and character encoding behavior."), "no_color": ("cosmetic", "Colorized output may be disabled."), "http_proxy": ("behavioral", "HTTP requests may use a different proxy."), "https_proxy": ("behavioral", "HTTPS requests may use a different proxy."), "all_proxy": ("behavioral", "Network requests may use a different proxy."), "no_proxy": ("behavioral", "A different set of hosts may bypass the proxy."), "ruff.line-length": ("behavioral", "Ruff may report different lint or format results."), "ruff.target-version": ("behavioral", "Ruff may apply different Python syntax rules."), "mypy.python_version": ("behavioral", "Mypy may check against a different Python version."), "black.line-length": ("behavioral", "Black may format code differently."), "docker.context": ("behavioral", "Docker commands may target a different context."), "docker.currentcontext": ("behavioral", "Docker commands may target a different context.")}
 
-SECRET_KEY_RE = re.compile(
-    r"(password|passwd|token|secret|api[_-]?key|private[_-]?key|" r"credential|authorization|access[_-]?key)",
-    re.IGNORECASE,
-)
-SECRET_VALUE_RE = re.compile(
-    r"(?i)(https?://[^/\s:@]+:[^@\s/]+@|"
-    r"\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|"
-    r"AKIA[0-9A-Z]{16})\b)"
-)
-ENV_KEYS: set[str] = {
-    "PYTHONHASHSEED",
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "TZ",
-    "LANG",
-    "LC_ALL",
-    "NO_COLOR",
-    "PIP_INDEX_URL",
-    "PIP_EXTRA_INDEX_URL",
-    "PIP_CONFIG_FILE",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_SSH",
-    "GIT_SSL_NO_VERIFY",
-}
+SECRET_KEY_RE = re.compile(r"(password|passwd|token|secret|api[_-]?key|private[_-]?key|" r"credential|authorization|access[_-]?key)", re.IGNORECASE)
+SECRET_VALUE_RE = re.compile(r"(?i)(https?://[^/\s:@]+:[^@\s/]+@|" r"\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|" r"AKIA[0-9A-Z]{16})\b)")
+ENV_KEYS: set[str] = {"PYTHONHASHSEED", "PYTHONPATH", "PYTHONHOME", "TZ", "LANG", "LC_ALL", "NO_COLOR", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CONFIG_FILE", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_SSH", "GIT_SSL_NO_VERIFY"}
 
 
 def redact(key: str, value: Any) -> Any:
@@ -214,9 +163,7 @@ def xdg_config(home: Path) -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
 
 
-def source(
-    path: Path, label: str, parser: str, *, selector: tuple[str, ...] | None = None, active: bool = True
-) -> dict[str, Any]:
+def source(path: Path, label: str, parser: str, *, selector: tuple[str, ...] | None = None, active: bool = True) -> dict[str, Any]:
     exists = path.is_file()
     values: dict[str, str] = {}
     if exists:
@@ -232,13 +179,7 @@ def source(
             values = shell_values(path)
         elif parser == "environment":
             values = environment_file_values(path)
-    return {
-        "label": label,
-        "exists": exists,
-        "mode": (path.stat().st_mode & 0o777) if exists else None,
-        "active": active,
-        "values": {k: redact(k, v) for k, v in values.items()},
-    }
+    return {"label": label, "exists": exists, "mode": (path.stat().st_mode & 0o777) if exists else None, "active": active, "values": {k: redact(k, v) for k, v in values.items()}}
 
 
 def environment_file_values(path: Path) -> dict[str, str]:
@@ -262,14 +203,7 @@ def git_effective(home: Path, repo: Path) -> dict[str, str]:
     env["XDG_CONFIG_HOME"] = str(xdg_config(home))
     env["GIT_CONFIG_NOSYSTEM"] = env.get("GIT_CONFIG_NOSYSTEM", "0")
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo), "config", "--null", "--list"],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=5,
-        )
+        proc = subprocess.run(["git", "-C", str(repo), "config", "--null", "--list"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=5)
         if proc.returncode:
             return {}
         chunks = proc.stdout.decode("utf-8", "replace").split("\0")
@@ -288,28 +222,11 @@ def git_effective(home: Path, repo: Path) -> dict[str, str]:
 
 def git_sources(home: Path, repo: Path) -> list[dict[str, Any]]:
     # These are informative source-presence entries; effective values come from Git.
-    paths = [
-        (Path("/etc/gitconfig"), "system"),
-        (home / ".gitconfig", "global"),
-        (xdg_config(home) / "git" / "config", "global"),
-        (repo / ".git" / "config", "repo"),
-    ]
+    paths = [(Path("/etc/gitconfig"), "system"), (home / ".gitconfig", "global"), (xdg_config(home) / "git" / "config", "global"), (repo / ".git" / "config", "repo")]
     entries = []
     for path, label in paths:
-        entries.append({
-            "label": label,
-            "exists": path.is_file(),
-            "mode": (path.stat().st_mode & 0o777) if path.is_file() else None,
-            "active": True,
-            "values": {},
-        })
-    entries.append({
-        "label": "effective (Git include/includeIf resolution)",
-        "exists": True,
-        "mode": None,
-        "active": True,
-        "values": git_effective(home, repo),
-    })
+        entries.append({"label": label, "exists": path.is_file(), "mode": (path.stat().st_mode & 0o777) if path.is_file() else None, "active": True, "values": {}})
+    entries.append({"label": "effective (Git include/includeIf resolution)", "exists": True, "mode": None, "active": True, "values": git_effective(home, repo)})
     return entries
 
 
@@ -320,67 +237,27 @@ def capture_tool_sources(tool: str, home: Path, repo: Path) -> list[dict[str, An
     if tool == "git":
         return git_sources(home, repo)
     if tool == "uv":
-        return [
-            source(cfg / "uv" / "uv.toml", "user", "toml"),
-            source(pyproject, "project", "toml", selector=("tool", "uv")),
-        ]
+        return [source(cfg / "uv" / "uv.toml", "user", "toml"), source(pyproject, "project", "toml", selector=("tool", "uv"))]
     if tool == "ruff":
-        return [
-            source(cfg / "ruff" / "ruff.toml", "user", "toml"),
-            source(home / ".config" / "ruff.toml", "user", "toml"),
-            source(pyproject, "project", "toml", selector=("tool", "ruff")),
-        ]
+        return [source(cfg / "ruff" / "ruff.toml", "user", "toml"), source(home / ".config" / "ruff.toml", "user", "toml"), source(pyproject, "project", "toml", selector=("tool", "ruff"))]
     if tool == "pytest":
-        return [
-            source(home / ".pytest.ini", "user", "ini"),
-            source(cfg / "pytest" / "pytest.ini", "user", "ini"),
-            source(repo / "pytest.ini", "project", "ini"),
-            source(pyproject, "project", "toml", selector=("tool", "pytest", "ini_options")),
-            source(repo / "tox.ini", "project", "ini"),
-        ]
+        return [source(home / ".pytest.ini", "user", "ini"), source(cfg / "pytest" / "pytest.ini", "user", "ini"), source(repo / "pytest.ini", "project", "ini"), source(pyproject, "project", "toml", selector=("tool", "pytest", "ini_options")), source(repo / "tox.ini", "project", "ini")]
     if tool == "pip":
-        return [
-            source(Path("/etc/pip.conf"), "system", "ini"),
-            source(home / ".pip" / "pip.conf", "user", "ini"),
-            source(cfg / "pip" / "pip.conf", "user", "ini"),
-        ]
+        return [source(Path("/etc/pip.conf"), "system", "ini"), source(home / ".pip" / "pip.conf", "user", "ini"), source(cfg / "pip" / "pip.conf", "user", "ini")]
     if tool == "poetry":
-        return [
-            source(cfg / "pypoetry" / "config.toml", "user", "toml"),
-            source(pyproject, "project", "toml", selector=("tool", "poetry")),
-        ]
+        return [source(cfg / "pypoetry" / "config.toml", "user", "toml"), source(pyproject, "project", "toml", selector=("tool", "poetry"))]
     if tool == "mypy":
-        return [
-            source(home / ".mypy.ini", "user", "ini"),
-            source(home / "mypy.ini", "user", "ini"),
-            source(repo / "mypy.ini", "project", "ini"),
-            source(pyproject, "project", "toml", selector=("tool", "mypy")),
-        ]
+        return [source(home / ".mypy.ini", "user", "ini"), source(home / "mypy.ini", "user", "ini"), source(repo / "mypy.ini", "project", "ini"), source(pyproject, "project", "toml", selector=("tool", "mypy"))]
     if tool == "black":
-        return [
-            source(cfg / "black" / "black.toml", "user", "toml"),
-            source(pyproject, "project", "toml", selector=("tool", "black")),
-        ]
+        return [source(cfg / "black" / "black.toml", "user", "toml"), source(pyproject, "project", "toml", selector=("tool", "black"))]
     if tool == "coverage":
-        return [
-            source(home / ".coveragerc", "user", "ini"),
-            source(repo / ".coveragerc", "project", "ini"),
-            source(pyproject, "project", "toml", selector=("tool", "coverage")),
-        ]
+        return [source(home / ".coveragerc", "user", "ini"), source(repo / ".coveragerc", "project", "ini"), source(pyproject, "project", "toml", selector=("tool", "coverage"))]
     if tool == "docker":
-        return [
-            source(cfg / "docker" / "config.json", "user", "json"),
-            source(Path("/etc/docker/daemon.json"), "system", "json"),
-        ]
+        return [source(cfg / "docker" / "config.json", "user", "json"), source(Path("/etc/docker/daemon.json"), "system", "json")]
     if tool == "ssh":
         return [source(Path("/etc/ssh/ssh_config"), "system", "ssh"), source(home / ".ssh" / "config", "user", "ssh")]
     if tool == "shell":
-        return [
-            source(home / ".bashrc", "user", "shell"),
-            source(home / ".zshrc", "user", "shell"),
-            source(home / ".config" / "fish" / "config.fish", "user", "shell"),
-            source(Path("/etc/environment"), "system", "environment"),
-        ]
+        return [source(home / ".bashrc", "user", "shell"), source(home / ".zshrc", "user", "shell"), source(home / ".config" / "fish" / "config.fish", "user", "shell"), source(Path("/etc/environment"), "system", "environment")]
     if tool == "editor":
         # Conservative settings-only extraction from Vim files.
         result = []
@@ -402,35 +279,14 @@ def capture_tool_sources(tool: str, home: Path, repo: Path) -> list[dict[str, An
             for item in sorted(enabled.iterdir()):
                 if item.is_symlink() or item.is_file():
                     values[item.name] = "enabled"
-        return [
-            {"label": "user enabled units", "exists": enabled.exists(), "mode": None, "active": True, "values": values}
-        ]
+        return [{"label": "user enabled units", "exists": enabled.exists(), "mode": None, "active": True, "values": values}]
     return []
 
 
 def capture(args: argparse.Namespace) -> dict[str, Any]:
     home = Path(args.home).expanduser().resolve() if args.home else Path.home().resolve()
     repo = project_root(args)
-    tools = (
-        args.tool.split(",")
-        if args.tool
-        else [
-            "git",
-            "uv",
-            "pytest",
-            "ruff",
-            "pip",
-            "poetry",
-            "mypy",
-            "black",
-            "coverage",
-            "docker",
-            "ssh",
-            "shell",
-            "editor",
-            "systemd",
-        ]
-    )
+    tools = (args.tool.split(",") if args.tool else ["git", "uv", "pytest", "ruff", "pip", "poetry", "mypy", "black", "coverage", "docker", "ssh", "shell", "editor", "systemd"])
     tools = [t.strip().lower() for t in tools if t.strip()]
     tool_data = {name: capture_tool_sources(name, home, repo) for name in tools}
 
@@ -450,15 +306,7 @@ def capture(args: argparse.Namespace) -> dict[str, Any]:
             if path.is_file() and not path.name.endswith((".pub", ".known_hosts")):
                 ssh_keys.append({"name": path.name, "exists": True, "mode": path.stat().st_mode & 0o777})
 
-    return {
-        "snapshot_version": SNAPSHOT_VERSION,
-        "effects_version": EFFECTS_VERSION,
-        "captured_at": datetime.now(timezone.utc).isoformat(),
-        "host": socket.gethostname(),
-        "tools": tool_data,
-        "environment": env_values,
-        "ssh_keys": ssh_keys,
-    }
+    return {"snapshot_version": SNAPSHOT_VERSION, "effects_version": EFFECTS_VERSION, "captured_at": datetime.now(timezone.utc).isoformat(), "host": socket.gethostname(), "tools": tool_data, "environment": env_values, "ssh_keys": ssh_keys}
 
 
 def effective_values(sources: list[dict[str, Any]]) -> dict[str, str]:
@@ -520,10 +368,7 @@ def compare_snapshots(a: dict[str, Any], b: dict[str, Any], selected: list[str] 
             has_project = any(x.get("label") == "project" and x.get("exists") for x in sa + sb)
             if has_project and (has_user_a != has_user_b):
                 side = "A" if has_user_a else "B"
-                lines.append((
-                    3,
-                    f"{tool.upper()}  IGNORED   user config exists on {side} but project config takes precedence",
-                ))
+                lines.append((3, f"{tool.upper()}  IGNORED   user config exists on {side} but project config takes precedence"))
                 lines.append((4, "            effect: none — listed so you don't chase it"))
 
     env_a, env_b = a.get("environment", {}), b.get("environment", {})
@@ -549,10 +394,7 @@ def compare_snapshots(a: dict[str, Any], b: dict[str, Any], selected: list[str] 
         av = f"{left['mode']:04o}" if left else "absent"
         bv = f"{right['mode']:04o}" if right else "absent"
         ssh_diffs.append((0, f"  DIFFERS   SSH key {name} mode    {av} → {bv}"))
-        ssh_diffs.append((
-            2,
-            "            effect: OpenSSH may reject a private key with unsafe permissions. [behavioral]",
-        ))
+        ssh_diffs.append((2, "            effect: OpenSSH may reject a private key with unsafe permissions. [behavioral]"))
     if ssh_diffs:
         lines.append((0, "SSH KEY PERMISSIONS"))
         lines.extend(ssh_diffs)
@@ -588,9 +430,7 @@ def remote_snapshot(host: str, tools: str | None) -> dict[str, Any]:
         command.extend(["--tool", tools])
     proc = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
     if proc.returncode:
-        raise RuntimeError(
-            "Remote capture failed. Install config-diff on the host; remote mode does not scrape configuration files."
-        )
+        raise RuntimeError("Remote capture failed. Install config-diff on the host; remote mode does not scrape configuration files.")
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
@@ -598,9 +438,7 @@ def remote_snapshot(host: str, tools: str | None) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="config-diff", description="Compare behavior-relevant machine configuration snapshots."
-    )
+    parser = argparse.ArgumentParser(prog="config-diff", description="Compare behavior-relevant machine configuration snapshots.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     cap = sub.add_parser("capture", help="capture a reviewable, redacted snapshot")

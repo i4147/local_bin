@@ -1,7 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Hoist misplaced imports to the top of Python files, or lazify them (--lazy).
+"""
+Hoist misplaced imports to the top of Python files, or lazify them
+(--lazy).
 
 Standard library only, so there is nothing to build on Termux.
+
 """
 
 from __future__ import annotations
@@ -18,21 +21,10 @@ import sys
 import tempfile
 import tokenize
 from pathlib import Path
+# fmt: off
 
 NEVER_MOVE = {"os", "sys", "pathlib", "__future__"}
-SKIP_DIRS = {
-    ".git",
-    ".hg",
-    "__pycache__",
-    ".venv",
-    "venv",
-    "node_modules",
-    "site-packages",
-    "build",
-    "dist",
-    ".mypy_cache",
-    ".ruff_cache",
-}
+SKIP_DIRS = {".git", ".hg", "__pycache__", ".venv", "venv", "node_modules", "site-packages", "build", "dist", ".mypy_cache", ".ruff_cache"}
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 IMPORTS = (ast.Import, ast.ImportFrom)
 COLOR = False
@@ -138,10 +130,7 @@ class Source:
 
     def block(self, node, indent: str) -> list[str]:
         old = self.indent(node.lineno)
-        return [
-            indent + ln.removeprefix(old).rstrip("\r\n") + self.nl
-            for ln in self.lines[node.lineno - 1 : node.end_lineno]
-        ]
+        return [indent + ln.removeprefix(old).rstrip("\r\n") + self.nl for ln in self.lines[node.lineno - 1:node.end_lineno]]
 
     def head(self) -> tuple[int, set]:
         """(line index to insert at, ids of imports already at the top)."""
@@ -206,11 +195,7 @@ def plan_hoist(src: Source, wanted):
     meanings: dict[str, set] = {}
     for node in (n for n in ast.walk(tree) if isinstance(n, IMPORTS)):
         for alias, name in zip(node.names, bound_names(node)):
-            origin = (
-                getattr(node, "level", 0),
-                getattr(node, "module", None),
-                alias.name if alias.asname or isinstance(node, ast.ImportFrom) else name,
-            )
+            origin = (getattr(node, "level", 0), getattr(node, "module", None), alias.name if alias.asname or isinstance(node, ast.ImportFrom) else name)
             meanings.setdefault(name, set()).add(origin)
 
     rebound, moves = rebound_names(tree), []
@@ -238,13 +223,7 @@ def plan_lazy(src: Source, wanted):
     tree = src.tree
     signature, rebound = signature_names(tree), rebound_names(tree)
     funcs = list(outer_functions(tree.body))
-    exported = {
-        c.value
-        for s in tree.body
-        if isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and "__all__" in ast.unparse(s)
-        for c in ast.walk(s)
-        if isinstance(c, ast.Constant)
-    }
+    exported = {c.value for s in tree.body if isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and "__all__" in ast.unparse(s) for c in ast.walk(s) if isinstance(c, ast.Constant)}
     every = [n for s in tree.body if isinstance(s, IMPORTS) for n in bound_names(s)]
     moves, added, skipped = [], {}, []
 
@@ -339,13 +318,7 @@ def make_filter(args, path: Path):
         if args.stdlib:
             return tops <= sys.stdlib_module_names
         if args.third_party:
-            return all(
-                t != "."
-                and t not in sys.stdlib_module_names
-                and not (path.parent / t).is_dir()
-                and not (path.parent / f"{t}.py").is_file()
-                for t in tops
-            )
+            return all(t != "." and t not in sys.stdlib_module_names and not (path.parent / t).is_dir() and not (path.parent / f"{t}.py").is_file() for t in tops)
         return True
 
     return wanted
@@ -382,12 +355,8 @@ def clipboard(text: str) -> None:
 
 # --- CLI ---------------------------------------------------------------------
 def parse_args():
-    p = argparse.ArgumentParser(
-        description="Hoist misplaced imports, or lazify top-level ones. Reports only, unless --write or -i is given."
-    )
-    p.add_argument(
-        "files", nargs="*", default=["."], help="files or directories (default: current directory, recursive)"
-    )
+    p = argparse.ArgumentParser(description="Hoist misplaced imports, or lazify top-level ones. Reports only, unless --write or -i is given.")
+    p.add_argument("files", nargs="*", default=["."], help="files or directories (default: current directory, recursive)")
     p.add_argument("--lazy", action="store_true", help="move top imports into functions")
     group = p.add_mutually_exclusive_group()
     group.add_argument("-3", "--third-party", action="store_true", help="third-party only")

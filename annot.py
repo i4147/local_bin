@@ -1,5 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+from libcst.codemod import CodemodContext
+from libcst.codemod.visitors import AddImportsVisitor
 import argparse
 import builtins
 from collections.abc import Iterator
@@ -22,6 +24,7 @@ from dh import SKIP_DIRS
 import libcst as cst
 from libcst.helpers import filter_node_fields
 from loguru import logger
+# fmt: off
 
 if sys.version_info >= (3, 12):
     from typing import NotRequired, override
@@ -43,959 +46,65 @@ MIN_FACTORY_BODY_STMTS: int = 2
 SHORT_NAME_MAX_LEN: int = 2
 TWO_ARGS_COUNT: int = 2
 FALLBACK_PRIORITY: int = 99
-BUILTIN_TYPES: set[str] = {
-    "int",
-    "float",
-    "complex",
-    "bool",
-    "str",
-    "bytes",
-    "bytearray",
-    "list",
-    "dict",
-    "set",
-    "frozenset",
-    "tuple",
-    "object",
-    "type",
-    "range",
-    "None",
-}
+BUILTIN_TYPES: set[str] = {"int", "float", "complex", "bool", "str", "bytes", "bytearray", "list", "dict", "set", "frozenset", "tuple", "object", "type", "range", "None"}
 NUMERIC: set[str] = {"int", "float", "complex"}
-TYPING_NAMES = frozenset({
-    "Any",
-    "Optional",
-    "Union",
-    "Iterator",
-    "Iterable",
-    "Sequence",
-    "Mapping",
-    "MutableMapping",
-    "TextIO",
-    "IO",
-    "Callable",
-    "Generator",
-    "AsyncIterator",
-    "AsyncIterable",
-    "NoReturn",
-    "TypeVar",
-    "ClassVar",
-    "Final",
-    "Literal",
-    "TypedDict",
-    "NamedTuple",
-    "Protocol",
-    "overload",
-    "cast",
-    "TYPE_CHECKING",
-    "Self",
-})
-_TYPING_PATTERNS: dict[str, re.Pattern[str]] = {
-    name: re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w.])") for name in (*TYPING_NAMES, "Path")
-}
-PATH_ATTRS: dict[str, int] = {
-    "resolve": 6,
-    "read_text": 8,
-    "write_text": 8,
-    "read_bytes": 8,
-    "write_bytes": 8,
-    "is_file": 6,
-    "is_dir": 6,
-    "exists": 6,
-    "unlink": 8,
-    "mkdir": 8,
-    "rglob": 8,
-    "iterdir": 8,
-    "relative_to": 6,
-    "as_posix": 6,
-    "expanduser": 6,
-    "with_suffix": 6,
-    "with_name": 6,
-    "is_symlink": 6,
-    "glob": 6,
-    "is_absolute": 6,
-    "touch": 6,
-    "chmod": 6,
-}
-STR_ATTRS: dict[str, int] = {
-    "strip": 4,
-    "lstrip": 4,
-    "rstrip": 4,
-    "splitlines": 5,
-    "split": 3,
-    "rsplit": 3,
-    "lower": 5,
-    "upper": 5,
-    "casefold": 5,
-    "startswith": 6,
-    "endswith": 6,
-    "zfill": 4,
-    "isdigit": 5,
-    "isalpha": 5,
-    "isalnum": 5,
-    "isspace": 5,
-    "capitalize": 4,
-    "title": 4,
-    "removesuffix": 4,
-    "removeprefix": 4,
-}
+TYPING_NAMES = frozenset({"Any", "Optional", "Union", "Iterator", "Iterable", "Sequence", "Mapping", "MutableMapping", "TextIO", "IO", "Callable", "Generator", "AsyncIterator", "AsyncIterable", "NoReturn", "TypeVar", "ClassVar", "Final", "Literal", "TypedDict", "NamedTuple", "Protocol", "overload", "cast", "TYPE_CHECKING", "Self"})
+_TYPING_PATTERNS: dict[str, re.Pattern[str]] = {name: re.compile(rf"(?<![\w.]){re.escape(name)}(?![\w.])") for name in (*TYPING_NAMES, "Path")}
+PATH_ATTRS: dict[str, int] = {"resolve": 6, "read_text": 8, "write_text": 8, "read_bytes": 8, "write_bytes": 8, "is_file": 6, "is_dir": 6, "exists": 6, "unlink": 8, "mkdir": 8, "rglob": 8, "iterdir": 8, "relative_to": 6, "as_posix": 6, "expanduser": 6, "with_suffix": 6, "with_name": 6, "is_symlink": 6, "glob": 6, "is_absolute": 6, "touch": 6, "chmod": 6}
+STR_ATTRS: dict[str, int] = {"strip": 4, "lstrip": 4, "rstrip": 4, "splitlines": 5, "split": 3, "rsplit": 3, "lower": 5, "upper": 5, "casefold": 5, "startswith": 6, "endswith": 6, "zfill": 4, "isdigit": 5, "isalpha": 5, "isalnum": 5, "isspace": 5, "capitalize": 4, "title": 4, "removesuffix": 4, "removeprefix": 4}
 RICH_STR_ATTRS: dict[str, int] = {"replace": 3, "join": 4, "encode": 5, "format": 2, "partition": 3, "rpartition": 3}
 BYTES_ATTRS: dict[str, int] = {"decode": 8}
 DICT_ATTRS: dict[str, int] = {"keys": 5, "setdefault": 6, "popitem": 5, "get": 2}
 RICH_DICT_ATTRS: dict[str, int] = {"items": 3, "values": 2, "update": 2}
 LIST_ATTRS: dict[str, int] = {"append": 5, "extend": 4, "insert": 4, "sort": 4, "reverse": 4}
 SET_ATTRS: dict[str, int] = {"discard": 5, "issubset": 5, "issuperset": 5, "symmetric_difference": 5}
-FILE_ATTRS: dict[str, int] = {
-    "readlines": 8,
-    "readline": 6,
-    "writelines": 8,
-    "fileno": 8,
-    "readable": 8,
-    "writable": 8,
-    "truncate": 8,
-    "read": 4,
-    "write": 3,
-    "seek": 4,
-    "tell": 3,
-}
+FILE_ATTRS: dict[str, int] = {"readlines": 8, "readline": 6, "writelines": 8, "fileno": 8, "readable": 8, "writable": 8, "truncate": 8, "read": 4, "write": 3, "seek": 4, "tell": 3}
 FILE_STR_ATTRS: dict[str, int] = {"seek": 3, "tell": 3, "read": 2, "write": 2}
 MATCH_ATTRS: dict[str, int] = {"groupdict": 8, "groups": 8, "span": 6}
 MATCH_RICH: dict[str, int] = {"group": 4, "expand": 3}
 PROCESS_ATTRS: dict[str, int] = {"returncode": 8, "check_returncode": 8}
 PROCESS_RICH: dict[str, int] = {"stdout": 3, "stderr": 3}
-REQUESTS_ATTRS: dict[str, int] = {
-    "json": 4,
-    "raise_for_status": 8,
-    "content": 6,
-    "iter_content": 8,
-    "text": 2,
-    "status_code": 6,
-}
+REQUESTS_ATTRS: dict[str, int] = {"json": 4, "raise_for_status": 8, "content": 6, "iter_content": 8, "text": 2, "status_code": 6}
 DT_ATTRS: dict[str, int] = {"isoformat": 8, "timestamp": 8, "strftime": 6}
-ATTR_EVIDENCE: tuple[tuple[dict[str, int], str, bool], ...] = (
-    (PATH_ATTRS, "Path", True),
-    (STR_ATTRS, "str", True),
-    (RICH_STR_ATTRS, "str", True),
-    (BYTES_ATTRS, "bytes", True),
-    (DICT_ATTRS, "dict", True),
-    (RICH_DICT_ATTRS, "dict", True),
-    (LIST_ATTRS, "list", True),
-    (SET_ATTRS, "set", True),
-    (FILE_ATTRS, "TextIO", True),
-    (FILE_STR_ATTRS, "str", False),
-    (MATCH_ATTRS, "Match", True),
-    (MATCH_RICH, "Match", False),
-    (PROCESS_ATTRS, "CompletedProcess", True),
-    (PROCESS_RICH, "CompletedProcess", False),
-    (REQUESTS_ATTRS, "Response", True),
-    (DT_ATTRS, "datetime", True),
-)
-NAME_HINTS: dict[str, str] = {
-    "name": "str",
-    "text": "str",
-    "msg": "str",
-    "message": "str",
-    "content": "str",
-    "pattern": "str",
-    "line": "str",
-    "label": "str",
-    "prefix": "str",
-    "suffix": "str",
-    "encoding": "str",
-    "mode": "str",
-    "command": "str",
-    "cmd": "str",
-    "title": "str",
-    "url": "str",
-    "html": "str",
-    "markdown": "str",
-    "source": "str",
-    "target_lang": "str",
-    "lang": "str",
-    "lang_code": "str",
-    "revision": "str",
-    "branch": "str",
-    "ref": "str",
-    "rev": "str",
-    "sha": "str",
-    "hash": "str",
-    "token": "str",
-    "key": "str",
-    "separator": "str",
-    "sep": "str",
-    "delimiter": "str",
-    "ext": "str",
-    "extension": "str",
-    "new": "str",
-    "old": "str",
-    "reason": "str",
-    "description": "str",
-    "version": "str",
-    "tag": "str",
-    "username": "str",
-    "email": "str",
-    "password": "str",
-    "host": "str",
-    "user": "str",
-    "dir_name": "str",
-    "file_name": "str",
-    "basename": "str",
-    "module": "str",
-    "attr": "str",
-    "attribute": "str",
-    "method": "str",
-    "column": "str",
-    "comment": "str",
-    "raw": "str",
-    "text_data": "str",
-    "body": "str",
-    "html_text": "str",
-    "snippet": "str",
-    "query": "str",
-    "prompt": "str",
-    "answer": "str",
-    "response": "str",
-    "count": "int",
-    "n": "int",
-    "num": "int",
-    "index": "int",
-    "idx": "int",
-    "size": "int",
-    "limit": "int",
-    "offset": "int",
-    "port": "int",
-    "width": "int",
-    "height": "int",
-    "depth": "int",
-    "level": "int",
-    "retries": "int",
-    "max_workers": "int",
-    "workers": "int",
-    "line_no": "int",
-    "lineno": "int",
-    "line_number": "int",
-    "min_size": "int",
-    "max_size": "int",
-    "chunk_size": "int",
-    "compression_level": "int",
-    "min_mb": "float",
-    "max_mb": "float",
-    "mb": "float",
-    "kb": "float",
-    "gb": "float",
-    "size_bytes": "int",
-    "num_bytes": "int",
-    "total_bytes": "int",
-    "total_size": "int",
-    "total_files": "int",
-    "file_count": "int",
-    "saved_count": "int",
-    "n_files": "int",
-    "radius": "float",
-    "sigma": "float",
-    "alpha": "float",
-    "beta": "float",
-    "gamma": "float",
-    "spaces": "int",
-    "indent": "int",
-    "indent_size": "int",
-    "tab_size": "int",
-    "start": "int",
-    "stop": "int",
-    "step": "int",
-    "end": "int",
-    "r": "int",
-    "g": "int",
-    "b": "int",
-    "timeout": "float",
-    "delay": "float",
-    "interval": "float",
-    "ratio": "float",
-    "threshold": "float",
-    "factor": "float",
-    "scale": "float",
-    "ratio_threshold": "float",
-    "verbose": "bool",
-    "debug": "bool",
-    "force": "bool",
-    "enabled": "bool",
-    "flag": "bool",
-    "dry_run": "bool",
-    "recursive": "bool",
-    "quiet": "bool",
-    "check": "bool",
-    "capture": "bool",
-    "overwrite": "bool",
-    "include_hidden": "bool",
-    "follow_links": "bool",
-    "as_bytes": "bool",
-    "append": "bool",
-    "create": "bool",
-    "strict": "bool",
-    "absolute": "bool",
-    "verify": "bool",
-    "show": "bool",
-    "write": "bool",
-    "read": "bool",
-    "clean": "bool",
-    "sync": "bool",
-    "trim": "bool",
-    "use_cache": "bool",
-}
-PATH_LIKE_NAMES: set[str] = {
-    "path",
-    "src",
-    "dst",
-    "dest",
-    "target",
-    "dest_path",
-    "src_path",
-    "base",
-    "base_dir",
-    "root",
-    "directory",
-    "dir",
-    "folder",
-    "folder_path",
-    "file",
-    "file_name",
-    "filename",
-    "file_path",
-    "filepath",
-    "out",
-    "output",
-    "output_path",
-    "output_dir",
-    "input",
-    "input_path",
-    "source_path",
-    "dest_dir",
-    "target_dir",
-    "workdir",
-    "repo",
-    "repo_path",
-    "archive_path",
-    "patch_file",
-    "meta_file",
-    "cwd",
-    "parent",
-    "archive",
-    "src_dir",
-    "tmpdir",
-    "tmp_dir",
-    "tempdir",
-    "repos_dir",
-    "clone_dir",
-    "wheel_path",
-    "script_path",
-    "out_dir",
-    "base_path",
-    "trash_dir",
-    "cache_dir",
-    "temp_path",
-}
-EXPR_NAME_HINTS: dict[str, str] = {
-    "node": "ast.AST",
-    "expr": "ast.expr",
-    "stmt": "ast.stmt",
-    "tree": "ast.AST",
-    "module_node": "ast.Module",
-    "call_node": "ast.Call",
-    "func_node": "ast.FunctionDef",
-    "assign": "ast.Assign",
-    "body": "ast.Module",
-    "arguments": "ast.arguments",
-    "arg_node": "ast.arg",
-    "exc_node": "ast.ExceptHandler",
-}
-CONTAINER_NAMES: dict[str, str] = {
-    "items": "list",
-    "values": "list",
-    "entries": "list",
-    "files": "list",
-    "paths": "list",
-    "lines": "list",
-    "rows": "list",
-    "results": "list",
-    "found": "list",
-    "matches": "list",
-    "ids": "list",
-    "names": "list",
-    "suffixes": "list",
-    "parts": "list",
-    "tokens": "list",
-    "words": "list",
-    "sents": "list",
-    "sentences": "list",
-    "records": "list",
-    "args": "list",
-    "argv": "list",
-    "elts": "list",
-    "elements": "list",
-    "members": "list",
-    "exts": "list",
-    "keys": "list",
-    "errors": "list",
-    "warnings": "list",
-    "targets": "list",
-    "kwargs": "dict",
-    "options": "dict",
-    "config": "dict",
-    "configs": "dict",
-    "params": "dict",
-    "settings": "dict",
-    "env": "dict",
-    "metadata": "dict",
-    "mapping": "dict",
-}
-CALLABLE_HINTS: set[str] = {
-    "callback",
-    "func",
-    "handler",
-    "hook",
-    "keyfunc",
-    "predicate",
-    "action",
-    "convert",
-    "transform",
-    "factory",
-    "visitor",
-}
-BUILTIN_CALL_RETURNS: dict[str, str] = {
-    "len": "int",
-    "int": "int",
-    "float": "float",
-    "str": "str",
-    "bool": "bool",
-    "bytes": "bytes",
-    "bytearray": "bytearray",
-    "repr": "str",
-    "sorted": "list[Any]",
-    "reversed": "list[Any]",
-    "range": "range",
-    "enumerate": "enumerate[Any]",
-    "zip": "zip[Any]",
-    "iter": "Iterator[Any]",
-    "open": "TextIO",
-    "input": "str",
-    "isinstance": "bool",
-    "issubclass": "bool",
-    "hasattr": "bool",
-    "callable": "bool",
-    "print": "None",
-    "type": "type",
-    "id": "int",
-    "ord": "int",
-    "chr": "str",
-    "round": "int",
-    "format": "str",
-    "any": "bool",
-    "all": "bool",
-    "hex": "str",
-    "oct": "str",
-    "bin": "str",
-    "hash": "int",
-    "exit": "None",
-    "quit": "None",
-    "sum": "Any",
-    "max": "Any",
-    "min": "Any",
-    "abs": "Any",
-    "divmod": "tuple[int, int]",
-    "getattr": "Any",
-    "next": "Any",
-    "vars": "dict[str, Any]",
-    "dir": "list[str]",
-    "globals": "dict[str, Any]",
-    "locals": "dict[str, Any]",
-    "super": "Any",
-    "property": "property",
-    "staticmethod": "Any",
-    "classmethod": "Any",
-    "eval": "Any",
-    "exec": "None",
-    "compile": "Any",
-    "memoryview": "memoryview",
-    "object": "object",
-    "frozenset": "frozenset[Any]",
-    "tuple": "tuple[Any, ...]",
-    "list": "list[Any]",
-    "dict": "dict[Any, Any]",
-    "set": "set[Any]",
-}
-CONTAINER_CALLS: dict[str, str] = {
-    "list": "list[Any]",
-    "dict": "dict[str, Any]",
-    "set": "set[Any]",
-    "tuple": "tuple[Any, ...]",
-    "frozenset": "frozenset[Any]",
-    "OrderedDict": "Any",
-    "defaultdict": "Any",
-}
-METHOD_RETURNS: dict[str, str] = {
-    "strip": "str",
-    "lstrip": "str",
-    "rstrip": "str",
-    "lower": "str",
-    "upper": "str",
-    "casefold": "str",
-    "replace": "str",
-    "join": "str",
-    "encode": "bytes",
-    "decode": "str",
-    "format": "str",
-    "title": "str",
-    "capitalize": "str",
-    "removeprefix": "str",
-    "removesuffix": "str",
-    "zfill": "str",
-    "center": "str",
-    "ljust": "str",
-    "rjust": "str",
-    "expandtabs": "str",
-    "splitlines": "list[str]",
-    "partition": "tuple[str, str, str]",
-    "rpartition": "tuple[str, str, str]",
-    "split": "list[str]",
-    "rsplit": "list[str]",
-    "startswith": "bool",
-    "endswith": "bool",
-    "isdigit": "bool",
-    "isalpha": "bool",
-    "isalnum": "bool",
-    "isspace": "bool",
-    "is_file": "bool",
-    "is_dir": "bool",
-    "exists": "bool",
-    "is_symlink": "bool",
-    "is_absolute": "bool",
-    "is_relative": "bool",
-    "isupper": "bool",
-    "islower": "bool",
-    "istitle": "bool",
-    "isnumeric": "bool",
-    "isdecimal": "bool",
-    "isidentifier": "bool",
-    "isprintable": "bool",
-    "find": "int",
-    "rfind": "int",
-    "count": "int",
-    "index": "int",
-    "getsize": "int",
-    "hexdigest": "str",
-    "digest": "bytes",
-    "resolve": "Path",
-    "absolute": "Path",
-    "expanduser": "Path",
-    "joinpath": "Path",
-    "with_suffix": "Path",
-    "with_name": "Path",
-    "relative_to": "Path",
-    "read_text": "str",
-    "read_bytes": "bytes",
-    "write_text": "int",
-    "write_bytes": "int",
-    "as_posix": "str",
-    "as_uri": "str",
-    "iterdir": "Iterator[Path]",
-    "rglob": "Iterator[Path]",
-    "glob": "Iterator[Path]",
-    "stat": "Any",
-    "open": "TextIO",
-    "readlines": "list[str]",
-    "readline": "str",
-    "read": "str",
-    "keys": "Any",
-    "values": "Any",
-    "items": "Any",
-    "get": "Any",
-    "pop": "Any",
-    "setdefault": "Any",
-    "copy": "Any",
-    "append": "None",
-    "extend": "None",
-    "insert": "None",
-    "sort": "None",
-    "reverse": "None",
-    "update": "None",
-    "add": "None",
-    "discard": "None",
-    "remove": "None",
-    "clear": "None",
-    "close": "None",
-    "flush": "None",
-    "seek": "int",
-    "tell": "int",
-    "write": "int",
-    "writelines": "None",
-    "match": "Any",
-    "search": "Any",
-    "fullmatch": "Any",
-    "findall": "Any",
-    "finditer": "Any",
-    "sub": "str",
-    "compile": "Any",
-    "dumps": "str",
-    "dump": "None",
-    "loads": "Any",
-    "load": "Any",
-    "run": "Any",
-    "check_output": "bytes",
-}
-MODULE_CALL_RETURNS: dict[tuple[Any, ...], str] = {
-    ("subprocess", "run"): "subprocess.CompletedProcess[str]",
-    ("subprocess", "check_output"): "bytes",
-    ("subprocess", "check_call"): "int",
-    ("os", "getcwd"): "str",
-    ("os", "listdir"): "list[str]",
-    ("os", "makedirs"): "None",
-    ("os", "remove"): "None",
-    ("os", "unlink"): "None",
-    ("os", "rename"): "None",
-    ("os", "chdir"): "None",
-    ("os", "path", "join"): "str",
-    ("os", "path", "exists"): "bool",
-    ("os", "path", "isfile"): "bool",
-    ("os", "path", "isdir"): "bool",
-    ("os", "path", "basename"): "str",
-    ("os", "path", "dirname"): "str",
-    ("os", "path", "abspath"): "str",
-    ("json", "dumps"): "str",
-    ("json", "dump"): "None",
-    ("json", "loads"): "Any",
-    ("json", "load"): "Any",
-    ("re", "sub"): "str",
-    ("re", "match"): "re.Match[str] | None",
-    ("re", "search"): "re.Match[str] | None",
-    ("re", "fullmatch"): "re.Match[str] | None",
-    ("re", "compile"): "re.Pattern[str]",
-    ("re", "findall"): "list[Any]",
-    ("re", "finditer"): "Iterator[re.Match[str]]",
-    ("re", "escape"): "str",
-    ("ast", "iter_child_nodes"): "Iterator[ast.AST]",
-    ("ast", "walk"): "Iterator[ast.AST]",
-    ("shutil", "which"): "str | None",
-    ("shutil", "rmtree"): "None",
-    ("shutil", "copy"): "str",
-    ("shutil", "copy2"): "str",
-    ("shutil", "copyfile"): "str",
-    ("shutil", "move"): "str",
-    ("tempfile", "mkdtemp"): "str",
-    ("tempfile", "mkstemp"): "tuple[int, str]",
-    ("time", "time"): "float",
-    ("time", "strftime"): "str",
-    ("pathlib", "Path"): "Path",
-}
-MODULE_ATTR_RETURNS: dict[tuple[Any, ...], str] = {
-    ("os.path", "join"): "str",
-    ("os.path", "basename"): "str",
-    ("os.path", "dirname"): "str",
-    ("os.path", "abspath"): "str",
-    ("os.path", "realpath"): "str",
-    ("os.path", "expanduser"): "str",
-    ("os.path", "relpath"): "str",
-    ("os.path", "normpath"): "str",
-    ("os.path", "splitext"): "tuple[str, str]",
-    ("os.path", "exists"): "bool",
-    ("os.path", "isfile"): "bool",
-    ("os.path", "isdir"): "bool",
-    ("os.path", "islink"): "bool",
-    ("os.path", "getsize"): "int",
-    ("os", "getcwd"): "str",
-    ("os", "listdir"): "list[str]",
-}
-DUNDER_RETURNS: dict[str, str] = {
-    "__init__": "None",
-    "__post_init__": "None",
-    "__str__": "str",
-    "__repr__": "str",
-    "__format__": "str",
-    "__eq__": "bool",
-    "__ne__": "bool",
-    "__lt__": "bool",
-    "__le__": "bool",
-    "__gt__": "bool",
-    "__ge__": "bool",
-    "__contains__": "bool",
-    "__bool__": "bool",
-    "__hash__": "int",
-    "__len__": "int",
-    "__index__": "int",
-    "__next__": "Any",
-}
-BASE_METHOD_RETURNS: dict[tuple[Any, ...], str] = {
-    ("ast.NodeVisitor", "generic_visit"): "None",
-    ("ast.NodeTransformer", "generic_visit"): "ast.AST | None",
-    ("cst.CSTVisitor", "generic_visit"): "bool | None",
-    ("cst.CSTTransformer", "generic_visit"): "cst.CSTNode",
-    ("HTMLParser", "getpos"): "tuple[int, int]",
-    ("HTMLParser", "feed"): "None",
-    ("HTMLParser", "close"): "None",
-    ("HTMLParser", "handle_starttag"): "None",
-    ("HTMLParser", "handle_endtag"): "None",
-    ("HTMLParser", "handle_data"): "None",
-    ("HTMLParser", "handle_comment"): "None",
-    ("HTMLParser", "handle_decl"): "None",
-    ("HTMLParser", "handle_pi"): "None",
-    ("HTMLParser", "handle_entityref"): "None",
-    ("HTMLParser", "handle_charref"): "None",
-    ("HTMLParser", "handle_startendtag"): "None",
-}
-TS_ATTRS: set[str] = {
-    "type",
-    "children",
-    "start_byte",
-    "end_byte",
-    "start_point",
-    "end_point",
-    "text",
-    "child_by_field_name",
-    "is_named",
-    "named_children",
-    "grammar_name",
-    "has_error",
-    "child_count",
-    "field_name_for_child",
-    "prev_named_sibling",
-    "next_named_sibling",
-}
-AST_ATTRS: set[str] = {
-    "body",
-    "targets",
-    "id",
-    "lineno",
-    "col_offset",
-    "annotation",
-    "returns",
-    "decorator_list",
-    "elts",
-    "name",
-    "func",
-    "args",
-    "value",
-    "op",
-    "attr",
-    "ctx",
-    "orelse",
-    "handlers",
-    "test",
-    "iter",
-    "generators",
-    "keys",
-    "values",
-    "slice",
-    "level",
-    "module",
-    "names",
-}
-PRIORITIES: list[str] = [
-    "Response",
-    "CompletedProcess",
-    "datetime",
-    "Match",
-    "Path",
-    "TextIO",
-    "FileLike",
-    "bytes",
-    "set",
-    "list",
-    "dict",
-    "Mapping",
-    "Sequence",
-    "Iterable",
-    "Callable",
-    "float",
-    "int",
-    "bool",
-    "str",
-]
-ANY_ONLY: set[str] = {
-    "Any",
-    "tuple[Any, ...]",
-    "dict[Any, Any]",
-    "list[tuple[Any, ...]]",
-    "Iterator[Any]",
-    "list",
-    "dict",
-    "set",
-    "tuple",
-    "list[Any]",
-    "set[Any]",
-    "dict[str, Any]",
-}
-EVIDENCE_TYPES: dict[str, str] = {
-    "Path": "Path",
-    "Command": "str",
-    "TextIO": "TextIO",
-    "FileLike": "TextIO",
-    "Match": "re.Match[str]",
-    "Response": "Any",
-    "CompletedProcess": "subprocess.CompletedProcess[str]",
-    "datetime": "Any",
-    "dict": "dict[str, Any]",
-    "Mapping": "dict[str, Any]",
-    "list": "list[Any]",
-    "set": "set[Any]",
-    "Sequence": "Sequence[Any]",
-    "Iterable": "Iterable[Any]",
-    "Callable": "Callable[..., Any]",
-}
-ANY_OBJECT_NAMES: tuple[str, ...] = (
-    "event",
-    "lock",
-    "detector",
-    "translator",
-    "client",
-    "session",
-    "backend",
-    "engine",
-    "browser",
-    "page",
-    "driver",
-    "log",
-    "console",
-    "progress",
-    "bar",
-    "task",
-    "instance",
-    "inst",
-    "worker",
-    "pool",
-    "executor",
-    "manager",
-    "app",
-    "frame",
-    "img",
-    "image",
-    "tiles",
-    "arr",
-    "array",
-)
-ITERABLE_NAMES: tuple[str, ...] = (
-    "it",
-    "iterable",
-    "iterator",
-    "seq",
-    "sequence",
-    "gen",
-    "generator",
-    "stream",
-    "rows",
-)
+ATTR_EVIDENCE: tuple[tuple[dict[str, int], str, bool], ...] = ((PATH_ATTRS, "Path", True), (STR_ATTRS, "str", True), (RICH_STR_ATTRS, "str", True), (BYTES_ATTRS, "bytes", True), (DICT_ATTRS, "dict", True), (RICH_DICT_ATTRS, "dict", True), (LIST_ATTRS, "list", True), (SET_ATTRS, "set", True), (FILE_ATTRS, "TextIO", True), (FILE_STR_ATTRS, "str", False), (MATCH_ATTRS, "Match", True), (MATCH_RICH, "Match", False), (PROCESS_ATTRS, "CompletedProcess", True), (PROCESS_RICH, "CompletedProcess", False), (REQUESTS_ATTRS, "Response", True), (DT_ATTRS, "datetime", True))
+NAME_HINTS: dict[str, str] = {"name": "str", "text": "str", "msg": "str", "message": "str", "content": "str", "pattern": "str", "line": "str", "label": "str", "prefix": "str", "suffix": "str", "encoding": "str", "mode": "str", "command": "str", "cmd": "str", "title": "str", "url": "str", "html": "str", "markdown": "str", "source": "str", "target_lang": "str", "lang": "str", "lang_code": "str", "revision": "str", "branch": "str", "ref": "str", "rev": "str", "sha": "str", "hash": "str", "token": "str", "key": "str", "separator": "str", "sep": "str", "delimiter": "str", "ext": "str", "extension": "str", "new": "str", "old": "str", "reason": "str", "description": "str", "version": "str", "tag": "str", "username": "str", "email": "str", "password": "str", "host": "str", "user": "str", "dir_name": "str", "file_name": "str", "basename": "str", "module": "str", "attr": "str", "attribute": "str", "method": "str", "column": "str", "comment": "str", "raw": "str", "text_data": "str", "body": "str", "html_text": "str", "snippet": "str", "query": "str", "prompt": "str", "answer": "str", "response": "str", "count": "int", "n": "int", "num": "int", "index": "int", "idx": "int", "size": "int", "limit": "int", "offset": "int", "port": "int", "width": "int", "height": "int", "depth": "int", "level": "int", "retries": "int", "max_workers": "int", "workers": "int", "line_no": "int", "lineno": "int", "line_number": "int", "min_size": "int", "max_size": "int", "chunk_size": "int", "compression_level": "int", "min_mb": "float", "max_mb": "float", "mb": "float", "kb": "float", "gb": "float", "size_bytes": "int", "num_bytes": "int", "total_bytes": "int", "total_size": "int", "total_files": "int", "file_count": "int", "saved_count": "int", "n_files": "int", "radius": "float", "sigma": "float", "alpha": "float", "beta": "float", "gamma": "float", "spaces": "int", "indent": "int", "indent_size": "int", "tab_size": "int", "start": "int", "stop": "int", "step": "int", "end": "int", "r": "int", "g": "int", "b": "int", "timeout": "float", "delay": "float", "interval": "float", "ratio": "float", "threshold": "float", "factor": "float", "scale": "float", "ratio_threshold": "float", "verbose": "bool", "debug": "bool", "force": "bool", "enabled": "bool", "flag": "bool", "dry_run": "bool", "recursive": "bool", "quiet": "bool", "check": "bool", "capture": "bool", "overwrite": "bool", "include_hidden": "bool", "follow_links": "bool", "as_bytes": "bool", "append": "bool", "create": "bool", "strict": "bool", "absolute": "bool", "verify": "bool", "show": "bool", "write": "bool", "read": "bool", "clean": "bool", "sync": "bool", "trim": "bool", "use_cache": "bool"}
+PATH_LIKE_NAMES: set[str] = {"path", "src", "dst", "dest", "target", "dest_path", "src_path", "base", "base_dir", "root", "directory", "dir", "folder", "folder_path", "file", "file_name", "filename", "file_path", "filepath", "out", "output", "output_path", "output_dir", "input", "input_path", "source_path", "dest_dir", "target_dir", "workdir", "repo", "repo_path", "archive_path", "patch_file", "meta_file", "cwd", "parent", "archive", "src_dir", "tmpdir", "tmp_dir", "tempdir", "repos_dir", "clone_dir", "wheel_path", "script_path", "out_dir", "base_path", "trash_dir", "cache_dir", "temp_path"}
+EXPR_NAME_HINTS: dict[str, str] = {"node": "ast.AST", "expr": "ast.expr", "stmt": "ast.stmt", "tree": "ast.AST", "module_node": "ast.Module", "call_node": "ast.Call", "func_node": "ast.FunctionDef", "assign": "ast.Assign", "body": "ast.Module", "arguments": "ast.arguments", "arg_node": "ast.arg", "exc_node": "ast.ExceptHandler"}
+CONTAINER_NAMES: dict[str, str] = {"items": "list", "values": "list", "entries": "list", "files": "list", "paths": "list", "lines": "list", "rows": "list", "results": "list", "found": "list", "matches": "list", "ids": "list", "names": "list", "suffixes": "list", "parts": "list", "tokens": "list", "words": "list", "sents": "list", "sentences": "list", "records": "list", "args": "list", "argv": "list", "elts": "list", "elements": "list", "members": "list", "exts": "list", "keys": "list", "errors": "list", "warnings": "list", "targets": "list", "kwargs": "dict", "options": "dict", "config": "dict", "configs": "dict", "params": "dict", "settings": "dict", "env": "dict", "metadata": "dict", "mapping": "dict"}
+CALLABLE_HINTS: set[str] = {"callback", "func", "handler", "hook", "keyfunc", "predicate", "action", "convert", "transform", "factory", "visitor"}
+BUILTIN_CALL_RETURNS: dict[str, str] = {"len": "int", "int": "int", "float": "float", "str": "str", "bool": "bool", "bytes": "bytes", "bytearray": "bytearray", "repr": "str", "sorted": "list[Any]", "reversed": "list[Any]", "range": "range", "enumerate": "enumerate[Any]", "zip": "zip[Any]", "iter": "Iterator[Any]", "open": "TextIO", "input": "str", "isinstance": "bool", "issubclass": "bool", "hasattr": "bool", "callable": "bool", "print": "None", "type": "type", "id": "int", "ord": "int", "chr": "str", "round": "int", "format": "str", "any": "bool", "all": "bool", "hex": "str", "oct": "str", "bin": "str", "hash": "int", "exit": "None", "quit": "None", "sum": "Any", "max": "Any", "min": "Any", "abs": "Any", "divmod": "tuple[int, int]", "getattr": "Any", "next": "Any", "vars": "dict[str, Any]", "dir": "list[str]", "globals": "dict[str, Any]", "locals": "dict[str, Any]", "super": "Any", "property": "property", "staticmethod": "Any", "classmethod": "Any", "eval": "Any", "exec": "None", "compile": "Any", "memoryview": "memoryview", "object": "object", "frozenset": "frozenset[Any]", "tuple": "tuple[Any, ...]", "list": "list[Any]", "dict": "dict[Any, Any]", "set": "set[Any]"}
+CONTAINER_CALLS: dict[str, str] = {"list": "list[Any]", "dict": "dict[str, Any]", "set": "set[Any]", "tuple": "tuple[Any, ...]", "frozenset": "frozenset[Any]", "OrderedDict": "Any", "defaultdict": "Any"}
+METHOD_RETURNS: dict[str, str] = {"strip": "str", "lstrip": "str", "rstrip": "str", "lower": "str", "upper": "str", "casefold": "str", "replace": "str", "join": "str", "encode": "bytes", "decode": "str", "format": "str", "title": "str", "capitalize": "str", "removeprefix": "str", "removesuffix": "str", "zfill": "str", "center": "str", "ljust": "str", "rjust": "str", "expandtabs": "str", "splitlines": "list[str]", "partition": "tuple[str, str, str]", "rpartition": "tuple[str, str, str]", "split": "list[str]", "rsplit": "list[str]", "startswith": "bool", "endswith": "bool", "isdigit": "bool", "isalpha": "bool", "isalnum": "bool", "isspace": "bool", "is_file": "bool", "is_dir": "bool", "exists": "bool", "is_symlink": "bool", "is_absolute": "bool", "is_relative": "bool", "isupper": "bool", "islower": "bool", "istitle": "bool", "isnumeric": "bool", "isdecimal": "bool", "isidentifier": "bool", "isprintable": "bool", "find": "int", "rfind": "int", "count": "int", "index": "int", "getsize": "int", "hexdigest": "str", "digest": "bytes", "resolve": "Path", "absolute": "Path", "expanduser": "Path", "joinpath": "Path", "with_suffix": "Path", "with_name": "Path", "relative_to": "Path", "read_text": "str", "read_bytes": "bytes", "write_text": "int", "write_bytes": "int", "as_posix": "str", "as_uri": "str", "iterdir": "Iterator[Path]", "rglob": "Iterator[Path]", "glob": "Iterator[Path]", "stat": "Any", "open": "TextIO", "readlines": "list[str]", "readline": "str", "read": "str", "keys": "Any", "values": "Any", "items": "Any", "get": "Any", "pop": "Any", "setdefault": "Any", "copy": "Any", "append": "None", "extend": "None", "insert": "None", "sort": "None", "reverse": "None", "update": "None", "add": "None", "discard": "None", "remove": "None", "clear": "None", "close": "None", "flush": "None", "seek": "int", "tell": "int", "write": "int", "writelines": "None", "match": "Any", "search": "Any", "fullmatch": "Any", "findall": "Any", "finditer": "Any", "sub": "str", "compile": "Any", "dumps": "str", "dump": "None", "loads": "Any", "load": "Any", "run": "Any", "check_output": "bytes"}
+MODULE_CALL_RETURNS: dict[tuple[Any, ...], str] = {("subprocess", "run"): "subprocess.CompletedProcess[str]", ("subprocess", "check_output"): "bytes", ("subprocess", "check_call"): "int", ("os", "getcwd"): "str", ("os", "listdir"): "list[str]", ("os", "makedirs"): "None", ("os", "remove"): "None", ("os", "unlink"): "None", ("os", "rename"): "None", ("os", "chdir"): "None", ("os", "path", "join"): "str", ("os", "path", "exists"): "bool", ("os", "path", "isfile"): "bool", ("os", "path", "isdir"): "bool", ("os", "path", "basename"): "str", ("os", "path", "dirname"): "str", ("os", "path", "abspath"): "str", ("json", "dumps"): "str", ("json", "dump"): "None", ("json", "loads"): "Any", ("json", "load"): "Any", ("re", "sub"): "str", ("re", "match"): "re.Match[str] | None", ("re", "search"): "re.Match[str] | None", ("re", "fullmatch"): "re.Match[str] | None", ("re", "compile"): "re.Pattern[str]", ("re", "findall"): "list[Any]", ("re", "finditer"): "Iterator[re.Match[str]]", ("re", "escape"): "str", ("ast", "iter_child_nodes"): "Iterator[ast.AST]", ("ast", "walk"): "Iterator[ast.AST]", ("shutil", "which"): "str | None", ("shutil", "rmtree"): "None", ("shutil", "copy"): "str", ("shutil", "copy2"): "str", ("shutil", "copyfile"): "str", ("shutil", "move"): "str", ("tempfile", "mkdtemp"): "str", ("tempfile", "mkstemp"): "tuple[int, str]", ("time", "time"): "float", ("time", "strftime"): "str", ("pathlib", "Path"): "Path"}
+MODULE_ATTR_RETURNS: dict[tuple[Any, ...], str] = {("os.path", "join"): "str", ("os.path", "basename"): "str", ("os.path", "dirname"): "str", ("os.path", "abspath"): "str", ("os.path", "realpath"): "str", ("os.path", "expanduser"): "str", ("os.path", "relpath"): "str", ("os.path", "normpath"): "str", ("os.path", "splitext"): "tuple[str, str]", ("os.path", "exists"): "bool", ("os.path", "isfile"): "bool", ("os.path", "isdir"): "bool", ("os.path", "islink"): "bool", ("os.path", "getsize"): "int", ("os", "getcwd"): "str", ("os", "listdir"): "list[str]"}
+DUNDER_RETURNS: dict[str, str] = {"__init__": "None", "__post_init__": "None", "__str__": "str", "__repr__": "str", "__format__": "str", "__eq__": "bool", "__ne__": "bool", "__lt__": "bool", "__le__": "bool", "__gt__": "bool", "__ge__": "bool", "__contains__": "bool", "__bool__": "bool", "__hash__": "int", "__len__": "int", "__index__": "int", "__next__": "Any"}
+BASE_METHOD_RETURNS: dict[tuple[Any, ...], str] = {("ast.NodeVisitor", "generic_visit"): "None", ("ast.NodeTransformer", "generic_visit"): "ast.AST | None", ("cst.CSTVisitor", "generic_visit"): "bool | None", ("cst.CSTTransformer", "generic_visit"): "cst.CSTNode", ("HTMLParser", "getpos"): "tuple[int, int]", ("HTMLParser", "feed"): "None", ("HTMLParser", "close"): "None", ("HTMLParser", "handle_starttag"): "None", ("HTMLParser", "handle_endtag"): "None", ("HTMLParser", "handle_data"): "None", ("HTMLParser", "handle_comment"): "None", ("HTMLParser", "handle_decl"): "None", ("HTMLParser", "handle_pi"): "None", ("HTMLParser", "handle_entityref"): "None", ("HTMLParser", "handle_charref"): "None", ("HTMLParser", "handle_startendtag"): "None"}
+TS_ATTRS: set[str] = {"type", "children", "start_byte", "end_byte", "start_point", "end_point", "text", "child_by_field_name", "is_named", "named_children", "grammar_name", "has_error", "child_count", "field_name_for_child", "prev_named_sibling", "next_named_sibling"}
+AST_ATTRS: set[str] = {"body", "targets", "id", "lineno", "col_offset", "annotation", "returns", "decorator_list", "elts", "name", "func", "args", "value", "op", "attr", "ctx", "orelse", "handlers", "test", "iter", "generators", "keys", "values", "slice", "level", "module", "names"}
+PRIORITIES: list[str] = ["Response", "CompletedProcess", "datetime", "Match", "Path", "TextIO", "FileLike", "bytes", "set", "list", "dict", "Mapping", "Sequence", "Iterable", "Callable", "float", "int", "bool", "str"]
+ANY_ONLY: set[str] = {"Any", "tuple[Any, ...]", "dict[Any, Any]", "list[tuple[Any, ...]]", "Iterator[Any]", "list", "dict", "set", "tuple", "list[Any]", "set[Any]", "dict[str, Any]"}
+EVIDENCE_TYPES: dict[str, str] = {"Path": "Path", "Command": "str", "TextIO": "TextIO", "FileLike": "TextIO", "Match": "re.Match[str]", "Response": "Any", "CompletedProcess": "subprocess.CompletedProcess[str]", "datetime": "Any", "dict": "dict[str, Any]", "Mapping": "dict[str, Any]", "list": "list[Any]", "set": "set[Any]", "Sequence": "Sequence[Any]", "Iterable": "Iterable[Any]", "Callable": "Callable[..., Any]"}
+ANY_OBJECT_NAMES: tuple[str, ...] = ("event", "lock", "detector", "translator", "client", "session", "backend", "engine", "browser", "page", "driver", "log", "console", "progress", "bar", "task", "instance", "inst", "worker", "pool", "executor", "manager", "app", "frame", "img", "image", "tiles", "arr", "array")
+ITERABLE_NAMES: tuple[str, ...] = ("it", "iterable", "iterator", "seq", "sequence", "gen", "generator", "stream", "rows")
 BYTES_SUFFIXES: tuple[str, ...] = ("_bytes", "_blob", "_buf", "_buffer", "_raw")
 BYTES_NAMES: tuple[str, ...] = ("data_bytes", "byte_content", "src_bytes", "raw_bytes", "blob", "buf", "buffer")
-STR_SUFFIXES: tuple[str, ...] = (
-    "_name",
-    "_text",
-    "_str",
-    "_msg",
-    "_message",
-    "_url",
-    "_key",
-    "_pattern",
-    "_label",
-    "_title",
-    "_lang",
-    "_mode",
-    "_prefix",
-    "_suffix",
-    "_ext",
-    "_encoding",
-    "_sep",
-    "_tag",
-    "_comment",
-    "_reason",
-    "_revision",
-    "_branch",
-    "_ref",
-    "_sha",
-    "_hash",
-    "_token",
-    "_user",
-    "_username",
-    "_email",
-    "_host",
-    "_version",
-    "_format",
-)
-INT_SUFFIXES: tuple[str, ...] = (
-    "_count",
-    "_num",
-    "_size",
-    "_len",
-    "_idx",
-    "_index",
-    "_level",
-    "_depth",
-    "_limit",
-    "_port",
-    "_number",
-    "_width",
-    "_height",
-    "_offset",
-    "_n",
-)
+STR_SUFFIXES: tuple[str, ...] = ("_name", "_text", "_str", "_msg", "_message", "_url", "_key", "_pattern", "_label", "_title", "_lang", "_mode", "_prefix", "_suffix", "_ext", "_encoding", "_sep", "_tag", "_comment", "_reason", "_revision", "_branch", "_ref", "_sha", "_hash", "_token", "_user", "_username", "_email", "_host", "_version", "_format")
+INT_SUFFIXES: tuple[str, ...] = ("_count", "_num", "_size", "_len", "_idx", "_index", "_level", "_depth", "_limit", "_port", "_number", "_width", "_height", "_offset", "_n")
 BOOL_SUFFIXES: tuple[str, str, str] = ("_flag", "_enabled", "_allowed")
 BOOL_PREFIXES: tuple[str, ...] = ("is_", "has_", "should_", "use_", "allow_", "can_", "enable_")
-CALL_EVIDENCE: dict[str, tuple[Any, ...]] = {
-    "Path": ("Path", 12, True),
-    "open": ("Path", 6, True),
-    "str": ("str", 8, False),
-    "int": ("int", 8, True),
-    "float": ("float", 8, True),
-    "bool": ("bool", 8, True),
-    "bytes": ("bytes", 8, True),
-    "print": ("str", 2, False),
-    "repr": ("str", 2, False),
-    "range": ("int", 4, False),
-}
+CALL_EVIDENCE: dict[str, tuple[Any, ...]] = {"Path": ("Path", 12, True), "open": ("Path", 6, True), "str": ("str", 8, False), "int": ("int", 8, True), "float": ("float", 8, True), "bool": ("bool", 8, True), "bytes": ("bytes", 8, True), "print": ("str", 2, False), "repr": ("str", 2, False), "range": ("int", 4, False)}
 SEQUENCE_CALLS: set[str] = {"len", "sorted", "list", "tuple", "set", "enumerate", "iter", "reversed", "any", "all"}
 ITER_CALLS: set[str] = {"iter", "list", "sorted", "set", "tuple", "enumerate", "reversed", "any", "all"}
-STR_PASS_CALLS: set[str] = {
-    "os.path.join",
-    "os.path.basename",
-    "os.path.dirname",
-    "os.path.abspath",
-    "os.path.normpath",
-}
+STR_PASS_CALLS: set[str] = {"os.path.join", "os.path.basename", "os.path.dirname", "os.path.abspath", "os.path.normpath"}
 FILE_PASS_CALLS: set[str] = {"json.dump", "json.load", "pickle.dump", "pickle.load"}
 PATH_PASS_CALLS: set[str] = {"shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move"}
-COMMAND_PASS_CALLS: set[str] = {
-    "subprocess.run",
-    "subprocess.check_output",
-    "subprocess.Popen",
-    "subprocess.call",
-    "subprocess.check_call",
-}
+COMMAND_PASS_CALLS: set[str] = {"subprocess.run", "subprocess.check_output", "subprocess.Popen", "subprocess.call", "subprocess.check_call"}
 PATH_CALL_ATTRS: set[str] = {"exists", "is_file", "is_dir", "mkdir", "unlink"}
-RISKY_BASES: tuple[str, ...] = (
-    "NamedTuple",
-    "TypedDict",
-    "Enum",
-    "Protocol",
-    "App",
-    "Widget",
-    "ModalScreen",
-    "Static",
-    "Structure",
-    "BaseTransformer",
-    "urwid",
-    "StreamResponse",
-    "ScrollableContainer",
-    "str",
-)
+RISKY_BASES: tuple[str, ...] = ("NamedTuple", "TypedDict", "Enum", "Protocol", "App", "Widget", "ModalScreen", "Static", "Structure", "BaseTransformer", "urwid", "StreamResponse", "ScrollableContainer", "str")
 DUNDER_CONST_OK: set[str] = {"__version__", "__all__"}
 ANNOTATION_DRIVEN_DECORATORS = frozenset({"dataclass", "define", "frozen", "attrs"})
 ANNOTATION_DRIVEN_BASES = frozenset({"NamedTuple", "TypedDict", "BaseModel", "DeclarativeBase"})
-ERROR_STATUSES: set[str] = {
-    "rejected",
-    "compile-error",
-    "undefined-name",
-    "encoding-error",
-    "infer-error",
-    "parse-error",
-    "write-error",
-}
+ERROR_STATUSES: set[str] = {"rejected", "compile-error", "undefined-name", "encoding-error", "infer-error", "parse-error", "write-error"}
 VARARG: str = "__VARARG__"
 KWARG: str = "__KWARG__"
 PEP604_RE = re.compile(r"\|\s*None\b")
@@ -1007,14 +116,7 @@ _RE_USAGE_RE = re.compile(r"(?<![\w.])re\.")
 _ATOM_CACHE: dict[str, Any] = {}
 ANSI_RESET: str = "\x1b[0m"
 ANSI_BOLD: str = "\x1b[1m"
-DIFF_STYLES: dict[str, str] = {
-    "file": "\x1b[1;37m",
-    "hunk": "\x1b[36m",
-    "add": "\x1b[32m",
-    "del": "\x1b[31m",
-    "meta": "\x1b[33m",
-    "ctx": "\x1b[90m",
-}
+DIFF_STYLES: dict[str, str] = {"file": "\x1b[1;37m", "hunk": "\x1b[36m", "add": "\x1b[32m", "del": "\x1b[31m", "meta": "\x1b[33m", "ctx": "\x1b[90m"}
 CACHE_VERSION: int = 1
 CACHE_DEFAULT_NAME: str = ".annot_cache.json"
 
@@ -1315,9 +417,7 @@ def collect_module_consts(ctx: Any) -> None:
                 consts[small.target.value] = node_code(ctx.tree, small.annotation.annotation)
 
 
-def build_ctx(
-    path: Path, text: str, encoding: str, *, style_override: str = "auto", tree: cst.Module | None = None
-) -> FileCtx:
+def build_ctx(path: Path, text: str, encoding: str, *, style_override: str = "auto", tree: cst.Module | None = None) -> FileCtx:
     parsed = cst.parse_module(text) if tree is None else tree
     future = _has_future_annotations(parsed)
     if style_override in ("pep604", "optional"):
@@ -1468,11 +568,7 @@ def _infer_name_expr(ctx: Any, node: cst.CSTNode):
 
 
 def _infer_sequence_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
-    elts = [
-        e
-        for e in (infer_expr(ctx, el.value if isinstance(el, cst.Element) else el, depth + 1) for el in node.elements)
-        if e
-    ]
+    elts = [e for e in (infer_expr(ctx, el.value if isinstance(el, cst.Element) else el, depth + 1) for el in node.elements) if e]
     if isinstance(node, cst.Tuple):
         if not elts:
             return "tuple[Any, ...]"
@@ -1493,9 +589,7 @@ def _infer_sequence_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
 def _infer_dict_expr(ctx: Any, node: cst.CSTNode, depth: int) -> str:
     if not node.elements:
         return "dict[str, Any]"
-    ks = [
-        k for k in (infer_expr(ctx, el.key, depth + 1) for el in node.elements if isinstance(el, cst.DictElement)) if k
-    ]
+    ks = [k for k in (infer_expr(ctx, el.key, depth + 1) for el in node.elements if isinstance(el, cst.DictElement)) if k]
     vs = [v for v in (infer_expr(ctx, el.value, depth + 1) for el in node.elements) if v]
     kt = join_types(ctx, ks) or "Any"
     vt = join_types(ctx, vs) or "Any"
@@ -1659,12 +753,7 @@ def _infer_receiver_method(ctx: Any, node: cst.CSTNode, func: Callable[..., Any]
         cls_returns = ctx.class_method_returns_all.get(func.value.value, {})
         if attr in cls_returns:
             return cls_returns[attr]
-    if (
-        isinstance(func.value, cst.Attribute)
-        and isinstance(func.value.value, cst.Name)
-        and func.value.value.value == "self"
-        and attr in ctx.method_returns
-    ):
+    if (isinstance(func.value, cst.Attribute) and isinstance(func.value.value, cst.Name) and func.value.value.value == "self" and attr in ctx.method_returns):
         return ctx.method_returns[attr]
     if attr in METHOD_RETURNS:
         return METHOD_RETURNS[attr]
@@ -1870,13 +959,7 @@ class _ParamEvidenceVisitor(cst.CSTVisitor):
     @override
     def visit_Call(self, node: cst.Call) -> bool | None:
         collect_call_evidence(self._ev, node, self._param)
-        if (
-            isinstance(node.func, cst.Name)
-            and node.func.value in ITER_CALLS
-            and node.args
-            and node.args[0].keyword is None
-            and is_param(node.args[0].value, self._param)
-        ):
+        if (isinstance(node.func, cst.Name) and node.func.value in ITER_CALLS and node.args and node.args[0].keyword is None and is_param(node.args[0].value, self._param)):
             self._ev.add("Iterable", 5, hard=True)
         return True
 
@@ -1959,9 +1042,7 @@ def evidence_to_type(ev: Any, ctx: Any):
     pool = hard or counts
     if not pool:
         return ""
-    best = min(
-        pool.items(), key=lambda kv: (-kv[1], PRIORITIES.index(kv[0]) if kv[0] in PRIORITIES else FALLBACK_PRIORITY)
-    )[0]
+    best = min(pool.items(), key=lambda kv: (-kv[1], PRIORITIES.index(kv[0]) if kv[0] in PRIORITIES else FALLBACK_PRIORITY))[0]
     typ = EVIDENCE_TYPES.get(best, best)
     if typ == "Path" and not ctx.has_name("Path"):
         return "str"
@@ -1973,20 +1054,7 @@ def evidence_to_type(ev: Any, ctx: Any):
 def _name_path_hint(ctx: Any, lname: str) -> str:
     if lname in ("paths", "dirs", "files", "folders", "repos", "archives", "sources", "destinations"):
         return "list[Path]" if ctx.has_name("Path") else "list[str]"
-    if lname in (
-        "filename",
-        "file_name",
-        "fname",
-        "basename",
-        "dirname",
-        "path_str",
-        "str_path",
-        "root_dir",
-        "trash_dir",
-        "dest_str",
-        "src_str",
-        "target_str",
-    ):
+    if lname in ("filename", "file_name", "fname", "basename", "dirname", "path_str", "str_path", "root_dir", "trash_dir", "dest_str", "src_str", "target_str"):
         return "Path" if lname.endswith("_dir") and ctx.has_name("Path") else "str"
     if lname in PATH_LIKE_NAMES or lname.endswith(("_path", "_file", "_folder", "_dir")):
         return "Path" if ctx.has_name("Path") else "str"
@@ -2051,11 +1119,7 @@ class _PercentFormatChecker(cst.CSTVisitor):
     def visit_BinaryOperation(self, node: cst.BinaryOperation) -> bool | None:
         if self.found:
             return False
-        if (
-            isinstance(node.operator, cst.Modulo)
-            and is_param(node.left, self._name)
-            and isinstance(node.right, (cst.Tuple, cst.Dict, cst.List, cst.Name))
-        ):
+        if (isinstance(node.operator, cst.Modulo) and is_param(node.left, self._name) and isinstance(node.right, (cst.Tuple, cst.Dict, cst.List, cst.Name))):
             self.found = True
             return False
         return True
@@ -2096,11 +1160,7 @@ def infer_default(ctx: Any, default: None):
 
 
 def is_override(func: Callable[..., Any]) -> bool:
-    return any(
-        (isinstance(d.decorator, cst.Name) and d.decorator.value == "override")
-        or (isinstance(d.decorator, cst.Attribute) and d.decorator.attr.value == "override")
-        for d in func.decorators
-    )
+    return any((isinstance(d.decorator, cst.Name) and d.decorator.value == "override") or (isinstance(d.decorator, cst.Attribute) and d.decorator.attr.value == "override") for d in func.decorators)
 
 
 def _visitor_kind(func: Callable[..., Any]):
@@ -2135,9 +1195,7 @@ def looks_like_ts_node(func: Callable[..., Any], name: str) -> bool:
     return checker.ts_score > checker.ast_score
 
 
-def infer_param_type(
-    ctx: Any, func: Callable[..., Any], param: Any, default: None, default_repr: Any, *, is_first: bool, in_class: Any
-):
+def infer_param_type(ctx: Any, func: Callable[..., Any], param: Any, default: None, default_repr: Any, *, is_first: bool, in_class: Any):
     name = param.name.value
     if name in ("self", "cls", "mcs") and (in_class or is_first):
         return ""
@@ -2164,12 +1222,7 @@ def infer_param_type(
     default_type = infer_default(ctx, default) if default is not None else ""
     ev_type = evidence_to_type(ev, ctx)
     none_default = isinstance(default, cst.Name) and default.value == "None"
-    container_default = (
-        default_type
-        if default_type
-        in ("list[Any]", "dict[str, Any]", "set[Any]", "tuple[Any, ...]", "frozenset[Any]", "dict[Any, Any]")
-        else ""
-    )
+    container_default = (default_type if default_type in ("list[Any]", "dict[str, Any]", "set[Any]", "tuple[Any, ...]", "frozenset[Any]", "dict[Any, Any]") else "")
     if default_type.startswith("dict[") and default_type != "dict[str, Any]":
         default_type = ""
     if default_type:
@@ -2195,12 +1248,7 @@ def infer_param_type(
     if ev_type:
         if ev_type == "dict[str, Any]" and CONTAINER_NAMES.get(name) == "list":
             return "list[Any]"
-        if len(ev.signals()) >= MIN_CONFLICT_SIGNALS and (
-            (ev.score("Path") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE)
-            or (ev.score("str") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE)
-            or (ev.score("dict") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE)
-            or (ev.score("TextIO") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE)
-        ):
+        if len(ev.signals()) >= MIN_CONFLICT_SIGNALS and ((ev.score("Path") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE) or (ev.score("str") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE) or (ev.score("dict") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE) or (ev.score("TextIO") >= CONFLICT_EVIDENCE_SCORE and ev.score("list") >= CONFLICT_EVIDENCE_SCORE)):
             return "Any"
         if none_default:
             return ctx.request(_union_none(ctx, ev_type))
@@ -2554,11 +1602,7 @@ class _SelfStoreCounter(cst.CSTVisitor):
     def visit_Assign(self, node: cst.Assign) -> bool | None:
         for tgt in node.targets:
             target = tgt.target
-            if (
-                isinstance(target, cst.Attribute)
-                and isinstance(target.value, cst.Name)
-                and target.value.value == "self"
-            ):
+            if (isinstance(target, cst.Attribute) and isinstance(target.value, cst.Name) and target.value.value == "self"):
                 self.stores += 1
                 if isinstance(node.value, cst.Name) and node.value.value in self._params:
                     self.param_stores += 1
@@ -2643,9 +1687,7 @@ def module_assign_type(ctx: Any, node: cst.CSTNode) -> str:
     typ = infer_expr(ctx, node.value)
     if not typ or typ == "None" or ("|" in typ and ctx.style != "pep604"):
         return ""
-    if isinstance(node.value, cst.Call) and not (
-        isinstance(node.value.func, cst.Name) and node.value.func.value == "Path" and ctx.has_name("Path")
-    ):
+    if isinstance(node.value, cst.Call) and not (isinstance(node.value.func, cst.Name) and node.value.func.value == "Path" and ctx.has_name("Path")):
         return ""
     return "tuple[Any, ...]" if typ == "tuple[Any]" else typ
 
@@ -2841,16 +1883,8 @@ def collect_method_returns(ctx: Any):
 
 
 def _spaced_equal(equal: Any):
-    before = (
-        cst.SimpleWhitespace(" ")
-        if isinstance(equal.whitespace_before, cst.SimpleWhitespace) and not equal.whitespace_before.value
-        else equal.whitespace_before
-    )
-    after = (
-        cst.SimpleWhitespace(" ")
-        if isinstance(equal.whitespace_after, cst.SimpleWhitespace) and not equal.whitespace_after.value
-        else equal.whitespace_after
-    )
+    before = (cst.SimpleWhitespace(" ") if isinstance(equal.whitespace_before, cst.SimpleWhitespace) and not equal.whitespace_before.value else equal.whitespace_before)
+    after = (cst.SimpleWhitespace(" ") if isinstance(equal.whitespace_after, cst.SimpleWhitespace) and not equal.whitespace_after.value else equal.whitespace_after)
     return equal.with_changes(whitespace_before=before, whitespace_after=after)
 
 
@@ -2858,13 +1892,7 @@ def _assign_to_annassign(ctx: Any, assign: Any, typ: Any):
     tgt = assign.targets[0]
     before = cst.SimpleWhitespace(" ") if not tgt.whitespace_before_equal.value else tgt.whitespace_before_equal
     after = cst.SimpleWhitespace(" ") if not tgt.whitespace_after_equal.value else tgt.whitespace_after_equal
-    return cst.AnnAssign(
-        target=tgt.target,
-        annotation=cst.Annotation(annotation=cst.parse_expression(typ, config=ctx.tree.config_for_parsing)),
-        value=assign.value,
-        equal=cst.AssignEqual(whitespace_before=before, whitespace_after=after),
-        semicolon=assign.semicolon,
-    )
+    return cst.AnnAssign(target=tgt.target, annotation=cst.Annotation(annotation=cst.parse_expression(typ, config=ctx.tree.config_for_parsing)), value=assign.value, equal=cst.AssignEqual(whitespace_before=before, whitespace_after=after), semicolon=assign.semicolon)
 
 
 class _InitAssignCollector(cst.CSTVisitor):
@@ -2941,15 +1969,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
 
     @override
     def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
-        self._class_stack.append(
-            _ClassState(
-                bases=self.ctx.class_bases,
-                method_returns=self.ctx.class_method_returns,
-                attr_types=self.ctx.class_attr_types,
-                cls_node=self._current_cls,
-                ctor_heavy=self._current_ctor_heavy,
-            )
-        )
+        self._class_stack.append(_ClassState(bases=self.ctx.class_bases, method_returns=self.ctx.class_method_returns, attr_types=self.ctx.class_attr_types, cls_node=self._current_cls, ctor_heavy=self._current_ctor_heavy))
         self.ctx.class_bases = [node_code(self.ctx.tree, b.value) for b in node.bases]
         self.ctx.class_method_returns = local_method_returns(self.ctx, node)
         set_class_attr_types(self.ctx, node)
@@ -2972,23 +1992,9 @@ class _AnnotateTransformer(cst.CSTTransformer):
 
     @override
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
-        self._func_stack.append(
-            _FuncState(
-                func=self.ctx.func,
-                param_types=self.ctx.param_types,
-                local_returns=self.ctx.local_returns,
-                local_types=self.ctx.local_types,
-                in_class=self._in_class,
-                param_annots={},
-                return_annot="",
-            )
-        )
+        self._func_stack.append(_FuncState(func=self.ctx.func, param_types=self.ctx.param_types, local_returns=self.ctx.local_returns, local_types=self.ctx.local_types, in_class=self._in_class, param_annots={}, return_annot=""))
         self.ctx.func = node
-        self.ctx.param_types = {
-            p.name.value: node_code(self.ctx.tree, p.annotation.annotation)
-            for p, _ in iter_params(node.params)
-            if p.annotation is not None
-        }
+        self.ctx.param_types = {p.name.value: node_code(self.ctx.tree, p.annotation.annotation) for p, _ in iter_params(node.params) if p.annotation is not None}
         self.ctx.local_returns = infer_local_returns(self.ctx, node)
         set_class_attr_types(self.ctx, self._current_cls)
         self.ctx.local_types = collect_local_types(self.ctx, node)
@@ -2996,12 +2002,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
         r_annot = infer_return_type(self.ctx, node, in_class=self._in_class) if node.returns is None else ""
         self._func_stack[-1].param_annots = p_annots
         self._func_stack[-1].return_annot = r_annot
-        if (
-            self._current_cls is not None
-            and len(self._func_stack) == 1
-            and node.name.value == "__init__"
-            and self._current_ctor_heavy
-        ):
+        if (self._current_cls is not None and len(self._func_stack) == 1 and node.name.value == "__init__" and self._current_ctor_heavy):
             annotated = class_annotated_attrs(self._current_cls)
             node.body.visit(_InitAssignCollector(self.ctx, annotated, self._attr_annots))
         return True
@@ -3014,11 +2015,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
             return param
         ann_expr = cst.parse_expression(self.ctx.request(typ), config=self.ctx.tree.config_for_parsing)
         self.edits.append(Edit("param", f"{func_name}({key}): {typ}"))
-        equal = (
-            _spaced_equal(param.equal)
-            if param.default is not None and isinstance(param.equal, cst.AssignEqual)
-            else param.equal
-        )
+        equal = (_spaced_equal(param.equal) if param.default is not None and isinstance(param.equal, cst.AssignEqual) else param.equal)
         return param.with_changes(annotation=cst.Annotation(annotation=ann_expr), equal=equal)
 
     @override
@@ -3033,29 +2030,13 @@ class _AnnotateTransformer(cst.CSTTransformer):
         params = updated_node.params
         new_posonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.posonly_params]
         new_pos = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.params]
-        new_star_arg = (
-            self._annotate_param(params.star_arg, f"*{params.star_arg.name.value}", fname, p_annots)
-            if isinstance(params.star_arg, cst.Param)
-            else params.star_arg
-        )
+        new_star_arg = (self._annotate_param(params.star_arg, f"*{params.star_arg.name.value}", fname, p_annots) if isinstance(params.star_arg, cst.Param) else params.star_arg)
         new_kwonly = [self._annotate_param(p, p.name.value, fname, p_annots) for p in params.kwonly_params]
-        new_star_kwarg = (
-            self._annotate_param(params.star_kwarg, f"**{params.star_kwarg.name.value}", fname, p_annots)
-            if params.star_kwarg is not None
-            else None
-        )
-        updated_params = params.with_changes(
-            posonly_params=new_posonly,
-            params=new_pos,
-            star_arg=new_star_arg,
-            kwonly_params=new_kwonly,
-            star_kwarg=new_star_kwarg,
-        )
+        new_star_kwarg = (self._annotate_param(params.star_kwarg, f"**{params.star_kwarg.name.value}", fname, p_annots) if params.star_kwarg is not None else None)
+        updated_params = params.with_changes(posonly_params=new_posonly, params=new_pos, star_arg=new_star_arg, kwonly_params=new_kwonly, star_kwarg=new_star_kwarg)
         updated_returns = updated_node.returns
         if original_node.returns is None and state.return_annot:
-            ret_expr = cst.parse_expression(
-                self.ctx.request(state.return_annot), config=self.ctx.tree.config_for_parsing
-            )
+            ret_expr = cst.parse_expression(self.ctx.request(state.return_annot), config=self.ctx.tree.config_for_parsing)
             updated_returns = cst.Annotation(annotation=ret_expr)
             self.edits.append(Edit("return", f"{fname} -> {state.return_annot}"))
         return updated_node.with_changes(params=updated_params, returns=updated_returns)
@@ -3074,11 +2055,7 @@ class _AnnotateTransformer(cst.CSTTransformer):
         return updated_node
 
 
-def _apply_needed_imports(
-    tree: cst.Module, *, typing_names: Iterable[Any], need_re: Any, need_path: Path, need_future: Any
-):
-    from libcst.codemod import CodemodContext
-    from libcst.codemod.visitors import AddImportsVisitor
+def _apply_needed_imports(tree: cst.Module, *, typing_names: Iterable[Any], need_re: Any, need_path: Path, need_future: Any):
 
     defined = names_defined_in(tree)
     missing_typing = sorted(n for n in typing_names if n and n not in defined)
@@ -3185,9 +2162,7 @@ def repair_imports(text: str):
     uses_re = _RE_USAGE_RE.search(text) is not None
     need_path = "Path" in used and "Path" not in defined
     need_re = "re" not in defined and uses_re
-    updated, added = _apply_needed_imports(
-        tree, typing_names=missing, need_re=need_re, need_path=need_path, need_future=False
-    )
+    updated, added = _apply_needed_imports(tree, typing_names=missing, need_re=need_re, need_path=need_path, need_future=False)
     return updated.code, added
 
 
@@ -3195,16 +2170,8 @@ def annotate_source(ctx: Any, *, add_future: bool = True):
     transformer = _AnnotateTransformer(ctx)
     updated_tree = ctx.tree.visit(transformer)
     edits = transformer.edits
-    need_future = (
-        add_future and any("|" in e.detail for e in edits) and not ctx.future_annotations and ctx.style == "pep604"
-    )
-    final_tree, imports_added = _apply_needed_imports(
-        updated_tree,
-        typing_names=sorted(ctx.needed),
-        need_re=ctx.need_re,
-        need_path=ctx.need_path,
-        need_future=need_future,
-    )
+    need_future = (add_future and any("|" in e.detail for e in edits) and not ctx.future_annotations and ctx.style == "pep604")
+    final_tree, imports_added = _apply_needed_imports(updated_tree, typing_names=sorted(ctx.needed), need_re=ctx.need_re, need_path=ctx.need_path, need_future=need_future)
     return final_tree.code, edits, imports_added
 
 
@@ -3323,19 +2290,7 @@ class ResumeCache:
             return
         for key, val in (raw.get("entries") or {}).items():
             try:
-                self.entries[key] = CacheEntry(
-                    src_sha256=val["src_sha256"],
-                    out_sha256=val["out_sha256"],
-                    status=val["status"],
-                    edits=list(val.get("edits", [])),
-                    imports=list(val.get("imports", [])),
-                    timestamp=float(val.get("timestamp", 0.0)),
-                    elapsed=float(val.get("elapsed", 0.0)),
-                    error=val.get("error", ""),
-                    diff=list(val.get("diff", [])),
-                    added=int(val.get("added", 0)),
-                    removed=int(val.get("removed", 0)),
-                )
+                self.entries[key] = CacheEntry(src_sha256=val["src_sha256"], out_sha256=val["out_sha256"], status=val["status"], edits=list(val.get("edits", [])), imports=list(val.get("imports", [])), timestamp=float(val.get("timestamp", 0.0)), elapsed=float(val.get("elapsed", 0.0)), error=val.get("error", ""), diff=list(val.get("diff", [])), added=int(val.get("added", 0)), removed=int(val.get("removed", 0)))
             except (KeyError, TypeError, ValueError):
                 continue
 
@@ -3362,11 +2317,7 @@ class ResumeCache:
                 return
             snapshot = dict(self.entries)
             self._dirty = False
-        payload = {
-            "version": CACHE_VERSION,
-            "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "entries": {k: asdict(v) for k, v in snapshot.items()},
-        }
+        payload = {"version": CACHE_VERSION, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "entries": {k: asdict(v) for k, v in snapshot.items()}}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         try:
@@ -3415,10 +2366,7 @@ class _AnnotationStripper(cst.CSTTransformer):
 def _cst_structure(node: cst.CSTNode) -> cst.CSTNode:
     if isinstance(node, cst.CSTNode):
         fields = filter_node_fields(node, show_defaults=False, show_syntax=False, show_whitespace=False)
-        return (
-            type(node).__name__,
-            tuple((f.name, _cst_structure(cast("object", getattr(node, f.name)))) for f in fields),
-        )
+        return (type(node).__name__, tuple((f.name, _cst_structure(cast("object", getattr(node, f.name)))) for f in fields))
     if isinstance(node, (list, tuple)):
         items = cast("list[object] | tuple[object, ...]", node)
         return tuple(_cst_structure(item) for item in items)
@@ -3536,16 +2484,7 @@ def _annotate_file(path: Path, opts: dict[str, Any], started: Any) -> dict[str, 
         pass
     out_sha = _sha256_bytes(current_text.encode(parsed.encoding))
     changed = out_sha != original_sha
-    result = {
-        "file": str(path),
-        "status": "changed" if changed else "unchanged",
-        "edits": all_edits,
-        "imports": all_imports,
-        "error": "",
-        "src_sha256": src_sha,
-        "out_sha256": out_sha,
-        "elapsed": time.monotonic() - started,
-    }
+    result = {"file": str(path), "status": "changed" if changed else "unchanged", "edits": all_edits, "imports": all_imports, "error": "", "src_sha256": src_sha, "out_sha256": out_sha, "elapsed": time.monotonic() - started}
     if changed:
         status, problem = validate_result(parsed, path, parsed.encoding, current_text)
         if status != "changed":
@@ -3576,16 +2515,7 @@ def _strip_file(path: Path, opts: dict[str, Any], started: Any):
     new_text, edits = strip_annotations(original_code)
     out_sha = _sha256_bytes(new_text.encode(parsed.encoding))
     changed = out_sha != original_sha
-    result = {
-        "file": str(path),
-        "status": "changed" if changed else "unchanged",
-        "edits": [e.detail for e in edits],
-        "imports": [],
-        "error": "",
-        "src_sha256": src_sha,
-        "out_sha256": out_sha,
-        "elapsed": time.monotonic() - started,
-    }
+    result = {"file": str(path), "status": "changed" if changed else "unchanged", "edits": [e.detail for e in edits], "imports": [], "error": "", "src_sha256": src_sha, "out_sha256": out_sha, "elapsed": time.monotonic() - started}
     if changed:
         try:
             compile(new_text, str(path), "exec")
@@ -3616,27 +2546,9 @@ def _process_file_worker(path_str: str, opts: dict[str, Any]):
             return _strip_file(path, opts, started)
         return _annotate_file(path, opts, started)
     except cst.ParserSyntaxError as exc:
-        return {
-            "file": str(path),
-            "status": "parse-error",
-            "edits": [],
-            "imports": [],
-            "error": f"ParserSyntaxError: {exc}",
-            "src_sha256": "",
-            "out_sha256": "",
-            "elapsed": time.monotonic() - started,
-        }
+        return {"file": str(path), "status": "parse-error", "edits": [], "imports": [], "error": f"ParserSyntaxError: {exc}", "src_sha256": "", "out_sha256": "", "elapsed": time.monotonic() - started}
     except Exception as exc:
-        return {
-            "file": str(path),
-            "status": "error",
-            "edits": [],
-            "imports": [],
-            "error": f"{type(exc).__name__}: {exc}",
-            "src_sha256": "",
-            "out_sha256": "",
-            "elapsed": time.monotonic() - started,
-        }
+        return {"file": str(path), "status": "error", "edits": [], "imports": [], "error": f"{type(exc).__name__}: {exc}", "src_sha256": "", "out_sha256": "", "elapsed": time.monotonic() - started}
 
 
 class _Interrupt:
@@ -3662,36 +2574,11 @@ def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
 
 
 def _entry_from_result(result: dict[str, Any]) -> CacheEntry:
-    return CacheEntry(
-        src_sha256=result.get("src_sha256", ""),
-        out_sha256=result.get("out_sha256", ""),
-        status=result["status"],
-        edits=list(result.get("edits", [])),
-        imports=list(result.get("imports", [])),
-        timestamp=time.time(),
-        elapsed=float(result.get("elapsed", 0.0)),
-        error=result.get("error", ""),
-        diff=list(result.get("diff", [])),
-        added=int(result.get("added", 0)),
-        removed=int(result.get("removed", 0)),
-    )
+    return CacheEntry(src_sha256=result.get("src_sha256", ""), out_sha256=result.get("out_sha256", ""), status=result["status"], edits=list(result.get("edits", [])), imports=list(result.get("imports", [])), timestamp=time.time(), elapsed=float(result.get("elapsed", 0.0)), error=result.get("error", ""), diff=list(result.get("diff", [])), added=int(result.get("added", 0)), removed=int(result.get("removed", 0)))
 
 
 def _result_from_cache(path: Path, entry: Any):
-    return {
-        "file": str(path),
-        "status": entry.status,
-        "edits": list(entry.edits),
-        "imports": list(entry.imports),
-        "error": entry.error,
-        "src_sha256": entry.src_sha256,
-        "out_sha256": entry.out_sha256,
-        "diff": list(entry.diff),
-        "added": entry.added,
-        "removed": entry.removed,
-        "cached": True,
-        "elapsed": 0.0,
-    }
+    return {"file": str(path), "status": entry.status, "edits": list(entry.edits), "imports": list(entry.imports), "error": entry.error, "src_sha256": entry.src_sha256, "out_sha256": entry.out_sha256, "diff": list(entry.diff), "added": entry.added, "removed": entry.removed, "cached": True, "elapsed": 0.0}
 
 
 def _cache_hit(path: Path, cache: dict[str, Any]) -> bool:
@@ -3808,13 +2695,7 @@ def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], i
             try:
                 result = fut.result()
             except Exception as exc:
-                result = {
-                    "file": str(futures[fut]),
-                    "status": "error",
-                    "edits": [],
-                    "imports": [],
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
+                result = {"file": str(futures[fut]), "status": "error", "edits": [], "imports": [], "error": f"{type(exc).__name__}: {exc}"}
             results.append(result)
             if cache is not None and result.get("src_sha256"):
                 cache.put(str(Path(result["file"]).resolve()), _entry_from_result(result))
@@ -3847,30 +2728,16 @@ def _summarize(results: list[Any], *, check: bool) -> int:
 
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
-    parser.add_argument(
-        "paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to process (default: '.')."
-    )
-    parser.add_argument(
-        "--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS})."
-    )
-    parser.add_argument(
-        "--passes",
-        "-p",
-        type=int,
-        default=DEFAULT_PASSES,
-        help=f"Max annotation passes per file (default {DEFAULT_PASSES}).",
-    )
-    parser.add_argument(
-        "-s", "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style."
-    )
+    parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Files or directories to process (default: '.').")
+    parser.add_argument("--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS}).")
+    parser.add_argument("--passes", "-p", type=int, default=DEFAULT_PASSES, help=f"Max annotation passes per file (default {DEFAULT_PASSES}).")
+    parser.add_argument("-s", "--style", choices=("auto", "pep604", "optional"), default="auto", help="Union rendering style.")
     parser.add_argument("--in-place", "-i", action="store_true", help="Write annotations back to the source files.")
     parser.add_argument("-c", "--check", action="store_true", help="Don't write; exit 1 if any file would change.")
     parser.add_argument("--diff", "-d", action="store_true", help="Print a unified diff of changes.")
     parser.add_argument("-S", "--strip", action="store_true", help="Remove existing annotations instead of adding.")
     parser.add_argument("-b", "--backup", action="store_true", help="Write ``.bak`` backups before modifying files.")
-    parser.add_argument(
-        "-n", "--no-future", action="store_true", help="Do not add ``from __future__ import annotations``."
-    )
+    parser.add_argument("-n", "--no-future", action="store_true", help="Do not add ``from __future__ import annotations``.")
     parser.add_argument("-r", "--resume", action="store_true", help="Resume from a previous run using the cache.")
     parser.add_argument("-N", "--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
     parser.add_argument("-C", "--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
@@ -3893,19 +2760,7 @@ def main(argv: list[str] | None = None):
     interrupt = _Interrupt()
     if cache is not None:
         _install_sigint_handler(interrupt, cache)
-    opts = {
-        "resume": args.resume,
-        "jobs": args.jobs,
-        "passes": args.passes,
-        "style": args.style,
-        "in_place": args.in_place,
-        "check": args.check,
-        "diff": args.diff,
-        "strip": args.strip,
-        "backup": args.backup,
-        "add_future": not args.no_future,
-        "quiet": args.quiet,
-    }
+    opts = {"resume": args.resume, "jobs": args.jobs, "passes": args.passes, "style": args.style, "in_place": args.in_place, "check": args.check, "diff": args.diff, "strip": args.strip, "backup": args.backup, "add_future": not args.no_future, "quiet": args.quiet}
     try:
         results = _run_batch(files, opts, cache, interrupt, verbose=args.verbose)
     finally:

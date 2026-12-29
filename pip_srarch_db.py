@@ -27,13 +27,10 @@ import urllib.error
 import urllib.request
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 DB_PATH: Path = Path(os.environ.get("PIP_DB") or "/sdcard/data/pip.db")
 DEFAULT_LIMIT: int = 20
@@ -93,13 +90,7 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
     if found is None:
         return
     table, name_col, month_col, all_col, is_fts = found
-    if (
-        table == DEFAULT_TABLE
-        and name_col == "name"
-        and month_col == "monthly"
-        and all_col == "all_time"
-        and not is_fts
-    ):
+    if (table == DEFAULT_TABLE and name_col == "name" and month_col == "monthly" and all_col == "all_time" and not is_fts):
         return
     print("Migrating old schema to compact format (run -u for full rebuild)...", file=sys.stderr)
     con.execute("PRAGMA page_size=1024")
@@ -125,10 +116,7 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
     con.execute(f"DROP TABLE IF EXISTS {q_table}")
     for suffix in ("_data", "_idx", "_docsize", "_config"):
         con.execute(f'DROP TABLE IF EXISTS "{table}{suffix}"')
-    con.execute(
-        "CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
-        "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID"
-    )
+    con.execute("CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, " "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
     con.executemany("INSERT INTO packages (name, monthly, all_time) VALUES (?, ?, ?)", records)
     con.commit()
     con.execute("VACUUM")
@@ -136,12 +124,7 @@ def migrate_if_needed(con: sqlite3.Connection) -> None:
 
 def resolve_json_path() -> Path:
     """Resolve json path."""
-    candidates: tuple[Path, ...] = (
-        Path("packages.json"),
-        Path("pip.json"),
-        DB_PATH.parent / "packages.json",
-        DB_PATH.parent / "pip.json",
-    )
+    candidates: tuple[Path, ...] = (Path("packages.json"), Path("pip.json"), DB_PATH.parent / "packages.json", DB_PATH.parent / "pip.json")
     for p in candidates:
         if p.is_file():
             return p
@@ -188,10 +171,7 @@ def load_json_records(json_path: Path) -> list[tuple[str, int, int]]:
 def fetch_online_names(timeout: int = 30) -> list[str]:
     """Fetch all package names from the PyPI Simple API (JSON). Counts unavailable."""
 
-    req = urllib.request.Request(
-        SIMPLE_API_URL,
-        headers={"Accept": "application/vnd.pypi.simple.v1+json", "User-Agent": "pip-search/1.0 (stdlib)"},
-    )
+    req = urllib.request.Request(SIMPLE_API_URL, headers={"Accept": "application/vnd.pypi.simple.v1+json", "User-Agent": "pip-search/1.0 (stdlib)"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data: object = json.load(resp)
@@ -222,10 +202,7 @@ def build_database(con: sqlite3.Connection, records: list[tuple[str, int, int]])
     con.execute(f"DROP TABLE IF EXISTS {DEFAULT_TABLE}")
     for suffix in ("_data", "_idx", "_docsize", "_config"):
         con.execute(f'DROP TABLE IF EXISTS "{DEFAULT_TABLE}{suffix}"')
-    con.execute(
-        "CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, "
-        "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID"
-    )
+    con.execute("CREATE TABLE packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, " "all_time INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
     records.sort(key=lambda r: r[0])
     con.executemany("INSERT INTO packages (name, monthly, all_time) VALUES (?, ?, ?)", records)
     con.commit()
@@ -240,9 +217,7 @@ def update_database(con: sqlite3.Connection, records: list[tuple[str, int, int]]
     print("Database updated successfully.")
 
 
-def _where_clause(
-    keyword: str, *, exact: bool, prefix: bool, nonzero_only: bool, min_downloads: int
-) -> tuple[str, list[str | int]]:
+def _where_clause(keyword: str, *, exact: bool, prefix: bool, nonzero_only: bool, min_downloads: int) -> tuple[str, list[str | int]]:
     kw = normalize_name(keyword)
     clauses: list[str] = []
     params: list[str | int] = []
@@ -263,59 +238,27 @@ def _where_clause(
     return " AND ".join(clauses), params
 
 
-def search_db(
-    con: sqlite3.Connection,
-    keyword: str,
-    limit: int,
-    *,
-    nonzero_only: bool = False,
-    exact: bool = False,
-    prefix: bool = False,
-    min_downloads: int = 0,
-    sort: str = "downloads",
-) -> list[tuple[str, int, int]]:
+def search_db(con: sqlite3.Connection, keyword: str, limit: int, *, nonzero_only: bool = False, exact: bool = False, prefix: bool = False, min_downloads: int = 0, sort: str = "downloads") -> list[tuple[str, int, int]]:
     """Search for db."""
     if not normalize_name(keyword):
         return []
-    where, params = _where_clause(
-        keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads
-    )
+    where, params = _where_clause(keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads)
     order = "name ASC" if sort == "name" else "all_time DESC, name ASC"
     sql = f"SELECT name, monthly, all_time FROM packages WHERE {where} ORDER BY {order} LIMIT ?"
     params.append(limit)
     return [(str(r[0]), int(r[1]), int(r[2])) for r in con.execute(sql, params)]
 
 
-def count_db(
-    con: sqlite3.Connection,
-    keyword: str,
-    *,
-    nonzero_only: bool = False,
-    exact: bool = False,
-    prefix: bool = False,
-    min_downloads: int = 0,
-) -> int:
+def count_db(con: sqlite3.Connection, keyword: str, *, nonzero_only: bool = False, exact: bool = False, prefix: bool = False, min_downloads: int = 0) -> int:
     """Count db."""
     if not normalize_name(keyword):
         return 0
-    where, params = _where_clause(
-        keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads
-    )
+    where, params = _where_clause(keyword, exact=exact, prefix=prefix, nonzero_only=nonzero_only, min_downloads=min_downloads)
     row = con.execute(f"SELECT COUNT(*) FROM packages WHERE {where}", params).fetchone()
     return int(row[0]) if row else 0
 
 
-def search_list(
-    records: list[tuple[str, int, int]],
-    keyword: str,
-    limit: int,
-    *,
-    nonzero_only: bool = False,
-    exact: bool = False,
-    prefix: bool = False,
-    min_downloads: int = 0,
-    sort: str = "downloads",
-) -> list[tuple[str, int, int]]:
+def search_list(records: list[tuple[str, int, int]], keyword: str, limit: int, *, nonzero_only: bool = False, exact: bool = False, prefix: bool = False, min_downloads: int = 0, sort: str = "downloads") -> list[tuple[str, int, int]]:
     """Search for list."""
     kw = normalize_name(keyword)
     if not kw:
@@ -389,39 +332,18 @@ def emit_rows(rows: list[tuple[str, int, int]], keyword: str, *, json_output: bo
 def main() -> int:
     """Run the command-line interface."""
 
-    ap = argparse.ArgumentParser(
-        description="Search PyPI packages by substring (compact SQLite, placate-style).",
-        epilog="Examples: pip-search django | pip-search --exact django | "
-        "pip-search --prefix dja | pip-search --online django | pip-search -u | pip-search --stats",
-    )
+    ap = argparse.ArgumentParser(description="Search PyPI packages by substring (compact SQLite, placate-style).", epilog="Examples: pip-search django | pip-search --exact django | " "pip-search --prefix dja | pip-search --online django | pip-search -u | pip-search --stats")
     ap.add_argument("keyword", nargs="?", help="substring to search for (case-insensitive, PEP 503 normalized)")
     ap.add_argument("-n", "--limit", type=int, default=DEFAULT_LIMIT, help=f"max results (default: {DEFAULT_LIMIT})")
-    ap.add_argument(
-        "-z", "--nonzero", action="store_true", help="exclude packages with 0 monthly and 0 all-time downloads"
-    )
-    ap.add_argument(
-        "-u", "--updatedb", "--update", action="store_true", help="rebuild database from JSON (or online with --online)"
-    )
-    ap.add_argument(
-        "-o",
-        "--online",
-        action="store_true",
-        help="search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)",
-    )
+    ap.add_argument("-z", "--nonzero", action="store_true", help="exclude packages with 0 monthly and 0 all-time downloads")
+    ap.add_argument("-u", "--updatedb", "--update", action="store_true", help="rebuild database from JSON (or online with --online)")
+    ap.add_argument("-o", "--online", action="store_true", help="search online via PyPI Simple API (no local DB needed); with -u, rebuild DB from online names (counts = 0)")
     ap.add_argument("-d", "--db", type=Path, default=DB_PATH, help=f"database path (default: {DB_PATH}; env PIP_DB)")
-    ap.add_argument(
-        "-j",
-        "--json-file",
-        type=Path,
-        default=None,
-        help="JSON input file for -u (default: auto-detect packages.json/pip.json)",
-    )
+    ap.add_argument("-j", "--json-file", type=Path, default=None, help="JSON input file for -u (default: auto-detect packages.json/pip.json)")
     ap.add_argument("-e", "--exact", action="store_true", help="exact name match only")
     ap.add_argument("-p", "--prefix", action="store_true", help="prefix match only")
     ap.add_argument("-m", "--min-downloads", type=int, default=0, help="only packages with all-time downloads >= N")
-    ap.add_argument(
-        "-s", "--sort", choices=["downloads", "name"], default="downloads", help="sort order (default: downloads)"
-    )
+    ap.add_argument("-s", "--sort", choices=["downloads", "name"], default="downloads", help="sort order (default: downloads)")
     ap.add_argument("-c", "--count", action="store_true", help="print match count only")
     ap.add_argument("-J", "--json", action="store_true", dest="json_output", help="output as JSON")
     ap.add_argument("-S", "--stats", action="store_true", help="show database stats and exit")
@@ -498,36 +420,15 @@ def main() -> int:
 
     if args.online:
         if args.nonzero or args.min_downloads > 0:
-            print(
-                "Note: online results have no download counts; -z/--min-downloads will filter everything out.",
-                file=sys.stderr,
-            )
+            print("Note: online results have no download counts; -z/--min-downloads will filter everything out.", file=sys.stderr)
         print("Searching online (PyPI Simple API)...", file=sys.stderr)
         names = fetch_online_names(timeout=args.timeout)
         records = [(n, 0, 0) for n in names]
         if args.count:
-            all_rows = search_list(
-                records,
-                keyword,
-                sys.maxsize,
-                nonzero_only=args.nonzero,
-                exact=args.exact,
-                prefix=args.prefix,
-                min_downloads=args.min_downloads,
-                sort=args.sort,
-            )
+            all_rows = search_list(records, keyword, sys.maxsize, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads, sort=args.sort)
             emit_count(len(all_rows), json_output=args.json_output)
         else:
-            rows = search_list(
-                records,
-                keyword,
-                args.limit,
-                nonzero_only=args.nonzero,
-                exact=args.exact,
-                prefix=args.prefix,
-                min_downloads=args.min_downloads,
-                sort=args.sort,
-            )
+            rows = search_list(records, keyword, args.limit, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads, sort=args.sort)
             emit_rows(rows, keyword, json_output=args.json_output)
         return 0
 
@@ -538,13 +439,7 @@ def main() -> int:
             if found is None:
                 sys.exit("No package table found in database. Run with -u to initialize it.")
             table, name_col, month_col, all_col, is_fts = found
-            needs_migrate = not (
-                table == DEFAULT_TABLE
-                and name_col == "name"
-                and month_col == "monthly"
-                and all_col == "all_time"
-                and not is_fts
-            )
+            needs_migrate = not (table == DEFAULT_TABLE and name_col == "name" and month_col == "monthly" and all_col == "all_time" and not is_fts)
             if needs_migrate:
                 con.close()
                 con = connect_db(db_path, readonly=False)
@@ -552,26 +447,10 @@ def main() -> int:
                 con.close()
                 con = connect_db(db_path, readonly=True)
             if args.count:
-                n = count_db(
-                    con,
-                    keyword,
-                    nonzero_only=args.nonzero,
-                    exact=args.exact,
-                    prefix=args.prefix,
-                    min_downloads=args.min_downloads,
-                )
+                n = count_db(con, keyword, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads)
                 emit_count(n, json_output=args.json_output)
             else:
-                rows = search_db(
-                    con,
-                    keyword,
-                    args.limit,
-                    nonzero_only=args.nonzero,
-                    exact=args.exact,
-                    prefix=args.prefix,
-                    min_downloads=args.min_downloads,
-                    sort=args.sort,
-                )
+                rows = search_db(con, keyword, args.limit, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads, sort=args.sort)
                 emit_rows(rows, keyword, json_output=args.json_output)
         finally:
             con.close()
@@ -587,28 +466,10 @@ def main() -> int:
         print(f"DB not found, searching {fallback_json}...", file=sys.stderr)
         records = load_json_records(fallback_json)
         if args.count:
-            all_rows = search_list(
-                records,
-                keyword,
-                sys.maxsize,
-                nonzero_only=args.nonzero,
-                exact=args.exact,
-                prefix=args.prefix,
-                min_downloads=args.min_downloads,
-                sort=args.sort,
-            )
+            all_rows = search_list(records, keyword, sys.maxsize, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads, sort=args.sort)
             emit_count(len(all_rows), json_output=args.json_output)
         else:
-            rows = search_list(
-                records,
-                keyword,
-                args.limit,
-                nonzero_only=args.nonzero,
-                exact=args.exact,
-                prefix=args.prefix,
-                min_downloads=args.min_downloads,
-                sort=args.sort,
-            )
+            rows = search_list(records, keyword, args.limit, nonzero_only=args.nonzero, exact=args.exact, prefix=args.prefix, min_downloads=args.min_downloads, sort=args.sort)
             emit_rows(rows, keyword, json_output=args.json_output)
         return 0
 

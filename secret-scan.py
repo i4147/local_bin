@@ -22,14 +22,11 @@ import sys
 from typing import Any, Iterable
 
 from dh import SKIP_DIRS
+# fmt: off
 
 MAX_FILE_BYTES: int = 1_000_000
 SECRET_NAME = re.compile(r"(?i)(key|secret|token|pass(?:word)?|cred(?:ential)?|sig|hmac|auth)")
-PLACEHOLDER = re.compile(
-    r"(?i)(?:xxx+|<[^>]*>|\$\{[^}]*\}|changeme|change-me|"
-    r"example|placeholder|your[_ -]?(?:key|token|secret)|"
-    r"dummy|not-a-secret)"
-)
+PLACEHOLDER = re.compile(r"(?i)(?:xxx+|<[^>]*>|\$\{[^}]*\}|changeme|change-me|" r"example|placeholder|your[_ -]?(?:key|token|secret)|" r"dummy|not-a-secret)")
 ASSIGNMENT_RE = re.compile(r"""(?ix)
     \b(?P<name>[A-Za-z_]\w*)\b\s*[:=]\s*
     (?P<quote>['"])(?P<value>[^'"\r\n]{12,})(?P=quote)
@@ -42,9 +39,7 @@ KNOWN_TOKEN_RE = re.compile(r"""(?x)
        sk_(?:live|test)_[A-Za-z0-9]{12,})
     """)
 URL_USERINFO_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
-AUTH_CONTEXT_RE = re.compile(
-    r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|" r"sign(?:ature)?|hmac|credential|password|token)"
-)
+AUTH_CONTEXT_RE = re.compile(r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|" r"sign(?:ature)?|hmac|credential|password|token)")
 HEX_RE = re.compile(r"(?i)^[0-9a-f]{24,}$")
 
 
@@ -92,11 +87,7 @@ def file_role(path: str) -> str:
     normalized = path.replace("\\", "/").lower()
     parts = normalized.split("/")
     name = parts[-1]
-    if (
-        any(part in {"test", "tests", "fixture", "fixtures", "mocks"} for part in parts)
-        or name.startswith("test_")
-        or name in {"conftest.py", "fixtures.py"}
-    ):
+    if (any(part in {"test", "tests", "fixture", "fixtures", "mocks"} for part in parts) or name.startswith("test_") or name in {"conftest.py", "fixtures.py"}):
         return "test"
     if any(part in {"docs", "doc", "examples", "example"} for part in parts):
         return "docs"
@@ -118,18 +109,7 @@ def _line_context(lines: list[str], line: int, radius: int = 2) -> str:
     return "\n".join(lines[start:end])
 
 
-def _add(
-    candidates: dict[tuple[int, str], Candidate],
-    path: str,
-    line: int,
-    value: str,
-    kind: str,
-    *,
-    name: str = "",
-    context: str = "",
-    source: str = "text",
-    flow: bool = False,
-) -> None:
+def _add(candidates: dict[tuple[int, str], Candidate], path: str, line: int, value: str, kind: str, *, name: str = "", context: str = "", source: str = "text", flow: bool = False) -> None:
     value = value.strip()
     if len(value) < 8 or not value.strip():
         return
@@ -220,80 +200,29 @@ def generate_candidates(path: str, text: str) -> list[Candidate]:
             auth_context = bool(AUTH_CONTEXT_RE.search(source_line))
 
             if sensitive or flow or auth_context:
-                _add(
-                    candidates,
-                    path,
-                    line,
-                    value,
-                    "ast-flow" if flow else "ast-context",
-                    name=name,
-                    context=_line_context(lines, line),
-                    source="ast",
-                    flow=flow,
-                )
+                _add(candidates, path, line, value, "ast-flow" if flow else "ast-context", name=name, context=_line_context(lines, line), source="ast", flow=flow)
 
     return list(candidates.values())
 
 
 def extract_features(candidate: Candidate, role: str, tracked: bool) -> dict[str, Any]:
     value = candidate.value
-    classes = sum(
-        bool(pattern.search(value))
-        for pattern in (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), re.compile(r"\d"), re.compile(r"[^A-Za-z0-9]"))
-    )
+    classes = sum(bool(pattern.search(value)) for pattern in (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), re.compile(r"\d"), re.compile(r"[^A-Za-z0-9]")))
     context = candidate.context.lower()
     name = candidate.name.lower()
-    return {
-        "length": len(value),
-        "entropy": round(shannon_entropy(value), 3),
-        "charset_classes": classes,
-        "sensitive_identifier": bool(SECRET_NAME.search(name)),
-        "auth_context": bool(AUTH_CONTEXT_RE.search(context)),
-        "one_hop_flow": candidate.flow,
-        "file_role": role,
-        "nearby_comment": bool(re.search(r"#|//|/\*|<!--", context)),
-        "tracked_by_git": tracked,
-        "placeholder": bool(PLACEHOLDER.search(value)),
-        "looks_like_hash": bool(HEX_RE.fullmatch(value)),
-        "provider_hint": candidate.kind in {"known-token", "url-userinfo"},
-    }
+    return {"length": len(value), "entropy": round(shannon_entropy(value), 3), "charset_classes": classes, "sensitive_identifier": bool(SECRET_NAME.search(name)), "auth_context": bool(AUTH_CONTEXT_RE.search(context)), "one_hop_flow": candidate.flow, "file_role": role, "nearby_comment": bool(re.search(r"#|//|/\*|<!--", context)), "tracked_by_git": tracked, "placeholder": bool(PLACEHOLDER.search(value)), "looks_like_hash": bool(HEX_RE.fullmatch(value)), "provider_hint": candidate.kind in {"known-token", "url-userinfo"}}
 
 
 # Inspectable, deterministic score weights. The sigmoid maps the weighted
 # feature total to a confidence-like ranking score; this is not a probability.
-WEIGHTS: dict[str, float] = {
-    "bias": -2.0,
-    "sensitive_identifier": 1.5,
-    "auth_context": 1.2,
-    "one_hop_flow": 1.7,
-    "length_16_plus": 0.35,
-    "length_24_plus": 0.55,
-    "entropy_3_plus": 0.45,
-    "entropy_4_plus": 0.65,
-    "provider_hint": 2.8,
-    "tracked_by_git": 0.2,
-    "role_test": -1.5,
-    "role_docs": -1.0,
-    "role_vendored": -2.0,
-    "role_generated": -1.0,
-    "placeholder": -3.0,
-    "looks_like_hash": -1.3,
-}
+WEIGHTS: dict[str, float] = {"bias": -2.0, "sensitive_identifier": 1.5, "auth_context": 1.2, "one_hop_flow": 1.7, "length_16_plus": 0.35, "length_24_plus": 0.55, "entropy_3_plus": 0.45, "entropy_4_plus": 0.65, "provider_hint": 2.8, "tracked_by_git": 0.2, "role_test": -1.5, "role_docs": -1.0, "role_vendored": -2.0, "role_generated": -1.0, "placeholder": -3.0, "looks_like_hash": -1.3}
 
 
 def rank_candidate(candidate: Candidate, features: dict[str, Any]) -> tuple[float, list[str]]:
     score = WEIGHTS["bias"]
     reasons: list[str] = []
 
-    for key in (
-        "sensitive_identifier",
-        "auth_context",
-        "one_hop_flow",
-        "provider_hint",
-        "tracked_by_git",
-        "placeholder",
-        "looks_like_hash",
-    ):
+    for key in ("sensitive_identifier", "auth_context", "one_hop_flow", "provider_hint", "tracked_by_git", "placeholder", "looks_like_hash"):
         if features[key]:
             score += WEIGHTS[key]
             if key not in {"tracked_by_git"}:
@@ -332,9 +261,7 @@ def rank_candidate(candidate: Candidate, features: dict[str, Any]) -> tuple[floa
 
 def git_tracked_files(root: Path) -> set[str]:
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "ls-files"], check=True, capture_output=True, text=True, timeout=10
-        )
+        result = subprocess.run(["git", "-C", str(root), "ls-files"], check=True, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return set()
     return {line.replace("\\", "/") for line in result.stdout.splitlines()}
@@ -357,7 +284,7 @@ def scan(root: Path, files: "list[Path] | None" = None) -> list[Finding]:
     tracked = git_tracked_files(root)
     findings: list[Finding] = []
 
-    for file_path in iter_files(root) if files is None else files:
+    for file_path in (iter_files(root) if files is None else files):
         try:
             raw = file_path.read_bytes()
         except OSError:
@@ -385,20 +312,7 @@ def scan(root: Path, files: "list[Path] | None" = None) -> list[Finding]:
             else:
                 disposition = "likely-not"
 
-            findings.append(
-                Finding(
-                    path=relpath,
-                    line=candidate.line,
-                    fingerprint=fingerprint(candidate.value),
-                    length=len(candidate.value),
-                    entropy=features["entropy"],
-                    kind=candidate.kind,
-                    score=confidence,
-                    disposition=disposition,
-                    reasons=reasons,
-                    features=features,
-                )
-            )
+            findings.append(Finding(path=relpath, line=candidate.line, fingerprint=fingerprint(candidate.value), length=len(candidate.value), entropy=features["entropy"], kind=candidate.kind, score=confidence, disposition=disposition, reasons=reasons, features=features))
 
     return sorted(findings, key=lambda f: (-f.score, f.path, f.line, f.fingerprint))
 
@@ -432,10 +346,7 @@ def write_baseline(path: Path, findings: list[Finding], reason: str, expires: st
         raise SystemExit("--expires must be YYYY-MM-DD") from exc
     if expiry <= date.today():
         raise SystemExit("--expires must be a future date")
-    entries = [
-        {"path": item.path, "fingerprint": item.fingerprint, "reason": reason, "expires": expiry.isoformat()}
-        for item in findings
-    ]
+    entries = [{"path": item.path, "fingerprint": item.fingerprint, "reason": reason, "expires": expiry.isoformat()} for item in findings]
     path.write_text(json.dumps({"version": 1, "entries": entries}, indent=2) + "\n", encoding="utf-8")
 
 
@@ -445,56 +356,11 @@ def as_json(findings: list[Finding]) -> str:
 
 
 def as_sarif(findings: list[Finding]) -> str:
-    rules = [
-        {
-            "id": "semantic-secret-scan",
-            "name": "PotentialSecret",
-            "shortDescription": {"text": "Potential hard-coded credential"},
-            "helpUri": "https://github.com/",
-            "defaultConfiguration": {"level": "warning"},
-        }
-    ]
+    rules = [{"id": "semantic-secret-scan", "name": "PotentialSecret", "shortDescription": {"text": "Potential hard-coded credential"}, "helpUri": "https://github.com/", "defaultConfiguration": {"level": "warning"}}]
     results = []
     for finding in findings:
-        results.append({
-            "ruleId": "semantic-secret-scan",
-            "level": "error" if finding.score >= 0.85 else "warning",
-            "message": {
-                "text": (
-                    f"{finding.disposition}: {finding.kind}; "
-                    f"fingerprint {finding.fingerprint}; "
-                    f"{finding.length} chars; score {finding.score:.3f}"
-                )
-            },
-            "locations": [
-                {
-                    "physicalLocation": {
-                        "artifactLocation": {"uri": finding.path},
-                        "region": {"startLine": finding.line},
-                    }
-                }
-            ],
-            "partialFingerprints": {"secretFingerprint": finding.fingerprint},
-        })
-    return json.dumps(
-        {
-            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-            "version": "2.1.0",
-            "runs": [
-                {
-                    "tool": {
-                        "driver": {
-                            "name": "semantic-secret-scan",
-                            "informationUri": "https://github.com/",
-                            "rules": rules,
-                        }
-                    },
-                    "results": results,
-                }
-            ],
-        },
-        indent=2,
-    )
+        results.append({"ruleId": "semantic-secret-scan", "level": "error" if finding.score >= 0.85 else "warning", "message": {"text": (f"{finding.disposition}: {finding.kind}; " f"fingerprint {finding.fingerprint}; " f"{finding.length} chars; score {finding.score:.3f}")}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": finding.path}, "region": {"startLine": finding.line}}}], "partialFingerprints": {"secretFingerprint": finding.fingerprint}})
+    return json.dumps({"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{"tool": {"driver": {"name": "semantic-secret-scan", "informationUri": "https://github.com/", "rules": rules}}, "results": results}]}, indent=2)
 
 
 def print_report(findings: list[Finding], total: int, json_output: bool, sarif: bool) -> None:
@@ -506,20 +372,12 @@ def print_report(findings: list[Finding], total: int, json_output: bool, sarif: 
         return
 
     counts = {label: sum(f.disposition == label for f in findings) for label in ("confirmed", "likely", "likely-not")}
-    print(
-        f"CANDIDATES {total} → CONFIRMED {counts['confirmed']} · "
-        f"LIKELY {counts['likely']} · LIKELY-NOT {counts['likely-not']}"
-    )
+    print(f"CANDIDATES {total} → CONFIRMED {counts['confirmed']} · " f"LIKELY {counts['likely']} · LIKELY-NOT {counts['likely-not']}")
     for finding in findings:
         if finding.disposition == "likely-not":
             continue
         level = "HIGH" if finding.score >= 0.85 else "MEDIUM"
-        print(
-            f"{level:6} {finding.path}:{finding.line}  "
-            f"{finding.kind} · {finding.length} chars · "
-            f"entropy {finding.entropy:.2f} · "
-            f"fingerprint {finding.fingerprint} · score {finding.score:.2f}"
-        )
+        print(f"{level:6} {finding.path}:{finding.line}  " f"{finding.kind} · {finding.length} chars · " f"entropy {finding.entropy:.2f} · " f"fingerprint {finding.fingerprint} · score {finding.score:.2f}")
         if finding.reasons:
             print(f"       signals: {', '.join(finding.reasons)}")
 
@@ -567,24 +425,12 @@ def explain(root: Path, target: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="secret-scan", description="Offline, explainable source scanner; candidate values are never output."
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        help="files or directories to scan (default: current directory, recursive)",
-    )
+    parser = argparse.ArgumentParser(prog="secret-scan", description="Offline, explainable source scanner; candidate values are never output.")
+    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to scan (default: current directory, recursive)")
     parser.add_argument("--json", action="store_true", help="print JSON report")
     parser.add_argument("--sarif", action="store_true", help="print SARIF 2.1.0")
     parser.add_argument("--report", action="store_true", help="print the human-readable report (the default)")
-    parser.add_argument(
-        "--fail-on",
-        choices=("high", "medium", "low"),
-        default=None,
-        help="exit non-zero when a finding meets this confidence threshold",
-    )
+    parser.add_argument("--fail-on", choices=("high", "medium", "low"), default=None, help="exit non-zero when a finding meets this confidence threshold")
     parser.add_argument("--baseline", default=".secret-scan-baseline.json")
     parser.add_argument("--no-baseline", action="store_true")
     parser.add_argument("--explain", metavar="PATH:LINE")

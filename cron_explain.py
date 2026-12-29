@@ -17,13 +17,10 @@ import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,29 +58,8 @@ class CronAnalysis:
     warnings: list[str]
 
 
-MACRO_MAP: dict[str, str] = {
-    "@yearly": "0 0 1 1 *",
-    "@annually": "0 0 1 1 *",
-    "@monthly": "0 0 1 * *",
-    "@weekly": "0 0 * * 0",
-    "@daily": "0 0 * * *",
-    "@midnight": "0 0 * * *",
-    "@hourly": "0 * * * *",
-}
-MONTH_NAMES: dict[str, int] = {
-    "jan": 1,
-    "feb": 2,
-    "mar": 3,
-    "apr": 4,
-    "may": 5,
-    "jun": 6,
-    "jul": 7,
-    "aug": 8,
-    "sep": 9,
-    "oct": 10,
-    "nov": 11,
-    "dec": 12,
-}
+MACRO_MAP: dict[str, str] = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1 * *", "@weekly": "0 0 * * 0", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@hourly": "0 * * * *"}
+MONTH_NAMES: dict[str, int] = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 DOW_NAMES: dict[str, int] = {"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 
 
@@ -154,21 +130,7 @@ def parse_cron_line(line: str, source_file: str = "stdin", line_number: int = 1)
         macro = parts[0].lower()
         if macro == "@reboot":
             cmd = parts[1] if len(parts) > 1 else ""
-            return CronSpec(
-                minutes={0},
-                hours={0},
-                days_of_month={1},
-                months={1},
-                days_of_week=set(range(7)),
-                dom_restricted=False,
-                dow_restricted=False,
-                raw_expression=macro,
-                user="root",
-                command=cmd,
-                source_file=source_file,
-                line_number=line_number,
-                macro_name="@reboot",
-            )
+            return CronSpec(minutes={0}, hours={0}, days_of_month={1}, months={1}, days_of_week=set(range(7)), dom_restricted=False, dow_restricted=False, raw_expression=macro, user="root", command=cmd, source_file=source_file, line_number=line_number, macro_name="@reboot")
         if macro in MACRO_MAP:
             line = MACRO_MAP[macro] + (" " + parts[1] if len(parts) > 1 else "")
             macro_name = macro
@@ -195,21 +157,7 @@ def parse_cron_line(line: str, source_file: str = "stdin", line_number: int = 1)
         days_of_week.remove(7)
         days_of_week.add(0)
     raw = f"{min_s} {hour_s} {dom_s} {mon_s} {dow_s}"
-    return CronSpec(
-        minutes=minutes,
-        hours=hours,
-        days_of_month=days_of_month,
-        months=months,
-        days_of_week=days_of_week,
-        dom_restricted=dom_restricted,
-        dow_restricted=dow_restricted,
-        raw_expression=raw,
-        user=user,
-        command=command,
-        source_file=source_file,
-        line_number=line_number,
-        macro_name=macro_name,
-    )
+    return CronSpec(minutes=minutes, hours=hours, days_of_month=days_of_month, months=months, days_of_week=days_of_week, dom_restricted=dom_restricted, dow_restricted=dow_restricted, raw_expression=raw, user=user, command=command, source_file=source_file, line_number=line_number, macro_name=macro_name)
 
 
 def explain_cron(spec: CronSpec) -> str:
@@ -275,9 +223,7 @@ def matches_spec(dt: datetime, spec: CronSpec) -> bool:
     return True
 
 
-def compute_next_runs(
-    spec: CronSpec, tz: ZoneInfo, start_after: datetime, n: int = 5
-) -> tuple[list[RunInstance], list[str]]:
+def compute_next_runs(spec: CronSpec, tz: ZoneInfo, start_after: datetime, n: int = 5) -> tuple[list[RunInstance], list[str]]:
     "Compute next runs."
     runs: list[RunInstance] = []
     warnings: list[str] = []
@@ -307,11 +253,7 @@ def compute_next_runs(
             if matches_spec(candidate, spec):
                 runs.append(RunInstance(at=candidate, kind="normal"))
         elif is_gap and candidate:
-            runs.append(
-                RunInstance(
-                    at=candidate, kind="shifted", note="DST gap (spring forward); Vixie cron runs once during catch-up"
-                )
-            )
+            runs.append(RunInstance(at=candidate, kind="shifted", note="DST gap (spring forward); Vixie cron runs once during catch-up"))
         current += timedelta(minutes=1)
     for run in runs:
         run.at.strftime("%Y-%m-%d")
@@ -328,9 +270,7 @@ def analyze_overlaps(specs: list[CronSpec], default_duration_minutes: int = 30) 
     for i in range(len(specs)):
         for j in range(i + 1, len(specs)):
             if specs[i].command and specs[i].command == specs[j].command:
-                warnings.append(
-                    f"Potential overlap: duplicate command '{specs[i].command}' in lines {specs[i].line_number} and {specs[j].line_number}"
-                )
+                warnings.append(f"Potential overlap: duplicate command '{specs[i].command}' in lines {specs[i].line_number} and {specs[j].line_number}")
     return warnings
 
 
@@ -358,9 +298,7 @@ def discover_sources(file_path: str | None) -> list[tuple[str, int, str]]:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Advanced Crontab Explainer & DST Simulator")
-    parser.add_argument(
-        "expression", nargs="?", default=None, help="Cron expression string (e.g., '*/5 9-17 * * MON-FRI')"
-    )
+    parser.add_argument("expression", nargs="?", default=None, help="Cron expression string (e.g., '*/5 9-17 * * MON-FRI')")
     parser.add_argument("-f", "--file", default=None, help="Path to crontab or cron.d file")
     parser.add_argument("-t", "--tz", default="UTC", help="Target timezone (e.g., America/Toronto, Europe/London)")
     parser.add_argument("-n", "--next", type=int, default=5, help="Number of next runs to compute")
@@ -403,17 +341,7 @@ def main(argv: list[str] | None = None) -> None:
         runs, warnings = compute_next_runs(spec, tz_info, datetime.now(tz_info), n=args.next)
         if warnings:
             has_warnings = True
-        all_analyses.append(
-            CronAnalysis(
-                source=spec.source_file,
-                line=spec.line_number,
-                user=spec.user,
-                schedule=spec.raw_expression,
-                explanation=explanation,
-                runs=runs,
-                warnings=warnings,
-            )
-        )
+        all_analyses.append(CronAnalysis(source=spec.source_file, line=spec.line_number, user=spec.user, schedule=spec.raw_expression, explanation=explanation, runs=runs, warnings=warnings))
     if args.overlaps:
         overlap_warns = analyze_overlaps(specs)
         if overlap_warns:
@@ -421,15 +349,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.json:
         output_data = []
         for a in all_analyses:
-            output_data.append({
-                "source": a.source,
-                "line": a.line,
-                "user": a.user,
-                "schedule": a.schedule,
-                "explanation": a.explanation,
-                "runs": [{"at": r.at.isoformat(), "kind": r.kind, "note": r.note} for r in a.runs],
-                "warnings": a.warnings,
-            })
+            output_data.append({"source": a.source, "line": a.line, "user": a.user, "schedule": a.schedule, "explanation": a.explanation, "runs": [{"at": r.at.isoformat(), "kind": r.kind, "note": r.note} for r in a.runs], "warnings": a.warnings})
         print(json.dumps(output_data, indent=2))
     else:
         for a in all_analyses:

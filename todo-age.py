@@ -22,6 +22,7 @@ import sys
 import tokenize
 import tomllib
 from typing import Any
+# fmt: off
 
 DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]
 DEFAULT_EXCLUDES: tuple[str, str, str, str] = ("*.min.js", "*_pb2.py", "migrations/*", "*/migrations/*")
@@ -43,24 +44,14 @@ class Item:
 
 
 def run_git(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        ["git", *args],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    result = subprocess.run(["git", *args], cwd=root, text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if check and result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result
 
 
 def git_root() -> Path:
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
         raise RuntimeError("Not inside a Git repository.")
     return Path(result.stdout.strip()).resolve()
@@ -81,10 +72,7 @@ def tag_pattern(tags: list[str]) -> re.Pattern[str]:
 
 def is_excluded(path: str) -> bool:
     normalized = path.replace("\\", "/")
-    return any(
-        fnmatch.fnmatchcase(normalized, pattern) or fnmatch.fnmatchcase(normalized.rsplit("/", 1)[-1], pattern)
-        for pattern in DEFAULT_EXCLUDES
-    )
+    return any(fnmatch.fnmatchcase(normalized, pattern) or fnmatch.fnmatchcase(normalized.rsplit("/", 1)[-1], pattern) for pattern in DEFAULT_EXCLUDES)
 
 
 def generated_header(path: Path) -> bool:
@@ -116,12 +104,7 @@ def python_regex_ranges(source: str) -> list[tuple[int, int, int, int]]:
         if not isinstance(parent, ast.Call) or node not in parent.args:
             continue
         func = parent.func
-        if (
-            isinstance(func, ast.Attribute)
-            and func.attr in REGEX_METHODS
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "re"
-        ):
+        if (isinstance(func, ast.Attribute) and func.attr in REGEX_METHODS and isinstance(func.value, ast.Name) and func.value.id == "re"):
             if node.end_lineno is not None and node.end_col_offset is not None:
                 ranges.append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
     return ranges
@@ -140,9 +123,7 @@ def in_ranges(line: int, column: int, ranges: list[tuple[int, int, int, int]]) -
     return False
 
 
-def python_comment_or_string(
-    path: Path, source: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]
-) -> bool:
+def python_comment_or_string(path: Path, source: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]) -> bool:
     try:
         tokens = tokenize.generate_tokens(iter(source.splitlines(keepends=True)).__next__)
         for token in tokens:
@@ -196,41 +177,14 @@ def heuristic_comment(line: str, column: int, suffixes: tuple[str, ...]) -> bool
     return False
 
 
-def comment_check(
-    path: Path, source: str, line: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]
-) -> bool:
+def comment_check(path: Path, source: str, line: str, line_number: int, column: int, regex_ranges: list[tuple[int, int, int, int]]) -> bool:
     suffix = path.suffix.lower()
     if suffix == ".py":
         return python_comment_or_string(path, source, line_number, column, regex_ranges)
 
     # A small heuristic for the other common languages. This does not attempt
     # to parse nested block comments or language-specific interpolation.
-    markers = {
-        ".js": ("//", "/*", "*", "#"),
-        ".jsx": ("//", "/*", "*", "#"),
-        ".ts": ("//", "/*", "*", "#"),
-        ".tsx": ("//", "/*", "*", "#"),
-        ".go": ("//", "/*", "*"),
-        ".rs": ("//", "/*", "*"),
-        ".java": ("//", "/*", "*"),
-        ".kt": ("//", "/*", "*"),
-        ".c": ("//", "/*", "*"),
-        ".h": ("//", "/*", "*"),
-        ".cpp": ("//", "/*", "*"),
-        ".cc": ("//", "/*", "*"),
-        ".cs": ("//", "/*", "*"),
-        ".swift": ("//", "/*", "*"),
-        ".sh": ("#",),
-        ".bash": ("#",),
-        ".yml": ("#",),
-        ".yaml": ("#",),
-        ".toml": ("#",),
-        ".rb": ("#",),
-        ".php": ("//", "/*", "*", "#"),
-        ".html": ("<!--",),
-        ".css": ("/*", "*"),
-        ".sql": ("--", "/*", "*"),
-    }.get(suffix, ("//", "#", "/*", "*"))
+    markers = {".js": ("//", "/*", "*", "#"), ".jsx": ("//", "/*", "*", "#"), ".ts": ("//", "/*", "*", "#"), ".tsx": ("//", "/*", "*", "#"), ".go": ("//", "/*", "*"), ".rs": ("//", "/*", "*"), ".java": ("//", "/*", "*"), ".kt": ("//", "/*", "*"), ".c": ("//", "/*", "*"), ".h": ("//", "/*", "*"), ".cpp": ("//", "/*", "*"), ".cc": ("//", "/*", "*"), ".cs": ("//", "/*", "*"), ".swift": ("//", "/*", "*"), ".sh": ("#",), ".bash": ("#",), ".yml": ("#",), ".yaml": ("#",), ".toml": ("#",), ".rb": ("#",), ".php": ("//", "/*", "*", "#"), ".html": ("<!--",), ".css": ("/*", "*"), ".sql": ("--", "/*", "*")}.get(suffix, ("//", "#", "/*", "*"))
     return heuristic_comment(line, column, markers)
 
 
@@ -274,15 +228,7 @@ def scan_matches(root: Path, tags: list[str]) -> list[Item]:
                 if not comment_check(absolute_path, source, text, line_number, match.start(), regex_ranges):
                     continue
                 owner_suffix = (match.group("owner") or "").strip("()[]")
-                items.append(
-                    Item(
-                        path=relative_path,
-                        line=line_number,
-                        tag=match.group("tag"),
-                        text=text.strip(),
-                        owner=owner_suffix,
-                    )
-                )
+                items.append(Item(path=relative_path, line=line_number, tag=match.group("tag"), text=text.strip(), owner=owner_suffix))
     return items
 
 
@@ -293,9 +239,7 @@ def load_cache(cache_path: Path) -> dict[str, Any]:
         return {}
 
 
-def blame_file(
-    root: Path, relative_path: str, ignore_revs_file: str | None, cache: dict[str, Any]
-) -> dict[int, dict[str, str]]:
+def blame_file(root: Path, relative_path: str, ignore_revs_file: str | None, cache: dict[str, Any]) -> dict[int, dict[str, str]]:
     file_path = root / relative_path
     blob = run_git(root, "hash-object", "--", relative_path)
     if blob.returncode:
@@ -432,9 +376,7 @@ def allowance_status(item: Item, allowances: dict[str, dict[str, str]], today: d
     return True, False, f"{entry['ticket']} until {entry['until']}"
 
 
-def budget_results(
-    items: list[Item], config: dict[str, Any]
-) -> tuple[list[tuple[str, int, int, Item]], list[tuple[Item, str]]]:
+def budget_results(items: list[Item], config: dict[str, Any]) -> tuple[list[tuple[str, int, int, Item]], list[tuple[Item, str]]]:
     budgets = config.get("budget", {})
     if not isinstance(budgets, dict):
         raise RuntimeError("The [tool.todo-age.budget] section must be a TOML table.")
@@ -504,17 +446,12 @@ def command_scan(args: argparse.Namespace, root: Path) -> int:
         return print_pr_report(args, root, items, config, tags)
 
     counts = Counter(item.tag for item in items)
-    print(
-        f"TODO DEBT  {len(items)} items ({', '.join(f'{tag} {counts[tag]}' for tag in tags if counts[tag]) or 'no tagged items'})"
-    )
+    print(f"TODO DEBT  {len(items)} items ({', '.join(f'{tag} {counts[tag]}' for tag in tags if counts[tag]) or 'no tagged items'})")
     aged = [item.age_days for item in items if item.age_days is not None]
     if aged:
         median = int(statistics.median(aged))
         oldest = max((item for item in items if item.age_days is not None), key=lambda x: x.age_days or 0)
-        print(
-            f"  median age {age_string(median)} · oldest {age_string(oldest.age_days)}  "
-            f"{oldest.path}:{oldest.line}  (author: {oldest.author}, {oldest.date[:7] or 'date unknown'})"
-        )
+        print(f"  median age {age_string(median)} · oldest {age_string(oldest.age_days)}  " f"{oldest.path}:{oldest.line}  (author: {oldest.author}, {oldest.date[:7] or 'date unknown'})")
     else:
         print("  age unknown (blame unavailable)")
 
@@ -571,9 +508,7 @@ def parse_diff(root: Path, base: str, tags: list[str]) -> dict[str, dict[str, An
     return changes
 
 
-def print_pr_report(
-    args: argparse.Namespace, root: Path, items: list[Item], config: dict[str, Any], tags: list[str]
-) -> int:
+def print_pr_report(args: argparse.Namespace, root: Path, items: list[Item], config: dict[str, Any], tags: list[str]) -> int:
     changes = parse_diff(root, args.base, tags)
     print(f"TODO DEBT PR  base {args.base}")
     for path in sorted(changes):
@@ -634,35 +569,23 @@ def command_list(args: argparse.Namespace, root: Path) -> int:
     attach_blame(root, items, args.ignore_revs_file, cache)
     save_cache(root, cache)
 
-    selected = [
-        item
-        for item in items
-        if (minimum_age is None or (item.age_days is not None and item.age_days >= minimum_age))
-        and (not args.tag or item.tag == args.tag)
-    ]
+    selected = [item for item in items if (minimum_age is None or (item.age_days is not None and item.age_days >= minimum_age)) and (not args.tag or item.tag == args.tag)]
     selected.sort(key=lambda item: (item.age_days is None, -(item.age_days or 0), item.path, item.line))
 
     if args.format == "json":
         print(json.dumps([asdict(item) for item in selected], indent=2))
     else:
         for item in selected:
-            print(
-                f"{item.path}:{item.line}  {item.tag}  age {age_string(item.age_days)}  "
-                f"author: {item.author}  {item.text}"
-            )
+            print(f"{item.path}:{item.line}  {item.tag}  age {age_string(item.age_days)}  " f"author: {item.author}  {item.text}")
     return 0
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="todo-age", description="Measure TODO-style debt, attribute it with git blame, and enforce budgets."
-    )
+    parser = argparse.ArgumentParser(prog="todo-age", description="Measure TODO-style debt, attribute it with git blame, and enforce budgets.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     def common(command: argparse.ArgumentParser) -> None:
-        command.add_argument(
-            "roots", nargs="*", metavar="ROOT", help="repository root(s) (default: the enclosing git repository)"
-        )
+        command.add_argument("roots", nargs="*", metavar="ROOT", help="repository root(s) (default: the enclosing git repository)")
         command.add_argument("--tags", help="Comma-separated tag override (for example TODO,FIXME).")
         command.add_argument("--ignore-revs-file", help="Pass this file to git blame's ignore-revs option.")
 

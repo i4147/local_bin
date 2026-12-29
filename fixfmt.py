@@ -92,13 +92,10 @@ import tokenize
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 __version__: str = "1.0.0"
 
@@ -589,13 +586,7 @@ class Indenter:
         return False
 
     # -- main ------------------------------------------------------------
-    def run(
-        self,
-        nested: set[int] | None = None,
-        clause_of: dict[int, int] | None = None,
-        sibling: set[int] | None = None,
-        escaped: set[int] | None = None,
-    ) -> list[int]:
+    def run(self, nested: set[int] | None = None, clause_of: dict[int, int] | None = None, sibling: set[int] | None = None, escaped: set[int] | None = None) -> list[int]:
         """Compute the indentation levels.
 
         *nested* contains the indices of the block headers that have to open
@@ -719,13 +710,7 @@ class Indenter:
                     #
                     # A definition whose suite was left by a ``return`` or
                     # a ``raise`` *is* closed though.
-                    if (
-                        (top.keyword not in DEFINITION_KEYWORDS or top.terminated)
-                        and not (top.from_clause and not top.chain_closed)
-                        and top.keyword != "try"
-                        and top.opened_at not in sticky
-                        and (top.filled or top.terminated)
-                    ):
+                    if ((top.keyword not in DEFINITION_KEYWORDS or top.terminated) and not (top.from_clause and not top.chain_closed) and top.keyword != "try" and top.opened_at not in sticky and (top.filled or top.terminated)):
                         # The suite looks finished, so the header starts a
                         # new suite next to it -- unless the caller decided
                         # that it nests after all.
@@ -733,11 +718,7 @@ class Indenter:
                         # An ``if``/``elif`` construct whose chain is
                         # continued by another clause keeps its suite
                         # open: the header belongs *inside* that suite.
-                        if (
-                            top.chain in ("if", "elif")
-                            and not top.chain_closed
-                            and self._chain_is_continued(top.opened_at)
-                        ):
+                        if (top.chain in ("if", "elif") and not top.chain_closed and self._chain_is_continued(top.opened_at)):
                             # The header is nested inside the construct
                             # whose chain continues; that is not a decision
                             # the caller may overrule.
@@ -852,14 +833,7 @@ class Indenter:
         return i + 1
 
     # -- clause handling -------------------------------------------------
-    def _handle_clause(
-        self,
-        lines: list[LogicalLine],
-        i: int,
-        frames: list[Frame],
-        clause_of: dict[int, int],
-        sticky: set[int] | None = None,
-    ) -> int:
+    def _handle_clause(self, lines: list[LogicalLine], i: int, frames: list[Frame], clause_of: dict[int, int], sticky: set[int] | None = None) -> int:
         """Handle a clause keyword such as ``else`` or ``except``."""
         ll = lines[i]
 
@@ -895,15 +869,7 @@ class Indenter:
         # A closing clause (``else``, ``finally``) ends the chain: no
         # further clause can continue it.
         chain_closed = ll.head in ("else", "finally")
-        frames[target_idx] = Frame(
-            level=clause_level + 1,
-            keyword=ll.head,
-            header_level=clause_level,
-            opened_at=target.opened_at,
-            from_clause=True,
-            chain=target.chain,
-            chain_closed=chain_closed,
-        )
+        frames[target_idx] = Frame(level=clause_level + 1, keyword=ll.head, header_level=clause_level, opened_at=target.opened_at, from_clause=True, chain=target.chain, chain_closed=chain_closed)
         # Remember which construct the clause continues.
         self.clause_targets[i] = target.opened_at
         # The construct that encloses the one the clause continues.  A
@@ -1872,21 +1838,11 @@ def reformat(source: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Restore indentation to a flattened Python source file.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        default=[],
-        help="Python file(s) or directories to process (default: current directory, recursive)",
-    )
-    parser.add_argument(
-        "-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout"
-    )
+    parser.add_argument("paths", nargs="*", type=Path, default=[], help="Python file(s) or directories to process (default: current directory, recursive)")
+    parser.add_argument("-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout")
     parser.add_argument("-i", "--in-place", action="store_true", help="overwrite the input file with the result")
     parser.add_argument("-n", "--no-validate", action="store_true", help="skip the final ast.parse() check")
-    parser.add_argument(
-        "-v", "--version", action="version", version=__version__, help="show program's version number and exit"
-    )
+    parser.add_argument("-v", "--version", action="version", version=__version__, help="show program's version number and exit")
     return parser
 
 

@@ -22,6 +22,7 @@ from typing import Any, Iterator
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+# fmt: off
 
 try:
     import pyperclip
@@ -82,9 +83,7 @@ def zero_bytearray(buf: bytearray | None) -> None:
         buf[i] = 0
 
 
-def derive_key_argon2id(
-    password: bytearray, salt: bytes, time_cost: int, memory_cost: int, parallelism: int
-) -> bytearray:
+def derive_key_argon2id(password: bytearray, salt: bytes, time_cost: int, memory_cost: int, parallelism: int) -> bytearray:
     """Derive a 32-byte key using Argon2id into a mutable bytearray."""
     if not (1 <= time_cost <= MAX_TIME_COST):
         raise VaultCorruptError(f"Unacceptable Argon2 time_cost: {time_cost}")
@@ -93,15 +92,7 @@ def derive_key_argon2id(
     if not (1 <= parallelism <= MAX_PARALLELISM):
         raise VaultCorruptError(f"Unacceptable Argon2 parallelism: {parallelism}")
 
-    raw = hash_secret_raw(
-        secret=bytes(password),
-        salt=salt,
-        time_cost=time_cost,
-        memory_cost=memory_cost,
-        parallelism=parallelism,
-        hash_len=KEY_LEN,
-        type=Type.ID,
-    )
+    raw = hash_secret_raw(secret=bytes(password), salt=salt, time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism, hash_len=KEY_LEN, type=Type.ID)
     return bytearray(raw)
 
 
@@ -125,26 +116,13 @@ class VaultHeader:
         if len(self.salt) != SALT_LEN or len(self.nonce) != NONCE_LEN:
             raise VaultCorruptError("Invalid salt or nonce length.")
         # reserved
-        return HEADER_STRUCT.pack(
-            MAGIC,
-            self.version,
-            self.cipher_id,
-            self.kdf_id,
-            0,
-            self.time_cost,
-            self.memory_cost,
-            self.parallelism,
-            self.salt,
-            self.nonce,
-        )
+        return HEADER_STRUCT.pack(MAGIC, self.version, self.cipher_id, self.kdf_id, 0, self.time_cost, self.memory_cost, self.parallelism, self.salt, self.nonce)
 
     @classmethod
     def unpack(cls, data: bytes) -> VaultHeader:
         if len(data) < HEADER_SIZE:
             raise VaultCorruptError("File truncated: shorter than 52-byte header.")
-        magic, version, cipher_id, kdf_id, reserved, time_cost, memory_cost, parallelism, salt, nonce = (
-            HEADER_STRUCT.unpack(data[:HEADER_SIZE])
-        )
+        magic, version, cipher_id, kdf_id, reserved, time_cost, memory_cost, parallelism, salt, nonce = (HEADER_STRUCT.unpack(data[:HEADER_SIZE]))
 
         if magic != MAGIC:
             raise VaultCorruptError("Invalid vault magic bytes.")
@@ -157,26 +135,10 @@ class VaultHeader:
         if reserved != 0:
             raise VaultCorruptError("Non-zero reserved byte in vault header.")
 
-        return cls(
-            version=version,
-            cipher_id=cipher_id,
-            kdf_id=kdf_id,
-            time_cost=time_cost,
-            memory_cost=memory_cost,
-            parallelism=parallelism,
-            salt=salt,
-            nonce=nonce,
-        )
+        return cls(version=version, cipher_id=cipher_id, kdf_id=kdf_id, time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism, salt=salt, nonce=nonce)
 
 
-def seal_vault(
-    entries: dict[str, dict[str, Any]],
-    password: bytearray,
-    *,
-    time_cost: int = DEFAULT_TIME_COST,
-    memory_cost: int = DEFAULT_MEMORY_COST,
-    parallelism: int = DEFAULT_PARALLELISM,
-) -> bytes:
+def seal_vault(entries: dict[str, dict[str, Any]], password: bytearray, *, time_cost: int = DEFAULT_TIME_COST, memory_cost: int = DEFAULT_MEMORY_COST, parallelism: int = DEFAULT_PARALLELISM) -> bytes:
     """Serialize and encrypt entries with full header bound as AEAD AAD."""
     header = VaultHeader(time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism)
     aad = header.pack()
@@ -184,13 +146,7 @@ def seal_vault(
     key: bytearray | None = None
 
     try:
-        key = derive_key_argon2id(
-            password=password,
-            salt=header.salt,
-            time_cost=header.time_cost,
-            memory_cost=header.memory_cost,
-            parallelism=header.parallelism,
-        )
+        key = derive_key_argon2id(password=password, salt=header.salt, time_cost=header.time_cost, memory_cost=header.memory_cost, parallelism=header.parallelism)
         aesgcm = AESGCM(bytes(key))
         ciphertext = aesgcm.encrypt(header.nonce, bytes(plaintext), aad)
         return aad + ciphertext
@@ -211,13 +167,7 @@ def open_vault(blob: bytes, password: bytearray) -> tuple[VaultHeader, dict[str,
     key: bytearray | None = None
     plaintext: bytearray | None = None
     try:
-        key = derive_key_argon2id(
-            password=password,
-            salt=header.salt,
-            time_cost=header.time_cost,
-            memory_cost=header.memory_cost,
-            parallelism=header.parallelism,
-        )
+        key = derive_key_argon2id(password=password, salt=header.salt, time_cost=header.time_cost, memory_cost=header.memory_cost, parallelism=header.parallelism)
         aesgcm = AESGCM(bytes(key))
         try:
             plaintext = bytearray(aesgcm.decrypt(header.nonce, ciphertext, aad))

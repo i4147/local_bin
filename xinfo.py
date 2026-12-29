@@ -27,29 +27,14 @@ import sys
 import tarfile
 from typing import Any
 import zipfile
+# fmt: off
 
 # Compression wrappers recognised by extension (used when there is no magic).
-CODEC_EXT: dict[str, str] = {
-    ".gz": "gzip",
-    ".bz2": "bz2",
-    ".xz": "xz",
-    ".zst": "zstd",
-    ".zstd": "zstd",
-    ".lz4": "lz4",
-    ".br": "brotli",
-    ".sz": "snappy",
-}
+CODEC_EXT: dict[str, str] = {".gz": "gzip", ".bz2": "bz2", ".xz": "xz", ".zst": "zstd", ".zstd": "zstd", ".lz4": "lz4", ".br": "brotli", ".sz": "snappy"}
 
 # Magic bytes for codecs that have a reliable signature.
 # snappy framing format
-MAGIC: list[tuple[bytes, str]] = [
-    (b"\x1f\x8b", "gzip"),
-    (b"BZh", "bz2"),
-    (b"\xfd7zXZ\x00", "xz"),
-    (b"\x28\xb5\x2f\xfd", "zstd"),
-    (b"\x04\x22\x4d\x18", "lz4"),
-    (b"\xff\x06\x00\x00sNaPpY", "snappy"),
-]
+MAGIC: list[tuple[bytes, str]] = [(b"\x1f\x8b", "gzip"), (b"BZh", "bz2"), (b"\xfd7zXZ\x00", "xz"), (b"\x28\xb5\x2f\xfd", "zstd"), (b"\x04\x22\x4d\x18", "lz4"), (b"\xff\x06\x00\x00sNaPpY", "snappy")]
 
 SEVENZIP_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"
 ZIP_MAGICS: tuple[bytes, bytes] = (b"PK\x03\x04", b"PK\x05\x06")
@@ -113,15 +98,7 @@ def _dec_snappy(data: Any) -> bytes:
         return bytes(cramjam.snappy.decompress_raw(data))
 
 
-DECODERS: dict[str, Any] = {
-    "gzip": _dec_gzip,
-    "bz2": _dec_bz2,
-    "xz": _dec_xz,
-    "zstd": _dec_zstd,
-    "lz4": _dec_lz4,
-    "brotli": _dec_brotli,
-    "snappy": _dec_snappy,
-}
+DECODERS: dict[str, Any] = {"gzip": _dec_gzip, "bz2": _dec_bz2, "xz": _dec_xz, "zstd": _dec_zstd, "lz4": _dec_lz4, "brotli": _dec_brotli, "snappy": _dec_snappy}
 
 
 def decompress(codec: str, data: Any):
@@ -258,9 +235,7 @@ def human(n: int) -> str | None:
         n /= 1024
 
 
-def print_tree(
-    node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1
-) -> None:
+def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1) -> None:
     if max_depth is not None and depth > max_depth:
         return
     # Directories first, then files, each alphabetically.
@@ -277,21 +252,7 @@ def print_tree(
 
 
 # Extensions treated as archives when collecting directories recursively.
-ARCHIVE_EXTS: frozenset[str] = frozenset({
-    ".tar",
-    ".tgz",
-    ".zip",
-    ".whl",
-    ".7z",
-    ".gz",
-    ".bz2",
-    ".xz",
-    ".zst",
-    ".zstd",
-    ".lz4",
-    ".br",
-    ".sz",
-})
+ARCHIVE_EXTS: frozenset[str] = frozenset({".tar", ".tgz", ".zip", ".whl", ".7z", ".gz", ".bz2", ".xz", ".zst", ".zstd", ".lz4", ".br", ".sz"})
 
 
 def collect_archives(paths: list[str]) -> list[str]:
@@ -317,11 +278,7 @@ def collect_archives(paths: list[str]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Show the folder tree inside an archive.")
-    parser.add_argument(
-        "archives",
-        nargs="*",
-        help="archive path(s); directories are scanned recursively (default: current directory)",
-    )
+    parser.add_argument("archives", nargs="*", help="archive path(s); directories are scanned recursively (default: current directory)")
     parser.add_argument("-s", "--sizes", action="store_true", help="show file sizes")
     parser.add_argument("-L", "--max-depth", type=int, default=None, help="limit tree depth")
     args = parser.parse_args()

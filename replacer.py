@@ -87,13 +87,10 @@ import time
 from typing import Any, NoReturn, TypeAlias, TypedDict
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 # Optional third-party helpers ---------------------------------------------
 
@@ -129,28 +126,7 @@ VERSION: str = "replacer-pure 2.1"
 
 PY_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi"})
 
-TYPE_MAP: dict[str, set[str]] = {
-    "py": {".py", ".pyi"},
-    "js": {".js", ".mjs", ".cjs", ".jsx"},
-    "ts": {".ts", ".tsx"},
-    "rs": {".rs"},
-    "go": {".go"},
-    "c": {".c", ".h"},
-    "cpp": {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
-    "java": {".java"},
-    "kt": {".kt", ".kts"},
-    "rb": {".rb"},
-    "php": {".php"},
-    "html": {".html", ".htm"},
-    "css": {".css", ".scss", ".sass", ".less"},
-    "md": {".md", ".markdown"},
-    "json": {".json"},
-    "yaml": {".yaml", ".yml"},
-    "toml": {".toml"},
-    "xml": {".xml", ".svg"},
-    "sh": {".sh", ".bash", ".zsh"},
-    "txt": {".txt", ""},
-}
+TYPE_MAP: dict[str, set[str]] = {"py": {".py", ".pyi"}, "js": {".js", ".mjs", ".cjs", ".jsx"}, "ts": {".ts", ".tsx"}, "rs": {".rs"}, "go": {".go"}, "c": {".c", ".h"}, "cpp": {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"}, "java": {".java"}, "kt": {".kt", ".kts"}, "rb": {".rb"}, "php": {".php"}, "html": {".html", ".htm"}, "css": {".css", ".scss", ".sass", ".less"}, "md": {".md", ".markdown"}, "json": {".json"}, "yaml": {".yaml", ".yml"}, "toml": {".toml"}, "xml": {".xml", ".svg"}, "sh": {".sh", ".bash", ".zsh"}, "txt": {".txt", ""}}
 
 _color_lock: threading.Lock = threading.Lock()
 
@@ -264,15 +240,7 @@ class FileResult:
 
 # ----------------------------------------------------------------- output ----
 
-_ANSI_CODES: dict[str, str] = {
-    "red": "31",
-    "green": "32",
-    "yellow": "33",
-    "blue": "34",
-    "magenta": "35",
-    "cyan": "36",
-    "bold": "1",
-}
+_ANSI_CODES: dict[str, str] = {"red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36", "bold": "1"}
 
 
 def _colorize(text: str, color: str, when: str) -> str:
@@ -418,23 +386,13 @@ def _make_diff(path: Path, old: str, new: str, context: int) -> str:
     """Unified diff of one file's change (context lines scaled like 2.0)."""
 
     n_lines = max(0, context // 20)
-    return "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            fromfile=str(path),
-            tofile=str(path),
-            n=n_lines,
-        )
-    )
+    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path), n=n_lines))
 
 
 # ---------------------------------------------------------------- filters ----
 
 
-def _file_allowed(
-    path: Path, opts: Options, root: Path, *, st: os.stat_result | None = None, raw: bytes | None = None
-) -> bool:
+def _file_allowed(path: Path, opts: Options, root: Path, *, st: os.stat_result | None = None, raw: bytes | None = None) -> bool:
     """Decide whether *path* may be processed, using data already in hand.
 
     Applies the symlink policy, regular-file check, max_filesize, hidden
@@ -464,13 +422,9 @@ def _file_allowed(
     except ValueError:
         rel = str(path)
     spath = str(path)
-    if opts.globs and not any(
-        fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(spath, g) for g in opts.globs
-    ):
+    if opts.globs and not any(fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(spath, g) for g in opts.globs):
         return False
-    if opts.excludes and any(
-        fnmatch.fnmatch(name, e) or fnmatch.fnmatch(rel, e) or fnmatch.fnmatch(spath, e) for e in opts.excludes
-    ):
+    if opts.excludes and any(fnmatch.fnmatch(name, e) or fnmatch.fnmatch(rel, e) or fnmatch.fnmatch(spath, e) for e in opts.excludes):
         return False
     if opts.types:
         suffix = path.suffix
@@ -540,9 +494,7 @@ def _walk_dir(root: Path, opts: Options, ignore_patterns: list[str], start_depth
     --follow-symlinks, symlinked directories (they fall through to the file
     branch and are rejected there by the symlink policy).
     """
-    skip_dirs: frozenset[str] = (
-        frozenset(opts.skip_dirs) if opts.no_default_skip_dirs else frozenset(SKIP_DIRS) | frozenset(opts.skip_dirs)
-    )
+    skip_dirs: frozenset[str] = (frozenset(opts.skip_dirs) if opts.no_default_skip_dirs else frozenset(SKIP_DIRS) | frozenset(opts.skip_dirs))
     stack: list[tuple[Path, int]] = [(root, start_depth)]
     seen_dirs: set[str] = set()
     while stack:
@@ -792,15 +744,7 @@ def _py_check_ok(new_text: str, path: str) -> bool:
         return False
 
 
-def _process_one(
-    path: Path,
-    rules: Sequence[Rule],
-    opts: Options,
-    root: Path,
-    prompt_state: PromptState,
-    pre_meta: ReadMeta | None = None,
-    pre_raw: bytes | None = None,
-) -> FileResult:
+def _process_one(path: Path, rules: Sequence[Rule], opts: Options, root: Path, prompt_state: PromptState, pre_meta: ReadMeta | None = None, pre_raw: bytes | None = None) -> FileResult:
     """Apply all rules to one file and (unless dry-run) write it back."""
     res = FileResult(path=str(path))
     if prompt_state.get("quit"):
@@ -931,11 +875,7 @@ def _process_one(
         res.reason = f"encode: {exc}"
         return res
 
-    if (
-        not opts.no_py_check
-        and path.suffix in PY_SUFFIXES
-        and not _edit_syntactically_neutral(opts.search, [r.replacement for r in rules if r.replacement])
-    ):
+    if (not opts.no_py_check and path.suffix in PY_SUFFIXES and not _edit_syntactically_neutral(opts.search, [r.replacement for r in rules if r.replacement])):
         # The full check runs on the NEW text; the original is parsed only
         # when the new one failed, so the common path costs one parse at
         # most, and zero when the edit is syntactically neutral.
@@ -943,9 +883,7 @@ def _process_one(
             res.skipped = True
             res.reason = "py_syntax"
             if not opts.quiet:
-                _safe_print(
-                    _colorize(f"Refusing to write {path}: result is invalid Python", "red", opts.color), file=sys.stderr
-                )
+                _safe_print(_colorize(f"Refusing to write {path}: result is invalid Python", "red", opts.color), file=sys.stderr)
             return res
 
     if opts.backup:
@@ -967,13 +905,7 @@ def _process_one(
             blob_dir.mkdir(parents=True, exist_ok=True)
             blob_name = hashlib.sha256(str(path).encode() + b":" + str(time.time_ns()).encode()).hexdigest()[:16]
             (blob_dir / blob_name).write_bytes(raw)
-            res.undo_entry = JournalEntry(
-                path=str(path),
-                blob=blob_name,
-                old_hash=hashlib.sha256(raw).hexdigest(),
-                new_hash=hashlib.sha256(new_bytes).hexdigest(),
-                ts=time.time(),
-            )
+            res.undo_entry = JournalEntry(path=str(path), blob=blob_name, old_hash=hashlib.sha256(raw).hexdigest(), new_hash=hashlib.sha256(new_bytes).hexdigest(), ts=time.time())
         except OSError as exc:
             _safe_print(f"Journal write failed for {path}: {exc}", file=sys.stderr)
     try:
@@ -1102,18 +1034,7 @@ def _load_rules_file(path: Path) -> list[Rule]:
             _safe_print(f"Bad rule pattern: {src!r}", file=sys.stderr)
             continue
         mc = rd.get("max_count")
-        out.append(
-            Rule(
-                pattern=pattern,
-                replacement=replacement,
-                preserve_case=bool(rd.get("preserve_case", False)),
-                upper=bool(rd.get("upper", False)),
-                lower=bool(rd.get("lower", False)),
-                capitalize=bool(rd.get("capitalize", False)),
-                max_count=int(mc) if mc is not None else None,
-                literal=bool(rd.get("literal_replace", False)),
-            )
-        )
+        out.append(Rule(pattern=pattern, replacement=replacement, preserve_case=bool(rd.get("preserve_case", False)), upper=bool(rd.get("upper", False)), lower=bool(rd.get("lower", False)), capitalize=bool(rd.get("capitalize", False)), max_count=int(mc) if mc is not None else None, literal=bool(rd.get("literal_replace", False))))
     return out
 
 
@@ -1130,25 +1051,12 @@ def _build_rules(opts: Options) -> list[Rule]:
         except OSError as exc:
             _fail(f"cannot read --replace-from: {exc}", EXIT_USAGE)
     if opts.env_expand:
-        replacement = re.sub(
-            r"\$(?:(\w+)|\{([^}]+)\})", lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), replacement
-        )
+        replacement = re.sub(r"\$(?:(\w+)|\{([^}]+)\})", lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), replacement)
     try:
         pattern = _build_pattern(opts.search, opts)
     except re.error as exc:
         _fail(f"invalid pattern: {exc}", EXIT_USAGE)
-    return [
-        Rule(
-            pattern=pattern,
-            replacement=replacement,
-            preserve_case=opts.preserve_case,
-            upper=opts.upper,
-            lower=opts.lower,
-            capitalize=opts.capitalize,
-            max_count=opts.max_count,
-            literal=opts.literal_replace,
-        )
-    ]
+    return [Rule(pattern=pattern, replacement=replacement, preserve_case=opts.preserve_case, upper=opts.upper, lower=opts.lower, capitalize=opts.capitalize, max_count=opts.max_count, literal=opts.literal_replace)]
 
 
 # ------------------------------------------------------------------- cli -----
@@ -1162,89 +1070,27 @@ def _fail(msg: str, code: int = EXIT_USAGE) -> NoReturn:
 
 def _build_parser() -> argparse.ArgumentParser:
     """argparse port of the 2.0 typer CLI (same flags and semantics)."""
-    p = argparse.ArgumentParser(
-        prog="replacer", description="Fast, safe find & replace over directory trees.", allow_abbrev=False
-    )
+    p = argparse.ArgumentParser(prog="replacer", description="Fast, safe find & replace over directory trees.", allow_abbrev=False)
     p.add_argument("search", nargs="?", default="", help="Text to search for")
     p.add_argument("replace", nargs="?", default="", help="Replacement text (defaults to empty)")
-    p.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help="Files or directories to process (after SEARCH/REPLACE; use '--' before them when REPLACE is omitted). "
-        "Default: current directory, recursive.",
-    )
+    p.add_argument("paths", nargs="*", metavar="PATH", help="Files or directories to process (after SEARCH/REPLACE; use '--' before them when REPLACE is omitted). " "Default: current directory, recursive.")
     p.add_argument("-r", "--remove", action="store_true", help="Remove the search text")
     p.add_argument("--dry-run", action="store_true", help="Preview changes without applying")
     p.add_argument("--write", action="store_true", help="Invert --dry-run default")
-    p.add_argument(
-        "-f",
-        "--file",
-        dest="files",
-        action="append",
-        default=[],
-        metavar="FILE",
-        help="Process only these files (repeatable)",
-    )
+    p.add_argument("-f", "--file", dest="files", action="append", default=[], metavar="FILE", help="Process only these files (repeatable)")
     p.add_argument("--files-from", default=None, help="Read file list from a file or '-'")
-    p.add_argument(
-        "-g",
-        "--glob",
-        dest="globs",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="Include files matching glob (repeatable)",
-    )
-    p.add_argument(
-        "--exclude",
-        dest="excludes",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="Exclude files matching glob (repeatable)",
-    )
-    p.add_argument(
-        "--type",
-        dest="types",
-        action="append",
-        default=[],
-        metavar="TYPE",
-        help=f"Only process files of these types ({', '.join(sorted(TYPE_MAP))})",
-    )
-    p.add_argument(
-        "--include-hidden",
-        dest="include_hidden",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Include dotfiles (--no-include-hidden to skip them)",
-    )
-    p.add_argument(
-        "--follow-symlinks",
-        dest="follow_symlinks",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Follow symlinks (--no-follow-symlinks to skip them)",
-    )
+    p.add_argument("-g", "--glob", dest="globs", action="append", default=[], metavar="GLOB", help="Include files matching glob (repeatable)")
+    p.add_argument("--exclude", dest="excludes", action="append", default=[], metavar="GLOB", help="Exclude files matching glob (repeatable)")
+    p.add_argument("--type", dest="types", action="append", default=[], metavar="TYPE", help=f"Only process files of these types ({', '.join(sorted(TYPE_MAP))})")
+    p.add_argument("--include-hidden", dest="include_hidden", action=argparse.BooleanOptionalAction, default=None, help="Include dotfiles (--no-include-hidden to skip them)")
+    p.add_argument("--follow-symlinks", dest="follow_symlinks", action=argparse.BooleanOptionalAction, default=None, help="Follow symlinks (--no-follow-symlinks to skip them)")
     p.add_argument("--symlink-policy", default=None, help="skip|follow|error")
     p.add_argument("--max-depth", type=int, default=None, help="Maximum directory depth")
     p.add_argument("--max-filesize", type=int, default=None, metavar="BYTES", help="Skip files larger than N bytes")
     p.add_argument("--ignore-file", default=None, help="Path to .ignore file")
     p.add_argument("--no-ignore", action="store_true", help=f"Disable {DEFAULT_IGNORE_FILENAME}")
-    p.add_argument(
-        "--skip-dir",
-        dest="skip_dirs",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="Additionally skip directories with this name anywhere in the tree "
-        "(repeatable; combines with the built-in set)",
-    )
-    p.add_argument(
-        "--no-default-skip-dirs",
-        action="store_true",
-        help=f"Do not skip the built-in directory set ({', '.join(sorted(SKIP_DIRS)[:6])}, ...)",
-    )
+    p.add_argument("--skip-dir", dest="skip_dirs", action="append", default=[], metavar="NAME", help="Additionally skip directories with this name anywhere in the tree " "(repeatable; combines with the built-in set)")
+    p.add_argument("--no-default-skip-dirs", action="store_true", help=f"Do not skip the built-in directory set ({', '.join(sorted(SKIP_DIRS)[:6])}, ...)")
     p.add_argument("-F", "--fixed-strings", action="store_true", help="Literal string search (default)")
     p.add_argument("-E", "--regex", action="store_true", help="Treat SEARCH as regex")
     p.add_argument("-i", "--ignore-case", action="store_true", help="Case-insensitive")
@@ -1284,9 +1130,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", default=None, help="Path to config file")
     p.add_argument("--encoding", default=None, help="Force file encoding")
     p.add_argument("--no-py-check", action="store_true", help="Disable the .py syntax guard for .py/.pyi files")
-    p.add_argument(
-        "--no-fast-scan", action="store_true", help="Disable the literal-bytes prefilter (debugging/benchmarking)"
-    )
+    p.add_argument("--no-fast-scan", action="store_true", help="Disable the literal-bytes prefilter (debugging/benchmarking)")
     p.add_argument("--version", action="version", version=VERSION, help="Show version and exit")
     return p
 
@@ -1375,64 +1219,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not effective_search and not effective_rules_file:
         _fail("provide SEARCH or --rules")
 
-    opts = Options(
-        search=effective_search,
-        replace=args.replace or cfg.get("replace", ""),
-        regex=args.regex or cfg.get("regex", False),
-        ignore_case=args.ignore_case or cfg.get("ignore_case", False),
-        smart_case=args.smart_case or cfg.get("smart_case", False),
-        word=_b(args.word, "word"),
-        multiline=_b(args.multiline, "multiline"),
-        remove=_b(args.remove, "remove"),
-        dry_run=effective_dry_run,
-        apply=args.write,
-        files=_l(args.files, "files") + list(args.paths),
-        globs=_l(args.globs, "globs"),
-        excludes=_l(args.excludes, "excludes"),
-        include_hidden=effective_include_hidden,
-        follow_symlinks=effective_follow,
-        symlink_policy=effective_symlink_policy,
-        max_depth=_i(args.max_depth, "max_depth"),
-        max_filesize=effective_max_filesize,
-        types=_l(args.types, "types"),
-        ignore_file=effective_ignore_file,
-        no_ignore=_b(args.no_ignore, "no_ignore"),
-        preserve_case=_b(args.preserve_case, "preserve_case"),
-        upper=_b(args.upper, "upper"),
-        lower=_b(args.lower, "lower"),
-        capitalize=_b(args.capitalize, "capitalize"),
-        env_expand=_b(args.env_expand, "env_expand"),
-        replace_from=_s(args.replace_from, "replace_from"),
-        literal_replace=_b(args.literal_replace, "literal_replace"),
-        max_count=_i(args.max_count, "max_count"),
-        prompt=effective_prompt,
-        backup=effective_backup,
-        backup_dir=effective_backup_dir,
-        undo_journal=effective_undo_journal,
-        undo=args.undo,
-        require_clean_git=_b(args.require_clean_git, "require_clean_git"),
-        confirm=_b(args.confirm, "confirm"),
-        diff=_b(args.diff, "diff"),
-        color=effective_color,
-        quiet=_b(args.quiet, "quiet"),
-        verbose=_b(args.verbose, "verbose"),
-        json_out=_b(args.json_out, "json_out"),
-        count=_b(args.count, "count"),
-        stats=_b(args.stats, "stats"),
-        files_with_matches=args.files_with_matches,
-        files_without_match=args.files_without_match,
-        context=effective_context,
-        exit_code=_b(args.exit_code, "exit_code"),
-        check=_b(args.check, "check"),
-        jobs=effective_jobs,
-        rules_file=effective_rules_file,
-        files_from=_s(args.files_from, "files_from"),
-        encoding=_s(args.encoding, "encoding"),
-        no_py_check=_b(args.no_py_check, "no_py_check"),
-        no_fast_scan=_b(args.no_fast_scan, "no_fast_scan"),
-        skip_dirs=_l(args.skip_dirs, "skip_dirs"),
-        no_default_skip_dirs=_b(args.no_default_skip_dirs, "no_default_skip_dirs"),
-    )
+    opts = Options(search=effective_search, replace=args.replace or cfg.get("replace", ""), regex=args.regex or cfg.get("regex", False), ignore_case=args.ignore_case or cfg.get("ignore_case", False), smart_case=args.smart_case or cfg.get("smart_case", False), word=_b(args.word, "word"), multiline=_b(args.multiline, "multiline"), remove=_b(args.remove, "remove"), dry_run=effective_dry_run, apply=args.write, files=_l(args.files, "files") + list(args.paths), globs=_l(args.globs, "globs"), excludes=_l(args.excludes, "excludes"), include_hidden=effective_include_hidden, follow_symlinks=effective_follow, symlink_policy=effective_symlink_policy, max_depth=_i(args.max_depth, "max_depth"), max_filesize=effective_max_filesize, types=_l(args.types, "types"), ignore_file=effective_ignore_file, no_ignore=_b(args.no_ignore, "no_ignore"), preserve_case=_b(args.preserve_case, "preserve_case"), upper=_b(args.upper, "upper"), lower=_b(args.lower, "lower"), capitalize=_b(args.capitalize, "capitalize"), env_expand=_b(args.env_expand, "env_expand"), replace_from=_s(args.replace_from, "replace_from"), literal_replace=_b(args.literal_replace, "literal_replace"), max_count=_i(args.max_count, "max_count"), prompt=effective_prompt, backup=effective_backup, backup_dir=effective_backup_dir, undo_journal=effective_undo_journal, undo=args.undo, require_clean_git=_b(args.require_clean_git, "require_clean_git"), confirm=_b(args.confirm, "confirm"), diff=_b(args.diff, "diff"), color=effective_color, quiet=_b(args.quiet, "quiet"), verbose=_b(args.verbose, "verbose"), json_out=_b(args.json_out, "json_out"), count=_b(args.count, "count"), stats=_b(args.stats, "stats"), files_with_matches=args.files_with_matches, files_without_match=args.files_without_match, context=effective_context, exit_code=_b(args.exit_code, "exit_code"), check=_b(args.check, "check"), jobs=effective_jobs, rules_file=effective_rules_file, files_from=_s(args.files_from, "files_from"), encoding=_s(args.encoding, "encoding"), no_py_check=_b(args.no_py_check, "no_py_check"), no_fast_scan=_b(args.no_fast_scan, "no_fast_scan"), skip_dirs=_l(args.skip_dirs, "skip_dirs"), no_default_skip_dirs=_b(args.no_default_skip_dirs, "no_default_skip_dirs"))
 
     if opts.require_clean_git and not _git_is_clean():
         print("Working tree is not clean; aborting", file=sys.stderr)
@@ -1478,16 +1265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # reads each file once; misses are recorded directly (never decoded,
         # never sent to a worker), hits go to the pool WITH their raw bytes so
         # workers do not re-read from disk.
-        use_prefilter = (
-            not opts.no_fast_scan
-            and not opts.regex
-            and not opts.word
-            and not opts.remove
-            and not opts.ignore_case
-            and not opts.smart_case
-            and opts.search.isascii()
-            and opts.search != ""
-        )
+        use_prefilter = (not opts.no_fast_scan and not opts.regex and not opts.word and not opts.remove and not opts.ignore_case and not opts.smart_case and opts.search.isascii() and opts.search != "")
 
         wargs: list[WorkerArgs] = []
         for p in _iter_files(opts):
@@ -1542,39 +1320,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     elapsed = time.perf_counter() - t0
 
     if opts.json_out:
-        _safe_print(
-            json.dumps(
-                {
-                    "files_scanned": files_scanned,
-                    "files_skipped": files_skipped,
-                    "files_changed": len(changed),
-                    "files_matched": len(matched),
-                    "elapsed_seconds": round(elapsed, 3),
-                    "results": [
-                        {
-                            "path": r.path,
-                            "matches": r.matches,
-                            "changed": r.changed,
-                            "skipped": r.skipped,
-                            "reason": r.reason,
-                            "diff": r.diff,
-                        }
-                        for r in results
-                    ],
-                },
-                indent=2,
-            )
-        )
+        _safe_print(json.dumps({"files_scanned": files_scanned, "files_skipped": files_skipped, "files_changed": len(changed), "files_matched": len(matched), "elapsed_seconds": round(elapsed, 3), "results": [{"path": r.path, "matches": r.matches, "changed": r.changed, "skipped": r.skipped, "reason": r.reason, "diff": r.diff} for r in results]}, indent=2))
 
     if opts.stats and not opts.json_out:
-        _safe_print(
-            _colorize(
-                f"\nStats: scanned={files_scanned} skipped={files_skipped} "
-                f"matched={len(matched)} changed={len(changed)} elapsed={elapsed:.2f}s",
-                "cyan",
-                opts.color,
-            )
-        )
+        _safe_print(_colorize(f"\nStats: scanned={files_scanned} skipped={files_skipped} " f"matched={len(matched)} changed={len(changed)} elapsed={elapsed:.2f}s", "cyan", opts.color))
 
     if opts.check:
         return EXIT_OK if matched else EXIT_NO_MATCH

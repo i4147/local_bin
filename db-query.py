@@ -9,6 +9,10 @@ plus a driver for server databases.
 """
 
 from __future__ import annotations
+import duckdb
+from sqlalchemy import create_engine
+from sqlalchemy import text
+from io import StringIO
 import argparse
 import csv
 from dataclasses import dataclass, field
@@ -26,6 +30,7 @@ import tomllib
 from typing import Any
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
+# fmt: off
 
 try:
     import sqlglot
@@ -146,11 +151,7 @@ def evaluate_default(default: str, type_name: str) -> Any:
         return None
 
     # Support the example: date_trunc('month', current_date - interval '1 month')
-    month_expr = re.fullmatch(
-        r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*" r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)",
-        raw,
-        re.IGNORECASE,
-    )
+    month_expr = re.fullmatch(r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*" r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)", raw, re.IGNORECASE)
     if month_expr and type_name.lower() == "date":
         months_back = int(month_expr.group(1) or 0)
         today = dt.date.today()
@@ -160,10 +161,7 @@ def evaluate_default(default: str, type_name: str) -> Any:
     try:
         return coerce_value(raw, type_name)
     except (ValueError, decimal.InvalidOperation):
-        raise ValueError(
-            f"Unsupported default {default!r} for type {type_name!r}; "
-            "use a literal or provide the parameter explicitly."
-        ) from None
+        raise ValueError(f"Unsupported default {default!r} for type {type_name!r}; " "use a literal or provide the parameter explicitly.") from None
 
 
 def parse_assignments(items: list[str]) -> dict[str, str]:
@@ -338,19 +336,7 @@ def translate_named_binds(sql: str, prefix: str = "$") -> str:
 
 # ---------- SQL safety and row limits ----------
 
-WRITE_NODE_NAMES: set[str] = {
-    "Insert",
-    "Update",
-    "Delete",
-    "Drop",
-    "Create",
-    "Alter",
-    "TruncateTable",
-    "Grant",
-    "Revoke",
-    "Merge",
-    "Command",
-}
+WRITE_NODE_NAMES: set[str] = {"Insert", "Update", "Delete", "Drop", "Create", "Alter", "TruncateTable", "Grant", "Revoke", "Merge", "Command"}
 
 
 @dataclass
@@ -371,11 +357,7 @@ def guard_sql(sql: str, dialect: str, write: bool, force: bool, limit: int) -> G
             raise ValueError("A query file must contain exactly one SQL statement.")
         tree = trees[0]
     except Exception as exc:
-        print(
-            f"Warning: SQL could not be parsed; safety checks and limit injection "
-            f"were skipped ({exc}). Use --force to explicitly acknowledge this.",
-            file=sys.stderr,
-        )
+        print(f"Warning: SQL could not be parsed; safety checks and limit injection " f"were skipped ({exc}). Use --force to explicitly acknowledge this.", file=sys.stderr)
         return GuardResult(sql, False, False)
 
     if not write:
@@ -436,12 +418,9 @@ class Database:
                 self.connection.set_progress_handler(lambda: 1 if time.monotonic() >= deadline else 0, 1000)
         elif self.kind == "duckdb":
             try:
-                import duckdb
+                pass
             except ImportError:
-                raise RuntimeError(
-                    "DuckDB is required for file queries. Install it with: "
-                    "pip install 'db-query[files]' (or pip install duckdb)"
-                ) from None
+                raise RuntimeError("DuckDB is required for file queries. Install it with: " "pip install 'db-query[files]' (or pip install duckdb)") from None
             path = duckdb_path(self.url) if self.url else ":memory:"
             self.connection = duckdb.connect(path)
             if self.timeout:
@@ -450,12 +429,9 @@ class Database:
                 self._timer.start()
         else:
             try:
-                from sqlalchemy import create_engine
+                pass
             except ImportError:
-                raise RuntimeError(
-                    "SQLAlchemy is required for server databases. Install it with: "
-                    "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)"
-                ) from None
+                raise RuntimeError("SQLAlchemy is required for server databases. Install it with: " "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)") from None
             self.engine = create_engine(self.url, pool_pre_ping=True)
             self.connection = self.engine.connect().execution_options(stream_results=True)
             self.transaction = self.connection.begin()
@@ -495,8 +471,6 @@ class Database:
             columns = [item[0] for item in cursor.description or []]
             rows = cursor.fetchmany(max_rows) if max_rows else cursor.fetchall()
             return columns, [tuple(row) for row in rows]
-
-        from sqlalchemy import text
 
         result = self.connection.execute(text(sql), bind_params)
         columns = list(result.keys())
@@ -550,9 +524,7 @@ def json_value(value: Any, tz: dt.tzinfo | None = None) -> Any:
 
 def char_width(text: str) -> int:
 
-    return sum(
-        0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text
-    )
+    return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text)
 
 
 def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None) -> str:
@@ -568,10 +540,7 @@ def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpe
     numeric = []
     for i, col in enumerate(columns):
         fmt = spec.columns.get(col, {}).get("fmt", "").lower()
-        numeric.append(
-            fmt in {"integer", "number", "numeric", "decimal"}
-            or any(isinstance(row[i], (int, float, decimal.Decimal)) and not isinstance(row[i], bool) for row in rows)
-        )
+        numeric.append(fmt in {"integer", "number", "numeric", "decimal"} or any(isinstance(row[i], (int, float, decimal.Decimal)) and not isinstance(row[i], bool) for row in rows))
 
     lines = []
     lines.append(" | ".join(cell(labels[i], widths[i]) for i in range(len(columns))))
@@ -585,18 +554,11 @@ def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpe
     return "\n".join(lines)
 
 
-def render_result(
-    output_format: str, columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None
-) -> str:
+def render_result(output_format: str, columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None) -> str:
 
     if output_format == "json":
-        return json.dumps(
-            [{columns[i]: json_value(row[i], tz) for i in range(len(columns))} for row in rows],
-            ensure_ascii=False,
-            indent=2,
-        )
+        return json.dumps([{columns[i]: json_value(row[i], tz) for i in range(len(columns))} for row in rows], ensure_ascii=False, indent=2)
     if output_format == "csv":
-        from io import StringIO
 
         stream = StringIO()
         writer = csv.writer(stream)
@@ -637,13 +599,7 @@ def init_project() -> None:
     sample = query_dir / "monthly-churn.sql"
     if config.exists() or sample.exists():
         raise FileExistsError("db-query.toml or queries/monthly-churn.sql already exists.")
-    config.write_text(
-        '[queries]\ndirectory = "queries"\n\n'
-        "# Set a server URL using an environment variable, for example:\n"
-        "# [database]\n"
-        '# url = "${DATABASE_URL}"\n',
-        encoding="utf-8",
-    )
+    config.write_text('[queries]\ndirectory = "queries"\n\n' "# Set a server URL using an environment variable, for example:\n" "# [database]\n" '# url = "${DATABASE_URL}"\n', encoding="utf-8")
     sample.write_text(SAMPLE_QUERY, encoding="utf-8")
     print("Created db-query.toml and queries/monthly-churn.sql")
 
@@ -705,9 +661,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("-F", "--force", action="store_true", help="Acknowledge that parse failures skip SQL checks")
     parser.add_argument("-t", "--timeout", type=float, help="Query timeout in seconds")
     parser.add_argument("-T", "--tz", help="Display timezone: UTC or an offset such as +02:00")
-    parser.add_argument(
-        "-S", "--show-url", action="store_true", help="Print the configured URL with its password masked"
-    )
+    parser.add_argument("-S", "--show-url", action="store_true", help="Print the configured URL with its password masked")
     return parser
 
 
@@ -738,9 +692,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if command == "list":
             for query in queries.values():
-                params = ", ".join(
-                    f"{p.name}:{p.type}" + (f"={p.default}" if p.default else "") for p in query.params.values()
-                )
+                params = ", ".join(f"{p.name}:{p.type}" + (f"={p.default}" if p.default else "") for p in query.params.values())
                 suffix = f" ({params})" if params else ""
                 desc = f" — {query.description}" if query.description else ""
                 print(f"{query.name}{desc}{suffix}")
@@ -772,17 +724,7 @@ def main(argv: list[str] | None = None) -> int:
             values = parse_assignments(args.arguments + args.sets)
 
         sql = spec.sql
-        dialect = args.dialect or (
-            "postgres"
-            if url and url.startswith("postgres")
-            else (
-                "mysql"
-                if url and url.startswith("mysql")
-                else "sqlite"
-                if url and url.startswith("sqlite")
-                else "duckdb"
-            )
-        )
+        dialect = args.dialect or ("postgres" if url and url.startswith("postgres") else ("mysql" if url and url.startswith("mysql") else "sqlite" if url and url.startswith("sqlite") else "duckdb"))
         guarded = guard_sql(sql, dialect, args.write, args.force, args.limit)
         params = resolve_params(spec, values, sql)
         tz = parse_timezone(args.tz)

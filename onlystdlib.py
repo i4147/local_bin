@@ -23,6 +23,7 @@ from pathlib import Path
 import sys
 import sysconfig
 from typing import Iterator
+# fmt: off
 
 # Modules that are always available (built into the interpreter, not on disk).
 BUILTIN_MODULES = set(sys.builtin_module_names)
@@ -92,12 +93,8 @@ def iter_python_files(paths: list[Path]) -> Iterator[Path]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Report Python files that only use the standard library.")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], help="Files or directories to scan (default: current directory)"
-    )
-    parser.add_argument(
-        "-s", "--save", action="store_true", help="Save the list of stdlib-only files to onlystdlib.txt"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="Files or directories to scan (default: current directory)")
+    parser.add_argument("-s", "--save", action="store_true", help="Save the list of stdlib-only files to onlystdlib.txt")
     args = parser.parse_args()
 
     roots = [Path(p) for p in args.paths]
@@ -105,11 +102,7 @@ def main() -> int:
 
     for py_file in iter_python_files(roots):
         ok, offending = is_stdlib_only(py_file)
-        rel = (
-            py_file.resolve().relative_to(Path.cwd().resolve())
-            if py_file.resolve().is_relative_to(Path.cwd().resolve())
-            else py_file
-        )
+        rel = (py_file.resolve().relative_to(Path.cwd().resolve()) if py_file.resolve().is_relative_to(Path.cwd().resolve()) else py_file)
         if ok:
             stdlib_only_files.append(rel)
             print(rel)
@@ -119,9 +112,7 @@ def main() -> int:
 
     if args.save:
         out = Path("onlystdlib.txt")
-        out.write_text(
-            "\n".join(str(p) for p in stdlib_only_files) + ("\n" if stdlib_only_files else ""), encoding="utf-8"
-        )
+        out.write_text("\n".join(str(p) for p in stdlib_only_files) + ("\n" if stdlib_only_files else ""), encoding="utf-8")
         print(f"\nSaved {len(stdlib_only_files)} file(s) to {out}", file=sys.stderr)
 
     return 0

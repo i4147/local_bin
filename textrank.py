@@ -10,6 +10,7 @@ import re
 from typing import Callable
 
 import networkx as nx
+# fmt: off
 
 # --------------------------------------------------
 # Configuration
@@ -176,13 +177,7 @@ class TextRank:
 # --------------------------------------------------
 
 
-def summarize_file(
-    input_path: str | Path,
-    output_path: str | Path | None = None,
-    num_sentences: int = DEFAULT_SENTENCES,
-    tolerance: float = DEFAULT_TOLERANCE,
-    encoding: str = DEFAULT_ENCODING,
-) -> Path:
+def summarize_file(input_path: str | Path, output_path: str | Path | None = None, num_sentences: int = DEFAULT_SENTENCES, tolerance: float = DEFAULT_TOLERANCE, encoding: str = DEFAULT_ENCODING) -> Path:
     """
     Read a text file, summarize it, and save the result.
 
@@ -223,23 +218,13 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Summarize text files using TextRank.")
 
-    parser.add_argument(
-        "inputs",
-        nargs="*",
-        type=Path,
-        metavar="INPUT",
-        help="Input text file(s) or director(y/ies) of *.txt (default: current directory, recursive).",
-    )
+    parser.add_argument("inputs", nargs="*", type=Path, metavar="INPUT", help="Input text file(s) or director(y/ies) of *.txt (default: current directory, recursive).")
 
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output summary file.")
 
-    parser.add_argument(
-        "-n", "--sentences", type=int, default=DEFAULT_SENTENCES, help="Number of sentences in the summary."
-    )
+    parser.add_argument("-n", "--sentences", type=int, default=DEFAULT_SENTENCES, help="Number of sentences in the summary.")
 
-    parser.add_argument(
-        "-t", "--tolerance", type=float, default=DEFAULT_TOLERANCE, help="Minimum sentence similarity threshold."
-    )
+    parser.add_argument("-t", "--tolerance", type=float, default=DEFAULT_TOLERANCE, help="Minimum sentence similarity threshold.")
 
     parser.add_argument("--encoding", default=DEFAULT_ENCODING, help="Input and output file encoding.")
 
@@ -260,13 +245,7 @@ def main() -> None:
 
     try:
         for source in inputs:
-            output = summarize_file(
-                input_path=source,
-                output_path=args.output,
-                num_sentences=args.sentences,
-                tolerance=args.tolerance,
-                encoding=args.encoding,
-            )
+            output = summarize_file(input_path=source, output_path=args.output, num_sentences=args.sentences, tolerance=args.tolerance, encoding=args.encoding)
 
             print(f"Summary successfully saved to: {output}")
 

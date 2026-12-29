@@ -21,40 +21,12 @@ from typing import Any
 import unicodedata
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-COLOURS: dict[str, str] = {
-    "none": "",
-    "default": "\033[0m",
-    "bold": "\033[1m",
-    "underline": "\033[4m",
-    "blink": "\033[5m",
-    "reverse": "\033[7m",
-    "concealed": "\033[8m",
-    "black": "\033[30m",
-    "red": "\033[31m",
-    "green": "\033[32m",
-    "yellow": "\033[33m",
-    "blue": "\033[34m",
-    "magenta": "\033[35m",
-    "cyan": "\033[36m",
-    "white": "\033[37m",
-    "on_black": "\033[40m",
-    "on_red": "\033[41m",
-    "on_green": "\033[42m",
-    "on_yellow": "\033[43m",
-    "on_blue": "\033[44m",
-    "on_magenta": "\033[45m",
-    "on_cyan": "\033[46m",
-    "on_white": "\033[47m",
-    "beep": "\007",
-}
+COLOURS: dict[str, str] = {"none": "", "default": "\033[0m", "bold": "\033[1m", "underline": "\033[4m", "blink": "\033[5m", "reverse": "\033[7m", "concealed": "\033[8m", "black": "\033[30m", "red": "\033[31m", "green": "\033[32m", "yellow": "\033[33m", "blue": "\033[34m", "magenta": "\033[35m", "cyan": "\033[36m", "white": "\033[37m", "on_black": "\033[40m", "on_red": "\033[41m", "on_green": "\033[42m", "on_yellow": "\033[43m", "on_blue": "\033[44m", "on_magenta": "\033[45m", "on_cyan": "\033[46m", "on_white": "\033[47m", "beep": "\007"}
 
 
 class Bar:
@@ -89,9 +61,7 @@ def get_terminal_width_termios() -> int | None:
         return None
     s = struct.pack("HHHH", 0, 0, 0, 0)
     try:
-        _lines, cols, _xpixels, _ypixels = struct.unpack(
-            "HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, s)
-        )
+        _lines, cols, _xpixels, _ypixels = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, s))
     except (OSError, AttributeError):
         return None
     return cols
@@ -297,33 +267,20 @@ BAR_FILLCHAR: str = "."
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        description="df-style filesystem usage report with colourised terminal output.", add_help=False
-    )
+    parser = argparse.ArgumentParser(description="df-style filesystem usage report with colourised terminal output.", add_help=False)
     parser.add_argument("-e", "--help", action="help", help="show this help message and exit")
     parser.add_argument("-a", "--all", dest="all_fss", action="store_true", help="include filesystems having 0 blocks")
-    parser.add_argument(
-        "--human-readable", dest="human_readable", action="store_true", help="print sizes in human readable format"
-    )
+    parser.add_argument("--human-readable", dest="human_readable", action="store_true", help="print sizes in human readable format")
     parser.add_argument("-H", "--si", action="store_true", help="use powers of 1000 not 1024")
     parser.add_argument("-b", "--block-size", dest="blocksize", type=int, default=0, help="use BLOCKSIZE-byte blocks")
-    parser.add_argument(
-        "-l", "--local", dest="local_only", action="store_true", help="limit listing to local filesystems"
-    )
+    parser.add_argument("-l", "--local", dest="local_only", action="store_true", help="limit listing to local filesystems")
     parser.add_argument("-k", "--kilobytes", action="store_true", help="like --block-size=1024")
     parser.add_argument("-m", "--megabytes", action="store_true", help="like --block-size=1048576")
     parser.add_argument("-g", "--gigabytes", action="store_true", help="like --block-size=1073741824")
     parser.add_argument("-L", "--blocks", action="store_true", help="use filesystem native block size")
     parser.add_argument("-w", "--bw", action="store_true", help="do not use colours")
     parser.add_argument("-M", "--mounts", dest="mounts_file", default=None, help="File to get mount information from")
-    parser.add_argument(
-        "-B",
-        "--show-binds",
-        dest="show_binds",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="show 'mount --bind' mounts",
-    )
+    parser.add_argument("-B", "--show-binds", dest="show_binds", action=argparse.BooleanOptionalAction, default=True, help="show 'mount --bind' mounts")
     parser.add_argument("-i", "--inodes", action="store_true", help="show inode instead of block usage")
     parser.add_argument("args", nargs="*", help="Filesystems or mount points to display")
     return parser
@@ -371,34 +328,15 @@ def main(argv: list[str] | None = None) -> None:
     full_fs_colour = "on_red"
 
     if bw:
-        normal_colour = header_colour = local_fs_colour = remote_fs_colour = special_fs_colour = filled_fs_colour = (
-            full_fs_colour
-        ) = "none"
+        normal_colour = header_colour = local_fs_colour = remote_fs_colour = special_fs_colour = filled_fs_colour = (full_fs_colour) = "none"
 
     mountfile = mounts_file or ["/etc/mtab", "/etc/mnttab", "/proc/mounts"]
     terminal_width = get_terminal_width()
     mountpoints = get_all_mountpoints(mountfile)
 
-    fmt_def = [
-        ("fs", 10, "l"),
-        ("size", 5, "r"),
-        ("used", 5, "r"),
-        ("avail", 5, "r"),
-        ("perc", 4, "r"),
-        ("bar", 0.1, "l"),
-        ("on", 11, "l"),
-    ]
+    fmt_def = [("fs", 10, "l"), ("size", 5, "r"), ("used", 5, "r"), ("avail", 5, "r"), ("perc", 4, "r"), ("bar", 0.1, "l"), ("on", 11, "l")]
 
-    header_dict = {
-        "fs": "Filesystem",
-        "size": "Nodes" if inodes else "Size",
-        "used": "Used",
-        "avail": "Avail",
-        "on": "Mounted on",
-        "fstype": "Type",
-        "perc": "Use%",
-        "bar": Bar(header=True),
-    }
+    header_dict = {"fs": "Filesystem", "size": "Nodes" if inodes else "Size", "used": "Used", "avail": "Avail", "on": "Mounted on", "fstype": "Type", "perc": "Use%", "bar": Bar(header=True)}
 
     def get_row_mp(mp: str | None) -> list[list[Any]] | None:
 
@@ -452,16 +390,7 @@ def main(argv: list[str] | None = None) -> None:
                     perc = 0
                     perc_f = "-"
 
-            info = {
-                "fs": device,
-                "size": size_f,
-                "used": used_f,
-                "avail": avail_f,
-                "on": mp,
-                "fstype": fstype,
-                "perc": perc_f,
-                "bar": None,
-            }
+            info = {"fs": device, "size": size_f, "used": used_f, "avail": avail_f, "on": mp, "fstype": fstype, "perc": perc_f, "bar": None}
             current_colour = local_fs_colour
             if is_remote_fs(fstype):
                 current_colour = remote_fs_colour

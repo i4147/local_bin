@@ -19,27 +19,12 @@ from typing import Any
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-DEFAULT_IGNORE: set[str] = {
-    "PATH",
-    "HOME",
-    "PWD",
-    "SHELL",
-    "VIRTUAL_ENV",
-    "LANG",
-    "TERM",
-    "TMPDIR",
-    "TZ",
-    "USER",
-    "LOGNAME",
-}
+DEFAULT_IGNORE: set[str] = {"PATH", "HOME", "PWD", "SHELL", "VIRTUAL_ENV", "LANG", "TERM", "TMPDIR", "TZ", "USER", "LOGNAME"}
 SECRET_PREFIXES: tuple[str, ...] = ("sk_live_", "ghp_", "AKIA", "-----BEGIN", "xoxb-", "ghs_")
 HIGH_ENTROPY_MIN_LEN: int = 20
 
@@ -125,17 +110,9 @@ class UsageVisitor(ast.NodeVisitor):
         """Visit Call nodes."""
         func_name = ""
         if isinstance(node.func, ast.Attribute):
-            if (
-                isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "os"
-                and node.func.attr in ("getenv", "environ")
-            ):
+            if (isinstance(node.func.value, ast.Name) and node.func.value.id == "os" and node.func.attr in ("getenv", "environ")):
                 func_name = node.func.attr
-            elif (
-                node.func.attr == "get"
-                and isinstance(node.func.value, ast.Attribute)
-                and node.func.value.attr == "environ"
-            ):
+            elif (node.func.attr == "get" and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "environ"):
                 func_name = "environ_get"
         elif isinstance(node.func, ast.Name) and node.func.id == "getenv":
             func_name = "getenv"
@@ -148,16 +125,7 @@ class UsageVisitor(ast.NodeVisitor):
         key, is_dynamic = self._extract_key(slice_node)
         is_write = isinstance(node.ctx, ast.Store)
         is_read = isinstance(node.ctx, (ast.Load, ast.Del)) or not is_write
-        self.usages.append(
-            UsageRecord(
-                key=key or "<dynamic>",
-                source_file=self.filepath,
-                line=getattr(node, "lineno", 0),
-                is_read=is_read,
-                is_write=is_write,
-                is_dynamic=is_dynamic,
-            )
-        )
+        self.usages.append(UsageRecord(key=key or "<dynamic>", source_file=self.filepath, line=getattr(node, "lineno", 0), is_read=is_read, is_write=is_write, is_dynamic=is_dynamic))
 
     def _handle_call_access(self, node: ast.Call) -> None:
         if not node.args:
@@ -169,17 +137,7 @@ class UsageVisitor(ast.NodeVisitor):
                 default = str(ast.literal_eval(node.args[1]))
             except Exception:
                 default = "<expression>"
-        self.usages.append(
-            UsageRecord(
-                key=key or "<dynamic>",
-                source_file=self.filepath,
-                line=getattr(node, "lineno", 0),
-                is_read=True,
-                is_write=False,
-                default=default,
-                is_dynamic=is_dynamic,
-            )
-        )
+        self.usages.append(UsageRecord(key=key or "<dynamic>", source_file=self.filepath, line=getattr(node, "lineno", 0), is_read=True, is_write=False, default=default, is_dynamic=is_dynamic))
 
     def _extract_key(self, node: ast.AST) -> tuple[str | None, bool]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -262,12 +220,7 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
         return findings
     is_tracked = False
     try:
-        res = subprocess.run(
-            ["git", "ls-files", "--error-unmatch", str(env_path.relative_to(root))],
-            cwd=root,
-            capture_output=True,
-            text=True,
-        )
+        res = subprocess.run(["git", "ls-files", "--error-unmatch", str(env_path.relative_to(root))], cwd=root, capture_output=True, text=True)
         if res.returncode == 0:
             is_tracked = True
     except Exception:
@@ -283,27 +236,11 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
             has_prefix = any(v.startswith(p) for p in SECRET_PREFIXES)
             is_entropy = len(v) >= HIGH_ENTROPY_MIN_LEN and not v.startswith("http") and " " not in v
             if is_tracked and (has_prefix or is_entropy):
-                findings.append(
-                    Finding(
-                        code="E006",
-                        message=f"Value for '{k.strip()}' looks like a live secret and the .env file is git-tracked!",
-                        severity="error",
-                        key=k.strip(),
-                        file=str(env_path),
-                        line=line_no,
-                    )
-                )
+                findings.append(Finding(code="E006", message=f"Value for '{k.strip()}' looks like a live secret and the .env file is git-tracked!", severity="error", key=k.strip(), file=str(env_path), line=line_no))
     return findings
 
 
-def reconcile(
-    code_usages: list[UsageRecord],
-    example_env: dict[str, str],
-    active_env: dict[str, str],
-    ci_keys: set[str],
-    ignore_keys: set[str],
-    severity_map: dict[str, str],
-) -> list[Finding]:
+def reconcile(code_usages: list[UsageRecord], example_env: dict[str, str], active_env: dict[str, str], ci_keys: set[str], ignore_keys: set[str], severity_map: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     read_keys = {u.key for u in code_usages if u.is_read and not u.is_dynamic}
     all_code_keys = {u.key for u in code_usages if not u.is_dynamic}
@@ -314,65 +251,31 @@ def reconcile(
             suppressed = any("E001" in u.suppressions for u in code_usages if u.key == k)
             if not suppressed:
                 sev = severity_map.get("E001", "error")
-                findings.append(
-                    Finding(
-                        code="E001",
-                        message=f"Key '{k}' is read by code but absent from .env.example",
-                        severity=sev,
-                        key=k,
-                    )
-                )
+                findings.append(Finding(code="E001", message=f"Key '{k}' is read by code but absent from .env.example", severity=sev, key=k))
     for k in example_env:
         if k in ignore_keys:
             continue
         if k not in all_code_keys:
             sev = severity_map.get("E002", "warning")
-            findings.append(
-                Finding(
-                    code="E002", message=f"Key '{k}' is in .env.example but never read in code", severity=sev, key=k
-                )
-            )
+            findings.append(Finding(code="E002", message=f"Key '{k}' is in .env.example but never read in code", severity=sev, key=k))
     for u in code_usages:
         if u.is_read and not u.is_dynamic and u.key not in ignore_keys:
             if u.default is None and u.key not in active_env and u.key not in os.environ:
                 if not any("E003" in u.suppressions for u in code_usages if u.key == u.key):
                     sev = severity_map.get("E003", "error")
-                    findings.append(
-                        Finding(
-                            code="E003",
-                            message=f"Key '{u.key}' is read with no default and missing from active .env",
-                            severity=sev,
-                            key=u.key,
-                            file=u.source_file,
-                            line=u.line,
-                        )
-                    )
+                    findings.append(Finding(code="E003", message=f"Key '{u.key}' is read with no default and missing from active .env", severity=sev, key=u.key, file=u.source_file, line=u.line))
     for k in active_env:
         if k in ignore_keys:
             continue
         if k not in example_env:
             sev = severity_map.get("E004", "info")
-            findings.append(
-                Finding(
-                    code="E004",
-                    message=f"Key '{k}' is present in .env but not in .env.example (likely local-only)",
-                    severity=sev,
-                    key=k,
-                )
-            )
+            findings.append(Finding(code="E004", message=f"Key '{k}' is present in .env but not in .env.example (likely local-only)", severity=sev, key=k))
     for k in ci_keys:
         if k in ignore_keys:
             continue
         if k not in example_env:
             sev = severity_map.get("E005", "warning")
-            findings.append(
-                Finding(
-                    code="E005",
-                    message=f"Key '{k}' is present in CI config but absent from .env.example",
-                    severity=sev,
-                    key=k,
-                )
-            )
+            findings.append(Finding(code="E005", message=f"Key '{k}' is present in CI config but absent from .env.example", severity=sev, key=k))
     all_known = list(example_env.keys()) + list(active_env.keys()) + list(read_keys)
     seen: set[tuple[str, str]] = set()
     for k1 in all_known:
@@ -382,14 +285,7 @@ def reconcile(
                 if pair not in seen:
                     seen.add(pair)
                     sev = severity_map.get("E007", "warning")
-                    findings.append(
-                        Finding(
-                            code="E007",
-                            message=f"Potential fuzzy spelling conflict between '{k1}' and '{k2}'",
-                            severity=sev,
-                            key=f"{k1}/{k2}",
-                        )
-                    )
+                    findings.append(Finding(code="E007", message=f"Potential fuzzy spelling conflict between '{k1}' and '{k2}'", severity=sev, key=f"{k1}/{k2}"))
     return findings
 
 
@@ -461,14 +357,7 @@ def main() -> None:
             usages.extend(scan_python_file(py_file))
         ci_keys = scan_ci_files(root)
         secret_findings = check_secrets(root, env_path)
-        findings = reconcile(
-            code_usages=usages,
-            example_env=example_env,
-            active_env=active_env,
-            ci_keys=ci_keys,
-            ignore_keys=DEFAULT_IGNORE,
-            severity_map={"E002": "warning", "E007": "warning"},
-        )
+        findings = reconcile(code_usages=usages, example_env=example_env, active_env=active_env, ci_keys=ci_keys, ignore_keys=DEFAULT_IGNORE, severity_map={"E002": "warning", "E007": "warning"})
         findings.extend(secret_findings)
         print("=== env-audit check results ===")
         print(f"Files scanned: Python files, CI workflows, {args.example}, {args.env}")

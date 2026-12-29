@@ -20,6 +20,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+# fmt: off
 
 CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")
 SKIP_DIRS: set[str] = {"__pycache__", "venv", "env", "node_modules", "site-packages", "build", "dist"}
@@ -38,10 +39,7 @@ def compare_all(results: list[dict]) -> dict:
         for cat in CATEGORIES:
             for name in r["symbols"][cat]:
                 owners[cat].setdefault(name, []).append(to_rel(r["path"]))
-    common_entities = {
-        cat: {name: sorted(files) for name, files in sorted(owners[cat].items()) if len(files) > 1}
-        for cat in CATEGORIES
-    }
+    common_entities = {cat: {name: sorted(files) for name, files in sorted(owners[cat].items()) if len(files) > 1} for cat in CATEGORIES}
     # Pairwise comparison for every combination of two files.
     pairwise = []
     for a, b in combinations(results, 2):
@@ -52,21 +50,12 @@ def compare_all(results: list[dict]) -> dict:
         entry["lines_common"] = len(a["lines"] & b["lines"])
         if len(results) == 2:
             # With exactly two files, also report what is unique to each.
-            entry["only_in_first"] = {
-                **{cat: len(a["symbols"][cat] - b["symbols"][cat]) for cat in CATEGORIES},
-                "lines": len(a["lines"] - b["lines"]),
-            }
-            entry["only_in_second"] = {
-                **{cat: len(b["symbols"][cat] - a["symbols"][cat]) for cat in CATEGORIES},
-                "lines": len(b["lines"] - a["lines"]),
-            }
+            entry["only_in_first"] = {**{cat: len(a["symbols"][cat] - b["symbols"][cat]) for cat in CATEGORIES}, "lines": len(a["lines"] - b["lines"])}
+            entry["only_in_second"] = {**{cat: len(b["symbols"][cat] - a["symbols"][cat]) for cat in CATEGORIES}, "lines": len(b["lines"] - a["lines"])}
         pairwise.append(entry)
     report = {"common_entities": common_entities, "pairwise": pairwise}
     if len(results) > 2:
-        report["common_to_all"] = {
-            **{cat: sorted(set.intersection(*(r["symbols"][cat] for r in results))) for cat in CATEGORIES},
-            "lines": len(set.intersection(*(r["lines"] for r in results))),
-        }
+        report["common_to_all"] = {**{cat: sorted(set.intersection(*(r["symbols"][cat] for r in results))) for cat in CATEGORIES}, "lines": len(set.intersection(*(r["lines"] for r in results)))}
     return report
 
 
@@ -142,15 +131,7 @@ def run_analysis(files: list[str], jobs: int, show_progress: bool) -> list[dict]
         with Pool(processes=workers) as pool:
             return pool.map(analyze_file, files)
     results = []
-    columns = [
-        SpinnerColumn(),
-        TextColumn("[bold blue]Analyzing"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TaskProgressColumn(),
-        TimeElapsedColumn(),
-        TextColumn("[dim]{task.fields[current]}"),
-    ]
+    columns = [SpinnerColumn(), TextColumn("[bold blue]Analyzing"), BarColumn(), MofNCompleteColumn(), TaskProgressColumn(), TimeElapsedColumn(), TextColumn("[dim]{task.fields[current]}")]
     with Progress(*columns, console=console, transient=True) as progress:
         task = progress.add_task("", total=len(files), current="")
         with Pool(processes=workers) as pool:
@@ -167,11 +148,7 @@ def compare_pair(a: dict, b: dict) -> dict:
         sa, sb = a["symbols"][cat], b["symbols"][cat]
         symbols[cat] = {"common": sorted(sa & sb), "only_in_first": sorted(sa - sb), "only_in_second": sorted(sb - sa)}
     la, lb = a["lines"], b["lines"]
-    return {
-        "mode": "pairwise",
-        "symbols": symbols,
-        "lines": {"common": len(la & lb), "only_in_first": len(la - lb), "only_in_second": len(lb - la)},
-    }
+    return {"mode": "pairwise", "symbols": symbols, "lines": {"common": len(la & lb), "only_in_first": len(la - lb), "only_in_second": len(lb - la)}}
 
 
 def compare_many(results: list[dict]) -> dict:
@@ -185,12 +162,7 @@ def compare_many(results: list[dict]) -> dict:
         entry = {cat: len(r["symbols"][cat]) for cat in CATEGORIES}
         entry["lines"] = len(r["lines"])
         per_file[r["path"]] = entry
-    return {
-        "mode": "multi" if len(results) > 1 else "single",
-        "symbols": symbols,
-        "lines": {"common_to_all": len(common_lines)},
-        "per_file": per_file,
-    }
+    return {"mode": "multi" if len(results) > 1 else "single", "symbols": symbols, "lines": {"common_to_all": len(common_lines)}, "per_file": per_file}
 
 
 def print_summary(analysis: dict) -> None:
@@ -202,12 +174,8 @@ def print_summary(analysis: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare Python files and directories.")
     parser.add_argument("inputs", nargs="*", default=["."], help="files or directories to scan (default: '.')")
-    parser.add_argument(
-        "-o", "--output", default="py_compare_report.json", help="JSON report path (default: py_compare_report.json)"
-    )
-    parser.add_argument(
-        "-j", "--jobs", type=int, default=cpu_count(), help="number of worker processes (default: CPU count)"
-    )
+    parser.add_argument("-o", "--output", default="py_compare_report.json", help="JSON report path (default: py_compare_report.json)")
+    parser.add_argument("-j", "--jobs", type=int, default=cpu_count(), help="number of worker processes (default: CPU count)")
     args = parser.parse_args()
     inputs = args.inputs or ["."]
     base_dir = Path(inputs[0]).parent if Path(inputs[0]).is_file() else Path(inputs[0])
@@ -234,13 +202,7 @@ def main() -> int:
         analysis = compare_all(valid) if valid else {}
         if "per_file" in analysis:
             analysis["per_file"] = {to_rel(p): v for p, v in analysis["per_file"].items()}
-    report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "inputs": inputs,
-        "files_analyzed": [to_rel(r["path"]) for r in valid],
-        "skipped": skipped,
-        **analysis,
-    }
+    report = {"generated_at": datetime.now(timezone.utc).isoformat(), "inputs": inputs, "files_analyzed": [to_rel(r["path"]) for r in valid], "skipped": skipped, **analysis}
     with open(args.output, "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
     console.print(f"Analyzed [bold]{len(valid)}[/] file(s), skipped {len(skipped)}.")

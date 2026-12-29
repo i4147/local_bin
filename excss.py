@@ -24,6 +24,7 @@ the 3rd-party status.
 """
 
 from __future__ import annotations
+import http.cookiejar as _cj
 import argparse
 import base64
 from collections.abc import Iterable, Sequence
@@ -53,6 +54,7 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 try:
     import tomllib as _toml
@@ -112,23 +114,8 @@ _SW_REGISTER_RE = re.compile(r"""navigator\s*\.\s*serviceWorker\s*\.\s*register\
 _SOURCEMAP_RE = re.compile(r"""//[#@]\s*sourceMappingURL=(?P<url>\S+)""")
 _SRCSET_SPLIT_RE = re.compile(r",\s*")
 _HTML_EXTS: tuple[str, str, str, str] = (".html", ".htm", ".xhtml", ".shtml")
-_JS_LIKE_TYPES: set[str] = {
-    "",
-    "text/javascript",
-    "application/javascript",
-    "module",
-    "text/ecmascript",
-    "application/ecmascript",
-    "text/jscript",
-}
-_NON_JS_TYPES: set[str] = {
-    "application/ld+json",
-    "application/json",
-    "importmap",
-    "text/template",
-    "text/x-template",
-    "text/html",
-}
+_JS_LIKE_TYPES: set[str] = {"", "text/javascript", "application/javascript", "module", "text/ecmascript", "application/ecmascript", "text/jscript"}
+_NON_JS_TYPES: set[str] = {"application/ld+json", "application/json", "importmap", "text/template", "text/x-template", "text/html"}
 
 
 def _sha256(data: bytes) -> str:
@@ -144,17 +131,7 @@ def _short_hash(data: bytes | str) -> str:
 def _ext_for_mime(mime: str | None, fallback: str = ".bin") -> str:
     if not mime:
         return fallback
-    manual = {
-        "text/javascript": ".js",
-        "application/javascript": ".js",
-        "text/css": ".css",
-        "image/svg+xml": ".svg",
-        "image/jpeg": ".jpg",
-        "font/woff2": ".woff2",
-        "font/woff": ".woff",
-        "application/font-woff": ".woff",
-        "application/font-woff2": ".woff2",
-    }
+    manual = {"text/javascript": ".js", "application/javascript": ".js", "text/css": ".css", "image/svg+xml": ".svg", "image/jpeg": ".jpg", "font/woff2": ".woff2", "font/woff": ".woff", "application/font-woff": ".woff", "application/font-woff2": ".woff2"}
     mime = mime.split(";")[0].strip().lower()
     return manual.get(mime) or mimetypes.guess_extension(mime) or fallback
 
@@ -177,9 +154,7 @@ def parse_data_uri(uri: str) -> tuple[str, bytes] | None:
 
 def find_attr_value_span(tag_text: str, attr_name: str) -> tuple[int, int, str] | None:
     """Return (start, end, quote) of attr_name's value inside tag_text."""
-    pat = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(attr_name)}\s*=\s*" r'(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))', re.IGNORECASE
-    )
+    pat = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(attr_name)}\s*=\s*" r'(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))', re.IGNORECASE)
     m = pat.search(tag_text)
     if not m:
         return None
@@ -487,9 +462,7 @@ class AssetStore:
         stem = Path(html_rel).with_suffix("")
         return self.root / stem
 
-    def allocate(
-        self, page_dir: Path, bucket: str, name: str, content: bytes | None = None, *, url: str | None = None
-    ) -> Path:
+    def allocate(self, page_dir: Path, bucket: str, name: str, content: bytes | None = None, *, url: str | None = None) -> Path:
         if url and self.opts.global_remote_cache:
             with self._lock:
                 cached = self._url_cache.get(url)
@@ -560,7 +533,6 @@ class Fetcher:
         self._last_request_at: float = 0.0
         handlers: list[Any] = []
         try:
-            import http.cookiejar as _cj
 
             if opts.cookie_file and opts.cookie_file.exists():
                 jar = _cj.MozillaCookieJar(str(opts.cookie_file))
@@ -600,14 +572,7 @@ class Fetcher:
                 return False
             for _fam, _t, _p, _c, sock in infos:
                 ip = ipaddress.ip_address(sock[0])
-                if (
-                    ip.is_private
-                    or ip.is_loopback
-                    or ip.is_link_local
-                    or ip.is_reserved
-                    or ip.is_multicast
-                    or ip.is_unspecified
-                ):
+                if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
                     return False
         return True
 
@@ -759,25 +724,10 @@ class HtmlExtractor(HTMLParser):
         if span is None:
             return
         rel_start, rel_end, quote = span
-        self.refs.append(
-            Ref(
-                url=val,
-                kind=kind,
-                tag=tag,
-                start=tag_start + rel_start,
-                end=tag_start + rel_end,
-                quote=quote,
-                attr=attr,
-                integrity=attrs.get("integrity"),
-                cross_origin=attrs.get("crossorigin"),
-                referer=attrs.get("referrerpolicy"),
-            )
-        )
+        self.refs.append(Ref(url=val, kind=kind, tag=tag, start=tag_start + rel_start, end=tag_start + rel_end, quote=quote, attr=attr, integrity=attrs.get("integrity"), cross_origin=attrs.get("crossorigin"), referer=attrs.get("referrerpolicy")))
 
     def _scan_data_uris(self, tag_text: str, tag_start: int) -> None:
-        for m in re.finditer(
-            r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""", tag_text, re.IGNORECASE
-        ):
+        for m in re.finditer(r"""(?:src|href|poster|data-src)\s*=\s*(?P<q>["'])(?P<v>data:[^"']+)(?P=q)""", tag_text, re.IGNORECASE):
             uri = m.group("v")
             parsed = parse_data_uri(uri)
             if not parsed:
@@ -787,17 +737,7 @@ class HtmlExtractor(HTMLParser):
                 continue
             if self.opts.data_max and len(payload) > self.opts.data_max:
                 continue
-            self.data_uris.append(
-                DataUriHit(
-                    uri=uri,
-                    mime=mime,
-                    payload=payload,
-                    sha256=_sha256(payload),
-                    start=tag_start + m.start("v"),
-                    end=tag_start + m.end("v"),
-                    quote=m.group("q"),
-                )
-            )
+            self.data_uris.append(DataUriHit(uri=uri, mime=mime, payload=payload, sha256=_sha256(payload), start=tag_start + m.start("v"), end=tag_start + m.end("v"), quote=m.group("q")))
         for m in re.finditer(r"""srcset\s*=\s*(?P<q>["'])(?P<v>[^"']*data:[^"']*)(?P=q)""", tag_text, re.IGNORECASE):
             srcset = m.group("v")
             base = tag_start + m.start("v")
@@ -814,17 +754,7 @@ class HtmlExtractor(HTMLParser):
                         idx = srcset.find(url, cursor)
                         if idx < 0:
                             continue
-                        self.data_uris.append(
-                            DataUriHit(
-                                uri=url,
-                                mime=mime,
-                                payload=payload,
-                                sha256=_sha256(payload),
-                                start=base + idx,
-                                end=base + idx + len(url),
-                                quote='"',
-                            )
-                        )
+                        self.data_uris.append(DataUriHit(uri=url, mime=mime, payload=payload, sha256=_sha256(payload), start=base + idx, end=base + idx + len(url), quote='"'))
                         cursor = idx + len(url)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -875,9 +805,7 @@ class HtmlExtractor(HTMLParser):
             if "stylesheet" in rel:
                 self._record_ref(tag, tag_text, start, a, "href", "css")
             elif self.opts.preload and any(r in rel for r in ("preload", "modulepreload", "prefetch")):
-                kind = {"script": "js", "style": "css", "font": "font", "image": "media"}.get(
-                    (a.get("as") or "").lower(), "other"
-                )
+                kind = {"script": "js", "style": "css", "font": "font", "image": "media"}.get((a.get("as") or "").lower(), "other")
                 self._record_ref(tag, tag_text, start, a, "href", kind)
             elif self.opts.favicon and any(r in rel for r in ("icon", "shortcut icon", "apple-touch-icon")):
                 self._record_ref(tag, tag_text, start, a, "href", "favicon")
@@ -892,17 +820,7 @@ class HtmlExtractor(HTMLParser):
                 span = find_attr_value_span(tag_text, "content")
                 if span:
                     rs, re_, q = span
-                    self.refs.append(
-                        Ref(
-                            url=content,
-                            kind="media",
-                            tag="meta",
-                            attr="content",
-                            start=start + rs,
-                            end=start + re_,
-                            quote=q,
-                        )
-                    )
+                    self.refs.append(Ref(url=content, kind="media", tag="meta", attr="content", start=start + rs, end=start + re_, quote=q))
         if self.opts.media:
             for attr in ("src", "poster"):
                 if attr in a:
@@ -932,9 +850,7 @@ class HtmlExtractor(HTMLParser):
             if idx < 0:
                 continue
             cursor = idx + len(url)
-            self.refs.append(
-                Ref(url=url, kind="media", tag=tag, attr=attr, start=start + idx, end=start + idx + len(url), quote='"')
-            )
+            self.refs.append(Ref(url=url, kind="media", tag=tag, attr=attr, start=start + idx, end=start + idx + len(url), quote='"'))
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Handle startendtag."""
@@ -989,16 +905,7 @@ class HtmlExtractor(HTMLParser):
             name_hint = re.sub(r"[^A-Za-z0-9_-]", "_", self._cur_id)
         if kind == "css":
             self._style_idx += 1
-            self.inline_css.append(
-                InlineBlock(
-                    kind="css",
-                    text=content,
-                    start=self._block_start,
-                    end=self._content_start + len("".join(self._buf)) + len("</style>"),
-                    index=self._style_idx,
-                    name_hint=name_hint,
-                )
-            )
+            self.inline_css.append(InlineBlock(kind="css", text=content, start=self._block_start, end=self._content_start + len("".join(self._buf)) + len("</style>"), index=self._style_idx, name_hint=name_hint))
             if self.opts.css_imports or self.opts.css_urls or self.opts.webfonts:
                 imports, urls = scan_css_refs(content)
                 if self.opts.css_imports:
@@ -1010,34 +917,13 @@ class HtmlExtractor(HTMLParser):
                         self.refs.append(Ref(url=u, kind=k, tag="style", attr="url", start=-1, end=-1, quote='"'))
         else:
             self._script_idx += 1
-            self.inline_js.append(
-                InlineBlock(
-                    kind="js",
-                    text=content,
-                    start=self._block_start,
-                    end=self._content_start + len("".join(self._buf)) + len("</script>"),
-                    index=self._script_idx,
-                    name_hint=name_hint,
-                )
-            )
+            self.inline_js.append(InlineBlock(kind="js", text=content, start=self._block_start, end=self._content_start + len("".join(self._buf)) + len("</script>"), index=self._script_idx, name_hint=name_hint))
             if self.opts.serviceworkers:
                 for m in _SW_REGISTER_RE.finditer(content):
-                    self.refs.append(
-                        Ref(url=m.group("url"), kind="other", tag="script", attr="sw", start=-1, end=-1, quote='"')
-                    )
+                    self.refs.append(Ref(url=m.group("url"), kind="other", tag="script", attr="sw", start=-1, end=-1, quote='"'))
             if self.opts.sourcemaps:
                 for m in _SOURCEMAP_RE.finditer(content):
-                    self.refs.append(
-                        Ref(
-                            url=m.group("url"),
-                            kind="other",
-                            tag="script",
-                            attr="sourcemap",
-                            start=-1,
-                            end=-1,
-                            quote='"',
-                        )
-                    )
+                    self.refs.append(Ref(url=m.group("url"), kind="other", tag="script", attr="sourcemap", start=-1, end=-1, quote='"'))
 
 
 class PageProcessor:
@@ -1081,9 +967,7 @@ class PageProcessor:
             p = self.store.allocate(page_dir, "css", f"{page_stem}.inline.css", merged.encode("utf-8"))
             self.store.write(p, merged.encode("utf-8"))
             first = result.inline_css[0]
-            _fill_inline_paths(
-                result.inline_css, p, source, self._out_path_for(html_path), self.opts, edits, concat_anchor=first
-            )
+            _fill_inline_paths(result.inline_css, p, source, self._out_path_for(html_path), self.opts, edits, concat_anchor=first)
             for blk in result.inline_css[1:]:
                 edits.append(Edit(blk.start, blk.end, ""))
         else:
@@ -1201,9 +1085,7 @@ class PageProcessor:
             href = rel_href(self._out_path_for(html_path), p)
             edits.append(Edit(ref.start, ref.end, href))
 
-    def _fetch_remotes(
-        self, refs: list[Ref], html_path: Path, page_dir: Path, edits: list[Edit], result: PageResult
-    ) -> None:
+    def _fetch_remotes(self, refs: list[Ref], html_path: Path, page_dir: Path, edits: list[Edit], result: PageResult) -> None:
         fetcher = self.fetcher
         assert fetcher is not None
         referer = html_path.as_uri() if self.opts.referer_from_page and html_path.is_absolute() else None
@@ -1242,16 +1124,7 @@ class PageProcessor:
                     edits.append(Edit(r.start, r.end, href))
 
 
-def _fill_inline_paths(
-    blocks: list[InlineBlock],
-    path: Path,
-    source: str,
-    out_html: Path,
-    opts: Options,
-    edits: list[Edit],
-    *,
-    concat_anchor: InlineBlock,
-) -> None:
+def _fill_inline_paths(blocks: list[InlineBlock], path: Path, source: str, out_html: Path, opts: Options, edits: list[Edit], *, concat_anchor: InlineBlock) -> None:
     """Used for --concat-style: rewrite the first block, blanks the rest."""
     if opts.rewrite:
         href = rel_href(out_html, path)
@@ -1311,64 +1184,9 @@ import fnmatch
 
 def write_manifest(path: Path, store: AssetStore, pages: list[PageResult]) -> None:
     """Write manifest."""
-    data: dict[str, Any] = {
-        "version": __version__,
-        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "assets_dir": str(store.root),
-        "pages": [],
-    }
+    data: dict[str, Any] = {"version": __version__, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "assets_dir": str(store.root), "pages": []}
     for pr in pages:
-        entry: dict[str, Any] = {
-            "source": pr.html_rel,
-            "output": str(pr.out_path) if pr.out_path else None,
-            "charset": pr.charset,
-            "inline_css": [
-                {
-                    "path": str(b.start),
-                    "size": len(b.text.encode()),
-                    "sha256": _sha256(b.text.encode()),
-                    "name": b.name_hint,
-                }
-                for b in pr.inline_css
-            ],
-            "inline_js": [
-                {
-                    "path": str(b.start),
-                    "size": len(b.text.encode()),
-                    "sha256": _sha256(b.text.encode()),
-                    "name": b.name_hint,
-                }
-                for b in pr.inline_js
-            ],
-            "refs": [
-                {
-                    "url": r.url,
-                    "kind": r.kind,
-                    "tag": r.tag,
-                    "attr": r.attr,
-                    "path": str(r.saved_path) if r.saved_path else None,
-                    "sha256": r.sha256,
-                    "size": r.size,
-                    "mime": r.mime,
-                    "error": r.error,
-                }
-                for r in pr.refs
-            ],
-            "data_uris": [
-                {
-                    "sha256": d.sha256,
-                    "mime": d.mime,
-                    "path": str(d.saved_path) if d.saved_path else None,
-                    "size": len(d.payload),
-                }
-                for d in pr.data_uris
-            ],
-            "jsonld": len(pr.jsonld),
-            "importmaps": len(pr.importmaps),
-            "noscripts": len(pr.noscripts),
-            "templates": len(pr.templates),
-            "errors": pr.errors,
-        }
+        entry: dict[str, Any] = {"source": pr.html_rel, "output": str(pr.out_path) if pr.out_path else None, "charset": pr.charset, "inline_css": [{"path": str(b.start), "size": len(b.text.encode()), "sha256": _sha256(b.text.encode()), "name": b.name_hint} for b in pr.inline_css], "inline_js": [{"path": str(b.start), "size": len(b.text.encode()), "sha256": _sha256(b.text.encode()), "name": b.name_hint} for b in pr.inline_js], "refs": [{"url": r.url, "kind": r.kind, "tag": r.tag, "attr": r.attr, "path": str(r.saved_path) if r.saved_path else None, "sha256": r.sha256, "size": r.size, "mime": r.mime, "error": r.error} for r in pr.refs], "data_uris": [{"sha256": d.sha256, "mime": d.mime, "path": str(d.saved_path) if d.saved_path else None, "size": len(d.payload)} for d in pr.data_uris], "jsonld": len(pr.jsonld), "importmaps": len(pr.importmaps), "noscripts": len(pr.noscripts), "templates": len(pr.templates), "errors": pr.errors}
         data["pages"].append(entry)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps(data, indent=2, default=str))
@@ -1381,38 +1199,11 @@ def write_report(path: Path, fmt: str, pages: list[PageResult]) -> None:
     for pr in pages:
         for b in pr.inline_css + pr.inline_js:
             payload = b.text.encode()
-            rows.append({
-                "page": pr.html_rel,
-                "kind": b.kind,
-                "source": "inline",
-                "url": "",
-                "path": str(b.start),
-                "size": len(payload),
-                "sha256": _sha256(payload),
-                "error": "",
-            })
+            rows.append({"page": pr.html_rel, "kind": b.kind, "source": "inline", "url": "", "path": str(b.start), "size": len(payload), "sha256": _sha256(payload), "error": ""})
         for r in pr.refs:
-            rows.append({
-                "page": pr.html_rel,
-                "kind": r.kind,
-                "source": "remote" if r.url.startswith(("http://", "https://")) else "local",
-                "url": r.url,
-                "path": str(r.saved_path) if r.saved_path else "",
-                "size": r.size or 0,
-                "sha256": r.sha256 or "",
-                "error": r.error or "",
-            })
+            rows.append({"page": pr.html_rel, "kind": r.kind, "source": "remote" if r.url.startswith(("http://", "https://")) else "local", "url": r.url, "path": str(r.saved_path) if r.saved_path else "", "size": r.size or 0, "sha256": r.sha256 or "", "error": r.error or ""})
         for d in pr.data_uris:
-            rows.append({
-                "page": pr.html_rel,
-                "kind": "data",
-                "source": "data:",
-                "url": "",
-                "path": str(d.saved_path) if d.saved_path else "",
-                "size": len(d.payload),
-                "sha256": d.sha256,
-                "error": "",
-            })
+            rows.append({"page": pr.html_rel, "kind": "data", "source": "data:", "url": "", "path": str(d.saved_path) if d.saved_path else "", "size": len(d.payload), "sha256": d.sha256, "error": ""})
     if fmt == "json":
         atomic_write(path, json.dumps(rows, indent=2))
     else:
@@ -1452,18 +1243,8 @@ def zip_assets(assets_dir: Path) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build arg parser."""
-    p = argparse.ArgumentParser(
-        prog="extract_assets.py",
-        description="Recursively extract CSS/JS/data-URIs and other assets from HTML.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    p.add_argument(
-        "roots",
-        nargs="*",
-        default=["."],
-        metavar="ROOT",
-        help="root director(ies) to scan (default: current directory, recursive)",
-    )
+    p = argparse.ArgumentParser(prog="extract_assets.py", description="Recursively extract CSS/JS/data-URIs and other assets from HTML.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("roots", nargs="*", default=["."], metavar="ROOT", help="root director(ies) to scan (default: current directory, recursive)")
     p.add_argument("-o", "--out", default="assets", help="assets output dir")
     p.add_argument("-r", "--remote", action="store_true", help="download remote <script src> / <link rel=stylesheet>")
     p.add_argument("-b", "--base64", dest="extract_b64", action="store_true", help="decode data: URIs into files")
@@ -1488,14 +1269,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     g.add_argument("-x", "--extract-noscript", action="store_true")
     g.add_argument("-X", "--extract-template", action="store_true")
     g.add_argument("-T", "--extract-jsonld", action="store_true")
-    g.add_argument(
-        "-S",
-        "--no-skip-jsonld",
-        dest="skip_jsonld",
-        action="store_false",
-        default=True,
-        help="include JSON-LD blocks in .js extraction",
-    )
+    g.add_argument("-S", "--no-skip-jsonld", dest="skip_jsonld", action="store_false", default=True, help="include JSON-LD blocks in .js extraction")
     g.add_argument("-A", "--extract-importmap", action="store_true")
     g.add_argument("-I", "--script-types", default="", help="comma-separated type= allow-list for inline scripts")
     g = p.add_argument_group("remote fetching")
@@ -1601,125 +1375,15 @@ def _apply_config(args: argparse.Namespace, parser: argparse.ArgumentParser, cfg
 def _to_options(args: argparse.Namespace) -> Options:
     exts = tuple(x.strip() for x in args.exts.split(",") if x.strip())
     if args.all_refs:
-        for flag in (
-            "favicon",
-            "preload",
-            "media",
-            "webfonts",
-            "manifest_webmanifest",
-            "serviceworkers",
-            "iframes",
-            "meta_images",
-            "css_imports",
-            "css_urls",
-            "sourcemaps",
-        ):
+        for flag in ("favicon", "preload", "media", "webfonts", "manifest_webmanifest", "serviceworkers", "iframes", "meta_images", "css_imports", "css_urls", "sourcemaps"):
             setattr(args, flag, True)
     roots = [Path(r).resolve() for r in args.roots]
-    opts = Options(
-        root=roots[0],
-        extra_roots=tuple(roots[1:]),
-        out=Path(args.out).resolve(),
-        clean=args.clean,
-        dry_run=args.dry_run,
-        flat=args.flat,
-        content_addressed=args.content_addressed,
-        mirror_host=args.mirror_host,
-        global_remote_cache=args.global_remote_cache,
-        overwrite=args.overwrite,
-        skip_existing=args.skip_existing,
-        incremental=args.incremental,
-        atomic=args.atomic,
-        include=list(args.include),
-        exclude=list(args.exclude),
-        max_depth=args.max_depth,
-        follow_symlinks=args.follow_symlinks,
-        respect_gitignore=args.respect_gitignore,
-        exts=exts,
-        no_inline_styles=args.no_inline_styles,
-        no_inline_scripts=args.no_inline_scripts,
-        concat_style=args.concat_style,
-        concat_script=args.concat_script,
-        name_by_id=args.name_by_id,
-        strip_comments=args.strip_comments,
-        minify=args.minify,
-        beautify=args.beautify,
-        extract_noscript=args.extract_noscript,
-        extract_template=args.extract_template,
-        extract_jsonld=args.extract_jsonld,
-        skip_jsonld=args.skip_jsonld,
-        extract_importmap=args.extract_importmap,
-        script_types=args.script_types,
-        remote=args.remote,
-        allow_host=args.allow_host,
-        deny_private_ips=args.deny_private_ips,
-        retries=args.retries,
-        rate=args.rate,
-        per_host=args.per_host,
-        jobs=args.jobs,
-        timeout=args.timeout,
-        max_bytes=args.max_bytes,
-        user_agent=args.user_agent,
-        headers=list(args.headers),
-        cookie_file=args.cookie_file,
-        auth=args.auth,
-        proxy=args.proxy,
-        insecure=args.insecure,
-        ca_bundle=args.ca_bundle,
-        sri_check=args.sri_check,
-        strip_integrity=args.strip_integrity,
-        referer_from_page=args.referer_from_page,
-        quiet_404=args.quiet_404,
-        favicon=args.favicon,
-        preload=args.preload,
-        media=args.media,
-        webfonts=args.webfonts,
-        manifest_webmanifest=args.manifest_webmanifest,
-        serviceworkers=args.serviceworkers,
-        iframes=args.iframes,
-        iframes_follow=args.iframes_follow,
-        meta_images=args.meta_images,
-        all_refs=args.all_refs,
-        sourcemaps=args.sourcemaps,
-        css_imports=args.css_imports,
-        css_urls=args.css_urls,
-        extract_b64=args.extract_b64,
-        data_min=args.data_min,
-        data_max=args.data_max,
-        data_keep_small=args.data_keep_small,
-        rewrite=args.rewrite,
-        rewrite_inplace=args.rewrite_inplace,
-        rewrite_suffix=args.rewrite_suffix,
-        resolve_relative=args.resolve_relative,
-        defer_scripts=args.defer_scripts,
-        manifest_file=args.manifest_file,
-        checksums=args.checksums,
-        report=args.report,
-        zip_output=args.zip_output,
-        fail_on_warn=args.fail_on_warn,
-        exit_partial=args.exit_partial,
-        charset=args.charset,
-        quiet=args.quiet,
-        verbose=args.verbose,
-        color=args.color,
-        log_file=args.log_file,
-        config_file=args.config_file,
-    )
+    opts = Options(root=roots[0], extra_roots=tuple(roots[1:]), out=Path(args.out).resolve(), clean=args.clean, dry_run=args.dry_run, flat=args.flat, content_addressed=args.content_addressed, mirror_host=args.mirror_host, global_remote_cache=args.global_remote_cache, overwrite=args.overwrite, skip_existing=args.skip_existing, incremental=args.incremental, atomic=args.atomic, include=list(args.include), exclude=list(args.exclude), max_depth=args.max_depth, follow_symlinks=args.follow_symlinks, respect_gitignore=args.respect_gitignore, exts=exts, no_inline_styles=args.no_inline_styles, no_inline_scripts=args.no_inline_scripts, concat_style=args.concat_style, concat_script=args.concat_script, name_by_id=args.name_by_id, strip_comments=args.strip_comments, minify=args.minify, beautify=args.beautify, extract_noscript=args.extract_noscript, extract_template=args.extract_template, extract_jsonld=args.extract_jsonld, skip_jsonld=args.skip_jsonld, extract_importmap=args.extract_importmap, script_types=args.script_types, remote=args.remote, allow_host=args.allow_host, deny_private_ips=args.deny_private_ips, retries=args.retries, rate=args.rate, per_host=args.per_host, jobs=args.jobs, timeout=args.timeout, max_bytes=args.max_bytes, user_agent=args.user_agent, headers=list(args.headers), cookie_file=args.cookie_file, auth=args.auth, proxy=args.proxy, insecure=args.insecure, ca_bundle=args.ca_bundle, sri_check=args.sri_check, strip_integrity=args.strip_integrity, referer_from_page=args.referer_from_page, quiet_404=args.quiet_404, favicon=args.favicon, preload=args.preload, media=args.media, webfonts=args.webfonts, manifest_webmanifest=args.manifest_webmanifest, serviceworkers=args.serviceworkers, iframes=args.iframes, iframes_follow=args.iframes_follow, meta_images=args.meta_images, all_refs=args.all_refs, sourcemaps=args.sourcemaps, css_imports=args.css_imports, css_urls=args.css_urls, extract_b64=args.extract_b64, data_min=args.data_min, data_max=args.data_max, data_keep_small=args.data_keep_small, rewrite=args.rewrite, rewrite_inplace=args.rewrite_inplace, rewrite_suffix=args.rewrite_suffix, resolve_relative=args.resolve_relative, defer_scripts=args.defer_scripts, manifest_file=args.manifest_file, checksums=args.checksums, report=args.report, zip_output=args.zip_output, fail_on_warn=args.fail_on_warn, exit_partial=args.exit_partial, charset=args.charset, quiet=args.quiet, verbose=args.verbose, color=args.color, log_file=args.log_file, config_file=args.config_file)
     return opts
 
 
 def _print_optional_status() -> None:
-    rows = [
-        ("tomllib/tomli", _toml is not None, "TOML config files"),
-        ("PyYAML", _yaml is not None, "YAML config files"),
-        ("charset_normalizer/chardet", _cn is not None, "robust charset detection"),
-        ("tqdm", _tqdm is not None, "progress bar"),
-        ("brotli", _brotli is not None, "brotli content-encoding"),
-        ("zstandard", _zstd is not None, "zstd content-encoding"),
-        ("rjsmin/rcssmin", _jsmin is not None, "--minify"),
-        ("jsbeautifier/cssbeautifier", _jsbeautifier is not None, "--beautify"),
-        ("pathspec", _pathspec is not None, "--respect-gitignore"),
-    ]
+    rows = [("tomllib/tomli", _toml is not None, "TOML config files"), ("PyYAML", _yaml is not None, "YAML config files"), ("charset_normalizer/chardet", _cn is not None, "robust charset detection"), ("tqdm", _tqdm is not None, "progress bar"), ("brotli", _brotli is not None, "brotli content-encoding"), ("zstandard", _zstd is not None, "zstd content-encoding"), ("rjsmin/rcssmin", _jsmin is not None, "--minify"), ("jsbeautifier/cssbeautifier", _jsbeautifier is not None, "--beautify"), ("pathspec", _pathspec is not None, "--respect-gitignore")]
     print(f"{'library':<32} {'status':<10} feature")
     print("-" * 40)
     for name, ok, feat in rows:
@@ -1781,14 +1445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     total_refs = sum(len(p.refs) for p in pages)
     total_inline = sum(len(p.inline_css) + len(p.inline_js) for p in pages)
     total_data = sum(len(p.data_uris) for p in pages)
-    log.info(
-        "done: {} page(s), {} inline block(s), {} ref(s), {} data URI(s), {} failed",
-        len(pages),
-        total_inline,
-        total_refs,
-        total_data,
-        failed,
-    )
+    log.info("done: {} page(s), {} inline block(s), {} ref(s), {} data URI(s), {} failed", len(pages), total_inline, total_refs, total_data, failed)
     if opts.fail_on_warn and failed:
         return opts.exit_partial
     return 0

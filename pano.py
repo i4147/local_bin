@@ -24,6 +24,7 @@ import types
 from typing import Any, Callable, Iterable, NoReturn, Sequence, cast
 import warnings
 
+# fmt: off
 VERSION: str = "1.0"
 _ORIG_INPUT = builtins.input
 DEFAULT_RC: str = """
@@ -54,124 +55,13 @@ bind ^T gotoline main
 # --- nano-py extras (safe to delete) ---
 set pyindent8
 """
-FUNCS: dict[str, str] = {
-    "exit": "Exit",
-    "writeout": "Write Out",
-    "savefile": "Save",
-    "whereis": "Where Is",
-    "findnext": "Next Match",
-    "findprev": "Prev Match",
-    "replace": "Replace",
-    "paste": "Paste",
-    "cut": "Cut",
-    "copy": "Copy",
-    "mark": "Mark",
-    "help": "Help",
-    "curpos": "Location",
-    "gotoline": "Go To Line",
-    "undo": "Undo",
-    "redo": "Redo",
-    "justify": "Justify",
-    "refresh": "Refresh",
-    "insert": "Insert File",
-    "indent": "Indent",
-    "unindent": "Unindent",
-    "comment": "Comment",
-    "firstline": "First Line",
-    "lastline": "Last Line",
-    "up": "Up",
-    "down": "Down",
-    "left": "Left",
-    "right": "Right",
-    "home": "Home",
-    "end": "End",
-    "delete": "Delete",
-    "pageup": "Page Up",
-    "pagedown": "Page Down",
-    "togglehelp": "Toggle Help",
-    "debug": "Debug",
-    "prevword": "Prev Word",
-    "nextword": "Next Word",
-    "backspace": "Backspace",
-    "enter": "Enter",
-    "tab": "Tab",
-    "btab": "Unindent",
-}
+FUNCS: dict[str, str] = {"exit": "Exit", "writeout": "Write Out", "savefile": "Save", "whereis": "Where Is", "findnext": "Next Match", "findprev": "Prev Match", "replace": "Replace", "paste": "Paste", "cut": "Cut", "copy": "Copy", "mark": "Mark", "help": "Help", "curpos": "Location", "gotoline": "Go To Line", "undo": "Undo", "redo": "Redo", "justify": "Justify", "refresh": "Refresh", "insert": "Insert File", "indent": "Indent", "unindent": "Unindent", "comment": "Comment", "firstline": "First Line", "lastline": "Last Line", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "delete": "Delete", "pageup": "Page Up", "pagedown": "Page Down", "togglehelp": "Toggle Help", "debug": "Debug", "prevword": "Prev Word", "nextword": "Next Word", "backspace": "Backspace", "enter": "Enter", "tab": "Tab", "btab": "Unindent"}
 ALIASES: dict[str, str] = {"uncut": "paste", "prevpage": "pageup", "nextpage": "pagedown", "curpos": "curpos"}
 MENUS: set[str] = {"all", "main", "default"}
-DEFAULT_BINDS: dict[str, str] = {
-    "^X": "exit",
-    "^O": "writeout",
-    "^W": "whereis",
-    "^\\": "replace",
-    "^U": "paste",
-    "^K": "cut",
-    "^G": "help",
-    "^C": "curpos",
-    "^_": "gotoline",
-    "M-G": "gotoline",
-    "M-U": "undo",
-    "M-E": "redo",
-    "M-6": "copy",
-    "M-A": "mark",
-    "M-J": "justify",
-    "^L": "refresh",
-    "^R": "insert",
-    "M-}": "indent",
-    "M-{": "unindent",
-    "M-3": "comment",
-    "M-\\": "firstline",
-    "M-/": "lastline",
-    "^P": "up",
-    "^N": "down",
-    "^B": "left",
-    "^F": "right",
-    "^E": "end",
-    "^A": "home",
-    "^D": "delete",
-    "^V": "pagedown",
-    "^Y": "pageup",
-    "M-X": "togglehelp",
-    "F5": "debug",
-    "M-D": "debug",
-    "M-I": "insert",
-    "M-W": "findnext",
-    "M-Q": "findprev",
-}
-FIXED: dict[str, str] = {
-    "UP": "up",
-    "DOWN": "down",
-    "LEFT": "left",
-    "RIGHT": "right",
-    "HOME": "home",
-    "END": "end",
-    "PGUP": "pageup",
-    "PGDN": "pagedown",
-    "DEL": "delete",
-    "BACKSPACE": "backspace",
-    "ENTER": "enter",
-    "TAB": "tab",
-    "BTAB": "btab",
-    "CTRL-LEFT": "prevword",
-    "CTRL-RIGHT": "nextword",
-    "CTRL-HOME": "firstline",
-    "CTRL-END": "lastline",
-}
+DEFAULT_BINDS: dict[str, str] = {"^X": "exit", "^O": "writeout", "^W": "whereis", "^\\": "replace", "^U": "paste", "^K": "cut", "^G": "help", "^C": "curpos", "^_": "gotoline", "M-G": "gotoline", "M-U": "undo", "M-E": "redo", "M-6": "copy", "M-A": "mark", "M-J": "justify", "^L": "refresh", "^R": "insert", "M-}": "indent", "M-{": "unindent", "M-3": "comment", "M-\\": "firstline", "M-/": "lastline", "^P": "up", "^N": "down", "^B": "left", "^F": "right", "^E": "end", "^A": "home", "^D": "delete", "^V": "pagedown", "^Y": "pageup", "M-X": "togglehelp", "F5": "debug", "M-D": "debug", "M-I": "insert", "M-W": "findnext", "M-Q": "findprev"}
+FIXED: dict[str, str] = {"UP": "up", "DOWN": "down", "LEFT": "left", "RIGHT": "right", "HOME": "home", "END": "end", "PGUP": "pageup", "PGDN": "pagedown", "DEL": "delete", "BACKSPACE": "backspace", "ENTER": "enter", "TAB": "tab", "BTAB": "btab", "CTRL-LEFT": "prevword", "CTRL-RIGHT": "nextword", "CTRL-HOME": "firstline", "CTRL-END": "lastline"}
 VERTICAL: set[str] = {"up", "down", "pageup", "pagedown"}
-HINT_ORDER: list[str] = [
-    "help",
-    "writeout",
-    "exit",
-    "debug",
-    "whereis",
-    "cut",
-    "paste",
-    "undo",
-    "replace",
-    "redo",
-    "mark",
-    "gotoline",
-]
+HINT_ORDER: list[str] = ["help", "writeout", "exit", "debug", "whereis", "cut", "paste", "undo", "replace", "redo", "mark", "gotoline"]
 
 
 def norm_key(s: str) -> str:
@@ -192,11 +82,7 @@ class Config:
         self.binds = dict(DEFAULT_BINDS)
         self.parse(DEFAULT_RC)
         home = os.path.expanduser("~")
-        for p in (
-            os.environ.get("NANO_PY_RC"),
-            os.path.join(home, ".config", "nano-py", "nanorc"),
-            os.path.join(home, ".nanorc"),
-        ):
+        for p in (os.environ.get("NANO_PY_RC"), os.path.join(home, ".config", "nano-py", "nanorc"), os.path.join(home, ".nanorc")):
             if p and os.path.isfile(p):
                 try:
                     with open(p, encoding="utf-8", errors="replace") as f:
@@ -274,12 +160,14 @@ class State:
 
 KW = set(keyword.kwlist)
 BUILTINS: set[Any] = {n for n in dir(builtins) if not n.startswith("_")}
+# fmt: on
 TOK = re.compile(
     r"(?P<comment>#.*)"
     r"|(?P<str>(?P<pfx>[rRbBuUfF]{0,2})(?P<q>'''|\"\"\"|'|\"))"
     r"|(?P<name>[^\W\d]\w*)"
     r"|(?P<num>(?<![\w.])(?:0[xXoObB][0-9a-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?[jJ]?))"
-)
+)  # editor: '''
+# fmt: off
 DECO = re.compile(r"\s*@[\w.]*")
 
 
@@ -361,26 +249,7 @@ def cw(ch: str, col: Any, ts: Any):
     return 1
 
 
-KEYMAP: dict[Any, str] = {
-    curses.KEY_UP: "UP",
-    curses.KEY_DOWN: "DOWN",
-    curses.KEY_LEFT: "LEFT",
-    curses.KEY_RIGHT: "RIGHT",
-    curses.KEY_HOME: "HOME",
-    curses.KEY_END: "END",
-    curses.KEY_PPAGE: "PGUP",
-    curses.KEY_NPAGE: "PGDN",
-    curses.KEY_DC: "DEL",
-    curses.KEY_IC: "INS",
-    curses.KEY_BACKSPACE: "BACKSPACE",
-    curses.KEY_ENTER: "ENTER",
-    curses.KEY_BTAB: "BTAB",
-    curses.KEY_RESIZE: "RESIZE",
-    curses.KEY_A1: "HOME",
-    curses.KEY_C1: "END",
-    curses.KEY_A3: "PGUP",
-    curses.KEY_C3: "PGDN",
-}
+KEYMAP: dict[Any, str] = {curses.KEY_UP: "UP", curses.KEY_DOWN: "DOWN", curses.KEY_LEFT: "LEFT", curses.KEY_RIGHT: "RIGHT", curses.KEY_HOME: "HOME", curses.KEY_END: "END", curses.KEY_PPAGE: "PGUP", curses.KEY_NPAGE: "PGDN", curses.KEY_DC: "DEL", curses.KEY_IC: "INS", curses.KEY_BACKSPACE: "BACKSPACE", curses.KEY_ENTER: "ENTER", curses.KEY_BTAB: "BTAB", curses.KEY_RESIZE: "RESIZE", curses.KEY_A1: "HOME", curses.KEY_C1: "END", curses.KEY_A3: "PGUP", curses.KEY_C3: "PGDN"}
 KEYNAMES: dict[str, str] = {"kLFT5": "CTRL-LEFT", "kRIT5": "CTRL-RIGHT", "kHOM5": "CTRL-HOME", "kEND5": "CTRL-END"}
 
 
@@ -520,14 +389,7 @@ class DebugEngine:
             self.code: types.CodeType = compile(self.source, self.fname, "exec", dont_inherit=True)
 
     def install(self) -> None:
-        self.saved: dict[str, Any] | None = dict(
-            out=sys.stdout,
-            err=sys.stderr,
-            inp=sys.stdin,
-            input=builtins.input,
-            argv=sys.argv,
-            main=sys.modules.get("__main__"),
-        )
+        self.saved: dict[str, Any] | None = dict(out=sys.stdout, err=sys.stderr, inp=sys.stdin, input=builtins.input, argv=sys.argv, main=sys.modules.get("__main__"))
         self.pdir = os.path.dirname(self.fname) if os.path.isabs(self.fname) else ""
         sys.stdout = OutStream(self.out, 0)
         sys.stderr = OutStream(self.out, 1)
@@ -536,12 +398,7 @@ class DebugEngine:
         sys.argv = [self.fname] + self.args
         sys.path.insert(0, self.pdir or os.getcwd())
         self.mod = types.ModuleType("__main__")
-        self.mod.__dict__.update({
-            "__file__": self.fname,
-            "__builtins__": builtins,
-            "__doc__": None,
-            "__name__": "__main__",
-        })
+        self.mod.__dict__.update({"__file__": self.fname, "__builtins__": builtins, "__doc__": None, "__name__": "__main__"})
         sys.modules["__main__"] = self.mod
         linecache.cache[self.fname] = (len(self.source), None, self.source.splitlines(True), self.fname)
 
@@ -685,9 +542,7 @@ class DebugEngine:
             k = str(k)
             if k.startswith("__") and k.endswith("__"):
                 continue
-            hidden = isinstance(
-                v, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType, type)
-            )
+            hidden = isinstance(v, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType, type))
             try:
                 s = self.R.repr(v)
             except Exception:
@@ -711,20 +566,11 @@ class DebugEngine:
             f = f.f_back
         loc = frame.f_locals
         is_mod = loc is frame.f_globals or frame.f_code.co_name == "<module>"
-        return dict(
-            line=lineno,
-            func=frame.f_code.co_name,
-            stack=stack,
-            locals=None if is_mod else self._vars(loc),
-            globals=self._vars(frame.f_globals),
-            fid=id(frame),
-        )
+        return dict(line=lineno, func=frame.f_code.co_name, stack=stack, locals=None if is_mod else self._vars(loc), globals=self._vars(frame.f_globals), fid=id(frame))
 
 
 class Editor:
-    def __init__(
-        self, scr: Any, cfg: Any, state: Any, path: str | None = None, goto: Sequence[Any] | None = None
-    ) -> None:
+    def __init__(self, scr: Any, cfg: Any, state: Any, path: str | None = None, goto: Sequence[Any] | None = None) -> None:
         self.scr, self.cfg, self.state = scr, cfg, state
         self.ts = cfg.opts["tabsize"]
         self.lines = [""]
@@ -781,22 +627,7 @@ class Editor:
             curses.use_default_colors()
             c = curses
             gray = 244 if c.COLORS >= 256 else c.COLOR_BLUE
-            specs = {
-                1: (c.COLOR_MAGENTA, -1),
-                2: (c.COLOR_CYAN, -1),
-                3: (c.COLOR_GREEN, -1),
-                4: (gray, -1),
-                5: (c.COLOR_YELLOW, -1),
-                6: (c.COLOR_YELLOW, -1),
-                7: (c.COLOR_MAGENTA, -1),
-                8: (c.COLOR_BLACK, c.COLOR_YELLOW),
-                9: (c.COLOR_BLACK, c.COLOR_GREEN),
-                10: (c.COLOR_WHITE, c.COLOR_RED),
-                11: (c.COLOR_RED, -1),
-                12: (c.COLOR_YELLOW, -1),
-                13: (gray, -1),
-                14: (c.COLOR_GREEN, -1),
-            }
+            specs = {1: (c.COLOR_MAGENTA, -1), 2: (c.COLOR_CYAN, -1), 3: (c.COLOR_GREEN, -1), 4: (gray, -1), 5: (c.COLOR_YELLOW, -1), 6: (c.COLOR_YELLOW, -1), 7: (c.COLOR_MAGENTA, -1), 8: (c.COLOR_BLACK, c.COLOR_YELLOW), 9: (c.COLOR_BLACK, c.COLOR_GREEN), 10: (c.COLOR_WHITE, c.COLOR_RED), 11: (c.COLOR_RED, -1), 12: (c.COLOR_YELLOW, -1), 13: (gray, -1), 14: (c.COLOR_GREEN, -1)}
             for n, (fg, bg) in specs.items():
                 c.init_pair(n, fg, bg)
             cp = c.color_pair
@@ -927,9 +758,7 @@ class Editor:
             self.hl_states.append(r[1])
         return self.hl_rows[idx]
 
-    def line_cells(
-        self, idx: int, sel: Any = None, match: Sequence[Any] | None = None, maxcol: int | None = None
-    ) -> tuple[list[str], list[Any]]:
+    def line_cells(self, idx: int, sel: Any = None, match: Sequence[Any] | None = None, maxcol: int | None = None) -> tuple[list[str], list[Any]]:
         line, ts = self.lines[idx], self.ts
         hl = self.row_attrs(idx) if self.hl_on else None
         A = self.hl_attr
@@ -1053,11 +882,7 @@ class Editor:
             self.left = col
         elif col >= self.left + tw:
             self.left = col - tw + 1
-        left_t = " nano-py %s   %s%s" % (
-            VERSION,
-            self.filename or "New Buffer",
-            "  [Modified]" if self.modified else "",
-        )
+        left_t = " nano-py %s   %s%s" % (VERSION, self.filename or "New Buffer", "  [Modified]" if self.modified else "")
         right_t = "%d/%d,%d " % (self.y + 1, n, col + 1)
         bar = left_t[:W].ljust(W)
         if len(left_t) + len(right_t) < W:
@@ -1075,14 +900,7 @@ class Editor:
         return (1 + self.y - self.top, gw + col - self.left)
 
     # ---- prompts
-    def prompt(
-        self,
-        label: str,
-        default: str = "",
-        hist: Sequence[str] | None = None,
-        toggles: Sequence[tuple[str, str]] | None = None,
-        tstate: dict[str, Any] | None = None,
-    ) -> str | None:
+    def prompt(self, label: str, default: str = "", hist: Sequence[str] | None = None, toggles: Sequence[tuple[str, str]] | None = None, tstate: dict[str, Any] | None = None) -> str | None:
         buf, pos = list(default), len(default)
         hi = len(hist) if hist is not None else 0
         while True:
@@ -1612,17 +1430,7 @@ class Editor:
         total = sum(len(l) + 1 for l in L)
         pos = sum(len(l) + 1 for l in L[: self.y]) + self.x + 1
         ll = len(L[self.y]) + 1
-        self.msg = "line %d/%d (%d%%), col %d/%d (%d%%), char %d/%d (%d%%)" % (
-            self.y + 1,
-            n,
-            100 * (self.y + 1) // n,
-            self.x + 1,
-            ll,
-            100 * (self.x + 1) // ll,
-            pos,
-            total,
-            100 * pos // total,
-        )
+        self.msg = "line %d/%d (%d%%), col %d/%d (%d%%), char %d/%d (%d%%)" % (self.y + 1, n, 100 * (self.y + 1) // n, self.x + 1, ll, 100 * (self.x + 1) // ll, pos, total, 100 * pos // total)
 
     def f_refresh(self) -> None:
         self.scr.clear()
@@ -1849,35 +1657,12 @@ class Editor:
         by = {}
         for k, f in b.items():
             by.setdefault(f, []).append(k)
-        L = [
-            "nano-py %s - help" % VERSION,
-            "",
-            "Movement:  arrows, Home/End, PgUp/PgDn, Ctrl-arrows (word), M-\\ first line, M-/ last line",
-            "Editing:   Tab = indent (aligned to the file's indentation style), Shift-Tab / M-{ = unindent,",
-            '           M-} indent, M-3 toggle "# " comment (all work on the marked block too)',
-            "Pasting from the terminal uses bracketed paste: no auto-indent mangling.",
-            "",
-            "Key bindings (from nanorc):",
-        ]
+        L = ["nano-py %s - help" % VERSION, "", "Movement:  arrows, Home/End, PgUp/PgDn, Ctrl-arrows (word), M-\\ first line, M-/ last line", "Editing:   Tab = indent (aligned to the file's indentation style), Shift-Tab / M-{ = unindent,", '           M-} indent, M-3 toggle "# " comment (all work on the marked block too)', "Pasting from the terminal uses bracketed paste: no auto-indent mangling.", "", "Key bindings (from nanorc):"]
         for f in sorted(by, key=lambda f: FUNCS[f]):
             if f == "btab":
                 continue
             L.append("  %-14s %s" % (", ".join(sorted(by[f])), FUNCS[f]))
-        L += [
-            "",
-            "Note: the Tab key and ^I are the same byte in a terminal, so Tab always indents and",
-            '"insert file" is reachable on M-I as well.',
-            "In prompts: M-C case-sensitive, M-R regex, M-B backwards (search); Up/Down = history.",
-            "",
-            "DEBUGGER (M-D or F5; needs no breakpoint - stops at the first line):",
-            "  s / F7  step into        n / F8  step over       r / F9  step out",
-            "  c / F5  continue         t       run to cursor   b       toggle breakpoint",
-            "  a       auto-step (live) +/- speed               Tab/1-4 switch pane",
-            "  Up/Down move in the focused pane (source cursor / variables / output)",
-            "  Enter   full value of the selected variable      v       show functions/modules too",
-            "  q / ^C  stop and return to the editor",
-            "  Variables that changed on the last step are marked with *.",
-        ]
+        L += ["", "Note: the Tab key and ^I are the same byte in a terminal, so Tab always indents and", '"insert file" is reachable on M-I as well.', "In prompts: M-C case-sensitive, M-R regex, M-B backwards (search); Up/Down = history.", "", "DEBUGGER (M-D or F5; needs no breakpoint - stops at the first line):", "  s / F7  step into        n / F8  step over       r / F9  step out", "  c / F5  continue         t       run to cursor   b       toggle breakpoint", "  a       auto-step (live) +/- speed               Tab/1-4 switch pane", "  Up/Down move in the focused pane (source cursor / variables / output)", "  Enter   full value of the selected variable      v       show functions/modules too", "  q / ^C  stop and return to the editor", "  Variables that changed on the last step are marked with *."]
         return "\n".join(L)
 
     def f_help(self) -> None:
@@ -2103,7 +1888,6 @@ class DebugUI:
             ed.y = min(len(ed.lines) - 1, self.snap["line"] - 1)
             ed.x = 0
 
-    # ---- keys
     def handle(self, name: str, ch: Any) -> str | None:
         ed = self.ed
         c = ch if name is None else ""
@@ -2182,22 +1966,10 @@ class DebugUI:
         else:
             self.out_off = max(0, self.out_off - step)
 
-    # ---- drawing
     def hints(self) -> list[tuple[str, str]]:
         if self.state == "finished":
             return [("q", "Quit"), ("Tab", "Pane"), ("v", "AllVars"), ("?", "Help")]
-        return [
-            ("s", "Into"),
-            ("n", "Over"),
-            ("c", "Cont"),
-            ("q", "Quit"),
-            ("r", "Out"),
-            ("a", "Auto"),
-            ("b", "Break"),
-            ("t", "RunTo"),
-            ("Tab", "Pane"),
-            ("?", "Help"),
-        ]
+        return [("s", "Into"), ("n", "Over"), ("c", "Cont"), ("q", "Quit"), ("r", "Out"), ("a", "Auto"), ("b", "Break"), ("t", "RunTo"), ("Tab", "Pane"), ("?", "Help")]
 
     def status(self):
         if self.note:
@@ -2222,12 +1994,7 @@ class DebugUI:
     def header(self, y: Any, text: str, idx: int) -> None:
         ed = self.ed
         mark = ">" if self.focus == idx else " "
-        ed.put(
-            y,
-            0,
-            ("%s%d %s" % (mark, idx + 1, text)).ljust(ed.W),
-            curses.A_REVERSE | (curses.A_BOLD if self.focus == idx else 0),
-        )
+        ed.put(y, 0, ("%s%d %s" % (mark, idx + 1, text)).ljust(ed.W), curses.A_REVERSE | (curses.A_BOLD if self.focus == idx else 0))
 
     def body(self, top: Any, bot: Any) -> None:
         ed = self.ed
@@ -2333,7 +2100,6 @@ class DebugUI:
             ed.put(y, 0, text, ed.A_red if kind == 1 else (ed.A_gut if kind == 2 else 0))
 
 
-# --------------------------------------------------------------------------- main
 def main(argv: list[str]) -> int:
     goto, path, dbg = None, None, False
     for a in argv[1:]:

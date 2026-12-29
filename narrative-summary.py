@@ -21,6 +21,7 @@ import sys
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
+# fmt: off
 
 try:
     import yaml
@@ -100,12 +101,8 @@ def walk(obj: Any, path: str = "") -> Iterator[str]:
             yield from walk(value, current)
 
 
-def add(
-    facts: list[Fact], path: str, kind: str, value: Any, sentence: str, section: str = "enabled", severity: str = "info"
-) -> None:
-    facts.append(
-        Fact(path=path, kind=kind, value=safe_value(value), sentence=sentence, section=section, severity=severity)
-    )
+def add(facts: list[Fact], path: str, kind: str, value: Any, sentence: str, section: str = "enabled", severity: str = "info") -> None:
+    facts.append(Fact(path=path, kind=kind, value=safe_value(value), sentence=sentence, section=section, severity=severity))
 
 
 def parse_file(filename: str) -> tuple[str, Any]:
@@ -190,9 +187,7 @@ def extract_k8s(data: Any) -> list[Fact]:
         kind = str(doc.get("kind", "Kubernetes resource"))
         prefix = f"documents[{index}]" if isinstance(data, list) else ""
         base = f"{prefix}." if prefix else ""
-        add(
-            facts, f"{base}kind", "identity", kind, f"This is a Kubernetes {kind} named {name}.", section="what_this_is"
-        )
+        add(facts, f"{base}kind", "identity", kind, f"This is a Kubernetes {kind} named {name}.", section="what_this_is")
 
         spec = doc.get("spec") or {}
         if not isinstance(spec, dict):
@@ -204,14 +199,7 @@ def extract_k8s(data: Any) -> list[Fact]:
         if workload:
             replicas = spec.get("replicas")
             if replicas is not None:
-                add(
-                    facts,
-                    f"{base}spec.replicas",
-                    "replicas",
-                    replicas,
-                    f"Runs {scalar(replicas)} replicas.",
-                    section="what_this_is",
-                )
+                add(facts, f"{base}spec.replicas", "replicas", replicas, f"Runs {scalar(replicas)} replicas.", section="what_this_is")
 
             containers = pod_spec.get("containers", [])
             if not isinstance(containers, list):
@@ -225,38 +213,16 @@ def extract_k8s(data: Any) -> list[Fact]:
                 if image:
                     tag = image.rsplit("/", 1)[-1].split(":", 1)[-1] if ":" in image.rsplit("/", 1)[-1] else ""
                     if image.endswith(":latest") or tag == "latest":
-                        add(
-                            facts,
-                            f"{cpath}.image",
-                            "finding",
-                            image,
-                            f"Container {cname} uses the mutable 'latest' image tag.",
-                            section="risks",
-                            severity="risk",
-                        )
+                        add(facts, f"{cpath}.image", "finding", image, f"Container {cname} uses the mutable 'latest' image tag.", section="risks", severity="risk")
                     else:
-                        add(
-                            facts,
-                            f"{cpath}.image",
-                            "image",
-                            image,
-                            f"Container {cname} runs image {image}.",
-                            section="what_this_is",
-                        )
+                        add(facts, f"{cpath}.image", "image", image, f"Container {cname} runs image {image}.", section="what_this_is")
 
                 ports = container.get("ports", [])
                 for pi, port in enumerate(ports if isinstance(ports, list) else []):
                     if isinstance(port, dict) and port.get("containerPort") is not None:
                         number = port["containerPort"]
                         protocol = port.get("protocol", "TCP")
-                        add(
-                            facts,
-                            f"{cpath}.ports[{pi}].containerPort",
-                            "port",
-                            number,
-                            f"Container {cname} listens on port {scalar(number)} ({protocol}).",
-                            section="what_this_is",
-                        )
+                        add(facts, f"{cpath}.ports[{pi}].containerPort", "port", number, f"Container {cname} listens on port {scalar(number)} ({protocol}).", section="what_this_is")
 
                 resources = container.get("resources") or {}
                 if isinstance(resources, dict):
@@ -265,151 +231,51 @@ def extract_k8s(data: Any) -> list[Fact]:
                     for category, values in (("requests", requests), ("limits", limits)):
                         if isinstance(values, dict):
                             for resource, amount in sorted(values.items()):
-                                add(
-                                    facts,
-                                    f"{cpath}.resources.{category}.{resource}",
-                                    category,
-                                    amount,
-                                    f"{cname} has a {resource} {category[:-1]} of {scalar(amount)}.",
-                                )
+                                add(facts, f"{cpath}.resources.{category}.{resource}", category, amount, f"{cname} has a {resource} {category[:-1]} of {scalar(amount)}.")
                     if not limits:
-                        add(
-                            facts,
-                            f"{cpath}.resources.limits",
-                            "missing_limits",
-                            None,
-                            f"No resource limits are set for container {cname}.",
-                            section="risks",
-                            severity="risk",
-                        )
-                    if (
-                        isinstance(limits, dict)
-                        and isinstance(requests, dict)
-                        and limits.get("memory") is not None
-                        and limits.get("memory") == requests.get("memory")
-                    ):
-                        add(
-                            facts,
-                            f"{cpath}.resources",
-                            "memory_headroom",
-                            limits["memory"],
-                            f"{cname} has equal memory request and limit "
-                            f"({scalar(limits['memory'])}), leaving no configured burst headroom.",
-                            section="risks",
-                            severity="risk",
-                        )
+                        add(facts, f"{cpath}.resources.limits", "missing_limits", None, f"No resource limits are set for container {cname}.", section="risks", severity="risk")
+                    if (isinstance(limits, dict) and isinstance(requests, dict) and limits.get("memory") is not None and limits.get("memory") == requests.get("memory")):
+                        add(facts, f"{cpath}.resources", "memory_headroom", limits["memory"], f"{cname} has equal memory request and limit " f"({scalar(limits['memory'])}), leaving no configured burst headroom.", section="risks", severity="risk")
 
                 for probe_name in ("livenessProbe", "readinessProbe", "startupProbe"):
                     probe = container.get(probe_name)
                     if isinstance(probe, dict):
-                        target = (
-                            probe.get("httpGet", {}).get("path") if isinstance(probe.get("httpGet"), dict) else None
-                        )
+                        target = (probe.get("httpGet", {}).get("path") if isinstance(probe.get("httpGet"), dict) else None)
                         suffix = f" on {target}" if target else ""
-                        add(
-                            facts,
-                            f"{cpath}.{probe_name}",
-                            "probe",
-                            safe_value(probe),
-                            f"Container {cname} has a {probe_name.replace('Probe', '')} probe{suffix}.",
-                        )
+                        add(facts, f"{cpath}.{probe_name}", "probe", safe_value(probe), f"Container {cname} has a {probe_name.replace('Probe', '')} probe{suffix}.")
 
                 security = container.get("securityContext") or {}
                 if isinstance(security, dict):
                     if security.get("privileged") is True:
-                        add(
-                            facts,
-                            f"{cpath}.securityContext.privileged",
-                            "finding",
-                            True,
-                            f"Container {cname} is configured as privileged.",
-                            section="risks",
-                            severity="risk",
-                        )
+                        add(facts, f"{cpath}.securityContext.privileged", "finding", True, f"Container {cname} is configured as privileged.", section="risks", severity="risk")
                     if security.get("runAsUser") == 0:
-                        add(
-                            facts,
-                            f"{cpath}.securityContext.runAsUser",
-                            "finding",
-                            0,
-                            f"Container {cname} is configured to run as user 0.",
-                            section="risks",
-                            severity="risk",
-                        )
+                        add(facts, f"{cpath}.securityContext.runAsUser", "finding", 0, f"Container {cname} is configured to run as user 0.", section="risks", severity="risk")
                     elif security.get("runAsNonRoot") is True or security.get("runAsUser") not in (None, 0):
                         user = security.get("runAsUser")
                         detail = f" (runAsUser {scalar(user)})" if user is not None else ""
-                        add(
-                            facts,
-                            f"{cpath}.securityContext",
-                            "security",
-                            safe_value(security),
-                            f"Container {cname} is configured to run as non-root{detail}.",
-                            section="notable",
-                        )
+                        add(facts, f"{cpath}.securityContext", "security", safe_value(security), f"Container {cname} is configured to run as non-root{detail}.", section="notable")
                     if security.get("readOnlyRootFilesystem") is True:
-                        add(
-                            facts,
-                            f"{cpath}.securityContext.readOnlyRootFilesystem",
-                            "security",
-                            True,
-                            f"Container {cname} has a read-only root filesystem.",
-                            section="notable",
-                        )
+                        add(facts, f"{cpath}.securityContext.readOnlyRootFilesystem", "security", True, f"Container {cname} has a read-only root filesystem.", section="notable")
 
             volumes = pod_spec.get("volumes", [])
             for vi, volume in enumerate(volumes if isinstance(volumes, list) else []):
                 if isinstance(volume, dict) and isinstance(volume.get("hostPath"), dict):
                     host_path = volume["hostPath"].get("path", "(path not specified)")
-                    add(
-                        facts,
-                        f"{base}spec.template.spec.volumes[{vi}].hostPath",
-                        "finding",
-                        host_path,
-                        f"A hostPath volume mounts {host_path} from the node.",
-                        section="risks",
-                        severity="risk",
-                    )
+                    add(facts, f"{base}spec.template.spec.volumes[{vi}].hostPath", "finding", host_path, f"A hostPath volume mounts {host_path} from the node.", section="risks", severity="risk")
 
             affinity = pod_spec.get("affinity")
             if isinstance(affinity, dict) and affinity.get("podAntiAffinity"):
-                add(
-                    facts,
-                    f"{base}spec.template.spec.affinity.podAntiAffinity",
-                    "placement",
-                    safe_value(affinity["podAntiAffinity"]),
-                    "Pod anti-affinity rules are configured.",
-                    section="notable",
-                )
+                add(facts, f"{base}spec.template.spec.affinity.podAntiAffinity", "placement", safe_value(affinity["podAntiAffinity"]), "Pod anti-affinity rules are configured.", section="notable")
             elif kind.lower() in ("deployment", "statefulset") and replicas and replicas > 1:
-                add(
-                    facts,
-                    f"{base}spec.template.spec.affinity.podAntiAffinity",
-                    "missing_anti_affinity",
-                    None,
-                    "No pod anti-affinity is set; replicas may be scheduled on the same node.",
-                    section="risks",
-                    severity="risk",
-                )
+                add(facts, f"{base}spec.template.spec.affinity.podAntiAffinity", "missing_anti_affinity", None, "No pod anti-affinity is set; replicas may be scheduled on the same node.", section="risks", severity="risk")
 
         if kind.lower() == "service":
             service_type = spec.get("type", "ClusterIP")
-            sentence = (
-                "The Service is internal-only (ClusterIP)."
-                if service_type == "ClusterIP"
-                else f"The Service is configured as {service_type}."
-            )
+            sentence = ("The Service is internal-only (ClusterIP)." if service_type == "ClusterIP" else f"The Service is configured as {service_type}.")
             add(facts, f"{base}spec.type", "service_type", service_type, sentence, "what_this_is")
             for pi, port in enumerate(spec.get("ports", []) if isinstance(spec.get("ports"), list) else []):
                 if isinstance(port, dict) and port.get("port") is not None:
-                    add(
-                        facts,
-                        f"{base}spec.ports[{pi}].port",
-                        "service_port",
-                        port["port"],
-                        f"The Service exposes port {scalar(port['port'])}.",
-                        section="what_this_is",
-                    )
+                    add(facts, f"{base}spec.ports[{pi}].port", "service_port", port["port"], f"The Service exposes port {scalar(port['port'])}.", section="what_this_is")
 
         if kind.lower() == "horizontalpodautoscaler":
             minimum = spec.get("minReplicas", 1)
@@ -422,26 +288,11 @@ def extract_k8s(data: Any) -> list[Fact]:
                         cpu = get_path(metric, "resource", "target", "averageUtilization")
             detail = f" at {scalar(cpu)}% CPU" if cpu is not None else ""
             if maximum is not None:
-                add(
-                    facts,
-                    f"{base}spec.maxReplicas",
-                    "autoscaling",
-                    [minimum, maximum],
-                    f"Auto-scales between {scalar(minimum)} and {scalar(maximum)} replicas{detail}.",
-                    section="notable",
-                )
+                add(facts, f"{base}spec.maxReplicas", "autoscaling", [minimum, maximum], f"Auto-scales between {scalar(minimum)} and {scalar(maximum)} replicas{detail}.", section="notable")
 
     if any(str(d.get("kind", "")).lower() in ("deployment", "statefulset") for d in docs):
         if not any(str(d.get("kind", "")).lower() == "poddisruptionbudget" for d in docs):
-            add(
-                facts,
-                "PodDisruptionBudget",
-                "missing_pdb",
-                None,
-                "No PodDisruptionBudget is present; node drains may disrupt all replicas.",
-                section="risks",
-                severity="risk",
-            )
+            add(facts, "PodDisruptionBudget", "missing_pdb", None, "No PodDisruptionBudget is present; node drains may disrupt all replicas.", section="risks", severity="risk")
 
     return facts
 
@@ -469,11 +320,7 @@ def extract_compose(data: Any) -> list[Fact]:
             if isinstance(port, dict):
                 published, target = port.get("published"), port.get("target")
                 value = f"{published}:{target}" if published is not None else f"target {target}"
-                sentence = (
-                    f"Service {name} publishes port {scalar(published)} to port {scalar(target)}."
-                    if published is not None
-                    else f"Service {name} exposes internal port {scalar(target)}."
-                )
+                sentence = (f"Service {name} publishes port {scalar(published)} to port {scalar(target)}." if published is not None else f"Service {name} exposes internal port {scalar(target)}.")
             else:
                 pieces = str(port).split(":")
                 if len(pieces) >= 2:
@@ -486,56 +333,20 @@ def extract_compose(data: Any) -> list[Fact]:
         for i, volume in enumerate(volumes if isinstance(volumes, list) else []):
             val = scalar(volume)
             if "/var/run/docker.sock" in val:
-                add(
-                    facts,
-                    f"{base}.volumes[{i}]",
-                    "finding",
-                    val,
-                    f"Service {name} mounts the Docker socket.",
-                    section="risks",
-                    severity="risk",
-                )
+                add(facts, f"{base}.volumes[{i}]", "finding", val, f"Service {name} mounts the Docker socket.", section="risks", severity="risk")
             else:
                 add(facts, f"{base}.volumes[{i}]", "volume", val, f"Service {name} has a volume configured.")
 
         if service.get("restart"):
-            add(
-                facts,
-                f"{base}.restart",
-                "restart",
-                service["restart"],
-                f"Service {name} restart policy is {scalar(service['restart'])}.",
-            )
+            add(facts, f"{base}.restart", "restart", service["restart"], f"Service {name} restart policy is {scalar(service['restart'])}.")
         if isinstance(service.get("healthcheck"), dict):
-            add(
-                facts,
-                f"{base}.healthcheck",
-                "healthcheck",
-                safe_value(service["healthcheck"]),
-                f"Service {name} has a healthcheck configured.",
-            )
+            add(facts, f"{base}.healthcheck", "healthcheck", safe_value(service["healthcheck"]), f"Service {name} has a healthcheck configured.")
         else:
-            add(
-                facts,
-                f"{base}.healthcheck",
-                "missing_healthcheck",
-                None,
-                f"No healthcheck is set for service {name}.",
-                section="risks",
-                severity="risk",
-            )
+            add(facts, f"{base}.healthcheck", "missing_healthcheck", None, f"No healthcheck is set for service {name}.", section="risks", severity="risk")
     return facts
 
 
-APP_KEYS: dict[str, tuple[Any, ...]] = {
-    "environment": ("environment", "Configuration environment is {value}.", "what_this_is"),
-    "debug": ("debug", "Debug mode is {value}.", "notable"),
-    "log_level": ("log level", "Log level is {value}.", "enabled"),
-    "timeout": ("timeout", "Timeout is {value}.", "enabled"),
-    "replicas": ("replicas", "Configured replicas: {value}.", "what_this_is"),
-    "workers": ("workers", "Configured workers: {value}.", "what_this_is"),
-    "feature_flags": ("feature flags", "Feature flags are configured: {value}.", "notable"),
-}
+APP_KEYS: dict[str, tuple[Any, ...]] = {"environment": ("environment", "Configuration environment is {value}.", "what_this_is"), "debug": ("debug", "Debug mode is {value}.", "notable"), "log_level": ("log level", "Log level is {value}.", "enabled"), "timeout": ("timeout", "Timeout is {value}.", "enabled"), "replicas": ("replicas", "Configured replicas: {value}.", "what_this_is"), "workers": ("workers", "Configured workers: {value}.", "what_this_is"), "feature_flags": ("feature flags", "Feature flags are configured: {value}.", "notable")}
 
 
 def extract_app(data: Any) -> list[Fact]:
@@ -544,14 +355,7 @@ def extract_app(data: Any) -> list[Fact]:
         lower = key.lower()
         if is_secret_key(key):
             present = value not in (None, "", [], {})
-            add(
-                facts,
-                path,
-                "secret_presence",
-                present,
-                f"A secret-looking setting is {'present' if present else 'empty'} at {path}.",
-                section="notable",
-            )
+            add(facts, path, "secret_presence", present, f"A secret-looking setting is {'present' if present else 'empty'} at {path}.", section="notable")
             continue
 
         if lower in APP_KEYS:
@@ -563,9 +367,7 @@ def extract_app(data: Any) -> list[Fact]:
             add(facts, path, "list_size", len(value), f"{key} contains {len(value)} entries.")
 
         if isinstance(value, bool) and lower.startswith(("enable_", "feature_")):
-            add(
-                facts, path, "feature_flag", value, f"{key} is {'enabled' if value else 'disabled'}.", section="notable"
-            )
+            add(facts, path, "feature_flag", value, f"{key} is {'enabled' if value else 'disabled'}.", section="notable")
     return facts
 
 
@@ -574,58 +376,22 @@ def extract_json_shape(data: Any) -> list[Fact]:
     if isinstance(data, list):
         add(facts, "$", "root_shape", "array", f"The response is an array with {len(data)} items.", "what_this_is")
     elif isinstance(data, dict):
-        add(
-            facts,
-            "$",
-            "root_shape",
-            "object",
-            f"The response is an object with {len(data)} top-level keys.",
-            "what_this_is",
-        )
+        add(facts, "$", "root_shape", "object", f"The response is an object with {len(data)} top-level keys.", "what_this_is")
     else:
-        add(
-            facts,
-            "$",
-            "root_shape",
-            type(data).__name__,
-            f"The response is a {type(data).__name__} value.",
-            "what_this_is",
-        )
+        add(facts, "$", "root_shape", type(data).__name__, f"The response is a {type(data).__name__} value.", "what_this_is")
 
-    objects = (
-        [v for v in data if isinstance(v, dict)]
-        if isinstance(data, list)
-        else ([data] if isinstance(data, dict) else [])
-    )
+    objects = ([v for v in data if isinstance(v, dict)] if isinstance(data, list) else ([data] if isinstance(data, dict) else []))
     if objects:
         keys = sorted({str(k) for item in objects for k in item})
-        add(
-            facts,
-            "$.keys",
-            "key_coverage",
-            keys,
-            f"Object keys include: {', '.join(keys[:20])}{'…' if len(keys) > 20 else ''}.",
-        )
+        add(facts, "$.keys", "key_coverage", keys, f"Object keys include: {', '.join(keys[:20])}{'…' if len(keys) > 20 else ''}.")
         for key in keys:
             present = sum(key in obj for obj in objects)
             values = [obj.get(key) for obj in objects if key in obj]
             nulls = sum(v is None for v in values)
-            add(
-                facts,
-                f"$.{key}",
-                "coverage",
-                {"present": present, "total": len(objects), "nulls": nulls},
-                f"Key {key} is present in {present} of {len(objects)} objects; {nulls} values are null.",
-            )
+            add(facts, f"$.{key}", "coverage", {"present": present, "total": len(objects), "nulls": nulls}, f"Key {key} is present in {present} of {len(objects)} objects; {nulls} values are null.")
             numeric = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
             if numeric:
-                add(
-                    facts,
-                    f"$.{key}",
-                    "numeric_range",
-                    {"min": min(numeric), "max": max(numeric)},
-                    f"Numeric values for {key} range from {min(numeric)} to {max(numeric)}.",
-                )
+                add(facts, f"$.{key}", "numeric_range", {"min": min(numeric), "max": max(numeric)}, f"Numeric values for {key} range from {min(numeric)} to {max(numeric)}.")
 
     for path, _key, value in walk(data):
         if isinstance(value, list):
@@ -646,18 +412,11 @@ def extract(data: Any, domain: str) -> list[Fact]:
 
 
 SECTION_ORDER: tuple[str, str, str, str] = ("what_this_is", "enabled", "notable", "risks")
-SECTION_TITLES: dict[str, str] = {
-    "what_this_is": "WHAT THIS IS",
-    "enabled": "WHAT'S ENABLED",
-    "notable": "NOTABLE",
-    "risks": "RISKS",
-}
+SECTION_TITLES: dict[str, str] = {"what_this_is": "WHAT THIS IS", "enabled": "WHAT'S ENABLED", "notable": "NOTABLE", "risks": "RISKS"}
 
 
 def sorted_facts(facts: list[Fact]) -> list[Fact]:
-    return sorted(
-        facts, key=lambda f: (SECTION_ORDER.index(f.section) if f.section in SECTION_ORDER else 99, f.path, f.kind)
-    )
+    return sorted(facts, key=lambda f: (SECTION_ORDER.index(f.section) if f.section in SECTION_ORDER else 99, f.path, f.kind))
 
 
 def render_text(facts: list[Fact]) -> str:
@@ -733,77 +492,7 @@ def render_diff(changes: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-STOP_WORDS: set[str] = {
-    "a",
-    "an",
-    "and",
-    "are",
-    "as",
-    "at",
-    "be",
-    "between",
-    "by",
-    "configured",
-    "does",
-    "for",
-    "from",
-    "has",
-    "have",
-    "in",
-    "is",
-    "it",
-    "may",
-    "no",
-    "of",
-    "on",
-    "or",
-    "the",
-    "this",
-    "to",
-    "with",
-    "what",
-    "which",
-    "will",
-    "not",
-    "there",
-    "set",
-    "present",
-    "object",
-    "array",
-    "response",
-    "key",
-    "keys",
-    "value",
-    "values",
-    "item",
-    "items",
-    "includes",
-    "include",
-    "contains",
-    "range",
-    "numeric",
-    "values",
-    "runs",
-    "uses",
-    "service",
-    "container",
-    "replicas",
-    "configured",
-    "enabled",
-    "disabled",
-    "secret-looking",
-    "setting",
-    "settings",
-    "resource",
-    "limits",
-    "requests",
-    "policy",
-    "internal-only",
-    "between",
-    "configured",
-    "configured",
-    "configured",
-}
+STOP_WORDS: set[str] = {"a", "an", "and", "are", "as", "at", "be", "between", "by", "configured", "does", "for", "from", "has", "have", "in", "is", "it", "may", "no", "of", "on", "or", "the", "this", "to", "with", "what", "which", "will", "not", "there", "set", "present", "object", "array", "response", "key", "keys", "value", "values", "item", "items", "includes", "include", "contains", "range", "numeric", "values", "runs", "uses", "service", "container", "replicas", "configured", "enabled", "disabled", "secret-looking", "setting", "settings", "resource", "limits", "requests", "policy", "internal-only", "between", "configured", "configured", "configured"}
 
 
 def polish_is_grounded(sentence: str, facts: list[Fact]) -> bool:
@@ -825,27 +514,8 @@ def polish(facts: list[Fact]) -> str | None:
         raise ValueError("--polish requires NARRATE_OPENAI_API_KEY")
     model = os.getenv("NARRATE_MODEL", "gpt-4o-mini")
     endpoint = os.getenv("NARRATE_API_URL", "https://api.openai.com/v1/chat/completions")
-    payload = {
-        "model": model,
-        "temperature": 0,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "Rewrite the supplied fact objects as concise stakeholder prose. "
-                    "Use only claims directly supported by those facts. Do not add "
-                    "recommendations or assumptions. Return prose only."
-                ),
-            },
-            {"role": "user", "content": json.dumps([f.as_dict() for f in sorted_facts(facts)])},
-        ],
-    }
-    request = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode(),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    payload = {"model": model, "temperature": 0, "messages": [{"role": "system", "content": ("Rewrite the supplied fact objects as concise stakeholder prose. " "Use only claims directly supported by those facts. Do not add " "recommendations or assumptions. Return prose only.")}, {"role": "user", "content": json.dumps([f.as_dict() for f in sorted_facts(facts)])}]}
+    request = urllib.request.Request(endpoint, data=json.dumps(payload).encode(), headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = json.loads(response.read().decode())
@@ -885,12 +555,8 @@ def collect_inputs(paths: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="narrate", description="Turn a config or JSON blob into a sourced, deterministic summary."
-    )
-    parser.add_argument(
-        "inputs", nargs="*", default=["."], help="Config file(s) or directories to scan, or OLD NEW with --change"
-    )
+    parser = argparse.ArgumentParser(prog="narrate", description="Turn a config or JSON blob into a sourced, deterministic summary.")
+    parser.add_argument("inputs", nargs="*", default=["."], help="Config file(s) or directories to scan, or OLD NEW with --change")
     parser.add_argument("-d", "--domain", choices=("k8s", "compose", "app", "auto"), default="auto")
     parser.add_argument("-c", "--change", action="store_true", help="Compare two input files")
     parser.add_argument("-s", "--shape", action="store_true", help="Summarize JSON structure")
@@ -935,15 +601,9 @@ def main(argv: list[str] | None = None) -> int:
                 output = render_text(facts)
                 if args.polish:
                     polished = polish(facts)
-                    print(
-                        f"Polish: {os.getenv('NARRATE_MODEL', 'gpt-4o-mini')} "
-                        f"via {os.getenv('NARRATE_API_URL', 'OpenAI-compatible endpoint')}; "
-                        "only extracted facts were sent."
-                    )
+                    print(f"Polish: {os.getenv('NARRATE_MODEL', 'gpt-4o-mini')} " f"via {os.getenv('NARRATE_API_URL', 'OpenAI-compatible endpoint')}; " "only extracted facts were sent.")
                     if polished:
-                        output = (
-                            polished + "\n\n" + render_text(facts).split("\n\nSOURCES:", 1)[-1].join(["SOURCES:", ""])
-                        )
+                        output = polished + "\n\n" + render_text(facts).split("\n\nSOURCES:", 1)[-1].join(["SOURCES:", ""])
                     else:
                         print("Polish output failed the grounding check; using deterministic narration.")
                 print(output)

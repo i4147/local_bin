@@ -6,6 +6,7 @@ import random
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
+# fmt: off
 
 DEFAULT_FONT = Path.home() / ".termux" / "font.ttf"
 FONT_SIZE = 100
@@ -55,23 +56,9 @@ def render(text: str, color: tuple[int, int, int] | None, output: str, font_path
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render a 4-character string to a 200x200 PNG image.")
     parser.add_argument("text", help="exactly 4 characters to render")
-    parser.add_argument(
-        "-c",
-        "--color",
-        type=parse_color,
-        default=None,
-        metavar="R,G,B",
-        help="text color, e.g. '255,0,0'. Defaults to a random color.",
-    )
+    parser.add_argument("-c", "--color", type=parse_color, default=None, metavar="R,G,B", help="text color, e.g. '255,0,0'. Defaults to a random color.")
     parser.add_argument("-o", "--output", default="out.png", help="output image path (default: out.png)")
-    parser.add_argument(
-        "-f",
-        "--font",
-        type=font_path_arg,
-        default=DEFAULT_FONT,
-        metavar="PATH",
-        help=f"path to a .ttf/.otf font file (default: {DEFAULT_FONT.name} next to the script)",
-    )
+    parser.add_argument("-f", "--font", type=font_path_arg, default=DEFAULT_FONT, metavar="PATH", help=f"path to a .ttf/.otf font file (default: {DEFAULT_FONT.name} next to the script)")
     args = parser.parse_args(argv)
 
     try:

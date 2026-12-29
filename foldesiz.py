@@ -25,6 +25,7 @@ import shutil
 import sys
 
 from dh import fsz, should_skip, unique_path
+# fmt: off
 
 
 def get_all_files(cwd: Path):
@@ -92,12 +93,8 @@ def distribute_files(files: list[Path], folders: list[Path], cwd: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Distribute files into folders grouped by file size.")
-    parser.add_argument(
-        "paths", nargs="*", help="files or directories to process (default: current directory, recursive)"
-    )
-    parser.add_argument(
-        "-n", "--num-folders", type=int, default=None, help="number of folders to create (default: auto)"
-    )
+    parser.add_argument("paths", nargs="*", help="files or directories to process (default: current directory, recursive)")
+    parser.add_argument("-n", "--num-folders", type=int, default=None, help="number of folders to create (default: auto)")
     args = parser.parse_args()
 
     roots = [Path(p) for p in args.paths] or [Path.cwd()]

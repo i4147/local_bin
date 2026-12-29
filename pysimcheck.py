@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 from typing import Any, Iterable
+# fmt: off
 
 __version__ = "2.4.7"
 
@@ -27,32 +28,7 @@ VERSION = __version__
 DEFAULT_EXCLUDES: set[str] = {".git", ".venv", "venv", "__pycache__", ".tox", "node_modules", ".mypy_cache"}
 MAX_TEXT_BYTES: int = 2_000_000
 TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-IMPORT_TO_DIST: dict[str, str] = {
-    "PIL": "Pillow",
-    "cv2": "opencv-python",
-    "bs4": "beautifulsoup4",
-    "sklearn": "scikit-learn",
-    "yaml": "PyYAML",
-    "dotenv": "python-dotenv",
-    "dateutil": "python-dateutil",
-    "Crypto": "pycryptodome",
-    "Cryptodome": "pycryptodomex",
-    "serial": "pyserial",
-    "OpenSSL": "pyOpenSSL",
-    "MySQLdb": "mysqlclient",
-    "psycopg2": "psycopg2-binary",
-    "jwt": "PyJWT",
-    "git": "GitPython",
-    "fitz": "PyMuPDF",
-    "pkg_resources": "setuptools",
-    "attr": "attrs",
-    "wx": "wxPython",
-    "gi": "PyGObject",
-    "snappy": "python-snappy",
-    "pptx": "python-pptx",
-    "docx": "python-docx",
-    "github": "PyGithub",
-}
+IMPORT_TO_DIST: dict[str, str] = {"PIL": "Pillow", "cv2": "opencv-python", "bs4": "beautifulsoup4", "sklearn": "scikit-learn", "yaml": "PyYAML", "dotenv": "python-dotenv", "dateutil": "python-dateutil", "Crypto": "pycryptodome", "Cryptodome": "pycryptodomex", "serial": "pyserial", "OpenSSL": "pyOpenSSL", "MySQLdb": "mysqlclient", "psycopg2": "psycopg2-binary", "jwt": "PyJWT", "git": "GitPython", "fitz": "PyMuPDF", "pkg_resources": "setuptools", "attr": "attrs", "wx": "wxPython", "gi": "PyGObject", "snappy": "python-snappy", "pptx": "python-pptx", "docx": "python-docx", "github": "PyGithub"}
 
 try:
     STDLIB = set(sys.stdlib_module_names)
@@ -206,27 +182,7 @@ def analyze_file(path: Path, local_names: set[str]) -> dict[str, Any]:
     lines = text.splitlines()
     nonblank = [line for line in lines if line.strip()]
     comments = sum(1 for line in lines if line.lstrip().startswith("#"))
-    record: dict[str, Any] = {
-        "path": str(path),
-        "name": path.name,
-        "text": text,
-        "size": stat.st_size if stat else len(text.encode("utf-8")),
-        "stats": {
-            "loc": len(lines),
-            "sloc": len(nonblank),
-            "comments": comments,
-            "blank": len(lines) - len(nonblank),
-            "sha256": file_digest(text)[:16],
-        },
-        "imports": [],
-        "stdlib_imports": set(),
-        "local_imports": set(),
-        "third_imports": {},
-        "functions": [],
-        "classes": [],
-        "parse_ok": False,
-        "parse_error": read_error,
-    }
+    record: dict[str, Any] = {"path": str(path), "name": path.name, "text": text, "size": stat.st_size if stat else len(text.encode("utf-8")), "stats": {"loc": len(lines), "sloc": len(nonblank), "comments": comments, "blank": len(lines) - len(nonblank), "sha256": file_digest(text)[:16]}, "imports": [], "stdlib_imports": set(), "local_imports": set(), "third_imports": {}, "functions": [], "classes": [], "parse_ok": False, "parse_error": read_error}
     if stat:
         record["stats"]["bytes"] = stat.st_size
     if read_error:
@@ -243,9 +199,7 @@ def analyze_file(path: Path, local_names: set[str]) -> dict[str, Any]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             try:
-                body = ast.dump(
-                    ast.Module(body=node.body, type_ignores=[]), annotate_fields=False, include_attributes=False
-                )
+                body = ast.dump(ast.Module(body=node.body, type_ignores=[]), annotate_fields=False, include_attributes=False)
                 body_hash = hashlib.sha1(body.encode("utf-8")).hexdigest()
             except Exception:
                 body_hash = None
@@ -274,13 +228,7 @@ def add_fingerprints(record: dict[str, Any], permutations: int = 128) -> dict[st
     words = tokens(record["text"])
     record["tokens"] = words
     record["shingles"] = shingles(words)
-    record["hashes"] = {
-        "sha256": file_digest(record["text"]),
-        "simhash": simhash64(words),
-        "minhash": minhash(record["shingles"], permutations),
-        "bloom": bloom_signature(words),
-        "ctph": ctp_hash(record["text"]),
-    }
+    record["hashes"] = {"sha256": file_digest(record["text"]), "simhash": simhash64(words), "minhash": minhash(record["shingles"], permutations), "bloom": bloom_signature(words), "ctph": ctp_hash(record["text"])}
     if BACKENDS["ssdeep"]:
         try:
             record["hashes"]["ssdeep"] = BACKENDS["ssdeep"].hash(record["text"])
@@ -301,27 +249,14 @@ def add_fingerprints(record: dict[str, Any], permutations: int = 128) -> dict[st
             record["hashes"]["optional_minhash"] = None
     if BACKENDS["sdhash"]:
         try:
-            result = subprocess.run(
-                [BACKENDS["sdhash"], "-q", record["path"]], capture_output=True, text=True, timeout=120, check=False
-            )
-            record["hashes"]["sdhash"] = (
-                result.stdout.strip().splitlines()[0] if result.returncode == 0 and result.stdout.strip() else None
-            )
+            result = subprocess.run([BACKENDS["sdhash"], "-q", record["path"]], capture_output=True, text=True, timeout=120, check=False)
+            record["hashes"]["sdhash"] = (result.stdout.strip().splitlines()[0] if result.returncode == 0 and result.stdout.strip() else None)
         except (OSError, subprocess.TimeoutExpired):
             record["hashes"]["sdhash"] = None
     return record
 
 
-def scan_files(
-    root: Path,
-    *,
-    recursive: bool,
-    include: str,
-    excludes: list[str],
-    min_size: int,
-    max_size: int,
-    follow_symlinks: bool,
-) -> list[Path]:
+def scan_files(root: Path, *, recursive: bool, include: str, excludes: list[str], min_size: int, max_size: int, follow_symlinks: bool) -> list[Path]:
     found: list[Path] = []
     iterator = root.rglob("*") if recursive else root.glob("*")
     skip_dirs = DEFAULT_EXCLUDES | set(excludes)
@@ -353,42 +288,19 @@ def compare_files(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
     recall = common / len(tb) if tb else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     sa, sb = left["shingles"], right["shingles"]
-    text_ratio = (
-        difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if max(len(a), len(b)) <= MAX_TEXT_BYTES else None
-    )
+    text_ratio = (difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if max(len(a), len(b)) <= MAX_TEXT_BYTES else None)
     h1, h2 = left["hashes"], right["hashes"]
     sim = 1.0 - ((h1["simhash"] ^ h2["simhash"]).bit_count() / 64)
-    minhash_score = (
-        sum(x == y for x, y in zip(h1["minhash"], h2["minhash"])) / min(len(h1["minhash"]), len(h2["minhash"]))
-        if h1["minhash"] and h2["minhash"]
-        else 0.0
-    )
+    minhash_score = (sum(x == y for x, y in zip(h1["minhash"], h2["minhash"])) / min(len(h1["minhash"]), len(h2["minhash"])) if h1["minhash"] and h2["minhash"] else 0.0)
     bloom_union = (h1["bloom"] | h2["bloom"]).bit_count()
     bloom_score = (h1["bloom"] & h2["bloom"]).bit_count() / bloom_union if bloom_union else 0.0
-    result: dict[str, Any] = {
-        "a": left["name"],
-        "b": right["name"],
-        "text_ratio": text_ratio,
-        "token_jaccard": common / union if union else 0.0,
-        "f1": f1,
-        "containment": common / min(len(ta), len(tb)) if min(len(ta), len(tb)) else 0.0,
-        "simhash": sim,
-        "minhash": minhash_score,
-        "shingle_jaccard": jaccard(sa, sb),
-        "bloom": bloom_score,
-        "ctph": ctp_similarity(h1["ctph"], h2["ctph"]),
-        "exact": h1["sha256"] == h2["sha256"],
-    }
+    result: dict[str, Any] = {"a": left["name"], "b": right["name"], "text_ratio": text_ratio, "token_jaccard": common / union if union else 0.0, "f1": f1, "containment": common / min(len(ta), len(tb)) if min(len(ta), len(tb)) else 0.0, "simhash": sim, "minhash": minhash_score, "shingle_jaccard": jaccard(sa, sb), "bloom": bloom_score, "ctph": ctp_similarity(h1["ctph"], h2["ctph"]), "exact": h1["sha256"] == h2["sha256"]}
     if BACKENDS["ssdeep"] and h1.get("ssdeep") and h2.get("ssdeep"):
         try:
             result["ssdeep"] = BACKENDS["ssdeep"].compare(h1["ssdeep"], h2["ssdeep"]) / 100.0
         except Exception:
             result["ssdeep"] = None
-    scores = [
-        result[k]
-        for k in ("text_ratio", "token_jaccard", "simhash", "minhash", "shingle_jaccard", "bloom", "ctph")
-        if result[k] is not None
-    ]
+    scores = [result[k] for k in ("text_ratio", "token_jaccard", "simhash", "minhash", "shingle_jaccard", "bloom", "ctph") if result[k] is not None]
     result["best"] = max(scores, default=0.0)
     result["verdict"] = verdict(result)
     return result
@@ -397,17 +309,7 @@ def compare_files(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]
 def verdict(pair: dict[str, Any]) -> str:
     if pair.get("exact"):
         return "identical"
-    votes = sum(
-        (pair.get(key) or 0) >= threshold
-        for key, threshold in (
-            ("text_ratio", 0.60),
-            ("simhash", 0.75),
-            ("minhash", 0.60),
-            ("shingle_jaccard", 0.60),
-            ("ctph", 0.60),
-            ("bloom", 0.70),
-        )
-    )
+    votes = sum((pair.get(key) or 0) >= threshold for key, threshold in (("text_ratio", 0.60), ("simhash", 0.75), ("minhash", 0.60), ("shingle_jaccard", 0.60), ("ctph", 0.60), ("bloom", 0.70)))
     return "very-high" if votes >= 5 else "high" if votes >= 4 else "moderate" if votes >= 2 else "low"
 
 
@@ -427,13 +329,7 @@ def collect_duplicates(files: list[dict[str, Any]]) -> dict[str, Any]:
         exact[file["hashes"]["sha256"]].append(file["name"])
         for item in file["imports"]:
             imports[item["module"]].add(file["name"])
-    return {
-        "functions": {k: v for k, v in functions.items() if len({x["file"] for x in v}) > 1},
-        "classes": {k: v for k, v in classes.items() if len({x["file"] for x in v}) > 1},
-        "function_bodies": {k: v for k, v in bodies.items() if len(v) > 1},
-        "exact_files": {k: v for k, v in exact.items() if len(v) > 1},
-        "shared_imports": {k: sorted(v) for k, v in imports.items() if len(v) > 1},
-    }
+    return {"functions": {k: v for k, v in functions.items() if len({x["file"] for x in v}) > 1}, "classes": {k: v for k, v in classes.items() if len({x["file"] for x in v}) > 1}, "function_bodies": {k: v for k, v in bodies.items() if len(v) > 1}, "exact_files": {k: v for k, v in exact.items() if len(v) > 1}, "shared_imports": {k: sorted(v) for k, v in imports.items() if len(v) > 1}}
 
 
 def build_requirements(files: list[dict[str, Any]]) -> list[str]:
@@ -443,11 +339,7 @@ def build_requirements(files: list[dict[str, Any]]) -> list[str]:
         for module, dist in file["third_imports"].items():
             used[dist].add(file["name"])
             import_names[dist].add(module)
-    lines = [
-        f"# requirements.txt — generated by pysimcheck {VERSION} at {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC}",
-        f"# Third-party distributions found in {len(files)} scanned Python file(s).",
-        "",
-    ]
+    lines = [f"# requirements.txt — generated by pysimcheck {VERSION} at {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC}", f"# Third-party distributions found in {len(files)} scanned Python file(s).", ""]
     if not used:
         lines.append("# No third-party dependencies detected.")
     for dist in sorted(used, key=str.lower):
@@ -483,14 +375,7 @@ def _fmt_pct(value: float | None) -> str:
     return "—" if value is None else f"{value * 100:.1f}%"
 
 
-def make_html(
-    root: Path,
-    files: list[dict[str, Any]],
-    pairs: list[dict[str, Any]],
-    duplicates: dict[str, Any],
-    requirements: list[str],
-    stats: dict[str, Any],
-) -> str:
+def make_html(root: Path, files: list[dict[str, Any]], pairs: list[dict[str, Any]], duplicates: dict[str, Any], requirements: list[str], stats: dict[str, Any]) -> str:
     esc = html.escape
     css = """
     :root{color-scheme:dark;--bg:#0f1115;--panel:#171a21;--panel2:#1d212b;--border:#2a2f3c;--txt:#d7dbe4;--dim:#8b93a5;--acc:#5eead4;--link:#7dd3fc}
@@ -503,65 +388,23 @@ def make_html(
     a{color:var(--link)}footer{color:var(--dim);font-size:.8em;margin-top:2em}@media(max-width:640px){body{padding:12px}}
     """
     flagged = sum(p["verdict"] != "low" for p in pairs)
-    stat_items = [
-        ("Files scanned", len(files)),
-        ("Pairs compared", len(pairs)),
-        ("Flagged pairs", flagged),
-        ("Duplicate function names", len(duplicates["functions"])),
-        ("Duplicate classes", len(duplicates["classes"])),
-        ("Third-party distributions", len({d for f in files for d in f["third_imports"].values()})),
-        ("Total SLOC", sum(f["stats"]["sloc"] for f in files)),
-    ]
-    out = [
-        "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
-        f"<title>pysimcheck — {esc(str(root))}</title><style>{css}</style></head><body>",
-        "<h1>pysimcheck — Python similarity &amp; dependency report</h1>",
-        f"<p class='sub'>Root: <code>{esc(str(root))}</code> · generated {dt.datetime.now().astimezone():%Y-%m-%d %H:%M %Z} · version {VERSION}</p>",
-        "<div class='panel'><div class='grid'>",
-    ]
-    out.extend(
-        f"<div class='stat'><div class='v'>{value}</div><div class='k'>{esc(label)}</div></div>"
-        for label, value in stat_items
-    )
-    out.append(
-        "</div></div><h2>1 · File inventory and dependencies</h2><div class='wrap'><table><tr><th>File</th><th>SLOC</th><th>Functions</th><th>Classes</th><th>Stdlib imports</th><th>Third-party</th><th>SHA-256</th><th>Parse</th></tr>"
-    )
+    stat_items = [("Files scanned", len(files)), ("Pairs compared", len(pairs)), ("Flagged pairs", flagged), ("Duplicate function names", len(duplicates["functions"])), ("Duplicate classes", len(duplicates["classes"])), ("Third-party distributions", len({d for f in files for d in f["third_imports"].values()})), ("Total SLOC", sum(f["stats"]["sloc"] for f in files))]
+    out = ["<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>", f"<title>pysimcheck — {esc(str(root))}</title><style>{css}</style></head><body>", "<h1>pysimcheck — Python similarity &amp; dependency report</h1>", f"<p class='sub'>Root: <code>{esc(str(root))}</code> · generated {dt.datetime.now().astimezone():%Y-%m-%d %H:%M %Z} · version {VERSION}</p>", "<div class='panel'><div class='grid'>"]
+    out.extend(f"<div class='stat'><div class='v'>{value}</div><div class='k'>{esc(label)}</div></div>" for label, value in stat_items)
+    out.append("</div></div><h2>1 · File inventory and dependencies</h2><div class='wrap'><table><tr><th>File</th><th>SLOC</th><th>Functions</th><th>Classes</th><th>Stdlib imports</th><th>Third-party</th><th>SHA-256</th><th>Parse</th></tr>")
     for f in files:
         deps = ", ".join(sorted(set(f["third_imports"].values()))) or "stdlib/local only"
         parse = "OK" if f["parse_ok"] else f"ERROR: {f['parse_error']}"
-        out.append(
-            f"<tr><td><code>{esc(f['name'])}</code></td><td>{f['stats']['sloc']}</td><td>{len(f['functions'])}</td><td>{len(f['classes'])}</td><td>{esc(', '.join(sorted(f['stdlib_imports'])) or '—')}</td><td>{esc(deps)}</td><td><code>{f['stats']['sha256']}</code></td><td>{esc(parse)}</td></tr>"
-        )
-    out.append(
-        "</table></div><h2>2 · Pairwise similarity</h2><p class='sub'>Scores are 0–100%; built-in SimHash, MinHash, shingle, Bloom and CTPH-style metrics are provided without optional packages. CTPH-style is not compatible with ssdeep signatures.</p><div class='wrap'><table><tr><th>Pair</th><th>Verdict</th><th>Text</th><th>Token Jaccard</th><th>F1</th><th>Containment</th><th>SimHash</th><th>MinHash</th><th>Shingles</th><th>Bloom</th><th>CTPH-style</th></tr>"
-    )
+        out.append(f"<tr><td><code>{esc(f['name'])}</code></td><td>{f['stats']['sloc']}</td><td>{len(f['functions'])}</td><td>{len(f['classes'])}</td><td>{esc(', '.join(sorted(f['stdlib_imports'])) or '—')}</td><td>{esc(deps)}</td><td><code>{f['stats']['sha256']}</code></td><td>{esc(parse)}</td></tr>")
+    out.append("</table></div><h2>2 · Pairwise similarity</h2><p class='sub'>Scores are 0–100%; built-in SimHash, MinHash, shingle, Bloom and CTPH-style metrics are provided without optional packages. CTPH-style is not compatible with ssdeep signatures.</p><div class='wrap'><table><tr><th>Pair</th><th>Verdict</th><th>Text</th><th>Token Jaccard</th><th>F1</th><th>Containment</th><th>SimHash</th><th>MinHash</th><th>Shingles</th><th>Bloom</th><th>CTPH-style</th></tr>")
     for p in pairs:
-        cols = [
-            "text_ratio",
-            "token_jaccard",
-            "f1",
-            "containment",
-            "simhash",
-            "minhash",
-            "shingle_jaccard",
-            "bloom",
-            "ctph",
-        ]
+        cols = ["text_ratio", "token_jaccard", "f1", "containment", "simhash", "minhash", "shingle_jaccard", "bloom", "ctph"]
         scores = "".join(f"<td>{_fmt_pct(p.get(k))}</td>" for k in cols)
-        out.append(
-            f"<tr><td><code>{esc(p['a'])}</code> ↔ <code>{esc(p['b'])}</code></td><td><span class='tag'>{esc(p['verdict'])}{' · exact' if p['exact'] else ''}</span></td>{scores}</tr>"
-        )
+        out.append(f"<tr><td><code>{esc(p['a'])}</code> ↔ <code>{esc(p['b'])}</code></td><td><span class='tag'>{esc(p['verdict'])}{' · exact' if p['exact'] else ''}</span></td>{scores}</tr>")
     if not pairs:
-        out.append(
-            "<tr><td colspan='11'>At least two matching Python files are needed for pairwise comparison.</td></tr>"
-        )
+        out.append("<tr><td colspan='11'>At least two matching Python files are needed for pairwise comparison.</td></tr>")
     out.append("</table></div><h2>3 · Repeated definitions and exact duplicates</h2>")
-    for heading, key in (
-        ("Function names", "functions"),
-        ("Class names", "classes"),
-        ("Function bodies", "function_bodies"),
-        ("Exact duplicate files", "exact_files"),
-    ):
+    for heading, key in (("Function names", "functions"), ("Class names", "classes"), ("Function bodies", "function_bodies"), ("Exact duplicate files", "exact_files")):
         out.append(f"<h3>{heading}</h3>")
         entries = duplicates[key]
         if not entries:
@@ -569,9 +412,7 @@ def make_html(
         else:
             out.append("<ul>")
             for name, locations in sorted(entries.items()):
-                label = (
-                    name[:16] + ("…" if len(name) > 16 else "") if key in {"function_bodies", "exact_files"} else name
-                )
+                label = (name[:16] + ("…" if len(name) > 16 else "") if key in {"function_bodies", "exact_files"} else name)
                 if key in {"functions", "classes", "function_bodies"}:
                     where = ", ".join(f"{x['file']}:{x['line']}" for x in locations)
                 else:
@@ -579,62 +420,24 @@ def make_html(
                 out.append(f"<li><code>{esc(label)}</code> — {esc(where)}</li>")
             out.append("</ul>")
     out.append("<h2>4 · requirements.txt</h2><div class='panel'><pre>" + esc("\n".join(requirements)) + "</pre></div>")
-    out.append(
-        f"<footer>pysimcheck {VERSION} · optional backends: {esc(', '.join(k for k, v in BACKENDS.items() if v) or 'none')}</footer></body></html>"
-    )
+    out.append(f"<footer>pysimcheck {VERSION} · optional backends: {esc(', '.join(k for k, v in BACKENDS.items() if v) or 'none')}</footer></body></html>")
     return "\n".join(out)
 
 
-def make_markdown(
-    root: Path,
-    files: list[dict[str, Any]],
-    pairs: list[dict[str, Any]],
-    duplicates: dict[str, Any],
-    stats: dict[str, Any],
-) -> str:
-    lines = [
-        "# Python similarity and dependency report",
-        "",
-        f"**Root:** `{root}`  ",
-        f"**Generated:** {dt.datetime.now().astimezone().isoformat(timespec='minutes')}  ",
-        f"**Files:** {len(files)}",
-        "",
-        "## Processing statistics",
-        "",
-    ]
+def make_markdown(root: Path, files: list[dict[str, Any]], pairs: list[dict[str, Any]], duplicates: dict[str, Any], stats: dict[str, Any]) -> str:
+    lines = ["# Python similarity and dependency report", "", f"**Root:** `{root}`  ", f"**Generated:** {dt.datetime.now().astimezone().isoformat(timespec='minutes')}  ", f"**Files:** {len(files)}", "", "## Processing statistics", ""]
     lines.extend(f"- **{k}:** {v}" for k, v in stats.items())
-    lines += [
-        "",
-        "## Files",
-        "",
-        "| File | SLOC | Functions | Classes | Third-party imports | Parse |",
-        "|---|---:|---:|---:|---|---|",
-    ]
+    lines += ["", "## Files", "", "| File | SLOC | Functions | Classes | Third-party imports | Parse |", "|---|---:|---:|---:|---|---|"]
     for f in files:
         third = ", ".join(sorted(set(f["third_imports"].values()))) or "—"
         parse = "OK" if f["parse_ok"] else f"Error: {f['parse_error']}"
-        lines.append(
-            f"| `{f['name']}` | {f['stats']['sloc']} | {len(f['functions'])} | {len(f['classes'])} | {third} | {parse} |"
-        )
-    lines += [
-        "",
-        "## Similarity pairs",
-        "",
-        "| File A | File B | Verdict | Best | Text | Token Jaccard | SimHash | MinHash |",
-        "|---|---|---|---:|---:|---:|---:|---:|",
-    ]
+        lines.append(f"| `{f['name']}` | {f['stats']['sloc']} | {len(f['functions'])} | {len(f['classes'])} | {third} | {parse} |")
+    lines += ["", "## Similarity pairs", "", "| File A | File B | Verdict | Best | Text | Token Jaccard | SimHash | MinHash |", "|---|---|---|---:|---:|---:|---:|---:|"]
     for p in pairs:
-        lines.append(
-            f"| `{p['a']}` | `{p['b']}` | {p['verdict']} | {_fmt_pct(p['best'])} | {_fmt_pct(p['text_ratio'])} | {_fmt_pct(p['token_jaccard'])} | {_fmt_pct(p['simhash'])} | {_fmt_pct(p['minhash'])} |"
-        )
+        lines.append(f"| `{p['a']}` | `{p['b']}` | {p['verdict']} | {_fmt_pct(p['best'])} | {_fmt_pct(p['text_ratio'])} | {_fmt_pct(p['token_jaccard'])} | {_fmt_pct(p['simhash'])} | {_fmt_pct(p['minhash'])} |")
     if not pairs:
         lines.append("| — | — | No pairs | — | — | — | — | — |")
-    for title, key in (
-        ("Repeated function names", "functions"),
-        ("Repeated class names", "classes"),
-        ("Duplicate function bodies", "function_bodies"),
-        ("Exact duplicate files", "exact_files"),
-    ):
+    for title, key in (("Repeated function names", "functions"), ("Repeated class names", "classes"), ("Duplicate function bodies", "function_bodies"), ("Exact duplicate files", "exact_files")):
         lines += ["", f"## {title}", ""]
         entries = duplicates[key]
         if entries:
@@ -647,45 +450,25 @@ def make_markdown(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Similarity and dependency report for Python source files.")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], help="files or directories to scan (default: current directory, recursive)"
-    )
-    parser.add_argument(
-        "-o", "--output", default=None, help="HTML report path (default: sim_report.html inside directory)"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to scan (default: current directory, recursive)")
+    parser.add_argument("-o", "--output", default=None, help="HTML report path (default: sim_report.html inside directory)")
     parser.add_argument("--no-requirements", action="store_true", help="do not write requirements.txt")
-    parser.add_argument(
-        "--threshold", type=float, default=0.0, help="minimum best similarity score to include, 0–1 (default: 0)"
-    )
+    parser.add_argument("--threshold", type=float, default=0.0, help="minimum best similarity score to include, 0–1 (default: 0)")
     parser.add_argument("-j", "--workers", type=int, default=0, help="analysis workers; 0 selects up to 4 CPUs")
     parser.add_argument("--minhash-perm", type=int, default=128, help="number of built-in MinHash permutations")
-    parser.add_argument(
-        "--no-hashes",
-        action="store_true",
-        help="reserved for compatibility; lightweight built-in fingerprints remain enabled",
-    )
+    parser.add_argument("--no-hashes", action="store_true", help="reserved for compatibility; lightweight built-in fingerprints remain enabled")
     parser.add_argument("-r", "--recursive", action="store_true", help="include subdirectories")
     parser.add_argument("--include", default="*.py", help="filename glob to include")
     parser.add_argument("--exclude", action="append", default=[], help="directory or glob to exclude (repeatable)")
     parser.add_argument("--min-size", type=int, default=0, help="minimum file size in bytes")
-    parser.add_argument(
-        "--max-size", type=int, default=10 * 1024 * 1024, help="maximum file size in bytes; 0 disables limit"
-    )
+    parser.add_argument("--max-size", type=int, default=10 * 1024 * 1024, help="maximum file size in bytes; 0 disables limit")
     parser.add_argument("--follow-symlinks", action="store_true", help="follow symlinked files")
-    parser.add_argument(
-        "--fast-text", action="store_true", help="use token-shingle Jaccard in place of difflib for text score"
-    )
+    parser.add_argument("--fast-text", action="store_true", help="use token-shingle Jaccard in place of difflib for text score")
     parser.add_argument("--top", type=int, default=0, help="show only the top N pairs in reports; 0 means all")
-    parser.add_argument(
-        "--title", default="Python Script Similarity Report", help="report title (HTML heading uses standard title)"
-    )
+    parser.add_argument("--title", default="Python Script Similarity Report", help="report title (HTML heading uses standard title)")
     parser.add_argument("-J", "--json", dest="json_out", default=None, metavar="PATH", help="also write JSON data")
-    parser.add_argument(
-        "--markdown", dest="markdown_out", default=None, metavar="PATH", help="also write Markdown report"
-    )
-    parser.add_argument(
-        "--fail-on-duplicates", action="store_true", help="exit with status 2 if duplicates are detected"
-    )
+    parser.add_argument("--markdown", dest="markdown_out", default=None, metavar="PATH", help="also write Markdown report")
+    parser.add_argument("--fail-on-duplicates", action="store_true", help="exit with status 2 if duplicates are detected")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress output")
     parser.add_argument("-v", "--verbose", action="store_true", help="print extra progress information")
     parser.add_argument("--version", action="version", version=f"pysimcheck {VERSION}")
@@ -710,15 +493,7 @@ def run(argv: list[str] | None = None) -> int:
     seen_paths: set[Path] = set()
     for r in roots:
         if r.is_dir():
-            candidates: list[Path] = scan_files(
-                r,
-                recursive=True,
-                include=args.include,
-                excludes=args.exclude,
-                min_size=args.min_size,
-                max_size=args.max_size,
-                follow_symlinks=args.follow_symlinks,
-            )
+            candidates: list[Path] = scan_files(r, recursive=True, include=args.include, excludes=args.exclude, min_size=args.min_size, max_size=args.max_size, follow_symlinks=args.follow_symlinks)
         else:
             candidates = [r]
         for p in candidates:
@@ -768,18 +543,7 @@ def run(argv: list[str] | None = None) -> int:
     pairs.sort(key=lambda p: (-p["best"], p["a"].lower(), p["b"].lower()))
     duplicates = collect_duplicates(files)
     requirements = build_requirements(files)
-    stats = {
-        "Total files analyzed": len(files),
-        "Stdlib-only files": sum(not f["third_imports"] and not f["local_imports"] for f in files),
-        "Files with third-party imports": sum(bool(f["third_imports"]) for f in files),
-        "Duplicate function names": len(duplicates["functions"]),
-        "Duplicate class names": len(duplicates["classes"]),
-        "Duplicate function bodies": len(duplicates["function_bodies"]),
-        "Exact duplicate file groups": len(duplicates["exact_files"]),
-        "Pairs evaluated": total_pairs,
-        "Pairs included": len(pairs),
-        "Analysis elapsed seconds": round(time.perf_counter() - started, 2),
-    }
+    stats = {"Total files analyzed": len(files), "Stdlib-only files": sum(not f["third_imports"] and not f["local_imports"] for f in files), "Files with third-party imports": sum(bool(f["third_imports"]) for f in files), "Duplicate function names": len(duplicates["functions"]), "Duplicate class names": len(duplicates["classes"]), "Duplicate function bodies": len(duplicates["function_bodies"]), "Exact duplicate file groups": len(duplicates["exact_files"]), "Pairs evaluated": total_pairs, "Pairs included": len(pairs), "Analysis elapsed seconds": round(time.perf_counter() - started, 2)}
     report_pairs = pairs[: args.top] if args.top > 0 else pairs
     html_path = Path(args.output).expanduser() if args.output else root / "sim_report.html"
     if not html_path.is_absolute():
@@ -792,17 +556,7 @@ def run(argv: list[str] | None = None) -> int:
         json_path = Path(args.json_out).expanduser()
         if not json_path.is_absolute():
             json_path = root / json_path
-        data = {
-            "title": args.title,
-            "version": VERSION,
-            "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-            "root": str(root),
-            "tools": {k: bool(v) for k, v in BACKENDS.items()},
-            "stats": stats,
-            "files": [json_safe(f) for f in files],
-            "pairs": report_pairs,
-            "duplicates": duplicates,
-        }
+        data = {"title": args.title, "version": VERSION, "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "root": str(root), "tools": {k: bool(v) for k, v in BACKENDS.items()}, "stats": stats, "files": [json_safe(f) for f in files], "pairs": report_pairs, "duplicates": duplicates}
         json_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     if args.markdown_out:
         md_path = Path(args.markdown_out).expanduser()

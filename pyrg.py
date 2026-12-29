@@ -45,6 +45,7 @@ from typing import Any, TextIO
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -56,24 +57,7 @@ __version__: str = "0.3.0"
 MAX_WORKERS: int = min(64, max(1, (os.cpu_count() or 2)) + 4)
 
 #: Directory names always skipped during recursion.
-SKIP_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    ".bzr",
-    "__pycache__",
-    ".tox",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    ".next",
-    "dist",
-    "build",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytest_cache",
-})
+SKIP_DIRS: frozenset[str] = frozenset({".git", ".hg", ".svn", ".bzr", "__pycache__", ".tox", ".venv", "venv", "env", "node_modules", ".next", "dist", "build", ".mypy_cache", ".ruff_cache", ".pytest_cache"})
 
 _LOG_PATH_DEFAULT: Path = Path.home() / "tmp" / "apps" / "pyrg.log"
 
@@ -89,29 +73,7 @@ _Pattern = Any
 
 OutputLine = tuple[int, str, bool, list[tuple[int, int]]]
 
-TYPE_PRESETS: dict[str, frozenset[str]] = {
-    "py": frozenset({".py", ".pyi", ".pyx", ".pyw"}),
-    "md": frozenset({".md", ".markdown", ".mdx"}),
-    "json": frozenset({".json", ".jsonl", ".geojson"}),
-    "log": frozenset({".log"}),
-    "js": frozenset({".js", ".jsx", ".mjs", ".cjs"}),
-    "ts": frozenset({".ts", ".tsx"}),
-    "rust": frozenset({".rs"}),
-    "go": frozenset({".go"}),
-    "c": frozenset({".c", ".h"}),
-    "cpp": frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh"}),
-    "java": frozenset({".java"}),
-    "rb": frozenset({".rb"}),
-    "php": frozenset({".php"}),
-    "html": frozenset({".html", ".htm"}),
-    "css": frozenset({".css", ".scss", ".sass", ".less"}),
-    "yaml": frozenset({".yaml", ".yml"}),
-    "toml": frozenset({".toml"}),
-    "sh": frozenset({".sh", ".bash", ".zsh"}),
-    "sql": frozenset({".sql"}),
-    "xml": frozenset({".xml"}),
-    "csv": frozenset({".csv", ".tsv"}),
-}
+TYPE_PRESETS: dict[str, frozenset[str]] = {"py": frozenset({".py", ".pyi", ".pyx", ".pyw"}), "md": frozenset({".md", ".markdown", ".mdx"}), "json": frozenset({".json", ".jsonl", ".geojson"}), "log": frozenset({".log"}), "js": frozenset({".js", ".jsx", ".mjs", ".cjs"}), "ts": frozenset({".ts", ".tsx"}), "rust": frozenset({".rs"}), "go": frozenset({".go"}), "c": frozenset({".c", ".h"}), "cpp": frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh"}), "java": frozenset({".java"}), "rb": frozenset({".rb"}), "php": frozenset({".php"}), "html": frozenset({".html", ".htm"}), "css": frozenset({".css", ".scss", ".sass", ".less"}), "yaml": frozenset({".yaml", ".yml"}), "toml": frozenset({".toml"}), "sh": frozenset({".sh", ".bash", ".zsh"}), "sql": frozenset({".sql"}), "xml": frozenset({".xml"}), "csv": frozenset({".csv", ".tsv"})}
 
 # Backwards-compatible mutable views (presets can still be extended via --type-add).
 TYPE_PRESETS_MUTABLE: dict[str, set[str]] = {k: set(v) for k, v in TYPE_PRESETS.items()}
@@ -549,21 +511,7 @@ def matches_any_glob(path: Path, patterns: list[str], ignore_case: bool = False)
     return any(fnmatch.fnmatch(s, p) or fnmatch.fnmatch(name, p) for p in patterns)
 
 
-def get_files(
-    paths: list[str],
-    include_globs: list[str],
-    exclude_globs: list[str],
-    exclude_dirs: set[str],
-    search_hidden: bool,
-    max_size: int,
-    extensions: set[str],
-    excluded_extensions: set[str],
-    max_depth: int | None,
-    follow_symlinks: bool,
-    ignore_matcher: IgnoreMatcher | None,
-    iglob: list[str] | None = None,
-    glob_case_insensitive: bool = False,
-) -> Iterator[Path]:
+def get_files(paths: list[str], include_globs: list[str], exclude_globs: list[str], exclude_dirs: set[str], search_hidden: bool, max_size: int, extensions: set[str], excluded_extensions: set[str], max_depth: int | None, follow_symlinks: bool, ignore_matcher: IgnoreMatcher | None, iglob: list[str] | None = None, glob_case_insensitive: bool = False) -> Iterator[Path]:
     """Yield files from ``paths`` filtered by extension, size, and globs."""
 
     def _post_filter(p: Path) -> bool:
@@ -592,13 +540,7 @@ def get_files(
             continue
         if not p.is_dir():
             continue
-        walk_opts = WalkOptions(
-            max_depth=max_depth,
-            follow_symlinks=follow_symlinks,
-            exclude_dirs=exclude_dirs,
-            ignore_matcher=ignore_matcher,
-            search_hidden=search_hidden,
-        )
+        walk_opts = WalkOptions(max_depth=max_depth, follow_symlinks=follow_symlinks, exclude_dirs=exclude_dirs, ignore_matcher=ignore_matcher, search_hidden=search_hidden)
         for f in _walk_dir(p, walk_opts):
             if _post_filter(f):
                 yield f
@@ -620,26 +562,7 @@ def _git_tracked_paths(cwd: Path) -> set[Path] | None:
     return tracked
 
 
-def _collect_files(
-    *,
-    paths: list[str],
-    extensions: list[str] | None,
-    types: list[str] | None,
-    type_not: list[str] | None,
-    globs: list[str] | None,
-    iglob: list[str] | None,
-    glob_case_insensitive: bool,
-    excludes: list[str] | None,
-    exclude_dirs: list[str] | None,
-    hidden: bool,
-    max_size: int,
-    max_depth: int | None,
-    follow: bool,
-    no_ignore: bool,
-    ignore_files: list[str] | None = None,
-    files_from: str | None = None,
-    require_git: bool = False,
-) -> list[Path]:
+def _collect_files(*, paths: list[str], extensions: list[str] | None, types: list[str] | None, type_not: list[str] | None, globs: list[str] | None, iglob: list[str] | None, glob_case_insensitive: bool, excludes: list[str] | None, exclude_dirs: list[str] | None, hidden: bool, max_size: int, max_depth: int | None, follow: bool, no_ignore: bool, ignore_files: list[str] | None = None, files_from: str | None = None, require_git: bool = False) -> list[Path]:
     exts = parse_extension_args(extensions) | resolve_type_presets(types)
     excluded_exts = _resolve_type_not(type_not)
     extra_ignore_paths: list[Path] = []
@@ -658,23 +581,7 @@ def _collect_files(
         search_paths = [p for p in listed if p.strip()]
     else:
         search_paths = paths
-    candidates = list(
-        get_files(
-            paths=search_paths,
-            include_globs=list(globs or []),
-            exclude_globs=list(excludes or []),
-            exclude_dirs=set(exclude_dirs or []),
-            search_hidden=hidden,
-            max_size=max_size,
-            extensions=exts,
-            excluded_extensions=excluded_exts,
-            max_depth=max_depth,
-            follow_symlinks=follow,
-            ignore_matcher=matcher,
-            iglob=list(iglob or []),
-            glob_case_insensitive=glob_case_insensitive,
-        )
-    )
+    candidates = list(get_files(paths=search_paths, include_globs=list(globs or []), exclude_globs=list(excludes or []), exclude_dirs=set(exclude_dirs or []), search_hidden=hidden, max_size=max_size, extensions=exts, excluded_extensions=excluded_exts, max_depth=max_depth, follow_symlinks=follow, ignore_matcher=matcher, iglob=list(iglob or []), glob_case_insensitive=glob_case_insensitive))
     if require_git:
         tracked = _git_tracked_paths(Path.cwd())
         if tracked is None:
@@ -880,9 +787,7 @@ def _detect_line_ending(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
-def _spans_for_line(
-    line: str, compiled: _Pattern | None, fixed: str, ignore_case: bool, no_unicode: bool = False
-) -> list[tuple[int, int]]:
+def _spans_for_line(line: str, compiled: _Pattern | None, fixed: str, ignore_case: bool, no_unicode: bool = False) -> list[tuple[int, int]]:
     """Return match spans for a single line."""
     if compiled is not None:
         return [(m.start(), m.end()) for m in compiled.finditer(line)]
@@ -905,9 +810,7 @@ def _spans_for_line(
     return spans
 
 
-def _apply_replace_line(
-    line: str, compiled: _Pattern, template: str, literal: bool
-) -> tuple[str, list[tuple[int, int]]]:
+def _apply_replace_line(line: str, compiled: _Pattern, template: str, literal: bool) -> tuple[str, list[tuple[int, int]]]:
     matches = list(compiled.finditer(line))
     if not matches:
         return line, []
@@ -942,9 +845,7 @@ def _replace_fixed(text: str, needle: str, repl: str, ignore_case: bool) -> str:
     return text.replace(needle, repl)
 
 
-def _build_groups(
-    lines: list[str], match_lines: dict[int, tuple[str, list[tuple[int, int]]]], context_before: int, context_after: int
-) -> list[list[OutputLine]]:
+def _build_groups(lines: list[str], match_lines: dict[int, tuple[str, list[tuple[int, int]]]], context_before: int, context_after: int) -> list[list[OutputLine]]:
     context_set: set[int] = set()
     for lineno in match_lines:
         start = max(1, lineno - context_before)
@@ -998,27 +899,7 @@ def _preserve_case(replacement: str, original: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _process_lines(
-    rel_path: str,
-    lines: list[str],
-    compiled: _Pattern | None,
-    fixed: str,
-    ignore_case: bool,
-    no_unicode: bool,
-    invert: bool,
-    context_before: int,
-    context_after: int,
-    max_count: int,
-    replace: str | None,
-    only_matching: bool,
-    crlf: bool,
-    literal_replace: bool,
-    preserve_case: bool,
-    case_mode: str | None,
-    record_context: bool,
-    byte_tracker: list[int] | None = None,
-    encoding: str = "utf-8",
-) -> FileResult:
+def _process_lines(rel_path: str, lines: list[str], compiled: _Pattern | None, fixed: str, ignore_case: bool, no_unicode: bool, invert: bool, context_before: int, context_after: int, max_count: int, replace: str | None, only_matching: bool, crlf: bool, literal_replace: bool, preserve_case: bool, case_mode: str | None, record_context: bool, byte_tracker: list[int] | None = None, encoding: str = "utf-8") -> FileResult:
     hits: list[tuple[int, list[tuple[int, int]], str]] = []
     for idx, raw_line in enumerate(lines):
         line = raw_line.rstrip("\r") if crlf else raw_line
@@ -1043,9 +924,7 @@ def _process_lines(
                     replacement_text: str | None = None
                     if replace is not None:
                         if compiled is not None and not literal_replace:
-                            m_obj = next(
-                                (mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e), None
-                            )
+                            m_obj = next((mm for mm in compiled.finditer(line) if mm.start() == s and mm.end() == e), None)
                             replacement_text = m_obj.expand(replace) if m_obj is not None else replace
                         else:
                             replacement_text = replace
@@ -1053,21 +932,7 @@ def _process_lines(
                             replacement_text = _preserve_case(replacement_text, matched_text)
                         elif case_mode:
                             replacement_text = _case_transform(replacement_text, case_mode)
-                    records.append(
-                        MatchRecord(
-                            path=rel_path,
-                            line=lineno,
-                            column=s + 1,
-                            byte_offset=(byte_tracker[lineno - 1] if byte_tracker else 0)
-                            + len(line[:s].encode(encoding, errors="replace")),
-                            match=matched_text,
-                            replacement=replacement_text,
-                            line_text=line,
-                            context_before=lines[max(0, lineno - 1 - context_before) : lineno - 1],
-                            context_after=lines[lineno : lineno + context_after],
-                            is_context=False,
-                        )
-                    )
+                    records.append(MatchRecord(path=rel_path, line=lineno, column=s + 1, byte_offset=(byte_tracker[lineno - 1] if byte_tracker else 0) + len(line[:s].encode(encoding, errors="replace")), match=matched_text, replacement=replacement_text, line_text=line, context_before=lines[max(0, lineno - 1 - context_before):lineno - 1], context_after=lines[lineno:lineno + context_after], is_context=False))
     if only_matching:
         current: list[OutputLine] = []
         for lineno, spans, line in hits:
@@ -1087,13 +952,7 @@ def _process_lines(
                     elif case_mode:
                         piece = _case_transform(piece, case_mode)
                 current.append((lineno, piece, True, [(0, len(piece))]))
-        return FileResult(
-            path=rel_path,
-            groups=[current] if current else [],
-            match_count=match_count,
-            records=records,
-            hit_lines=[h[0] for h in hits],
-        )
+        return FileResult(path=rel_path, groups=[current] if current else [], match_count=match_count, records=records, hit_lines=[h[0] for h in hits])
     match_lines: dict[int, tuple[str, list[tuple[int, int]]]] = {}
     for lineno, spans, line in hits:
         if replace is not None:
@@ -1127,19 +986,10 @@ def _process_lines(
         else:
             match_lines[lineno] = (line, spans)
     groups = _build_groups(lines, match_lines, context_before, context_after)
-    return FileResult(
-        path=rel_path,
-        groups=groups,
-        match_count=match_count,
-        records=records,
-        hit_lines=[h[0] for h in hits],
-        replacement_count=match_count if replace is not None else 0,
-    )
+    return FileResult(path=rel_path, groups=groups, match_count=match_count, records=records, hit_lines=[h[0] for h in hits], replacement_count=match_count if replace is not None else 0)
 
 
-def _iter_file_lines(
-    path: Path, encoding: str, buffer_size: int, stop_event: Any | None = None
-) -> Iterator[tuple[int, str, int]]:
+def _iter_file_lines(path: Path, encoding: str, buffer_size: int, stop_event: Any | None = None) -> Iterator[tuple[int, str, int]]:
     with path.open("rb") as raw_fh:
         head = raw_fh.read(8192)
     had_bom, effective_encoding, _bom_char = _bom_and_encoding(head, encoding)
@@ -1155,26 +1005,7 @@ def _iter_file_lines(
             offset += len(line.encode(effective_encoding, errors="replace"))
 
 
-def _process_lines_streaming(
-    rel_path: str,
-    path: Path,
-    compiled: _Pattern | None,
-    fixed: str,
-    ignore_case: bool,
-    no_unicode: bool,
-    invert: bool,
-    context_before: int,
-    context_after: int,
-    max_count: int,
-    replace: str | None,
-    encoding: str,
-    buffer_size: int,
-    crlf: bool,
-    literal_replace: bool,
-    preserve_case: bool,
-    case_mode: str | None,
-    stop_event: Any | None = None,
-) -> FileResult:
+def _process_lines_streaming(rel_path: str, path: Path, compiled: _Pattern | None, fixed: str, ignore_case: bool, no_unicode: bool, invert: bool, context_before: int, context_after: int, max_count: int, replace: str | None, encoding: str, buffer_size: int, crlf: bool, literal_replace: bool, preserve_case: bool, case_mode: str | None, stop_event: Any | None = None) -> FileResult:
     before_buf: deque[tuple[int, str]] = deque(maxlen=max(context_before, 1))
     records: list[MatchRecord] = []
     match_lines: dict[int, tuple[str, list[tuple[int, int]]]] = {}
@@ -1220,20 +1051,7 @@ def _process_lines_streaming(
                             rtext = _preserve_case(rtext, mtext)
                         elif case_mode:
                             rtext = _case_transform(rtext, case_mode)
-                    records.append(
-                        MatchRecord(
-                            path=rel_path,
-                            line=lineno,
-                            column=s + 1,
-                            byte_offset=offset + len(line[:s].encode(encoding, errors="replace")),
-                            match=mtext,
-                            replacement=rtext,
-                            line_text=line,
-                            context_before=[],
-                            context_after=[],
-                            is_context=False,
-                        )
-                    )
+                    records.append(MatchRecord(path=rel_path, line=lineno, column=s + 1, byte_offset=offset + len(line[:s].encode(encoding, errors="replace")), match=mtext, replacement=rtext, line_text=line, context_before=[], context_after=[], is_context=False))
             after_remaining = context_after
         elif after_remaining > 0:
             after_remaining -= 1
@@ -1244,14 +1062,7 @@ def _process_lines_streaming(
     id_to_idx = {lid: i + 1 for i, lid in enumerate(sorted(lines_all))}
     shifted = {id_to_idx[k]: v for k, v in match_lines.items()}
     groups = _build_groups(ordered_lines, shifted, context_before, context_after)
-    return FileResult(
-        path=rel_path,
-        groups=groups,
-        match_count=hit_count,
-        records=records,
-        hit_lines=sorted(match_lines),
-        replacement_count=hit_count if replace is not None else 0,
-    )
+    return FileResult(path=rel_path, groups=groups, match_count=hit_count, records=records, hit_lines=sorted(match_lines), replacement_count=hit_count if replace is not None else 0)
 
 
 # --------------------------------------------------------------------------- #
@@ -1259,19 +1070,7 @@ def _process_lines_streaming(
 # --------------------------------------------------------------------------- #
 
 
-def _process_multiline(
-    rel_path: str,
-    text: str,
-    compiled: _Pattern,
-    context_before: int,
-    context_after: int,
-    max_count: int,
-    replace: str | None,
-    literal_replace: bool,
-    preserve_case: bool,
-    case_mode: str | None,
-    crlf: bool,
-) -> FileResult:
+def _process_multiline(rel_path: str, text: str, compiled: _Pattern, context_before: int, context_after: int, max_count: int, replace: str | None, literal_replace: bool, preserve_case: bool, case_mode: str | None, crlf: bool) -> FileResult:
     lines = text.splitlines()
     line_starts = [0]
     for i, ch in enumerate(text):
@@ -1318,20 +1117,7 @@ def _process_multiline(
                 replacement_text = _preserve_case(replacement_text, matched_text)
             elif case_mode:
                 replacement_text = _case_transform(replacement_text, case_mode)
-        records.append(
-            MatchRecord(
-                path=rel_path,
-                line=ls + 1,
-                column=(m.start() - line_starts[ls]) + 1,
-                byte_offset=len(text[: m.start()].encode("utf-8", errors="replace")),
-                match=matched_text,
-                replacement=replacement_text,
-                line_text=lines[ls] if ls < len(lines) else "",
-                context_before=[],
-                context_after=[],
-                is_context=False,
-            )
-        )
+        records.append(MatchRecord(path=rel_path, line=ls + 1, column=(m.start() - line_starts[ls]) + 1, byte_offset=len(text[:m.start()].encode("utf-8", errors="replace")), match=matched_text, replacement=replacement_text, line_text=lines[ls] if ls < len(lines) else "", context_before=[], context_after=[], is_context=False))
         if max_count and len(order) >= max_count:
             break
     if not order:
@@ -1365,14 +1151,7 @@ def _process_multiline(
         else:
             match_lines[li + 1] = (line_text, spans)
     groups = _build_groups(lines, match_lines, context_before, context_after)
-    return FileResult(
-        path=rel_path,
-        groups=groups,
-        match_count=len(order),
-        records=records,
-        hit_lines=[li + 1 for li in order],
-        replacement_count=len(order) if replace is not None else 0,
-    )
+    return FileResult(path=rel_path, groups=groups, match_count=len(order), records=records, hit_lines=[li + 1 for li in order], replacement_count=len(order) if replace is not None else 0)
 
 
 # --------------------------------------------------------------------------- #
@@ -1380,9 +1159,7 @@ def _process_multiline(
 # --------------------------------------------------------------------------- #
 
 
-def _read_file_text(
-    path: Path, encoding: str, use_mmap: bool, mmap_threshold: int, buffer_size: int
-) -> tuple[str, bool, str, str]:
+def _read_file_text(path: Path, encoding: str, use_mmap: bool, mmap_threshold: int, buffer_size: int) -> tuple[str, bool, str, str]:
     with path.open("rb") as raw_fh:
         head = raw_fh.read(8192)
     had_bom, effective_encoding, _bom_char = _bom_and_encoding(head, encoding)
@@ -1405,16 +1182,7 @@ def _read_file_text(
     return text, had_bom, effective_encoding, line_ending
 
 
-def _apply_replacement_to_text(
-    text: str,
-    compiled: _Pattern | None,
-    fixed: str,
-    ignore_case: bool,
-    replace_template: str,
-    literal_replace: bool,
-    preserve_case: bool,
-    case_mode: str | None,
-) -> tuple[str, int]:
+def _apply_replacement_to_text(text: str, compiled: _Pattern | None, fixed: str, ignore_case: bool, replace_template: str, literal_replace: bool, preserve_case: bool, case_mode: str | None) -> tuple[str, int]:
     count = 0
     if compiled is not None:
 
@@ -1496,31 +1264,11 @@ def worker(job: Job) -> FileResult:
     if not pre_used:
         if job.process_lines and not job.multiline and job.replace is None:
             try:
-                return _process_lines_streaming(
-                    rel_path,
-                    path,
-                    compiled,
-                    job.fixed,
-                    job.ignore_case,
-                    job.no_unicode,
-                    job.invert,
-                    job.before,
-                    job.after,
-                    job.max_count,
-                    job.replace,
-                    job.encoding,
-                    job.buffer_size,
-                    job.crlf,
-                    job.literal_replace,
-                    job.preserve_case,
-                    job.case_mode,
-                )
+                return _process_lines_streaming(rel_path, path, compiled, job.fixed, job.ignore_case, job.no_unicode, job.invert, job.before, job.after, job.max_count, job.replace, job.encoding, job.buffer_size, job.crlf, job.literal_replace, job.preserve_case, job.case_mode)
             except OSError as ex:
                 return FileResult(path=rel_path, error=str(ex))
         try:
-            text, had_bom, effective_encoding, line_ending = _read_file_text(
-                path, job.encoding, job.use_mmap, job.mmap_threshold, job.buffer_size
-            )
+            text, had_bom, effective_encoding, line_ending = _read_file_text(path, job.encoding, job.use_mmap, job.mmap_threshold, job.buffer_size)
         except OSError as ex:
             return FileResult(path=rel_path, error=str(ex))
 
@@ -1536,55 +1284,14 @@ def worker(job: Job) -> FileResult:
                 byte_tracker.append(running)
                 running += len((ln + line_ending).encode(effective_encoding, errors="replace"))
         if job.multiline and compiled is not None and not job.invert:
-            result = _process_multiline(
-                rel_path,
-                text,
-                compiled,
-                job.before,
-                job.after,
-                job.max_count,
-                job.replace,
-                job.literal_replace,
-                job.preserve_case,
-                job.case_mode,
-                job.crlf,
-            )
+            result = _process_multiline(rel_path, text, compiled, job.before, job.after, job.max_count, job.replace, job.literal_replace, job.preserve_case, job.case_mode, job.crlf)
         else:
-            result = _process_lines(
-                rel_path,
-                lines,
-                compiled,
-                job.fixed,
-                job.ignore_case,
-                job.no_unicode,
-                job.invert,
-                job.before,
-                job.after,
-                job.max_count,
-                job.replace,
-                job.only_matching,
-                job.crlf,
-                job.literal_replace,
-                job.preserve_case,
-                job.case_mode,
-                job.record_context,
-                byte_tracker,
-                effective_encoding,
-            )
+            result = _process_lines(rel_path, lines, compiled, job.fixed, job.ignore_case, job.no_unicode, job.invert, job.before, job.after, job.max_count, job.replace, job.only_matching, job.crlf, job.literal_replace, job.preserve_case, job.case_mode, job.record_context, byte_tracker, effective_encoding)
         result.had_bom = had_bom
         result.detected_encoding = effective_encoding
         result.line_ending = line_ending
         if job.in_place and job.replace is not None and result.match_count > 0:
-            new_text, n = _apply_replacement_to_text(
-                text,
-                compiled,
-                job.fixed,
-                job.ignore_case,
-                job.replace,
-                job.literal_replace,
-                job.preserve_case,
-                job.case_mode,
-            )
+            new_text, n = _apply_replacement_to_text(text, compiled, job.fixed, job.ignore_case, job.replace, job.literal_replace, job.preserve_case, job.case_mode)
             if n > 0:
                 encoded = new_text.encode(effective_encoding, errors="replace")
                 if had_bom and not encoded.startswith(b"\xef\xbb\xbf"):
@@ -1623,18 +1330,7 @@ def _truncate_line(text: str, max_cols: int, preview: bool, spans: list[tuple[in
 
 
 def _render_json_record(rec: MatchRecord, as_seq: bool) -> str:
-    obj: dict[str, Any] = {
-        "path": rec.path,
-        "line": rec.line,
-        "column": rec.column,
-        "byte_offset": rec.byte_offset,
-        "match": rec.match,
-        "replacement": rec.replacement,
-        "line_text": rec.line_text,
-        "context_before": rec.context_before,
-        "context_after": rec.context_after,
-        "is_context": rec.is_context,
-    }
+    obj: dict[str, Any] = {"path": rec.path, "line": rec.line, "column": rec.column, "byte_offset": rec.byte_offset, "match": rec.match, "replacement": rec.replacement, "line_text": rec.line_text, "context_before": rec.context_before, "context_after": rec.context_after, "is_context": rec.is_context}
     if as_seq:
         return json.dumps([obj], ensure_ascii=False)
     return json.dumps(obj, ensure_ascii=False)
@@ -1811,11 +1507,7 @@ def _undo_from_journal(journal: Path, cwd: Path) -> int:
 
 def _unified_diff(path: Path, old: str, new: str) -> str:
 
-    return "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path)
-        )
-    )
+    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path)))
 
 
 def _git_clean(cwd: Path) -> bool:
@@ -1879,12 +1571,7 @@ _COMPLETIONS_POWERSHELL: str = """Register-ArgumentCompleter -Native -CommandNam
 
 
 def _emit_completion(shell: str) -> int:
-    mapping = {
-        "bash": _COMPLETIONS_BASH,
-        "zsh": _COMPLETIONS_ZSH,
-        "fish": _COMPLETIONS_FISH,
-        "powershell": _COMPLETIONS_POWERSHELL,
-    }
+    mapping = {"bash": _COMPLETIONS_BASH, "zsh": _COMPLETIONS_ZSH, "fish": _COMPLETIONS_FISH, "powershell": _COMPLETIONS_POWERSHELL}
     script = mapping.get(shell)
     if script is None:
         print(f"error: unknown shell {shell!r}; expected bash, zsh, fish, powershell", file=sys.stderr)
@@ -1898,58 +1585,8 @@ def _emit_completion(shell: str) -> int:
 # --------------------------------------------------------------------------- #
 
 
-def _search_quiet(
-    files: list[Path],
-    cwd: Path,
-    compiled: _Pattern | None,
-    pattern_str: str | None,
-    flags: int,
-    engine: str,
-    fixed: str,
-    ignore_case: bool,
-    no_unicode: bool,
-    invert_match: bool,
-    multiline: bool,
-    encoding: str,
-    text_mode: bool,
-    use_mmap: bool,
-    mmap_threshold: int,
-    buffer_size: int,
-    threads: int,
-) -> bool:
-    base_job = Job(
-        path="",
-        cwd=str(cwd),
-        compiled=compiled,
-        pattern_str=pattern_str,
-        engine=engine,
-        flags=flags,
-        fixed=fixed,
-        ignore_case=ignore_case,
-        no_unicode=no_unicode,
-        invert=invert_match,
-        before=0,
-        after=0,
-        max_count=1,
-        multiline=multiline and not invert_match,
-        encoding=encoding,
-        replace=None,
-        only_matching=False,
-        crlf=False,
-        literal_replace=False,
-        preserve_case=False,
-        case_mode=None,
-        text_mode=text_mode,
-        use_mmap=use_mmap,
-        mmap_threshold=mmap_threshold,
-        buffer_size=buffer_size,
-        process_lines=False,
-        in_place=False,
-        record_context=False,
-        byte_offset=False,
-        pre_cmd=None,
-        pre_glob=None,
-    )
+def _search_quiet(files: list[Path], cwd: Path, compiled: _Pattern | None, pattern_str: str | None, flags: int, engine: str, fixed: str, ignore_case: bool, no_unicode: bool, invert_match: bool, multiline: bool, encoding: str, text_mode: bool, use_mmap: bool, mmap_threshold: int, buffer_size: int, threads: int) -> bool:
+    base_job = Job(path="", cwd=str(cwd), compiled=compiled, pattern_str=pattern_str, engine=engine, flags=flags, fixed=fixed, ignore_case=ignore_case, no_unicode=no_unicode, invert=invert_match, before=0, after=0, max_count=1, multiline=multiline and not invert_match, encoding=encoding, replace=None, only_matching=False, crlf=False, literal_replace=False, preserve_case=False, case_mode=None, text_mode=text_mode, use_mmap=use_mmap, mmap_threshold=mmap_threshold, buffer_size=buffer_size, process_lines=False, in_place=False, record_context=False, byte_offset=False, pre_cmd=None, pre_glob=None)
     jobs = [dc_replace(base_job, path=str(p)) for p in files]
     if threads <= 1:
         return any(worker(j).match_count for j in jobs)
@@ -1974,625 +1611,125 @@ def _search_quiet(
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
-        prog="pyrg",
-        description="pyrg — a ripgrep-like recursive regex search tool.\n\nSearch files for a regular expression (or fixed string) with support for case folding, inversion, multiline patterns, context lines, only-matching output, in-place replacement, glob/extension/type filtering, gitignore-style ignore files, JSON output, counting, quiet mode, and parallel processing.",
-    )
-    parser.add_argument(
-        "pattern",
-        nargs="?",
-        default=None,
-        help="Regex pattern (or use -r/--regexp). Required unless --files/--type-list/--generate/--version/--undo.",
-    )
-    parser.add_argument(
-        "paths", nargs="*", default=None, help="Files or directories to search (default: current directory)."
-    )
-    parser.add_argument(
-        "-r", "--regexp", dest="regexp", default=None, help="Pattern (alternative to positional PATTERN)."
-    )
-    parser.add_argument(
-        "-e", dest="e_opt", default=None, help="Alias for -r/--regexp (extension mode under --legacy-flags)."
-    )
-    parser.add_argument(
-        "-f", "--pattern-file", dest="pattern_file", default=None, help="Read patterns from PATH (one per line)."
-    )
-    parser.add_argument(
-        "-E",
-        "--ext",
-        dest="extensions",
-        action="append",
-        default=None,
-        help="Only search files with given extension(s) (repeatable, comma ok).",
-    )
-    parser.add_argument(
-        "-t",
-        "--type",
-        dest="types",
-        action="append",
-        default=None,
-        help="Only search files matching a type preset (repeatable).",
-    )
-    parser.add_argument(
-        "-T",
-        "--type-not",
-        dest="type_not",
-        action="append",
-        default=None,
-        help="Exclude files of a given type preset (repeatable).",
-    )
-    parser.add_argument(
-        "-y",
-        "--type-add",
-        dest="type_add",
-        action="append",
-        default=None,
-        help="Register preset NAME:EXT[,EXT...] (repeatable).",
-    )
-    parser.add_argument(
-        "-Y", "--type-clear", dest="type_clear", action="append", default=None, help="Remove preset NAME (repeatable)."
-    )
-    parser.add_argument(
-        "-I", "--type-list", dest="type_list", action="store_true", default=False, help="Print known presets and exit."
-    )
-    parser.add_argument(
-        "-i", "--ignore-case", dest="ignore_case", action="store_true", default=False, help="Case-insensitive matching."
-    )
-    parser.add_argument(
-        "-S",
-        "--smart-case",
-        dest="smart_case",
-        action="store_true",
-        default=False,
-        help="Case-insensitive unless pattern has uppercase.",
-    )
-    parser.add_argument(
-        "-s",
-        "--case-sensitive",
-        dest="case_sensitive",
-        action="store_true",
-        default=False,
-        help="Force case-sensitive matching.",
-    )
-    parser.add_argument(
-        "-F",
-        "--fixed-strings",
-        dest="fixed_strings",
-        action="store_true",
-        default=False,
-        help="Treat PATTERN as a literal string.",
-    )
-    parser.add_argument(
-        "-w", "--word-regexp", dest="word_regexp", action="store_true", default=False, help="Match whole words only."
-    )
-    parser.add_argument(
-        "-N", "--line-regexp", dest="line_regexp_x", action="store_true", default=False, help="Match whole lines only."
-    )
-    parser.add_argument(
-        "-v", "--invert-match", dest="invert_match", action="store_true", default=False, help="Show non-matching lines."
-    )
-    parser.add_argument(
-        "-U",
-        "--multiline",
-        dest="multiline",
-        action="store_true",
-        default=False,
-        help="Allow pattern to span lines (DOTALL).",
-    )
-    parser.add_argument(
-        "-O", "--no-unicode", dest="no_unicode", action="store_true", default=False, help="Disable Unicode (re.ASCII)."
-    )
-    parser.add_argument(
-        "-R",
-        "--crlf",
-        dest="crlf",
-        action="store_true",
-        default=False,
-        help="Strip CR before matching; re-append on write.",
-    )
-    parser.add_argument(
-        "-P",
-        "--pcre2",
-        dest="pcre2",
-        action="store_true",
-        default=False,
-        help="Use the 'regex' module (alias for --engine regex).",
-    )
+    parser = argparse.ArgumentParser(prog="pyrg", description="pyrg — a ripgrep-like recursive regex search tool.\n\nSearch files for a regular expression (or fixed string) with support for case folding, inversion, multiline patterns, context lines, only-matching output, in-place replacement, glob/extension/type filtering, gitignore-style ignore files, JSON output, counting, quiet mode, and parallel processing.")
+    parser.add_argument("pattern", nargs="?", default=None, help="Regex pattern (or use -r/--regexp). Required unless --files/--type-list/--generate/--version/--undo.")
+    parser.add_argument("paths", nargs="*", default=None, help="Files or directories to search (default: current directory).")
+    parser.add_argument("-r", "--regexp", dest="regexp", default=None, help="Pattern (alternative to positional PATTERN).")
+    parser.add_argument("-e", dest="e_opt", default=None, help="Alias for -r/--regexp (extension mode under --legacy-flags).")
+    parser.add_argument("-f", "--pattern-file", dest="pattern_file", default=None, help="Read patterns from PATH (one per line).")
+    parser.add_argument("-E", "--ext", dest="extensions", action="append", default=None, help="Only search files with given extension(s) (repeatable, comma ok).")
+    parser.add_argument("-t", "--type", dest="types", action="append", default=None, help="Only search files matching a type preset (repeatable).")
+    parser.add_argument("-T", "--type-not", dest="type_not", action="append", default=None, help="Exclude files of a given type preset (repeatable).")
+    parser.add_argument("-y", "--type-add", dest="type_add", action="append", default=None, help="Register preset NAME:EXT[,EXT...] (repeatable).")
+    parser.add_argument("-Y", "--type-clear", dest="type_clear", action="append", default=None, help="Remove preset NAME (repeatable).")
+    parser.add_argument("-I", "--type-list", dest="type_list", action="store_true", default=False, help="Print known presets and exit.")
+    parser.add_argument("-i", "--ignore-case", dest="ignore_case", action="store_true", default=False, help="Case-insensitive matching.")
+    parser.add_argument("-S", "--smart-case", dest="smart_case", action="store_true", default=False, help="Case-insensitive unless pattern has uppercase.")
+    parser.add_argument("-s", "--case-sensitive", dest="case_sensitive", action="store_true", default=False, help="Force case-sensitive matching.")
+    parser.add_argument("-F", "--fixed-strings", dest="fixed_strings", action="store_true", default=False, help="Treat PATTERN as a literal string.")
+    parser.add_argument("-w", "--word-regexp", dest="word_regexp", action="store_true", default=False, help="Match whole words only.")
+    parser.add_argument("-N", "--line-regexp", dest="line_regexp_x", action="store_true", default=False, help="Match whole lines only.")
+    parser.add_argument("-v", "--invert-match", dest="invert_match", action="store_true", default=False, help="Show non-matching lines.")
+    parser.add_argument("-U", "--multiline", dest="multiline", action="store_true", default=False, help="Allow pattern to span lines (DOTALL).")
+    parser.add_argument("-O", "--no-unicode", dest="no_unicode", action="store_true", default=False, help="Disable Unicode (re.ASCII).")
+    parser.add_argument("-R", "--crlf", dest="crlf", action="store_true", default=False, help="Strip CR before matching; re-append on write.")
+    parser.add_argument("-P", "--pcre2", dest="pcre2", action="store_true", default=False, help="Use the 'regex' module (alias for --engine regex).")
     parser.add_argument("-G", "--engine", dest="engine", default="re", help="Regex engine: 're' (default) or 'regex'.")
-    parser.add_argument(
-        "-o",
-        "--only-matching",
-        dest="only_matching",
-        action="store_true",
-        default=False,
-        help="Print only matched parts.",
-    )
+    parser.add_argument("-o", "--only-matching", dest="only_matching", action="store_true", default=False, help="Print only matched parts.")
     parser.add_argument("--replace", dest="replace", default=None, help="Replacement template (\\1 backreferences).")
-    parser.add_argument(
-        "--literal-replace",
-        dest="literal_replace",
-        action="store_true",
-        default=False,
-        help="Do not expand backreferences in replacement.",
-    )
-    parser.add_argument(
-        "--replace-from", dest="replace_from", default=None, help="Read replacement template from PATH (-: stdin)."
-    )
-    parser.add_argument(
-        "-n",
-        "--line-number",
-        dest="line_number_flag",
-        action="store_true",
-        default=True,
-        help="Show line numbers (default on).",
-    )
-    parser.add_argument(
-        "--no-line-number", dest="no_line_number", action="store_true", default=False, help="Hide line numbers."
-    )
-    parser.add_argument(
-        "-l",
-        "--files-with-matches",
-        dest="files_with_matches",
-        action="store_true",
-        default=False,
-        help="Print only paths with matches.",
-    )
-    parser.add_argument(
-        "-L",
-        "--files-without-match",
-        dest="files_without_match",
-        action="store_true",
-        default=False,
-        help="Print only paths without matches.",
-    )
-    parser.add_argument(
-        "-c", "--count", dest="count", action="store_true", default=False, help="Print match count per file."
-    )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        dest="quiet",
-        action="store_true",
-        default=False,
-        help="Suppress output; exit status indicates match.",
-    )
-    parser.add_argument(
-        "--check", dest="check", action="store_true", default=False, help="Exit 0 on match, 1 on none, 2 on error."
-    )
-    parser.add_argument(
-        "-x", "--exit-code", dest="exit_code", action="store_true", default=False, help="Exit 1 when no matches found."
-    )
-    parser.add_argument(
-        "-J", "--json", dest="json_out", action="store_true", default=False, help="Emit one JSON object per match."
-    )
-    parser.add_argument(
-        "-Q", "--json-seq", dest="json_seq", action="store_true", default=False, help="Emit one JSON array per match."
-    )
-    parser.add_argument(
-        "-d",
-        "--heading",
-        dest="heading_flag",
-        action="store_true",
-        default=False,
-        help="Force headings above each file's matches.",
-    )
-    parser.add_argument(
-        "-D", "--no-heading", dest="no_heading", action="store_true", default=False, help="Suppress headings."
-    )
-    parser.add_argument(
-        "-H",
-        "--with-filename",
-        dest="with_filename",
-        action="store_true",
-        default=False,
-        help="Force filename in output.",
-    )
-    parser.add_argument(
-        "--no-filename", dest="no_filename", action="store_true", default=False, help="Suppress filename in output."
-    )
-    parser.add_argument(
-        "--column", dest="column", action="store_true", default=False, help="Print 1-based column of first match."
-    )
-    parser.add_argument(
-        "-b",
-        "--byte-offset",
-        dest="byte_offset",
-        action="store_true",
-        default=False,
-        help="Print byte offset of match.",
-    )
-    parser.add_argument(
-        "-0", "--null", dest="null_sep", action="store_true", default=False, help="NUL after paths in -l/-L/-c/--files."
-    )
-    parser.add_argument(
-        "--passthru",
-        dest="passthru",
-        action="store_true",
-        default=False,
-        help="Print non-matching lines alongside matches.",
-    )
-    parser.add_argument(
-        "-p",
-        "--pretty",
-        dest="pretty",
-        action="store_true",
-        default=False,
-        help="Shorthand for --color always --heading --line-number.",
-    )
-    parser.add_argument(
-        "-X", "--max-columns", dest="max_columns", default=0, type=int, help="Truncate printed lines to N characters."
-    )
-    parser.add_argument(
-        "-V",
-        "--max-columns-preview",
-        dest="max_columns_preview",
-        action="store_true",
-        default=False,
-        help="Show truncation preview.",
-    )
-    parser.add_argument(
-        "--stats-only",
-        dest="stats_only",
-        action="store_true",
-        default=False,
-        help="Print only stats summary (implies -q).",
-    )
-    parser.add_argument(
-        "--context-separator",
-        dest="context_separator",
-        default=None,
-        help="Separator between context groups (default: --).",
-    )
-    parser.add_argument(
-        "--field-match-separator",
-        dest="field_match_separator",
-        default=":",
-        help="Separator between path/line/text for matches.",
-    )
-    parser.add_argument(
-        "--field-context-separator", dest="field_context_separator", default="-", help="Separator for context lines."
-    )
-    parser.add_argument(
-        "-A", "--after-context", dest="after_context", default=0, type=int, help="Show N lines after each match."
-    )
-    parser.add_argument(
-        "-B", "--before-context", dest="before_context", default=0, type=int, help="Show N lines before each match."
-    )
+    parser.add_argument("--literal-replace", dest="literal_replace", action="store_true", default=False, help="Do not expand backreferences in replacement.")
+    parser.add_argument("--replace-from", dest="replace_from", default=None, help="Read replacement template from PATH (-: stdin).")
+    parser.add_argument("-n", "--line-number", dest="line_number_flag", action="store_true", default=True, help="Show line numbers (default on).")
+    parser.add_argument("--no-line-number", dest="no_line_number", action="store_true", default=False, help="Hide line numbers.")
+    parser.add_argument("-l", "--files-with-matches", dest="files_with_matches", action="store_true", default=False, help="Print only paths with matches.")
+    parser.add_argument("-L", "--files-without-match", dest="files_without_match", action="store_true", default=False, help="Print only paths without matches.")
+    parser.add_argument("-c", "--count", dest="count", action="store_true", default=False, help="Print match count per file.")
+    parser.add_argument("-q", "--quiet", dest="quiet", action="store_true", default=False, help="Suppress output; exit status indicates match.")
+    parser.add_argument("--check", dest="check", action="store_true", default=False, help="Exit 0 on match, 1 on none, 2 on error.")
+    parser.add_argument("-x", "--exit-code", dest="exit_code", action="store_true", default=False, help="Exit 1 when no matches found.")
+    parser.add_argument("-J", "--json", dest="json_out", action="store_true", default=False, help="Emit one JSON object per match.")
+    parser.add_argument("-Q", "--json-seq", dest="json_seq", action="store_true", default=False, help="Emit one JSON array per match.")
+    parser.add_argument("-d", "--heading", dest="heading_flag", action="store_true", default=False, help="Force headings above each file's matches.")
+    parser.add_argument("-D", "--no-heading", dest="no_heading", action="store_true", default=False, help="Suppress headings.")
+    parser.add_argument("-H", "--with-filename", dest="with_filename", action="store_true", default=False, help="Force filename in output.")
+    parser.add_argument("--no-filename", dest="no_filename", action="store_true", default=False, help="Suppress filename in output.")
+    parser.add_argument("--column", dest="column", action="store_true", default=False, help="Print 1-based column of first match.")
+    parser.add_argument("-b", "--byte-offset", dest="byte_offset", action="store_true", default=False, help="Print byte offset of match.")
+    parser.add_argument("-0", "--null", dest="null_sep", action="store_true", default=False, help="NUL after paths in -l/-L/-c/--files.")
+    parser.add_argument("--passthru", dest="passthru", action="store_true", default=False, help="Print non-matching lines alongside matches.")
+    parser.add_argument("-p", "--pretty", dest="pretty", action="store_true", default=False, help="Shorthand for --color always --heading --line-number.")
+    parser.add_argument("-X", "--max-columns", dest="max_columns", default=0, type=int, help="Truncate printed lines to N characters.")
+    parser.add_argument("-V", "--max-columns-preview", dest="max_columns_preview", action="store_true", default=False, help="Show truncation preview.")
+    parser.add_argument("--stats-only", dest="stats_only", action="store_true", default=False, help="Print only stats summary (implies -q).")
+    parser.add_argument("--context-separator", dest="context_separator", default=None, help="Separator between context groups (default: --).")
+    parser.add_argument("--field-match-separator", dest="field_match_separator", default=":", help="Separator between path/line/text for matches.")
+    parser.add_argument("--field-context-separator", dest="field_context_separator", default="-", help="Separator for context lines.")
+    parser.add_argument("-A", "--after-context", dest="after_context", default=0, type=int, help="Show N lines after each match.")
+    parser.add_argument("-B", "--before-context", dest="before_context", default=0, type=int, help="Show N lines before each match.")
     parser.add_argument("-C", "--context", dest="context", default=None, type=int, help="Shorthand for -A N -B N.")
     parser.add_argument("--hidden", dest="hidden", action="store_true", default=False, help="Search hidden files/dirs.")
-    parser.add_argument(
-        "-u",
-        "--unrestricted",
-        dest="unrestricted",
-        action="count",
-        default=0,
-        help="Reduce filtering: -u no-ignore, -uu +hidden, -uuu +text.",
-    )
-    parser.add_argument(
-        "-a", "--text", dest="text_flag", action="store_true", default=False, help="Treat binary files as text."
-    )
-    parser.add_argument(
-        "--binary", dest="binary_flag", action="store_true", default=False, help="Search binary files, escape NULs."
-    )
-    parser.add_argument(
-        "--require-git",
-        dest="require_git",
-        action="store_true",
-        default=False,
-        help="Only search files tracked by git.",
-    )
-    parser.add_argument(
-        "--require-clean-git",
-        dest="require_clean_git",
-        action="store_true",
-        default=False,
-        help="Refuse if git working tree is dirty.",
-    )
-    parser.add_argument(
-        "-g",
-        "--glob",
-        dest="glob_patterns",
-        action="append",
-        default=None,
-        help="Only search paths matching GLOB (repeatable).",
-    )
-    parser.add_argument(
-        "--iglob", dest="iglob", action="append", default=None, help="Case-insensitive include glob (repeatable)."
-    )
-    parser.add_argument(
-        "--glob-case-insensitive",
-        dest="glob_case_insensitive",
-        action="store_true",
-        default=False,
-        help="Make -g/--iglob/--exclude-dir case-insensitive.",
-    )
-    parser.add_argument(
-        "--exclude", dest="exclude", action="append", default=None, help="Exclude paths matching GLOB (repeatable)."
-    )
-    parser.add_argument(
-        "--exclude-dir", dest="exclude_dirs", action="append", default=None, help="Exclude directory NAME (repeatable)."
-    )
+    parser.add_argument("-u", "--unrestricted", dest="unrestricted", action="count", default=0, help="Reduce filtering: -u no-ignore, -uu +hidden, -uuu +text.")
+    parser.add_argument("-a", "--text", dest="text_flag", action="store_true", default=False, help="Treat binary files as text.")
+    parser.add_argument("--binary", dest="binary_flag", action="store_true", default=False, help="Search binary files, escape NULs.")
+    parser.add_argument("--require-git", dest="require_git", action="store_true", default=False, help="Only search files tracked by git.")
+    parser.add_argument("--require-clean-git", dest="require_clean_git", action="store_true", default=False, help="Refuse if git working tree is dirty.")
+    parser.add_argument("-g", "--glob", dest="glob_patterns", action="append", default=None, help="Only search paths matching GLOB (repeatable).")
+    parser.add_argument("--iglob", dest="iglob", action="append", default=None, help="Case-insensitive include glob (repeatable).")
+    parser.add_argument("--glob-case-insensitive", dest="glob_case_insensitive", action="store_true", default=False, help="Make -g/--iglob/--exclude-dir case-insensitive.")
+    parser.add_argument("--exclude", dest="exclude", action="append", default=None, help="Exclude paths matching GLOB (repeatable).")
+    parser.add_argument("--exclude-dir", dest="exclude_dirs", action="append", default=None, help="Exclude directory NAME (repeatable).")
     parser.add_argument("--max-depth", dest="max_depth", default=None, type=int, help="Maximum directory depth.")
-    parser.add_argument(
-        "-z", "--max-filesize", dest="max_filesize", default=10000000, type=int, help="Skip files larger than BYTES."
-    )
-    parser.add_argument(
-        "-m", "-M", "--max-count", dest="max_count", default=0, type=int, help="Stop after N matching lines per file."
-    )
-    parser.add_argument(
-        "--no-ignore", dest="no_ignore", action="store_true", default=False, help="Do not honour .gitignore / .ignore."
-    )
-    parser.add_argument(
-        "--ignore-file", dest="ignore_file", action="append", default=None, help="Additional ignore file (repeatable)."
-    )
-    parser.add_argument(
-        "--follow", dest="follow", action="store_true", default=False, help="Follow symlinks (with cycle detection)."
-    )
+    parser.add_argument("-z", "--max-filesize", dest="max_filesize", default=10000000, type=int, help="Skip files larger than BYTES.")
+    parser.add_argument("-m", "-M", "--max-count", dest="max_count", default=0, type=int, help="Stop after N matching lines per file.")
+    parser.add_argument("--no-ignore", dest="no_ignore", action="store_true", default=False, help="Do not honour .gitignore / .ignore.")
+    parser.add_argument("--ignore-file", dest="ignore_file", action="append", default=None, help="Additional ignore file (repeatable).")
+    parser.add_argument("--follow", dest="follow", action="store_true", default=False, help="Follow symlinks (with cycle detection).")
     parser.add_argument("--files-from", dest="files_from", default=None, help="Read file list from PATH (-: stdin).")
     parser.add_argument("--encoding", dest="encoding", default="utf-8", help="Text encoding to use.")
-    parser.add_argument(
-        "--files",
-        dest="list_files",
-        action="store_true",
-        default=False,
-        help="List files that would be searched, then exit.",
-    )
+    parser.add_argument("--files", dest="list_files", action="store_true", default=False, help="List files that would be searched, then exit.")
     parser.add_argument("--sort", dest="sort", default="none", help="Sort: path|modified|accessed|created|none.")
     parser.add_argument("--sortr", dest="sortr", action="store_true", default=False, help="Reverse sort order.")
     parser.add_argument("--pre", dest="pre_cmd", default=None, help="Pipe each file through CMD and search its stdout.")
     parser.add_argument("--pre-glob", dest="pre_glob", default=None, help="Only preprocess files matching GLOB.")
     parser.add_argument("-j", "--threads", dest="threads", default=MAX_WORKERS, type=int, help="Worker count.")
-    parser.add_argument(
-        "--no-parallel", dest="no_parallel", action="store_true", default=False, help="Force single-threaded execution."
-    )
-    parser.add_argument(
-        "--mmap",
-        dest="mmap_flag",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Use mmap for large files (default on).",
-    )
-    parser.add_argument(
-        "--mmap-threshold", dest="mmap_threshold", default=1048576, type=int, help="mmap files >= BYTES."
-    )
-    parser.add_argument(
-        "-Z", "--buffer-size", dest="buffer_size", default=65536, type=int, help="Buffered reader size."
-    )
-    parser.add_argument(
-        "--process-lines",
-        dest="process_lines",
-        action="store_true",
-        default=False,
-        help="Stream lines instead of reading whole file.",
-    )
-    parser.add_argument(
-        "--regex-size-limit",
-        dest="regex_size_limit",
-        default=10000000,
-        type=int,
-        help="Regex size limit (engine=regex only).",
-    )
-    parser.add_argument(
-        "--dfa-size-limit",
-        dest="dfa_size_limit",
-        default=10000000,
-        type=int,
-        help="DFA size limit (engine=regex only).",
-    )
-    parser.add_argument(
-        "-W",
-        "--in-place",
-        dest="in_place",
-        action="store_true",
-        default=False,
-        help="Modify files in place (requires --replace).",
-    )
-    parser.add_argument(
-        "--dry-run",
-        dest="dry_run",
-        action="store_true",
-        default=False,
-        help="Preview changes without writing (implies --diff).",
-    )
-    parser.add_argument(
-        "--diff", dest="diff", action="store_true", default=False, help="Print unified diff (implies --dry-run)."
-    )
+    parser.add_argument("--no-parallel", dest="no_parallel", action="store_true", default=False, help="Force single-threaded execution.")
+    parser.add_argument("--mmap", dest="mmap_flag", action=argparse.BooleanOptionalAction, default=True, help="Use mmap for large files (default on).")
+    parser.add_argument("--mmap-threshold", dest="mmap_threshold", default=1048576, type=int, help="mmap files >= BYTES.")
+    parser.add_argument("-Z", "--buffer-size", dest="buffer_size", default=65536, type=int, help="Buffered reader size.")
+    parser.add_argument("--process-lines", dest="process_lines", action="store_true", default=False, help="Stream lines instead of reading whole file.")
+    parser.add_argument("--regex-size-limit", dest="regex_size_limit", default=10000000, type=int, help="Regex size limit (engine=regex only).")
+    parser.add_argument("--dfa-size-limit", dest="dfa_size_limit", default=10000000, type=int, help="DFA size limit (engine=regex only).")
+    parser.add_argument("-W", "--in-place", dest="in_place", action="store_true", default=False, help="Modify files in place (requires --replace).")
+    parser.add_argument("--dry-run", dest="dry_run", action="store_true", default=False, help="Preview changes without writing (implies --diff).")
+    parser.add_argument("--diff", dest="diff", action="store_true", default=False, help="Print unified diff (implies --dry-run).")
     parser.add_argument("-k", "--backup", dest="backup", default=None, help="Save backup with SUFFIX (default .bak).")
     parser.add_argument("-K", "--backup-dir", dest="backup_dir", default=None, help="Mirror backups into DIR.")
     parser.add_argument("--undo-journal", dest="undo_journal", default=None, help="JSON undo journal path.")
-    parser.add_argument(
-        "--undo", dest="undo", action="store_true", default=False, help="Replay --undo-journal in reverse."
-    )
-    parser.add_argument(
-        "--prompt",
-        dest="prompt",
-        action="store_true",
-        default=False,
-        help="Interactive per-file [y]/[n]/[a]/[q] prompt.",
-    )
-    parser.add_argument(
-        "--confirm",
-        dest="confirm",
-        action="store_true",
-        default=False,
-        help="Ask global [y/N] confirmation before writing.",
-    )
-    parser.add_argument(
-        "--atomic-write",
-        dest="atomic_write",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Atomic writes (default on for --in-place).",
-    )
-    parser.add_argument(
-        "--preserve-case",
-        dest="preserve_case",
-        action="store_true",
-        default=False,
-        help="Preserve match case in replacement.",
-    )
+    parser.add_argument("--undo", dest="undo", action="store_true", default=False, help="Replay --undo-journal in reverse.")
+    parser.add_argument("--prompt", dest="prompt", action="store_true", default=False, help="Interactive per-file [y]/[n]/[a]/[q] prompt.")
+    parser.add_argument("--confirm", dest="confirm", action="store_true", default=False, help="Ask global [y/N] confirmation before writing.")
+    parser.add_argument("--atomic-write", dest="atomic_write", action=argparse.BooleanOptionalAction, default=True, help="Atomic writes (default on for --in-place).")
+    parser.add_argument("--preserve-case", dest="preserve_case", action="store_true", default=False, help="Preserve match case in replacement.")
     parser.add_argument("--upper", dest="upper", action="store_true", default=False, help="Uppercase the replacement.")
     parser.add_argument("--lower", dest="lower", action="store_true", default=False, help="Lowercase the replacement.")
-    parser.add_argument(
-        "--capitalize", dest="capitalize", action="store_true", default=False, help="Capitalize the replacement."
-    )
+    parser.add_argument("--capitalize", dest="capitalize", action="store_true", default=False, help="Capitalize the replacement.")
     parser.add_argument("--color", dest="color", default="auto", help="Colour output: auto|always|never.")
-    parser.add_argument(
-        "--no-color", dest="no_color", action="store_true", default=False, help="Alias for --color never."
-    )
+    parser.add_argument("--no-color", dest="no_color", action="store_true", default=False, help="Alias for --color never.")
     parser.add_argument("--out-file", dest="out_file", default=None, help="Write results to FILE.")
-    parser.add_argument(
-        "--stats", dest="stats", action="count", default=0, help="Print summary to stderr (repeat for more detail)."
-    )
-    parser.add_argument(
-        "--no-messages",
-        dest="no_messages",
-        action="store_true",
-        default=False,
-        help="Suppress per-file error reporting and no-match message.",
-    )
-    parser.add_argument(
-        "--legacy-flags",
-        dest="legacy_flags",
-        action="store_true",
-        default=False,
-        help="Restore old short-flag meanings (-e/-x/-L).",
-    )
+    parser.add_argument("--stats", dest="stats", action="count", default=0, help="Print summary to stderr (repeat for more detail).")
+    parser.add_argument("--no-messages", dest="no_messages", action="store_true", default=False, help="Suppress per-file error reporting and no-match message.")
+    parser.add_argument("--legacy-flags", dest="legacy_flags", action="store_true", default=False, help="Restore old short-flag meanings (-e/-x/-L).")
     parser.add_argument("--config", dest="config_path", default=None, help="Load defaults from TOML/JSON config.")
-    parser.add_argument(
-        "--no-config", dest="no_config", action="store_true", default=False, help="Disable config auto-discovery."
-    )
-    parser.add_argument(
-        "--debug", dest="debug_flag", action="store_true", default=False, help="Enable DEBUG logging (stderr)."
-    )
-    parser.add_argument(
-        "--trace", dest="trace_flag", action="store_true", default=False, help="Enable TRACE logging (stderr)."
-    )
+    parser.add_argument("--no-config", dest="no_config", action="store_true", default=False, help="Disable config auto-discovery.")
+    parser.add_argument("--debug", dest="debug_flag", action="store_true", default=False, help="Enable DEBUG logging (stderr).")
+    parser.add_argument("--trace", dest="trace_flag", action="store_true", default=False, help="Enable TRACE logging (stderr).")
     parser.add_argument("--log-file", dest="log_file", default=None, help="Override log file path ('' to disable).")
-    parser.add_argument(
-        "--version", dest="version_flag", action="store_true", default=False, help="Print version and exit."
-    )
-    parser.add_argument(
-        "--generate", dest="generate", default=None, help="Emit shell completions for bash|zsh|fish|powershell."
-    )
+    parser.add_argument("--version", dest="version_flag", action="store_true", default=False, help="Print version and exit.")
+    parser.add_argument("--generate", dest="generate", default=None, help="Emit shell completions for bash|zsh|fish|powershell.")
     return parser
 
 
-def _pyrg_command(
-    pattern: str | None = None,
-    paths: list[str] | None = None,
-    regexp: str | None = None,
-    e_opt: str | None = None,
-    pattern_file: str | None = None,
-    extensions: list[str] | None = None,
-    types: list[str] | None = None,
-    type_not: list[str] | None = None,
-    type_add: list[str] | None = None,
-    type_clear: list[str] | None = None,
-    type_list: bool = False,
-    ignore_case: bool = False,
-    smart_case: bool = False,
-    case_sensitive: bool = False,
-    fixed_strings: bool = False,
-    word_regexp: bool = False,
-    line_regexp_x: bool = False,
-    invert_match: bool = False,
-    multiline: bool = False,
-    no_unicode: bool = False,
-    crlf: bool = False,
-    pcre2: bool = False,
-    engine: str = "re",
-    only_matching: bool = False,
-    replace: str | None = None,
-    literal_replace: bool = False,
-    replace_from: str | None = None,
-    line_number_flag: bool = True,
-    no_line_number: bool = False,
-    files_with_matches: bool = False,
-    files_without_match: bool = False,
-    count: bool = False,
-    quiet: bool = False,
-    check: bool = False,
-    exit_code: bool = False,
-    json_out: bool = False,
-    json_seq: bool = False,
-    heading_flag: bool = False,
-    no_heading: bool = False,
-    with_filename: bool = False,
-    no_filename: bool = False,
-    column: bool = False,
-    byte_offset: bool = False,
-    null_sep: bool = False,
-    passthru: bool = False,
-    pretty: bool = False,
-    max_columns: int = 0,
-    max_columns_preview: bool = False,
-    stats_only: bool = False,
-    context_separator: str | None = None,
-    field_match_separator: str = ":",
-    field_context_separator: str = "-",
-    after_context: int = 0,
-    before_context: int = 0,
-    context: int | None = None,
-    hidden: bool = False,
-    unrestricted: int = 0,
-    text_flag: bool = False,
-    binary_flag: bool = False,
-    require_git: bool = False,
-    require_clean_git: bool = False,
-    glob_patterns: list[str] | None = None,
-    iglob: list[str] | None = None,
-    glob_case_insensitive: bool = False,
-    exclude: list[str] | None = None,
-    exclude_dirs: list[str] | None = None,
-    max_depth: int | None = None,
-    max_filesize: int = 10000000,
-    max_count: int = 0,
-    no_ignore: bool = False,
-    ignore_file: list[str] | None = None,
-    follow: bool = False,
-    files_from: str | None = None,
-    encoding: str = "utf-8",
-    list_files: bool = False,
-    sort: str = "none",
-    sortr: bool = False,
-    pre_cmd: str | None = None,
-    pre_glob: str | None = None,
-    threads: int = MAX_WORKERS,
-    no_parallel: bool = False,
-    mmap_flag: bool = True,
-    mmap_threshold: int = 1048576,
-    buffer_size: int = 65536,
-    process_lines: bool = False,
-    regex_size_limit: int = 10000000,
-    dfa_size_limit: int = 10000000,
-    in_place: bool = False,
-    dry_run: bool = False,
-    diff: bool = False,
-    backup: str | None = None,
-    backup_dir: str | None = None,
-    undo_journal: str | None = None,
-    undo: bool = False,
-    prompt: bool = False,
-    confirm: bool = False,
-    atomic_write: bool = True,
-    preserve_case: bool = False,
-    upper: bool = False,
-    lower: bool = False,
-    capitalize: bool = False,
-    color: str = "auto",
-    no_color: bool = False,
-    out_file: str | None = None,
-    stats: int = 0,
-    no_messages: bool = False,
-    legacy_flags: bool = False,
-    config_path: str | None = None,
-    no_config: bool = False,
-    debug_flag: bool = False,
-    trace_flag: bool = False,
-    log_file: str | None = None,
-    version_flag: bool = False,
-    generate: str | None = None,
-) -> None:
+def _pyrg_command(pattern: str | None = None, paths: list[str] | None = None, regexp: str | None = None, e_opt: str | None = None, pattern_file: str | None = None, extensions: list[str] | None = None, types: list[str] | None = None, type_not: list[str] | None = None, type_add: list[str] | None = None, type_clear: list[str] | None = None, type_list: bool = False, ignore_case: bool = False, smart_case: bool = False, case_sensitive: bool = False, fixed_strings: bool = False, word_regexp: bool = False, line_regexp_x: bool = False, invert_match: bool = False, multiline: bool = False, no_unicode: bool = False, crlf: bool = False, pcre2: bool = False, engine: str = "re", only_matching: bool = False, replace: str | None = None, literal_replace: bool = False, replace_from: str | None = None, line_number_flag: bool = True, no_line_number: bool = False, files_with_matches: bool = False, files_without_match: bool = False, count: bool = False, quiet: bool = False, check: bool = False, exit_code: bool = False, json_out: bool = False, json_seq: bool = False, heading_flag: bool = False, no_heading: bool = False, with_filename: bool = False, no_filename: bool = False, column: bool = False, byte_offset: bool = False, null_sep: bool = False, passthru: bool = False, pretty: bool = False, max_columns: int = 0, max_columns_preview: bool = False, stats_only: bool = False, context_separator: str | None = None, field_match_separator: str = ":", field_context_separator: str = "-", after_context: int = 0, before_context: int = 0, context: int | None = None, hidden: bool = False, unrestricted: int = 0, text_flag: bool = False, binary_flag: bool = False, require_git: bool = False, require_clean_git: bool = False, glob_patterns: list[str] | None = None, iglob: list[str] | None = None, glob_case_insensitive: bool = False, exclude: list[str] | None = None, exclude_dirs: list[str] | None = None, max_depth: int | None = None, max_filesize: int = 10000000, max_count: int = 0, no_ignore: bool = False, ignore_file: list[str] | None = None, follow: bool = False, files_from: str | None = None, encoding: str = "utf-8", list_files: bool = False, sort: str = "none", sortr: bool = False, pre_cmd: str | None = None, pre_glob: str | None = None, threads: int = MAX_WORKERS, no_parallel: bool = False, mmap_flag: bool = True, mmap_threshold: int = 1048576, buffer_size: int = 65536, process_lines: bool = False, regex_size_limit: int = 10000000, dfa_size_limit: int = 10000000, in_place: bool = False, dry_run: bool = False, diff: bool = False, backup: str | None = None, backup_dir: str | None = None, undo_journal: str | None = None, undo: bool = False, prompt: bool = False, confirm: bool = False, atomic_write: bool = True, preserve_case: bool = False, upper: bool = False, lower: bool = False, capitalize: bool = False, color: str = "auto", no_color: bool = False, out_file: str | None = None, stats: int = 0, no_messages: bool = False, legacy_flags: bool = False, config_path: str | None = None, no_config: bool = False, debug_flag: bool = False, trace_flag: bool = False, log_file: str | None = None, version_flag: bool = False, generate: str | None = None) -> None:
     """Search FILES for PATTERN.
 
     Recursively search files (default: current directory) for a regular
@@ -2679,21 +1816,8 @@ def _pyrg_command(
         if replace is None and replace_from is None:
             print("error: -W/--in-place requires --replace or --replace-from", file=sys.stderr)
             raise SystemExit(2)
-        if (
-            files_with_matches
-            or files_without_match
-            or count
-            or quiet
-            or json_out
-            or json_seq
-            or passthru
-            or list_files
-            or files_from is not None
-        ):
-            print(
-                "error: --in-place is mutually exclusive with -l/-L/-c/-q/--json/--passthru/--files/--files-from",
-                file=sys.stderr,
-            )
+        if (files_with_matches or files_without_match or count or quiet or json_out or json_seq or passthru or list_files or files_from is not None):
+            print("error: --in-place is mutually exclusive with -l/-L/-c/-q/--json/--passthru/--files/--files-from", file=sys.stderr)
             raise SystemExit(2)
         if prompt and threads > 1:
             print("error: --prompt requires -j 1", file=sys.stderr)
@@ -2755,10 +1879,7 @@ def _pyrg_command(
 
     legacy = legacy_flags
     if not legacy and e_opt is not None:
-        print(
-            "note: -e is --regexp (alias for -r). Use --ext for extensions; --legacy-flags restores old behaviour.",
-            file=sys.stderr,
-        )
+        print("note: -e is --regexp (alias for -r). Use --ext for extensions; --legacy-flags restores old behaviour.", file=sys.stderr)
         if regexp is None:
             regexp = e_opt
     if legacy and e_opt is not None:
@@ -2792,20 +1913,7 @@ def _pyrg_command(
     effective_ignore_case = ignore_case
 
     if not list_files:
-        pattern_str, fixed, effective_ignore_case, pattern_flags = _build_pattern_source(
-            pattern=pattern,
-            regexp=regexp,
-            pattern_file=pattern_file,
-            fixed_strings=fixed_strings,
-            word_regexp=word_regexp,
-            line_regexp=line_regexp_x,
-            smart_case=smart_case,
-            ignore_case=ignore_case,
-            case_sensitive=case_sensitive,
-            multiline=multiline,
-            engine=engine,
-            no_unicode=no_unicode,
-        )
+        pattern_str, fixed, effective_ignore_case, pattern_flags = _build_pattern_source(pattern=pattern, regexp=regexp, pattern_file=pattern_file, fixed_strings=fixed_strings, word_regexp=word_regexp, line_regexp=line_regexp_x, smart_case=smart_case, ignore_case=ignore_case, case_sensitive=case_sensitive, multiline=multiline, engine=engine, no_unicode=no_unicode)
         if fixed_strings:
             pattern_str = None
         elif pattern_str is not None:
@@ -2818,25 +1926,7 @@ def _pyrg_command(
     if sortr and sort != "none":
         pass
 
-    files = _collect_files(
-        paths=effective_paths,
-        extensions=extensions,
-        types=types,
-        type_not=type_not,
-        globs=glob_patterns,
-        iglob=iglob,
-        glob_case_insensitive=glob_case_insensitive,
-        excludes=exclude,
-        exclude_dirs=exclude_dirs,
-        hidden=hidden,
-        max_size=max_filesize,
-        max_depth=max_depth,
-        follow=follow,
-        no_ignore=no_ignore,
-        ignore_files=ignore_file,
-        files_from=files_from,
-        require_git=require_git,
-    )
+    files = _collect_files(paths=effective_paths, extensions=extensions, types=types, type_not=type_not, globs=glob_patterns, iglob=iglob, glob_case_insensitive=glob_case_insensitive, excludes=exclude, exclude_dirs=exclude_dirs, hidden=hidden, max_size=max_filesize, max_depth=max_depth, follow=follow, no_ignore=no_ignore, ignore_files=ignore_file, files_from=files_from, require_git=require_git)
 
     if list_files:
         if sort in ("path",):
@@ -2894,85 +1984,17 @@ def _pyrg_command(
     elif no_filename:
         show_filename_override = False
 
-    render = RenderOptions(
-        show_path_only=files_with_matches,
-        show_count=count,
-        as_json=json_out,
-        as_json_seq=json_seq,
-        show_line_number=line_number_flag,
-        color=use_color,
-        heading=bool(effective_heading),
-        show_filename_override=show_filename_override,
-        column=column,
-        byte_offset=byte_offset,
-        null_sep=null_sep,
-        passthru=passthru,
-        max_columns=max_columns,
-        max_columns_preview=max_columns_preview,
-        context_separator=context_separator or "--",
-        field_match_separator=field_match_separator,
-        field_context_separator=field_context_separator,
-    )
+    render = RenderOptions(show_path_only=files_with_matches, show_count=count, as_json=json_out, as_json_seq=json_seq, show_line_number=line_number_flag, color=use_color, heading=bool(effective_heading), show_filename_override=show_filename_override, column=column, byte_offset=byte_offset, null_sep=null_sep, passthru=passthru, max_columns=max_columns, max_columns_preview=max_columns_preview, context_separator=context_separator or "--", field_match_separator=field_match_separator, field_context_separator=field_context_separator)
 
     if quiet or check or stats_only:
-        any_match = _search_quiet(
-            files,
-            Path.cwd(),
-            compiled,
-            pattern_str,
-            pattern_flags,
-            engine,
-            fixed,
-            effective_ignore_case,
-            no_unicode,
-            invert_match,
-            multiline,
-            encoding,
-            text_mode,
-            mmap_flag,
-            mmap_threshold,
-            buffer_size,
-            threads,
-        )
+        any_match = _search_quiet(files, Path.cwd(), compiled, pattern_str, pattern_flags, engine, fixed, effective_ignore_case, no_unicode, invert_match, multiline, encoding, text_mode, mmap_flag, mmap_threshold, buffer_size, threads)
         if should_close:
             out_fh.close()
         exit_no_match = 1 if (check or exit_code or quiet) else 0
         raise SystemExit(0 if any_match else exit_no_match)
 
     t0 = time.monotonic()
-    base_job = Job(
-        path="",
-        cwd=str(Path.cwd()),
-        compiled=compiled,
-        pattern_str=pattern_str,
-        engine=engine,
-        flags=pattern_flags,
-        fixed=fixed,
-        ignore_case=effective_ignore_case,
-        no_unicode=no_unicode,
-        invert=invert_match,
-        before=before_context,
-        after=after_context,
-        max_count=max_count,
-        multiline=multiline and not invert_match,
-        encoding=encoding,
-        replace=resolved_replace,
-        only_matching=only_matching,
-        crlf=crlf,
-        literal_replace=literal_replace,
-        preserve_case=preserve_case,
-        case_mode=case_mode,
-        text_mode=text_mode,
-        use_mmap=mmap_flag,
-        mmap_threshold=mmap_threshold,
-        buffer_size=buffer_size,
-        process_lines=process_lines,
-        in_place=in_place,
-        record_context=bool(json_out or json_seq or byte_offset or column),
-        byte_offset=byte_offset,
-        pre_cmd=pre_cmd,
-        pre_glob=pre_glob,
-    )
+    base_job = Job(path="", cwd=str(Path.cwd()), compiled=compiled, pattern_str=pattern_str, engine=engine, flags=pattern_flags, fixed=fixed, ignore_case=effective_ignore_case, no_unicode=no_unicode, invert=invert_match, before=before_context, after=after_context, max_count=max_count, multiline=multiline and not invert_match, encoding=encoding, replace=resolved_replace, only_matching=only_matching, crlf=crlf, literal_replace=literal_replace, preserve_case=preserve_case, case_mode=case_mode, text_mode=text_mode, use_mmap=mmap_flag, mmap_threshold=mmap_threshold, buffer_size=buffer_size, process_lines=process_lines, in_place=in_place, record_context=bool(json_out or json_seq or byte_offset or column), byte_offset=byte_offset, pre_cmd=pre_cmd, pre_glob=pre_glob)
     jobs = [dc_replace(base_job, path=str(p)) for p in files]
 
     files_searched = 0
@@ -3118,12 +2140,7 @@ def _pyrg_command(
 
     elapsed = time.monotonic() - t0
     if stats > 0 or stats_only:
-        parts = [
-            f"{files_searched} files searched",
-            f"{files_matched} matched",
-            f"{total_matches} matches",
-            f"{elapsed:.2f}s",
-        ]
+        parts = [f"{files_searched} files searched", f"{files_matched} matched", f"{total_matches} matches", f"{elapsed:.2f}s"]
         if files_errored:
             parts.append(f"{files_errored} errors")
         print(", ".join(parts), file=sys.stderr)
@@ -3135,21 +2152,7 @@ def _pyrg_command(
     raise SystemExit(0 if any_match else exit_no_match)
 
 
-def _build_pattern_source(
-    *,
-    pattern: str | None,
-    regexp: str | None,
-    pattern_file: str | None,
-    fixed_strings: bool,
-    word_regexp: bool,
-    line_regexp: bool,
-    smart_case: bool,
-    ignore_case: bool,
-    case_sensitive: bool,
-    multiline: bool,
-    engine: str,
-    no_unicode: bool,
-) -> tuple[str | None, str, bool, int]:
+def _build_pattern_source(*, pattern: str | None, regexp: str | None, pattern_file: str | None, fixed_strings: bool, word_regexp: bool, line_regexp: bool, smart_case: bool, ignore_case: bool, case_sensitive: bool, multiline: bool, engine: str, no_unicode: bool) -> tuple[str | None, str, bool, int]:
     if pattern_file is not None:
         pats = _read_pattern_file(pattern_file)
         if not pats:

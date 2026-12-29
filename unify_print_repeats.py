@@ -39,6 +39,7 @@ from typing import Final, Optional
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
+# fmt: off
 
 
 class C:
@@ -201,15 +202,7 @@ def process_file(path: Path, target_n: int) -> FileReport:
     old_lines = content.splitlines()
     new_lines = new_content.splitlines()
     for line_number, n_value, char in transformer.matches:
-        report.matches.append(
-            Match(
-                line_number=line_number,
-                original_line=old_lines[line_number - 1] if line_number <= len(old_lines) else "",
-                new_line=new_lines[line_number - 1] if line_number <= len(new_lines) else "",
-                n_value=n_value,
-                char=char,
-            )
-        )
+        report.matches.append(Match(line_number=line_number, original_line=old_lines[line_number - 1] if line_number <= len(old_lines) else "", new_line=new_lines[line_number - 1] if line_number <= len(new_lines) else "", n_value=n_value, char=char))
     return report
 
 
@@ -250,9 +243,7 @@ def resolve_backup_files(paths: list[Path], recursive: bool) -> list[Path]:
     return sorted(found)
 
 
-def process_files(
-    files: list[Path], target_n: int, workers: int, show_progress: bool
-) -> tuple[list[FileReport], list[FileReport]]:
+def process_files(files: list[Path], target_n: int, workers: int, show_progress: bool) -> tuple[list[FileReport], list[FileReport]]:
     """Process files in parallel. Returns (reports_with_matches, errors)."""
     reports: list[FileReport] = []
     errors: list[FileReport] = []
@@ -269,13 +260,7 @@ def process_files(
         with ProcessPoolExecutor(max_workers=workers) as executor:
             futures = {executor.submit(process_file, f, target_n): f for f in files}
             if show_progress:
-                progress = Progress(
-                    SpinnerColumn(),
-                    TextColumn("[bold blue]{task.description}"),
-                    BarColumn(),
-                    TaskProgressColumn(),
-                    TimeElapsedColumn(),
-                )
+                progress = Progress(SpinnerColumn(), TextColumn("[bold blue]{task.description}"), BarColumn(), TaskProgressColumn(), TimeElapsedColumn())
                 with progress:
                     task = progress.add_task(f"Processing {len(files)} files ({workers} workers)", total=len(files))
                     for future in as_completed(futures):
@@ -298,13 +283,7 @@ def process_files(
 
 def colored_diff(old: str, new: str, path: Path) -> str:
     """Generate a colored unified diff between old and new content."""
-    diff = difflib.unified_diff(
-        old.splitlines(keepends=True),
-        new.splitlines(keepends=True),
-        fromfile=f"a/{path.name}",
-        tofile=f"b/{path.name}",
-        lineterm="",
-    )
+    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{path.name}", tofile=f"b/{path.name}", lineterm="")
     out: list[str] = []
     for line in diff:
         if line.startswith(("---", "+++")):
@@ -337,59 +316,19 @@ def undo_backup(backup: Path) -> bool:
 
 def main(argv: Optional[list[str]] = None) -> int:
     terminal_width = detect_terminal_width()
-    parser = argparse.ArgumentParser(
-        description='Unify print("char" * N) repetition counts to a target N in .py files (LibCST-based).',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "Examples:\n"
-            "  %(prog)s                          # Recursively scan current directory (dry-run)\n"
-            "  %(prog)s foo.py bar/              # Process a specific file and directory\n"
-            "  %(prog)s --write src/             # Apply changes in place\n"
-            "  %(prog)s --write --backup .       # Backup, then apply changes\n"
-            "  %(prog)s --diff tests/            # Show colored diff of changes\n"
-            "  %(prog)s --check src/             # CI mode: exit 1 if changes needed\n"
-            "  %(prog)s --undo src/              # Restore .bak files under src/\n"
-            "  %(prog)s --target 60 foo.py       # Use a different target N\n"
-            "  %(prog)s --no-recursive logs/     # Non-recursive directory scan\n"
-            "  %(prog)s -j 8 src/                # Use 8 parallel workers"
-        ),
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        help="Files or directories to process. Defaults to the current directory, scanned recursively.",
-    )
+    parser = argparse.ArgumentParser(description='Unify print("char" * N) repetition counts to a target N in .py files (LibCST-based).', formatter_class=argparse.RawDescriptionHelpFormatter, epilog=("Examples:\n" "  %(prog)s                          # Recursively scan current directory (dry-run)\n" "  %(prog)s foo.py bar/              # Process a specific file and directory\n" "  %(prog)s --write src/             # Apply changes in place\n" "  %(prog)s --write --backup .       # Backup, then apply changes\n" "  %(prog)s --diff tests/            # Show colored diff of changes\n" "  %(prog)s --check src/             # CI mode: exit 1 if changes needed\n" "  %(prog)s --undo src/              # Restore .bak files under src/\n" "  %(prog)s --target 60 foo.py       # Use a different target N\n" "  %(prog)s --no-recursive logs/     # Non-recursive directory scan\n" "  %(prog)s -j 8 src/                # Use 8 parallel workers"))
+    parser.add_argument("paths", nargs="*", type=Path, help="Files or directories to process. Defaults to the current directory, scanned recursively.")
     parser.add_argument("--write", action="store_true", help="Apply changes in place (default is dry-run).")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Show what would change without writing (default behavior)."
-    )
-    parser.add_argument(
-        "--check", action="store_true", help="Exit with code 1 if changes are needed or errors occurred (CI-friendly)."
-    )
+    parser.add_argument("--dry-run", action="store_true", help="Show what would change without writing (default behavior).")
+    parser.add_argument("--check", action="store_true", help="Exit with code 1 if changes are needed or errors occurred (CI-friendly).")
     parser.add_argument("--backup", action="store_true", help="Create .bak backups before modifying files.")
     parser.add_argument("--undo", action="store_true", help="Restore files from .bak backups and remove them.")
     parser.add_argument("--diff", action="store_true", help="Show a colored diff of proposed changes.")
-    parser.add_argument(
-        "--target",
-        type=int,
-        default=terminal_width,
-        help=f"Target repetition count N (default: current terminal width = {terminal_width} columns).",
-    )
-    parser.add_argument(
-        "--no-recursive", action="store_true", help="Do not recurse into subdirectories when scanning directories."
-    )
-    parser.add_argument(
-        "--workers",
-        "-j",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help=f"Number of parallel worker processes (default: {DEFAULT_WORKERS}).",
-    )
+    parser.add_argument("--target", type=int, default=terminal_width, help=f"Target repetition count N (default: current terminal width = {terminal_width} columns).")
+    parser.add_argument("--no-recursive", action="store_true", help="Do not recurse into subdirectories when scanning directories.")
+    parser.add_argument("--workers", "-j", type=int, default=DEFAULT_WORKERS, help=f"Number of parallel worker processes (default: {DEFAULT_WORKERS}).")
     parser.add_argument("--list", "-l", action="store_true", help="Only list files that would be changed.")
-    parser.add_argument(
-        "--quiet", "-q", action="store_true", help="Suppress non-essential output, including the progress bar."
-    )
+    parser.add_argument("--quiet", "-q", action="store_true", help="Suppress non-essential output, including the progress bar.")
 
     args = parser.parse_args(argv)
     input_paths = args.paths if args.paths else [Path.cwd()]
@@ -441,9 +380,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     # --- --check: CI mode ---
     if args.check:
         if not args.quiet:
-            print(
-                f"{C.YELLOW}Found {total_matches} pattern(s) in {len(reports)} file(s) needing update to N={args.target}.{C.RESET}"
-            )
+            print(f"{C.YELLOW}Found {total_matches} pattern(s) in {len(reports)} file(s) needing update to N={args.target}.{C.RESET}")
         return 1
 
     # --- --list: just list files ---
@@ -486,9 +423,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not args.quiet:
             print(f"\n{C.BLUE}Updated {written} file(s); {total_matches} pattern(s) now use N={args.target}.{C.RESET}")
     elif not args.quiet:
-        print(
-            f"\n{C.YELLOW}Dry-run: {total_matches} pattern(s) in {len(reports)} file(s) would be changed to N={args.target}.{C.RESET}"
-        )
+        print(f"\n{C.YELLOW}Dry-run: {total_matches} pattern(s) in {len(reports)} file(s) would be changed to N={args.target}.{C.RESET}")
         print(f"{C.DIM}Re-run with --write to apply changes.{C.RESET}")
 
     return 0

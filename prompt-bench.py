@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+# fmt: off
 
 try:
     import httpx
@@ -113,23 +114,14 @@ def hardware_info() -> dict[str, Any]:
             fields = [part.strip() for part in line.split(",")]
             if len(fields) >= 3:
                 try:
-                    gpus.append({
-                        "name": fields[0],
-                        "total_bytes": int(fields[1]) * 1024 * 1024,
-                        "used_bytes": int(fields[2]) * 1024 * 1024,
-                    })
+                    gpus.append({"name": fields[0], "total_bytes": int(fields[1]) * 1024 * 1024, "used_bytes": int(fields[2]) * 1024 * 1024})
                 except ValueError:
                     continue
 
     cpu = call_command(["bash", "-lc", "grep -m1 'model name' /proc/cpuinfo"])
     if cpu:
         cpu = cpu.split(":", 1)[-1].strip()
-    return {
-        "cpu": cpu or os.environ.get("PROCESSOR_IDENTIFIER", "unknown CPU"),
-        "ram_bytes": ram,
-        "gpus": gpus,
-        "detector": "nvidia-smi" if gpus else "CPU / GPU not detected",
-    }
+    return {"cpu": cpu or os.environ.get("PROCESSOR_IDENTIFIER", "unknown CPU"), "ram_bytes": ram, "gpus": gpus, "detector": "nvidia-smi" if gpus else "CPU / GPU not detected"}
 
 
 @dataclass
@@ -161,14 +153,7 @@ class OllamaBackend(Backend):
 
     def installed_models(self) -> list[Model]:
         data = self._json("GET", "/api/tags")
-        return [
-            Model(
-                name=item.get("name") or item.get("model", "unknown"),
-                size_bytes=item.get("size"),
-                digest=item.get("digest"),
-            )
-            for item in data.get("models", [])
-        ]
+        return [Model(name=item.get("name") or item.get("model", "unknown"), size_bytes=item.get("size"), digest=item.get("digest")) for item in data.get("models", [])]
 
     def metadata(self, model: str) -> Model:
         known = next((m for m in self.installed_models() if m.name == model), None)
@@ -188,12 +173,7 @@ class OllamaBackend(Backend):
         return known
 
     def generate(self, model: str, prompt: str, context: int) -> dict[str, Any]:
-        payload = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": True,
-            "options": {"temperature": 0, "seed": 42, "num_ctx": context},
-        }
+        payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True, "options": {"temperature": 0, "seed": 42, "num_ctx": context}}
         started = time.perf_counter()
         first_token_at: float | None = None
         final: dict[str, Any] = {}
@@ -221,22 +201,8 @@ class OllamaBackend(Backend):
         ended = time.perf_counter()
         eval_count = final.get("eval_count")
         eval_duration = final.get("eval_duration")  # Ollama reports nanoseconds.
-        server_tps = (
-            eval_count / (eval_duration / 1e9)
-            if isinstance(eval_count, (int, float)) and isinstance(eval_duration, (int, float)) and eval_duration > 0
-            else None
-        )
-        return {
-            "text": "".join(chunks),
-            "ttft_seconds": (first_token_at - started if first_token_at is not None else None),
-            "wall_seconds": ended - started,
-            "tokens": eval_count,
-            "tokens_per_second": server_tps,
-            "throughput_source": "Ollama eval_count/eval_duration" if server_tps is not None else "unavailable",
-            "load_seconds": (
-                final.get("load_duration", 0) / 1e9 if isinstance(final.get("load_duration"), (int, float)) else None
-            ),
-        }
+        server_tps = (eval_count / (eval_duration / 1e9) if isinstance(eval_count, (int, float)) and isinstance(eval_duration, (int, float)) and eval_duration > 0 else None)
+        return {"text": "".join(chunks), "ttft_seconds": (first_token_at - started if first_token_at is not None else None), "wall_seconds": ended - started, "tokens": eval_count, "tokens_per_second": server_tps, "throughput_source": "Ollama eval_count/eval_duration" if server_tps is not None else "unavailable", "load_seconds": (final.get("load_duration", 0) / 1e9 if isinstance(final.get("load_duration"), (int, float)) else None)}
 
 
 class OpenAIBackend(Backend):
@@ -253,15 +219,7 @@ class OpenAIBackend(Backend):
 
     def generate(self, model: str, prompt: str, context: int) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        payload = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": True,
-            "stream_options": {"include_usage": True},
-            "temperature": 0,
-            "seed": 42,
-            "max_tokens": min(context, 4096),
-        }
+        payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True, "stream_options": {"include_usage": True}, "temperature": 0, "seed": 42, "max_tokens": min(context, 4096)}
         started = time.perf_counter()
         first_token_at: float | None = None
         token_count: int | None = None
@@ -292,15 +250,7 @@ class OpenAIBackend(Backend):
         ended = time.perf_counter()
         elapsed = ended - started
         tps = token_count / elapsed if token_count is not None and elapsed > 0 else None
-        return {
-            "text": "".join(chunks),
-            "ttft_seconds": (first_token_at - started if first_token_at is not None else None),
-            "wall_seconds": elapsed,
-            "tokens": token_count,
-            "tokens_per_second": tps,
-            "throughput_source": "client wall clock (includes network)" if tps is not None else "unavailable",
-            "load_seconds": None,
-        }
+        return {"text": "".join(chunks), "ttft_seconds": (first_token_at - started if first_token_at is not None else None), "wall_seconds": elapsed, "tokens": token_count, "tokens_per_second": tps, "throughput_source": "client wall clock (includes network)" if tps is not None else "unavailable", "load_seconds": None}
 
 
 class Backends:
@@ -378,16 +328,8 @@ def gpu_memory() -> tuple[int | None, int | None]:
     return gpu["total_bytes"], gpu["used_bytes"]
 
 
-def run_one(
-    model: str, backend: Backend, prompt: str, context: int, runs: int, hardware: dict[str, Any]
-) -> dict[str, Any]:
-    record: dict[str, Any] = {
-        "model": model,
-        "context": context,
-        "runs": [],
-        "status": "ok",
-        "backend": "ollama" if isinstance(backend, OllamaBackend) else "openai-compatible",
-    }
+def run_one(model: str, backend: Backend, prompt: str, context: int, runs: int, hardware: dict[str, Any]) -> dict[str, Any]:
+    record: dict[str, Any] = {"model": model, "context": context, "runs": [], "status": "ok", "backend": "ollama" if isinstance(backend, OllamaBackend) else "openai-compatible"}
     try:
         metadata = backend.metadata(model)
         record["size_bytes"] = metadata.size_bytes
@@ -425,42 +367,20 @@ def run_one(
             _, after_used = gpu_memory()
             result["run_number"] = index + 1
             result["phase"] = "cold" if index == 0 else "warm"
-            result["vram_delta_bytes"] = (
-                after_used - before_used if before_used is not None and after_used is not None else None
-            )
+            result["vram_delta_bytes"] = (after_used - before_used if before_used is not None and after_used is not None else None)
             record["runs"].append(result)
     except (httpx.HTTPError, ValueError, RuntimeError) as exc:
         record.update(status="error", error=str(exc))
 
     successful = record["runs"]
-    record["summary"] = {
-        "ttft_seconds": median_spread([x["ttft_seconds"] for x in successful if x.get("ttft_seconds") is not None]),
-        "tokens_per_second": median_spread([
-            x["tokens_per_second"] for x in successful if x.get("tokens_per_second") is not None
-        ]),
-        "cold_load_seconds": next(
-            (
-                x.get("load_seconds")
-                for x in successful
-                if x.get("phase") == "cold" and x.get("load_seconds") is not None
-            ),
-            None,
-        ),
-        "throughput_source": next(
-            (x.get("throughput_source") for x in successful if x.get("throughput_source") != "unavailable"),
-            "unavailable",
-        ),
-    }
+    record["summary"] = {"ttft_seconds": median_spread([x["ttft_seconds"] for x in successful if x.get("ttft_seconds") is not None]), "tokens_per_second": median_spread([x["tokens_per_second"] for x in successful if x.get("tokens_per_second") is not None]), "cold_load_seconds": next((x.get("load_seconds") for x in successful if x.get("phase") == "cold" and x.get("load_seconds") is not None), None), "throughput_source": next((x.get("throughput_source") for x in successful if x.get("throughput_source") != "unavailable"), "unavailable")}
     return record
 
 
 def format_table(headers: list[str], rows: list[list[Any]]) -> str:
     string_rows = [[str(value) for value in row] for row in rows]
     widths = [max(len(headers[i]), *(len(row[i]) for row in string_rows)) for i in range(len(headers))]
-    lines = [
-        "  ".join(headers[i].ljust(widths[i]) for i in range(len(headers))),
-        "  ".join("-" * widths[i] for i in range(len(headers))),
-    ]
+    lines = ["  ".join(headers[i].ljust(widths[i]) for i in range(len(headers))), "  ".join("-" * widths[i] for i in range(len(headers)))]
     lines.extend("  ".join(row[i].ljust(widths[i]) for i in range(len(headers))) for row in string_rows)
     return "\n".join(lines)
 
@@ -475,16 +395,7 @@ def display_run_records(records: list[dict[str, Any]]) -> None:
         tps = summary.get("tokens_per_second", "—")
         size = human_size(item.get("size_bytes"))
         estimate = human_size(item.get("estimated_memory_bytes"))
-        rows.append([
-            item["model"],
-            size,
-            ttft,
-            tps,
-            estimate,
-            str(item.get("context", "—")),
-            item.get("status", "—"),
-            item.get("error", "")[:45],
-        ])
+        rows.append([item["model"], size, ttft, tps, estimate, str(item.get("context", "—")), item.get("status", "—"), item.get("error", "")[:45]])
     print(format_table(["MODEL", "SIZE", "TTFT", "tok/s (median ± IQR)", "MEM EST.", "CTX", "STATUS", "NOTE"], rows))
 
 
@@ -507,11 +418,7 @@ def command_list(args: argparse.Namespace, backends: Backends) -> int:
     if not models:
         print("No Ollama models found.")
         return 0
-    print(
-        format_table(
-            ["MODEL", "SIZE", "DIGEST"], [[m.name, human_size(m.size_bytes), (m.digest or "—")[:20]] for m in models]
-        )
-    )
+    print(format_table(["MODEL", "SIZE", "DIGEST"], [[m.name, human_size(m.size_bytes), (m.digest or "—")[:20]] for m in models]))
     return 0
 
 
@@ -531,18 +438,7 @@ def command_run(args: argparse.Namespace, backends: Backends) -> int:
         print(f"Could not resolve models: {exc}", file=sys.stderr)
         return 1
 
-    report: dict[str, Any] = {
-        "tool": "model-bench",
-        "version": 1,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "context": args.context,
-        "runs_per_model": args.runs,
-        "temperature": 0,
-        "seed": 42,
-        "hardware": hw,
-        "prompt_file": args.prompt_file,
-        "models": [],
-    }
+    report: dict[str, Any] = {"tool": "model-bench", "version": 1, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "context": args.context, "runs_per_model": args.runs, "temperature": 0, "seed": 42, "hardware": hw, "prompt_file": args.prompt_file, "models": []}
     try:
         for model, backend, _ in selected:
             print(f"Benchmarking {model} ...", file=sys.stderr)
@@ -692,24 +588,8 @@ def command_compare(args: argparse.Namespace, backends: Backends) -> int:
 
     ranking = bradley_terry(names, votes)
     print("\nBradley–Terry relative strengths (not absolute quality scores):")
-    print(
-        format_table(
-            ["RANK", "MODEL", "RELATIVE STRENGTH"],
-            [[index, name, f"{score:.3f}"] for index, (name, score) in enumerate(ranking.items(), 1)],
-        )
-    )
-    report = {
-        "tool": "model-bench",
-        "kind": "blind-pairwise-comparison",
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "context": args.context,
-        "seed": args.seed,
-        "models": names,
-        "cases": [name for name, _ in cases],
-        "votes": votes,
-        "bradley_terry": ranking,
-        "note": "Relative human preference estimate; not an absolute benchmark.",
-    }
+    print(format_table(["RANK", "MODEL", "RELATIVE STRENGTH"], [[index, name, f"{score:.3f}"] for index, (name, score) in enumerate(ranking.items(), 1)]))
+    report = {"tool": "model-bench", "kind": "blind-pairwise-comparison", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "context": args.context, "seed": args.seed, "models": names, "cases": [name for name, _ in cases], "votes": votes, "bradley_terry": ranking, "note": "Relative human preference estimate; not an absolute benchmark."}
     save_report(report, Path(args.out))
     return 0
 
@@ -738,9 +618,7 @@ def command_report(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="model-bench", description="Measure local model fit, latency, throughput, and preference."
-    )
+    parser = argparse.ArgumentParser(prog="model-bench", description="Measure local model fit, latency, throughput, and preference.")
     parser.add_argument("-o", "--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument("-O", "--openai-url", default=DEFAULT_OPENAI_URL)
     parser.add_argument("-t", "--timeout", type=float, default=300.0)

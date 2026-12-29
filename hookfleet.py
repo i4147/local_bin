@@ -33,6 +33,7 @@ import tomllib
 from typing import Any
 import urllib.error
 import urllib.request
+# fmt: off
 
 try:
     from ruamel.yaml import YAML
@@ -42,18 +43,7 @@ except ImportError:
     raise SystemExit(2)
 
 CONFIG_NAME: str = ".pre-commit-config.yaml"
-SKIP_DIRS: set[str] = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".venv",
-    "venv",
-    "node_modules",
-    "__pycache__",
-    ".tox",
-    ".mypy_cache",
-    ".ruff_cache",
-}
+SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", ".tox", ".mypy_cache", ".ruff_cache"}
 
 
 @dataclass(frozen=True)
@@ -201,9 +191,7 @@ def load_policy(root: Path) -> dict[str, Any]:
     return hooks if isinstance(hooks, dict) else {}
 
 
-def compare(
-    path: Path, document: dict[str, Any], baseline_hooks: list[Hook], policy: dict[str, Any] | None = None
-) -> list[Finding]:
+def compare(path: Path, document: dict[str, Any], baseline_hooks: list[Hook], policy: dict[str, Any] | None = None) -> list[Finding]:
     local = {hook.key: hook for hook in extract_hooks(document)}
     baseline = {hook.key: hook for hook in baseline_hooks}
     findings: list[Finding] = []
@@ -214,27 +202,9 @@ def compare(
         if actual is None:
             findings.append(Finding(path_string, "missing", *key, "Hook is missing", baseline_rev=expected.rev))
         elif actual.rev != expected.rev:
-            findings.append(
-                Finding(
-                    path_string,
-                    "drifted",
-                    *key,
-                    f"Revision differs (baseline {expected.rev!r}, local {actual.rev!r})",
-                    baseline_rev=expected.rev,
-                    local_rev=actual.rev,
-                )
-            )
+            findings.append(Finding(path_string, "drifted", *key, f"Revision differs (baseline {expected.rev!r}, local {actual.rev!r})", baseline_rev=expected.rev, local_rev=actual.rev))
         elif actual.details != expected.details:
-            findings.append(
-                Finding(
-                    path_string,
-                    "drifted",
-                    *key,
-                    "Hook configuration differs",
-                    baseline_rev=expected.rev,
-                    local_rev=actual.rev,
-                )
-            )
+            findings.append(Finding(path_string, "drifted", *key, "Hook configuration differs", baseline_rev=expected.rev, local_rev=actual.rev))
 
     for key, actual in sorted(local.items()):
         if key not in baseline:
@@ -253,24 +223,13 @@ def compare(
             findings.append(Finding(path_string, "required", "*", str(hook_id), "Required hook is missing"))
         if rules.get("forbidden") and matches:
             for hook in matches:
-                findings.append(
-                    Finding(path_string, "forbidden", hook.repo, hook.hook_id, "Hook is forbidden", local_rev=hook.rev)
-                )
+                findings.append(Finding(path_string, "forbidden", hook.repo, hook.hook_id, "Hook is forbidden", local_rev=hook.rev))
         allowed = rules.get("allowed_revs")
         if allowed is not None:
             allowed_revs = {str(rev) for rev in allowed}
             for hook in matches:
                 if hook.rev is not None and hook.rev not in allowed_revs:
-                    findings.append(
-                        Finding(
-                            path_string,
-                            "stale-rev",
-                            hook.repo,
-                            hook.hook_id,
-                            f"Revision {hook.rev!r} is not in allowed_revs",
-                            local_rev=hook.rev,
-                        )
-                    )
+                    findings.append(Finding(path_string, "stale-rev", hook.repo, hook.hook_id, f"Revision {hook.rev!r} is not in allowed_revs", local_rev=hook.rev))
 
     return findings
 
@@ -297,9 +256,7 @@ def _merge_mapping(existing: Any, desired: Any) -> Any:
     return existing
 
 
-def merge_config(
-    target: dict[str, Any], baseline: dict[str, Any], prune: bool = False
-) -> tuple[dict[str, Any], list[str]]:
+def merge_config(target: dict[str, Any], baseline: dict[str, Any], prune: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Apply baseline-managed hooks while retaining local hooks and, by default, extras."""
     target_repos = target.setdefault("repos", CommentedSeq())
     baseline_repos = baseline.get("repos", [])
@@ -313,11 +270,7 @@ def merge_config(
     # Always preserve local entries. The baseline must not overwrite user scripts.
     for entry in target_repos:
         if isinstance(entry, dict) and entry.get("repo") == "local":
-            warnings.extend(
-                f"preserved local hook {hook.get('id', '<unknown>')}"
-                for hook in entry.get("hooks", [])
-                if isinstance(hook, dict)
-            )
+            warnings.extend(f"preserved local hook {hook.get('id', '<unknown>')}" for hook in entry.get("hooks", []) if isinstance(hook, dict))
 
     for repo_name, desired_repo in baseline_by_repo.items():
         if repo_name == "local":
@@ -334,14 +287,8 @@ def merge_config(
         if not isinstance(desired_hooks, list):
             desired_hooks = []
 
-        existing_by_id = {
-            str(hook.get("id")): hook
-            for hook in existing_hooks
-            if isinstance(hook, dict) and hook.get("id") is not None
-        }
-        desired_ids = {
-            str(hook.get("id")) for hook in desired_hooks if isinstance(hook, dict) and hook.get("id") is not None
-        }
+        existing_by_id = {str(hook.get("id")): hook for hook in existing_hooks if isinstance(hook, dict) and hook.get("id") is not None}
+        desired_ids = {str(hook.get("id")) for hook in desired_hooks if isinstance(hook, dict) and hook.get("id") is not None}
         merged_hooks: list[Any] = []
 
         for desired_hook in desired_hooks:
@@ -427,9 +374,7 @@ def pin_config(document: dict[str, Any], hook_id: str, rev: str) -> int:
     for repo_entry in document.get("repos", []):
         if not isinstance(repo_entry, dict) or repo_entry.get("repo") == "local":
             continue
-        matching = any(
-            isinstance(hook, dict) and str(hook.get("id", "")) == hook_id for hook in repo_entry.get("hooks", [])
-        )
+        matching = any(isinstance(hook, dict) and str(hook.get("id", "")) == hook_id for hook in repo_entry.get("hooks", []))
         if matching and repo_entry.get("rev") != rev:
             repo_entry["rev"] = rev
             changed += 1
@@ -452,9 +397,7 @@ def run_precommit(path: Path, autoupdate: bool) -> list[str]:
     for args in commands:
         label = " ".join(["pre-commit", *args])
         try:
-            result = subprocess.run(
-                [executable, *args], cwd=path.parent, capture_output=True, text=True, timeout=300, check=False
-            )
+            result = subprocess.run([executable, *args], cwd=path.parent, capture_output=True, text=True, timeout=300, check=False)
         except subprocess.TimeoutExpired:
             problems.append(f"{label} timed out")
             continue
@@ -486,24 +429,14 @@ def format_findings(findings: list[Finding], output_format: str) -> str:
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "-r", "--root", type=Path, default=Path.cwd(), help="directory to scan (default: current directory)"
-    )
-    parser.add_argument(
-        "-b",
-        "--baseline",
-        help="baseline YAML path or HTTP(S) URL (default: .pre-commit-config.yaml in the current directory)",
-    )
+    parser.add_argument("-r", "--root", type=Path, default=Path.cwd(), help="directory to scan (default: current directory)")
+    parser.add_argument("-b", "--baseline", help="baseline YAML path or HTTP(S) URL (default: .pre-commit-config.yaml in the current directory)")
     parser.add_argument("-d", "--depth", type=int, default=8, help="maximum discovery depth")
-    parser.add_argument(
-        "-f", "--follow", action="store_true", help="follow symlinked directories and include symlinked configs"
-    )
+    parser.add_argument("-f", "--follow", action="store_true", help="follow symlinked directories and include symlinked configs")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="hookfleet", description="Manage pre-commit hooks across multiple repositories."
-    )
+    parser = argparse.ArgumentParser(prog="hookfleet", description="Manage pre-commit hooks across multiple repositories.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     scan_parser = subparsers.add_parser("scan", help="list discovered configs and hooks")
@@ -522,12 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     sync_parser.add_argument("-a", "--all", action="store_true", help="sync every discovered repository")
     sync_parser.add_argument("-y", "--yes", action="store_true", help="write changes (default is dry-run)")
     sync_parser.add_argument("-p", "--prune", action="store_true", help="remove extra non-local hooks/repos")
-    sync_parser.add_argument(
-        "-n",
-        "--no-autoupdate",
-        action="store_true",
-        help="skip pre-commit autoupdate after writing (install-hooks still runs)",
-    )
+    sync_parser.add_argument("-n", "--no-autoupdate", action="store_true", help="skip pre-commit autoupdate after writing (install-hooks still runs)")
 
     pin_parser = subparsers.add_parser("pin", help="pin a hook revision across repositories")
     add_common_options(pin_parser)
@@ -570,14 +498,7 @@ def main(argv: list[str] | None = None) -> int:
                     findings.append(Finding(str(path), "error", "*", "*", str(exc)))
             print(f"Baseline: {baseline_label}")
             print(format_findings(findings, args.format))
-            return (
-                1
-                if any(
-                    item.kind in {"error", "missing", "drifted", "forbidden", "required", "stale-rev"}
-                    for item in findings
-                )
-                else 0
-            )
+            return (1 if any(item.kind in {"error", "missing", "drifted", "forbidden", "required", "stale-rev"} for item in findings) else 0)
 
         if args.command == "sync":
             baseline, baseline_label = load_baseline(args.baseline, Path.cwd())
@@ -618,10 +539,7 @@ def main(argv: list[str] | None = None) -> int:
                 for entry in document.get("repos", []):
                     if not isinstance(entry, dict) or entry.get("repo") == "local":
                         continue
-                    if any(
-                        isinstance(hook, dict) and str(hook.get("id", "")) == args.hook
-                        for hook in entry.get("hooks", [])
-                    ):
+                    if any(isinstance(hook, dict) and str(hook.get("id", "")) == args.hook for hook in entry.get("hooks", [])):
                         remote = str(entry.get("repo", ""))
                         candidates.setdefault(remote, []).append(path)
 

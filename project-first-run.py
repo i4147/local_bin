@@ -23,33 +23,13 @@ import socket
 import sys
 import tomllib
 from typing import Any
+# fmt: off
 
-SKIP_DIRS: set[str] = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".venv",
-    "venv",
-    "env",
-    "__pycache__",
-    "node_modules",
-    ".tox",
-    ".mypy_cache",
-    ".pytest_cache",
-    "dist",
-    "build",
-}
+SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__", "node_modules", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build"}
 MAX_READ_BYTES: int = 1_000_000
 MAX_SCAN_FILES: int = 5_000
 
-LOCKFILES: dict[str, str] = {
-    "uv.lock": "uv",
-    "poetry.lock": "poetry",
-    "Pipfile.lock": "pipenv",
-    "pdm.lock": "pdm",
-    "conda-lock.yml": "conda-lock",
-    "environment.yml": "conda",
-}
+LOCKFILES: dict[str, str] = {"uv.lock": "uv", "poetry.lock": "poetry", "Pipfile.lock": "pipenv", "pdm.lock": "pdm", "conda-lock.yml": "conda-lock", "environment.yml": "conda"}
 
 
 def read_text(path: Path) -> str:
@@ -132,9 +112,7 @@ def dependency_names(data: dict[str, Any], root: Path) -> set[str]:
         for section in ("dependencies", "dev-dependencies"):
             deps = poetry.get(section, {})
             if isinstance(deps, dict):
-                names.update(
-                    str(name).lower().replace("-", "_").replace(".", "_") for name in deps if name.lower() != "python"
-                )
+                names.update(str(name).lower().replace("-", "_").replace(".", "_") for name in deps if name.lower() != "python")
     return names | requirement_names(root)
 
 
@@ -150,10 +128,7 @@ def env_var_names(root: Path) -> tuple[set[str], set[str]]:
                 if match:
                     example_names.add(match.group(1))
 
-    env_pattern = re.compile(
-        r"""(?:os\.)?environ\s*(?:\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])"""
-        r"""|(?:os\.)?environ\.get\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]"""
-    )
+    env_pattern = re.compile(r"""(?:os\.)?environ\s*(?:\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])""" r"""|(?:os\.)?environ\.get\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
     for path in walk_files(root, suffixes={".py"}):
         source = read_text(path)
         # AST parsing is used only to validate Python syntax; no code is executed.
@@ -168,16 +143,7 @@ def env_var_names(root: Path) -> tuple[set[str], set[str]]:
 
 def parse_compose(root: Path) -> list[dict[str, Any]]:
     """Extract a conservative service/image/port summary without a YAML dependency."""
-    compose_files = [
-        p
-        for p in (
-            root / "compose.yaml",
-            root / "compose.yml",
-            root / "docker-compose.yaml",
-            root / "docker-compose.yml",
-        )
-        if p.is_file()
-    ]
+    compose_files = [p for p in (root / "compose.yaml", root / "compose.yml", root / "docker-compose.yaml", root / "docker-compose.yml") if p.is_file()]
     services: list[dict[str, Any]] = []
     for path in compose_files:
         text = read_text(path)
@@ -276,11 +242,7 @@ def main_data(root: Path) -> dict[str, Any]:
     if (root / "pytest.ini").is_file():
         markers += re.findall(r"^\s*([A-Za-z0-9_-]+)\s*:", read_text(root / "pytest.ini"), re.M)
     tests_exist = any(p.is_dir() and p.name in {"test", "tests"} for p in root.iterdir())
-    test_framework = (
-        "pytest"
-        if pytest_config or tests_exist
-        else ("unidentified" if any(p.name.startswith("test_") for p in root.iterdir()) else "no tests found")
-    )
+    test_framework = ("pytest" if pytest_config or tests_exist else ("unidentified" if any(p.name.startswith("test_") for p in root.iterdir()) else "no tests found"))
 
     lint_tools = []
     if isinstance(tools, dict):
@@ -325,50 +287,10 @@ def main_data(root: Path) -> dict[str, Any]:
             venv_packages = sum(1 for p in site.iterdir() if p.name.endswith((".dist-info", ".egg-info")))
             break
 
-    binaries = sorted(
-        set(
-            re.findall(
-                r"\b(?:docker|uv|poetry|pdm|pipenv|pytest|pre-commit|ruff|mypy|alembic)\b",
-                " ".join(lint_tools)
-                + " "
-                + str(manager or "")
-                + " "
-                + ("docker" if services else "")
-                + (" pytest" if test_framework == "pytest" else "")
-                + (" pre-commit" if precommit.is_file() else "")
-                + (" alembic" if migration else ""),
-            )
-        )
-    )
+    binaries = sorted(set(re.findall(r"\b(?:docker|uv|poetry|pdm|pipenv|pytest|pre-commit|ruff|mypy|alembic)\b", " ".join(lint_tools) + " " + str(manager or "") + " " + ("docker" if services else "") + (" pytest" if test_framework == "pytest" else "") + (" pre-commit" if precommit.is_file() else "") + (" alembic" if migration else ""))))
     missing_bins = [binary for binary in binaries if shutil.which(binary) is None]
 
-    return {
-        "root": str(root),
-        "name": name or root.name,
-        "projects": [rel(p, root) for p in projects],
-        "python": python_version,
-        "requires_python": requires_python,
-        "runtime_python": ".".join(map(str, sys.version_info[:3])),
-        "manager": manager,
-        "lockfiles": lockfiles,
-        "requirements": requirements,
-        "env": sorted(env_names),
-        "env_example": sorted(example_names),
-        "services": services,
-        "migration": migration,
-        "migration_count": migration_count,
-        "test_framework": test_framework,
-        "markers": sorted(set(markers)),
-        "lint": lint_tools,
-        "precommit": precommit.is_file(),
-        "hook_count": hook_count,
-        "venv": venv_path.is_dir(),
-        "venv_packages": venv_packages,
-        "dependencies": deps,
-        "available_dependencies": available,
-        "missing_dependencies": missing,
-        "missing_binaries": missing_bins,
-    }
+    return {"root": str(root), "name": name or root.name, "projects": [rel(p, root) for p in projects], "python": python_version, "requires_python": requires_python, "runtime_python": ".".join(map(str, sys.version_info[:3])), "manager": manager, "lockfiles": lockfiles, "requirements": requirements, "env": sorted(env_names), "env_example": sorted(example_names), "services": services, "migration": migration, "migration_count": migration_count, "test_framework": test_framework, "markers": sorted(set(markers)), "lint": lint_tools, "precommit": precommit.is_file(), "hook_count": hook_count, "venv": venv_path.is_dir(), "venv_packages": venv_packages, "dependencies": deps, "available_dependencies": available, "missing_dependencies": missing, "missing_binaries": missing_bins}
 
 
 def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
@@ -377,14 +299,7 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
     lockfiles = data["lockfiles"]
     requirements = data["requirements"]
 
-    install_commands = {
-        "uv": ("uv sync", "uv.lock"),
-        "poetry": ("poetry install", "poetry.lock"),
-        "pdm": ("pdm install", "pdm.lock"),
-        "pipenv": ("pipenv sync", "Pipfile.lock"),
-        "conda": ("conda env create -f environment.yml", "environment.yml"),
-        "conda-lock": ("conda-lock install", "conda-lock.yml"),
-    }
+    install_commands = {"uv": ("uv sync", "uv.lock"), "poetry": ("poetry install", "poetry.lock"), "pdm": ("pdm install", "pdm.lock"), "pipenv": ("pipenv sync", "Pipfile.lock"), "conda": ("conda env create -f environment.yml", "environment.yml"), "conda-lock": ("conda-lock install", "conda-lock.yml")}
     if manager in install_commands:
         command, source = install_commands[manager]
         steps.append({"command": command, "source": source})
@@ -408,11 +323,7 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
         command = "pytest -q"
         if data["markers"]:
             command += ' -m "not slow"' if "slow" in data["markers"] else ""
-        source = (
-            "pyproject.toml"
-            if data["markers"]
-            else ("pytest.ini" if Path(data["root"], "pytest.ini").is_file() else "tests/")
-        )
+        source = ("pyproject.toml" if data["markers"] else ("pytest.ini" if Path(data["root"], "pytest.ini").is_file() else "tests/"))
         if manager == "uv":
             command = "uv run " + command
         steps.append({"command": command, "source": source})
@@ -425,9 +336,7 @@ def report(data: dict[str, Any]) -> str:
     if data["missing_binaries"]:
         blockers.append("✗ missing tools: " + ", ".join(data["missing_binaries"]))
     if data["missing_dependencies"]:
-        blockers.append(
-            "✗ dependencies not found in current interpreter: " + ", ".join(data["missing_dependencies"][:8])
-        )
+        blockers.append("✗ dependencies not found in current interpreter: " + ", ".join(data["missing_dependencies"][:8]))
     if data["python"]:
         expected = data["python"]["version"]
         current = ".".join(data["runtime_python"].split(".")[:2])
@@ -494,9 +403,7 @@ def report(data: dict[str, Any]) -> str:
             ports = ",".join(service["ports"]) or "no mapped ports"
             descriptions.append(f"{service['name']} ({image}; {ports})")
         states = [f"{c['port']} {'open' if c['open'] else 'closed'}" for s in data["services"] for c in s["checks"]]
-        lines.append(
-            "  services      " + "; ".join(descriptions) + (f" — localhost: {', '.join(states)}" if states else "")
-        )
+        lines.append("  services      " + "; ".join(descriptions) + (f" — localhost: {', '.join(states)}" if states else ""))
     else:
         lines.append("  services      no supported Compose file found")
 
@@ -530,10 +437,7 @@ def report(data: dict[str, Any]) -> str:
 
 
 def script_output(data: dict[str, Any]) -> str:
-    lines = [
-        "# Generated by project-first-run; not verified.",
-        "# Review every command before running it. This tool did not run these commands.",
-    ]
+    lines = ["# Generated by project-first-run; not verified.", "# Review every command before running it. This tool did not run these commands."]
     steps = setup_steps(data)
     if not steps:
         lines.append("# Insufficient evidence to generate setup commands.")
@@ -544,9 +448,7 @@ def script_output(data: dict[str, Any]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="project-first-run", description="Read-only setup diagnosis; never runs repository commands or code."
-    )
+    parser = argparse.ArgumentParser(prog="project-first-run", description="Read-only setup diagnosis; never runs repository commands or code.")
     parser.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
     parser.add_argument("-j", "--json", action="store_true", help="emit the report as JSON")
     parser.add_argument("-s", "--script", action="store_true", help="print suggested commands only; never execute them")

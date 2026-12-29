@@ -19,13 +19,10 @@ import sys
 from typing import Any
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 
 def split_unquoted(value: str, separator: str) -> list[str]:
@@ -126,13 +123,7 @@ def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, 
     """Write json."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
-        json.dump(
-            cards,
-            output_file,
-            ensure_ascii=False,
-            indent=None if compact else 2,
-            separators=(",", ":") if compact else None,
-        )
+        json.dump(cards, output_file, ensure_ascii=False, indent=None if compact else 2, separators=(",", ":") if compact else None)
         output_file.write("\n")
 
 
@@ -145,43 +136,18 @@ def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -
         for card_number, card in enumerate(cards, start=1):
             for property_name, entries in card.items():
                 for entry in entries:
-                    writer.writerow([
-                        card_number,
-                        property_name,
-                        json.dumps(entry["parameters"], ensure_ascii=False),
-                        entry["value"],
-                    ])
+                    writer.writerow([card_number, property_name, json.dumps(entry["parameters"], ensure_ascii=False), entry["value"]])
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Convert a vCard (.vcf) file to JSON or CSV.")
-    parser.add_argument(
-        "input",
-        nargs="*",
-        type=Path,
-        help="Path(s) to the input .vcf file(s); directories are scanned recursively (default: current directory)",
-    )
+    parser.add_argument("input", nargs="*", type=Path, help="Path(s) to the input .vcf file(s); directories are scanned recursively (default: current directory)")
     format_group = parser.add_mutually_exclusive_group()
-    format_group.add_argument(
-        "--json",
-        dest="format",
-        action="store_const",
-        const="json",
-        default="json",
-        help="Write JSON output (the default)",
-    )
+    format_group.add_argument("--json", dest="format", action="store_const", const="json", default="json", help="Write JSON output (the default)")
     format_group.add_argument("--csv", dest="format", action="store_const", const="csv", help="Write CSV output")
-    parser.add_argument(
-        "-r", "--remove", action="store_true", help="Remove the input file after a successful conversion"
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        help="Output path (default: beside the input file with the selected extension)",
-    )
+    parser.add_argument("-r", "--remove", action="store_true", help="Remove the input file after a successful conversion")
+    parser.add_argument("-o", "--output", type=Path, default=None, help="Output path (default: beside the input file with the selected extension)")
     parser.add_argument("--encoding", default="utf-8-sig", help="Input file encoding (default: utf-8-sig)")
     parser.add_argument("--compact", action="store_true", help="Write compact JSON instead of indented JSON")
     return parser

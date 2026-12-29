@@ -21,13 +21,10 @@ import zipfile
 
 from dh import MAX_WORKERS, SKIP_DIRS, atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 try:
     import zstandard as zstd
@@ -108,9 +105,7 @@ def _collect_type_checking_lines(tree: ast.Module) -> set[int]:
         if not isinstance(node, ast.If):
             continue
         test = node.test
-        is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-            isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
-        )
+        is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING")
         if is_tc:
             for sub in ast.walk(node):
                 lineno = getattr(sub, "lineno", None)
@@ -172,12 +167,7 @@ def _analyse_imports(source: str, path: str, *, is_init: bool = False, ignore_in
     all_exports = _collect_all_exports(tree)
     used = _collect_used_names(tree)
     docstring = ""
-    if (
-        tree.body
-        and isinstance(tree.body[0], ast.Expr)
-        and isinstance(tree.body[0].value, ast.Constant)
-        and isinstance(tree.body[0].value.value, str)
-    ):
+    if (tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) and isinstance(tree.body[0].value.value, str)):
         docstring = tree.body[0].value.value
     src_lines = source.splitlines()
     for node in ast.walk(tree):
@@ -201,11 +191,7 @@ def _analyse_imports(source: str, path: str, *, is_init: bool = False, ignore_in
         start = node.lineno - 1
         end = node.end_lineno or node.lineno
         stmt_src = "\n".join(src_lines[start:end])
-        report.unused.append(
-            UnusedImport(
-                lineno=node.lineno, col_offset=node.col_offset, original_stmt=stmt_src, unused_names=unused_names
-            )
-        )
+        report.unused.append(UnusedImport(lineno=node.lineno, col_offset=node.col_offset, original_stmt=stmt_src, unused_names=unused_names))
     return report
 
 
@@ -309,19 +295,9 @@ def _autoflake_one(path: Path, *, autofix: bool, diff: bool) -> None:
             print(f"Successfully removed unused imports from `{path}`.")
         elif diff:
             original = path.read_text()
-            fixed = subprocess.run(
-                ["autoflake", "--remove-all-unused-imports", "--ignore-init-module-imports", "-"],
-                input=original,
-                capture_output=True,
-                text=True,
-            )
+            fixed = subprocess.run(["autoflake", "--remove-all-unused-imports", "--ignore-init-module-imports", "-"], input=original, capture_output=True, text=True)
             if fixed.returncode == 0 and fixed.stdout != original:
-                udiff = difflib.unified_diff(
-                    original.splitlines(keepends=True),
-                    fixed.stdout.splitlines(keepends=True),
-                    fromfile=f"a/{path}",
-                    tofile=f"b/{path}",
-                )
+                udiff = difflib.unified_diff(original.splitlines(keepends=True), fixed.stdout.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}")
                 print("".join(udiff), end="")
         else:
             for line in ((proc.stdout or "") + (proc.stderr or "")).splitlines():
@@ -399,9 +375,7 @@ def _worker_archive(item: tuple[str, str]) -> _ImportReport:
     return _analyse_imports(src, key, is_init=is_init, ignore_init=_WORKER_IGNORE_INIT)
 
 
-def _collect_import_targets(
-    paths: Iterable[Path], excludes: list[re.Pattern[str]]
-) -> tuple[list[str], list[tuple[str, str]]]:
+def _collect_import_targets(paths: Iterable[Path], excludes: list[re.Pattern[str]]) -> tuple[list[str], list[tuple[str, str]]]:
 
     def _is_excluded(p: Path) -> bool:
         s = str(p)
@@ -577,15 +551,7 @@ class _DefCollector(ast.NodeVisitor):
         self.defs: list[DefItem] = []
 
     def _add(self, name: str, kind: str, node: ast.stmt) -> None:
-        self.defs.append(
-            DefItem(
-                name=name,
-                kind=kind,
-                file=self.file,
-                lineno=node.lineno,
-                end_lineno=getattr(node, "end_lineno", node.lineno),
-            )
-        )
+        self.defs.append(DefItem(name=name, kind=kind, file=self.file, lineno=node.lineno, end_lineno=getattr(node, "end_lineno", node.lineno)))
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._add(node.name, "func", node)
@@ -715,9 +681,7 @@ def _extract_one(item: DefItem, base: Path) -> str:
     snippet = "\n".join(src_lines[item.lineno - 1 : item.end_lineno])
     stem = item.file.stem.replace(".", "_")
     out = target / f"{stem}__{item.name}.py"
-    header = (
-        f"# Extracted: {item.kind} '{item.name}'\n# Source: {item.file}\n# Lines: {item.lineno}-{item.end_lineno}\n\n"
-    )
+    header = (f"# Extracted: {item.kind} '{item.name}'\n# Source: {item.file}\n# Lines: {item.lineno}-{item.end_lineno}\n\n")
     atomic_write(out, header + snippet + "\n", encoding="utf-8")
     return str(out)
 
@@ -796,14 +760,7 @@ def _cmd_defs(args: argparse.Namespace) -> int:
 
 
 _UNUSED_VAR_RE = re.compile(r"^(?P<path>.*?):(?P<lineno>\d+):\s*unused variable '(?P<var>[^']+)'", re.IGNORECASE)
-_VULTURE_RE = re.compile(
-    r"^(.+?):(\d+):\s+"
-    r"(unused\s+(function|variable|class|attribute|method|import)\s+'([^']+)'"
-    r"|unreachable code after '(\w+)'"
-    r"|redundant if-condition"
-    r"|unreachable 'else' block"
-    r"|unused import '([^']+)'\s+\(\d+% confidence\))$"
-)
+_VULTURE_RE = re.compile(r"^(.+?):(\d+):\s+" r"(unused\s+(function|variable|class|attribute|method|import)\s+'([^']+)'" r"|unreachable code after '(\w+)'" r"|redundant if-condition" r"|unreachable 'else' block" r"|unused import '([^']+)'\s+\(\d+% confidence\))$")
 
 
 def _parse_vulture_lines(lines: list[str], mode: str) -> dict[str, list[tuple[int, str, str]]]:
@@ -983,12 +940,7 @@ def _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, s
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             last_import = max(last_import, (n.end_lineno or n.lineno) - 1)
     docstring_end = 0
-    if (
-        tree.body
-        and isinstance(tree.body[0], ast.Expr)
-        and isinstance(tree.body[0].value, ast.Constant)
-        and isinstance(tree.body[0].value.value, str)
-    ):
+    if (tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) and isinstance(tree.body[0].value.value, str)):
         docstring_end = tree.body[0].end_lineno or tree.body[0].lineno
     new_lines: list[str] = []
     inserted = False
@@ -1140,65 +1092,33 @@ def _cmd_replace_block(args: argparse.Namespace) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="pycleaner", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+    parser = argparse.ArgumentParser(prog="pycleaner", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-n", "--no-color", action="store_true", help="Disable ANSI colour output.")
     sub = parser.add_subparsers(dest="command", required=True)
     p_imp = sub.add_parser("imports", help="Detect (and optionally remove) unused imports.")
     p_imp.add_argument("paths", nargs="*", metavar="PATH", help="Files, dirs, .whl, .tar.zst (default: current dir).")
-    p_imp.add_argument(
-        "-b", "--backend", choices=["ast", "autoflake"], default="ast", help="Detection engine (default: ast)."
-    )
+    p_imp.add_argument("-b", "--backend", choices=["ast", "autoflake"], default="ast", help="Detection engine (default: ast).")
     p_imp.add_argument("-a", "--autofix", action="store_true", help="Remove unused imports in-place.")
     p_imp.add_argument("-d", "--dry-run", action="store_true", help="Preview changes without writing.")
     p_imp.add_argument("-v", "--verbose", action="store_true")
-    p_imp.add_argument(
-        "-e", "--exclude", action="append", default=[], metavar="PATTERN", help="Regex to exclude files (repeatable)."
-    )
+    p_imp.add_argument("-e", "--exclude", action="append", default=[], metavar="PATTERN", help="Regex to exclude files (repeatable).")
     p_imp.add_argument("-I", "--ignore-init", action="store_true", help="Treat all imports in __init__.py as used.")
     p_imp.add_argument("-D", "--diff", action="store_true", help="(autoflake backend) show unified diff of changes.")
     p_imp.set_defaults(func=_cmd_imports)
     p_def = sub.add_parser("defs", help="Detect/remove/extract unused functions, classes, constants.")
-    p_def.add_argument(
-        "paths", nargs="*", metavar="PATH", help="files or directories to scan (default: --dir, current dir)"
-    )
+    p_def.add_argument("paths", nargs="*", metavar="PATH", help="files or directories to scan (default: --dir, current dir)")
     p_def.add_argument("-r", "--dir", default=".", help="Root directory to scan (default: current dir).")
-    p_def.add_argument(
-        "-s",
-        "--scope",
-        choices=["global", "file"],
-        default="global",
-        help="'global' (cross-file, detect_unused.py) or 'file' (per-file, rmunused*). Default: global.",
-    )
-    p_def.add_argument(
-        "-k",
-        "--kind",
-        choices=["all", "func", "class", "const"],
-        default="all",
-        help="Which symbol kinds to report/remove.",
-    )
-    p_def.add_argument(
-        "-R", "--remove", action="store_true", help="Remove unused top-level functions/classes in-place."
-    )
+    p_def.add_argument("-s", "--scope", choices=["global", "file"], default="global", help="'global' (cross-file, detect_unused.py) or 'file' (per-file, rmunused*). Default: global.")
+    p_def.add_argument("-k", "--kind", choices=["all", "func", "class", "const"], default="all", help="Which symbol kinds to report/remove.")
+    p_def.add_argument("-R", "--remove", action="store_true", help="Remove unused top-level functions/classes in-place.")
     p_def.add_argument("-B", "--backup", action="store_true", help="Create .bak copies when removing.")
     p_def.add_argument("-y", "--dry-run", action="store_true", help="Show what would be removed (implies --remove).")
-    p_def.add_argument(
-        "-E", "--extract", action="store_true", help="Extract unused objects into ./output/{func,classes,const}/."
-    )
-    p_def.add_argument(
-        "-x", "--extract-dir", default=None, help="Override extraction root dir (default: <dir>/output)."
-    )
+    p_def.add_argument("-E", "--extract", action="store_true", help="Extract unused objects into ./output/{func,classes,const}/.")
+    p_def.add_argument("-x", "--extract-dir", default=None, help="Override extraction root dir (default: <dir>/output).")
     p_def.set_defaults(func=_cmd_defs)
     p_vul = sub.add_parser("vulture", help="Process vulture output file and fix/annotate findings.")
     p_vul.add_argument("file", nargs="?", help="Vulture output file (default: stdin).")
-    p_vul.add_argument(
-        "-m",
-        "--mode",
-        choices=["comment-vars", "comment-all", "remove-all", "skip-dirs"],
-        default="comment-vars",
-        help="Which kind of fix to apply.",
-    )
+    p_vul.add_argument("-m", "--mode", choices=["comment-vars", "comment-all", "remove-all", "skip-dirs"], default="comment-vars", help="Which kind of fix to apply.")
     p_vul.add_argument("-A", "--write", action="store_true", help="Actually write changes (default: show diff only).")
     p_vul.add_argument("-c", "--backup", action="store_true", help="Save .bak copies before writing.")
     p_vul.add_argument("-Y", "--yes", action="store_true", help="Do not prompt for confirmation.")
@@ -1207,28 +1127,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rep = sub.add_parser("replace", help="Replace/patch functions or code blocks across files.")
     rep_sub = p_rep.add_subparsers(dest="replace_mode", required=True)
     p_rf = rep_sub.add_parser("func", help="Replace `format_size` function with an import.")
-    p_rf.add_argument(
-        "paths", nargs="*", metavar="PATH", help="files or directories to process (default: --dir, current dir)"
-    )
+    p_rf.add_argument("paths", nargs="*", metavar="PATH", help="files or directories to process (default: --dir, current dir)")
     p_rf.add_argument("--dir", default=".")
-    p_rf.add_argument(
-        "-i", "--inspect", action="store_true", help="Match by name+argcount only (skip full body check)."
-    )
+    p_rf.add_argument("-i", "--inspect", action="store_true", help="Match by name+argcount only (skip full body check).")
     p_rf.set_defaults(func=_cmd_replace_func)
     p_rb = rep_sub.add_parser("block", help="Remove a fixed block of code from many files.")
     p_rb.add_argument("files", nargs="*", help="Target .py files (default: cwd rglob).")
-    p_rb.add_argument(
-        "-l",
-        "--block-file",
-        default=str(Path.home() / "lic"),
-        help="Path to file containing the block to remove (default: ~/lic).",
-    )
-    p_rb.add_argument(
-        "-M",
-        "--import-line",
-        default="from dh import cprint",
-        help="Import line to ensure exists after removal (default: 'from dh import cprint').",
-    )
+    p_rb.add_argument("-l", "--block-file", default=str(Path.home() / "lic"), help="Path to file containing the block to remove (default: ~/lic).")
+    p_rb.add_argument("-M", "--import-line", default="from dh import cprint", help="Import line to ensure exists after removal (default: 'from dh import cprint').")
     p_rb.set_defaults(func=_cmd_replace_block)
     return parser
 

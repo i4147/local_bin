@@ -28,15 +28,12 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 import typer
+# fmt: off
 
 T = TypeVar(name="T")
 console = Console(stderr=True)
 
-app = typer.Typer(
-    help="A parallel file-processing CLI built with Typer, Loguru, and Rich.",
-    add_completion=False,
-    no_args_is_help=True,
-)
+app = typer.Typer(help="A parallel file-processing CLI built with Typer, Loguru, and Rich.", add_completion=False, no_args_is_help=True)
 
 
 def setup_logging(verbose: bool = False) -> None:
@@ -55,27 +52,13 @@ def walk_files(root: Path, pattern: str = "*.py", recursive: bool = True) -> Ite
             yield path
 
 
-def parallel_runner(
-    func: Callable[[Path], T],
-    files: Iterable[Path],
-    max_workers: int | None = None,
-    use_threads: bool = False,
-    max_in_flight: int | None = None,
-) -> Iterator[T]:
+def parallel_runner(func: Callable[[Path], T], files: Iterable[Path], max_workers: int | None = None, use_threads: bool = False, max_in_flight: int | None = None) -> Iterator[T]:
     workers: int = max_workers or os.cpu_count() or 4
     buffer_limit: int = max(1, max_in_flight if max_in_flight is not None else workers * 2)
     executor_cls = ThreadPoolExecutor if use_threads else ProcessPoolExecutor
     file_iter: Iterator[Path] = iter(files)
 
-    progress = Progress(
-        SpinnerColumn(),
-        TextColumn(text_format="[bold blue]{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TaskProgressColumn(),
-        TimeElapsedColumn(),
-        console=console,
-    )
+    progress = Progress(SpinnerColumn(), TextColumn(text_format="[bold blue]{task.description}"), BarColumn(), MofNCompleteColumn(), TaskProgressColumn(), TimeElapsedColumn(), console=console)
 
     executor: ThreadPoolExecutor | ProcessPoolExecutor = executor_cls(max_workers=workers)
     in_flight: dict[Future[T], Path] = {}
@@ -128,28 +111,13 @@ def process_file(path: Path) -> Path:
 
 
 @app.command()
-def run(
-    targets: Annotated[
-        Optional[list[Path]], typer.Argument(help="Target file(s) or dir(s) (default: current directory, recursive).")
-    ] = None,
-    pattern: Annotated[str, typer.Option("--pattern", "-p")] = "*",
-    workers: Annotated[int | None, typer.Option("--workers", "-w", min=1)] = None,
-    in_flight: Annotated[int | None, typer.Option("--in-flight", "-b", min=1)] = None,
-    threads: Annotated[bool, typer.Option("--threads")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-) -> None:
+def run(targets: Annotated[Optional[list[Path]], typer.Argument(help="Target file(s) or dir(s) (default: current directory, recursive).")] = None, pattern: Annotated[str, typer.Option("--pattern", "-p")] = "*", workers: Annotated[int | None, typer.Option("--workers", "-w", min=1)] = None, in_flight: Annotated[int | None, typer.Option("--in-flight", "-b", min=1)] = None, threads: Annotated[bool, typer.Option("--threads")] = False, verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
     """Walk target files and process them in parallel."""
     setup_logging(verbose)
     if not targets:
         targets = [Path(".")]
     logger.info(f"Scanning {targets} with pattern '{pattern}'")
-    results: Iterator[Path] = parallel_runner(
-        func=process_file,
-        files=chain.from_iterable(walk_files(root=target, pattern=pattern) for target in targets),
-        max_workers=workers,
-        use_threads=threads,
-        max_in_flight=in_flight,
-    )
+    results: Iterator[Path] = parallel_runner(func=process_file, files=chain.from_iterable(walk_files(root=target, pattern=pattern) for target in targets), max_workers=workers, use_threads=threads, max_in_flight=in_flight)
     n = 0
     for _ in results:
         n += 1

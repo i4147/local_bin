@@ -18,6 +18,7 @@ import re
 import shlex
 import sys
 from typing import Sequence
+# fmt: off
 
 ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;")
 
@@ -26,52 +27,14 @@ HISTORY_GLOBS = ("*bash_history", "*zsh_history")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Count the first command token in shell history files.")
-    parser.add_argument(
-        "--history-file",
-        action="append",
-        type=Path,
-        metavar="PATH",
-        help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."),
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help=(
-            "History file or directory to read; directories are searched recursively for history files. "
-            "Overrides --history-file. When no path is given, the defaults above apply."
-        ),
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=Path("cmdstats.csv"),
-        metavar="PATH",
-        help="CSV output path (default: ./cmdstats.csv).",
-    )
-    parser.add_argument(
-        "-u", "--update", action="store_true", help="Add this run's counts to counts already in the output CSV."
-    )
+    parser.add_argument("--history-file", action="append", type=Path, metavar="PATH", help=("History file to read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."))
+    parser.add_argument("paths", nargs="*", metavar="PATH", help=("History file or directory to read; directories are searched recursively for history files. " "Overrides --history-file. When no path is given, the defaults above apply."))
+    parser.add_argument("-o", "--output", type=Path, default=Path("cmdstats.csv"), metavar="PATH", help="CSV output path (default: ./cmdstats.csv).")
+    parser.add_argument("-u", "--update", action="store_true", help="Add this run's counts to counts already in the output CSV.")
     parser.add_argument("-t", "--top", type=int, metavar="N", help="Write only the N most-used commands.")
-    parser.add_argument(
-        "-m",
-        "--min-count",
-        type=int,
-        default=1,
-        metavar="N",
-        help="Omit commands used fewer than N times (default: 1).",
-    )
-    parser.add_argument(
-        "-s",
-        "--sort",
-        choices=("count", "name"),
-        default="count",
-        help="Sort by usage count or command name (default: count).",
-    )
-    parser.add_argument(
-        "-a", "--ascending", action="store_true", help="Sort counts from lowest to highest; applies with --sort count."
-    )
+    parser.add_argument("-m", "--min-count", type=int, default=1, metavar="N", help="Omit commands used fewer than N times (default: 1).")
+    parser.add_argument("-s", "--sort", choices=("count", "name"), default="count", help="Sort by usage count or command name (default: count).")
+    parser.add_argument("-a", "--ascending", action="store_true", help="Sort counts from lowest to highest; applies with --sort count.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress the completion message.")
     return parser.parse_args()
 
@@ -149,10 +112,7 @@ def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
             reader = csv.DictReader(csv_file)
 
             if not reader.fieldnames or not {"cmd", "invocations"}.issubset(reader.fieldnames):
-                print(
-                    f"Warning: {output} does not have the expected 'cmd' and 'invocations' columns; replacing it.",
-                    file=sys.stderr,
-                )
+                print(f"Warning: {output} does not have the expected 'cmd' and 'invocations' columns; replacing it.", file=sys.stderr)
                 return combined
 
             for row in reader:
@@ -172,16 +132,12 @@ def merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]:
                     combined[command] += count
 
     except OSError as error:
-        print(
-            f"Warning: could not read existing {output}: {error}; writing counts from this run only.", file=sys.stderr
-        )
+        print(f"Warning: could not read existing {output}: {error}; writing counts from this run only.", file=sys.stderr)
 
     return combined
 
 
-def make_rows(
-    counts: Counter[str], sort_by: str, ascending: bool, min_count: int, top: int | None
-) -> list[tuple[str, int]]:
+def make_rows(counts: Counter[str], sort_by: str, ascending: bool, min_count: int, top: int | None) -> list[tuple[str, int]]:
     rows = [(command, count) for command, count in counts.items() if count >= min_count]
 
     if sort_by == "name":

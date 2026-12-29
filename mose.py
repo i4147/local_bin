@@ -90,13 +90,10 @@ import urllib.request
 import zipfile
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 VERSION: str = "1.0.0"
 TOOL: str = "mose"
@@ -110,488 +107,20 @@ DOWNLOAD_CHUNK: int = 1 << 16
 HASH_PAIR_CAP: int = 65536
 MERSENNE: int = (1 << 61) - 1
 HASH_BASE: int = 1_000_003
-SKIP_DIRS: set[str] = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".idea",
-    ".vscode",
-    ".settings",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".tox",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "bower_components",
-    "target",
-    "build",
-    "dist",
-    "out",
-    "vendor",
-    ".gradle",
-    ".cache",
-    ".eggs",
-    "site-packages",
-    "Pods",
-    "DerivedData",
-}
+SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".idea", ".vscode", ".settings", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".venv", "venv", "env", "node_modules", "bower_components", "target", "build", "dist", "out", "vendor", ".gradle", ".cache", ".eggs", "site-packages", "Pods", "DerivedData"}
 SKIP_FILE_NAMES: set[str] = {".ds_store", "thumbs.db", ".gitignore", ".gitattributes"}
-EXT_LANG: dict[str, str] = {
-    ".py": "python",
-    ".pyw": "python",
-    ".pyi": "python",
-    ".c": "c",
-    ".h": "c",
-    ".cpp": "cpp",
-    ".cc": "cpp",
-    ".cxx": "cpp",
-    ".hpp": "cpp",
-    ".hh": "cpp",
-    ".hxx": "cpp",
-    ".inl": "cpp",
-    ".m": "objc",
-    ".mm": "objc",
-    ".java": "java",
-    ".js": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-    ".jsx": "javascript",
-    ".ts": "typescript",
-    ".tsx": "typescript",
-    ".go": "go",
-    ".rs": "rust",
-    ".cs": "csharp",
-    ".swift": "swift",
-    ".kt": "kotlin",
-    ".kts": "kotlin",
-    ".scala": "scala",
-    ".sc": "scala",
-    ".php": "php",
-    ".dart": "dart",
-    ".rb": "ruby",
-    ".rbw": "ruby",
-    ".sh": "shell",
-    ".bash": "shell",
-    ".zsh": "shell",
-    ".ksh": "shell",
-    ".sql": "sql",
-}
+EXT_LANG: dict[str, str] = {".py": "python", ".pyw": "python", ".pyi": "python", ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp", ".inl": "cpp", ".m": "objc", ".mm": "objc", ".java": "java", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".tsx": "typescript", ".go": "go", ".rs": "rust", ".cs": "csharp", ".swift": "swift", ".kt": "kotlin", ".kts": "kotlin", ".scala": "scala", ".sc": "scala", ".php": "php", ".dart": "dart", ".rb": "ruby", ".rbw": "ruby", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".ksh": "shell", ".sql": "sql"}
 
 
 class MoseError(Exception):
     """User-facing error (bad input, download failure, ...)."""
 
 
-C_KEYWORDS = frozenset([
-    "abstract",
-    "alias",
-    "alignas",
-    "alignof",
-    "and",
-    "as",
-    "asm",
-    "assert",
-    "async",
-    "auto",
-    "await",
-    "base",
-    "block",
-    "bool",
-    "boolean",
-    "break",
-    "byte",
-    "case",
-    "catch",
-    "chan",
-    "char",
-    "char16_t",
-    "char32_t",
-    "class",
-    "classpascal",
-    "columnstore",
-    "concept",
-    "const",
-    "consteval",
-    "constexpr",
-    "constinit",
-    "const_cast",
-    "continue",
-    "crate",
-    "debugger",
-    "decltype",
-    "declare",
-    "deducing",
-    "default",
-    "defer",
-    "defined",
-    "delegate",
-    "delete",
-    "deleteJava",
-    "dialect",
-    "discard",
-    "do",
-    "done",
-    "double",
-    "dyn",
-    "dynamic_cast",
-    "echo",
-    "elif",
-    "else",
-    "elseif",
-    "endif",
-    "enddeclare",
-    "endfor",
-    "endforeach",
-    "endif",
-    "endswitch",
-    "endwhile",
-    "enum",
-    "error",
-    "event",
-    "exception",
-    "exit",
-    "explicit",
-    "export",
-    "extends",
-    "extern",
-    "extension",
-    "fallthrough",
-    "false",
-    "final",
-    "finally",
-    "float",
-    "fn",
-    "for",
-    "foreach",
-    "forSome",
-    "friend",
-    "func",
-    "function",
-    "funcGlobal",
-    "get",
-    "goto",
-    "guard",
-    "if",
-    "implements",
-    "implicit",
-    "import",
-    "impure",
-    "in",
-    "include",
-    "include_once",
-    "init",
-    "inline",
-    "inout",
-    "instanceof",
-    "int",
-    "interface",
-    "internal",
-    "is",
-    "isset",
-    "lateinit",
-    "let",
-    "lock",
-    "long",
-    "loop",
-    "macro",
-    "map",
-    "match",
-    "mixin",
-    "mod",
-    "module",
-    "move",
-    "mut",
-    "mutable",
-    "namespace",
-    "native",
-    "new",
-    "nil",
-    "noexcept",
-    "not",
-    "null",
-    "nullptr",
-    "object",
-    "operator",
-    "or",
-    "override",
-    "package",
-    "params",
-    "partial",
-    "pass",
-    "print",
-    "private",
-    "property",
-    "protected",
-    "ptr",
-    "public",
-    "pure",
-    "raise",
-    "readonly",
-    "record",
-    "ref",
-    "register",
-    "reinterpret_cast",
-    "repeat",
-    "require",
-    "require_once",
-    "restricted",
-    "return",
-    "sealed",
-    "select",
-    "set",
-    "signed",
-    "sizeof",
-    "static",
-    "static_assert",
-    "static_cast",
-    "storage",
-    "strictfp",
-    "struct",
-    "super",
-    "switch",
-    "synchronized",
-    "template",
-    "this",
-    "thread_local",
-    "throw",
-    "throws",
-    "trait",
-    "transient",
-    "true",
-    "try",
-    "typedef",
-    "typeid",
-    "typename",
-    "typeof",
-    "typescript",
-    "union",
-    "unless",
-    "unsafe",
-    "unsigned",
-    "use",
-    "using",
-    "var",
-    "vararg",
-    "virtual",
-    "void",
-    "volatile",
-    "when",
-    "where",
-    "while",
-    "with",
-    "yield",
-])
-PY_KEYWORDS = frozenset([
-    "False",
-    "None",
-    "True",
-    "and",
-    "as",
-    "assert",
-    "async",
-    "await",
-    "break",
-    "class",
-    "continue",
-    "def",
-    "del",
-    "elif",
-    "else",
-    "except",
-    "finally",
-    "for",
-    "from",
-    "global",
-    "if",
-    "import",
-    "in",
-    "is",
-    "lambda",
-    "nonlocal",
-    "not",
-    "or",
-    "pass",
-    "raise",
-    "return",
-    "try",
-    "while",
-    "with",
-    "yield",
-])
-RUBY_KEYWORDS = frozenset([
-    "BEGIN",
-    "END",
-    "alias",
-    "and",
-    "begin",
-    "break",
-    "case",
-    "class",
-    "def",
-    "defined?",
-    "do",
-    "else",
-    "elsif",
-    "end",
-    "ensure",
-    "extend",
-    "false",
-    "for",
-    "if",
-    "in",
-    "include",
-    "module",
-    "module_function",
-    "next",
-    "nil",
-    "not",
-    "or",
-    "private",
-    "protected",
-    "public",
-    "raise",
-    "redo",
-    "require",
-    "require_relative",
-    "rescue",
-    "retry",
-    "return",
-    "self",
-    "super",
-    "then",
-    "true",
-    "undef",
-    "unless",
-    "until",
-    "when",
-    "while",
-    "yield",
-    "attr_accessor",
-    "attr_reader",
-    "attr_writer",
-    "attr_writer",
-    "lambda",
-    "loop",
-    "catch",
-    "throw",
-])
-SHELL_KEYWORDS = frozenset([
-    "break",
-    "case",
-    "continue",
-    "do",
-    "done",
-    "elif",
-    "else",
-    "esac",
-    "exit",
-    "export",
-    "fi",
-    "for",
-    "function",
-    "if",
-    "in",
-    "local",
-    "readonly",
-    "return",
-    "select",
-    "set",
-    "shift",
-    "source",
-    "then",
-    "time",
-    "trap",
-    "typeset",
-    "unset",
-    "until",
-    "while",
-    "coproc",
-])
-SQL_KEYWORDS = frozenset([
-    "add",
-    "all",
-    "alter",
-    "and",
-    "any",
-    "as",
-    "asc",
-    "autoincrement",
-    "begin",
-    "between",
-    "by",
-    "case",
-    "cast",
-    "check",
-    "column",
-    "commit",
-    "constraint",
-    "create",
-    "cross",
-    "current_date",
-    "current_time",
-    "database",
-    "default",
-    "delete",
-    "desc",
-    "distinct",
-    "drop",
-    "else",
-    "end",
-    "escape",
-    "except",
-    "exists",
-    "foreign",
-    "from",
-    "full",
-    "group",
-    "having",
-    "if",
-    "in",
-    "index",
-    "inner",
-    "insert",
-    "intersect",
-    "into",
-    "is",
-    "join",
-    "key",
-    "left",
-    "like",
-    "limit",
-    "natural",
-    "not",
-    "null",
-    "offset",
-    "on",
-    "or",
-    "order",
-    "outer",
-    "primary",
-    "procedure",
-    "references",
-    "rollback",
-    "right",
-    "rollback",
-    "select",
-    "set",
-    "table",
-    "then",
-    "to",
-    "transaction",
-    "trigger",
-    "union",
-    "unique",
-    "update",
-    "values",
-    "view",
-    "when",
-    "where",
-    "with",
-])
+C_KEYWORDS = frozenset(["abstract", "alias", "alignas", "alignof", "and", "as", "asm", "assert", "async", "auto", "await", "base", "block", "bool", "boolean", "break", "byte", "case", "catch", "chan", "char", "char16_t", "char32_t", "class", "classpascal", "columnstore", "concept", "const", "consteval", "constexpr", "constinit", "const_cast", "continue", "crate", "debugger", "decltype", "declare", "deducing", "default", "defer", "defined", "delegate", "delete", "deleteJava", "dialect", "discard", "do", "done", "double", "dyn", "dynamic_cast", "echo", "elif", "else", "elseif", "endif", "enddeclare", "endfor", "endforeach", "endif", "endswitch", "endwhile", "enum", "error", "event", "exception", "exit", "explicit", "export", "extends", "extern", "extension", "fallthrough", "false", "final", "finally", "float", "fn", "for", "foreach", "forSome", "friend", "func", "function", "funcGlobal", "get", "goto", "guard", "if", "implements", "implicit", "import", "impure", "in", "include", "include_once", "init", "inline", "inout", "instanceof", "int", "interface", "internal", "is", "isset", "lateinit", "let", "lock", "long", "loop", "macro", "map", "match", "mixin", "mod", "module", "move", "mut", "mutable", "namespace", "native", "new", "nil", "noexcept", "not", "null", "nullptr", "object", "operator", "or", "override", "package", "params", "partial", "pass", "print", "private", "property", "protected", "ptr", "public", "pure", "raise", "readonly", "record", "ref", "register", "reinterpret_cast", "repeat", "require", "require_once", "restricted", "return", "sealed", "select", "set", "signed", "sizeof", "static", "static_assert", "static_cast", "storage", "strictfp", "struct", "super", "switch", "synchronized", "template", "this", "thread_local", "throw", "throws", "trait", "transient", "true", "try", "typedef", "typeid", "typename", "typeof", "typescript", "union", "unless", "unsafe", "unsigned", "use", "using", "var", "vararg", "virtual", "void", "volatile", "when", "where", "while", "with", "yield"])
+PY_KEYWORDS = frozenset(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"])
+RUBY_KEYWORDS = frozenset(["BEGIN", "END", "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end", "ensure", "extend", "false", "for", "if", "in", "include", "module", "module_function", "next", "nil", "not", "or", "private", "protected", "public", "raise", "redo", "require", "require_relative", "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield", "attr_accessor", "attr_reader", "attr_writer", "attr_writer", "lambda", "loop", "catch", "throw"])
+SHELL_KEYWORDS = frozenset(["break", "case", "continue", "do", "done", "elif", "else", "esac", "exit", "export", "fi", "for", "function", "if", "in", "local", "readonly", "return", "select", "set", "shift", "source", "then", "time", "trap", "typeset", "unset", "until", "while", "coproc"])
+SQL_KEYWORDS = frozenset(["add", "all", "alter", "and", "any", "as", "asc", "autoincrement", "begin", "between", "by", "case", "cast", "check", "column", "commit", "constraint", "create", "cross", "current_date", "current_time", "database", "default", "delete", "desc", "distinct", "drop", "else", "end", "escape", "except", "exists", "foreign", "from", "full", "group", "having", "if", "in", "index", "inner", "insert", "intersect", "into", "is", "join", "key", "left", "like", "limit", "natural", "not", "null", "offset", "on", "or", "order", "outer", "primary", "procedure", "references", "rollback", "right", "rollback", "select", "set", "table", "then", "to", "transaction", "trigger", "union", "unique", "update", "values", "view", "when", "where", "with"])
 
 
 @dataclass(frozen=True)
@@ -616,140 +145,10 @@ def _mk(**kw: Any) -> LangConf:
     return LangConf(keywords=kw.pop("keywords"), **kw)
 
 
-LANGS: dict[str, LangConf | None] = {
-    "c": _mk(keywords=C_KEYWORDS),
-    "cpp": _mk(keywords=C_KEYWORDS),
-    "objc": _mk(keywords=C_KEYWORDS),
-    "java": _mk(keywords=C_KEYWORDS),
-    "go": _mk(keywords=C_KEYWORDS, backtick_string=True),
-    "rust": _mk(keywords=C_KEYWORDS, nested_block=True),
-    "csharp": _mk(keywords=C_KEYWORDS),
-    "swift": _mk(keywords=C_KEYWORDS),
-    "kotlin": _mk(keywords=C_KEYWORDS),
-    "scala": _mk(keywords=C_KEYWORDS),
-    "dart": _mk(keywords=C_KEYWORDS),
-    "javascript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, line_comments=("//",), ident_extra="$"),
-    "typescript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, ident_extra="$"),
-    "php": _mk(keywords=C_KEYWORDS, line_comments=("//", "#"), ident_extra="$"),
-    "sql": _mk(keywords=SQL_KEYWORDS, line_comments=("--",)),
-    "ruby": _mk(
-        keywords=RUBY_KEYWORDS,
-        line_comments=("#",),
-        block_comment=False,
-        ident_suffix="?!",
-        heredoc=True,
-        ruby_symbols=True,
-        ruby_beginend=True,
-    ),
-    "shell": _mk(
-        keywords=SHELL_KEYWORDS,
-        line_comments=("#",),
-        block_comment=False,
-        ident_extra="$",
-        heredoc=True,
-        heredoc_lower=True,
-        backtick_string=True,
-    ),
-    "python": None,
-    "generic": None,
-}
-_OPS = sorted(
-    [
-        ">>>=",
-        "<<=",
-        ">>=",
-        "**=",
-        "//=",
-        "&&=",
-        "||=",
-        "??=",
-        "...",
-        "..=",
-        "..<",
-        "===",
-        "!==",
-        ">>>",
-        "**",
-        "::",
-        "->",
-        "=>",
-        "<-",
-        ":=",
-        "++",
-        "--",
-        "<<",
-        ">>",
-        "<=",
-        ">=",
-        "==",
-        "!=",
-        "&&",
-        "||",
-        "??",
-        "?.",
-        "?:",
-        "&^=",
-        "&^",
-        ";;",
-    ],
-    key=len,
-    reverse=True,
-)
+LANGS: dict[str, LangConf | None] = {"c": _mk(keywords=C_KEYWORDS), "cpp": _mk(keywords=C_KEYWORDS), "objc": _mk(keywords=C_KEYWORDS), "java": _mk(keywords=C_KEYWORDS), "go": _mk(keywords=C_KEYWORDS, backtick_string=True), "rust": _mk(keywords=C_KEYWORDS, nested_block=True), "csharp": _mk(keywords=C_KEYWORDS), "swift": _mk(keywords=C_KEYWORDS), "kotlin": _mk(keywords=C_KEYWORDS), "scala": _mk(keywords=C_KEYWORDS), "dart": _mk(keywords=C_KEYWORDS), "javascript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, line_comments=("//",), ident_extra="$"), "typescript": _mk(keywords=C_KEYWORDS, backtick_string=True, js_regex=True, ident_extra="$"), "php": _mk(keywords=C_KEYWORDS, line_comments=("//", "#"), ident_extra="$"), "sql": _mk(keywords=SQL_KEYWORDS, line_comments=("--",)), "ruby": _mk(keywords=RUBY_KEYWORDS, line_comments=("#",), block_comment=False, ident_suffix="?!", heredoc=True, ruby_symbols=True, ruby_beginend=True), "shell": _mk(keywords=SHELL_KEYWORDS, line_comments=("#",), block_comment=False, ident_extra="$", heredoc=True, heredoc_lower=True, backtick_string=True), "python": None, "generic": None}
+_OPS = sorted([">>>=", "<<=", ">>=", "**=", "//=", "&&=", "||=", "??=", "...", "..=", "..<", "===", "!==", ">>>", "**", "::", "->", "=>", "<-", ":=", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "??", "?.", "?:", "&^=", "&^", ";;"], key=len, reverse=True)
 OPS_RE = re.compile("|".join(re.escape(o) for o in _OPS) + "|.")
-PY_OPS = sorted(
-    [
-        "**=",
-        "//=",
-        ">>=",
-        "<<=",
-        "+=",
-        "-=",
-        "*=",
-        "/=",
-        "%=",
-        "&=",
-        "|=",
-        "^=",
-        "@=",
-        "...",
-        ":=",
-        "->",
-        "**",
-        "//",
-        "<<",
-        ">>",
-        "<=",
-        ">=",
-        "==",
-        "!=",
-        "@",
-        "+",
-        "-",
-        "*",
-        "/",
-        "%",
-        "<",
-        ">",
-        "=",
-        "&",
-        "|",
-        "^",
-        "~",
-        "(",
-        ")",
-        "[",
-        "]",
-        "{",
-        "}",
-        ",",
-        ":",
-        ";",
-        ".",
-        "!",
-    ],
-    key=len,
-    reverse=True,
-)
+PY_OPS = sorted(["**=", "//=", ">>=", "<<=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@=", "...", ":=", "->", "**", "//", "<<", ">>", "<=", ">=", "==", "!=", "@", "+", "-", "*", "/", "%", "<", ">", "=", "&", "|", "^", "~", "(", ")", "[", "]", "{", "}", ",", ":", ";", ".", "!"], key=len, reverse=True)
 PY_OPS_RE = re.compile("|".join(re.escape(o) for o in PY_OPS) + "|[^\n]")
 PY_NUM_RE = re.compile(r"\d[\w.]*|\.\d[\w.]*")
 PY_IDENT_RE = re.compile(r"[^\W\d]\w*", re.UNICODE)
@@ -1325,15 +724,7 @@ def _add_text_file(corpus: Any, rel: str, text: str, lang: str, opts: Any, table
     if len(toks) < opts.k:
         _note_skip(corpus, rel, "too few tokens")
         return False
-    corpus.files.append(
-        SourceFile(
-            path=rel.replace(os.sep, "/"),
-            lang=lang,
-            lines=text.splitlines(),
-            ids=[table.get(t) for t, _ in toks],
-            tok_lines=[ln for _, ln in toks],
-        )
-    )
+    corpus.files.append(SourceFile(path=rel.replace(os.sep, "/"), lang=lang, lines=text.splitlines(), ids=[table.get(t) for t, _ in toks], tok_lines=[ln for _, ln in toks]))
     return True
 
 
@@ -1360,11 +751,7 @@ def scan_dir(corpus: Any, root: str | Path, subdir: str | None, opts: Any, table
         raise MoseError(f'directory not found: "{base}"')
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         cur = Path(dirpath)
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in SKIP_DIRS and not d.startswith(".") and not _is_excluded(str((cur / d).relative_to(base)), opts)
-        )
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".") and not _is_excluded(str((cur / d).relative_to(base)), opts))
         for fn in sorted(filenames):
             if fn.lower() in SKIP_FILE_NAMES:
                 continue
@@ -1453,10 +840,7 @@ def parse_remote(url: str) -> RemoteSpec:
         return RemoteSpec("bitbucket", project, ref, subdir, "", label)
     if re.search(r"\.(zip|tar|tgz)(?:[?#].*)?$", path) or re.search(r"\.tar\.(?:gz|bz2|xz)$", path):
         return RemoteSpec("archive", url, "", "", "", Path(path).name or host)
-    raise MoseError(
-        f"unsupported repository host {host!r}; supported: github.com, gitlab.com, "
-        "bitbucket.org, or a direct .zip/.tar archive URL"
-    )
+    raise MoseError(f"unsupported repository host {host!r}; supported: github.com, gitlab.com, " "bitbucket.org, or a direct .zip/.tar archive URL")
 
 
 def _archive_url(spec: Any):
@@ -1693,9 +1077,7 @@ def load_corpus(spec: str, opts: Any, table: TokenTable, tmpdirs: Any):
         corpus = Corpus(label=spec.rstrip("/\\") or spec, kind="dir")
         scan_dir(corpus, spec, None, opts, table)
         if not corpus.files:
-            raise MoseError(
-                f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)'
-            )
+            raise MoseError(f'no source files found under "{spec}" (try --language or --include, or check --exclude patterns)')
         return corpus
     spec_path = Path(spec)
     if spec_path.is_file():
@@ -1811,18 +1193,7 @@ def compare_corpora(corpA: Any, corpB: Any, identical: Any, base_hashes: set[Any
         faf, fbf = corpA.files[fa], corpB.files[fb]
         ma = _union_len([(r[0], r[1]) for r in runs], faf.ntok)
         mb = _union_len([(r[2], r[3]) for r in runs], fbf.ntok)
-        matches.append(
-            PairMatch(
-                file_a=faf,
-                file_b=fbf,
-                runs=runs,
-                matched_a=ma,
-                matched_b=mb,
-                sim_a=(100.0 * ma / faf.ntok) if faf.ntok else 0.0,
-                sim_b=(100.0 * mb / fbf.ntok) if fbf.ntok else 0.0,
-                total_grams=len(hits),
-            )
-        )
+        matches.append(PairMatch(file_a=faf, file_b=fbf, runs=runs, matched_a=ma, matched_b=mb, sim_a=(100.0 * ma / faf.ntok) if faf.ntok else 0.0, sim_b=(100.0 * mb / fbf.ntok) if fbf.ntok else 0.0, total_grams=len(hits)))
     out = []
     for pm in matches:
         if max(pm.matched_a, pm.matched_b) < opts.min_matched_tokens:
@@ -1861,11 +1232,7 @@ def print_report(matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, o
     if corpB is not corpA:
         corpus_line("B:", corpB)
     if base_corpus is not None:
-        print(
-            "base %s | %d file(s) | %d token(s) (excluded from matches)"
-            % (base_corpus.label, len(base_corpus.files), base_corpus.total_tokens()),
-            file=out,
-        )
+        print("base %s | %d file(s) | %d token(s) (excluded from matches)" % (base_corpus.label, len(base_corpus.files), base_corpus.total_tokens()), file=out)
     if corpA.skipped or (corpB is not corpA and corpB.skipped):
         n_sk = len(corpA.skipped) + (len(corpB.skipped) if corpB is not corpA else 0)
         print("(%d file(s) skipped: not-source/binary/too-large/too-small)" % n_sk, file=out)
@@ -1879,19 +1246,7 @@ def print_report(matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, o
     print("-" * 72, file=out)
     shown = matches[: opts.top]
     for rank, pm in enumerate(shown, 1):
-        print(
-            "%3d %s %s %5d %5d  %s -> %s"
-            % (
-                rank,
-                _fmt_pct(pm.sim_a),
-                _fmt_pct(pm.sim_b),
-                pm.matched_a,
-                pm.matched_b,
-                pm.file_a.path,
-                pm.file_b.path,
-            ),
-            file=out,
-        )
+        print("%3d %s %s %5d %5d  %s -> %s" % (rank, _fmt_pct(pm.sim_a), _fmt_pct(pm.sim_b), pm.matched_a, pm.matched_b, pm.file_a.path, pm.file_b.path), file=out)
         for la0, la1, lb0, lb1 in _run_lines(pm)[:3]:
             print("%41sA %d-%d  |  B %d-%d" % ("", la0, la1, lb0, lb1), file=out)
         if len(pm.runs) > 3:
@@ -1906,57 +1261,17 @@ def match_to_dict(pm: Any):
     """Match to dict."""
     runs = []
     for (a0, a1, b0, b1), (la0, la1, lb0, lb1) in zip(pm.runs, _run_lines(pm)):
-        runs.append({
-            "a_lines": [la0, la1],
-            "b_lines": [lb0, lb1],
-            "a_tokens": [a0, a1],
-            "b_tokens": [b0, b1],
-            "tokens": a1 - a0,
-        })
-    return {
-        "file_a": pm.file_a.path,
-        "file_b": pm.file_b.path,
-        "language_a": pm.file_a.lang,
-        "language_b": pm.file_b.lang,
-        "sim_a": round(pm.sim_a, 2),
-        "sim_b": round(pm.sim_b, 2),
-        "matched_tokens_a": pm.matched_a,
-        "matched_tokens_b": pm.matched_b,
-        "matched_fingerprints": pm.total_grams,
-        "regions": runs,
-    }
+        runs.append({"a_lines": [la0, la1], "b_lines": [lb0, lb1], "a_tokens": [a0, a1], "b_tokens": [b0, b1], "tokens": a1 - a0})
+    return {"file_a": pm.file_a.path, "file_b": pm.file_b.path, "language_a": pm.file_a.lang, "language_b": pm.file_b.lang, "sim_a": round(pm.sim_a, 2), "sim_b": round(pm.sim_b, 2), "matched_tokens_a": pm.matched_a, "matched_tokens_b": pm.matched_b, "matched_fingerprints": pm.total_grams, "regions": runs}
 
 
 def _corpus_to_dict(c: Any) -> dict[str, list[dict[str, Any]]]:
-    return {
-        "label": c.label,
-        "kind": c.kind,
-        "files": [{"path": f.path, "language": f.lang, "tokens": f.ntok} for f in c.files],
-        "skipped": [{"path": p, "reason": r} for p, r in c.skipped],
-    }
+    return {"label": c.label, "kind": c.kind, "files": [{"path": f.path, "language": f.lang, "tokens": f.ntok} for f in c.files], "skipped": [{"path": p, "reason": r} for p, r in c.skipped]}
 
 
-def write_json(
-    path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: None, opts: Any, pairs_compared: Any
-) -> None:
+def write_json(path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: None, opts: Any, pairs_compared: Any) -> None:
     """Write json."""
-    data = {
-        "tool": TOOL,
-        "version": VERSION,
-        "params": {
-            "k": opts.k,
-            "w": opts.w,
-            "exact_idents": bool(opts.exact_idents),
-            "merge_gap": opts.merge_gap,
-            "min_matched_tokens": opts.min_matched_tokens,
-            "threshold_percent": opts.threshold,
-            "base": base_corpus.label if base_corpus is not None else None,
-        },
-        "corpus_a": _corpus_to_dict(corpA),
-        "corpus_b": _corpus_to_dict(corpB),
-        "summary": {"pairs_compared": pairs_compared, "pairs_matched": len(matches)},
-        "matches": [match_to_dict(m) for m in matches],
-    }
+    data = {"tool": TOOL, "version": VERSION, "params": {"k": opts.k, "w": opts.w, "exact_idents": bool(opts.exact_idents), "merge_gap": opts.merge_gap, "min_matched_tokens": opts.min_matched_tokens, "threshold_percent": opts.threshold, "base": base_corpus.label if base_corpus is not None else None}, "corpus_a": _corpus_to_dict(corpA), "corpus_b": _corpus_to_dict(corpB), "summary": {"pairs_compared": pairs_compared, "pairs_matched": len(matches)}, "matches": [match_to_dict(m) for m in matches]}
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
         fh.write("\n")
@@ -2018,9 +1333,7 @@ def _hbar(pct: Any, hue: Any) -> str:
     return '<div class="bar"><span style="width:%.1f%%;background:hsl(%d,55%%,45%%)"></span></div>' % (width, hue)
 
 
-def _render_pane(
-    lines: list[Any], path: str, lo: int, hi: int, hit_lo: Any, hit_hi: Any, hue: int, budget: list[int]
-) -> str:
+def _render_pane(lines: list[Any], path: str, lo: int, hi: int, hit_lo: Any, hit_hi: Any, hue: int, budget: list[int]) -> str:
     """One side of a run: file lines lo..hi (1-based), hit lines highlighted."""
     parts = ['<div class="pane"><div class="ph">%s:%d&ndash;%d</div><pre>' % (_hesc(path), lo, hi)]
     shown = 0
@@ -2033,99 +1346,29 @@ def _render_pane(
             text = "\u00a0"
         hit = hit_lo <= ln <= hit_hi
         style = (' style="background:hsl(%d,80%%,88%%)"' % hue) if hit else ""
-        parts.append(
-            '<div class="ln %s"%s><span class="no">%d</span>'
-            '<span class="src">%s</span></div>' % ("hit" if hit else "ctx", style, ln, _hesc(text))
-        )
+        parts.append('<div class="ln %s"%s><span class="no">%d</span>' '<span class="src">%s</span></div>' % ("hit" if hit else "ctx", style, ln, _hesc(text)))
         shown += 1
         budget[0] -= 1
     parts.append("</pre></div>")
     return "".join(parts)
 
 
-def write_html(
-    path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, opts: Any, pairs_compared: Any
-) -> None:
+def write_html(path: Path, matches: list[Any], corpA: Any, corpB: Any, base_corpus: Any, opts: Any, pairs_compared: Any) -> None:
     """Write html."""
     shown = matches[: opts.top]
     budget = [_HTML_LINE_BUDGET]
     parts = []
-    parts.append(
-        '<!doctype html>\n<html lang="en">\n<head>\n'
-        '<meta charset="utf-8">\n'
-        "<title>mose similarity report</title>\n"
-        f"<style>{_HTML_CSS}</style>\n</head>\n<body>\n"
-    )
-    parts.append(
-        "<header><h1>mose &mdash; code similarity report</h1>"
-        '<div class="meta">generated %s &middot; winnowing '
-        "k=%d w=%d &middot; %s &middot; %d pair(s) compared, "
-        "%d matched</div></header>\n<main>\n"
-        % (
-            time.strftime("%Y-%m-%d %H:%M:%S"),
-            opts.k,
-            opts.w,
-            "identifiers kept" if opts.exact_idents else "identifiers normalized",
-            pairs_compared,
-            len(matches),
-        )
-    )
-    parts.append(
-        "<table><tr><th>#</th><th>similarity A</th><th>similarity B</th><th>tokA</th><th>tokB</th><th>files</th></tr>\n"
-    )
+    parts.append('<!doctype html>\n<html lang="en">\n<head>\n' '<meta charset="utf-8">\n' "<title>mose similarity report</title>\n" f"<style>{_HTML_CSS}</style>\n</head>\n<body>\n")
+    parts.append("<header><h1>mose &mdash; code similarity report</h1>" '<div class="meta">generated %s &middot; winnowing ' "k=%d w=%d &middot; %s &middot; %d pair(s) compared, " "%d matched</div></header>\n<main>\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), opts.k, opts.w, "identifiers kept" if opts.exact_idents else "identifiers normalized", pairs_compared, len(matches)))
+    parts.append("<table><tr><th>#</th><th>similarity A</th><th>similarity B</th><th>tokA</th><th>tokB</th><th>files</th></tr>\n")
     for i, pm in enumerate(shown, 1):
         hue = (i * 47) % 360
-        parts.append(
-            '<tr><td class="num">%d</td>'
-            '<td><div class="bar"><span style="width:%.1f%%;'
-            'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
-            '<td><div class="bar"><span style="width:%.1f%%;'
-            'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>'
-            '<td class="num">%d</td><td class="num">%d</td>'
-            '<td><a href="#pair%d" title="%s">%s</a><br>'
-            '<a href="#pair%d" title="%s">%s</a></td></tr>\n'
-            % (
-                i,
-                pm.sim_a,
-                hue,
-                pm.sim_a,
-                pm.sim_b,
-                hue,
-                pm.sim_b,
-                pm.matched_a,
-                pm.matched_b,
-                i,
-                _hesc(pm.file_b.path),
-                _hesc(pm.file_a.path),
-                i,
-                _hesc(pm.file_a.path),
-                _hesc(pm.file_b.path),
-            )
-        )
+        parts.append('<tr><td class="num">%d</td>' '<td><div class="bar"><span style="width:%.1f%%;' 'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>' '<td><div class="bar"><span style="width:%.1f%%;' 'background:hsl(%d,55%%,45%%)"></span></div><small>%.1f%%</small></td>' '<td class="num">%d</td><td class="num">%d</td>' '<td><a href="#pair%d" title="%s">%s</a><br>' '<a href="#pair%d" title="%s">%s</a></td></tr>\n' % (i, pm.sim_a, hue, pm.sim_a, pm.sim_b, hue, pm.sim_b, pm.matched_a, pm.matched_b, i, _hesc(pm.file_b.path), _hesc(pm.file_a.path), i, _hesc(pm.file_a.path), _hesc(pm.file_b.path)))
     parts.append("</table>\n")
     for i, pm in enumerate(shown, 1):
         hue = (i * 47) % 360
-        parts.append(
-            '<div class="pair" id="pair%d"><h2>%d. %s &harr; %s'
-            " &nbsp; <small>%.1f%% / %.1f%%</small></h2>"
-            % (i, i, _hesc(pm.file_a.path), _hesc(pm.file_b.path), pm.sim_a, pm.sim_b)
-        )
-        parts.append(
-            '<div class="stats">%d matched token(s) in A '
-            "(%d/%d), %d in B (%d/%d) &middot; %d region(s) &middot; "
-            "languages: %s / %s</div>"
-            % (
-                pm.matched_a,
-                pm.matched_a,
-                pm.file_a.ntok,
-                pm.matched_b,
-                pm.matched_b,
-                pm.file_b.ntok,
-                len(pm.runs),
-                pm.file_a.lang,
-                pm.file_b.lang,
-            )
-        )
+        parts.append('<div class="pair" id="pair%d"><h2>%d. %s &harr; %s' " &nbsp; <small>%.1f%% / %.1f%%</small></h2>" % (i, i, _hesc(pm.file_a.path), _hesc(pm.file_b.path), pm.sim_a, pm.sim_b))
+        parts.append('<div class="stats">%d matched token(s) in A ' "(%d/%d), %d in B (%d/%d) &middot; %d region(s) &middot; " "languages: %s / %s</div>" % (pm.matched_a, pm.matched_a, pm.file_a.ntok, pm.matched_b, pm.matched_b, pm.file_b.ntok, len(pm.runs), pm.file_a.lang, pm.file_b.lang))
         for (a0, a1, b0, b1), (la0, la1, lb0, lb1) in zip(pm.runs, _run_lines(pm)):
             if budget[0] <= 0:
                 parts.append('<div class="trunc">report truncated here to keep the file small</div>')
@@ -2140,16 +1383,13 @@ def write_html(
             parts.append("</div>")
         parts.append("</div>\n")
     if len(matches) > len(shown):
-        parts.append(
-            '<p class="trunc">%d more matched pair(s) not shown (raise --top).</p>\n' % (len(matches) - len(shown))
-        )
+        parts.append('<p class="trunc">%d more matched pair(s) not shown (raise --top).</p>\n' % (len(matches) - len(shown)))
     parts.append("</main>\n</body>\n</html>\n")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("".join(parts))
 
 
-_EPILOG: str = (
-    """examples:
+_EPILOG: str = ("""examples:
   %(prog)s studentA/ studentB/                       # two local folders
   %(prog)s studentA/ studentB/ --html report.html --json out.json
   %(prog)s --self submissions/                       # plagiarism inside one set
@@ -2161,121 +1401,34 @@ paths may be local files/folders or git URLs:
   https://gitlab.com/GROUP/REPO[/-/tree/BRANCH[/DIR]]
   https://bitbucket.org/OWNER/REPO[/src/BRANCH[/DIR]]
   or any direct .zip / .tar / .tar.gz / .tar.bz2 / .tar.xz archive URL
-languages: """
-    + ", ".join(sorted(LANGS))
-    + """
+languages: """ + ", ".join(sorted(LANGS)) + """
 similarity: simA = (tokens of file A found in B) / (tokens of A); a pair is
 listed when max(simA, simB) >= --threshold and matched tokens >= --min-matched.
-"""
-)
+""")
 
 
 def build_argparser():
     """Build argparser."""
-    p = argparse.ArgumentParser(
-        prog="mose.py",
-        description="MOSS-style source-code similarity between two folders, "
-        "two files or two git repositories. "
-        "Single file, no dependencies (Python 3.8+ stdlib only).",
-        epilog=_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    p.add_argument(
-        "path_a",
-        metavar="PATH_A",
-        nargs="?",
-        default=".",
-        help="folder, file or repository URL (with --self: the single corpus to compare with itself; default: current directory)",
-    )
+    p = argparse.ArgumentParser(prog="mose.py", description="MOSS-style source-code similarity between two folders, " "two files or two git repositories. " "Single file, no dependencies (Python 3.8+ stdlib only).", epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("path_a", metavar="PATH_A", nargs="?", default=".", help="folder, file or repository URL (with --self: the single corpus to compare with itself; default: current directory)")
     p.add_argument("path_b", metavar="PATH_B", nargs="?", help="second folder, file or repository URL")
-    p.add_argument(
-        "-s",
-        "--self",
-        dest="self_mode",
-        action="store_true",
-        help="compare every file pair inside PATH_A (plagiarism-inside-one-corpus mode)",
-    )
+    p.add_argument("-s", "--self", dest="self_mode", action="store_true", help="compare every file pair inside PATH_A (plagiarism-inside-one-corpus mode)")
     p.add_argument("-l", "--language", metavar="LANG", help="force this language for every scanned file")
     p.add_argument("-k", type=int, default=DEFAULT_K, metavar="N", help="tokens per k-gram (default %(default)s)")
-    p.add_argument(
-        "-w",
-        type=int,
-        default=DEFAULT_W,
-        metavar="N",
-        help="winnowing window size; matches of at least k+w-1 tokens are guaranteed to be found (default %(default)s)",
-    )
-    p.add_argument(
-        "-e",
-        "--exact-idents",
-        action="store_true",
-        help="keep identifier/number names (default: normalize them, so renaming does not hide copies)",
-    )
-    p.add_argument(
-        "-m",
-        "--merge-gap",
-        type=int,
-        default=None,
-        metavar="N",
-        help="max token gap used to chain neighboring matches into one region (default: k)",
-    )
-    p.add_argument(
-        "-t",
-        "--threshold",
-        type=float,
-        default=0.0,
-        metavar="PCT",
-        help="only keep pairs with max(simA, simB) >= PCT percent (default %(default)s)",
-    )
-    p.add_argument(
-        "-M", "--min-matched", type=int, default=None, metavar="N", help="min matched tokens per pair (default 2*k)"
-    )
-    p.add_argument(
-        "-T",
-        "--top",
-        type=int,
-        default=DEFAULT_TOP,
-        metavar="N",
-        help="pairs shown on the console and in HTML (default %(default)s; JSON always contains all)",
-    )
-    p.add_argument(
-        "-b",
-        "--base",
-        metavar="PATH",
-        help="base corpus (file/folder/URL of shared starter code); its k-grams are excluded from matches",
-    )
+    p.add_argument("-w", type=int, default=DEFAULT_W, metavar="N", help="winnowing window size; matches of at least k+w-1 tokens are guaranteed to be found (default %(default)s)")
+    p.add_argument("-e", "--exact-idents", action="store_true", help="keep identifier/number names (default: normalize them, so renaming does not hide copies)")
+    p.add_argument("-m", "--merge-gap", type=int, default=None, metavar="N", help="max token gap used to chain neighboring matches into one region (default: k)")
+    p.add_argument("-t", "--threshold", type=float, default=0.0, metavar="PCT", help="only keep pairs with max(simA, simB) >= PCT percent (default %(default)s)")
+    p.add_argument("-M", "--min-matched", type=int, default=None, metavar="N", help="min matched tokens per pair (default 2*k)")
+    p.add_argument("-T", "--top", type=int, default=DEFAULT_TOP, metavar="N", help="pairs shown on the console and in HTML (default %(default)s; JSON always contains all)")
+    p.add_argument("-b", "--base", metavar="PATH", help="base corpus (file/folder/URL of shared starter code); its k-grams are excluded from matches")
     p.add_argument("-j", "--json", metavar="FILE", help="write a JSON report")
     p.add_argument("--html", metavar="FILE", help="write a self-contained HTML report with side-by-side match regions")
-    p.add_argument(
-        "-E",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="skip files/dirs matching a glob, e.g. 'tests/*' (repeatable)",
-    )
-    p.add_argument(
-        "-i",
-        "--include",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="also scan files matching a glob, e.g. '*.txt' (repeatable)",
-    )
-    p.add_argument(
-        "-a",
-        "--max-file-kb",
-        type=int,
-        default=MAX_FILE_BYTES >> 10,
-        metavar="KB",
-        help="skip source files larger than this (default %(default)s KB)",
-    )
+    p.add_argument("-E", "--exclude", action="append", default=[], metavar="GLOB", help="skip files/dirs matching a glob, e.g. 'tests/*' (repeatable)")
+    p.add_argument("-i", "--include", action="append", default=[], metavar="GLOB", help="also scan files matching a glob, e.g. '*.txt' (repeatable)")
+    p.add_argument("-a", "--max-file-kb", type=int, default=MAX_FILE_BYTES >> 10, metavar="KB", help="skip source files larger than this (default %(default)s KB)")
     p.add_argument("-A", "--max-hash-pairs", type=int, default=HASH_PAIR_CAP, metavar="N", help=argparse.SUPPRESS)
-    p.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="suppress console output (the table is still printed unless --json/--html is given)",
-    )
+    p.add_argument("-q", "--quiet", action="store_true", help="suppress console output (the table is still printed unless --json/--html is given)")
     p.add_argument("-v", "--version", action="version", version="%(prog)s " + VERSION)
     return p
 

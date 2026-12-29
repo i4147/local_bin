@@ -24,58 +24,13 @@ import re
 import sys
 import tomllib
 from typing import Any
+# fmt: off
 
-ALIASES: dict[str, str] = {
-    "apache license 2.0": "Apache-2.0",
-    "apache 2.0": "Apache-2.0",
-    "apache-2.0": "Apache-2.0",
-    "bsd": "BSD-3-Clause",
-    "bsd license": "BSD-3-Clause",
-    "bsd-2-clause": "BSD-2-Clause",
-    "bsd-3-clause": "BSD-3-Clause",
-    "gpl-2.0": "GPL-2.0-only",
-    "gpl-2.0+": "GPL-2.0-or-later",
-    "gpl-2.0-or-later": "GPL-2.0-or-later",
-    "gpl-2.0-only": "GPL-2.0-only",
-    "gpl-3.0": "GPL-3.0-only",
-    "gpl-3.0+": "GPL-3.0-or-later",
-    "gpl-3.0-or-later": "GPL-3.0-or-later",
-    "gpl-3.0-only": "GPL-3.0-only",
-    "lgpl-2.1": "LGPL-2.1-only",
-    "lgpl-2.1-or-later": "LGPL-2.1-or-later",
-    "lgpl-3.0": "LGPL-3.0-only",
-    "mit license": "MIT",
-    "mit": "MIT",
-    "mpl-2.0": "MPL-2.0",
-    "mozilla public license 2.0": "MPL-2.0",
-    "isc license": "ISC",
-    "isc": "ISC",
-    "unlicense": "Unlicense",
-    "public domain": "Unlicense",
-    "python software foundation license": "PSF-2.0",
-    "psf": "PSF-2.0",
-    "artistic license 2.0": "Artistic-2.0",
-    "cc0 1.0 universal": "CC0-1.0",
-    "eclipse public license 2.0": "EPL-2.0",
-    "epl-2.0": "EPL-2.0",
-    "agpl-3.0": "AGPL-3.0-only",
-    "agpl-3.0-or-later": "AGPL-3.0-or-later",
-}
+ALIASES: dict[str, str] = {"apache license 2.0": "Apache-2.0", "apache 2.0": "Apache-2.0", "apache-2.0": "Apache-2.0", "bsd": "BSD-3-Clause", "bsd license": "BSD-3-Clause", "bsd-2-clause": "BSD-2-Clause", "bsd-3-clause": "BSD-3-Clause", "gpl-2.0": "GPL-2.0-only", "gpl-2.0+": "GPL-2.0-or-later", "gpl-2.0-or-later": "GPL-2.0-or-later", "gpl-2.0-only": "GPL-2.0-only", "gpl-3.0": "GPL-3.0-only", "gpl-3.0+": "GPL-3.0-or-later", "gpl-3.0-or-later": "GPL-3.0-or-later", "gpl-3.0-only": "GPL-3.0-only", "lgpl-2.1": "LGPL-2.1-only", "lgpl-2.1-or-later": "LGPL-2.1-or-later", "lgpl-3.0": "LGPL-3.0-only", "mit license": "MIT", "mit": "MIT", "mpl-2.0": "MPL-2.0", "mozilla public license 2.0": "MPL-2.0", "isc license": "ISC", "isc": "ISC", "unlicense": "Unlicense", "public domain": "Unlicense", "python software foundation license": "PSF-2.0", "psf": "PSF-2.0", "artistic license 2.0": "Artistic-2.0", "cc0 1.0 universal": "CC0-1.0", "eclipse public license 2.0": "EPL-2.0", "epl-2.0": "EPL-2.0", "agpl-3.0": "AGPL-3.0-only", "agpl-3.0-or-later": "AGPL-3.0-or-later"}
 
 # Used for conservative licence-text detection. This is intentionally not a
 # substitute for a complete SPDX database or human/legal review.
-TEXT_LICENSES: dict[str, tuple[Any, ...]] = {
-    "MIT": ("permission is hereby granted, free of charge",),
-    "Apache-2.0": ("apache license", "version 2.0"),
-    "BSD-3-Clause": ("neither the name of", "may be used to endorse"),
-    "BSD-2-Clause": ("redistribution and use in source and binary forms",),
-    "GPL-2.0-only": ("gnu general public license", "version 2"),
-    "GPL-3.0-only": ("gnu general public license", "version 3"),
-    "LGPL-2.1-only": ("gnu lesser general public license", "version 2.1"),
-    "MPL-2.0": ("mozilla public license", "version 2.0"),
-    "ISC": ("permission to use, copy, modify, and/or distribute",),
-    "Unlicense": ("this is free and unencumbered software",),
-}
+TEXT_LICENSES: dict[str, tuple[Any, ...]] = {"MIT": ("permission is hereby granted, free of charge",), "Apache-2.0": ("apache license", "version 2.0"), "BSD-3-Clause": ("neither the name of", "may be used to endorse"), "BSD-2-Clause": ("redistribution and use in source and binary forms",), "GPL-2.0-only": ("gnu general public license", "version 2"), "GPL-3.0-only": ("gnu general public license", "version 3"), "LGPL-2.1-only": ("gnu lesser general public license", "version 2.1"), "MPL-2.0": ("mozilla public license", "version 2.0"), "ISC": ("permission to use, copy, modify, and/or distribute",), "Unlicense": ("this is free and unencumbered software",)}
 
 
 def canonical_name(value: str) -> str:
@@ -148,9 +103,7 @@ def extract_name_version(line: str) -> tuple[str, str] | None:
         name = re.split(r"[<=>!~\[]", egg.group(1), maxsplit=1)[0]
         return name, "UNKNOWN"
 
-    match = re.match(
-        r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*" r"(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9_.+!-]*)", line
-    )
+    match = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*" r"(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9_.+!-]*)", line)
     if match:
         return match.group(1), match.group(2)
 
@@ -226,11 +179,7 @@ def license_files(dist: importlib.metadata.Distribution) -> list[Path]:
     for item in dist.files or []:
         relative = str(item).replace("\\", "/")
         leaf = Path(relative).name.upper()
-        if (
-            leaf in {"LICENSE", "LICENCE", "COPYING", "NOTICE"}
-            or leaf.startswith(("LICENSE.", "LICENCE.", "COPYING."))
-            or relative.lower().startswith(("licenses/", "license/"))
-        ):
+        if (leaf in {"LICENSE", "LICENCE", "COPYING", "NOTICE"} or leaf.startswith(("LICENSE.", "LICENCE.", "COPYING.")) or relative.lower().startswith(("licenses/", "license/"))):
             try:
                 candidate = Path(dist.locate_file(item)).resolve()
                 if candidate.is_file() and candidate not in found:
@@ -299,15 +248,7 @@ def installed_evidence() -> dict[tuple[str, str], Package]:
             chosen = max(useful, key=lambda item: priority[item[2]])
             conflicts = sorted({item[0] for item in useful if item[0] != chosen[0]})
             confidence = chosen[1] * (0.7 if conflicts else 1.0)
-            selected = Package(
-                name=name,
-                version=version,
-                license=chosen[0],
-                confidence=confidence,
-                evidence_source=chosen[2],
-                evidence_location=chosen[3],
-                conflicting_evidence=conflicts,
-            )
+            selected = Package(name=name, version=version, license=chosen[0], confidence=confidence, evidence_source=chosen[2], evidence_location=chosen[3], conflicting_evidence=conflicts)
         evidence[(canonical_name(name), version)] = selected
     return evidence
 
@@ -337,19 +278,11 @@ def load_policy(path: Path | None) -> tuple[str, set[str], set[str]]:
     section = data.get("policies", {}).get(distribution, {})
     allow = data.get("allow", section.get("allow", []))
     deny = data.get("deny", section.get("deny", []))
-    return (
-        distribution,
-        {normalize_license(str(item)) for item in allow},
-        {normalize_license(str(item)) for item in deny},
-    )
+    return (distribution, {normalize_license(str(item)) for item in allow}, {normalize_license(str(item)) for item in deny})
 
 
 def license_ids(expression: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", expression)
-        if token.upper() not in {"AND", "OR", "WITH"}
-    }
+    return {token for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", expression) if token.upper() not in {"AND", "OR", "WITH"}}
 
 
 def verdict(package: Package, allow: set[str], deny: set[str]) -> tuple[str, str]:
@@ -374,17 +307,11 @@ def github_annotation(level: str, message: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "paths", nargs="*", type=Path, metavar="OLD NEW", help="old and new license files (alternative to --from/--to)"
-    )
+    parser.add_argument("paths", nargs="*", type=Path, metavar="OLD NEW", help="old and new license files (alternative to --from/--to)")
     parser.add_argument("--from", dest="old_file", required=False, type=Path)
     parser.add_argument("--to", dest="new_file", required=False, type=Path)
     parser.add_argument("--policy", type=Path)
-    parser.add_argument(
-        "--installed",
-        action="store_true",
-        help="enrich exact name/version matches from installed distribution metadata",
-    )
+    parser.add_argument("--installed", action="store_true", help="enrich exact name/version matches from installed distribution metadata")
     parser.add_argument("--github-annotations", action="store_true")
     parser.add_argument("--json", action="store_true", help="emit structured JSON")
     args = parser.parse_args()
@@ -419,20 +346,7 @@ def main() -> int:
             continue
 
         result, reason = verdict(current, allow, deny)
-        changes.append({
-            "status": status,
-            "name": current.name,
-            "old_version": previous.version if previous else None,
-            "version": current.version,
-            "old_license": previous.license if previous else None,
-            "license": current.license,
-            "verdict": result,
-            "reason": reason,
-            "confidence": current.confidence,
-            "evidence_source": current.evidence_source,
-            "evidence_location": current.evidence_location,
-            "conflicting_evidence": current.conflicting_evidence,
-        })
+        changes.append({"status": status, "name": current.name, "old_version": previous.version if previous else None, "version": current.version, "old_license": previous.license if previous else None, "license": current.license, "verdict": result, "reason": reason, "confidence": current.confidence, "evidence_source": current.evidence_source, "evidence_location": current.evidence_location, "conflicting_evidence": current.conflicting_evidence})
 
     if args.json:
         print(json.dumps({"distribution": distribution, "changes": changes}, indent=2))
@@ -444,10 +358,7 @@ def main() -> int:
                 transition = f"{item['old_version']} → {item['version']}  {item['old_license']} → {item['license']}"
             detail = f"{item['verdict']} ({item['reason']})"
             evidence = item["evidence_location"] or "no licence file found"
-            print(
-                f"{item['status']:<7} {item['name']:<28} {transition:<48} "
-                f"{detail}  [confidence={item['confidence']:.2f}; evidence={evidence}]"
-            )
+            print(f"{item['status']:<7} {item['name']:<28} {transition:<48} " f"{detail}  [confidence={item['confidence']:.2f}; evidence={evidence}]")
             if item["conflicting_evidence"]:
                 print("        conflicting evidence: " + ", ".join(item["conflicting_evidence"]))
             if args.github_annotations and item["verdict"] == "DENIED":

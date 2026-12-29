@@ -30,6 +30,7 @@ import zipfile
 
 import libcst as cst
 from libcst.metadata import CodeRange, PositionProvider
+# fmt: off
 
 try:
     import zstandard as zstd
@@ -54,93 +55,7 @@ def _imp(*mods: str) -> dict[str, str]:
     return {m: f"import {m}" for m in mods}
 
 
-STDLIB_IMPORTS: dict[str, str] = {
-    **_from(
-        "typing",
-        "List",
-        "Dict",
-        "Optional",
-        "Tuple",
-        "Set",
-        "Any",
-        "Union",
-        "Callable",
-        "Type",
-        "ClassVar",
-        "Final",
-        "Literal",
-        "Generator",
-        "Iterator",
-        "Iterable",
-        "Sequence",
-        "Mapping",
-        "TypeVar",
-        "overload",
-        "cast",
-        "TYPE_CHECKING",
-        "Protocol",
-        "runtime_checkable",
-    ),
-    **_from("dataclasses", "dataclass", "field"),
-    **_from("pathlib", "Path"),
-    **_from("datetime", "datetime", "date", "timedelta"),
-    **_from("enum", "Enum", "auto", "IntEnum"),
-    **_from("abc", "ABC", "abstractmethod"),
-    **_from("collections", "defaultdict", "OrderedDict", "Counter", "deque", "namedtuple"),
-    **_from("contextlib", "contextmanager", "asynccontextmanager"),
-    **_from("functools", "partial", "wraps", "lru_cache", "cached_property"),
-    **_from("io", "StringIO", "BytesIO"),
-    **_imp(
-        "re",
-        "json",
-        "os",
-        "sys",
-        "math",
-        "time",
-        "copy",
-        "abc",
-        "functools",
-        "itertools",
-        "collections",
-        "logging",
-        "traceback",
-        "threading",
-        "asyncio",
-        "subprocess",
-        "tempfile",
-        "hashlib",
-        "base64",
-        "struct",
-        "io",
-        "socket",
-        "uuid",
-        "warnings",
-        "weakref",
-        "inspect",
-        "textwrap",
-        "string",
-        "random",
-        "heapq",
-        "bisect",
-        "array",
-        "pickle",
-        "shelve",
-        "sqlite3",
-        "csv",
-        "configparser",
-        "argparse",
-        "shutil",
-        "glob",
-        "fnmatch",
-        "stat",
-        "platform",
-        "signal",
-        "atexit",
-        "pprint",
-        "unittest",
-        "dataclasses",
-    ),
-}
+STDLIB_IMPORTS: dict[str, str] = {**_from("typing", "List", "Dict", "Optional", "Tuple", "Set", "Any", "Union", "Callable", "Type", "ClassVar", "Final", "Literal", "Generator", "Iterator", "Iterable", "Sequence", "Mapping", "TypeVar", "overload", "cast", "TYPE_CHECKING", "Protocol", "runtime_checkable"), **_from("dataclasses", "dataclass", "field"), **_from("pathlib", "Path"), **_from("datetime", "datetime", "date", "timedelta"), **_from("enum", "Enum", "auto", "IntEnum"), **_from("abc", "ABC", "abstractmethod"), **_from("collections", "defaultdict", "OrderedDict", "Counter", "deque", "namedtuple"), **_from("contextlib", "contextmanager", "asynccontextmanager"), **_from("functools", "partial", "wraps", "lru_cache", "cached_property"), **_from("io", "StringIO", "BytesIO"), **_imp("re", "json", "os", "sys", "math", "time", "copy", "abc", "functools", "itertools", "collections", "logging", "traceback", "threading", "asyncio", "subprocess", "tempfile", "hashlib", "base64", "struct", "io", "socket", "uuid", "warnings", "weakref", "inspect", "textwrap", "string", "random", "heapq", "bisect", "array", "pickle", "shelve", "sqlite3", "csv", "configparser", "argparse", "shutil", "glob", "fnmatch", "stat", "platform", "signal", "atexit", "pprint", "unittest", "dataclasses")}
 _STDLIB_RE = re.compile(r"\b(" + "|".join(re.escape(n) for n in STDLIB_IMPORTS) + r")\b")
 
 
@@ -299,21 +214,7 @@ class EntityCollector(cst.CSTVisitor):
         name = node.name.value
         src = self._def_source(node)
         start, end = self._span(node)
-        self.entities.append(
-            Entity(
-                name=name,
-                full_name=f"{parent}_{name}" if parent else name,
-                type="class",
-                source=src,
-                path=self.path,
-                imports=self._imports_for(src),
-                line_start=start,
-                line_end=end,
-                docstring=node.get_docstring() or "",
-                parent=parent,
-                decorators=self._decorators(node),
-            )
-        )
+        self.entities.append(Entity(name=name, full_name=f"{parent}_{name}" if parent else name, type="class", source=src, path=self.path, imports=self._imports_for(src), line_start=start, line_end=end, docstring=node.get_docstring() or "", parent=parent, decorators=self._decorators(node)))
         if self.scope == "all":
             self._class_stack.append(name)
             return True
@@ -329,38 +230,13 @@ class EntityCollector(cst.CSTVisitor):
         name = node.name.value
         src = self._def_source(node)
         start, end = self._span(node)
-        self.entities.append(
-            Entity(
-                name=name,
-                full_name=f"{parent}_{name}" if parent else name,
-                type="method" if in_class else "function",
-                source=src,
-                path=self.path,
-                imports=self._imports_for(src),
-                line_start=start,
-                line_end=end,
-                docstring=node.get_docstring() or "",
-                parent=parent,
-                decorators=self._decorators(node),
-            )
-        )
+        self.entities.append(Entity(name=name, full_name=f"{parent}_{name}" if parent else name, type="method" if in_class else "function", source=src, path=self.path, imports=self._imports_for(src), line_start=start, line_end=end, docstring=node.get_docstring() or "", parent=parent, decorators=self._decorators(node)))
         return self.scope == "all" and not in_class
 
     # -- constants --------------------------------------------------------- #
     def _add_constant(self, node: cst.Assign | cst.AnnAssign, name: str, value: str) -> None:
         start, end = self._span(node)
-        self.entities.append(
-            Entity(
-                name=name,
-                full_name=name,
-                type="constant",
-                source=self._code(node),
-                path=self.path,
-                line_start=start,
-                line_end=end,
-                value=value,
-            )
-        )
+        self.entities.append(Entity(name=name, full_name=name, type="constant", source=self._code(node), path=self.path, line_start=start, line_end=end, value=value))
 
     def visit_Assign(self, node: cst.Assign) -> bool:
         if self._class_stack or len(node.targets) != 1:
@@ -405,9 +281,7 @@ def _is_archive(p: Path) -> bool:
     return str(p).lower().endswith(ARCHIVE_SUFFIXES)
 
 
-def find_python_files(
-    roots: Iterable[Path], include_archives: bool = False, skip_dirs: set[str] | None = None
-) -> tuple[list[Path], list[Path]]:
+def find_python_files(roots: Iterable[Path], include_archives: bool = False, skip_dirs: set[str] | None = None) -> tuple[list[Path], list[Path]]:
 
     from dh import SKIP_DIRS
 
@@ -468,11 +342,7 @@ def read_tar_members(path: Path) -> Iterator[tuple[str, str]]:
             if zstd is None:
                 log.warning("[warn] zstd missing, skipping %s", path)
                 return
-            with (
-                path.open("rb") as fh,
-                zstd.ZstdDecompressor().stream_reader(fh) as reader,
-                tarfile.open(fileobj=reader, mode="r|") as tf,
-            ):
+            with (path.open("rb") as fh, zstd.ZstdDecompressor().stream_reader(fh) as reader, tarfile.open(fileobj=reader, mode="r|") as tf):
                 yield from _iter_tar(tf, path.name)
         else:
             with tarfile.open(path, mode="r:*") as tf:
@@ -530,27 +400,14 @@ def write_json_metadata(entity: Entity, py_path: Path) -> Path:
     from dh import atomic_write
 
     meta_path = py_path.with_name(py_path.stem + "_metadata.json")
-    payload = {
-        "name": entity.name,
-        "full_name": entity.full_name,
-        "type": entity.type,
-        "path": entity.path,
-        "line_start": entity.line_start,
-        "line_end": entity.line_end,
-        "docstring": entity.docstring,
-        "parent": entity.parent,
-        "imports": entity.imports,
-        "decorators": entity.decorators,
-    }
+    payload = {"name": entity.name, "full_name": entity.full_name, "type": entity.type, "path": entity.path, "line_start": entity.line_start, "line_end": entity.line_end, "docstring": entity.docstring, "parent": entity.parent, "imports": entity.imports, "decorators": entity.decorators}
     atomic_write(meta_path, json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     return meta_path
 
 
 def write_txt_entities(entities: list[Entity], out_dir: Path) -> None:
 
-    by_kind: dict[str, dict[str, list[Entity]]] = {
-        k: defaultdict(list) for k in ("function", "method", "class", "constant")
-    }
+    by_kind: dict[str, dict[str, list[Entity]]] = {k: defaultdict(list) for k in ("function", "method", "class", "constant")}
     for e in entities:
         by_kind.setdefault(e.type, defaultdict(list))[e.path].append(e)
     for kind, files in by_kind.items():
@@ -584,26 +441,7 @@ def write_db(entities: list[Entity], db_path: Path, reset: bool = False) -> None
                 docstring TEXT, value TEXT
             )
             """)
-        conn.executemany(
-            "INSERT INTO entities "
-            "(name, full_name, type, source, path, parent, line_start, line_end, docstring, value) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    e.name,
-                    e.full_name,
-                    e.type,
-                    e.source,
-                    e.path,
-                    e.parent,
-                    e.line_start,
-                    e.line_end,
-                    e.docstring,
-                    e.value,
-                )
-                for e in entities
-            ],
-        )
+        conn.executemany("INSERT INTO entities " "(name, full_name, type, source, path, parent, line_start, line_end, docstring, value) " "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(e.name, e.full_name, e.type, e.source, e.path, e.parent, e.line_start, e.line_end, e.docstring, e.value) for e in entities])
 
 
 def write_global_imports(imports: Iterable[str], out_dir: Path) -> Path:
@@ -624,9 +462,7 @@ def _skip_dirs(args: argparse.Namespace) -> set[str]:
     return set(SKIP_DIRS) | set(getattr(args, "skip_dir", None) or [])
 
 
-def _filter_entities(
-    entities: Iterable[Entity], kinds: set[str], name_re: re.Pattern[str] | None, exclude_private: bool
-) -> list[Entity]:
+def _filter_entities(entities: Iterable[Entity], kinds: set[str], name_re: re.Pattern[str] | None, exclude_private: bool) -> list[Entity]:
     out: list[Entity] = []
     for e in entities:
         if e.type not in kinds:
@@ -693,11 +529,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
         if args.format == "txt":
             write_txt_entities(all_entities, out_dir)
         if args.format == "json":
-            atomic_write(
-                out_dir / "entities.json",
-                json.dumps([asdict(e) for e in all_entities], indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            atomic_write(out_dir / "entities.json", json.dumps([asdict(e) for e in all_entities], indent=2, ensure_ascii=False), encoding="utf-8")
         if args.format == "db":
             write_db(all_entities, args.db_path, reset=args.db_reset)
             log.info("Wrote %d rows to %s", len(all_entities), args.db_path)
@@ -726,12 +558,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return 2 if (args.strict and errors) else 0
 
 
-NODE_KIND_MAP: dict[str, set[str]] = {
-    "class": {"class"},
-    "func": {"func"},
-    "comments": {"comment"},
-    "all": {"class", "func", "comment"},
-}
+NODE_KIND_MAP: dict[str, set[str]] = {"class": {"class"}, "func": {"func"}, "comments": {"comment"}, "all": {"class", "func", "comment"}}
 
 
 class _DocstringCollector(cst.CSTVisitor):
@@ -813,9 +640,7 @@ def cmd_nodes(args: argparse.Namespace) -> int:
 _TRIVIA: tuple[Any, ...] = (cst.BaseParenthesizableWhitespace, cst.TrailingWhitespace, cst.EmptyLine, cst.Newline)
 
 
-def render_sexpr(
-    module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0
-) -> str:
+def render_sexpr(module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0) -> str:
 
     kind = type(node).__name__
     kids = [c for c in node.children if with_trivia or not isinstance(c, _TRIVIA)]
@@ -823,10 +648,7 @@ def render_sexpr(
         return f"({kind} {json.dumps(module.code_for_node(node), ensure_ascii=False)})"
     if max_depth and level >= max_depth:
         return f"({kind} ...)"
-    parts = [
-        render_sexpr(module, c, with_trivia=with_trivia, max_depth=max_depth, pretty=pretty, level=level + 1)
-        for c in kids
-    ]
+    parts = [render_sexpr(module, c, with_trivia=with_trivia, max_depth=max_depth, pretty=pretty, level=level + 1) for c in kids]
     if pretty:
         pad = "  " * (level + 1)
         return f"({kind}\n" + "\n".join(pad + p for p in parts) + ")"
@@ -976,10 +798,7 @@ def cmd_constants(args: argparse.Namespace) -> int:
 # CLI
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
-        prog="merged.py",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=textwrap.dedent("""\
+    ap = argparse.ArgumentParser(prog="merged.py", formatter_class=argparse.RawDescriptionHelpFormatter, description=textwrap.dedent("""\
             Unified Python code-entity extractor (libcst).
             Subcommands
             -----------
@@ -988,65 +807,31 @@ def build_parser() -> argparse.ArgumentParser:
               sexpr       Print an S-expression of the libcst tree for one file.
               funcnames   List function names defined in one file.
               constants   Extract only module-level UPPER_CASE constants.
-            """),
-    )
+            """))
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-q", "--quiet", action="store_true", help="Only warnings/errors on stderr")
     common.add_argument("-v", "--verbose", action="store_true", help="Debug logging (per-file stats)")
     scan = argparse.ArgumentParser(add_help=False)
-    scan.add_argument(
-        "--skip-dir",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="Extra directory name to skip while walking (repeatable)",
-    )
+    scan.add_argument("--skip-dir", action="append", default=[], metavar="NAME", help="Extra directory name to skip while walking (repeatable)")
 
     sub = ap.add_subparsers(dest="command", required=True)
 
     ep = sub.add_parser("extract", parents=[common, scan], help="Extract entities from files/dirs/archives")
     ep.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: cwd)")
     ep.add_argument("--backend", choices=["ast", "libcst", "tree-sitter"], default=None, help=argparse.SUPPRESS)
-    ep.add_argument(
-        "--layout",
-        choices=["by-type", "by-folder", "by-file", "flat"],
-        default="by-type",
-        help="Output directory layout (default: by-type)",
-    )
-    ep.add_argument(
-        "--format", choices=["py", "txt", "json", "db", "py+json"], default="py", help="Output format (default: py)"
-    )
-    ep.add_argument(
-        "--kinds",
-        type=parse_kinds,
-        default=parse_kinds("function,class,constant,method"),
-        help="Comma-separated entity types to keep (function implies method)",
-    )
-    ep.add_argument(
-        "--scope",
-        choices=["all", "top-level"],
-        default="all",
-        help="'all' records methods + nested; 'top-level' only module level",
-    )
+    ep.add_argument("--layout", choices=["by-type", "by-folder", "by-file", "flat"], default="by-type", help="Output directory layout (default: by-type)")
+    ep.add_argument("--format", choices=["py", "txt", "json", "db", "py+json"], default="py", help="Output format (default: py)")
+    ep.add_argument("--kinds", type=parse_kinds, default=parse_kinds("function,class,constant,method"), help="Comma-separated entity types to keep (function implies method)")
+    ep.add_argument("--scope", choices=["all", "top-level"], default="all", help="'all' records methods + nested; 'top-level' only module level")
     ep.add_argument("-o", "--output", type=Path, default=Path("output"), help="Output directory (default: ./output)")
     ep.add_argument("--db-path", type=Path, default=Path("ext.db"), help="SQLite path for --format db")
     ep.add_argument("--db-reset", action="store_true", help="Drop the entities table before writing (--format db)")
     ep.add_argument("--global-imports", action="store_true", help="Also write output/global_imports.py")
     ep.add_argument("--archives", action="store_true", help="Also scan .zip/.whl/.tar/.tar.gz/.tar.zst archives")
     ep.add_argument("--toc", action="store_true", help="Also write TOC.txt summarising extracted entities")
-    ep.add_argument(
-        "--name-filter",
-        type=compile_regex,
-        default=None,
-        metavar="REGEX",
-        help="Keep only entities whose name matches REGEX (re.search)",
-    )
-    ep.add_argument(
-        "--exclude-private", action="store_true", help="Skip names starting with '_' (dunder names are kept)"
-    )
-    ep.add_argument(
-        "--no-imports", action="store_true", help="Don't infer/prepend stdlib imports to extracted entity files"
-    )
+    ep.add_argument("--name-filter", type=compile_regex, default=None, metavar="REGEX", help="Keep only entities whose name matches REGEX (re.search)")
+    ep.add_argument("--exclude-private", action="store_true", help="Skip names starting with '_' (dunder names are kept)")
+    ep.add_argument("--no-imports", action="store_true", help="Don't infer/prepend stdlib imports to extracted entity files")
     ep.add_argument("-j", "--jobs", type=int, default=1, help="Parallel parse workers (0 = all CPUs; default: 1)")
     ep.add_argument("--dry-run", action="store_true", help="List what would be extracted; write nothing")
     ep.add_argument("--strict", action="store_true", help="Exit with status 2 if any file failed to parse")
@@ -1060,24 +845,15 @@ def build_parser() -> argparse.ArgumentParser:
     np_.set_defaults(func=cmd_nodes)
 
     sp = sub.add_parser("sexpr", parents=[common], help="Print libcst S-expression")
-    sp.add_argument(
-        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
-    )
+    sp.add_argument("paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)")
     sp.add_argument("--pretty", action="store_true", help="Indent one node per line")
     sp.add_argument("--max-depth", type=int, default=0, help="Truncate below this depth (0 = unlimited)")
     sp.add_argument("--with-trivia", action="store_true", help="Include whitespace/newline nodes")
     sp.set_defaults(func=cmd_sexpr)
 
     fp = sub.add_parser("funcnames", parents=[common], help="List function names in a file")
-    fp.add_argument(
-        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
-    )
-    fp.add_argument(
-        "--skip-main",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Exclude a function literally named 'main' (default: on; --no-skip-main to disable)",
-    )
+    fp.add_argument("paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)")
+    fp.add_argument("--skip-main", action=argparse.BooleanOptionalAction, default=True, help="Exclude a function literally named 'main' (default: on; --no-skip-main to disable)")
     fp.add_argument("--include-async", action="store_true", help="Also list 'async def' functions")
     fp.add_argument("--lines", action="store_true", help="Show line numbers")
     fp.set_defaults(func=cmd_funcnames)

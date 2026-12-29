@@ -79,6 +79,7 @@ import tarfile
 import time
 from types import ModuleType
 from typing import Any, TypeVar
+# fmt: off
 
 _T = TypeVar("_T")
 _R = TypeVar("_R")
@@ -119,101 +120,11 @@ class BackendUnavailableError(RuntimeError):
 
 #: Archive / already-compressed extensions that are never re-compressed
 #: (union of the exclusion sets of every original script).
-ARCHIVE_EXTS: frozenset[str] = frozenset({
-    ".7z",
-    ".Z",
-    ".br",
-    ".bz",
-    ".bz2",
-    ".bz3",
-    ".deb",
-    ".deflate",
-    ".egg",
-    ".gz",
-    ".ipa",
-    ".jar",
-    ".lz",
-    ".lz4",
-    ".lzma",
-    ".lzo",
-    ".rar",
-    ".rpm",
-    ".snappy",
-    ".sz",
-    ".tar",
-    ".tbz",
-    ".tbz2",
-    ".tgz",
-    ".tlz",
-    ".txz",
-    ".whl",
-    ".xza",
-    ".xz",
-    ".zip",
-    ".zlib",
-    ".zst",
-    ".apk",
-})
+ARCHIVE_EXTS: frozenset[str] = frozenset({".7z", ".Z", ".br", ".bz", ".bz2", ".bz3", ".deb", ".deflate", ".egg", ".gz", ".ipa", ".jar", ".lz", ".lz4", ".lzma", ".lzo", ".rar", ".rpm", ".snappy", ".sz", ".tar", ".tbz", ".tbz2", ".tgz", ".tlz", ".txz", ".whl", ".xza", ".xz", ".zip", ".zlib", ".zst", ".apk"})
 
 #: Media / binary formats that compress poorly; skipped by default
 #: (union of the "media" exclusion sets of the original scripts).
-MEDIA_EXTS: frozenset[str] = frozenset({
-    ".3gp",
-    ".aac",
-    ".alac",
-    ".avi",
-    ".bmp",
-    ".class",
-    ".dll",
-    ".dmg",
-    ".doc",
-    ".docx",
-    ".dylib",
-    ".flac",
-    ".flv",
-    ".gif",
-    ".heic",
-    ".heif",
-    ".ico",
-    ".img",
-    ".iso",
-    ".jpeg",
-    ".jpg",
-    ".m4a",
-    ".m4v",
-    ".mkv",
-    ".mov",
-    ".mp3",
-    ".mp4",
-    ".mpeg",
-    ".mpg",
-    ".o",
-    ".obj",
-    ".odp",
-    ".ods",
-    ".odt",
-    ".ogg",
-    ".opus",
-    ".pdf",
-    ".png",
-    ".ppt",
-    ".pptx",
-    ".pyc",
-    ".pyo",
-    ".so",
-    ".svg",
-    ".tiff",
-    ".wav",
-    ".wavpack",
-    ".wasm",
-    ".webm",
-    ".webp",
-    ".wma",
-    ".wmv",
-    ".xls",
-    ".xlsx",
-    ".avif",
-})
+MEDIA_EXTS: frozenset[str] = frozenset({".3gp", ".aac", ".alac", ".avi", ".bmp", ".class", ".dll", ".dmg", ".doc", ".docx", ".dylib", ".flac", ".flv", ".gif", ".heic", ".heif", ".ico", ".img", ".iso", ".jpeg", ".jpg", ".m4a", ".m4v", ".mkv", ".mov", ".mp3", ".mp4", ".mpeg", ".mpg", ".o", ".obj", ".odp", ".ods", ".odt", ".ogg", ".opus", ".pdf", ".png", ".ppt", ".pptx", ".pyc", ".pyo", ".so", ".svg", ".tiff", ".wav", ".wavpack", ".wasm", ".webm", ".webp", ".wma", ".wmv", ".xls", ".xlsx", ".avif"})
 
 #: Output extensions produced by this tool itself; never re-compressed even
 #: with ``--no-skip-compressed`` (mirrors ``xz_compressor.py``).
@@ -223,16 +134,7 @@ OWN_OUTPUT_EXTS: frozenset[str] = frozenset({".xz", ".lzma", ".7z"})
 DEFAULT_SKIP_EXTS: frozenset[str] = ARCHIVE_EXTS | MEDIA_EXTS
 
 #: Directories never descended into (union of the originals' exclusion sets).
-EXCLUDED_DIRS: frozenset[str] = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    ".venv",
-    "__pycache__",
-    ".env",
-    "node_modules",
-    "venv",
-})
+EXCLUDED_DIRS: frozenset[str] = frozenset({".git", ".hg", ".svn", ".venv", "__pycache__", ".env", "node_modules", "venv"})
 
 #: Suffixes considered decompressible by the ``decompress`` command.
 DECOMPRESS_SUFFIXES: frozenset[str] = frozenset({".xz", ".lzma", ".7z"})
@@ -494,9 +396,7 @@ def _compress_xz_file(src: Path, dst: Path, preset: int, extreme: bool, threads:
         payload = _LZMA_MT.compress(src.read_bytes(), preset=preset, threads=threads)
         atomic_write(dst, payload)
         return len(payload)
-    compressor = lzma.LZMACompressor(
-        format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=_xz_filters(preset, extreme)
-    )
+    compressor = lzma.LZMACompressor(format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=_xz_filters(preset, extreme))
     written = 0
     with src.open("rb") as fin, dst.open("wb") as fout:
         while chunk := fin.read(COPY_CHUNK):
@@ -518,9 +418,7 @@ def _lzma_alone_chunk(args: tuple[bytes, int, bool]) -> bytes:
     return lzma.compress(data, format=lzma.FORMAT_ALONE, filters=[{"id": lzma.FILTER_LZMA1, "preset": level}])
 
 
-def compress_bytes_lzma(
-    data: bytes, *, preset: int = 9, extreme: bool = True, chunk_size: int = LZMA_CHUNK_SIZE, workers: int = 1
-) -> bytes:
+def compress_bytes_lzma(data: bytes, *, preset: int = 9, extreme: bool = True, chunk_size: int = LZMA_CHUNK_SIZE, workers: int = 1) -> bytes:
     """Compress *data* with the raw LZMA1 back-end of ``pylzmaer.py``.
 
     Small inputs become a plain ``.lzma`` stream; inputs of at least
@@ -615,10 +513,7 @@ def make_tar(src_dir: Path, tar_path: Path) -> int:
 
 def make_tar_xz(src_dir: Path, target: Path, *, preset: int) -> int:
     """Stream *src_dir* into a ``.tar.xz`` archive (``csubdirxz.py`` style)."""
-    with (
-        lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz,
-        tarfile.open(fileobj=xz, mode="w") as tar,
-    ):
+    with (lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz, tarfile.open(fileobj=xz, mode="w") as tar):
         tar.add(src_dir, arcname=src_dir.name, recursive=True)
     return target.stat().st_size
 
@@ -724,9 +619,7 @@ def compress_file(path: Path, opts: Options) -> FileResult:
         if opts.backend == "xz":
             result_size = _compress_xz_file(path, target, opts.preset, opts.extreme, opts.threads)
         elif opts.backend == "lzma":
-            payload = compress_bytes_lzma(
-                path.read_bytes(), preset=opts.preset, extreme=opts.extreme, workers=opts.effective_workers(4)
-            )
+            payload = compress_bytes_lzma(path.read_bytes(), preset=opts.preset, extreme=opts.extreme, workers=opts.effective_workers(4))
             atomic_write(target, payload)
             result_size = len(payload)
         elif opts.backend == "7z":
@@ -750,14 +643,7 @@ def compress_file(path: Path, opts: Options) -> FileResult:
     if not opts.keep_original:
         path.unlink(missing_ok=True)
         deleted = True
-    return result(
-        "ok",
-        f"compressed to {target.name}",
-        original_size=original_size,
-        result_size=result_size,
-        elapsed=elapsed,
-        deleted=deleted,
-    )
+    return result("ok", f"compressed to {target.name}", original_size=original_size, result_size=result_size, elapsed=elapsed, deleted=deleted)
 
 
 def decompress_file(path: Path, opts: Options) -> FileResult:
@@ -836,14 +722,7 @@ def decompress_file(path: Path, opts: Options) -> FileResult:
     if not opts.keep_original:
         path.unlink(missing_ok=True)
         deleted = True
-    return result(
-        "ok",
-        f"decompressed to {target.name}",
-        original_size=original_size,
-        result_size=result_size,
-        elapsed=elapsed,
-        deleted=deleted,
-    )
+    return result("ok", f"decompressed to {target.name}", original_size=original_size, result_size=result_size, elapsed=elapsed, deleted=deleted)
 
 
 # Worker shims: (path, Options) tuples keep the pool payloads picklable.
@@ -887,33 +766,13 @@ def _archive_job(args: tuple[Path, Options]) -> SubdirResult:
             verify_tar_xz(target)
         if not opts.keep_original:
             shutil.rmtree(subdir)
-        return SubdirResult(
-            subdir=subdir.name,
-            success=True,
-            message=f"OK {subdir.name}",
-            start=start,
-            end=_now_stamp(),
-            elapsed=time.perf_counter() - started,
-            original_size=original,
-            compressed_size=compressed,
-            ratio=(compressed / original) if original else 0.0,
-        )
+        return SubdirResult(subdir=subdir.name, success=True, message=f"OK {subdir.name}", start=start, end=_now_stamp(), elapsed=time.perf_counter() - started, original_size=original, compressed_size=compressed, ratio=(compressed / original) if original else 0.0)
     except Exception as exc:  # noqa: BLE001 - reported per directory
         # Only remove the archive if *this* attempt created it (the original
         # csubdirxz.py erroneously deleted pre-existing archives here too).
         if created:
             target.unlink(missing_ok=True)
-        return SubdirResult(
-            subdir=subdir.name,
-            success=False,
-            message=f"FAIL {subdir.name}: {exc}",
-            start=start,
-            end=_now_stamp(),
-            elapsed=time.perf_counter() - started,
-            original_size=original,
-            compressed_size=0,
-            ratio=0.0,
-        )
+        return SubdirResult(subdir=subdir.name, success=False, message=f"FAIL {subdir.name}: {exc}", start=start, end=_now_stamp(), elapsed=time.perf_counter() - started, original_size=original, compressed_size=0, ratio=0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -939,28 +798,13 @@ def run_file_compression(root: Path, opts: Options) -> list[FileResult]:
         LOG.info("No files found to compress in %s", root)
         return []
     workers = opts.effective_workers(len(targets))
-    LOG.info(
-        "Compressing %d file(s) in %s (backend=%s, preset=%d, workers=%d)",
-        len(targets),
-        root,
-        opts.backend,
-        opts.preset,
-        workers,
-    )
+    LOG.info("Compressing %d file(s) in %s (backend=%s, preset=%d, workers=%d)", len(targets), root, opts.backend, opts.preset, workers)
     if opts.verbose:
         for ext, n in list(count_by_ext(targets).items())[:10]:
             print(f"  • {ext}: {n} file(s)")
         print(f"  total size: {human_size(sum(t.stat().st_size for t in targets))}")
     if opts.dry_run:
-        return [
-            FileResult(
-                source=t,
-                target=None,
-                status="dryrun",
-                message=f"would compress to {t.name}{BACKEND_SUFFIX[opts.backend]}",
-            )
-            for t in targets
-        ]
+        return [FileResult(source=t, target=None, status="dryrun", message=f"would compress to {t.name}{BACKEND_SUFFIX[opts.backend]}") for t in targets]
     results = _run_jobs(_compress_job, [(t, opts) for t in targets], workers)
     for i, res in enumerate(results, 1):
         print(_progress_line(i, len(results), res, root))  # type: ignore[arg-type]
@@ -1000,29 +844,13 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
         target = subdir.parent / (subdir.name + BACKEND_SUFFIX[opts.backend])
         if opts.dry_run:
             print(f"· {subdir.name}/ -> {target.name} (dry-run)")
-            results.append(
-                FileResult(
-                    source=subdir,
-                    target=target,
-                    status="dryrun",
-                    message=f"would tar+compress {subdir.name}/",
-                    tarred=True,
-                )
-            )
+            results.append(FileResult(source=subdir, target=target, status="dryrun", message=f"would tar+compress {subdir.name}/", tarred=True))
             continue
         try:
             make_tar(subdir, tar_path)
         except Exception as exc:  # noqa: BLE001 - reported per directory
             tar_path.unlink(missing_ok=True)
-            results.append(
-                FileResult(
-                    source=subdir,
-                    target=None,
-                    status="error",
-                    message=f"tar failed: {type(exc).__name__}: {exc}",
-                    tarred=True,
-                )
-            )
+            results.append(FileResult(source=subdir, target=None, status="error", message=f"tar failed: {type(exc).__name__}: {exc}", tarred=True))
             continue
         # The intermediate tar is always consumed, regardless of --keep-original
         # (which refers to the source directory here).
@@ -1031,15 +859,7 @@ def run_tar_subdirs_then_compress(root: Path, opts: Options) -> list[FileResult]
         if res.ok and res.target is not None and res.target.exists() and not opts.keep_original:
             shutil.rmtree(subdir)
             deleted_dir = True
-        results.append(
-            replace(
-                res,
-                source=subdir,
-                tarred=True,
-                deleted=deleted_dir,
-                message=f"{subdir.name}/ -> {target.name}: {res.message}",
-            )
-        )
+        results.append(replace(res, source=subdir, tarred=True, deleted=deleted_dir, message=f"{subdir.name}/ -> {target.name}: {res.message}"))
     results.extend(run_file_compression(root, replace(opts, top_level_only=True)))
     return results
 
@@ -1055,22 +875,12 @@ def archive_subdirectories(root: Path, opts: Options) -> list[SubdirResult]:
     if not subdirs:
         LOG.info("No non-hidden top-level subdirectories found in %s", root)
         return []
-    LOG.info(
-        "Archiving %d subdirectory/ies of %s (preset=%d, workers=%d)",
-        len(subdirs),
-        root,
-        opts.preset,
-        opts.effective_workers(len(subdirs)),
-    )
+    LOG.info("Archiving %d subdirectory/ies of %s (preset=%d, workers=%d)", len(subdirs), root, opts.preset, opts.effective_workers(len(subdirs)))
     results = _run_jobs(_archive_job, [(d, opts) for d in subdirs], opts.effective_workers(len(subdirs)))
     for res in results:  # type: ignore[union-attr]
         assert isinstance(res, SubdirResult)
         if res.success:
-            print(
-                f"✅ {res.message:<38} start={res.start}  end={res.end}  "
-                f"took={res.elapsed:.1f}s  {human_size(res.original_size)} -> "
-                f"{human_size(res.compressed_size)} ({res.ratio * 100:.1f}% of original)"
-            )
+            print(f"✅ {res.message:<38} start={res.start}  end={res.end}  " f"took={res.elapsed:.1f}s  {human_size(res.original_size)} -> " f"{human_size(res.compressed_size)} ({res.ratio * 100:.1f}% of original)")
         else:
             print(f"❌ {res.message:<38} start={res.start}  end={res.end}  took={res.elapsed:.1f}s")
     ok = sum(1 for r in results if r.success)  # type: ignore[union-attr]
@@ -1146,9 +956,7 @@ def pack_directory(root: Path, opts: Options) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def report_file_results(
-    results: Sequence[FileResult], root: Path, *, mode: str, elapsed: float, report: str = "auto"
-) -> None:
+def report_file_results(results: Sequence[FileResult], root: Path, *, mode: str, elapsed: float, report: str = "auto") -> None:
     """Print the summary block for a compress/decompress run.
 
     ``report`` selects the renderer: ``plain``, ``rich`` (requires the
@@ -1208,12 +1016,7 @@ def _rich_report(results: Sequence[FileResult], root: Path, *, mode: str, elapse
     result_total = sum(r.result_size for r in ok)
     freed = original_total - result_total
 
-    table = Table(
-        title=f"🗜️  XZTOOL {mode.capitalize()} Results",
-        box=box.ROUNDED,
-        title_style="bold cyan",
-        header_style="bold white",
-    )
+    table = Table(title=f"🗜️  XZTOOL {mode.capitalize()} Results", box=box.ROUNDED, title_style="bold cyan", header_style="bold white")
     table.add_column("Item", style="cyan", no_wrap=False)
     table.add_column("Original", justify="right", style="yellow")
     table.add_column("Result", justify="right", style="green")
@@ -1224,13 +1027,7 @@ def _rich_report(results: Sequence[FileResult], root: Path, *, mode: str, elapse
             rel = str(res.source.relative_to(root))
         except ValueError:
             rel = str(res.source)
-        table.add_row(
-            rel,
-            human_size(res.original_size),
-            human_size(res.result_size),
-            f"{res.elapsed:.2f}s",
-            "🗑️ ✅" if res.deleted else "✅",
-        )
+        table.add_row(rel, human_size(res.original_size), human_size(res.result_size), f"{res.elapsed:.2f}s", "🗑️ ✅" if res.deleted else "✅")
     if len(ok) > 20:
         table.add_row(f"... and {len(ok) - 20} more", "", "", "", "")
     console.print(table)
@@ -1255,128 +1052,53 @@ def _rich_report(results: Sequence[FileResult], root: Path, *, mode: str, elapse
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``xztool`` argument parser (subcommand based)."""
-    parser = argparse.ArgumentParser(
-        description="Recursive LZMA/XZ/7Z compression toolkit merged from 13 sibling scripts."
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__}", help="show program's version number and exit"
-    )
+    parser = argparse.ArgumentParser(description="Recursive LZMA/XZ/7Z compression toolkit merged from 13 sibling scripts.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}", help="show program's version number and exit")
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("compress", help="compress files recursively")
-    sub_0.add_argument(
-        "roots",
-        nargs="*",
-        default=["."],
-        help="file(s) and/or director(y/ies) to process (default: current directory, recursive)",
-    )
-    sub_0.add_argument(
-        "-f", "--backend", choices=sorted(BACKEND_SUFFIX), default="xz", help="compression backend (default: xz)"
-    )
+    sub_0.add_argument("roots", nargs="*", default=["."], help="file(s) and/or director(y/ies) to process (default: current directory, recursive)")
+    sub_0.add_argument("-f", "--backend", choices=sorted(BACKEND_SUFFIX), default="xz", help="compression backend (default: xz)")
     sub_0.add_argument("-p", "--preset", type=int, choices=range(10), default=9, help="LZMA preset 0-9 (default: 9)")
-    sub_0.add_argument(
-        "-t",
-        "--tar-subdirs",
-        action="store_true",
-        default=False,
-        help="tar top-level subdirectories first, then compress them",
-    )
+    sub_0.add_argument("-t", "--tar-subdirs", action="store_true", default=False, help="tar top-level subdirectories first, then compress them")
     sub_0.add_argument("--threads", type=int, default=4, help="threads per file for the lzma_mt backend (default: 4)")
     sub_0.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
-    sub_0.add_argument(
-        "-k", "--keep-original", action="store_true", default=False, help="keep original files after compression"
-    )
-    sub_0.add_argument(
-        "--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them"
-    )
-    sub_0.add_argument(
-        "--extreme", action="store_true", default=False, help="enable LZMA PRESET_EXTREME (slower, slightly smaller)"
-    )
-    sub_0.add_argument(
-        "--only-if-smaller",
-        action="store_true",
-        default=False,
-        help="discard the archive when it does not shrink the file",
-    )
-    sub_0.add_argument(
-        "--min-size", type=int, default=MIN_SIZE_DEFAULT, help="only compress files of at least this many bytes"
-    )
-    sub_0.add_argument(
-        "-e", "--ext", action="append", default=[], help="compress only files with these extensions (e.g. txt log)"
-    )
+    sub_0.add_argument("-k", "--keep-original", action="store_true", default=False, help="keep original files after compression")
+    sub_0.add_argument("--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them")
+    sub_0.add_argument("--extreme", action="store_true", default=False, help="enable LZMA PRESET_EXTREME (slower, slightly smaller)")
+    sub_0.add_argument("--only-if-smaller", action="store_true", default=False, help="discard the archive when it does not shrink the file")
+    sub_0.add_argument("--min-size", type=int, default=MIN_SIZE_DEFAULT, help="only compress files of at least this many bytes")
+    sub_0.add_argument("-e", "--ext", action="append", default=[], help="compress only files with these extensions (e.g. txt log)")
     sub_0.add_argument("--exclude", action="append", default=[], help="exclude paths containing these substrings")
-    sub_0.add_argument(
-        "--include-media",
-        action="store_true",
-        default=False,
-        help="also compress media/binary files (jpg, mp4, pdf, ...)",
-    )
-    sub_0.add_argument(
-        "--no-skip-compressed",
-        action="store_true",
-        default=False,
-        help="also compress foreign archives (own outputs stay skipped)",
-    )
-    sub_0.add_argument(
-        "--out", type=Path, default=None, help="write archives into this directory (relative paths preserved)"
-    )
-    sub_0.add_argument(
-        "--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)"
-    )
+    sub_0.add_argument("--include-media", action="store_true", default=False, help="also compress media/binary files (jpg, mp4, pdf, ...)")
+    sub_0.add_argument("--no-skip-compressed", action="store_true", default=False, help="also compress foreign archives (own outputs stay skipped)")
+    sub_0.add_argument("--out", type=Path, default=None, help="write archives into this directory (relative paths preserved)")
+    sub_0.add_argument("--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)")
     sub_0.add_argument("--dry-run", action="store_true", default=False, help="show what would happen")
     sub_0.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_0.set_defaults(handler=_cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="decompress archives recursively")
-    sub_1.add_argument(
-        "roots",
-        nargs="*",
-        default=["."],
-        help="file(s) and/or director(y/ies) to process (default: current directory, recursive)",
-    )
-    sub_1.add_argument(
-        "-k", "--keep-original", action="store_true", default=False, help="keep the archive files after decompression"
-    )
-    sub_1.add_argument(
-        "--no-extract-tar",
-        action="store_true",
-        default=False,
-        help="turn .tar.xz into .tar files instead of extracting them",
-    )
-    sub_1.add_argument(
-        "--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them"
-    )
+    sub_1.add_argument("roots", nargs="*", default=["."], help="file(s) and/or director(y/ies) to process (default: current directory, recursive)")
+    sub_1.add_argument("-k", "--keep-original", action="store_true", default=False, help="keep the archive files after decompression")
+    sub_1.add_argument("--no-extract-tar", action="store_true", default=False, help="turn .tar.xz into .tar files instead of extracting them")
+    sub_1.add_argument("--overwrite", action="store_true", default=False, help="overwrite existing outputs instead of skipping them")
     sub_1.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
     sub_1.add_argument("--exclude", action="append", default=[], help="exclude paths containing these substrings")
-    sub_1.add_argument(
-        "--out", type=Path, default=None, help="write results into this directory (relative paths preserved)"
-    )
-    sub_1.add_argument(
-        "--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)"
-    )
+    sub_1.add_argument("--out", type=Path, default=None, help="write results into this directory (relative paths preserved)")
+    sub_1.add_argument("--report", choices=["plain", "rich", "auto"], default="auto", help="summary renderer (default: auto)")
     sub_1.add_argument("--dry-run", action="store_true", default=False, help="show what would happen")
     sub_1.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_1.set_defaults(handler=_cmd_decompress)
     sub_2 = subparsers.add_parser("archive", help="verified .tar.xz per top-level subdirectory")
-    sub_2.add_argument(
-        "roots", nargs="*", default=["."], help="director(y/ies) containing subdirs (default: current directory)"
-    )
+    sub_2.add_argument("roots", nargs="*", default=["."], help="director(y/ies) containing subdirs (default: current directory)")
     sub_2.add_argument("-p", "--preset", type=int, choices=range(10), default=9, help="xz preset (default: 9)")
     sub_2.add_argument("-w", "--workers", type=int, default=0, help="parallel worker processes (default: auto)")
-    sub_2.add_argument(
-        "-k", "--keep-original", action="store_true", default=False, help="keep source directories after archiving"
-    )
+    sub_2.add_argument("-k", "--keep-original", action="store_true", default=False, help="keep source directories after archiving")
     sub_2.add_argument("--no-verify", action="store_true", default=False, help="skip the read-back verification pass")
     sub_2.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_2.set_defaults(handler=_cmd_archive)
     sub_3 = subparsers.add_parser("pack", help="pack one directory into ../<name>.tar.xz")
     sub_3.add_argument("roots", nargs="*", default=["."], help="director(y/ies) to pack (default: current directory)")
-    sub_3.add_argument(
-        "-p",
-        "--preset",
-        type=int,
-        choices=range(10),
-        default=6,
-        help="xz preset (default: 6, as in the original ptrr.py)",
-    )
+    sub_3.add_argument("-p", "--preset", type=int, choices=range(10), default=6, help="xz preset (default: 6, as in the original ptrr.py)")
     sub_3.add_argument("-v", "--verbose", action="store_true", default=False, help="chatty output")
     sub_3.set_defaults(handler=_cmd_pack)
     return parser
@@ -1411,25 +1133,7 @@ def _compress_root(root: Path, args: argparse.Namespace) -> int:
         skip = frozenset(merged)
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
-    opts = Options(
-        root=root,
-        backend=args.backend,
-        preset=args.preset,
-        threads=args.threads,
-        workers=args.workers,
-        keep_original=args.keep_original,
-        dry_run=args.dry_run,
-        verbose=args.verbose,
-        overwrite=args.overwrite,
-        extreme=args.extreme,
-        only_if_smaller=args.only_if_smaller,
-        min_size=args.min_size,
-        only_exts=_normalize_exts(args.ext),
-        skip_exts=skip,
-        exclude=tuple(args.exclude),
-        out_dir=args.out,
-        report=args.report,
-    )
+    opts = Options(root=root, backend=args.backend, preset=args.preset, threads=args.threads, workers=args.workers, keep_original=args.keep_original, dry_run=args.dry_run, verbose=args.verbose, overwrite=args.overwrite, extreme=args.extreme, only_if_smaller=args.only_if_smaller, min_size=args.min_size, only_exts=_normalize_exts(args.ext), skip_exts=skip, exclude=tuple(args.exclude), out_dir=args.out, report=args.report)
     started = time.perf_counter()
     if args.dry_run:
         print("[dry-run mode - no files will be modified]")
@@ -1458,18 +1162,7 @@ def _decompress_root(root: Path, args: argparse.Namespace) -> int:
         return 1
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
-    opts = Options(
-        root=root,
-        keep_original=args.keep_original,
-        dry_run=args.dry_run,
-        verbose=args.verbose,
-        overwrite=args.overwrite,
-        workers=args.workers,
-        exclude=tuple(args.exclude),
-        extract_tar=not args.no_extract_tar,
-        out_dir=args.out,
-        report=args.report,
-    )
+    opts = Options(root=root, keep_original=args.keep_original, dry_run=args.dry_run, verbose=args.verbose, overwrite=args.overwrite, workers=args.workers, exclude=tuple(args.exclude), extract_tar=not args.no_extract_tar, out_dir=args.out, report=args.report)
     started = time.perf_counter()
     if args.dry_run:
         print("[dry-run mode - no files will be modified]")
@@ -1487,14 +1180,7 @@ def _cmd_archive(args: argparse.Namespace) -> int:
             LOG.error("not a directory: %s", root)
             status = 1
             continue
-        opts = Options(
-            root=root,
-            preset=args.preset,
-            workers=args.workers,
-            keep_original=args.keep_original,
-            verify=not args.no_verify,
-            verbose=args.verbose,
-        )
+        opts = Options(root=root, preset=args.preset, workers=args.workers, keep_original=args.keep_original, verify=not args.no_verify, verbose=args.verbose)
         results = archive_subdirectories(root, opts)
         if not all(r.success for r in results):
             status = 1

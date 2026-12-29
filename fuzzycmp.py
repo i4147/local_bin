@@ -6,6 +6,7 @@ Fuzzy text comparison CLI
 """
 
 from __future__ import annotations
+import json
 from abc import ABC, abstractmethod
 import argparse
 from collections import Counter
@@ -20,49 +21,12 @@ import re
 import sys
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-__all__: list[str] = [
-    "DEFAULT_METRICS",
-    "Cosine",
-    "DamerauLevenshtein",
-    "Dice",
-    "DiffOp",
-    "EditDistanceMetric",
-    "FileComparator",
-    "FileComparison",
-    "FuzzyComparator",
-    "Hamming",
-    "Jaccard",
-    "Jaro",
-    "JaroWinkler",
-    "LCSSimilarity",
-    "Levenshtein",
-    "MetaphoneMetric",
-    "MinHash",
-    "NGram",
-    "NYSIISMetric",
-    "PartialRatio",
-    "SimHash",
-    "SimilarityMetric",
-    "SoundexMetric",
-    "TokenSet",
-    "TokenSort",
-    "align_lines",
-    "build_parser",
-    "default_tokenize",
-    "main",
-    "metaphone",
-    "normalize_text",
-    "nysiis",
-    "soundex",
-]
+__all__: list[str] = ["DEFAULT_METRICS", "Cosine", "DamerauLevenshtein", "Dice", "DiffOp", "EditDistanceMetric", "FileComparator", "FileComparison", "FuzzyComparator", "Hamming", "Jaccard", "Jaro", "JaroWinkler", "LCSSimilarity", "Levenshtein", "MetaphoneMetric", "MinHash", "NGram", "NYSIISMetric", "PartialRatio", "SimHash", "SimilarityMetric", "SoundexMetric", "TokenSet", "TokenSort", "align_lines", "build_parser", "default_tokenize", "main", "metaphone", "normalize_text", "nysiis", "soundex"]
 _WS_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
@@ -72,9 +36,7 @@ def default_tokenize(text: str) -> list[str]:
     return _WORD_RE.findall(text.lower())
 
 
-def normalize_text(
-    text: str, *, lowercase: bool = True, strip_punct: bool = True, collapse_ws: bool = True, strip: bool = True
-) -> str:
+def normalize_text(text: str, *, lowercase: bool = True, strip_punct: bool = True, collapse_ws: bool = True, strip: bool = True) -> str:
     "Normalize text."
     if lowercase:
         text = text.lower()
@@ -286,9 +248,7 @@ class Dice(SimilarityMetric):
 class Cosine(SimilarityMetric):
     name = "cosine"
 
-    def __init__(
-        self, tokenizer: Callable[[str], list[str]] = default_tokenize, idf: dict[str, float] | None = None
-    ) -> None:
+    def __init__(self, tokenizer: Callable[[str], list[str]] = default_tokenize, idf: dict[str, float] | None = None) -> None:
         "Initialize the instance state from the supplied arguments."
         self.tokenizer = tokenizer
         self.idf = idf or {}
@@ -369,26 +329,7 @@ class NGram(SimilarityMetric):
         return f"NGram(n={self.n})"
 
 
-_SOUNDEX_CODES: dict[str, str] = {
-    "B": "1",
-    "F": "1",
-    "P": "1",
-    "V": "1",
-    "C": "2",
-    "G": "2",
-    "J": "2",
-    "K": "2",
-    "Q": "2",
-    "S": "2",
-    "X": "2",
-    "Z": "2",
-    "D": "3",
-    "T": "3",
-    "L": "4",
-    "M": "5",
-    "N": "5",
-    "R": "6",
-}
+_SOUNDEX_CODES: dict[str, str] = {"B": "1", "F": "1", "P": "1", "V": "1", "C": "2", "G": "2", "J": "2", "K": "2", "Q": "2", "S": "2", "X": "2", "Z": "2", "D": "3", "T": "3", "L": "4", "M": "5", "N": "5", "R": "6"}
 
 
 def soundex(name: str) -> str:
@@ -618,13 +559,7 @@ def _stable_hash(data: str, seed: int = 0) -> int:
 class MinHash(SimilarityMetric):
     name = "minhash"
 
-    def __init__(
-        self,
-        num_perm: int = 128,
-        shingle_size: int = 3,
-        seed: int = 42,
-        tokenizer: Callable[[str], list[str]] | None = None,
-    ) -> None:
+    def __init__(self, num_perm: int = 128, shingle_size: int = 3, seed: int = 42, tokenizer: Callable[[str], list[str]] | None = None) -> None:
         "Initialize the instance state from the supplied arguments."
         if num_perm < 1:
             msg = "num_perm must be >= 1"
@@ -670,12 +605,7 @@ class MinHash(SimilarityMetric):
 class SimHash(SimilarityMetric):
     name = "simhash"
 
-    def __init__(
-        self,
-        bits: int = 64,
-        tokenizer: Callable[[str], list[str]] = default_tokenize,
-        weights: dict[str, float] | None = None,
-    ) -> None:
+    def __init__(self, bits: int = 64, tokenizer: Callable[[str], list[str]] = default_tokenize, weights: dict[str, float] | None = None) -> None:
         "Initialize the instance state from the supplied arguments."
         self.bits = bits
         self.tokenizer = tokenizer
@@ -712,9 +642,7 @@ class SimHash(SimilarityMetric):
 class TokenSort(SimilarityMetric):
     name = "token_sort"
 
-    def __init__(
-        self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize
-    ) -> None:
+    def __init__(self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize) -> None:
         "Initialize the instance state from the supplied arguments."
         self.base = base or Levenshtein()
         self.tokenizer = tokenizer
@@ -730,9 +658,7 @@ class TokenSort(SimilarityMetric):
 class TokenSet(SimilarityMetric):
     name = "token_set"
 
-    def __init__(
-        self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize
-    ) -> None:
+    def __init__(self, base: SimilarityMetric | None = None, tokenizer: Callable[[str], list[str]] = default_tokenize) -> None:
         "Initialize the instance state from the supplied arguments."
         self.base = base or Levenshtein()
         self.tokenizer = tokenizer
@@ -747,9 +673,7 @@ class TokenSet(SimilarityMetric):
         s_inter = " ".join(sorted(inter))
         s_a = " ".join(sorted(inter | (ta - tb)))
         s_b = " ".join(sorted(inter | (tb - ta)))
-        return max(
-            self.base.similarity(s_inter, s_a), self.base.similarity(s_inter, s_b), self.base.similarity(s_a, s_b)
-        )
+        return max(self.base.similarity(s_inter, s_a), self.base.similarity(s_inter, s_b), self.base.similarity(s_a, s_b))
 
 
 class PartialRatio(SimilarityMetric):
@@ -774,32 +698,11 @@ class PartialRatio(SimilarityMetric):
         return best
 
 
-DEFAULT_METRICS: dict[str, Callable[..., SimilarityMetric]] = {
-    "levenshtein": Levenshtein,
-    "damerau": DamerauLevenshtein,
-    "hamming": Hamming,
-    "jaro": Jaro,
-    "jaro_winkler": JaroWinkler,
-    "jaccard": Jaccard,
-    "dice": Dice,
-    "cosine": Cosine,
-    "lcs": LCSSimilarity,
-    "ngram": NGram,
-    "soundex": SoundexMetric,
-    "nysiis": NYSIISMetric,
-    "metaphone": MetaphoneMetric,
-    "minhash": MinHash,
-    "simhash": SimHash,
-    "token_sort": TokenSort,
-    "token_set": TokenSet,
-    "partial": PartialRatio,
-}
+DEFAULT_METRICS: dict[str, Callable[..., SimilarityMetric]] = {"levenshtein": Levenshtein, "damerau": DamerauLevenshtein, "hamming": Hamming, "jaro": Jaro, "jaro_winkler": JaroWinkler, "jaccard": Jaccard, "dice": Dice, "cosine": Cosine, "lcs": LCSSimilarity, "ngram": NGram, "soundex": SoundexMetric, "nysiis": NYSIISMetric, "metaphone": MetaphoneMetric, "minhash": MinHash, "simhash": SimHash, "token_sort": TokenSort, "token_set": TokenSet, "partial": PartialRatio}
 
 
 class FuzzyComparator:
-    def __init__(
-        self, metric: str | SimilarityMetric = "jaro_winkler", *, normalize: bool = False, **metric_kwargs: object
-    ) -> None:
+    def __init__(self, metric: str | SimilarityMetric = "jaro_winkler", *, normalize: bool = False, **metric_kwargs: object) -> None:
         "Initialize the instance state from the supplied arguments."
         self.normalize = normalize
         self.metric = self._resolve(metric, **metric_kwargs)
@@ -824,9 +727,7 @@ class FuzzyComparator:
     def distance(self, a: str, b: str) -> float:
         return self.metric.distance(self._prep(a), self._prep(b))
 
-    def compare_all(
-        self, a: str, b: str, metrics: Sequence[str] | None = None, **overrides: dict[str, object]
-    ) -> dict[str, float]:
+    def compare_all(self, a: str, b: str, metrics: Sequence[str] | None = None, **overrides: dict[str, object]) -> dict[str, float]:
         "Compare all."
         names = list(metrics) if metrics else list(DEFAULT_METRICS)
         results: dict[str, float] = {}
@@ -907,17 +808,7 @@ class FileComparison:
 
     def report(self, show_diff: bool = False) -> str:
         pct = f"{self.similarity * 100:.1f}%"
-        lines = [
-            f"Comparing:  {self.path_a}",
-            f"        vs: {self.path_b}",
-            f"Metric:     {self.metric}",
-            f"Similarity: {pct}   (line-avg {self.line_similarity * 100:.1f}%)",
-            f"Lines:      {self.lines_a} vs {self.lines_b}",
-            f"  equal     {self.equal}",
-            f"  replaced  {self.replaced}",
-            f"  deleted   {self.deleted}",
-            f"  inserted  {self.inserted}",
-        ]
+        lines = [f"Comparing:  {self.path_a}", f"        vs: {self.path_b}", f"Metric:     {self.metric}", f"Similarity: {pct}   (line-avg {self.line_similarity * 100:.1f}%)", f"Lines:      {self.lines_a} vs {self.lines_b}", f"  equal     {self.equal}", f"  replaced  {self.replaced}", f"  deleted   {self.deleted}", f"  inserted  {self.inserted}"]
         if show_diff:
             lines.append("")
             lines.extend(str(op) for op in self.ops)
@@ -928,9 +819,7 @@ class FileComparison:
         return self.report()
 
 
-def align_lines(
-    lines_a: Sequence[str], lines_b: Sequence[str], metric: SimilarityMetric, threshold: float = 0.6, window: int = 200
-) -> list[DiffOp]:
+def align_lines(lines_a: Sequence[str], lines_b: Sequence[str], metric: SimilarityMetric, threshold: float = 0.6, window: int = 200) -> list[DiffOp]:
     """Align lines."""
     n, m = len(lines_a), len(lines_b)
     ops: list[DiffOp] = []
@@ -989,15 +878,7 @@ class _NormalizedWrapper(SimilarityMetric):
 
 
 class FileComparator:
-    def __init__(
-        self,
-        metric: str | SimilarityMetric = "jaro_winkler",
-        *,
-        normalize: bool = True,
-        normalize_lines: bool = False,
-        encoding: str = "utf-8",
-        errors: str = "replace",
-    ) -> None:
+    def __init__(self, metric: str | SimilarityMetric = "jaro_winkler", *, normalize: bool = True, normalize_lines: bool = False, encoding: str = "utf-8", errors: str = "replace") -> None:
         "Initialize the instance state from the supplied arguments."
         self.comparator = FuzzyComparator(metric, normalize=normalize)
         self.metric = self.comparator.metric
@@ -1009,9 +890,7 @@ class FileComparator:
     def _read(self, path: str | Path) -> str:
         return Path(path).read_text(encoding=self.encoding, errors=self.errors)
 
-    def compare(
-        self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200
-    ) -> FileComparison:
+    def compare(self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200) -> FileComparison:
         path_a, path_b = Path(path_a), Path(path_b)
         text_a = self._read(path_a)
         text_b = self._read(path_b)
@@ -1026,24 +905,9 @@ class FileComparator:
         inserted = sum(1 for op in ops if op.tag == "insert")
         scored = [op.score for op in ops if op.tag in ("equal", "replace")]
         line_avg = sum(scored) / len(scored) if scored else 1.0
-        return FileComparison(
-            path_a=str(path_a),
-            path_b=str(path_b),
-            metric=self.metric.name,
-            similarity=whole,
-            line_similarity=line_avg,
-            lines_a=len(lines_a),
-            lines_b=len(lines_b),
-            equal=equal,
-            replaced=replaced,
-            deleted=deleted,
-            inserted=inserted,
-            ops=ops,
-        )
+        return FileComparison(path_a=str(path_a), path_b=str(path_b), metric=self.metric.name, similarity=whole, line_similarity=line_avg, lines_a=len(lines_a), lines_b=len(lines_b), equal=equal, replaced=replaced, deleted=deleted, inserted=inserted, ops=ops)
 
-    def diff_lines(
-        self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200
-    ) -> list[DiffOp]:
+    def diff_lines(self, path_a: str | Path, path_b: str | Path, *, threshold: float = 0.6, window: int = 200) -> list[DiffOp]:
         return self.compare(path_a, path_b, threshold=threshold, window=window).ops
 
     def fuzzy_grep(self, path: str | Path, query: str, *, threshold: float = 0.7) -> list[tuple[int, str, float]]:
@@ -1058,9 +922,7 @@ class FileComparator:
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Fuzzy text comparison CLI")
-    parser.add_argument(
-        "-v", "--version", action="version", version="fuzzycmp 1.0.0", help="show program's version number and exit"
-    )
+    parser.add_argument("-v", "--version", action="version", version="fuzzycmp 1.0.0", help="show program's version number and exit")
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("similarity", help="Compare two strings with one metric")
     sub_0.add_argument("-m", "--metric", choices=sorted(DEFAULT_METRICS), required=True)
@@ -1131,38 +993,11 @@ def _cmd_best_match(args: argparse.Namespace) -> int:
 
 
 def _cmd_files(args: argparse.Namespace) -> int:
-    fc = FileComparator(
-        args.metric, normalize=args.normalize, normalize_lines=args.normalize_lines, encoding=args.encoding
-    )
+    fc = FileComparator(args.metric, normalize=args.normalize, normalize_lines=args.normalize_lines, encoding=args.encoding)
     result = fc.compare(args.a, args.b, threshold=args.threshold, window=args.window)
     if args.json:
-        import json
 
-        payload = {
-            "path_a": result.path_a,
-            "path_b": result.path_b,
-            "metric": result.metric,
-            "similarity": result.similarity,
-            "line_similarity": result.line_similarity,
-            "lines_a": result.lines_a,
-            "lines_b": result.lines_b,
-            "equal": result.equal,
-            "replaced": result.replaced,
-            "deleted": result.deleted,
-            "inserted": result.inserted,
-            "identical": result.identical,
-            "ops": [
-                {
-                    "tag": op.tag,
-                    "line_a": op.line_a,
-                    "line_b": op.line_b,
-                    "index_a": op.index_a,
-                    "index_b": op.index_b,
-                    "score": op.score,
-                }
-                for op in result.ops
-            ],
-        }
+        payload = {"path_a": result.path_a, "path_b": result.path_b, "metric": result.metric, "similarity": result.similarity, "line_similarity": result.line_similarity, "lines_a": result.lines_a, "lines_b": result.lines_b, "equal": result.equal, "replaced": result.replaced, "deleted": result.deleted, "inserted": result.inserted, "identical": result.identical, "ops": [{"tag": op.tag, "line_a": op.line_a, "line_b": op.line_b, "index_a": op.index_a, "index_b": op.index_b, "score": op.score} for op in result.ops]}
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(result.report(show_diff=args.diff))
@@ -1187,14 +1022,7 @@ def _cmd_phonetic(args: argparse.Namespace) -> int:
     return 0
 
 
-_DISPATCH: dict[str, Callable[[argparse.Namespace], int]] = {
-    "similarity": _cmd_similarity,
-    "compare-all": _cmd_compare_all,
-    "best-match": _cmd_best_match,
-    "files": _cmd_files,
-    "grep": _cmd_grep,
-    "phonetic": _cmd_phonetic,
-}
+_DISPATCH: dict[str, Callable[[argparse.Namespace], int]] = {"similarity": _cmd_similarity, "compare-all": _cmd_compare_all, "best-match": _cmd_best_match, "files": _cmd_files, "grep": _cmd_grep, "phonetic": _cmd_phonetic}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

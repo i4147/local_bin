@@ -1,24 +1,26 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""magick-py — ImageMagick-style command line tools implemented in Python.
+"""
+magick-py — ImageMagick-style command line tools implemented in
+Python.
 
-Commands emulated (the classic ImageMagick tool family):
-    magick-py.py magick   <inputs...> [options...] output
-    magick-py.py convert <inputs...> [options...] output
-    magick-py.py identify [-format FMT] [-verbose] file [file...]
-    magick-py.py mogrify [options...] file [file...]        (in-place)
-    magick-py.py montage <inputs...> [-tile WxH] [-geometry G] output
-    magick-py.py composite [-compose OP] [-gravity G] overlay base output
-    magick-py.py compare [-metric M] [-fuzz F] A B [diff.png]
+Commands emulated (the classic ImageMagick tool family): magick-py.py
+magick <inputs...> [options...] output magick-py.py convert
+<inputs...> [options...] output magick-py.py identify [-format FMT]
+[-verbose] file [file...] magick-py.py mogrify [options...] file
+[file...] (in-place) magick-py.py montage <inputs...> [-tile WxH]
+[-geometry G] output magick-py.py composite [-compose OP] [-gravity G]
+overlay base output magick-py.py compare [-metric M] [-fuzz F] A B
+[diff.png]
 
 Example:
-    magick-py.py convert in.png -resize 50% -colorspace Gray -blur 0x2 out.png
+    magick-py.py convert in.png -resize 50% -colorspace Gray -blur 0x2
+    out.png Backend priority (per the project brief): OpenCV (cv2)
+    first, then scikit-image (skimage), then Pillow (PIL).
+    All three are assumed installed; imports are unconditional.
+    Not implemented (out of scope): animation frames, -distort
+    families, -colors/-remap quantization, -dispatch/-conjure
+    scripting, video, EXIF.
 
-Backend priority (per the project brief): OpenCV (cv2) first, then
-scikit-image (skimage), then Pillow (PIL).  All three are assumed
-installed; imports are unconditional.
-
-Not implemented (out of scope): animation frames, -distort families,
--colors/-remap quantization, -dispatch/-conjure scripting, video, EXIF.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ import cv2
 from PIL import Image as PILImage, ImageColor, ImageDraw, ImageFont
 from skimage import metrics as sk_metrics
 from skimage.transform import swirl as sk_swirl
+# fmt: off
 
 QUANTUM = 255.0  # 8-bit quantum range used for all percentage math
 
@@ -117,28 +120,7 @@ def parse_color(tok, alpha=True):
     return out
 
 
-_GRAVITY = {
-    "northwest": (0, 0),
-    "north": (1, 0),
-    "northeast": (2, 0),
-    "west": (0, 1),
-    "center": (1, 1),
-    "east": (2, 1),
-    "southwest": (0, 2),
-    "south": (1, 2),
-    "southeast": (2, 2),
-    "nw": (0, 0),
-    "n": (1, 0),
-    "ne": (2, 0),
-    "w": (0, 1),
-    "c": (1, 1),
-    "e": (2, 1),
-    "sw": (0, 2),
-    "s": (1, 2),
-    "se": (2, 2),
-    "forget": (1, 1),
-    "undefined": (1, 1),
-}
+_GRAVITY = {"northwest": (0, 0), "north": (1, 0), "northeast": (2, 0), "west": (0, 1), "center": (1, 1), "east": (2, 1), "southwest": (0, 2), "south": (1, 2), "southeast": (2, 2), "nw": (0, 0), "n": (1, 0), "ne": (2, 0), "w": (0, 1), "c": (1, 1), "e": (2, 1), "sw": (0, 2), "s": (1, 2), "se": (2, 2), "forget": (1, 1), "undefined": (1, 1)}
 
 
 def parse_gravity(tok):
@@ -172,13 +154,8 @@ class Geometry:
 
     def __init__(self, spec):
         self.raw = spec = str(spec).strip()
-        m = re.fullmatch(
-            r"(?:(\d+(?:\.\d+)?)?(?:x(\d+(?:\.\d+)?)?)?)?" r"(%?)([!<>^@]*)((?:[+-]\d+)?)(?:([+-]\d+))?",
-            spec,
-        )
-        if not m or (
-            m.group(1) is None and m.group(2) is None and not m.group(3) and m.group(5) is None and m.group(6) is None
-        ):
+        m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)?(?:x(\d+(?:\.\d+)?)?)?)?" r"(%?)([!<>^@]*)((?:[+-]\d+)?)(?:([+-]\d+))?", spec)
+        if not m or (m.group(1) is None and m.group(2) is None and not m.group(3) and m.group(5) is None and m.group(6) is None):
             raise MagickError(f"invalid geometry {spec!r}")
         self.w = float(m.group(1)) if m.group(1) else None
         self.h = float(m.group(2)) if m.group(2) else None
@@ -350,12 +327,7 @@ def _pad_stack(imgs, bg=(255, 255, 255, 255)):
 
 # ------------------------------------------------------------------- fonts
 
-_FONT_PATHS = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",
-]
+_FONT_PATHS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf"]
 
 
 def get_font(size, bold=False):
@@ -610,9 +582,7 @@ def crop_image(img, geom, state):
     x0, y0 = max(0, off_x), max(0, off_y)
     x1, y1 = min(img.w, off_x + w), min(img.h, off_y + h)
     if x1 > x0 and y1 > y0:
-        sub[
-            y0 - max(0, off_y) : y0 - max(0, off_y) + (y1 - y0), x0 - max(0, off_x) : x0 - max(0, off_x) + (x1 - x0)
-        ] = img.arr[y0:y1, x0:x1]
+        sub[y0 - max(0, off_y):y0 - max(0, off_y) + (y1 - y0), x0 - max(0, off_x):x0 - max(0, off_x) + (x1 - x0)] = img.arr[y0:y1, x0:x1]
     return Image(sub, img.meta)
 
 
@@ -967,24 +937,7 @@ def evaluate_op(img, op, value, state):
     op = op.lower()
     arr = img.arr.astype(np.float32)
     v = float(value)
-    fn = {
-        "add": lambda x: x + v,
-        "and": lambda x: np.bitwise_and(x.astype(np.int32), int(v)),
-        "divide": lambda x: x / max(v, 1e-6),
-        "lshift": lambda x: x.astype(np.int32) << int(v),
-        "multiply": lambda x: x * v,
-        "or": lambda x: np.bitwise_or(x.astype(np.int32), int(v)),
-        "rshift": lambda x: x.astype(np.int32) >> int(v),
-        "subtract": lambda x: x - v,
-        "xor": lambda x: np.bitwise_xor(x.astype(np.int32), int(v)),
-        "pow": lambda x: np.power(x.astype(np.float32), v),
-        "log": lambda x: np.log(x + 1) / np.log(v + 1) * 255.0,
-        "threshold": lambda x: (x >= v) * 255.0,
-        "gaussiannoise": lambda x: x,
-        "impulse-noise": lambda x: x,
-        "laplacian-noise": lambda x: x,
-        "noise": lambda x: x,
-    }.get(op)
+    fn = {"add": lambda x: x + v, "and": lambda x: np.bitwise_and(x.astype(np.int32), int(v)), "divide": lambda x: x / max(v, 1e-6), "lshift": lambda x: x.astype(np.int32) << int(v), "multiply": lambda x: x * v, "or": lambda x: np.bitwise_or(x.astype(np.int32), int(v)), "rshift": lambda x: x.astype(np.int32) >> int(v), "subtract": lambda x: x - v, "xor": lambda x: np.bitwise_xor(x.astype(np.int32), int(v)), "pow": lambda x: np.power(x.astype(np.float32), v), "log": lambda x: np.log(x + 1) / np.log(v + 1) * 255.0, "threshold": lambda x: (x >= v) * 255.0, "gaussiannoise": lambda x: x, "impulse-noise": lambda x: x, "laplacian-noise": lambda x: x, "noise": lambda x: x}.get(op)
     if fn is None:
         raise MagickError(f"unsupported evaluate op {op!r}")
     out = arr
@@ -1006,20 +959,7 @@ def evaluate_op(img, op, value, state):
 
 # ------------------------------------------------------------ convolution
 
-_KERNELS = {
-    "blur": ("3x3", 1, 1 / 9, True),
-    "gaussian": ("3x3", 1, 1 / 9, True),
-    "emboss": ("3x3", 1, -2, True),
-    "sharpen": ("3x3", 1, 0, True),
-    "sobel": ("3x3", 1, 1, False),
-    "roberts": ("2x2", 1, 1, False),
-    "prewitt": ("3x3", 1, 1, False),
-    "laplacian": ("3x3", 1, 0, True),
-    "lo_g": ("5x5", 1, 0, True),
-    "log": ("5x5", 1, 0, True),
-    "kirsch": ("3x3", 1, 1, False),
-    "compass": ("3x3", 1, 1, False),
-}
+_KERNELS = {"blur": ("3x3", 1, 1 / 9, True), "gaussian": ("3x3", 1, 1 / 9, True), "emboss": ("3x3", 1, -2, True), "sharpen": ("3x3", 1, 0, True), "sobel": ("3x3", 1, 1, False), "roberts": ("2x2", 1, 1, False), "prewitt": ("3x3", 1, 1, False), "laplacian": ("3x3", 1, 0, True), "lo_g": ("5x5", 1, 0, True), "log": ("5x5", 1, 0, True), "kirsch": ("3x3", 1, 1, False), "compass": ("3x3", 1, 1, False)}
 
 
 def parse_kernel(tok):
@@ -1081,10 +1021,7 @@ def parse_kernel(tok):
         r = float(m.group(2) or 1)
         return shape_kernel(m.group(1), r)
     # explicit matrix ------------------------------------------------------
-    m = re.fullmatch(
-        r"(\d+)(?:x(\d+))?(?::(\d+))?(?:x(\d+))?" r"[:\s,;]+(.+)",
-        s,
-    )
+    m = re.fullmatch(r"(\d+)(?:x(\d+))?(?::(\d+))?(?:x(\d+))?" r"[:\s,;]+(.+)", s)
     if m and m.group(5):
         W = int(m.group(1))
         H = int(m.group(2) or W)
@@ -1099,9 +1036,7 @@ def parse_kernel(tok):
         return np.asarray(nums, float).reshape(H, W)
     # bare number list
     nums = [float(v) for v in re.split(r"[,\s;]+", s) if v != ""]
-    if len(nums) >= 2 and all(
-        re.fullmatch(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", v) for v in re.split(r"[,\s;]+", s) if v != ""
-    ):
+    if len(nums) >= 2 and all(re.fullmatch(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", v) for v in re.split(r"[,\s;]+", s) if v != ""):
         n = len(nums)
         side = int(round(math.sqrt(n)))
         if side * side == n:
@@ -1111,14 +1046,7 @@ def parse_kernel(tok):
 
 
 def laplacian_kernel(n):
-    base = {
-        0: np.array([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]]),
-        1: np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]),
-        2: np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]),
-        3: np.array([[-2.0, 1.0, -2.0], [1.0, -4.0, 1.0], [-2.0, 1.0, -2.0]]),
-        5: np.array([[-4.0, -1.0, -4.0], [-1.0, 20.0, -1.0], [-4.0, -1.0, -4.0]]),
-        7: np.array([[-1.0, 2.0, -1.0], [2.0, -4.0, 2.0], [-1.0, 2.0, -1.0]]),
-    }
+    base = {0: np.array([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]]), 1: np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]), 2: np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]), 3: np.array([[-2.0, 1.0, -2.0], [1.0, -4.0, 1.0], [-2.0, 1.0, -2.0]]), 5: np.array([[-4.0, -1.0, -4.0], [-1.0, 20.0, -1.0], [-4.0, -1.0, -4.0]]), 7: np.array([[-1.0, 2.0, -1.0], [2.0, -4.0, 2.0], [-1.0, 2.0, -1.0]])}
     return base.get(n, np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]))
 
 
@@ -1363,9 +1291,7 @@ def alpha_composite_op(base, overlay, op="Over", state=None):
         out[..., 3:4] = np.minimum(oa, ba) * 255
     elif op == "Overlay":
         w = b[..., :3] / 255.0
-        out[..., :3] = np.where(
-            w < 0.5, 2 * o[..., :3] * b[..., :3] / 255.0, 255 - 2 * (255 - o[..., :3]) * (255 - b[..., :3]) / 255.0
-        )
+        out[..., :3] = np.where(w < 0.5, 2 * o[..., :3] * b[..., :3] / 255.0, 255 - 2 * (255 - o[..., :3]) * (255 - b[..., :3]) / 255.0)
         out[..., 3:4] = np.minimum(oa, ba) * 255
     elif op == "Darken":
         out[..., :3] = np.minimum(o[..., :3], b[..., :3])
@@ -1375,9 +1301,7 @@ def alpha_composite_op(base, overlay, op="Over", state=None):
         out[..., 3:4] = np.minimum(oa, ba) * 255
     elif op == "Hardlight":
         ov = o[..., :3] / 255.0
-        out[..., :3] = np.where(
-            ov < 0.5, 2 * o[..., :3] * b[..., :3] / 255.0, 255 - 2 * (255 - o[..., :3]) * (255 - b[..., :3]) / 255.0
-        )
+        out[..., :3] = np.where(ov < 0.5, 2 * o[..., :3] * b[..., :3] / 255.0, 255 - 2 * (255 - o[..., :3]) * (255 - b[..., :3]) / 255.0)
         out[..., 3:4] = np.minimum(oa, ba) * 255
     elif op == "Softlight":
         ov = o[..., :3] / 255.0
@@ -1423,39 +1347,7 @@ def alpha_composite_op(base, overlay, op="Over", state=None):
     return clamp_u8(out)
 
 
-_COMPOSE_ALIASES = {
-    "over": "Over",
-    "in": "In",
-    "out": "Out",
-    "atop": "Atop",
-    "xor": "Xor",
-    "plus": "Plus",
-    "minus": "Minus",
-    "multiply": "Multiply",
-    "screen": "Screen",
-    "overlay": "Overlay",
-    "darken": "Darken",
-    "lighten": "Lighten",
-    "hardlight": "Hardlight",
-    "hard-light": "Hardlight",
-    "softlight": "Softlight",
-    "soft-light": "Softlight",
-    "difference": "Difference",
-    "divide": "DivideDst",
-    "divide-dst": "DivideDst",
-    "divide_dst": "DivideDst",
-    "exclusion": "Exclusion",
-    "colordodge": "ColorDodge",
-    "color-dodge": "ColorDodge",
-    "colorburn": "ColorBurn",
-    "color-burn": "ColorBurn",
-    "copy": "Copy",
-    "clear": "Clear",
-    "dst": "Dst",
-    "src": "Src",
-    "bumpmap": "Bumpmap",
-    "blend": "Blend",
-}
+_COMPOSE_ALIASES = {"over": "Over", "in": "In", "out": "Out", "atop": "Atop", "xor": "Xor", "plus": "Plus", "minus": "Minus", "multiply": "Multiply", "screen": "Screen", "overlay": "Overlay", "darken": "Darken", "lighten": "Lighten", "hardlight": "Hardlight", "hard-light": "Hardlight", "softlight": "Softlight", "soft-light": "Softlight", "difference": "Difference", "divide": "DivideDst", "divide-dst": "DivideDst", "divide_dst": "DivideDst", "exclusion": "Exclusion", "colordodge": "ColorDodge", "color-dodge": "ColorDodge", "colorburn": "ColorBurn", "color-burn": "ColorBurn", "copy": "Copy", "clear": "Clear", "dst": "Dst", "src": "Src", "bumpmap": "Bumpmap", "blend": "Blend"}
 
 
 def parse_compose(tok):
@@ -1544,12 +1436,7 @@ def draw_primitive(img, state, primitive, args):
         x1, y1, x2, y2 = vals
 
         def dr(d):
-            d.rectangle(
-                [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)],
-                fill=fill,
-                outline=stroke,
-                width=sw if stroke else 0,
-            )
+            d.rectangle([min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)], fill=fill, outline=stroke, width=sw if stroke else 0)
 
         return _apply_draw(img, dr, state)
     if kind == "roundrectangle":
@@ -1557,13 +1444,7 @@ def draw_primitive(img, state, primitive, args):
         x1, y1, x2, y2, rx = vals
 
         def dr(d):
-            d.rounded_rectangle(
-                [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)],
-                radius=rx,
-                fill=fill,
-                outline=stroke,
-                width=sw if stroke else 0,
-            )
+            d.rounded_rectangle([min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)], radius=rx, fill=fill, outline=stroke, width=sw if stroke else 0)
 
         return _apply_draw(img, dr, state)
     if kind in ("circle", "ellipse"):
@@ -1687,22 +1568,7 @@ def threshold_band(img, low, high, state):
 def channel_image(img, channel):
     """-channel R/G/B/A/C/M/Y/K/O for extraction via set:..."""
     key = str(channel).strip().lower()
-    idx = {
-        "r": 0,
-        "red": 0,
-        "g": 1,
-        "green": 1,
-        "b": 2,
-        "blue": 2,
-        "a": 3,
-        "alpha": 3,
-        "opacity": 3,
-        "o": 3,
-        "k": 3,
-        "c": 0,
-        "m": 1,
-        "y": 2,
-    }.get(key)
+    idx = {"r": 0, "red": 0, "g": 1, "green": 1, "b": 2, "blue": 2, "a": 3, "alpha": 3, "opacity": 3, "o": 3, "k": 3, "c": 0, "m": 1, "y": 2}.get(key)
     if idx is None:
         raise MagickError(f"unknown channel {channel!r}")
     if img.c == 1:
@@ -1728,15 +1594,12 @@ def separate_channel(img, state):
 
 # --------------------------------------------------------------- -fx engine
 
-_FX_TOKEN_RE = re.compile(
-    r"""
+_FX_TOKEN_RE = re.compile(r"""
     \s*(?:
       (?P<num>\d+\.\d+|\d+|\.\d+)
     | (?P<sym>[a-zA-Z_][a-zA-Z_0-9]*(?:-[a-zA-Z_0-9]+)*)
     | (?P<op>[+\-*/%^()<>=!:,.;&|?])
-    )""",
-    re.VERBOSE,
-)
+    )""", re.VERBOSE)
 
 
 def fx_eval(img, expr):
@@ -1771,9 +1634,7 @@ def fx_eval(img, expr):
                 for name, i in (("r", 0), ("g", 1), ("b", 2), ("a", 3)):
                     if i < im.c:
                         self.ch[name] = arr[..., i]
-                self.ch["gray"] = (
-                    self.ch.get("r", 0) * 0.299 + self.ch.get("g", 0) * 0.587 + self.ch.get("b", 0) * 0.114
-                )
+                self.ch["gray"] = (self.ch.get("r", 0) * 0.299 + self.ch.get("g", 0) * 0.587 + self.ch.get("b", 0) * 0.114)
                 self.ch["c"] = 1 - self.ch.get("r", 0)
                 self.ch["m"] = 1 - self.ch.get("g", 0)
                 self.ch["y"] = 1 - self.ch.get("b", 0)
@@ -1931,37 +1792,11 @@ def fx_eval(img, expr):
         x, y = args
         x = np.clip(np.asarray(x, float).round().astype(int), 0, img.w - 1)
         y = np.clip(np.asarray(y, float).round().astype(int), 0, img.h - 1)
-        return (
-            u.ch.get("gray", 0)[y, x]
-            if np.isscalar(x) or x.ndim == 0
-            else u.ch.get("gray", 0)[np.clip(y, 0, img.h - 1), np.clip(x, 0, img.w - 1)]
-        )
+        return (u.ch.get("gray", 0)[y, x] if np.isscalar(x) or x.ndim == 0 else u.ch.get("gray", 0)[np.clip(y, 0, img.h - 1), np.clip(x, 0, img.w - 1)])
 
     def call_fn(name, args):
         a = args
-        fn = {
-            "abs": lambda: np.abs(a[0]),
-            "ceil": lambda: np.ceil(a[0]),
-            "floor": lambda: np.floor(a[0]),
-            "round": lambda: np.round(a[0]),
-            "sqrt": lambda: np.sqrt(np.abs(a[0])),
-            "sin": lambda: np.sin(a[0]),
-            "cos": lambda: np.cos(a[0]),
-            "tan": lambda: np.tan(a[0]),
-            "atan": lambda: np.arctan(a[0]),
-            "exp": lambda: np.exp(a[0]),
-            "log": lambda: np.log(np.abs(a[0]) + 1e-12),
-            "ln": lambda: np.log(np.abs(a[0]) + 1e-12),
-            "min": lambda: np.minimum(a[0], a[1]) if len(a) > 1 else a[0],
-            "max": lambda: np.maximum(a[0], a[1]) if len(a) > 1 else a[0],
-            "hypot": lambda: np.hypot(a[0], a[1]),
-            "atan2": lambda: np.arctan2(a[0], a[1]),
-            "sign": lambda: np.sign(a[0]),
-            "rand": lambda: rng_.random() * np.ones_like(a[0]) if a else rng_.random(),
-            "gaussian": lambda: rng_.normal(0, 1, size=np.shape(a[0])) if a else rng_.normal(0, 1),
-            "lerp": lambda: a[0] + (a[1] - a[0]) * a[2],
-            "intensity": lambda: u.ch.get("gray", 0) * 0 + a[0],
-        }.get(name)
+        fn = {"abs": lambda: np.abs(a[0]), "ceil": lambda: np.ceil(a[0]), "floor": lambda: np.floor(a[0]), "round": lambda: np.round(a[0]), "sqrt": lambda: np.sqrt(np.abs(a[0])), "sin": lambda: np.sin(a[0]), "cos": lambda: np.cos(a[0]), "tan": lambda: np.tan(a[0]), "atan": lambda: np.arctan(a[0]), "exp": lambda: np.exp(a[0]), "log": lambda: np.log(np.abs(a[0]) + 1e-12), "ln": lambda: np.log(np.abs(a[0]) + 1e-12), "min": lambda: np.minimum(a[0], a[1]) if len(a) > 1 else a[0], "max": lambda: np.maximum(a[0], a[1]) if len(a) > 1 else a[0], "hypot": lambda: np.hypot(a[0], a[1]), "atan2": lambda: np.arctan2(a[0], a[1]), "sign": lambda: np.sign(a[0]), "rand": lambda: rng_.random() * np.ones_like(a[0]) if a else rng_.random(), "gaussian": lambda: rng_.normal(0, 1, size=np.shape(a[0])) if a else rng_.normal(0, 1), "lerp": lambda: a[0] + (a[1] - a[0]) * a[2], "intensity": lambda: u.ch.get("gray", 0) * 0 + a[0]}.get(name)
         if fn is None:
             raise MagickError(f"unknown -fx function {name!r}")
         return fn()
@@ -2154,69 +1989,7 @@ def image_stats(img):
     return out
 
 
-_FORMAT_CODES = {
-    "%m": lambda img, st: img.meta.get("format", "PNG"),
-    "%w": lambda img, st: str(img.w),
-    "%h": lambda img, st: str(img.h),
-    "%W": lambda img, st: str(img.w),
-    "%H": lambda img, st: str(img.h),
-    "%z": lambda img, st: str(8),
-    "%d": lambda img, st: "",
-    "%e": lambda img, st: str(img.meta.get("filename", "")),
-    "%f": lambda img, st: str(img.meta.get("filename", "")),
-    "%i": lambda img, st: str(img.meta.get("path", "")),
-    "%b": lambda img, st: str(img.meta.get("size", 0)),
-    "%k": lambda img, st: str(unique_colors(img)),
-    "%c": lambda img, st: str(img.meta.get("comment", "")),
-    "%x": lambda img, st: "72.0",
-    "%y": lambda img, st: "72.0",
-    "%[colors]": lambda img, st: str(unique_colors(img)),
-    "%[width]": lambda img, st: str(img.w),
-    "%[height]": lambda img, st: str(img.h),
-    "%[channels]": lambda img, st: {1: "gray", 3: "srgb", 4: "srgba"}.get(img.c, "unknown"),
-    "%[depth]": lambda img, st: "8",
-    "%[opaque]": lambda img, st: str(bool(img.c == 4 and img.arr[..., 3].min() == 255)).lower(),
-    "%[opaque] ": lambda img, st: str(bool(img.c == 4 and img.arr[..., 3].min() == 255)).lower(),
-    "%[entropy]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).entropy:.6f}",
-    "%[mean]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).mean:.6f}",
-    "%[standard-deviation]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).std:.6f}",
-    "%[max]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).max:.6f}",
-    "%[min]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).min:.6f}",
-    "%[signature]": lambda img, st: hashlib.sha256(img.arr.tobytes()).hexdigest()[:32],
-    "%[type]": lambda img, st: {1: "Grayscale", 3: "TrueColor", 4: "TrueColorAlpha"}.get(img.c, "Unknown"),
-    "%[version]": lambda img, st: "magick-py 1.0",
-    "%n": lambda img, st: "1",
-    "%o": lambda img, st: "",
-    "%p": lambda img, st: "0",
-    "%q": lambda img, st: str(img.c * 8),
-    "%r": lambda img, st: "72x72 Undefined Undefined 8-bit",
-    "%s": lambda img, st: "0",
-    "%t": lambda img, st: "",
-    "%u": lambda img, st: "",
-    "%g": lambda img, st: f"{img.w}x{img.h}",
-    "%G": lambda img, st: f"{img.w}x{img.h}+0+0",
-    "%X": lambda img, st: "0",
-    "%Y": lambda img, st: "0",
-    "%A": lambda img, st: "1",
-    "%C": lambda img, st: str(img.meta.get("comment", "")),
-    "%D": lambda img, st: "0",
-    "%E": lambda img, st: "0:00:00:00",
-    "%J": lambda img, st: "0",
-    "%K": lambda img, st: str(unique_colors(img)),
-    "%O": lambda img, st: "+0+0",
-    "%P": lambda img, st: f"{img.w}x{img.h}",
-    "%Q": lambda img, st: str(img.c * 8),
-    "%R": lambda img, st: "0",
-    "%S": lambda img, st: "0",
-    "%T": lambda img, st: "0",
-    "%U": lambda img, st: "Undefined",
-    "%V": lambda img, st: "magick-py",
-    "%Z": lambda img, st: ".",
-    "%@": lambda img, st: f"{img.w * img.h}",
-    "#": lambda img, st: "#",
-    "%%": lambda img, st: "%",
-    "\n": lambda img, st: "\n",
-}
+_FORMAT_CODES = {"%m": lambda img, st: img.meta.get("format", "PNG"), "%w": lambda img, st: str(img.w), "%h": lambda img, st: str(img.h), "%W": lambda img, st: str(img.w), "%H": lambda img, st: str(img.h), "%z": lambda img, st: str(8), "%d": lambda img, st: "", "%e": lambda img, st: str(img.meta.get("filename", "")), "%f": lambda img, st: str(img.meta.get("filename", "")), "%i": lambda img, st: str(img.meta.get("path", "")), "%b": lambda img, st: str(img.meta.get("size", 0)), "%k": lambda img, st: str(unique_colors(img)), "%c": lambda img, st: str(img.meta.get("comment", "")), "%x": lambda img, st: "72.0", "%y": lambda img, st: "72.0", "%[colors]": lambda img, st: str(unique_colors(img)), "%[width]": lambda img, st: str(img.w), "%[height]": lambda img, st: str(img.h), "%[channels]": lambda img, st: {1: "gray", 3: "srgb", 4: "srgba"}.get(img.c, "unknown"), "%[depth]": lambda img, st: "8", "%[opaque]": lambda img, st: str(bool(img.c == 4 and img.arr[..., 3].min() == 255)).lower(), "%[opaque] ": lambda img, st: str(bool(img.c == 4 and img.arr[..., 3].min() == 255)).lower(), "%[entropy]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).entropy:.6f}", "%[mean]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).mean:.6f}", "%[standard-deviation]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).std:.6f}", "%[max]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).max:.6f}", "%[min]": lambda img, st: f"{Stats(img.to_gray().arr[..., 0]).min:.6f}", "%[signature]": lambda img, st: hashlib.sha256(img.arr.tobytes()).hexdigest()[:32], "%[type]": lambda img, st: {1: "Grayscale", 3: "TrueColor", 4: "TrueColorAlpha"}.get(img.c, "Unknown"), "%[version]": lambda img, st: "magick-py 1.0", "%n": lambda img, st: "1", "%o": lambda img, st: "", "%p": lambda img, st: "0", "%q": lambda img, st: str(img.c * 8), "%r": lambda img, st: "72x72 Undefined Undefined 8-bit", "%s": lambda img, st: "0", "%t": lambda img, st: "", "%u": lambda img, st: "", "%g": lambda img, st: f"{img.w}x{img.h}", "%G": lambda img, st: f"{img.w}x{img.h}+0+0", "%X": lambda img, st: "0", "%Y": lambda img, st: "0", "%A": lambda img, st: "1", "%C": lambda img, st: str(img.meta.get("comment", "")), "%D": lambda img, st: "0", "%E": lambda img, st: "0:00:00:00", "%J": lambda img, st: "0", "%K": lambda img, st: str(unique_colors(img)), "%O": lambda img, st: "+0+0", "%P": lambda img, st: f"{img.w}x{img.h}", "%Q": lambda img, st: str(img.c * 8), "%R": lambda img, st: "0", "%S": lambda img, st: "0", "%T": lambda img, st: "0", "%U": lambda img, st: "Undefined", "%V": lambda img, st: "magick-py", "%Z": lambda img, st: ".", "%@": lambda img, st: f"{img.w * img.h}", "#": lambda img, st: "#", "%%": lambda img, st: "%", "\n": lambda img, st: "\n"}
 
 
 import hashlib  # noqa: E402  (used by %[signature])
@@ -2755,32 +2528,7 @@ def op_seed(imgs, st, state):
 
 def op_channel(imgs, st, state):
     spec = str(st.next("-channel")).strip().lower()
-    key = {
-        "r": "r",
-        "red": "r",
-        "g": "g",
-        "green": "g",
-        "b": "b",
-        "blue": "b",
-        "a": "a",
-        "alpha": "a",
-        "opacity": "a",
-        "c": "c",
-        "cyan": "c",
-        "m": "m",
-        "magenta": "m",
-        "y": "y",
-        "yellow": "y",
-        "k": "k",
-        "black": "k",
-        "gray": "gray",
-        "grey": "gray",
-        "all": "all",
-        "rgb": "rgb",
-        "rgba": "rgba",
-        "cmy": "cmy",
-        "cmyk": "cmyk",
-    }.get(spec)
+    key = {"r": "r", "red": "r", "g": "g", "green": "g", "b": "b", "blue": "b", "a": "a", "alpha": "a", "opacity": "a", "c": "c", "cyan": "c", "m": "m", "magenta": "m", "y": "y", "yellow": "y", "k": "k", "black": "k", "gray": "gray", "grey": "gray", "all": "all", "rgb": "rgb", "rgba": "rgba", "cmy": "cmy", "cmyk": "cmyk"}.get(spec)
     if key is None:
         raise MagickError(f"unknown channel spec {spec!r}")
     if key == "all" or key == "rgba":
@@ -2930,12 +2678,7 @@ def op_transpose(imgs, st, state):
 
 
 def op_transverse(imgs, st, state):
-    stack_apply(
-        imgs,
-        lambda im: Image(
-            np.rot90(im.arr.T, 0)[::-1, ::-1] if False else np.transpose(im.arr[::-1], (1, 0, 2)).copy(), im.meta
-        ),
-    )
+    stack_apply(imgs, lambda im: Image(np.rot90(im.arr.T, 0)[::-1, ::-1] if False else np.transpose(im.arr[::-1], (1, 0, 2)).copy(), im.meta))
 
 
 def op_blur(imgs, st, state):
@@ -3164,9 +2907,7 @@ def op_colorize(imgs, st, state):
 
 def op_opaque(imgs, st, state):
     st.next("-opaque color")  # not used: fill state holds replacement
-    stack_apply(
-        imgs, lambda im: replace_color(im, st.argv[st.i - 1], state.fill if state.fill[3] else "white", True, state)
-    )
+    stack_apply(imgs, lambda im: replace_color(im, st.argv[st.i - 1], state.fill if state.fill[3] else "white", True, state))
 
 
 def op_transparent(imgs, st, state):
@@ -3191,17 +2932,7 @@ def op_alpha(imgs, st, state):
     elif action == "background":
         stack_apply(imgs, lambda im: im.drop_alpha(state.background))
     elif action == "shape":
-        stack_apply(
-            imgs,
-            lambda im: Image(
-                (
-                    np.dstack([im.to_gray().arr, im.to_gray().arr, im.to_gray().arr])
-                    if False
-                    else np.repeat(channel_image(im, "a").arr, 3, axis=2)
-                ),
-                im.meta,
-            ),
-        )
+        stack_apply(imgs, lambda im: Image((np.dstack([im.to_gray().arr, im.to_gray().arr, im.to_gray().arr]) if False else np.repeat(channel_image(im, "a").arr, 3, axis=2)), im.meta))
     else:
         raise MagickError(f"unsupported -alpha {action!r}")
 
@@ -3392,19 +3123,7 @@ def op_draw(imgs, st, state):
             continue
         toks = re.split(r"\s+", cmd, 1)
         prim = toks[0].lower()
-        if prim in (
-            "rotate",
-            "translate",
-            "scale",
-            "gravity",
-            "fill",
-            "stroke",
-            "stroke-width",
-            "opacity",
-            "font",
-            "font-size",
-            "text-anchor",
-        ):
+        if prim in ("rotate", "translate", "scale", "gravity", "fill", "stroke", "stroke-width", "opacity", "font", "font-size", "text-anchor"):
             apply_draw_setting(prim, toks[1] if len(toks) > 1 else "", state)
             continue
         args = []
@@ -3583,127 +3302,7 @@ def _reg(name, fn):
     OPTION_TABLE[_norm_opt(name)] = fn
 
 
-for _n, _f in [
-    ("-size", op_size),
-    ("-quality", op_quality),
-    ("-depth", op_depth),
-    ("-compress", op_compress),
-    ("-background", op_background),
-    ("-bordercolor", op_bordercolor),
-    ("-mattecolor", op_mattecolor),
-    ("-fill", op_fill),
-    ("-stroke", op_stroke),
-    ("-strokewidth", op_strokewidth),
-    ("-undercolor", op_undercolor),
-    ("-font", op_font),
-    ("-pointsize", op_pointsize),
-    ("-gravity", op_gravity),
-    ("-compose", op_compose),
-    ("-fuzz", op_fuzz),
-    ("-seed", op_seed),
-    ("-channel", op_channel),
-    ("-resize", op_resize),
-    ("-scale", op_scale),
-    ("-sample", op_sample),
-    ("-thumbnail", op_thumbnail),
-    ("-crop", op_crop),
-    ("-extent", op_extent),
-    ("-trim", op_trim),
-    ("-flip", op_flip),
-    ("-flop", op_flop),
-    ("-rotate", op_rotate),
-    ("-distort", op_distort),
-    ("-shear", op_shear),
-    ("-swirl", op_swirl),
-    ("-wave", op_wave),
-    ("-implode", op_implode),
-    ("-spread", op_spread),
-    ("-roll", op_roll),
-    ("-transpose", op_transpose),
-    ("-transverse", op_transverse),
-    ("-blur", op_blur),
-    ("-gaussian-blur", op_gaussian_blur),
-    ("-sharpen", op_sharpen),
-    ("-unsharp", op_unsharp),
-    ("-adaptive-blur", op_adaptive_blur),
-    ("-adaptive-sharpen", op_adaptive_blur),
-    ("-emboss", op_emboss),
-    ("-edge", op_edge),
-    ("-charcoal", op_charcoal),
-    ("-despeckle", op_despeckle),
-    ("-enhance", op_enhance),
-    ("-reduce-noise", op_reduce_noise),
-    ("-median", op_median),
-    ("-kuwahara", op_kuwahara),
-    ("-canny", op_canny),
-    ("-convolve", op_convolve),
-    ("-morphology", op_morphology),
-    ("-negate", op_negate),
-    ("-modulate", op_modulate),
-    ("-colorspace", op_colorspace),
-    ("-grayscale", op_colorspace),
-    ("-level", op_level),
-    ("-level-colors", op_level_colors),
-    ("-auto-level", op_auto_level),
-    ("-equalize", op_equalize),
-    ("-normalize", op_normalize),
-    ("-posterize", op_posterize),
-    ("-dither", op_dither),
-    ("-ordered-dither", op_ordered_dither),
-    ("-monochrome", op_monochrome),
-    ("-threshold", op_threshold),
-    ("-black-threshold", op_threshold_black),
-    ("-solarize", op_solarize),
-    ("-tint", op_tint),
-    ("-colorize", op_colorize),
-    ("-opaque", op_opaque),
-    ("-transparent", op_transparent),
-    ("-alpha", op_alpha),
-    ("-chop", op_chop),
-    ("-shave", op_shave),
-    ("-border", op_border),
-    ("-frame", op_frame),
-    ("-raise", op_raise),
-    ("-append", op_append),
-    ("+append", op_append_horizontal),
-    ("-append-vertical", op_append_vertical),
-    ("-coalesce", op_coalesce),
-    ("-flatten", op_flatten),
-    ("-mosaic", op_mosaic),
-    ("-delete", op_delete),
-    ("-fx", op_fx),
-    ("-evaluate", op_evaluate),
-    ("-noise", op_noise),
-    ("-attenuate", op_attenuate),
-    ("-separate", op_separate),
-    ("-swizzle", op_swizzle),
-    ("-label", op_label),
-    ("-set", op_set),
-    ("-comment", op_comment),
-    ("-define", op_define),
-    ("-region", op_region),
-    ("-draw", op_draw),
-    ("-annotate", op_annotate),
-    ("-strip", op_strip),
-    ("-write", op_write),
-    ("-clone", op_clone),
-    ("-swap", op_swap),
-    ("-duplicate", op_duplicate),
-    ("-reverse", op_reverse),
-    ("-version", op_version),
-    ("-list", op_list),
-    ("-help", op_help),
-    ("-density", op_density),
-    ("-units", op_units),
-    ("-interpolate", op_interpolate),
-    ("-filter", op_filter),
-    ("-sampling-factor", op_sampling_factor),
-    ("-thickness", op_thickness),
-    ("-stroke-dasharray", op_stroke_dash),
-    ("-repager", op_repagen),
-    ("-repage", op_repagen),
-    ("-ping", op_pingeof),
-]:
+for _n, _f in [("-size", op_size), ("-quality", op_quality), ("-depth", op_depth), ("-compress", op_compress), ("-background", op_background), ("-bordercolor", op_bordercolor), ("-mattecolor", op_mattecolor), ("-fill", op_fill), ("-stroke", op_stroke), ("-strokewidth", op_strokewidth), ("-undercolor", op_undercolor), ("-font", op_font), ("-pointsize", op_pointsize), ("-gravity", op_gravity), ("-compose", op_compose), ("-fuzz", op_fuzz), ("-seed", op_seed), ("-channel", op_channel), ("-resize", op_resize), ("-scale", op_scale), ("-sample", op_sample), ("-thumbnail", op_thumbnail), ("-crop", op_crop), ("-extent", op_extent), ("-trim", op_trim), ("-flip", op_flip), ("-flop", op_flop), ("-rotate", op_rotate), ("-distort", op_distort), ("-shear", op_shear), ("-swirl", op_swirl), ("-wave", op_wave), ("-implode", op_implode), ("-spread", op_spread), ("-roll", op_roll), ("-transpose", op_transpose), ("-transverse", op_transverse), ("-blur", op_blur), ("-gaussian-blur", op_gaussian_blur), ("-sharpen", op_sharpen), ("-unsharp", op_unsharp), ("-adaptive-blur", op_adaptive_blur), ("-adaptive-sharpen", op_adaptive_blur), ("-emboss", op_emboss), ("-edge", op_edge), ("-charcoal", op_charcoal), ("-despeckle", op_despeckle), ("-enhance", op_enhance), ("-reduce-noise", op_reduce_noise), ("-median", op_median), ("-kuwahara", op_kuwahara), ("-canny", op_canny), ("-convolve", op_convolve), ("-morphology", op_morphology), ("-negate", op_negate), ("-modulate", op_modulate), ("-colorspace", op_colorspace), ("-grayscale", op_colorspace), ("-level", op_level), ("-level-colors", op_level_colors), ("-auto-level", op_auto_level), ("-equalize", op_equalize), ("-normalize", op_normalize), ("-posterize", op_posterize), ("-dither", op_dither), ("-ordered-dither", op_ordered_dither), ("-monochrome", op_monochrome), ("-threshold", op_threshold), ("-black-threshold", op_threshold_black), ("-solarize", op_solarize), ("-tint", op_tint), ("-colorize", op_colorize), ("-opaque", op_opaque), ("-transparent", op_transparent), ("-alpha", op_alpha), ("-chop", op_chop), ("-shave", op_shave), ("-border", op_border), ("-frame", op_frame), ("-raise", op_raise), ("-append", op_append), ("+append", op_append_horizontal), ("-append-vertical", op_append_vertical), ("-coalesce", op_coalesce), ("-flatten", op_flatten), ("-mosaic", op_mosaic), ("-delete", op_delete), ("-fx", op_fx), ("-evaluate", op_evaluate), ("-noise", op_noise), ("-attenuate", op_attenuate), ("-separate", op_separate), ("-swizzle", op_swizzle), ("-label", op_label), ("-set", op_set), ("-comment", op_comment), ("-define", op_define), ("-region", op_region), ("-draw", op_draw), ("-annotate", op_annotate), ("-strip", op_strip), ("-write", op_write), ("-clone", op_clone), ("-swap", op_swap), ("-duplicate", op_duplicate), ("-reverse", op_reverse), ("-version", op_version), ("-list", op_list), ("-help", op_help), ("-density", op_density), ("-units", op_units), ("-interpolate", op_interpolate), ("-filter", op_filter), ("-sampling-factor", op_sampling_factor), ("-thickness", op_thickness), ("-stroke-dasharray", op_stroke_dash), ("-repager", op_repagen), ("-repage", op_repagen), ("-ping", op_pingeof)]:
     _reg(_n, _f)
 
 
@@ -4004,15 +3603,7 @@ def cmd_compare(argv):
     return 0 if val == 0 else 1
 
 
-COMMANDS = {
-    "magick": cmd_convert,
-    "convert": cmd_convert,
-    "identify": cmd_identify,
-    "mogrify": cmd_mogrify,
-    "montage": cmd_montage,
-    "composite": cmd_composite,
-    "compare": cmd_compare,
-}
+COMMANDS = {"magick": cmd_convert, "convert": cmd_convert, "identify": cmd_identify, "mogrify": cmd_mogrify, "montage": cmd_montage, "composite": cmd_composite, "compare": cmd_compare}
 
 
 def main(argv=None):

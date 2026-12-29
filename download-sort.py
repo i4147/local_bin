@@ -6,6 +6,10 @@ Rule-based file organization with planning, journaling, and undo.
 """
 
 from __future__ import annotations
+import magic
+from pypdf import PdfReader
+from PIL import ExifTags
+from PIL import Image
 import argparse
 import datetime as dt
 import fnmatch
@@ -23,6 +27,7 @@ import tomllib
 from typing import Any
 import uuid
 import zipfile
+# fmt: off
 
 APP_DIR: str = ".download-sort"
 CHUNK_SIZE: int = 1024 * 1024
@@ -91,7 +96,6 @@ def iter_files(root: Path, recursive: bool, include_symlinks: bool):
 def sniff_mime(path: Path) -> str:
     """Use optional python-magic, then common signatures, then mimetypes."""
     try:
-        import magic  # type: ignore[import-not-found]
 
         result = magic.from_file(str(path), mime=True)
         if result:
@@ -133,9 +137,7 @@ def parse_size(value: Any) -> int | None:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?\s*", str(value), re.I)
     if not match:
         raise ValueError(f"Invalid size: {value!r}")
-    multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get(
-        (match.group(2) or "B").upper(), 1
-    )
+    multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get((match.group(2) or "B").upper(), 1)
     return int(float(match.group(1)) * multiplier)
 
 
@@ -147,7 +149,6 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         if suffix == ".pdf":
             try:
-                from pypdf import PdfReader  # type: ignore[import-not-found]
 
                 reader = PdfReader(str(path), strict=False)
                 info = reader.metadata
@@ -166,8 +167,6 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         elif suffix in {".jpg", ".jpeg", ".tif", ".tiff"}:
             try:
-                # type: ignore[import-not-found]
-                from PIL import ExifTags, Image
 
                 with Image.open(path) as image:
                     exif = image.getexif()
@@ -204,10 +203,7 @@ def date_context(path: Path, captures: dict[str, str], max_inspect_ms: int) -> t
         return context, "filename-regex"
 
     # Common date patterns in filenames.
-    patterns = (
-        re.compile(r"(?<!\d)(20\d{2})[-_. ]([01]\d)(?:[-_. ]([0-3]\d))?(?!\d)"),
-        re.compile(r"(?<!\d)(20\d{2})([01]\d)([0-3]\d)(?!\d)"),
-    )
+    patterns = (re.compile(r"(?<!\d)(20\d{2})[-_. ]([01]\d)(?:[-_. ]([0-3]\d))?(?!\d)"), re.compile(r"(?<!\d)(20\d{2})([01]\d)([0-3]\d)(?!\d)"))
     for pattern in patterns:
         match = pattern.search(path.name)
         if match:
@@ -265,9 +261,7 @@ def rule_priority(rule: dict[str, Any]) -> int:
     return 3
 
 
-def evaluate_rule(
-    path: Path, rules: list[dict[str, Any]], mime: str, size: int
-) -> tuple[dict[str, Any] | None, dict[str, str]]:
+def evaluate_rule(path: Path, rules: list[dict[str, Any]], mime: str, size: int) -> tuple[dict[str, Any] | None, dict[str, str]]:
     indexed = sorted(enumerate(rules), key=lambda item: (rule_priority(item[1]), item[0]))
 
     for _, rule in indexed:
@@ -283,10 +277,7 @@ def evaluate_rule(
         extensions = match_spec.get("extension", match_spec.get("extensions"))
         if matched and extensions is not None:
             extensions = [extensions] if isinstance(extensions, str) else extensions
-            matched = path.suffix.casefold() in {
-                str(extension).casefold() if str(extension).startswith(".") else "." + str(extension).casefold()
-                for extension in extensions
-            }
+            matched = path.suffix.casefold() in {str(extension).casefold() if str(extension).startswith(".") else "." + str(extension).casefold() for extension in extensions}
 
         if matched and "filename" in match_spec:
             pattern = re.compile(str(match_spec["filename"]))
@@ -461,12 +452,7 @@ def build_plan(args: argparse.Namespace) -> int:
             keeper = min(group, key=lambda p: (p.stat().st_mtime_ns, str(p).casefold()))
             for duplicate in sorted((p for p in group if p != keeper), key=lambda p: str(p).casefold()):
                 duplicate_paths.add(duplicate)
-                duplicates.append({
-                    "path": str(duplicate),
-                    "keep": str(keeper),
-                    "sha256": digest,
-                    "size": file_size(duplicate),
-                })
+                duplicates.append({"path": str(duplicate), "keep": str(keeper), "sha256": digest, "size": file_size(duplicate)})
 
     actions = []
     unsorted = []
@@ -483,17 +469,7 @@ def build_plan(args: argparse.Namespace) -> int:
 
             destination_dir, date_source = target_for(path, rule, captures, max_inspect_ms)
             destination = destination_dir / path.name
-            actions.append({
-                "src": str(path),
-                "dst": str(destination),
-                "rule": str(rule.get("name", "unnamed")),
-                "captures": captures,
-                "mime": mime,
-                "size": size,
-                "mtime_ns": path.lstat().st_mtime_ns,
-                "date_source": date_source,
-                "sha256": hashes.get(path),
-            })
+            actions.append({"src": str(path), "dst": str(destination), "rule": str(rule.get("name", "unnamed")), "captures": captures, "mime": mime, "size": size, "mtime_ns": path.lstat().st_mtime_ns, "date_source": date_source, "sha256": hashes.get(path)})
         except Exception as exc:
             unsorted.append(str(path))
             print(f"Warning: could not plan {path!s}: {exc}", file=sys.stderr)
@@ -505,20 +481,7 @@ def build_plan(args: argparse.Namespace) -> int:
         item["src"] = str(source)
         item["dst"] = str(quarantine / relative)
 
-    plan = {
-        "version": 1,
-        "id": plan_id,
-        "created_at": utc_now(),
-        "root": str(root),
-        "state_dir": str(state_dir),
-        "journal": str(journal_path),
-        "on_conflict": general["on_conflict"],
-        "recursive": args.recursive,
-        "actions": actions,
-        "duplicates": duplicates,
-        "unsorted": unsorted,
-        "skipped": skipped,
-    }
+    plan = {"version": 1, "id": plan_id, "created_at": utc_now(), "root": str(root), "state_dir": str(state_dir), "journal": str(journal_path), "on_conflict": general["on_conflict"], "recursive": args.recursive, "actions": actions, "duplicates": duplicates, "unsorted": unsorted, "skipped": skipped}
     write_json_atomic(plan_path, plan)
 
     total_bytes = sum(item["size"] for item in actions)
@@ -563,9 +526,7 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
                 raise FileNotFoundError(source)
 
             signature = stat_signature(source)
-            if signature["size"] != int(action["size"]) or signature["mtime_ns"] != int(
-                action["mtime_ns"] if "mtime_ns" in action else signature["mtime_ns"]
-            ):
+            if signature["size"] != int(action["size"]) or signature["mtime_ns"] != int(action["mtime_ns"] if "mtime_ns" in action else signature["mtime_ns"]):
                 raise RuntimeError("source changed since the plan was created")
 
             digest = action.get("sha256") or sha256_file(source)
@@ -574,16 +535,7 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
                 print(f"SKIP collision: {source}")
                 continue
 
-            record = {
-                "ts": utc_now(),
-                "op": "move",
-                "src": str(source),
-                "dst": str(destination),
-                "sha256": digest,
-                "size": signature["size"],
-                "mtime_ns": signature["mtime_ns"],
-                "rule": action.get("rule", "duplicate-quarantine"),
-            }
+            record = {"ts": utc_now(), "op": "move", "src": str(source), "dst": str(destination), "sha256": digest, "size": signature["size"], "mtime_ns": signature["mtime_ns"], "rule": action.get("rule", "duplicate-quarantine")}
             # Intent is durable before the move, making interrupted applies recoverable.
             append_journal(journal, record)
             move_without_overwrite(source, destination)
@@ -709,19 +661,7 @@ def dedupe_command(args: argparse.Namespace) -> int:
                 destination = quarantine / relative
                 try:
                     info = duplicate.lstat()
-                    append_journal(
-                        journal,
-                        {
-                            "ts": utc_now(),
-                            "op": "move",
-                            "src": str(duplicate),
-                            "dst": str(destination),
-                            "sha256": digest,
-                            "size": info.st_size,
-                            "mtime_ns": info.st_mtime_ns,
-                            "rule": f"dedupe-keep-{args.keep}",
-                        },
-                    )
+                    append_journal(journal, {"ts": utc_now(), "op": "move", "src": str(duplicate), "dst": str(destination), "sha256": digest, "size": info.st_size, "mtime_ns": info.st_mtime_ns, "rule": f"dedupe-keep-{args.keep}"})
                     move_without_overwrite(duplicate, destination)
                     moved += 1
                     print(f"QUARANTINED {duplicate} (kept {keeper})")
@@ -766,9 +706,7 @@ def make_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = subparsers.add_parser("plan", help="create a dry-run plan")
-    plan_parser.add_argument(
-        "root", nargs="?", default=Path("."), type=Path, help="directory to organize (default: current directory)"
-    )
+    plan_parser.add_argument("root", nargs="?", default=Path("."), type=Path, help="directory to organize (default: current directory)")
     plan_parser.add_argument("-c", "--config", type=Path)
     plan_parser.add_argument("-o", "--output", type=Path)
     plan_parser.add_argument("-j", "--json", action="store_true")
@@ -787,16 +725,7 @@ def make_parser() -> argparse.ArgumentParser:
     selection.add_argument("-P", "--plan-id")
     undo_parser.add_argument("-R", "--root", type=Path, default=Path("~/Downloads"))
     undo_parser.add_argument("-s", "--state-dir", type=Path)
-    undo_parser.set_defaults(
-        func=lambda a: undo_journal(
-            (expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR)
-            / (
-                find_last_journal(expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR).name
-                if a.last
-                else f"journal-{a.plan_id}.jsonl"
-            )
-        )
-    )
+    undo_parser.set_defaults(func=lambda a: undo_journal((expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR) / (find_last_journal(expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR).name if a.last else f"journal-{a.plan_id}.jsonl")))
 
     dedupe_parser = subparsers.add_parser("dedupe", help="quarantine duplicate files by content")
     dedupe_parser.add_argument("-O", "--root", type=Path, default=Path("~/Downloads"))
@@ -811,9 +740,7 @@ def make_parser() -> argparse.ArgumentParser:
     explain_parser.add_argument("filename")
     explain_parser.add_argument("-C", "--config", type=Path)
     explain_parser.add_argument("-t", "--root", type=Path)
-    explain_parser.set_defaults(
-        func=lambda a: explain_command(a.filename, expand_path(a.config) if a.config else None, a.root)
-    )
+    explain_parser.set_defaults(func=lambda a: explain_command(a.filename, expand_path(a.config) if a.config else None, a.root))
     return parser
 
 

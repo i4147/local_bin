@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dh import cprint
 from loguru import logger
+# fmt: off
 
 
 class CtypesVerifier:

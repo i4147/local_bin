@@ -6,6 +6,9 @@ Find duplicated Python definitions and optionally strip them.
 """
 
 from __future__ import annotations
+from dh import atomic_write
+import astor
+from rich.table import Table
 import argparse
 import ast
 import collections
@@ -18,13 +21,10 @@ from typing import Any, Final, cast
 from dh import MAX_WORKERS
 from loguru import logger
 from rich.console import Console
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 REPEATED_JSON_PATH: Final[Path] = Path("repeated.json")
 DEFAULT_MIN_FILES: Final[int] = 3
@@ -35,26 +35,7 @@ SourceMap = dict[DefinitionKey, str | None]
 FileMap = dict[Path, list[str]]
 Task = tuple[Path, list[str]]
 console = Console()
-IGNORED_CONSTANT_BASE_NAMES: Final[frozenset[str]] = frozenset({
-    "LOG",
-    "HIDE_CURSOR",
-    "SHOW_CURSOR",
-    "RESET",
-    "CWD",
-    "GREEN",
-    "CHUNK_SIZE",
-    "LOGGER",
-    "CLEAR",
-    "ENTER_ALT",
-    "LEAVE_ALT",
-    "TRANSLATOR",
-    "BACKEND",
-    "BACKEND_ERROR",
-    "HALF_BLOCK",
-    "ROOT",
-    "REVERSE",
-    "__VERSION__",
-})
+IGNORED_CONSTANT_BASE_NAMES: Final[frozenset[str]] = frozenset({"LOG", "HIDE_CURSOR", "SHOW_CURSOR", "RESET", "CWD", "GREEN", "CHUNK_SIZE", "LOGGER", "CLEAR", "ENTER_ALT", "LEAVE_ALT", "TRANSLATOR", "BACKEND", "BACKEND_ERROR", "HALF_BLOCK", "ROOT", "REVERSE", "__VERSION__"})
 
 
 def _constant_name_variants(name: str) -> set[str]:
@@ -64,9 +45,7 @@ def _constant_name_variants(name: str) -> set[str]:
     return {name, name.lower(), pascal_case, camel_case}
 
 
-IGNORED_CONSTANT_NAMES: Final[frozenset[str]] = frozenset(
-    variant for name in IGNORED_CONSTANT_BASE_NAMES for variant in _constant_name_variants(name)
-)
+IGNORED_CONSTANT_NAMES: Final[frozenset[str]] = frozenset(variant for name in IGNORED_CONSTANT_BASE_NAMES for variant in _constant_name_variants(name))
 
 
 def get_source(node: ast.AST, content: str) -> str | None:
@@ -135,33 +114,23 @@ def _collect_definitions(file_path: Path, definitions: DefinitionsMap, source_ma
                 source_map[key] = source
 
 
-def analyze_files(
-    root: Path, min_files: int, exclude: list[str], files: list[Path] | None = None
-) -> list[dict[str, Any]]:
+def analyze_files(root: Path, min_files: int, exclude: list[str], files: list[Path] | None = None) -> list[dict[str, Any]]:
     """Analyze files."""
     definitions: DefinitionsMap = collections.defaultdict(list)
     source_map: SourceMap = {}
-    for py_file in files if files is not None else _iter_target_py_files(root, exclude):
+    for py_file in (files if files is not None else _iter_target_py_files(root, exclude)):
         _collect_definitions(py_file, definitions, source_map)
     repeated: list[dict[str, Any]] = []
     for key, paths in definitions.items():
         unique_paths: list[str] = list(set(paths))
         if len(unique_paths) >= min_files:
-            repeated.append({
-                "type": key[0],
-                "name": key[1],
-                "source": source_map[key],
-                "count": len(unique_paths),
-                "files": unique_paths,
-            })
+            repeated.append({"type": key[0], "name": key[1], "source": source_map[key], "count": len(unique_paths), "files": unique_paths})
     repeated.sort(key=lambda item,: item["count"], reverse=True)
     return repeated
 
 
 def write_repeated_json(repeated: list[dict[str, Any]], output: Path) -> None:
     "Write repeated json."
-
-    from dh import atomic_write
 
     atomic_write(output, json.dumps(repeated, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -219,8 +188,6 @@ class ASTStripper(ast.NodeTransformer):
 
 def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     """Return whether refactor single file."""
-    import astor
-    from dh import atomic_write
 
     try:
         source_code: str = file_path.read_text(encoding="utf-8")
@@ -245,9 +212,7 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     insert_idx: int = 0
     if lines and lines[0].startswith("#!"):
         insert_idx = 1
-    if len(lines) > insert_idx and (
-        lines[insert_idx].strip().startswith('"""') or lines[insert_idx].strip().startswith("'''")
-    ):
+    if len(lines) > insert_idx and (lines[insert_idx].strip().startswith('"""') or lines[insert_idx].strip().startswith("'''")):
         insert_idx += 1
     lines.insert(insert_idx, import_statement)
     try:
@@ -261,7 +226,6 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
 
 def print_report(repeated: list[dict[str, Any]]) -> None:
     "Print report."
-    from rich.table import Table
 
     table = Table(title="Duplicated Definitions")
     table.add_column("Type", style="cyan")
@@ -278,68 +242,16 @@ def print_report(repeated: list[dict[str, Any]]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Find duplicated Python definitions and optionally strip them.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=None,
-        metavar="PATH",
-        help="File(s) and/or director(ies) to scan (default: --root, currently the working directory)",
-    )
-    parser.add_argument(
-        "-w",
-        "--write",
-        action="store_true",
-        help="Apply changes (default: report only, source files are not modified).",
-    )
-    parser.add_argument(
-        "-m",
-        "--min-files",
-        type=int,
-        default=DEFAULT_MIN_FILES,
-        metavar="N",
-        help=f"Minimum number of files containing a duplicate (default: {DEFAULT_MIN_FILES}).",
-    )
-    parser.add_argument(
-        "-j",
-        "--json",
-        type=Path,
-        default=REPEATED_JSON_PATH,
-        metavar="PATH",
-        help=f"Path to write the JSON report (default: {REPEATED_JSON_PATH}).",
-    )
-    parser.add_argument(
-        "-k",
-        "--workers",
-        type=int,
-        default=MAX_WORKERS,
-        metavar="N",
-        help=f"Number of parallel workers when applying (default: {MAX_WORKERS}).",
-    )
-    parser.add_argument(
-        "-r",
-        "--root",
-        type=Path,
-        default=Path.cwd(),
-        metavar="DIR",
-        help="Root directory to scan (default: current directory).",
-    )
-    parser.add_argument(
-        "-e",
-        "--exclude",
-        action="append",
-        default=None,
-        metavar="PATTERN",
-        help="Substring to exclude from scanning (repeatable).",
-    )
+    parser.add_argument("paths", nargs="*", default=None, metavar="PATH", help="File(s) and/or director(ies) to scan (default: --root, currently the working directory)")
+    parser.add_argument("-w", "--write", action="store_true", help="Apply changes (default: report only, source files are not modified).")
+    parser.add_argument("-m", "--min-files", type=int, default=DEFAULT_MIN_FILES, metavar="N", help=f"Minimum number of files containing a duplicate (default: {DEFAULT_MIN_FILES}).")
+    parser.add_argument("-j", "--json", type=Path, default=REPEATED_JSON_PATH, metavar="PATH", help=f"Path to write the JSON report (default: {REPEATED_JSON_PATH}).")
+    parser.add_argument("-k", "--workers", type=int, default=MAX_WORKERS, metavar="N", help=f"Number of parallel workers when applying (default: {MAX_WORKERS}).")
+    parser.add_argument("-r", "--root", type=Path, default=Path.cwd(), metavar="DIR", help="Root directory to scan (default: current directory).")
+    parser.add_argument("-e", "--exclude", action="append", default=None, metavar="PATTERN", help="Substring to exclude from scanning (repeatable).")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress the summary table.")
     parser.add_argument("-n", "--no-json", action="store_true", help="Do not write the JSON report.")
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version="dupe-refactor 1.0.0",
-        help="show program's version number and exit",
-    )
+    parser.add_argument("-V", "--version", action="version", version="dupe-refactor 1.0.0", help="show program's version number and exit")
     return parser
 
 

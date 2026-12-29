@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 from difflib import unified_diff
+# fmt: off
 
 COLOR_RED = "\033[31m"
 COLOR_GREEN = "\033[32m"
@@ -50,13 +51,7 @@ class MetadataInjector:
         author_email = self.info.get("email", "unknown@example.com")
 
         authors_line = f'authors = [{{ name = "{author_name}", email = "{author_email}" }}]\n'
-        urls_block = (
-            f"[project.urls]\n"
-            f'Homepage = "https://github.com/{github_user}"\n'
-            f'Repository = "https://github.com/{github_user}"\n'
-            f'Documentation = "https://github.com/{github_user}"\n'
-            f'Issues = "https://github.com/{github_user}/issues"\n'
-        )
+        urls_block = (f"[project.urls]\n" f'Homepage = "https://github.com/{github_user}"\n' f'Repository = "https://github.com/{github_user}"\n' f'Documentation = "https://github.com/{github_user}"\n' f'Issues = "https://github.com/{github_user}/issues"\n')
 
         lines = content.splitlines(keepends=True)
 
@@ -134,9 +129,7 @@ class MetadataInjector:
 
     def _print_diff(self, path: Path, old: str, new: str):
         print(f"\n--- {path} ---")
-        diff = unified_diff(
-            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile="original", tofile="updated"
-        )
+        diff = unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile="original", tofile="updated")
         for line in diff:
             if line.startswith("-"):
                 print(f"{COLOR_RED}{line}{COLOR_RESET}", end="")
@@ -147,17 +140,13 @@ class MetadataInjector:
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Inject personal metadata into Python packaging files.", epilog="Example: python inject.py -w -d"
-    )
+    parser = argparse.ArgumentParser(description="Inject personal metadata into Python packaging files.", epilog="Example: python inject.py -w -d")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("-w", "--write", action="store_true", help="Update files in-place")
     group.add_argument("-n", "--dry-run", action="store_true", help="Preview changes")
     parser.add_argument("-d", "--diff", action="store_true", help="Show colored differences")
     parser.add_argument("-c", "--check", action="store_true", help="Exit non-zero if changes needed")
-    parser.add_argument(
-        "paths", nargs="*", default=["."], help="director(ies) to scan (default: current directory, recursive)"
-    )
+    parser.add_argument("paths", nargs="*", default=["."], help="director(ies) to scan (default: current directory, recursive)")
 
     args = parser.parse_args()
     injector = MetadataInjector(Path.home() / ".myinfo")

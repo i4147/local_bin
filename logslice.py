@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable
 import warnings
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import os
+# fmt: off
 
 READ_BUFFER: int = 4 * 1024 * 1024
 SAMPLE_LINES: int = 200
@@ -130,9 +131,7 @@ def _parse_python(match: re.Match[bytes], tz: timezone | ZoneInfo, _: int) -> da
 
 
 def _parser(regex: bytes, fn: Callable, name: str, specificity: int) -> Pattern:
-    return Pattern(
-        name, re.compile(regex), lambda line, tz, year: fn(PATTERN.regex.match(line), tz, year), specificity
-    )  # replaced below
+    return Pattern(name, re.compile(regex), lambda line, tz, year: fn(PATTERN.regex.match(line), tz, year), specificity)  # replaced below
 
 
 # Define parser objects explicitly to keep each parser bound to its own regex.
@@ -141,24 +140,7 @@ def _make_pattern(name: str, regex: bytes, parser: Callable, specificity: int) -
     return Pattern(name, compiled, lambda line, tz, year: parser(compiled.match(line), tz, year), specificity)
 
 
-PATTERNS: list[Pattern] = [
-    _make_pattern("RFC 5424", rb"^<\d{1,3}>\d+\s+([0-9T:.,+\-Z]+)", _parse_iso, 110),
-    _make_pattern("Common Log Format", rb"^\d{1,2}/[A-Za-z]{3}/\d{4}:\d\d:\d\d:\d\d\s+[+-]\d{4}", _parse_clf, 100),
-    _make_pattern(
-        "Go/Rust timestamp", rb"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7,}(?:Z|[+-]\d\d:\d\d))", _parse_iso, 95
-    ),
-    _make_pattern(
-        "ISO-8601 with offset", rb"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|z|[+-]\d\d:\d\d))", _parse_iso, 90
-    ),
-    _make_pattern("ISO-8601 naive", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:[.,]\d+)?)", _parse_iso, 80),
-    _make_pattern("Windows/IIS timestamp", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+[+-]\d\d:\d\d)", _parse_iso, 85),
-    _make_pattern(
-        "Python logging", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+)\s+-\s+[^ ]+\s+-\s+\w+\s+-", _parse_python, 84
-    ),
-    _make_pattern("RFC 3164 / syslog", rb"^([A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d)(?:\s|$)", _parse_syslog, 70),
-    _make_pattern("Bare epoch", rb"^([+-]?\d{10,19}(?:\.\d+)?)\s*(?:$|\s)", _parse_epoch, 60),
-    Pattern("JSON timestamp", None, _parse_json, 75),
-]
+PATTERNS: list[Pattern] = [_make_pattern("RFC 5424", rb"^<\d{1,3}>\d+\s+([0-9T:.,+\-Z]+)", _parse_iso, 110), _make_pattern("Common Log Format", rb"^\d{1,2}/[A-Za-z]{3}/\d{4}:\d\d:\d\d:\d\d\s+[+-]\d{4}", _parse_clf, 100), _make_pattern("Go/Rust timestamp", rb"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7,}(?:Z|[+-]\d\d:\d\d))", _parse_iso, 95), _make_pattern("ISO-8601 with offset", rb"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|z|[+-]\d\d:\d\d))", _parse_iso, 90), _make_pattern("ISO-8601 naive", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:[.,]\d+)?)", _parse_iso, 80), _make_pattern("Windows/IIS timestamp", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+[+-]\d\d:\d\d)", _parse_iso, 85), _make_pattern("Python logging", rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+)\s+-\s+[^ ]+\s+-\s+\w+\s+-", _parse_python, 84), _make_pattern("RFC 3164 / syslog", rb"^([A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d)(?:\s|$)", _parse_syslog, 70), _make_pattern("Bare epoch", rb"^([+-]?\d{10,19}(?:\.\d+)?)\s*(?:$|\s)", _parse_epoch, 60), Pattern("JSON timestamp", None, _parse_json, 75)]
 
 
 def parse_with(pattern: Pattern, line: bytes, tz: timezone | ZoneInfo, year: int) -> datetime | None:
@@ -170,9 +152,7 @@ def parse_with(pattern: Pattern, line: bytes, tz: timezone | ZoneInfo, year: int
         return None
 
 
-def detect_format(
-    path: Path, tz: timezone | ZoneInfo, year: int
-) -> tuple[Pattern, list[bytes], list[tuple[Pattern, int]]]:
+def detect_format(path: Path, tz: timezone | ZoneInfo, year: int) -> tuple[Pattern, list[bytes], list[tuple[Pattern, int]]]:
     sample: list[bytes] = []
     with path.open("rb", buffering=READ_BUFFER) as stream:
         for _ in range(SAMPLE_LINES):
@@ -202,15 +182,7 @@ def _to_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def parse_boundary(
-    text: str,
-    *,
-    pattern: Pattern,
-    tz: timezone | ZoneInfo,
-    year: int,
-    reference: datetime | None = None,
-    default_date: date | None = None,
-) -> datetime:
+def parse_boundary(text: str, *, pattern: Pattern, tz: timezone | ZoneInfo, year: int, reference: datetime | None = None, default_date: date | None = None) -> datetime:
     """Parse an ISO timestamp, a time of day, or a signed relative duration."""
 
     relative = re.fullmatch(r"([+-])(\d+(?:\.\d+)?)([smhd])", text.strip(), re.I)
@@ -296,9 +268,7 @@ def _sorted_seek_offset(path: Path, pattern: Pattern, lower: datetime, tz: timez
                 return start
 
 
-def _iter_records(
-    stream: Iterable[Any], path: str, pattern: Pattern, tz: timezone | ZoneInfo, year: int, start_line: int = 1
-):
+def _iter_records(stream: Iterable[Any], path: str, pattern: Pattern, tz: timezone | ZoneInfo, year: int, start_line: int = 1):
     current: Record | None = None
     line_number = start_line
     sequence = 0
@@ -334,18 +304,7 @@ def _iter_records(
         yield current
 
 
-def _scan_file(
-    path: Path,
-    pattern: Pattern,
-    tz: timezone | ZoneInfo,
-    year: int,
-    lower: datetime | None,
-    upper: datetime | None,
-    context: int,
-    grep: re.Pattern[bytes] | None,
-    *,
-    sorted_sample: bool,
-) -> tuple[list[Record], Counter, datetime | None, datetime | None, int]:
+def _scan_file(path: Path, pattern: Pattern, tz: timezone | ZoneInfo, year: int, lower: datetime | None, upper: datetime | None, context: int, grep: re.Pattern[bytes] | None, *, sorted_sample: bool) -> tuple[list[Record], Counter, datetime | None, datetime | None, int]:
     # The binary-search shortcut is only safe when we don't need preceding
     # context. With context requested, scan from the beginning to preserve it.
     start_offset = 0
@@ -468,18 +427,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-s", "--since", help="inclusive start time (ISO, time-of-day, or relative duration)")
     parser.add_argument("-u", "--until", help="inclusive end time (ISO, time-of-day, or relative duration)")
     parser.add_argument("-d", "--date", help="date to use with time-of-day boundaries (YYYY-MM-DD)")
-    parser.add_argument(
-        "-a", "--assume-year", type=int, default=datetime.now().year, help="year for RFC 3164 syslog timestamps"
-    )
+    parser.add_argument("-a", "--assume-year", type=int, default=datetime.now().year, help="year for RFC 3164 syslog timestamps")
     parser.add_argument("-t", "--tz", help="timezone for timestamps without an offset (default: UTC)")
     parser.add_argument("-c", "--context", type=int, default=0, help="include N neighboring records around matches")
     parser.add_argument("-f", "--format", choices=("text", "json"), default="text", help="output format")
     parser.add_argument("-g", "--grep", help="additional regular expression filter")
     parser.add_argument("-S", "--stats", action="store_true", help="print a per-minute histogram to stderr")
     parser.add_argument("-e", "--explain-formats", action="store_true", help="show detection results and exit")
-    parser.add_argument(
-        "-n", "--no-sort", action="store_true", help="keep file/record scan order instead of sorting by timestamp"
-    )
+    parser.add_argument("-n", "--no-sort", action="store_true", help="keep file/record scan order instead of sorting by timestamp")
     args = parser.parse_args(argv)
     args.files = collect_log_files(args.files)
     if not args.files:
@@ -500,9 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         # With no --tz, naive values are interpreted as UTC rather than local time.
         # Warn because that choice can affect the requested window.
         if args.tz is None:
-            warnings.warn(
-                "naive timestamps are interpreted as UTC; use --tz to choose another timezone", RuntimeWarning
-            )
+            warnings.warn("naive timestamps are interpreted as UTC; use --tz to choose another timezone", RuntimeWarning)
 
         detections = []
         for path in paths:
@@ -519,12 +472,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.explain_formats:
             for path, pattern, sample, scores, sorted_sample, matches in detections:
-                print(
-                    f"{path}: detected: {pattern.name} "
-                    f"({matches}/{len(sample)} sample lines); "
-                    f"sample sorted: {'yes' if sorted_sample else 'no'}",
-                    file=sys.stderr,
-                )
+                print(f"{path}: detected: {pattern.name} " f"({matches}/{len(sample)} sample lines); " f"sample sorted: {'yes' if sorted_sample else 'no'}", file=sys.stderr)
                 for candidate, count in scores:
                     if count:
                         print(f"  {candidate.name}: {count}/{len(sample)}", file=sys.stderr)
@@ -533,18 +481,9 @@ def main(argv: list[str] | None = None) -> int:
         lower = None
         upper = None
         if args.since:
-            lower = parse_boundary(
-                args.since, pattern=detections[0][1], tz=tz, year=args.assume_year, default_date=assumed_date
-            )
+            lower = parse_boundary(args.since, pattern=detections[0][1], tz=tz, year=args.assume_year, default_date=assumed_date)
         if args.until:
-            upper = parse_boundary(
-                args.until,
-                pattern=detections[0][1],
-                tz=tz,
-                year=args.assume_year,
-                reference=lower,
-                default_date=assumed_date,
-            )
+            upper = parse_boundary(args.until, pattern=detections[0][1], tz=tz, year=args.assume_year, reference=lower, default_date=assumed_date)
         if lower is not None and upper is not None and upper < lower:
             raise ValueError("--until is earlier than --since")
 
@@ -555,21 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         futures = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, len(detections) or 1)) as executor:
             for order, (path, pattern, _sample, _scores, sorted_sample, _matches) in enumerate(detections):
-                futures.append((
-                    order,
-                    executor.submit(
-                        _scan_file,
-                        path,
-                        pattern,
-                        tz,
-                        args.assume_year,
-                        lower,
-                        upper,
-                        args.context,
-                        grep,
-                        sorted_sample=sorted_sample,
-                    ),
-                ))
+                futures.append((order, executor.submit(_scan_file, path, pattern, tz, args.assume_year, lower, upper, args.context, grep, sorted_sample=sorted_sample)))
 
             results = [(order, future.result()) for order, future in futures]
 
@@ -589,11 +514,7 @@ def main(argv: list[str] | None = None) -> int:
         for i, (order_a, low_a, high_a) in enumerate(ranges):
             for order_b, low_b, high_b in ranges[i + 1 :]:
                 if max(low_a, low_b) <= min(high_a, high_b):
-                    print(
-                        f"warning: selected files {detections[order_a][0]} and "
-                        f"{detections[order_b][0]} have overlapping timestamp ranges",
-                        file=sys.stderr,
-                    )
+                    print(f"warning: selected files {detections[order_a][0]} and " f"{detections[order_b][0]} have overlapping timestamp ranges", file=sys.stderr)
 
         if args.format == "text":
             for _, record in output_records:
@@ -602,12 +523,7 @@ def main(argv: list[str] | None = None) -> int:
                     sys.stdout.buffer.write(b"\n")
         else:
             for _, record in output_records:
-                obj = {
-                    "file": record.path,
-                    "line": record.line_number,
-                    "ts": _format_timestamp(record.timestamp),
-                    "raw": record.raw.decode("utf-8", "replace").rstrip("\r\n"),
-                }
+                obj = {"file": record.path, "line": record.line_number, "ts": _format_timestamp(record.timestamp), "raw": record.raw.decode("utf-8", "replace").rstrip("\r\n")}
                 print(json.dumps(obj, ensure_ascii=False))
 
         if args.stats:

@@ -30,29 +30,13 @@ import sys
 from typing import Any
 
 import libcst as cst
+# fmt: off
 
 # ---------------------------------------------------------------------------
 # Directory traversal
 # ---------------------------------------------------------------------------
 
-EXCLUDE_DIRS: set[str] = {
-    "__pycache__",
-    ".git",
-    ".hg",
-    ".svn",
-    ".tox",
-    ".nox",
-    ".venv",
-    "venv",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "node_modules",
-    "site-packages",
-    "build",
-    "dist",
-    ".eggs",
-}
+EXCLUDE_DIRS: set[str] = {"__pycache__", ".git", ".hg", ".svn", ".tox", ".nox", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules", "site-packages", "build", "dist", ".eggs"}
 
 
 def _is_excluded(path: Path) -> bool:
@@ -234,14 +218,7 @@ def process_file(task: Any):
         return (path_str, "changed", None)
 
     if mode == "dry-run":
-        diff = "".join(
-            difflib.unified_diff(
-                source.splitlines(keepends=True),
-                new_source.splitlines(keepends=True),
-                fromfile=path_str,
-                tofile=path_str,
-            )
-        )
+        diff = "".join(difflib.unified_diff(source.splitlines(keepends=True), new_source.splitlines(keepends=True), fromfile=path_str, tofile=path_str))
         return (path_str, "changed", diff)
 
     if mode == "write":
@@ -276,10 +253,7 @@ def undo_file(path_str: str):
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="move-type-checking-imports",
-        description=("Move imports out of `if TYPE_CHECKING:` blocks to top-level imports. Safe default is --dry-run."),
-    )
+    p = argparse.ArgumentParser(prog="move-type-checking-imports", description=("Move imports out of `if TYPE_CHECKING:` blocks to top-level imports. Safe default is --dry-run."))
     p.add_argument("paths", nargs="*", help="Files or directories to scan (default: current directory)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("-c", "--check", action="store_true", help="List files that would change; exit 1 if any")
@@ -287,9 +261,7 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("-w", "--write", action="store_true", help="Rewrite files in place")
     g.add_argument("-u", "--undo", action="store_true", help="Restore files from their .bak backups")
     p.add_argument("-b", "--backup", action="store_true", help="Create .bak backups before writing (implies --write)")
-    p.add_argument(
-        "-j", "--jobs", type=int, default=None, help="Number of parallel worker processes (default: CPU count)"
-    )
+    p.add_argument("-j", "--jobs", type=int, default=None, help="Number of parallel worker processes (default: CPU count)")
     return p
 
 

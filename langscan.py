@@ -20,6 +20,7 @@ from dh import is_binary
 import gcld3
 from langdetect import DetectorFactory, detect_langs
 import pycld2 as cld2
+# fmt: off
 
 DetectorFactory.seed = 0
 
@@ -192,11 +193,7 @@ def pick_consensus(detections: dict[str, Detection | None]) -> str | None:
 
 
 def build_record(path: Path, text: str) -> dict[str, Any]:
-    detections: dict[str, Detection | None] = {
-        "gcld3": detect_gcld3(text),
-        "pycld2": detect_pycld2(text),
-        "langdetect": detect_langdetect(text),
-    }
+    detections: dict[str, Detection | None] = {"gcld3": detect_gcld3(text), "pycld2": detect_pycld2(text), "langdetect": detect_langdetect(text)}
     record: dict[str, Any] = {"path": str(path)}
     for name in DETECTORS:
         found = detections[name]
@@ -258,21 +255,9 @@ def write_output(path: Path, results: list[dict[str, Any]]) -> None:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Detect the natural language of text files.")
     parser.add_argument("paths", nargs="*", type=Path, help="files or directories (default: current directory)")
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=multiprocessing.cpu_count(),
-        help="worker processes; 1 runs sequentially (default: CPU count)",
-    )
+    parser.add_argument("-j", "--jobs", type=int, default=multiprocessing.cpu_count(), help="worker processes; 1 runs sequentially (default: CPU count)")
     parser.add_argument("-o", "--output", type=Path, help="write aggregated results as JSON")
-    parser.add_argument(
-        "-m",
-        "--min-len",
-        type=int,
-        default=DEFAULT_MIN_LEN,
-        help=f"minimum characters of text to analyze (default: {DEFAULT_MIN_LEN})",
-    )
+    parser.add_argument("-m", "--min-len", type=int, default=DEFAULT_MIN_LEN, help=f"minimum characters of text to analyze (default: {DEFAULT_MIN_LEN})")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file console lines")
     args = parser.parse_args(argv)
     if args.jobs < 1:
@@ -326,11 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     skipped = stats["binary"] + stats["short"] + stats["empty"]
-    safe_print(
-        f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  "
-        f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  "
-        f"errors: {stats['error']}"
-    )
+    safe_print(f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  " f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  " f"errors: {stats['error']}")
     if not files:
         safe_print("error: no text files found", err=True)
         return 1

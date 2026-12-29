@@ -4,6 +4,7 @@ import hashlib
 import sys
 import zlib
 from pathlib import Path
+# fmt: off
 
 
 class Checksum:
@@ -20,23 +21,7 @@ class Checksum:
         return f"{self.value & 0xFFFFFFFF:08x}"
 
 
-HASHERS = {
-    "md5": hashlib.md5,
-    "sha1": hashlib.sha1,
-    "sha224": hashlib.sha224,
-    "sha256": hashlib.sha256,
-    "sha384": hashlib.sha384,
-    "sha512": hashlib.sha512,
-    "sha3-224": hashlib.sha3_224,
-    "sha3-256": hashlib.sha3_256,
-    "sha3-384": hashlib.sha3_384,
-    "sha3-512": hashlib.sha3_512,
-    "blake2b-256": lambda: hashlib.blake2b(digest_size=32),
-    "blake2b-512": hashlib.blake2b,
-    "blake2s-256": hashlib.blake2s,
-    "crc32": lambda: Checksum(zlib.crc32, 0),
-    "adler32": lambda: Checksum(zlib.adler32, 1),
-}
+HASHERS = {"md5": hashlib.md5, "sha1": hashlib.sha1, "sha224": hashlib.sha224, "sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib.sha512, "sha3-224": hashlib.sha3_224, "sha3-256": hashlib.sha3_256, "sha3-384": hashlib.sha3_384, "sha3-512": hashlib.sha3_512, "blake2b-256": lambda: hashlib.blake2b(digest_size=32), "blake2b-512": hashlib.blake2b, "blake2s-256": hashlib.blake2s, "crc32": lambda: Checksum(zlib.crc32, 0), "adler32": lambda: Checksum(zlib.adler32, 1)}
 
 DEFAULT_ALGORITHMS = ["sha256", "blake2b-256"]
 CHUNK_SIZE = 1 << 20  # 1 MiB: fewer read calls than 64 KiB on large files
@@ -62,44 +47,11 @@ def collect_files(paths):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Compute one or more file checksums in a single pass.",
-        epilog=(
-            "examples:\n"
-            "  %(prog)s file.iso\n"
-            "  %(prog)s file.iso -a sha512 blake2b-256 crc32\n"
-            "  %(prog)s file.iso --all\n"
-            "  %(prog)s backup.tar -a sha3-256 --chunk-size 4194304\n\n"
-            "notes:\n"
-            "  md5, sha1, and crc32 are fine for detecting accidental corruption\n"
-            "  but should not be used to verify deliberate tampering.\n"
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=None,
-        metavar="PATH",
-        help="file(s) or director(ies) to hash, searched recursively (default: current directory)",
-    )
-    parser.add_argument(
-        "-a",
-        "--algorithms",
-        nargs="+",
-        choices=sorted(HASHERS),
-        default=DEFAULT_ALGORITHMS,
-        metavar="ALG",
-        help=f"algorithms to use (default: {' '.join(DEFAULT_ALGORITHMS)})",
-    )
+    parser = argparse.ArgumentParser(description="Compute one or more file checksums in a single pass.", epilog=("examples:\n" "  %(prog)s file.iso\n" "  %(prog)s file.iso -a sha512 blake2b-256 crc32\n" "  %(prog)s file.iso --all\n" "  %(prog)s backup.tar -a sha3-256 --chunk-size 4194304\n\n" "notes:\n" "  md5, sha1, and crc32 are fine for detecting accidental corruption\n" "  but should not be used to verify deliberate tampering.\n"), formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("paths", nargs="*", default=None, metavar="PATH", help="file(s) or director(ies) to hash, searched recursively (default: current directory)")
+    parser.add_argument("-a", "--algorithms", nargs="+", choices=sorted(HASHERS), default=DEFAULT_ALGORITHMS, metavar="ALG", help=f"algorithms to use (default: {' '.join(DEFAULT_ALGORITHMS)})")
     parser.add_argument("--all", action="store_true", help="use every supported algorithm")
-    parser.add_argument(
-        "--chunk-size",
-        type=int,
-        default=CHUNK_SIZE,
-        metavar="BYTES",
-        help="read buffer size in bytes (default: 1048576)",
-    )
+    parser.add_argument("--chunk-size", type=int, default=CHUNK_SIZE, metavar="BYTES", help="read buffer size in bytes (default: 1048576)")
     args = parser.parse_args()
     if args.chunk_size <= 0:
         parser.error("--chunk-size must be a positive integer")

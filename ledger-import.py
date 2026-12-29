@@ -23,28 +23,13 @@ import re
 import sys
 import tomllib
 from typing import Any, Iterable
+# fmt: off
 
 # These aliases help identify common CSV layouts. They are heuristics, not
 # institution-specific, verified bank fingerprints.
-ALIASES: dict[str, Any] = {
-    "date": ("date", "transaction date", "posted date", "posting date", "trans date", "value date"),
-    "description": ("description", "details", "memo", "narrative", "transaction", "payee", "merchant"),
-    "amount": ("amount", "transaction amount", "net amount"),
-    "debit": ("debit", "withdrawal", "money out", "debits"),
-    "credit": ("credit", "deposit", "money in", "credits"),
-    "currency": ("currency", "ccy", "currency code"),
-}
+ALIASES: dict[str, Any] = {"date": ("date", "transaction date", "posted date", "posting date", "trans date", "value date"), "description": ("description", "details", "memo", "narrative", "transaction", "payee", "merchant"), "amount": ("amount", "transaction amount", "net amount"), "debit": ("debit", "withdrawal", "money out", "debits"), "credit": ("credit", "deposit", "money in", "credits"), "currency": ("currency", "ccy", "currency code")}
 
-DATE_FORMATS: tuple[str, ...] = (
-    "%Y-%m-%d",
-    "%m/%d/%Y",
-    "%d/%m/%Y",
-    "%m/%d/%y",
-    "%d/%m/%y",
-    "%Y/%m/%d",
-    "%d-%b-%Y",
-    "%b %d, %Y",
-)
+DATE_FORMATS: tuple[str, ...] = ("%Y-%m-%d", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%d/%m/%y", "%Y/%m/%d", "%d-%b-%Y", "%b %d, %Y")
 
 
 @dataclass(frozen=True)
@@ -193,19 +178,7 @@ def fingerprint(path: Path) -> tuple[Fingerprint, list[dict[str, str]]]:
     confidence += 0.1 if usable_dates else 0
     confidence = min(confidence, 0.99)
 
-    fp = Fingerprint(
-        name="Generic CSV",
-        date_column=date_col,
-        description_column=description_col,
-        amount_column=amount_col,
-        debit_column=debit_col,
-        credit_column=credit_col,
-        currency_column=currency_col,
-        date_format=infer_date_format(rows, date_col),
-        delimiter=delimiter,
-        headers=tuple(headers),
-        confidence=confidence,
-    )
+    fp = Fingerprint(name="Generic CSV", date_column=date_col, description_column=description_col, amount_column=amount_col, debit_column=debit_col, credit_column=credit_col, currency_column=currency_col, date_format=infer_date_format(rows, date_col), delimiter=delimiter, headers=tuple(headers), confidence=confidence)
     return fp, rows
 
 
@@ -232,9 +205,7 @@ def categorize(description: str, rules: list[tuple[re.Pattern[str], str]]) -> st
     return None
 
 
-def parse_rows(
-    path: Path, fp: Fingerprint, rows: list[dict[str, str]], account: str, default_currency: str
-) -> list[Transaction]:
+def parse_rows(path: Path, fp: Fingerprint, rows: list[dict[str, str]], account: str, default_currency: str) -> list[Transaction]:
     transactions = []
     for line, row in enumerate(rows, start=2):
         try:
@@ -255,20 +226,8 @@ def parse_rows(
             # money in, regardless of whether the export displays positives.
             amount = -abs(debit) + abs(credit)
 
-        currency = (
-            row.get(fp.currency_column, "").strip().upper() if fp.currency_column else ""
-        ) or default_currency.upper()
-        transactions.append(
-            Transaction(
-                date=when,
-                account=account,
-                amount=amount,
-                currency=currency,
-                description=description,
-                source_file=str(path.resolve()),
-                source_line=line,
-            )
-        )
+        currency = (row.get(fp.currency_column, "").strip().upper() if fp.currency_column else "") or default_currency.upper()
+        transactions.append(Transaction(date=when, account=account, amount=amount, currency=currency, description=description, source_file=str(path.resolve()), source_line=line))
     return transactions
 
 
@@ -296,15 +255,7 @@ def render_transaction(tx: Transaction, rules: list[tuple[re.Pattern[str], str]]
 
     # Every generated transaction balances by construction. The account amount
     # follows the CSV's sign; the categorized posting is its exact opposite.
-    return "\n".join([
-        f'{tx.date.isoformat()} {flag} "{escaped}"',
-        f"  source_file: {quote(tx.source_file)}",
-        f"  source_line: {tx.source_line}",
-        f'  date_basis: "CSV transaction date (inferred)"',
-        f"  {tx.account}  {amount} {tx.currency}",
-        f"  {category}  {counterpart} {tx.currency}",
-        "",
-    ])
+    return "\n".join([f'{tx.date.isoformat()} {flag} "{escaped}"', f"  source_file: {quote(tx.source_file)}", f"  source_line: {tx.source_line}", f'  date_basis: "CSV transaction date (inferred)"', f"  {tx.account}  {amount} {tx.currency}", f"  {category}  {counterpart} {tx.currency}", ""])
 
 
 def journal_transactions(path: Path) -> list[Transaction]:
@@ -330,17 +281,7 @@ def journal_transactions(path: Path) -> list[Transaction]:
                     continue
                 meta = entry.meta or {}
                 amount = Decimal(str(posting.units.number))
-                found.append(
-                    Transaction(
-                        date=entry.date,
-                        account=posting.account,
-                        amount=amount,
-                        currency=posting.units.currency,
-                        description=entry.narration or entry.payee or "",
-                        source_file=str(meta.get("source_file", "")),
-                        source_line=int(meta.get("source_line", 0) or 0),
-                    )
-                )
+                found.append(Transaction(date=entry.date, account=posting.account, amount=amount, currency=posting.units.currency, description=entry.narration or entry.payee or "", source_file=str(meta.get("source_file", "")), source_line=int(meta.get("source_line", 0) or 0)))
         return found
     except ImportError:
         pass
@@ -372,21 +313,9 @@ def journal_transactions(path: Path) -> list[Transaction]:
             except ValueError:
                 pass
         else:
-            posting = re.match(
-                r"^\s+(Assets:[\w:-]+|Liabilities:[\w:-]+)\s+" r"(-?\d+(?:\.\d+)?)\s+([A-Z][A-Z0-9]*)\s*$", line
-            )
+            posting = re.match(r"^\s+(Assets:[\w:-]+|Liabilities:[\w:-]+)\s+" r"(-?\d+(?:\.\d+)?)\s+([A-Z][A-Z0-9]*)\s*$", line)
             if posting:
-                found.append(
-                    Transaction(
-                        current_date,
-                        posting.group(1),
-                        Decimal(posting.group(2)),
-                        posting.group(3),
-                        description,
-                        source_file,
-                        source_line,
-                    )
-                )
+                found.append(Transaction(current_date, posting.group(1), Decimal(posting.group(2)), posting.group(3), description, source_file, source_line))
     return found
 
 
@@ -418,11 +347,7 @@ def import_files(args: argparse.Namespace) -> int:
     for filename in expanded:
         path = Path(filename)
         fp, rows = fingerprint(path)
-        print(
-            f"{path}: {fp.name}; confidence={fp.confidence:.0%}; "
-            f"date={fp.date_column!r} ({fp.date_format}); "
-            f"amount={fp.amount_column or 'debit/credit'}"
-        )
+        print(f"{path}: {fp.name}; confidence={fp.confidence:.0%}; " f"date={fp.date_column!r} ({fp.date_format}); " f"amount={fp.amount_column or 'debit/credit'}")
         all_transactions.extend(parse_rows(path, fp, rows, args.account, args.currency))
 
     # Remove repeated rows within the supplied files.
@@ -441,10 +366,7 @@ def import_files(args: argparse.Namespace) -> int:
         if not new:
             print(f"No new transactions; {out} already contains these imports.")
             return 0
-        raise FileExistsError(
-            f"{out} already exists and has new transactions to add. "
-            "Choose a new --out path; this tool will not overwrite it."
-        )
+        raise FileExistsError(f"{out} already exists and has new transactions to add. " "Choose a new --out path; this tool will not overwrite it.")
 
     if not all_transactions:
         print("No dated transactions found.")
@@ -467,12 +389,7 @@ def scan(paths: list[str]) -> int:
         for candidate in candidates:
             try:
                 fp, _ = fingerprint(candidate)
-                print(
-                    f"{candidate}: {fp.name}, confidence={fp.confidence:.0%}, "
-                    f"columns={len(fp.headers)}, delimiter={fp.delimiter!r}, "
-                    f"date={fp.date_column!r}, amount="
-                    f"{fp.amount_column or (fp.debit_column, fp.credit_column)!r}"
-                )
+                print(f"{candidate}: {fp.name}, confidence={fp.confidence:.0%}, " f"columns={len(fp.headers)}, delimiter={fp.delimiter!r}, " f"date={fp.date_column!r}, amount=" f"{fp.amount_column or (fp.debit_column, fp.credit_column)!r}")
             except (OSError, ValueError) as exc:
                 print(f"{candidate}: unidentified ({exc})")
     return 0
@@ -531,41 +448,7 @@ def reconcile(args: argparse.Namespace) -> int:
         if any(word in text for word in payment_words):
             unmatched_payments.append(tx)
 
-    result = {
-        "transfers": [
-            {
-                "amount": amount_text(a.amount),
-                "currency": a.currency,
-                "left": {"date": a.date.isoformat(), "account": a.account, "description": a.description},
-                "right": {"date": b.date.isoformat(), "account": b.account, "description": b.description},
-            }
-            for a, b in candidates
-        ],
-        "duplicates": [
-            {
-                "date": b.date.isoformat(),
-                "account": b.account,
-                "amount": amount_text(b.amount),
-                "currency": b.currency,
-                "description": b.description,
-                "first_source": a.source_file,
-                "duplicate_source": b.source_file,
-                "first_line": a.source_line,
-                "duplicate_line": b.source_line,
-            }
-            for a, b in duplicates
-        ],
-        "unmatched_payment_candidates": [
-            {
-                "date": tx.date.isoformat(),
-                "account": tx.account,
-                "amount": amount_text(tx.amount),
-                "currency": tx.currency,
-                "description": tx.description,
-            }
-            for tx in unmatched_payments
-        ],
-    }
+    result = {"transfers": [{"amount": amount_text(a.amount), "currency": a.currency, "left": {"date": a.date.isoformat(), "account": a.account, "description": a.description}, "right": {"date": b.date.isoformat(), "account": b.account, "description": b.description}} for a, b in candidates], "duplicates": [{"date": b.date.isoformat(), "account": b.account, "amount": amount_text(b.amount), "currency": b.currency, "description": b.description, "first_source": a.source_file, "duplicate_source": b.source_file, "first_line": a.source_line, "duplicate_line": b.source_line} for a, b in duplicates], "unmatched_payment_candidates": [{"date": tx.date.isoformat(), "account": tx.account, "amount": amount_text(tx.amount), "currency": tx.currency, "description": tx.description} for tx in unmatched_payments]}
 
     if args.format == "json":
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -573,18 +456,10 @@ def reconcile(args: argparse.Namespace) -> int:
 
     print(f"TRANSFERS ({len(candidates)}) candidate matches, amount/date ±{args.window}d")
     for a, b in candidates:
-        print(
-            f"  {amount_text(a.amount)} {a.currency}  {a.date} {a.account} "
-            f'"{a.description}"  ↔  {b.date} {b.account} "{b.description}"'
-        )
+        print(f"  {amount_text(a.amount)} {a.currency}  {a.date} {a.account} " f'"{a.description}"  ↔  {b.date} {b.account} "{b.description}"')
     print(f"DUPLICATES ({len(duplicates)})")
     for first, duplicate in duplicates:
-        print(
-            f"  {duplicate.date} {duplicate.account} "
-            f"{amount_text(duplicate.amount)} {duplicate.currency} "
-            f'"{duplicate.description}" — {first.source_file}:{first.source_line} '
-            f"and {duplicate.source_file}:{duplicate.source_line}"
-        )
+        print(f"  {duplicate.date} {duplicate.account} " f"{amount_text(duplicate.amount)} {duplicate.currency} " f'"{duplicate.description}" — {first.source_file}:{first.source_line} ' f"and {duplicate.source_file}:{duplicate.source_line}")
     print(f"UNMATCHED PAYMENT CANDIDATES ({len(unmatched_payments)})")
     for tx in unmatched_payments:
         print(f'  {tx.date} {tx.account} {amount_text(tx.amount)} {tx.currency} "{tx.description}"')
@@ -634,12 +509,7 @@ def learn(args: argparse.Namespace) -> int:
     lines = ["# Review these exact-match rules before using them.", ""]
     for account, narrations in sorted(learned.items()):
         for narration in sorted(narrations):
-            lines.extend([
-                "[[rules]]",
-                f"pattern = {json.dumps('^' + re.escape(narration) + '$')}",
-                f"account = {json.dumps(account)}",
-                "",
-            ])
+            lines.extend(["[[rules]]", f"pattern = {json.dumps('^' + re.escape(narration) + '$')}", f"account = {json.dumps(account)}", ""])
     output = Path(args.out)
     output.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {output}")

@@ -1,5 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
+from libcst.helpers import get_full_name_for_node
+from libcst.metadata import ExpressionContext
+from libcst.metadata import MetadataWrapper
+from loguru import logger
 import argparse
 import contextlib
 from dataclasses import dataclass, field
@@ -18,36 +22,14 @@ from typing import Any, Iterable, Iterator, Sequence
 import libcst as cst
 from libcst import CSTTransformer, CSTVisitor, RemovalSentinel
 from libcst.metadata import ExpressionContextProvider, ParentNodeProvider, PositionProvider
+# fmt: off
 
 PROG: str = "cleanimports"
 DEFAULT_WORKERS: int = 4
 CACHE_FILE: str = ".cleanimports_cache.json"
 CACHE_VERSION: int = 1
 BACKUP_SUFFIX: str = ".bak"
-DEFAULT_EXCLUDED_DIRS = frozenset({
-    ".git",
-    ".hg",
-    ".svn",
-    ".bzr",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytype",
-    "node_modules",
-    "venv",
-    ".venv",
-    "env",
-    ".env",
-    "build",
-    "dist",
-    ".eggs",
-    ".tox",
-    ".nox",
-    "site-packages",
-    ".idea",
-    ".vscode",
-})
+DEFAULT_EXCLUDED_DIRS = frozenset({".git", ".hg", ".svn", ".bzr", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".pytype", "node_modules", "venv", ".venv", "env", ".env", "build", "dist", ".eggs", ".tox", ".nox", "site-packages", ".idea", ".vscode"})
 
 
 class Style:
@@ -136,7 +118,6 @@ class _ImportInfo:
 
 
 def _import_alias_bound_name(alias: Any):
-    from libcst.helpers import get_full_name_for_node
 
     asname = alias.asname
     if asname is not None and isinstance(asname.name, cst.Name):
@@ -178,7 +159,6 @@ class _UsageVisitor(CSTVisitor):
         self.dynamic = False
 
     def visit_Name(self, node: cst.Name) -> bool | None:
-        from libcst.metadata import ExpressionContext
 
         ctx = self.get_metadata(ExpressionContextProvider, node, None)
         if ctx is None or ctx == ExpressionContext.LOAD:
@@ -240,17 +220,7 @@ class _ImportCollector(CSTVisitor):
 
     def visit_Import(self, node: cst.Import) -> bool | None:
         pos = self.get_metadata(PositionProvider, node)
-        self.imports.append(
-            _ImportInfo(
-                line=pos.start.line,
-                col=pos.start.column,
-                end_line=pos.end.line,
-                aliases=list(node.names),
-                in_try=self._in_try(node),
-                is_future=False,
-                has_star=False,
-            )
-        )
+        self.imports.append(_ImportInfo(line=pos.start.line, col=pos.start.column, end_line=pos.end.line, aliases=list(node.names), in_try=self._in_try(node), is_future=False, has_star=False))
 
     def visit_ImportFrom(self, node: cst.ImportFrom) -> bool | None:
         pos = self.get_metadata(PositionProvider, node)
@@ -261,17 +231,7 @@ class _ImportCollector(CSTVisitor):
             aliases = list(node.names)
             has_star = False
         is_future = node.module is not None and node.module.value == "__future__"
-        self.imports.append(
-            _ImportInfo(
-                line=pos.start.line,
-                col=pos.start.column,
-                end_line=pos.end.line,
-                aliases=aliases,
-                in_try=self._in_try(node),
-                is_future=is_future,
-                has_star=has_star,
-            )
-        )
+        self.imports.append(_ImportInfo(line=pos.start.line, col=pos.start.column, end_line=pos.end.line, aliases=aliases, in_try=self._in_try(node), is_future=is_future, has_star=has_star))
 
     def _in_try(self, node: cst.CSTNode) -> bool:
         current = node
@@ -321,9 +281,7 @@ class _RemoveUnusedImports(CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node.with_changes(names=kept)
 
-    def leave_SimpleStatementLine(
-        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
-    ) -> cst.CSTNode:
+    def leave_SimpleStatementLine(self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine) -> cst.CSTNode:
         if not updated_node.body:
             return cst.RemoveFromParent()
         return updated_node
@@ -335,16 +293,13 @@ class _InsertPass(CSTTransformer):
             return updated_node
         return updated_node.with_changes(body=(cst.SimpleStatementLine(body=(cst.Pass(),)),))
 
-    def leave_SimpleStatementSuite(
-        self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite
-    ) -> cst.CSTNode:
+    def leave_SimpleStatementSuite(self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite) -> cst.CSTNode:
         if updated_node.body:
             return updated_node
         return updated_node.with_changes(body=(cst.Pass(),))
 
 
 def _analyze_source(source: str, filename: str) -> _FileResult:
-    from libcst.metadata import MetadataWrapper
 
     result = _FileResult(path=None, display=filename)
     try:
@@ -527,7 +482,6 @@ def _load_cache(path: Path):
 
 
 def _save_cache(path: Path, entries: list[Any]) -> None:
-    from loguru import logger
 
     payload = {"version": CACHE_VERSION, "entries": entries}
     try:
@@ -558,12 +512,7 @@ def _make_cache_entry(result: Any) -> dict[str, list[list[Any]]] | None:
         st = result.path.stat()
     except OSError:
         return None
-    return {
-        "mtime": st.st_mtime,
-        "size": st.st_size,
-        "encoding": result.encoding,
-        "unused": [[u.line, u.name, u.fixable] for u in result.unused],
-    }
+    return {"mtime": st.st_mtime, "size": st.st_size, "encoding": result.encoding, "unused": [[u.line, u.name, u.fixable] for u in result.unused]}
 
 
 def _result_from_cache(task: Any, entry: dict[str, Any]) -> _FileResult:
@@ -571,13 +520,7 @@ def _result_from_cache(task: Any, entry: dict[str, Any]) -> _FileResult:
     raw = entry.get("unused")
     if isinstance(raw, list):
         for item in raw:
-            if (
-                isinstance(item, list)
-                and len(item) >= 3
-                and isinstance(item[0], int)
-                and isinstance(item[1], str)
-                and isinstance(item[2], bool)
-            ):
+            if (isinstance(item, list) and len(item) >= 3 and isinstance(item[0], int) and isinstance(item[1], str) and isinstance(item[2], bool)):
                 result.unused.append(_UnusedImport(line=item[0], name=item[1], fixable=item[2]))
     enc = entry.get("encoding")
     if isinstance(enc, str):
@@ -601,7 +544,6 @@ def _apply_write(path: Path, new_source: str, encoding: str, backup: Any) -> Non
 
 
 def _do_undo(paths: list[Path], excludes: Any, style: Any) -> int:
-    from loguru import logger
 
     count = 0
     for root in paths:
@@ -627,9 +569,7 @@ def _do_undo(paths: list[Path], excludes: Any, style: Any) -> int:
 
 
 def _make_diff(display: str, old: str, new: str, style: Any) -> str:
-    diff = difflib.unified_diff(
-        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}"
-    )
+    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}")
     out = []
     for line in diff:
         stripped = line.rstrip("\n")
@@ -647,7 +587,6 @@ def _make_diff(display: str, old: str, new: str, style: Any) -> str:
 
 
 def _print_result(result: Any, args: list[Any], style: Any, stats: Any) -> None:
-    from loguru import logger
 
     stats.scanned += 1
     if result.from_cache:
@@ -688,11 +627,7 @@ def _print_result(result: Any, args: list[Any], style: Any, stats: Any) -> None:
 
 
 def _print_summary(stats: Any, style: Any, *, applied: Any, check: bool) -> None:
-    rows = [
-        ("Files scanned", stats.scanned),
-        ("Files with unused imports", stats.with_unused),
-        ("Unused imports found", stats.unused_found),
-    ]
+    rows = [("Files scanned", stats.scanned), ("Files with unused imports", stats.with_unused), ("Unused imports found", stats.unused_found)]
     if applied:
         rows.append(("Files modified", stats.files_modified))
         rows.append(("Imports removed", stats.removed))
@@ -712,29 +647,11 @@ def _print_summary(stats: Any, style: Any, *, applied: Any, check: bool) -> None
 
 
 def _build_parser():
-    p = argparse.ArgumentParser(
-        prog=PROG,
-        description="Find and remove unused imports using libcst.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
-    )
-    p.add_argument(
-        "paths", nargs="*", default=["."], metavar="PATH", help="Files or directories to scan (default: '.')."
-    )
-    p.add_argument(
-        "-x", "--exclude", action="append", default=[], metavar="GLOB", help="Glob pattern to exclude (repeatable)."
-    )
-    p.add_argument(
-        "-i", "--include-init", action="store_true", help="Also process __init__.py files (skipped by default)."
-    )
-    p.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=DEFAULT_WORKERS,
-        metavar="N",
-        help=f"Worker processes (default: {DEFAULT_WORKERS}).",
-    )
+    p = argparse.ArgumentParser(prog=PROG, description="Find and remove unused imports using libcst.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="Files or directories to scan (default: '.').")
+    p.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB", help="Glob pattern to exclude (repeatable).")
+    p.add_argument("-i", "--include-init", action="store_true", help="Also process __init__.py files (skipped by default).")
+    p.add_argument("-j", "--jobs", type=int, default=DEFAULT_WORKERS, metavar="N", help=f"Worker processes (default: {DEFAULT_WORKERS}).")
     p.add_argument("-q", "--quiet", action="store_true", help="Suppress per-file details (only errors and summary).")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("-w", "--write", action="store_true", help="Write changes to disk.")
@@ -745,15 +662,12 @@ def _build_parser():
     p.add_argument("-b", "--backup", action="store_true", help="With --apply, save .bak files next to originals.")
     p.add_argument("-n", "--no-cache", action="store_true", help="Disable cache.")
     p.add_argument("-C", "--cache-file", type=Path, default=None, help=f"Cache file path (default: {CACHE_FILE}).")
-    p.add_argument(
-        "-o", "--color", choices=("auto", "always", "never"), default="auto", help="Color mode (default: auto)."
-    )
+    p.add_argument("-o", "--color", choices=("auto", "always", "never"), default="auto", help="Color mode (default: auto).")
     p.add_argument("-N", "--no-color", action="store_true", help="Disable color output.")
     return p
 
 
 def main(argv: list[str] | None = None):
-    from loguru import logger
 
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -764,9 +678,7 @@ def main(argv: list[str] | None = None):
     color_mode = "never" if args.no_color else args.color
     style = Style(enabled=_color_enabled(color_mode))
     logger.remove()
-    logger.add(
-        sys.stderr, level="WARNING", format="<level>{level}: {message}</level>", colorize=_color_enabled(color_mode)
-    )
+    logger.add(sys.stderr, level="WARNING", format="<level>{level}: {message}</level>", colorize=_color_enabled(color_mode))
     paths = [Path(p) for p in args.paths] if args.paths else [Path()]
     excludes = list(args.exclude)
     stats = _Stats()

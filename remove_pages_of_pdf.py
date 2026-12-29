@@ -16,13 +16,10 @@ import sys
 import tempfile
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 RemoveFn = Callable[[Path, Path, int, int], None]
 Backend = tuple[str, RemoveFn]
@@ -127,12 +124,7 @@ def _positive_int(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Remove a range of pages from a PDF file in place.")
-    parser.add_argument(
-        "pdf",
-        type=Path,
-        nargs="*",
-        help="PDF files or directories (default: collect *.pdf recursively from '.').",
-    )
+    parser.add_argument("pdf", type=Path, nargs="*", help="PDF files or directories (default: collect *.pdf recursively from '.').")
     parser.add_argument("--start", type=_positive_int, default=None, help="First 1-based page number to remove.")
     parser.add_argument("--end", type=_positive_int, default=None, help="Last 1-based page number to remove.")
     return parser

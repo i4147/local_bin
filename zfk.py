@@ -23,6 +23,7 @@ import tempfile
 import time
 import tokenize
 from typing import Any
+# fmt: off
 
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".cache"
@@ -33,40 +34,10 @@ DEFAULT_WORKERS: int = 4
 DEFAULT_MAX_FILE_BYTES: int = 8 * 1024 * 1024
 
 #: Directory names skipped during walks unless --no-default-excludes.
-DEFAULT_EXCLUDES: tuple[str, ...] = (
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".afk_cache",
-    ".nox",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "build",
-    "dist",
-    ".eggs",
-    "site-packages",
-    ".idea",
-    ".vscode",
-    STATE_DIR_NAME,
-)
+DEFAULT_EXCLUDES: tuple[str, ...] = (".git", ".hg", ".svn", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".afk_cache", ".nox", ".venv", "venv", "env", "node_modules", "build", "dist", ".eggs", "site-packages", ".idea", ".vscode", STATE_DIR_NAME)
 
 #: Calls whose string arguments may name types.
-STR_TYPING_CALLS: frozenset[str] = frozenset({
-    "cast",
-    "TypeVar",
-    "ParamSpec",
-    "TypeVarTuple",
-    "NewType",
-    "NamedTuple",
-    "TypedDict",
-    "TypeAliasType",
-})
+STR_TYPING_CALLS: frozenset[str] = frozenset({"cast", "TypeVar", "ParamSpec", "TypeVarTuple", "NewType", "NamedTuple", "TypedDict", "TypeAliasType"})
 
 TRY_NODES: tuple[type[ast.stmt], ...] = (ast.Try, ast.TryStar)
 
@@ -242,11 +213,7 @@ def print_diff(diff: str, style: Style) -> None:
 
 def make_diff(display: str, old: str, new: str) -> str:
     """Unified diff of the proposed rewrite, keyed by the display path."""
-    return "".join(
-        difflib.unified_diff(
-            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}"
-        )
-    )
+    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}"))
 
 
 # --------------------------------------------------------------------------- #
@@ -597,9 +564,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
             analysis.findings.append(Finding(node.lineno, display, "", False, "marked with # noqa"))
             continue
         if _inside_try(node, parents):
-            analysis.findings.append(
-                Finding(node.lineno, display, "", False, "inside try/except (possible optional import)")
-            )
+            analysis.findings.append(Finding(node.lineno, display, "", False, "inside try/except (possible optional import)"))
             continue
         if is_init and isinstance(node, ast.ImportFrom) and node.level > 0:
             analysis.findings.append(Finding(node.lineno, display, "", False, "relative re-export in __init__.py"))
@@ -617,17 +582,7 @@ def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysi
             if alias.end_lineno is None or alias.end_col_offset is None:
                 continue
             aliases.append(((alias.lineno, alias.col_offset), (alias.end_lineno, alias.end_col_offset)))
-        analysis.edits.append(
-            StmtEdit(
-                start=(node.lineno, node.col_offset),
-                end=(node.end_lineno, node.end_col_offset),
-                aliases=tuple(aliases),
-                alias_bounds=tuple(_alias_bound(node, alias) for alias in node.names),
-                drop_all=drop_all,
-                drop_names=drop_names,
-                sole=sole,
-            )
-        )
+        analysis.edits.append(StmtEdit(start=(node.lineno, node.col_offset), end=(node.end_lineno, node.end_col_offset), aliases=tuple(aliases), alias_bounds=tuple(_alias_bound(node, alias) for alias in node.names), drop_all=drop_all, drop_names=drop_names, sole=sole))
         for alias in unused:
             analysis.findings.append(Finding(node.lineno, display, _alias_bound(node, alias), True, None))
     analysis.findings.sort(key=lambda item,: item.lineno)
@@ -945,11 +900,7 @@ def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
                 continue
             for dirpath, dirnames, filenames in target.walk(on_error=_walk_error):
                 rel_dir = dirpath.relative_to(target)
-                dirnames[:] = [
-                    name
-                    for name in sorted(dirnames)
-                    if not _is_excluded((rel_dir / name).as_posix(), name, cfg.excludes)
-                ]
+                dirnames[:] = [name for name in sorted(dirnames) if not _is_excluded((rel_dir / name).as_posix(), name, cfg.excludes)]
                 for filename in sorted(filenames):
                     if not filename.endswith(".py"):
                         continue
@@ -969,23 +920,11 @@ def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path]:
 
 
 def _finding_from_json(raw: dict[str, Any]) -> Finding:
-    return Finding(
-        lineno=raw["lineno"],
-        display=raw["display"],
-        bound=raw["bound"],
-        fixable=raw["fixable"],
-        reason=raw.get("reason"),
-    )
+    return Finding(lineno=raw["lineno"], display=raw["display"], bound=raw["bound"], fixable=raw["fixable"], reason=raw.get("reason"))
 
 
 def _finding_to_json(item: Finding) -> dict[str, Any]:
-    return {
-        "lineno": item.lineno,
-        "display": item.display,
-        "bound": item.bound,
-        "fixable": item.fixable,
-        "reason": item.reason,
-    }
+    return {"lineno": item.lineno, "display": item.display, "bound": item.bound, "fixable": item.fixable, "reason": item.reason}
 
 
 @dataclass(slots=True)
@@ -1039,20 +978,10 @@ class AnalysisCache:
 
     @staticmethod
     def _to_entry(raw: dict[str, Any]) -> CacheEntry:
-        return CacheEntry(
-            sha=raw["sha"],
-            mtime_ns=raw["mtime_ns"],
-            size=raw["size"],
-            findings=[_finding_from_json(item) for item in raw.get("findings", [])],
-        )
+        return CacheEntry(sha=raw["sha"], mtime_ns=raw["mtime_ns"], size=raw["size"], findings=[_finding_from_json(item) for item in raw.get("findings", [])])
 
     def store(self, path_str: str, sha: str, mtime_ns: int, size: int, findings: Sequence[Finding]) -> None:
-        self.entries[path_str] = {
-            "sha": sha,
-            "mtime_ns": mtime_ns,
-            "size": size,
-            "findings": [_finding_to_json(item) for item in findings],
-        }
+        self.entries[path_str] = {"sha": sha, "mtime_ns": mtime_ns, "size": size, "findings": [_finding_to_json(item) for item in findings]}
         self.dirty = True
 
     def drop(self, path_str: str) -> None:
@@ -1301,15 +1230,7 @@ def _report_result(cfg: Config, result: FileResult, totals: Totals, style: Style
 
 
 def _print_summary(cfg: Config, totals: Totals, style: Style) -> None:
-    rows: list[tuple[str, int, bool]] = [
-        ("files scanned", totals.scanned, False),
-        ("clean files", totals.clean, False),
-        ("__init__.py skipped", totals.init_skipped, False),
-        ("files with unused imports", totals.with_issues, False),
-        ("unused imports found", totals.found, False),
-        ("  ... removable", totals.removable, False),
-        ("  ... skipped (informational)", totals.skipped, False),
-    ]
+    rows: list[tuple[str, int, bool]] = [("files scanned", totals.scanned, False), ("clean files", totals.clean, False), ("__init__.py skipped", totals.init_skipped, False), ("files with unused imports", totals.with_issues, False), ("unused imports found", totals.found, False), ("  ... removable", totals.removable, False), ("  ... skipped (informational)", totals.skipped, False)]
     if cfg.mode == "apply":
         rows.append(("files modified", totals.modified, False))
     elif cfg.mode == "dry":
@@ -1370,14 +1291,7 @@ def _apply_results(cfg: Config, results: Sequence[FileResult], totals: Totals, c
         totals.modified += 1
         log.info("cleaned {}", display_path(item.path))
         new_sha = hashlib.sha256(new_bytes).hexdigest()
-        applied.append(
-            AppliedFile(
-                path=str(path),
-                original_b64=base64.b64encode(original).decode("ascii"),
-                original_sha=hashlib.sha256(original).hexdigest(),
-                new_sha=new_sha,
-            )
-        )
+        applied.append(AppliedFile(path=str(path), original_b64=base64.b64encode(original).decode("ascii"), original_sha=hashlib.sha256(original).hexdigest(), new_sha=new_sha))
         try:
             stats = path.stat()
             if cache is not None:
@@ -1410,17 +1324,11 @@ def _scan(cfg: Config, targets: Sequence[Path], missing: int) -> int:
         if entry.findings and (cfg.mode == "apply" or cfg.show_diff):
             pending.append(key)  # a diff/apply needs a fresh parse, findings alone are not enough
         else:
-            results.append(
-                FileResult(
-                    path=key, findings=list(entry.findings), sha=entry.sha, mtime_ns=entry.mtime_ns, size=entry.size
-                )
-            )
+            results.append(FileResult(path=key, findings=list(entry.findings), sha=entry.sha, mtime_ns=entry.mtime_ns, size=entry.size))
     for result in results:
         _report_result(cfg, result, totals, style)
     if pending:
-        log.info(
-            "analyzing {} file(s), {} served from cache, with {} worker(s)", len(pending), len(results), cfg.workers
-        )
+        log.info("analyzing {} file(s), {} served from cache, with {} worker(s)", len(pending), len(results), cfg.workers)
         chunk = max(1, len(pending) // (cfg.workers * 4))
         for result in _run_pool(cfg, pending, chunk):
             _report_result(cfg, result, totals, style)
@@ -1484,10 +1392,7 @@ def _run_undo(cfg: Config) -> int:
         journal.save()
     else:
         journal.drop_last()
-    print(
-        f"undo: {restored} restored, {unchanged} already at original state, "
-        f"{changed} skipped (changed), {failed} failed"
-    )
+    print(f"undo: {restored} restored, {unchanged} already at original state, " f"{changed} skipped (changed), {failed} failed")
     if failed:
         return 2
     if restored + unchanged == 0:
@@ -1501,126 +1406,25 @@ def _run_undo(cfg: Config) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="unused-imports",
-        description=(
-            "Find unused imports in Python files and (optionally) remove them: "
-            "dependency-free (stdlib only), fast ast analysis, hand-built "
-            "lossless span rewrites, parallel workers, result caching, "
-            "colored diffs, undo journal."
-        ),
-        epilog=_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "paths", nargs="*", metavar="PATH", help="Python file(s) and/or directory tree(s); default: '.'"
-    )
+    parser = argparse.ArgumentParser(prog="unused-imports", description=("Find unused imports in Python files and (optionally) remove them: " "dependency-free (stdlib only), fast ast analysis, hand-built " "lossless span rewrites, parallel workers, result caching, " "colored diffs, undo journal."), epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("paths", nargs="*", metavar="PATH", help="Python file(s) and/or directory tree(s); default: '.'")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "-d",
-        "--dry-run",
-        dest="mode",
-        action="store_const",
-        const="dry",
-        help="preview removals with a colored diff; writes nothing (default mode)",
-    )
-    mode.add_argument(
-        "-w",
-        "--write",
-        dest="mode",
-        action="store_const",
-        const="apply",
-        help="remove unused imports in place (validated writes + undo journal)",
-    )
-    mode.add_argument(
-        "-c",
-        "--check",
-        dest="mode",
-        action="store_const",
-        const="check",
-        help="CI gate: report only; exit 1 when removable unused imports exist",
-    )
-    mode.add_argument(
-        "-u", "--undo", dest="mode", action="store_const", const="undo", help="revert the most recent --apply session"
-    )
+    mode.add_argument("-d", "--dry-run", dest="mode", action="store_const", const="dry", help="preview removals with a colored diff; writes nothing (default mode)")
+    mode.add_argument("-w", "--write", dest="mode", action="store_const", const="apply", help="remove unused imports in place (validated writes + undo journal)")
+    mode.add_argument("-c", "--check", dest="mode", action="store_const", const="check", help="CI gate: report only; exit 1 when removable unused imports exist")
+    mode.add_argument("-u", "--undo", dest="mode", action="store_const", const="undo", help="revert the most recent --apply session")
     parser.set_defaults(mode="dry")
-    parser.add_argument(
-        "-D",
-        "--diff",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="show a colored unified diff (default: automatic - on for dry-run, "
-        "off for --check/--apply unless requested; --no-diff disables)",
-    )
-    parser.add_argument(
-        "-b",
-        "--backup",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="DIR",
-        help="with --apply: copy originals to DIR before modifying (default DIR: <state-dir>/backup/<timestamp>)",
-    )
-    parser.add_argument(
-        "-e",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="glob matched against relative paths and path components; repeatable",
-    )
-    parser.add_argument(
-        "-n",
-        "--no-default-excludes",
-        action="store_true",
-        help="do not skip .git, __pycache__, venv, node_modules, ... by default",
-    )
-    parser.add_argument(
-        "-i",
-        "--include-init",
-        action="store_true",
-        help="analyze __init__.py files too (relative re-exports inside are kept)",
-    )
-    parser.add_argument(
-        "-s",
-        "--scan-strings",
-        action="store_true",
-        help="conservative mode: identifiers inside ANY string literal count as "
-        "usage (protects getattr/exec-style dynamic imports)",
-    )
-    parser.add_argument(
-        "-j",
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        metavar="N",
-        help="parallel worker processes (default: %(default)s)",
-    )
-    parser.add_argument(
-        "-m",
-        "--max-file-size",
-        type=int,
-        default=DEFAULT_MAX_FILE_BYTES,
-        metavar="BYTES",
-        help="skip files larger than this (default: %(default)s)",
-    )
-    parser.add_argument(
-        "-S",
-        "--state-dir",
-        default=STATE_DIR_NAME,
-        metavar="DIR",
-        help="directory for cache, undo journal and default backups (default: %(default)s)",
-    )
-    parser.add_argument(
-        "-C",
-        "--cache",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="cache analysis results between runs (default: on; --no-cache disables)",
-    )
-    parser.add_argument(
-        "-o", "--color", choices=("auto", "always", "never"), default="auto", help="colorize output (default: auto)"
-    )
+    parser.add_argument("-D", "--diff", action=argparse.BooleanOptionalAction, default=None, help="show a colored unified diff (default: automatic - on for dry-run, " "off for --check/--apply unless requested; --no-diff disables)")
+    parser.add_argument("-b", "--backup", nargs="?", const="", default=None, metavar="DIR", help="with --apply: copy originals to DIR before modifying (default DIR: <state-dir>/backup/<timestamp>)")
+    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="glob matched against relative paths and path components; repeatable")
+    parser.add_argument("-n", "--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venv, node_modules, ... by default")
+    parser.add_argument("-i", "--include-init", action="store_true", help="analyze __init__.py files too (relative re-exports inside are kept)")
+    parser.add_argument("-s", "--scan-strings", action="store_true", help="conservative mode: identifiers inside ANY string literal count as " "usage (protects getattr/exec-style dynamic imports)")
+    parser.add_argument("-j", "--workers", type=int, default=DEFAULT_WORKERS, metavar="N", help="parallel worker processes (default: %(default)s)")
+    parser.add_argument("-m", "--max-file-size", type=int, default=DEFAULT_MAX_FILE_BYTES, metavar="BYTES", help="skip files larger than this (default: %(default)s)")
+    parser.add_argument("-S", "--state-dir", default=STATE_DIR_NAME, metavar="DIR", help="directory for cache, undo journal and default backups (default: %(default)s)")
+    parser.add_argument("-C", "--cache", action=argparse.BooleanOptionalAction, default=True, help="cache analysis results between runs (default: on; --no-cache disables)")
+    parser.add_argument("-o", "--color", choices=("auto", "always", "never"), default="auto", help="colorize output (default: auto)")
     parser.add_argument("-q", "--quiet", action="store_true", help="only errors and the final summary")
     parser.add_argument("-E", "--debug", action="store_true", help="verbose (DEBUG) logging")
     parser.add_argument("-l", "--log-file", default=None, metavar="FILE", help="also write logs to FILE")
@@ -1640,22 +1444,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         show_diff = args.diff
     excludes = tuple(args.exclude) if args.no_default_excludes else tuple(DEFAULT_EXCLUDES) + tuple(args.exclude)
-    cfg = Config(
-        mode=args.mode,
-        excludes=excludes,
-        include_init=args.include_init,
-        scan_strings=args.scan_strings,
-        show_diff=show_diff,
-        quiet=args.quiet,
-        color=args.color,
-        workers=args.workers,
-        max_file_size=args.max_file_size,
-        state_dir=os.path.abspath(args.state_dir),
-        cache_enabled=args.cache,
-        backup=args.backup,
-        log_file=args.log_file,
-        log_level="DEBUG" if args.debug else "INFO",
-    )
+    cfg = Config(mode=args.mode, excludes=excludes, include_init=args.include_init, scan_strings=args.scan_strings, show_diff=show_diff, quiet=args.quiet, color=args.color, workers=args.workers, max_file_size=args.max_file_size, state_dir=os.path.abspath(args.state_dir), cache_enabled=args.cache, backup=args.backup, log_file=args.log_file, log_level="DEBUG" if args.debug else "INFO")
     setup_logging(cfg.log_level, cfg.log_file)
     if cfg.backup is not None and cfg.mode != "apply":
         log.warning("--backup is only meaningful with --apply; ignoring it")

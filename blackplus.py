@@ -1,20 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""black-plus: Black formatter (line-length 120, py311) with adoption features.
+"""
+black-plus: Black formatter (line-length 120, py311) with adoption
+features.
 
-Uses Black's public API:
-    black.format_str(src, mode=black.Mode(...))
+Uses Black's public API: black.format_str(src, mode=black.Mode(...))
 
-and layers on:
-    --ratchet GIT_REF   only format lines changed since GIT_REF
-    --interactive / -i  show diff and prompt before writing
-    --explain           heuristic classification of Black's changes
-    --no-cache          disable .black-plus-cache.json
-    --check / --diff / --quiet / --verbose
+and layers on: --ratchet GIT_REF only format lines changed since
+GIT_REF --interactive / -i show diff and prompt before writing
+--explain heuristic classification of Black's changes --no-cache
+disable .black-plus-cache.json --check / --diff / --quiet / --verbose
 
 Config typo hints are printed for pyproject.toml [tool.black] keys.
+
 """
 
 from __future__ import annotations
+import tomllib
 
 import argparse
 import difflib
@@ -26,6 +27,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
+# fmt: off
 
 try:
     import black
@@ -60,22 +62,11 @@ class PlusConfig:
                 self.target_versions = {py311}
 
     def black_mode(self) -> Mode:
-        return Mode(
-            line_length=self.line_length,
-            target_versions=self.target_versions,
-            string_normalization=self.string_normalization,
-            preview=self.preview,
-        )
+        return Mode(line_length=self.line_length, target_versions=self.target_versions, string_normalization=self.string_normalization, preview=self.preview)
 
     def mode_hash(self) -> str:
         """Stable hash of everything that affects Black's output."""
-        payload = {
-            "black_version": black.__version__,
-            "line_length": self.line_length,
-            "target_versions": sorted(v.name for v in self.target_versions),
-            "string_normalization": self.string_normalization,
-            "preview": self.preview,
-        }
+        payload = {"black_version": black.__version__, "line_length": self.line_length, "target_versions": sorted(v.name for v in self.target_versions), "string_normalization": self.string_normalization, "preview": self.preview}
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -109,10 +100,7 @@ class FormatCache:
         return entry.get("mode_hash") == self.mode_hash and entry.get("output_hash") == content_hash
 
     def mark_clean(self, file: Path, output_hash: str) -> None:
-        self.data[str(file.resolve())] = {
-            "mode_hash": self.mode_hash,
-            "output_hash": output_hash,
-        }
+        self.data[str(file.resolve())] = {"mode_hash": self.mode_hash, "output_hash": output_hash}
 
     def save(self) -> None:
         try:
@@ -130,13 +118,7 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[List[Tuple[int, int]]]:
     """Return 0-indexed, half-open [start, end) ranges of lines *added* in
     `file` relative to `git_ref`. Returns None if git fails."""
     try:
-        result = subprocess.run(
-            ["git", "diff", "--unified=0", git_ref, "--", str(file)],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        result = subprocess.run(["git", "diff", "--unified=0", git_ref, "--", str(file)], capture_output=True, text=True, timeout=10, check=False)
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
     if result.returncode != 0:
@@ -196,14 +178,7 @@ def apply_ratchet(original: str, formatted: str, ranges: List[Tuple[int, int]]) 
 
 
 def unified_diff(original: str, formatted: str, filename: str) -> str:
-    return "".join(
-        difflib.unified_diff(
-            original.splitlines(keepends=True),
-            formatted.splitlines(keepends=True),
-            fromfile=f"a/{filename}",
-            tofile=f"b/{filename}",
-        )
-    )
+    return "".join(difflib.unified_diff(original.splitlines(keepends=True), formatted.splitlines(keepends=True), fromfile=f"a/{filename}", tofile=f"b/{filename}"))
 
 
 def _classify(orig_slice: List[str], fmt_slice: List[str]) -> List[str]:
@@ -258,33 +233,7 @@ def explain_diff(original: str, formatted: str) -> str:
 # =============================================================================
 
 # Keys Black accepts in [tool.black] (from black.parse_pyproject_toml)
-BLACK_CONFIG_KEYS: Set[str] = {
-    "line-length",
-    "target-version",
-    "skip-string-normalization",
-    "skip-magic-trailing-comma",
-    "preview",
-    "unstable",
-    "enable-unstable-feature",
-    "exclude",
-    "extend-exclude",
-    "force-exclude",
-    "include",
-    "extend-include",
-    "required-version",
-    "workers",
-    "color",
-    "diff",
-    "check",
-    "quiet",
-    "verbose",
-    "fast",
-    "safe",
-    "jupyter",
-    "python-cell-magics",
-    "pyi",
-    "ipynb",
-}
+BLACK_CONFIG_KEYS: Set[str] = {"line-length", "target-version", "skip-string-normalization", "skip-magic-trailing-comma", "preview", "unstable", "enable-unstable-feature", "exclude", "extend-exclude", "force-exclude", "include", "extend-include", "required-version", "workers", "color", "diff", "check", "quiet", "verbose", "fast", "safe", "jupyter", "python-cell-magics", "pyi", "ipynb"}
 
 
 def validate_config(path: Path) -> None:
@@ -292,7 +241,6 @@ def validate_config(path: Path) -> None:
     if not path.exists():
         return
     try:
-        import tomllib
 
         with path.open("rb") as fh:
             data = tomllib.load(fh)
@@ -321,9 +269,7 @@ class FileResult:
     error_message: str = ""
 
 
-def format_file(
-    path: Path, config: PlusConfig, cache: Optional[FormatCache], *, check_only: bool, diff_only: bool
-) -> FileResult:
+def format_file(path: Path, config: PlusConfig, cache: Optional[FormatCache], *, check_only: bool, diff_only: bool) -> FileResult:
     res = FileResult(path=path)
 
     try:
@@ -409,17 +355,12 @@ def iter_files(paths: Sequence[Path]) -> Iterator[Path]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="black-plus",
-        description="Black (line-length 120, py311) + adoption features.",
-    )
+    p = argparse.ArgumentParser(prog="black-plus", description="Black (line-length 120, py311) + adoption features.")
     p.add_argument("paths", nargs="*", default=["."], help="Files or directories (default: current directory)")
     p.add_argument("--check", action="store_true", help="Exit 1 if changes are needed; do not write")
     p.add_argument("--diff", action="store_true", help="Print unified diff to stdout; do not write")
     p.add_argument("--interactive", "-i", action="store_true", help="Show diff and prompt before writing each file")
-    p.add_argument(
-        "--ratchet", metavar="GIT_REF", default=None, help="Only format lines changed since GIT_REF (e.g. main)"
-    )
+    p.add_argument("--ratchet", metavar="GIT_REF", default=None, help="Only format lines changed since GIT_REF (e.g. main)")
     p.add_argument("--explain", action="store_true", help="Print heuristic per-hunk reasons to stderr")
     p.add_argument("--no-cache", action="store_true", help="Disable .black-plus-cache.json")
     p.add_argument("--config", type=Path, default=Path("pyproject.toml"), help="pyproject.toml to validate")
@@ -434,11 +375,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     validate_config(args.config)
 
-    config = PlusConfig(
-        ratchet=args.ratchet,
-        interactive=args.interactive,
-        explain=args.explain,
-    )
+    config = PlusConfig(ratchet=args.ratchet, interactive=args.interactive, explain=args.explain)
 
     if not args.quiet:
         print(f"black-plus: -l 120 -t py311 (black {black.__version__})", file=sys.stderr)
@@ -481,10 +418,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache.save()
 
     if args.verbose:
-        print(
-            f"summary: {len(files)} files, {cached_clean} cached clean, {'changes' if any_changed else 'no changes'}",
-            file=sys.stderr,
-        )
+        print(f"summary: {len(files)} files, {cached_clean} cached clean, {'changes' if any_changed else 'no changes'}", file=sys.stderr)
 
     if any_errored:
         return 123

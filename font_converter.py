@@ -26,6 +26,7 @@ from typing import Iterable
 
 from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.woff2 import WOFF2FlavorData  # noqa: F401  (ensures woff2 support)
+# fmt: off
 
 # --------------------------------------------------------------------------- #
 # Constants
@@ -183,18 +184,7 @@ def convert_one(src: Path, out_ext: str, remove_original: bool) -> WorkerResult:
                 error = f"Converted OK but could not remove source: {exc}"
 
     elapsed = time.perf_counter() - t0
-    return WorkerResult(
-        source=src,
-        destination=dest,
-        source_size=src_size,
-        dest_size=dest_size,
-        elapsed=elapsed,
-        success=success,
-        removed_source=removed_source,
-        error=error,
-        skipped=skipped,
-        skipped_reason=skipped_reason,
-    )
+    return WorkerResult(source=src, destination=dest, source_size=src_size, dest_size=dest_size, elapsed=elapsed, success=success, removed_source=removed_source, error=error, skipped=skipped, skipped_reason=skipped_reason)
 
 
 # --------------------------------------------------------------------------- #
@@ -211,24 +201,13 @@ def run(files: list[Path], out_ext: str, max_workers: int, remove_original: bool
     t_start = time.perf_counter()
     try:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="fontconv") as pool:
-            future_to_idx: dict[Future[WorkerResult], int] = {
-                pool.submit(convert_one, f, out_ext, remove_original): i for i, f in enumerate(files)
-            }
+            future_to_idx: dict[Future[WorkerResult], int] = {pool.submit(convert_one, f, out_ext, remove_original): i for i, f in enumerate(files)}
             for fut in as_completed(future_to_idx):
                 idx = future_to_idx[fut]
                 try:
                     res = fut.result()
                 except Exception as exc:  # noqa: BLE001 — defensive
-                    res = WorkerResult(
-                        source=files[idx],
-                        destination=files[idx],
-                        source_size=0,
-                        dest_size=0,
-                        elapsed=0.0,
-                        success=False,
-                        removed_source=False,
-                        error=f"Worker crashed: {type(exc).__name__}: {exc}",
-                    )
+                    res = WorkerResult(source=files[idx], destination=files[idx], source_size=0, dest_size=0, elapsed=0.0, success=False, removed_source=False, error=f"Worker crashed: {type(exc).__name__}: {exc}")
                 results.append(res)
                 _print_inline(res)
     except KeyboardInterrupt:
@@ -251,10 +230,7 @@ def _print_inline(r: WorkerResult) -> None:
     elif r.success:
         delta = r.dest_size - r.source_size
         sign = "+" if delta >= 0 else ""
-        extra = (
-            f" {human_size(r.source_size)} → {human_size(r.dest_size)} "
-            f"({sign}{human_size(abs(delta))} {('removed src' if r.removed_source else '')}).strip()"
-        )
+        extra = (f" {human_size(r.source_size)} → {human_size(r.dest_size)} " f"({sign}{human_size(abs(delta))} {('removed src' if r.removed_source else '')}).strip()")
     elif r.error:
         extra = f" — {r.error}"
     print(f"[{status}] {r.source} → {r.destination.name} ({r.elapsed * 1000:.0f} ms){extra}")
@@ -290,40 +266,12 @@ def print_summary(results: Iterable[WorkerResult], total_time: float) -> Summary
 # CLI
 # --------------------------------------------------------------------------- #
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        prog="font_converter",
-        description="Convert font files between ttf/otf/woff/woff2 in parallel.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
-    )
-    p.add_argument(
-        "inputs",
-        nargs="*",
-        type=Path,
-        help="Files and/or directories to process. If omitted, recursively processes the current directory.",
-    )
-    p.add_argument(
-        "--to",
-        choices=OUTPUT_EXTS,
-        default=DEFAULT_FORMAT,
-        metavar="FORMAT",
-        help=f"Target format (default: {DEFAULT_FORMAT}).",
-    )
-    p.add_argument(
-        "-r",
-        "--remove-original",
-        action="store_true",
-        help="Remove the original font file after a successful conversion.",
-    )
-    p.add_argument(
-        "--max-workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help=f"Maximum parallel workers (default: {DEFAULT_WORKERS}).",
-    )
-    p.add_argument(
-        "-v", "--verbose", action="count", default=0, help="Increase logging verbosity (-v=INFO, -vv=DEBUG)."
-    )
+    p = argparse.ArgumentParser(prog="font_converter", description="Convert font files between ttf/otf/woff/woff2 in parallel.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p.add_argument("inputs", nargs="*", type=Path, help="Files and/or directories to process. If omitted, recursively processes the current directory.")
+    p.add_argument("--to", choices=OUTPUT_EXTS, default=DEFAULT_FORMAT, metavar="FORMAT", help=f"Target format (default: {DEFAULT_FORMAT}).")
+    p.add_argument("-r", "--remove-original", action="store_true", help="Remove the original font file after a successful conversion.")
+    p.add_argument("--max-workers", type=int, default=DEFAULT_WORKERS, help=f"Maximum parallel workers (default: {DEFAULT_WORKERS}).")
+    p.add_argument("-v", "--verbose", action="count", default=0, help="Increase logging verbosity (-v=INFO, -vv=DEBUG).")
     return p.parse_args(argv)
 
 
@@ -349,9 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("No font files found to process.")
         return 1
 
-    log.info(
-        "Converting %d file(s) to .%s using up to %d workers.", len(files), args.to, min(args.max_workers, len(files))
-    )
+    log.info("Converting %d file(s) to .%s using up to %d workers.", len(files), args.to, min(args.max_workers, len(files)))
 
     results, wall = run(files, out_ext=args.to, max_workers=args.max_workers, remove_original=args.remove_original)
     stats = print_summary(results, wall)

@@ -16,24 +16,12 @@ import time
 import zlib
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
-DEFAULT_PRUNE: frozenset[str] = frozenset((
-    "/proc",
-    "/sys",
-    "/dev",
-    "/run",
-    "/var/run",
-    "/tmp",
-    "/var/tmp",
-    "/var/cache",
-))
+DEFAULT_PRUNE: frozenset[str] = frozenset(("/proc", "/sys", "/dev", "/run", "/var/run", "/tmp", "/var/tmp", "/var/cache"))
 
 ZLIB_LEVEL: int = 9
 _HEADER_STRUCT: struct.Struct = struct.Struct("<II")  # (path_count, payload_len)
@@ -328,16 +316,7 @@ def cmd_updatedb(args: argparse.Namespace) -> None:
 
         conn.executemany("INSERT INTO chunks(data) VALUES (?)", chunk_rows)
         conn.executemany("INSERT INTO chunk_filters(chunk_id, filter) VALUES (?, ?)", filter_rows)
-        conn.executemany(
-            "INSERT INTO meta(key, value) VALUES (?, ?)",
-            [
-                ("format", "plocate-lite-bloom-v2"),
-                ("path_count", str(total_paths)),
-                ("chunk_size", str(tuning.chunk_size)),
-                ("bloom_bytes", str(tuning.bloom_bytes)),
-                ("bloom_bits", str(tuning.bloom_bits)),
-            ],
-        )
+        conn.executemany("INSERT INTO meta(key, value) VALUES (?, ?)", [("format", "plocate-lite-bloom-v2"), ("path_count", str(total_paths)), ("chunk_size", str(tuning.chunk_size)), ("bloom_bytes", str(tuning.bloom_bytes)), ("bloom_bits", str(tuning.bloom_bits))])
         conn.commit()
     finally:
         conn.close()
@@ -347,12 +326,7 @@ def cmd_updatedb(args: argparse.Namespace) -> None:
 
     if not args.quiet:
         size_bytes = db_path.stat().st_size
-        print(
-            f"locate: indexed {total_paths:,} paths from {len(roots)} root(s) in {elapsed:.1f}s "
-            f"(chunk={tuning.chunk_size}, bloom={tuning.bloom_bytes}B), "
-            f"db size {size_bytes / 1e6:.2f} MB",
-            file=sys.stderr,
-        )
+        print(f"locate: indexed {total_paths:,} paths from {len(roots)} root(s) in {elapsed:.1f}s " f"(chunk={tuning.chunk_size}, bloom={tuning.bloom_bytes}B), " f"db size {size_bytes / 1e6:.2f} MB", file=sys.stderr)
 
 
 def _build_predicate(cfg: MatcherConfig) -> Callable[[str], bool]:
@@ -404,12 +378,7 @@ def cmd_locate(args: argparse.Namespace) -> None:
         prog = Path(sys.argv[0]).name
         sys.exit(f"locate: database not found: {db_file} (run `{prog} updatedb` first)")
 
-    cfg = MatcherConfig(
-        ignore_case=bool(args.ignore_case),
-        basename_only=bool(args.basename),
-        use_regex=bool(args.regex),
-        patterns=tuple(args.patterns),
-    )
+    cfg = MatcherConfig(ignore_case=bool(args.ignore_case), basename_only=bool(args.basename), use_regex=bool(args.regex), patterns=tuple(args.patterns))
 
     try:
         predicate = _build_predicate(cfg)
@@ -452,16 +421,10 @@ def _add_db_arg(parser: argparse.ArgumentParser) -> None:
 
 
 def _parse_updatedb(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="locate.py updatedb", description="Build or rebuild the compressed file-name database."
-    )
+    parser = argparse.ArgumentParser(prog="locate.py updatedb", description="Build or rebuild the compressed file-name database.")
     _add_db_arg(parser)
-    parser.add_argument(
-        "-r", "--root", dest="roots", action="append", default=[], metavar="DIR", help="directory to index (repeatable)"
-    )
-    parser.add_argument(
-        "-p", "--prune", action="append", default=[], metavar="DIR", help="directory to skip (repeatable)"
-    )
+    parser.add_argument("-r", "--root", dest="roots", action="append", default=[], metavar="DIR", help="directory to index (repeatable)")
+    parser.add_argument("-p", "--prune", action="append", default=[], metavar="DIR", help="directory to skip (repeatable)")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress the summary line")
     return parser.parse_args(argv)
 

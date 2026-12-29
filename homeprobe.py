@@ -24,6 +24,7 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+# fmt: off
 
 
 @dataclass
@@ -215,9 +216,7 @@ def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
 
     total_ms = (time.monotonic() - start) * 1000
     if last_error is not None or status_code is None:
-        return Result(
-            name, "http", "fail", total_ms, f"request failed after {retries} attempt(s): {last_error}", last_error
-        )
+        return Result(name, "http", "fail", total_ms, f"request failed after {retries} attempt(s): {last_error}", last_error)
 
     details = [str(status_code)]
     status = "ok"
@@ -267,10 +266,7 @@ def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
     if problems:
         # Unexpected HTTP status/body and TLS errors are failures; latency and
         # near-expiry certificates are warnings.
-        hard_problem = any(
-            item.startswith(("expected status", "body does not", "HTTP ", "TLS certificate", "certificate expired"))
-            for item in problems
-        )
+        hard_problem = any(item.startswith(("expected status", "body does not", "HTTP ", "TLS certificate", "certificate expired")) for item in problems)
         status = "fail" if hard_problem else "warn"
 
     details.append(f"{len(body) / 1024:.1f} KB")
@@ -299,14 +295,7 @@ def _run_cron(check: dict[str, Any], now: float) -> Result:
     age_hours = age / 3600
     max_hours = max_age / 3600
     if age > max_age:
-        return Result(
-            name,
-            "cron",
-            "warn",
-            None,
-            f"last success {age_hours:.1f}h ago (expected ≤ {max_hours:g}h)",
-            "heartbeat is stale",
-        )
+        return Result(name, "cron", "warn", None, f"last success {age_hours:.1f}h ago (expected ≤ {max_hours:g}h)", "heartbeat is stale")
     return Result(name, "cron", "ok", None, f"last success {age_hours:.1f}h ago (max {max_hours:g}h)")
 
 
@@ -319,9 +308,7 @@ def _run_command(check: dict[str, Any]) -> Result:
     started = time.monotonic()
 
     try:
-        completed = subprocess.run(
-            command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False
-        )
+        completed = subprocess.run(command, shell=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         elapsed = (time.monotonic() - started) * 1000
         return Result(name, "command", "fail", elapsed, f"command timed out after {timeout:g}s", "timeout")
@@ -349,12 +336,7 @@ def _run_command(check: dict[str, Any]) -> Result:
     if max_ms is not None and elapsed > float(max_ms):
         problems.append(f"slow command ({elapsed:.0f} ms > {max_ms} ms)")
 
-    status = (
-        "fail"
-        if completed.returncode != 0
-        or (pattern is not None and any(p.startswith("stdout does not match") for p in problems))
-        else ("warn" if problems else "ok")
-    )
+    status = ("fail" if completed.returncode != 0 or (pattern is not None and any(p.startswith("stdout does not match") for p in problems)) else ("warn" if problems else "ok"))
     detail = stdout[:200] or stderr[:200] or f"exit {completed.returncode}"
     if problems:
         detail += " — " + "; ".join(problems)
@@ -374,14 +356,7 @@ def _run_ping(check: dict[str, Any]) -> Result:
     command = ["ping", "-c", str(count), "-W", "2", host]
     started = time.monotonic()
     try:
-        completed = subprocess.run(
-            command,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=max(4, count * 2 + 2),
-            check=False,
-        )
+        completed = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=max(4, count * 2 + 2), check=False)
     except FileNotFoundError:
         elapsed = (time.monotonic() - started) * 1000
         return Result(name, "ping", "config_error", elapsed, "ping executable not found", "ping executable not found")
@@ -429,9 +404,7 @@ def _run_check(check: dict[str, Any], index: int, insecure: bool, sni: str | Non
             return _run_ping(check)
         if kind == "udp":
             name = str(check["name"])
-            return Result(
-                name, "udp", "unknown", None, "UDP cannot be reliably probed; use a handshake file or TCP fallback"
-            )
+            return Result(name, "udp", "unknown", None, "UDP cannot be reliably probed; use a handshake file or TCP fallback")
         raise ValueError(f"unsupported check kind {kind!r}")
     except (KeyError, TypeError, ValueError, OSError) as exc:
         return _config_error(check if isinstance(check, dict) else {}, index, exc)
@@ -462,16 +435,7 @@ async def run_checks(checks: list[dict[str, Any]], *, insecure: bool, sni: str |
     for task in pending:
         task.cancel()
         check = checks[tasks.index(task)]
-        results.append(
-            Result(
-                str(check.get("name") or "unknown"),
-                str(check.get("kind") or "unknown"),
-                "fail",
-                None,
-                f"global deadline exceeded ({deadline:g}s); result unavailable",
-                "global deadline exceeded",
-            )
-        )
+        results.append(Result(str(check.get("name") or "unknown"), str(check.get("kind") or "unknown"), "fail", None, f"global deadline exceeded ({deadline:g}s); result unavailable", "global deadline exceeded"))
 
     # Keep display order the same as the config.
     positions = {str(c.get("name") or f"check-{i + 1}"): i for i, c in enumerate(checks)}
@@ -494,19 +458,10 @@ def _format_text(results: list[Result], insecure: bool) -> str:
     lines = [f"{'SERVICE':<{name_width}}  {'KIND':<{kind_width}}  {'STATUS':<{status_width}}  {'LATENCY':>8}  DETAIL"]
     for result in results:
         latency = f"{result.latency_ms:.0f} ms" if result.latency_ms is not None else "—"
-        lines.append(
-            f"{result.name:<{name_width}}  {result.kind:<{kind_width}}  "
-            f"{result.status.upper():<{status_width}}  {latency:>8}  {result.detail}"
-        )
+        lines.append(f"{result.name:<{name_width}}  {result.kind:<{kind_width}}  " f"{result.status.upper():<{status_width}}  {latency:>8}  {result.detail}")
 
-    counts = {
-        status: sum(r.status == status for r in results) for status in ("ok", "warn", "fail", "unknown", "config_error")
-    }
-    lines.append(
-        f"SUMMARY {counts['ok']}/{len(results)} ok · {counts['fail']} fail · "
-        f"{counts['warn']} warn · {counts['unknown']} unknown · "
-        f"{counts['config_error']} config error · exit {_exit_code(results)}"
-    )
+    counts = {status: sum(r.status == status for r in results) for status in ("ok", "warn", "fail", "unknown", "config_error")}
+    lines.append(f"SUMMARY {counts['ok']}/{len(results)} ok · {counts['fail']} fail · " f"{counts['warn']} warn · {counts['unknown']} unknown · " f"{counts['config_error']} config error · exit {_exit_code(results)}")
     if insecure:
         lines.append("WARNING: --insecure disables TLS certificate verification.")
     return "\n".join(lines)
@@ -514,14 +469,7 @@ def _format_text(results: list[Result], insecure: bool) -> str:
 
 def _prometheus(results: list[Result]) -> str:
     status_value = {"ok": 0, "warn": 1, "fail": 2, "unknown": 3, "config_error": 4}
-    lines = [
-        "# HELP homeprobe_check_status Check status (0=ok, 1=warn, 2=fail, 3=unknown, 4=config_error).",
-        "# TYPE homeprobe_check_status gauge",
-        "# HELP homeprobe_check_latency_seconds Check latency in seconds.",
-        "# TYPE homeprobe_check_latency_seconds gauge",
-        "# HELP homeprobe_tls_days_remaining Days until the HTTPS certificate expires.",
-        "# TYPE homeprobe_tls_days_remaining gauge",
-    ]
+    lines = ["# HELP homeprobe_check_status Check status (0=ok, 1=warn, 2=fail, 3=unknown, 4=config_error).", "# TYPE homeprobe_check_status gauge", "# HELP homeprobe_check_latency_seconds Check latency in seconds.", "# TYPE homeprobe_check_latency_seconds gauge", "# HELP homeprobe_tls_days_remaining Days until the HTTPS certificate expires.", "# TYPE homeprobe_tls_days_remaining gauge"]
 
     def label(value: str) -> str:
         return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -566,24 +514,7 @@ def main(argv: list[str] | None = None) -> int:
 
     output_format = args.format or ("json" if args.json else "text")
     if output_format == "json":
-        print(
-            json.dumps(
-                {
-                    "version": 1,
-                    "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                    "summary": {
-                        "total": len(results),
-                        "exit_code": _exit_code(results),
-                        "counts": {
-                            status: sum(r.status == status for r in results)
-                            for status in ("ok", "warn", "fail", "unknown", "config_error")
-                        },
-                    },
-                    "checks": [asdict(result) for result in results],
-                },
-                indent=2,
-            )
-        )
+        print(json.dumps({"version": 1, "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "summary": {"total": len(results), "exit_code": _exit_code(results), "counts": {status: sum(r.status == status for r in results) for status in ("ok", "warn", "fail", "unknown", "config_error")}}, "checks": [asdict(result) for result in results]}, indent=2))
     elif output_format == "prometheus":
         print(_prometheus(results))
     else:

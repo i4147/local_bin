@@ -36,13 +36,10 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 # ---------------------------------------------------------------------------
 # Optional dependencies
@@ -167,21 +164,7 @@ def parse_pip_report(data: dict[str, Any]) -> list[Package]:
             if "=" in h:
                 alg, val = h.split("=", 1)
                 hashes[alg] = val
-        out.append(
-            Package(
-                name=name,
-                version=version,
-                url=di.get("url", "") or "",
-                hashes=hashes,
-                requires_dist=list(meta.get("requires_dist") or []),
-                requires_python=str(meta.get("requires_python") or ""),
-                license=str(meta.get("license") or ""),
-                summary=str(meta.get("summary") or ""),
-                requested=bool(item.get("requested", False)),
-                is_yanked=bool(item.get("is_yanked", False)),
-                direct=bool(item.get("is_direct", False)),
-            )
-        )
+        out.append(Package(name=name, version=version, url=di.get("url", "") or "", hashes=hashes, requires_dist=list(meta.get("requires_dist") or []), requires_python=str(meta.get("requires_python") or ""), license=str(meta.get("license") or ""), summary=str(meta.get("summary") or ""), requested=bool(item.get("requested", False)), is_yanked=bool(item.get("is_yanked", False)), direct=bool(item.get("is_direct", False))))
     return out
 
 
@@ -227,36 +210,9 @@ def _extract_json(out: str) -> str:
     return out[idx:]
 
 
-def resolve_via_pip(
-    specs: Sequence[str],
-    *,
-    pre: bool = False,
-    constraints: Sequence[str] = (),
-    index_url: str | None = None,
-    extra_index_urls: Sequence[str] = (),
-    extra_env: dict[str, str] | None = None,
-    timeout: int | None = None,
-    retries: int | None = None,
-    cache_dir: str | None = None,
-    offline: bool = False,
-    no_deps: bool = False,
-    upgrade: bool = False,
-    upgrade_package: Sequence[str] = (),
-    verbose: bool = False,
-) -> dict[str, Any]:
+def resolve_via_pip(specs: Sequence[str], *, pre: bool = False, constraints: Sequence[str] = (), index_url: str | None = None, extra_index_urls: Sequence[str] = (), extra_env: dict[str, str] | None = None, timeout: int | None = None, retries: int | None = None, cache_dir: str | None = None, offline: bool = False, no_deps: bool = False, upgrade: bool = False, upgrade_package: Sequence[str] = (), verbose: bool = False) -> dict[str, Any]:
     """Resolve via pip."""
-    cmd: list[str] = [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--dry-run",
-        "--ignore-installed",
-        "--quiet",
-        "--disable-pip-version-check",
-        "--report",
-        "-",
-    ]
+    cmd: list[str] = [sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet", "--disable-pip-version-check", "--report", "-"]
     if pre:
         cmd.append("--pre")
     if no_deps:
@@ -292,18 +248,7 @@ def resolve_via_pip(
     return json.loads(_extract_json(proc.stdout))
 
 
-def resolve_via_uv(
-    specs: Sequence[str],
-    *,
-    pre: bool = False,
-    constraints: Sequence[str] = (),
-    index_url: str | None = None,
-    extra_index_urls: Sequence[str] = (),
-    python_version: str | None = None,
-    platform: str | None = None,
-    upgrade: bool = False,
-    verbose: bool = False,
-) -> dict[str, Any]:
+def resolve_via_uv(specs: Sequence[str], *, pre: bool = False, constraints: Sequence[str] = (), index_url: str | None = None, extra_index_urls: Sequence[str] = (), python_version: str | None = None, platform: str | None = None, upgrade: bool = False, verbose: bool = False) -> dict[str, Any]:
     """Resolve via uv."""
     uv = shutil.which("uv")
     if not uv:
@@ -331,9 +276,7 @@ def resolve_via_uv(
     return json.loads(_extract_json(proc.stdout))
 
 
-def resolve_via_pip_tools(
-    specs: Sequence[str], *, python_version: str | None = None, upgrade: bool = False, verbose: bool = False
-) -> list[Package]:
+def resolve_via_pip_tools(specs: Sequence[str], *, python_version: str | None = None, upgrade: bool = False, verbose: bool = False) -> list[Package]:
     """Resolve via pip tools."""
     pc = shutil.which("pip-compile")
     if not pc:
@@ -366,15 +309,7 @@ def resolve_via_pip_tools(
 # ---------------------------------------------------------------------------
 # Filtering
 # ---------------------------------------------------------------------------
-def filter_packages(
-    pkgs: Sequence[Package],
-    *,
-    include: Sequence[str] = (),
-    exclude: Sequence[str] = (),
-    top_only: bool = False,
-    transitive_only: bool = False,
-    skip_optional: bool = False,
-) -> list[Package]:
+def filter_packages(pkgs: Sequence[Package], *, include: Sequence[str] = (), exclude: Sequence[str] = (), top_only: bool = False, transitive_only: bool = False, skip_optional: bool = False) -> list[Package]:
     out: list[Package] = []
     for p in pkgs:
         if top_only and not p.requested:
@@ -395,17 +330,7 @@ def filter_packages(
 # ---------------------------------------------------------------------------
 # Output formatters
 # ---------------------------------------------------------------------------
-def format_requirements(
-    pkgs: Sequence[Package],
-    *,
-    with_hashes: Literal["none", "all", "top", "both"] = "none",
-    no_pin: bool = False,
-    use_url: bool = False,
-    show_licenses: bool = False,
-    show_size: bool = False,
-    markers: bool = False,
-    header: str | None = None,
-) -> str:
+def format_requirements(pkgs: Sequence[Package], *, with_hashes: Literal["none", "all", "top", "both"] = "none", no_pin: bool = False, use_url: bool = False, show_licenses: bool = False, show_size: bool = False, markers: bool = False, header: str | None = None) -> str:
     """Format requirements."""
     lines: list[str] = []
     if header:
@@ -427,11 +352,7 @@ def format_requirements(
         if bits:
             line = line + "  # " + "; ".join(bits)
 
-        wants_hash = (
-            with_hashes == "all"
-            or (with_hashes == "top" and p.requested)
-            or (with_hashes == "both" and (p.requested or p.sha256))
-        )
+        wants_hash = (with_hashes == "all" or (with_hashes == "top" and p.requested) or (with_hashes == "both" and (p.requested or p.sha256)))
         if wants_hash and p.sha256:
             line = line + f" \\\n    --hash=sha256:{p.sha256}"
         lines.append(line)
@@ -440,31 +361,12 @@ def format_requirements(
 
 def format_json(res: ResolveResult) -> str:
     """Format json."""
-    return (
-        json.dumps(
-            {
-                "generated": datetime.now(UTC).isoformat(),
-                "python_version": res.python_version,
-                "platform": res.platform,
-                "backend": res.backend,
-                "specs": res.specs,
-                "packages": [asdict(p) for p in res.packages],
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    return (json.dumps({"generated": datetime.now(UTC).isoformat(), "python_version": res.python_version, "platform": res.platform, "backend": res.backend, "specs": res.specs, "packages": [asdict(p) for p in res.packages]}, indent=2) + "\n")
 
 
 def format_uv_toml(res: ResolveResult) -> str:
     """Format uv toml."""
-    parts: list[str] = [
-        "# Mini uv.lock-style output produced by resolve_reqs.py",
-        "version = 1",
-        f'requires-python = ">={res.python_version}"',
-        f'# generated = "{datetime.now(UTC).isoformat()}"',
-        "",
-    ]
+    parts: list[str] = ["# Mini uv.lock-style output produced by resolve_reqs.py", "version = 1", f'requires-python = ">={res.python_version}"', f'# generated = "{datetime.now(UTC).isoformat()}"', ""]
     for p in res.packages:
         parts.append("[[package]]")
         parts.append(f'name = "{p.name}"')
@@ -520,14 +422,7 @@ def format_custom(res: ResolveResult, template_path: str) -> str:
     if not _HAVE_JINJA:
         raise SystemExit("--template requires jinja2")
     tpl = _JinjaTemplate(Path(template_path).read_text())
-    return tpl.render(
-        packages=[asdict(p) for p in res.packages],
-        specs=res.specs,
-        python_version=res.python_version,
-        platform=res.platform,
-        backend=res.backend,
-        generated=datetime.now(UTC).isoformat(),
-    )
+    return tpl.render(packages=[asdict(p) for p in res.packages], specs=res.specs, python_version=res.python_version, platform=res.platform, backend=res.backend, generated=datetime.now(UTC).isoformat())
 
 
 def render_output(res: ResolveResult, args: argparse.Namespace) -> str:
@@ -547,23 +442,8 @@ def render_output(res: ResolveResult, args: argparse.Namespace) -> str:
 
     header = None
     if not args.no_header:
-        header = (
-            f"Generated by resolve_reqs.py on "
-            f"{datetime.now(UTC).isoformat()}\n"
-            f"Specs: {', '.join(res.specs)}\n"
-            f"Backend: {res.backend}  Python: {res.python_version}  "
-            f"Platform: {res.platform}"
-        )
-    return format_requirements(
-        res.packages,
-        with_hashes=args.with_hashes,
-        no_pin=args.no_pin,
-        use_url=args.url,
-        show_licenses=args.show_licenses,
-        show_size=args.show_size,
-        markers=args.markers,
-        header=header,
-    )
+        header = (f"Generated by resolve_reqs.py on " f"{datetime.now(UTC).isoformat()}\n" f"Specs: {', '.join(res.specs)}\n" f"Backend: {res.backend}  Python: {res.python_version}  " f"Platform: {res.platform}")
+    return format_requirements(res.packages, with_hashes=args.with_hashes, no_pin=args.no_pin, use_url=args.url, show_licenses=args.show_licenses, show_size=args.show_size, markers=args.markers, header=header)
 
 
 # ---------------------------------------------------------------------------
@@ -649,10 +529,7 @@ def why_not(pkgs: Sequence[Package], arg: str) -> str:
     k = canonical(name)
     for p in pkgs:
         if p.key == k:
-            return (
-                f"{p.name} resolved at {p.version}, not {ver}.\n"
-                f"To force it, rerun with --constraint 'file' or add a direct spec."
-            )
+            return (f"{p.name} resolved at {p.version}, not {ver}.\n" f"To force it, rerun with --constraint 'file' or add a direct spec.")
     return f"{name} not present in the resolved tree"
 
 
@@ -671,11 +548,7 @@ def verify_hashes(pkgs: Sequence[Package]) -> int:
             eprint(f"{p.name}=={p.version}: fetch failed: {e}")
             failures += 1
             continue
-        digests = {
-            u["digests"]["sha256"]
-            for u in data.get("urls", [])
-            if isinstance(u.get("digests"), dict) and "sha256" in u["digests"]
-        }
+        digests = {u["digests"]["sha256"] for u in data.get("urls", []) if isinstance(u.get("digests"), dict) and "sha256" in u["digests"]}
         if p.sha256 not in digests:
             eprint(f"{p.name}=={p.version}: hash mismatch")
             failures += 1
@@ -713,10 +586,7 @@ def license_check(res: ResolveResult, mode: str, allow_list: str) -> int:
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    ap = argparse.ArgumentParser(
-        description="Resolve package dependency trees into a lock file.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    ap = argparse.ArgumentParser(description="Resolve package dependency trees into a lock file.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--version", action="version", version="resolve_reqs.py 2.0")
 
     # inputs
@@ -726,11 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", help="pyproject.toml to read deps from")
 
     # output
-    ap.add_argument(
-        "--format",
-        default="requirements",
-        choices=["requirements", "json", "toml", "uv", "poetry", "conda", "markdown"],
-    )
+    ap.add_argument("--format", default="requirements", choices=["requirements", "json", "toml", "uv", "poetry", "conda", "markdown"])
     ap.add_argument("--template", help="Jinja2 template file")
     ap.add_argument("--lock", action="store_true", help="write richer lock output")
     ap.add_argument("--with-hashes", default="none", choices=["none", "all", "top", "both"])
@@ -832,22 +698,10 @@ def do_resolve(args: argparse.Namespace, specs: Sequence[str]) -> ResolveResult:
         eprint(f"[backend={args.backend}] specs={list(specs)}")
 
     if args.backend == "uv":
-        data = resolve_via_uv(
-            specs,
-            pre=args.pre,
-            constraints=args.constraint,
-            index_url=args.index_url,
-            extra_index_urls=args.extra_index_url,
-            python_version=args.python_version or args.min_python,
-            platform=args.platform,
-            upgrade=args.upgrade,
-            verbose=args.verbose,
-        )
+        data = resolve_via_uv(specs, pre=args.pre, constraints=args.constraint, index_url=args.index_url, extra_index_urls=args.extra_index_url, python_version=args.python_version or args.min_python, platform=args.platform, upgrade=args.upgrade, verbose=args.verbose)
         pkgs = parse_pip_report(data)
     elif args.backend == "pip-tools":
-        pkgs = resolve_via_pip_tools(
-            specs, python_version=args.python_version or args.min_python, upgrade=args.upgrade, verbose=args.verbose
-        )
+        pkgs = resolve_via_pip_tools(specs, python_version=args.python_version or args.min_python, upgrade=args.upgrade, verbose=args.verbose)
     else:
         extra_env: dict[str, str] = {}
         if args.env_file:
@@ -857,42 +711,14 @@ def do_resolve(args: argparse.Namespace, specs: Sequence[str]) -> ResolveResult:
                     continue
                 k, v = s.split("=", 1)
                 extra_env[k.strip()] = v.strip()
-        data = resolve_via_pip(
-            specs,
-            pre=args.pre,
-            constraints=args.constraint,
-            index_url=args.index_url,
-            extra_index_urls=args.extra_index_url,
-            extra_env=extra_env,
-            timeout=args.timeout,
-            retries=args.retries,
-            cache_dir=args.cache_dir,
-            offline=args.offline,
-            no_deps=args.no_deps,
-            upgrade=args.upgrade,
-            upgrade_package=args.upgrade_package,
-            verbose=args.verbose,
-        )
+        data = resolve_via_pip(specs, pre=args.pre, constraints=args.constraint, index_url=args.index_url, extra_index_urls=args.extra_index_url, extra_env=extra_env, timeout=args.timeout, retries=args.retries, cache_dir=args.cache_dir, offline=args.offline, no_deps=args.no_deps, upgrade=args.upgrade, upgrade_package=args.upgrade_package, verbose=args.verbose)
         pkgs = parse_pip_report(data)
 
-    pkgs = filter_packages(
-        pkgs,
-        include=args.include,
-        exclude=args.exclude,
-        top_only=args.top_level_only,
-        transitive_only=args.transitive_only,
-        skip_optional=args.skip_optional,
-    )
+    pkgs = filter_packages(pkgs, include=args.include, exclude=args.exclude, top_only=args.top_level_only, transitive_only=args.transitive_only, skip_optional=args.skip_optional)
     if not args.no_header:
         pkgs.sort(key=lambda p: p.name.lower())
 
-    return ResolveResult(
-        packages=pkgs,
-        specs=list(specs),
-        python_version=(args.python_version or args.min_python or f"{sys.version_info.major}.{sys.version_info.minor}"),
-        platform=args.platform or detect_platform(),
-        backend=args.backend,
-    )
+    return ResolveResult(packages=pkgs, specs=list(specs), python_version=(args.python_version or args.min_python or f"{sys.version_info.major}.{sys.version_info.minor}"), platform=args.platform or detect_platform(), backend=args.backend)
 
 
 def write_output(text: str, output: Path, args: argparse.Namespace) -> None:
@@ -919,13 +745,7 @@ def load_existing_as_result(path: Path) -> ResolveResult:
     """Used by --frozen: read an existing lock file and reformat it."""
     data = load_lockfile(path)
     pkgs = [Package(name=n, version=v) for n, v in data.items()]
-    return ResolveResult(
-        packages=pkgs,
-        specs=[str(path)],
-        python_version=f"{sys.version_info.major}.{sys.version_info.minor}",
-        platform=detect_platform(),
-        backend="frozen",
-    )
+    return ResolveResult(packages=pkgs, specs=[str(path)], python_version=f"{sys.version_info.major}.{sys.version_info.minor}", platform=detect_platform(), backend="frozen")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -940,10 +760,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # --conflicts / --emit-marker-table are honest no-ops with explanation
     if args.conflicts:
-        eprint(
-            "note: pip's dry-run report does not expose resolver conflicts; "
-            "install pip>=24 or use --backend pip-tools for verbose conflict output"
-        )
+        eprint("note: pip's dry-run report does not expose resolver conflicts; " "install pip>=24 or use --backend pip-tools for verbose conflict output")
     if args.emit_marker_table:
         eprint("note: --emit-marker-table is meaningful only with a multi-platform resolver (use --backend uv)")
 

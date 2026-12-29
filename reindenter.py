@@ -1,6 +1,47 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""
+I recommend replacing the custom pylineblocks.py parsing and reindentation logic entirely with LibCST.
+
+LibCST already understands Python's syntax, including:
+
+- Single- and multiline strings.
+- Comments and inline comments.
+- Nested blocks and expressions.
+- Parentheses, brackets, and braces.
+- Explicit line continuations.
+- Formatting and whitespace preservation.
+
+Most importantly, you no longer need to manually track quotes, braces, or multiline strings.
+
+Below is a standalone implementation that combines your __init__.py, cli.py, and pylineblocks.py into one file.
+
+Single-file implementation: pyreindent.py
+
+Writing
+
+python
+
+"""
 
 from __future__ import annotations
+# fmt: off
+
+"""
+pyreindent - Convert Python indentation styles using LibCST.
+
+Supported indentation styles:
+    hard  : Tabs
+    soft4 : Four spaces
+    soft2 : Two spaces
+
+Features:
+    - Syntax-aware indentation conversion.
+    - Preserves multiline string literals.
+    - Preserves comments and formatting.
+    - Optional trailing whitespace cleanup.
+    - Recursive directory processing.
+    - Optional backups and output override.
+"""
 
 import argparse
 from pathlib import Path
@@ -39,9 +80,7 @@ def reindentCode(source: str, inTabSymbol: str, outTabSymbol: str, cleanTrailing
     return module.code
 
 
-def reindentFile(
-    filePath, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces=False, backupPostfix=None, outputOverride=None
-):
+def reindentFile(filePath, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces=False, backupPostfix=None, outputOverride=None):
     """Convert indentation in a Python file."""
 
     filePath = Path(filePath)
@@ -65,48 +104,23 @@ def reindentFile(
 def main():
     parser = argparse.ArgumentParser(description="Freely switch between Python indentation styles")
 
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        type=Path,
-        help="Files or directories to process (default: *.py under the current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", type=Path, help="Files or directories to process (default: *.py under the current directory, recursive)")
 
     req_grp = parser.add_argument_group(title="required flags")
 
-    req_grp.add_argument(
-        "-f", "--from-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert from"
-    )
+    req_grp.add_argument("-f", "--from-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert from")
 
-    req_grp.add_argument(
-        "-t", "--to-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert to"
-    )
+    req_grp.add_argument("-t", "--to-tabs", choices=INDENT_STYLES, required=True, help="Style of indentation to convert to")
 
     parser.add_argument("-r", "--recursive", action="store_true", help="Recursively find all .py files")
 
-    parser.add_argument(
-        "-b",
-        "--backup-postfix",
-        type=str,
-        default="~",
-        metavar="postfix",
-        help="Backup postfix. Empty string disables backups.",
-    )
+    parser.add_argument("-b", "--backup-postfix", type=str, default="~", metavar="postfix", help="Backup postfix. Empty string disables backups.")
 
-    parser.add_argument(
-        "-rt", "--remove-trailing", action="store_true", help="Remove trailing whitespace outside string literals"
-    )
+    parser.add_argument("-rt", "--remove-trailing", action="store_true", help="Remove trailing whitespace outside string literals")
 
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress messages and prompts except errors")
 
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=None,
-        metavar="output_file",
-        help="Output file (cannot be used with --recursive)",
-    )
+    parser.add_argument("-o", "--output", type=Path, default=None, metavar="output_file", help="Output file (cannot be used with --recursive)")
 
     args = parser.parse_args()
 
@@ -122,6 +136,9 @@ def main():
             return input(f"{message} (y/n) ").strip().lower() == "y"
         except EOFError:
             return False
+
+    # Collect input files. Explicit files are used as-is; directories are
+    # searched recursively for .py files.
 
     files: list[Path] = []
     seenFiles: set[Path] = set()
@@ -143,19 +160,18 @@ def main():
                 seenFiles.add(key)
                 files.append(file)
 
+    # Validate input.
+
     if args.output and len(files) > 1:
         parser.error("--output requires exactly one input file")
 
     if not files:
         parser.error("No .py files found in the given paths")
 
+    # Display operation summary.
+
     if args.output:
-        printMessage(
-            f"A version of\n\n{files[0]}\n\n"
-            f"indented with {args.to_tabs} instead of "
-            f"{args.from_tabs} will be written to\n\n"
-            f"{args.output}\n"
-        )
+        printMessage(f"A version of\n\n{files[0]}\n\n" f"indented with {args.to_tabs} instead of " f"{args.from_tabs} will be written to\n\n" f"{args.output}\n")
 
     else:
         printMessage(f"Indentation will be changed from {args.from_tabs} to {args.to_tabs} in:\n")
@@ -177,6 +193,8 @@ def main():
         printMessage("Exiting")
         return 0
 
+    # Perform conversion.
+
     inSymbol = INDENT_STYLES[args.from_tabs]
     outSymbol = INDENT_STYLES[args.to_tabs]
 
@@ -184,14 +202,7 @@ def main():
         for file in files:
             printMessage(f"Processing {file}...")
 
-            reindentFile(
-                filePath=file,
-                inTabSymbol=inSymbol,
-                outTabSymbol=outSymbol,
-                cleanTrailingTabsAndSpaces=args.remove_trailing,
-                backupPostfix=(None if args.output else args.backup_postfix),
-                outputOverride=args.output,
-            )
+            reindentFile(filePath=file, inTabSymbol=inSymbol, outTabSymbol=outSymbol, cleanTrailingTabsAndSpaces=args.remove_trailing, backupPostfix=(None if args.output else args.backup_postfix), outputOverride=args.output)
 
     except (ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

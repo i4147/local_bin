@@ -11,6 +11,7 @@ import time
 
 import libcst as cst
 from rich.console import Console
+# fmt: off
 
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)
@@ -18,22 +19,14 @@ OUT_DIR.mkdir(exist_ok=True)
 ALL_KINDS: set[str] = {"class", "function", "const", "import"}
 ORDER: tuple[str, str, str, str] = ("const", "class", "function", "import")
 
-_FILENAME_MAP: dict[frozenset[str], str] = {
-    frozenset({"const"}): "const.py",
-    frozenset({"class"}): "classes.py",
-    frozenset({"function"}): "funcs.py",
-    frozenset({"import"}): "imports.py",
-}
+_FILENAME_MAP: dict[frozenset[str], str] = {frozenset({"const"}): "const.py", frozenset({"class"}): "classes.py", frozenset({"function"}): "funcs.py", frozenset({"import"}): "imports.py"}
 
 
 def _is_const_name(name: str) -> bool:
     return bool(name) and name.isupper() and name.replace("_", "").isalnum()
 
 
-def _filter_trys_and_imports(
-    import_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]],
-    try_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]],
-) -> list[cst.CSTNode]:
+def _filter_trys_and_imports(import_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]], try_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]]) -> list[cst.CSTNode]:
     try_ids_with_imports: set[int] = set()
     for _imp, anc in import_nodes:
         for a in anc:

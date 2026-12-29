@@ -1,80 +1,88 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""pitchblack - Black, distilled to a single uncompromising file.
+"""
+pitchblack - Black, distilled to a single uncompromising file.
 
-A clean-room, dependency-free, single-file implementation of the core of
-the Black code style (https://github.com/psf/black), plus the changes its
-new owner would ship first.  Everything lives in this one file: CLI,
-formatter, and library API.  Standard library only; Python 3.9+.
+A clean-room, dependency-free, single-file implementation of the core
+of the Black code style (https://github.com/psf/black), plus the
+changes its new owner would ship first.
+Everything lives in this one file: CLI, formatter, and library API.
+Standard library only; Python 3.9+.
 
 OWNER'S CHANGES (what this file changes about Black)
-----------------------------------------------------
-1. Single-file, zero-dependency distribution. Upstream Black needs pip,
-   click, mypy_extensions, packaging, pathspec, platformdirs and compiled
-   mypyc wheels. pitchblack.py is one file you vendor, copy into a
-   checkout, or embed; it starts in ~30 ms instead of ~250 ms.
-2. Per-file line-length pragma. The 88-column default stays, but a file
-   may override it for itself with a leading comment:
-       # black: line-length 120
-   No config files, no pyproject discovery, no more per-project 88 wars.
-3. Docstring formatting on by default. Triple-double quotes, trailing
-   whitespace stripped, contents re-indented to the definition, closing
-   quotes on their own line. (Upstream keeps this hidden behind
-   --preview.)
-4. Built-in, opt-in, conservative import sorting (--sort-imports).
-   Reorders contiguous same-section import runs alphabetically, never
-   touches commented/noqa/relative imports. End the black+isort tax.
-5. Guaranteed-safe output, enforced by the tool itself: every result is
-   re-parsed with ast, and the formatter must reach a fixed point
-   (formatting its own output changes nothing) within 3 passes. If
-   either check fails, the original file is left untouched.
-6. Stable embedding API: format_source(src) -> str. Editors and LSPs can
-   import this file directly instead of shelling out to a daemon.
-7. CI-first UX kept from day one: --check, --diff, - for stdin, --pyi
-   stub mode, Black-compatible exit codes (0 ok, 1 would-reformat,
-   123 cannot format).
-8. Fewer knobs. No --fast/--safe distinction, no target-version matrix,
-   no exclude globs: the magic trailing comma, fmt: off/on/skip and the
-   pragma above are the only escape hatches, by design.
+---------------------------------------------------- 1.
+Single-file, zero-dependency distribution.
+Upstream Black needs pip, click, mypy_extensions, packaging, pathspec,
+platformdirs and compiled mypyc wheels. pitchblack.py is one file you
+vendor, copy into a checkout, or embed; it starts in ~30 ms instead of
+~250 ms.
+2.
+Per-file line-length pragma.
+The 88-column default stays, but a file may override it for itself
+with a leading comment: # black: line-length 120 No config files, no
+pyproject discovery, no more per-project 88 wars.
+3.
+Docstring formatting on by default.
+Triple-double quotes, trailing whitespace stripped, contents
+re-indented to the definition, closing quotes on their own line.
+(Upstream keeps this hidden behind --preview.) 4.
+Built-in, opt-in, conservative import sorting (--sort-imports).
+Reorders contiguous same-section import runs alphabetically, never
+touches commented/noqa/relative imports.
+End the black+isort tax.
+5.
+Guaranteed-safe output, enforced by the tool itself: every result is
+re-parsed with ast, and the formatter must reach a fixed point
+(formatting its own output changes nothing) within 3 passes.
+If either check fails, the original file is left untouched.
+6.
+Stable embedding API: format_source(src) -> str.
+Editors and LSPs can import this file directly instead of shelling out
+to a daemon.
+7.
+CI-first UX kept from day one: --check, --diff, - for stdin, --pyi
+stub mode, Black-compatible exit codes (0 ok, 1 would-reformat, 123
+cannot format).
+8.
+Fewer knobs.
+No --fast/--safe distinction, no target-version matrix, no exclude
+globs: the magic trailing comma, fmt: off/on/skip and the pragma above
+are the only escape hatches, by design.
 
 WHAT IT FORMATS (Black stable-style core)
------------------------------------------
-* Double quotes (single quotes kept only when they avoid escapes),
-  lowercase string prefixes, dropped `u` prefix, r/b/rb preserved.
-* Numeric literals: 0x prefix lowercased, hex digits uppercased,
-  lowercase exponents and imaginary suffix (0Xab -> 0xAB, 1E5 -> 1e5).
-* PEP 8 operator spacing, magic trailing commas (a trailing comma in a
-  split bracket forces the split, collapsing removes it), redundant
-  parentheses around long RHS expressions are NOT added or removed.
-* 88-column reflow: lines that do not fit are exploded inside their
-  brackets, one item per line, trailing commas added, closing bracket
-  back at statement indent; nested items recurse.
-* Blank line discipline: 2 blank lines around top-level def/class,
-  1 around methods and nested defs, max 2 blank lines at module level
-  and 1 inside functions, exactly one newline at EOF.
-* # fmt: off / # fmt: on regions and `...  # fmt: skip` lines are kept
-  verbatim. Lines with comments inside brackets are left as written.
+----------------------------------------- * Double quotes (single
+quotes kept only when they avoid escapes), lowercase string prefixes,
+dropped `u` prefix, r/b/rb preserved. * Numeric literals: 0x prefix
+lowercased, hex digits uppercased, lowercase exponents and imaginary
+suffix (0Xab -> 0xAB, 1E5 -> 1e5). * PEP 8 operator spacing, magic
+trailing commas (a trailing comma in a split bracket forces the split,
+collapsing removes it), redundant parentheses around long RHS
+expressions are NOT added or removed. * 88-column reflow: lines that
+do not fit are exploded inside their brackets, one item per line,
+trailing commas added, closing bracket back at statement indent;
+nested items recurse. * Blank line discipline: 2 blank lines around
+top-level def/class, 1 around methods and nested defs, max 2 blank
+lines at module level and 1 inside functions, exactly one newline at
+EOF. * # fmt: off / # fmt: on regions and `... # fmt: skip` lines are
+kept verbatim.
+Lines with comments inside brackets are left as written.
 
-SCOPE AND LIMITS (the honest part)
-----------------------------------
+SCOPE AND LIMITS (the honest part) ----------------------------------
 This is a reimplementation of Black's core algorithms (~1,400 lines),
-not a concatenation of PSF/Black's 30,000-line codebase. It does not
-implement every preview feature (no hug-parens, no multiline-string
-handling, no string splitting, no parenthesization of long conditions,
-no string merge), comment placement inside split brackets is
-conservative, and reflow cannot split lines without brackets or
-operators (they are left over-width rather than mangled).
+not a concatenation of PSF/Black's 30,000-line codebase.
+It does not implement every preview feature (no hug-parens, no
+multiline-string handling, no string splitting, no parenthesization of
+long conditions, no string merge), comment placement inside split
+brackets is conservative, and reflow cannot split lines without
+brackets or operators (they are left over-width rather than mangled).
 
-USAGE
------
-    python pitchblack.py myfile.py            # format in place
-    python pitchblack.py src/                 # format a tree
-    python pitchblack.py --check src/         # CI mode (exit 1 if dirty)
-    python pitchblack.py --diff - < old.py    # diff from stdin
-    python pitchblack.py --sort-imports src/  # also sort import runs
-    python pitchblack.py --pyi stubs/         # blank rules for stubs
+USAGE ----- python pitchblack.py myfile.py # format in place python
+pitchblack.py src/ # format a tree python pitchblack.py --check src/ #
+CI mode (exit 1 if dirty) python pitchblack.py --diff - < old.py #
+diff from stdin python pitchblack.py --sort-imports src/ # also sort
+import runs python pitchblack.py --pyi stubs/ # blank rules for stubs
 
-    import pitchblack
-    assert pitchblack.format_source("x=1") == "x = 1\n"
+import pitchblack assert pitchblack.format_source("x=1") == "x = 1 "
+
 """
 
 from __future__ import annotations
@@ -87,125 +95,31 @@ import os
 import re
 import sys
 import tokenize
+# fmt: off
 
 __version__ = "1.0.0"
 
 DEFAULT_LINE_LENGTH = 88
 INDENT_WIDTH = 4
 
-KEYWORDS = frozenset(
-    [
-        "False",
-        "None",
-        "True",
-        "and",
-        "as",
-        "assert",
-        "async",
-        "await",
-        "break",
-        "class",
-        "continue",
-        "def",
-        "del",
-        "elif",
-        "else",
-        "except",
-        "finally",
-        "for",
-        "from",
-        "global",
-        "if",
-        "import",
-        "in",
-        "is",
-        "lambda",
-        "nonlocal",
-        "not",
-        "or",
-        "pass",
-        "raise",
-        "return",
-        "try",
-        "while",
-        "with",
-        "yield",
-    ],
-)
+KEYWORDS = frozenset(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"])
 
 OPENERS = frozenset("([{")
 CLOSERS = frozenset(")]}")
 MATCHING = {"(": ")", "[": "]", "{": "}"}
 
-UNARY_TRIGGERS = frozenset(
-    [
-        "=",
-        ":=",
-        "->",
-        "+",
-        "-",
-        "*",
-        "/",
-        "//",
-        "%",
-        "**",
-        "&",
-        "|",
-        "^",
-        "<<",
-        ">>",
-        "@",
-        "~",
-        ":",
-        "==",
-        "!=",
-        "<",
-        ">",
-        "<=",
-        ">=",
-    ],
-)
+UNARY_TRIGGERS = frozenset(["=", ":=", "->", "+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "@", "~", ":", "==", "!=", "<", ">", "<=", ">="])
 
 RE_FMT_OFF = re.compile(r"#\s*fmt:\s*off\b")
 RE_FMT_ON = re.compile(r"#\s*fmt:\s*on\b")
 RE_FMT_SKIP = re.compile(r"#\s*fmt:\s*skip\b")
-RE_PRAGMA_LINE_LENGTH = re.compile(
-    r"#\s*(?:black|pitchblack)\s*:\s*line-length\s*[:=]?\s*(\d+)",
-)
+RE_PRAGMA_LINE_LENGTH = re.compile(r"#\s*(?:black|pitchblack)\s*:\s*line-length\s*[:=]?\s*(\d+)")
 RE_LEADING_WS = re.compile(r"[ \t]*")
 
-FSTRING_START_TYPES = frozenset(
-    t
-    for t in (
-        getattr(tokenize, "FSTRING_START", None),
-        getattr(tokenize, "TSTRING_START", None),
-    )
-    if t is not None
-)
-FSTRING_END_TYPES = frozenset(
-    t
-    for t in (
-        getattr(tokenize, "FSTRING_END", None),
-        getattr(tokenize, "TSTRING_END", None),
-    )
-    if t is not None
-)
+FSTRING_START_TYPES = frozenset(t for t in (getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "TSTRING_START", None)) if t is not None)
+FSTRING_END_TYPES = frozenset(t for t in (getattr(tokenize, "FSTRING_END", None), getattr(tokenize, "TSTRING_END", None)) if t is not None)
 
-SKIP_DIRS = frozenset(
-    [
-        "__pycache__",
-        "node_modules",
-        "venv",
-        ".venv",
-        "build",
-        "dist",
-        ".tox",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".eggs",
-        "site-packages",
-    ],
-)
+SKIP_DIRS = frozenset(["__pycache__", "node_modules", "venv", ".venv", "build", "dist", ".tox", ".mypy_cache", ".ruff_cache", ".eggs", "site-packages"])
 
 
 class CannotFormat(Exception):
@@ -311,26 +225,7 @@ class T:
 
 
 class Unit:
-    __slots__ = (
-        "kind",
-        "tokens",
-        "comment",
-        "indent",
-        "row",
-        "raw_start",
-        "raw_end",
-        "passthrough",
-        "starts_def",
-        "starts_class",
-        "is_decorator",
-        "is_cont",
-        "after_decorator",
-        "is_import",
-        "is_from",
-        "is_docstring",
-        "is_module_docstring",
-        "lines",
-    )
+    __slots__ = ("kind", "tokens", "comment", "indent", "row", "raw_start", "raw_end", "passthrough", "starts_def", "starts_class", "is_decorator", "is_cont", "after_decorator", "is_import", "is_from", "is_docstring", "is_module_docstring", "lines")
 
     def __init__(self, kind: str):
         self.kind = kind
@@ -427,14 +322,7 @@ def build_units(src: str, src_lines: list) -> list:
             if not cur:
                 raw_start = start_pos[0]
                 started_off = fmt_off
-            cur.append(
-                T(
-                    tokenize.STRING,
-                    normalize_string(text, verbatim_body=True),
-                    text,
-                    start_pos[0],
-                ),
-            )
+            cur.append(T(tokenize.STRING, normalize_string(text, verbatim_body=True), text, start_pos[0]))
             continue
         if tt == tokenize.COMMENT:
             text = tok.string.rstrip()
@@ -504,16 +392,7 @@ def build_units(src: str, src_lines: list) -> list:
 
 
 class Brk:
-    __slots__ = (
-        "open",
-        "close",
-        "kind",
-        "items",
-        "trailing",
-        "subscript",
-        "is_call",
-        "has_for",
-    )
+    __slots__ = ("open", "close", "kind", "items", "trailing", "subscript", "is_call", "has_for")
 
     def __init__(self, open_: str):
         self.open = open_
@@ -534,11 +413,7 @@ def parse_nodes(tokens: list) -> list:
     for t in tokens:
         if t.type == tokenize.OP and t.text in OPENERS:
             b = Brk(t.text)
-            if prev_tok is not None and (
-                (prev_tok.type == tokenize.NAME and prev_tok.text not in KEYWORDS)
-                or prev_tok.type in (tokenize.NUMBER, tokenize.STRING)
-                or (prev_tok.type == tokenize.OP and prev_tok.text in CLOSERS)
-            ):
+            if prev_tok is not None and ((prev_tok.type == tokenize.NAME and prev_tok.text not in KEYWORDS) or prev_tok.type in (tokenize.NUMBER, tokenize.STRING) or (prev_tok.type == tokenize.OP and prev_tok.text in CLOSERS)):
                 # directly attached: `f(` is a call, `a[` is a subscript
                 b.is_call = t.text == "("
                 b.subscript = t.text == "["
@@ -610,19 +485,7 @@ def atom_kind(t: T) -> str:
 
 
 class R:
-    __slots__ = (
-        "parts",
-        "prev",
-        "pk",
-        "pp",
-        "stack",
-        "in_lambda",
-        "attach",
-        "eq_attach",
-        "prev_first",
-        "count",
-        "first",
-    )
+    __slots__ = ("parts", "prev", "pk", "pp", "stack", "in_lambda", "attach", "eq_attach", "prev_first", "count", "first")
 
     def __init__(self):
         self.parts: list = []
@@ -876,11 +739,7 @@ def split_tree(nodes: list, indent: int, width: int):
     # a tuple index, and in a grouping paren it makes a tuple. A comma
     # that already existed (a 1-tuple) is semantic and is preserved.
     one = len(brk.items) == 1
-    no_comma = (
-        one
-        and not brk.trailing
-        and (nodes_is_generator(brk.items[0]) or brk.subscript or (brk.kind == "(" and not brk.is_call))
-    )
+    no_comma = (one and not brk.trailing and (nodes_is_generator(brk.items[0]) or brk.subscript or (brk.kind == "(" and not brk.is_call)))
     for item in brk.items:
         item_lines = layout_item(item, item_indent, width)
         lines.extend(item_lines)
@@ -1034,14 +893,7 @@ def sort_import_units(units: list) -> None:
                 keys = [module_key(v) for v in group]
                 if all(k and not k.startswith(".") for k in keys):
                     blocks = [v.lines for v in group]
-                    order = sorted(
-                        range(len(group)),
-                        key=lambda idx: (
-                            keys[idx] != "__future__",
-                            group[idx].is_from,
-                            keys[idx].lower(),
-                        ),
-                    )
+                    order = sorted(range(len(group)), key=lambda idx: (keys[idx] != "__future__", group[idx].is_from, keys[idx].lower()))
                     for pos, src_idx in enumerate(order):
                         group[pos].lines = blocks[src_idx]
             i = j
@@ -1202,12 +1054,7 @@ def format_once(src: str, line_length, sort_imports: bool, pyi: bool) -> str:
     return "\n".join(out) + ("\n" if out else "")
 
 
-def format_source(
-    src: str,
-    line_length=None,
-    sort_imports: bool = False,
-    pyi: bool = False,
-) -> str:
+def format_source(src: str, line_length=None, sort_imports: bool = False, pyi: bool = False) -> str:
     """Format *src* and return the formatted source text.
 
     Guarantees (owner's change 5): the result parses with :mod:`ast` and is
@@ -1222,9 +1069,7 @@ def format_source(
     try:
         ast.parse(src)
     except SyntaxError as e:
-        raise CannotFormat(
-            f"cannot parse: {e.msg} (line {e.lineno}, offset {e.offset})",
-        ) from None
+        raise CannotFormat(f"cannot parse: {e.msg} (line {e.lineno}, offset {e.offset})") from None
     result = src
     for _ in range(3):
         nxt = format_once(result, line_length, sort_imports, pyi)
@@ -1232,9 +1077,7 @@ def format_source(
             try:
                 ast.parse(nxt)
             except SyntaxError as e:
-                raise CannotFormat(
-                    f"produced unparseable output at line {e.lineno}: {e.msg}",
-                ) from None
+                raise CannotFormat(f"produced unparseable output at line {e.lineno}: {e.msg}") from None
             if bom:
                 nxt = "\ufeff" + nxt
             return nxt
@@ -1279,53 +1122,15 @@ def collect_targets(paths: list, pyi: bool) -> list:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="pitchblack",
-        description="The uncompromising single-file Python formatter.",
-    )
-    parser.add_argument(
-        "files",
-        nargs="*",
-        help="files or directories; use - for stdin",
-    )
-    parser.add_argument(
-        "-l",
-        "--line-length",
-        type=int,
-        default=None,
-        help="how many characters per line (default 88; a leading '# black: line-length N' comment overrides per file)",
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="do not write files, just report which would change",
-    )
-    parser.add_argument(
-        "--diff",
-        action="store_true",
-        help="print a unified diff instead of rewriting files",
-    )
-    parser.add_argument(
-        "--sort-imports",
-        action="store_true",
-        help="sort contiguous import runs (conservative, opt-in)",
-    )
-    parser.add_argument(
-        "--pyi",
-        action="store_true",
-        help="also format .pyi stub files with stub blank-line rules",
-    )
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="suppress progress output",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"pitchblack {__version__}",
-    )
+    parser = argparse.ArgumentParser(prog="pitchblack", description="The uncompromising single-file Python formatter.")
+    parser.add_argument("files", nargs="*", help="files or directories; use - for stdin")
+    parser.add_argument("-l", "--line-length", type=int, default=None, help="how many characters per line (default 88; a leading '# black: line-length N' comment overrides per file)")
+    parser.add_argument("--check", action="store_true", help="do not write files, just report which would change")
+    parser.add_argument("--diff", action="store_true", help="print a unified diff instead of rewriting files")
+    parser.add_argument("--sort-imports", action="store_true", help="sort contiguous import runs (conservative, opt-in)")
+    parser.add_argument("--pyi", action="store_true", help="also format .pyi stub files with stub blank-line rules")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress output")
+    parser.add_argument("--version", action="version", version=f"pitchblack {__version__}")
     args = parser.parse_args(argv)
     targets = collect_targets(args.files or ["."], args.pyi)
     changed = failed = unchanged = 0
@@ -1345,21 +1150,13 @@ def main(argv=None) -> int:
                 continue
             display = path
         try:
-            out = format_source(
-                src,
-                line_length=args.line_length,
-                sort_imports=args.sort_imports,
-                pyi=args.pyi or path.endswith(".pyi"),
-            )
+            out = format_source(src, line_length=args.line_length, sort_imports=args.sort_imports, pyi=args.pyi or path.endswith(".pyi"))
         except CannotFormat as e:
             print(f"error: cannot format {display}: {e}", file=sys.stderr)
             failed += 1
             continue
         except Exception as e:  # safety net, owner's change 5
-            print(
-                f"error: internal error while formatting {display}: {type(e).__name__}: {e}",
-                file=sys.stderr,
-            )
+            print(f"error: internal error while formatting {display}: {type(e).__name__}: {e}", file=sys.stderr)
             failed += 1
             continue
         if out != src:
@@ -1382,13 +1179,9 @@ def main(argv=None) -> int:
                 sys.stdout.write(out)
     if not args.quiet and not args.diff:
         if args.check:
-            print(
-                f"{changed} file(s) would be reformatted, {unchanged} file(s) left unchanged.",
-            )
+            print(f"{changed} file(s) would be reformatted, {unchanged} file(s) left unchanged.")
         else:
-            print(
-                f"{changed} file(s) reformatted, {unchanged} file(s) left unchanged.",
-            )
+            print(f"{changed} file(s) reformatted, {unchanged} file(s) left unchanged.")
     if failed:
         return 123
     if args.check and changed:

@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 from typing import Any
 from urllib.parse import urlsplit
+# fmt: off
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
 WIP_RE = re.compile(r"(?i)(?:^|\b)(?:wip|work in progress)(?:\b|:)")
@@ -59,9 +60,7 @@ class Item:
 
 def run(args: list[str], *, cwd: Path | None = None, timeout: float = 5) -> subprocess.CompletedProcess[bytes] | None:
     try:
-        return subprocess.run(
-            args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False
-        )
+        return subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -98,11 +97,7 @@ def load_ignore_patterns(root: Path) -> list[str]:
     if not path.is_file():
         return []
     try:
-        return [
-            line.strip()
-            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
+        return [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip() and not line.lstrip().startswith("#")]
     except OSError:
         return []
 
@@ -163,13 +158,7 @@ def discover_repos(root: Path, max_depth: int) -> list[Repo]:
             dirs[:] = []
             continue
 
-        dirs[:] = [
-            name
-            for name in dirs
-            if name not in SKIP_DIRS
-            and not (path / name).is_symlink()
-            and not is_ignored((path / name).relative_to(root).as_posix(), patterns)
-        ]
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not (path / name).is_symlink() and not is_ignored((path / name).relative_to(root).as_posix(), patterns)]
 
         if depth > max_depth:
             dirs[:] = []
@@ -179,17 +168,7 @@ def discover_repos(root: Path, max_depth: int) -> list[Repo]:
             common = common_git_dir(path)
             if common:
                 remote, pr_base, pr_kind = remote_info(path)
-                found.setdefault(
-                    common,
-                    Repo(
-                        path=path,
-                        name=path.name,
-                        common_dir=common,
-                        remote_url=remote,
-                        pr_base_url=pr_base,
-                        pr_kind=pr_kind,
-                    ),
-                )
+                found.setdefault(common, Repo(path=path, name=path.name, common_dir=common, remote_url=remote, pr_base_url=pr_base, pr_kind=pr_kind))
                 # Do not descend into a repository looking for nested repos.
                 dirs[:] = []
 
@@ -249,18 +228,14 @@ def parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime:
     if match:
         amount = int(match.group(1))
         unit = match.group(2)
-        seconds = amount * (
-            60 if unit in {"minute", "minutes", "min", "m"} else 3600 if unit in {"hour", "hours", "hr", "h"} else 86400
-        )
+        seconds = amount * (60 if unit in {"minute", "minutes", "min", "m"} else 3600 if unit in {"hour", "hours", "hr", "h"} else 86400)
         return now - timedelta(seconds=seconds)
 
     # ISO-8601 datetime; a naive value is interpreted in the local timezone.
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ValueError(
-            f"Unsupported --since value {value!r}. Try 'yesterday', 'yesterday 18:00', '9am', or an ISO-8601 datetime."
-        ) from exc
+        raise ValueError(f"Unsupported --since value {value!r}. Try 'yesterday', 'yesterday 18:00', '9am', or an ISO-8601 datetime.") from exc
     return parsed.replace(tzinfo=local_tz) if parsed.tzinfo is None else parsed
 
 
@@ -270,9 +245,7 @@ def parse_window(value: str) -> timedelta:
         raise ValueError("Invalid --window. Use a value such as 24h, 90m, or 2d.")
     amount = float(match.group(1))
     unit = match.group(2).casefold()
-    seconds = amount * (
-        60 if unit in {"m", "min", "minute", "minutes"} else 3600 if unit in {"h", "hour", "hours"} else 86400
-    )
+    seconds = amount * (60 if unit in {"m", "min", "minute", "minutes"} else 3600 if unit in {"h", "hour", "hours"} else 86400)
     return timedelta(seconds=seconds)
 
 
@@ -280,11 +253,7 @@ def read_commits(repo: Repo, since: datetime, author_email: str) -> list[Commit]
     # The Git-side filter keeps normal, large histories fast. The exact author
     # timestamp and email are checked again below.
     git_since = since.astimezone(timezone.utc).isoformat()
-    result = run(
-        ["git", "log", "--no-merges", f"--since={git_since}", "--format=%H%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00"],
-        cwd=repo.path,
-        timeout=10,
-    )
+    result = run(["git", "log", "--no-merges", f"--since={git_since}", "--format=%H%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00"], cwd=repo.path, timeout=10)
     if result is None or result.returncode:
         return []
 
@@ -304,16 +273,7 @@ def read_commits(repo: Repo, since: datetime, author_email: str) -> list[Commit]
             continue
         if authored_at.astimezone(timezone.utc) < since.astimezone(timezone.utc):
             continue
-        commits.append(
-            Commit(
-                sha=decode(sha_b).strip(),
-                email=decode(email_b).strip(),
-                authored_at=authored_at,
-                subject=decode(subject_b).strip().replace("\r", " "),
-                body=decode(body_b).strip(),
-                parents=decode(parents_b).strip(),
-            )
-        )
+        commits.append(Commit(sha=decode(sha_b).strip(), email=decode(email_b).strip(), authored_at=authored_at, subject=decode(subject_b).strip().replace("\r", " "), body=decode(body_b).strip(), parents=decode(parents_b).strip()))
     return commits
 
 
@@ -325,11 +285,7 @@ def has_uncommitted_changes(repo: Repo) -> bool:
 def gh_pull_requests(repo: Repo) -> list[dict[str, Any]]:
     if shutil.which("gh") is None:
         return []
-    result = run(
-        ["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,url"],
-        cwd=repo.path,
-        timeout=1.5,
-    )
+    result = run(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,url"], cwd=repo.path, timeout=1.5)
     if result is None or result.returncode:
         return []
     try:
@@ -359,11 +315,7 @@ def load_state(path: Path) -> dict[str, list[str]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            return {
-                str(key): [str(item) for item in value if isinstance(item, str)]
-                for key, value in data.items()
-                if isinstance(value, list)
-            }
+            return {str(key): [str(item) for item in value if isinstance(item, str)] for key, value in data.items() if isinstance(value, list)}
     except (OSError, json.JSONDecodeError):
         pass
     return {}
@@ -405,33 +357,21 @@ def render_text(sections: dict[str, list[Item]]) -> str:
 
 
 def render_json(sections: dict[str, list[Item]]) -> str:
-    return json.dumps(
-        {heading: [asdict(item) for item in items] for heading, items in sections.items()}, indent=2, ensure_ascii=False
-    )
+    return json.dumps({heading: [asdict(item) for item in items] for heading, items in sections.items()}, indent=2, ensure_ascii=False)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="standup", description="Summarize your recent work across local Git repositories."
-    )
-    parser.add_argument(
-        "roots", nargs="*", type=Path, metavar="ROOT", help="Directories to search (default: current directory)."
-    )
-    parser.add_argument(
-        "--root", type=Path, default=Path.cwd(), help="Directory to search (default: current directory)."
-    )
+    parser = argparse.ArgumentParser(prog="standup", description="Summarize your recent work across local Git repositories.")
+    parser.add_argument("roots", nargs="*", type=Path, metavar="ROOT", help="Directories to search (default: current directory).")
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="Directory to search (default: current directory).")
     parser.add_argument("--since", help="Start time, e.g. 'yesterday', 'yesterday 18:00', or '9am'.")
     parser.add_argument("--window", help="Time window, e.g. 24h or 90m. Mutually exclusive with --since.")
     parser.add_argument("--author", help="Author email to match (defaults to git user.email).")
     parser.add_argument("--max-depth", type=int, default=5, help="Maximum directory depth below root (default: 5).")
     parser.add_argument("--format", choices=("markdown", "text", "json"), default="markdown")
-    parser.add_argument(
-        "--redact-paths", action="store_true", help="Use generic repo labels instead of repository directory names."
-    )
+    parser.add_argument("--redact-paths", action="store_true", help="Use generic repo labels instead of repository directory names.")
     parser.add_argument("--no-gh", action="store_true", help="Do not query gh for open pull requests.")
-    parser.add_argument(
-        "--no-state", action="store_true", help="Do not suppress commits reported by earlier runs or update state."
-    )
+    parser.add_argument("--no-state", action="store_true", help="Do not suppress commits reported by earlier runs or update state.")
     args = parser.parse_args()
 
     if args.max_depth < 0:
@@ -446,15 +386,7 @@ def main() -> int:
 
     now = datetime.now().astimezone()
     try:
-        since = (
-            now - parse_window(args.window)
-            if args.window
-            else (
-                parse_datetime(args.since, now.tzinfo, now)
-                if args.since
-                else datetime.combine(now.date(), time.min, tzinfo=now.tzinfo)
-            )
-        )
+        since = (now - parse_window(args.window) if args.window else (parse_datetime(args.since, now.tzinfo, now) if args.since else datetime.combine(now.date(), time.min, tzinfo=now.tzinfo)))
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -512,9 +444,7 @@ def main() -> int:
             sections["Blocked"].append(Item(f"{repo_label}: {subject}{suffix}"))
 
         if wip_commits or dirty:
-            subject = (
-                markdown_escape(format_subject(wip_commits[-1].subject, repo)) if wip_commits else "uncommitted changes"
-            )
+            subject = (markdown_escape(format_subject(wip_commits[-1].subject, repo)) if wip_commits else "uncommitted changes")
             details: list[str] = []
             if wip_commits:
                 details.append(f"{len(wip_commits)} commit" + ("s" if len(wip_commits) != 1 else ""))
@@ -524,11 +454,7 @@ def main() -> int:
             sections["In progress"].append(Item(f"{repo_label}: {subject}{suffix}"))
 
         for pull_request in prs:
-            labels_for_pr = {
-                str(label.get("name", "")).casefold()
-                for label in pull_request.get("labels", [])
-                if isinstance(label, dict)
-            }
+            labels_for_pr = {str(label.get("name", "")).casefold() for label in pull_request.get("labels", []) if isinstance(label, dict)}
             if not ({"blocked", "waiting-for-review"} & labels_for_pr):
                 continue
 

@@ -23,21 +23,9 @@ import sys
 import time
 from typing import Any
 from urllib.parse import quote
+# fmt: off
 
-TCP_STATES: dict[str, str] = {
-    "01": "ESTABLISHED",
-    "02": "SYN_SENT",
-    "03": "SYN_RECV",
-    "04": "FIN_WAIT1",
-    "05": "FIN_WAIT2",
-    "06": "TIME_WAIT",
-    "07": "CLOSE",
-    "08": "CLOSE_WAIT",
-    "09": "LAST_ACK",
-    "0A": "LISTEN",
-    "0B": "CLOSING",
-    "0C": "NEW_SYN_RECV",
-}
+TCP_STATES: dict[str, str] = {"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "07": "CLOSE", "08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING", "0C": "NEW_SYN_RECV"}
 LISTEN_STATE: str = "0A"
 PROC: str = "/proc"
 
@@ -90,12 +78,7 @@ def parse_proc_net(text: str, protocol: str, ipv6: bool = False) -> list[SocketI
 def read_sockets() -> tuple[list[SocketInfo], list[str]]:
     found: list[SocketInfo] = []
     errors: list[str] = []
-    for name, protocol, ipv6 in (
-        ("tcp", "tcp", False),
-        ("tcp6", "tcp", True),
-        ("udp", "udp", False),
-        ("udp6", "udp", True),
-    ):
+    for name, protocol, ipv6 in (("tcp", "tcp", False), ("tcp6", "tcp", True), ("udp", "udp", False), ("udp6", "udp", True)):
         try:
             with open(f"{PROC}/net/{name}", encoding="ascii") as f:
                 found.extend(parse_proc_net(f.read(), protocol, ipv6))
@@ -156,18 +139,7 @@ def _read_text(path: str) -> str | None:
 
 def read_process(pid: int) -> dict[str, Any]:
     """Read process facts from procfs. Missing details are represented as null."""
-    result: dict[str, Any] = {
-        "pid": pid,
-        "name": None,
-        "cmd": None,
-        "cwd": None,
-        "user": None,
-        "ppid": None,
-        "pgid": None,
-        "started_at": None,
-        "start_ticks": None,
-        "process_group": None,
-    }
+    result: dict[str, Any] = {"pid": pid, "name": None, "cmd": None, "cwd": None, "user": None, "ppid": None, "pgid": None, "started_at": None, "start_ticks": None, "process_group": None}
 
     try:
         raw = open(f"{PROC}/{pid}/stat", encoding="utf-8").read()
@@ -214,9 +186,7 @@ def read_process(pid: int) -> dict[str, Any]:
             boot = _read_text(f"{PROC}/stat")
             btime = next(int(line.split()[1]) for line in (boot or "").splitlines() if line.startswith("btime "))
             started = btime + result["start_ticks"] / os.sysconf("SC_CLK_TCK")
-            result["started_at"] = (
-                dt.datetime.fromtimestamp(started, dt.timezone.utc).astimezone().isoformat(timespec="seconds")
-            )
+            result["started_at"] = (dt.datetime.fromtimestamp(started, dt.timezone.utc).astimezone().isoformat(timespec="seconds"))
         except (StopIteration, ValueError, OSError):
             pass
 
@@ -245,22 +215,10 @@ def git_info(cwd: str | None) -> dict[str, Any] | None:
     if not cwd:
         return None
     try:
-        root = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=1, check=True
-        ).stdout.strip()
-        branch = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-            check=True,
-        ).stdout.strip()
-        commit = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=1, check=True
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "-C", cwd, "status", "--porcelain"], capture_output=True, text=True, timeout=1, check=True
-        ).stdout.splitlines()
+        root = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=1, check=True).stdout.strip()
+        branch = subprocess.run(["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=1, check=True).stdout.strip()
+        commit = subprocess.run(["git", "-C", cwd, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=1, check=True).stdout.strip()
+        status = subprocess.run(["git", "-C", cwd, "status", "--porcelain"], capture_output=True, text=True, timeout=1, check=True).stdout.splitlines()
         return {"root": root, "branch": branch, "commit": commit, "dirty": bool(status), "status": status[:10]}
     except (OSError, subprocess.SubprocessError):
         return None
@@ -316,14 +274,7 @@ def docker_info(port: int) -> dict[str, Any]:
         except (OSError, http.client.HTTPException, json.JSONDecodeError):
             continue
 
-        matches.append({
-            "name": (container.get("Names") or [None])[0],
-            "id": container_id[:12],
-            "compose_project": (detail.get("Config", {}).get("Labels") or {}).get("com.docker.compose.project"),
-            "host_pid": detail.get("State", {}).get("Pid"),
-            "working_dir": detail.get("Config", {}).get("WorkingDir"),
-            "published_ports": published,
-        })
+        matches.append({"name": (container.get("Names") or [None])[0], "id": container_id[:12], "compose_project": (detail.get("Config", {}).get("Labels") or {}).get("com.docker.compose.project"), "host_pid": detail.get("State", {}).get("Pid"), "working_dir": detail.get("Config", {}).get("WorkingDir"), "published_ports": published})
     return {"available": True, "containers": matches}
 
 
@@ -332,16 +283,7 @@ def _docker_proxy_port(chain: list[dict[str, Any]]) -> bool:
 
 
 def build_results(sockets: list[SocketInfo], requested_port: int | None) -> tuple[list[dict[str, Any]], bool]:
-    candidates = [
-        item
-        for item in sockets
-        if (requested_port is None or item.port == requested_port)
-        and (
-            item.state == "LISTEN"
-            or item.protocol == "udp"
-            or (requested_port is not None and item.state == "TIME_WAIT")
-        )
-    ]
+    candidates = [item for item in sockets if (requested_port is None or item.port == requested_port) and (item.state == "LISTEN" or item.protocol == "udp" or (requested_port is not None and item.state == "TIME_WAIT"))]
     owners, denied = find_socket_pids({item.inode for item in candidates})
     results: list[dict[str, Any]] = []
 
@@ -352,30 +294,13 @@ def build_results(sockets: list[SocketInfo], requested_port: int | None) -> tupl
         for pid in pids:
             chain = process_chain(pid) if pid is not None else []
             proc = chain[0] if chain else None
-            row: dict[str, Any] = {
-                "protocol": sock.protocol,
-                "address": sock.local_address,
-                "port": sock.port,
-                "state": sock.state,
-                "inode": sock.inode,
-                "pid": pid,
-                "process": proc,
-                "parent_chain": chain,
-                "git": git_info(proc.get("cwd")) if proc else None,
-                "docker": None,
-                "note": None,
-            }
+            row: dict[str, Any] = {"protocol": sock.protocol, "address": sock.local_address, "port": sock.port, "state": sock.state, "inode": sock.inode, "pid": pid, "process": proc, "parent_chain": chain, "git": git_info(proc.get("cwd")) if proc else None, "docker": None, "note": None}
             if proc and proc.get("name") == "systemd":
-                row["note"] = (
-                    "systemd owns this socket; use `systemctl list-sockets` to identify the activated service."
-                )
+                row["note"] = ("systemd owns this socket; use `systemctl list-sockets` to identify the activated service.")
             if _docker_proxy_port(chain):
                 row["docker"] = docker_info(sock.port)
             elif pid is None:
-                row["note"] = (
-                    "Socket inode is not visible in host process file descriptors; "
-                    "it may belong to another PID namespace or be inaccessible."
-                )
+                row["note"] = ("Socket inode is not visible in host process file descriptors; " "it may belong to another PID namespace or be inaccessible.")
             results.append(row)
 
     return results, denied
@@ -398,11 +323,7 @@ def _duration(started_at: str | None) -> str | None:
 
 def format_result(row: dict[str, Any]) -> str:
     process = row.get("process") or {}
-    lines = [
-        f":{row['port']}  {row['protocol'].upper()} {row['state']}  "
-        f"pid {row['pid'] if row['pid'] is not None else 'unknown'}  "
-        f"{process.get('name') or 'unknown'}"
-    ]
+    lines = [f":{row['port']}  {row['protocol'].upper()} {row['state']}  " f"pid {row['pid'] if row['pid'] is not None else 'unknown'}  " f"{process.get('name') or 'unknown'}"]
     if process.get("cwd"):
         lines.append(f"  cwd      {process['cwd']}")
     if process.get("cmd"):
@@ -454,10 +375,7 @@ def terminate_process_group(row: dict[str, Any], timeout: float, yes: bool) -> b
         print("Refusing to signal PID 1 or its process group.", file=sys.stderr)
         return False
     if pgid == os.getpgrp():
-        print(
-            "Refusing to signal the current terminal process group; start the target in its own process group first.",
-            file=sys.stderr,
-        )
+        print("Refusing to signal the current terminal process group; start the target in its own process group first.", file=sys.stderr)
         return False
 
     if not yes:

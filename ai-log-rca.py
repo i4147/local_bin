@@ -7,6 +7,7 @@ Deterministic log reduction and citation-gated root-cause summaries
 """
 
 from __future__ import annotations
+import tiktoken
 import argparse
 import collections
 import dataclasses
@@ -21,6 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
+# fmt: off
 
 # ---------- Parsing ----------
 
@@ -37,20 +39,14 @@ class Record:
     top_frame: str = ""
 
 
-TIMESTAMP_RE = re.compile(
-    r"(?P<ts>\d{4}-\d\d-\d\d[T ][0-9:.]+(?:Z|[+-]\d\d:?\d\d)?" r"|\d{4}/\d\d/\d\d[ T][0-9:.]+" r"|\d\d\d\d-\d\d-\d\d)"
-)
+TIMESTAMP_RE = re.compile(r"(?P<ts>\d{4}-\d\d-\d\d[T ][0-9:.]+(?:Z|[+-]\d\d:?\d\d)?" r"|\d{4}/\d\d/\d\d[ T][0-9:.]+" r"|\d\d\d\d-\d\d-\d\d)")
 LEVEL_RE = re.compile(r"\b(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\b", re.I)
 LOGFMT_RE = re.compile(r"(?:^|\s)[A-Za-z_][\w.-]*=")
 EXCEPTION_RE = re.compile(r"(?<![\w.])([A-Za-z_$][\w.$]*(?:Exception|Error|Failure|Timeout|Interrupt))\b")
 # Java
 # Python
 # native-ish
-FRAME_PATTERNS: tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]] = (
-    re.compile(r"^\s*at\s+([\w.$<>]+)\("),
-    re.compile(r'^\s*File "([^"]+)", line \d+, in ([\w<>.-]+)'),
-    re.compile(r"^\s*([\w.$]+)\([^)]*\)\s*\+\s*\d+"),
-)
+FRAME_PATTERNS: tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]] = (re.compile(r"^\s*at\s+([\w.$<>]+)\("), re.compile(r'^\s*File "([^"]+)", line \d+, in ([\w<>.-]+)'), re.compile(r"^\s*([\w.$]+)\([^)]*\)\s*\+\s*\d+"))
 CONTINUATION_RE = re.compile(r"^(?:\s+|at\s+|Caused by:|Suppressed:|Traceback\b|During handling\b|\.\.\. \d+ more)")
 
 
@@ -95,15 +91,7 @@ def _json_record(line: str, line_no: int, tz_name: str | None) -> Record | None:
         message = json.dumps(message, ensure_ascii=False, sort_keys=True)
     if not exception_type:
         exception_type = ""
-    return Record(
-        line_no,
-        _parse_timestamp(timestamp, tz_name),
-        str(level).upper(),
-        str(logger),
-        str(source or logger),
-        str(message),
-        str(exception_type),
-    )
+    return Record(line_no, _parse_timestamp(timestamp, tz_name), str(level).upper(), str(logger), str(source or logger), str(message), str(exception_type))
 
 
 def _logfmt_fields(line: str) -> dict[str, str]:
@@ -147,14 +135,7 @@ def _plain_record(line: str, line_no: int, tz_name: str | None) -> Record:
                 if logger_match:
                     logger, message = logger_match.groups()
 
-    return Record(
-        line_no,
-        _parse_timestamp(timestamp_text, tz_name),
-        str(level).upper(),
-        str(logger),
-        str(source or logger),
-        str(message),
-    )
+    return Record(line_no, _parse_timestamp(timestamp_text, tz_name), str(level).upper(), str(logger), str(source or logger), str(message))
 
 
 def _is_record_start(line: str, fmt: str) -> bool:
@@ -251,16 +232,8 @@ def parse_records(path: str, fmt: str = "auto", tz_name: str | None = None, incl
 
 # ---------- Reduction ----------
 
-MASK_PATTERNS: list[tuple[Any, ...]] = [
-    (re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", re.I), "<UUID>"),
-    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<IP>"),
-    (re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?"), "<TIME>"),
-    (re.compile(r"\b0x[0-9a-f]+\b", re.I), "<HEX>"),
-    (re.compile(r"\b\d+\b"), "<N>"),
-]
-SECRET_RE = re.compile(
-    r"(?i)\b(api[_-]?key|token|password|passwd|secret|authorization)" r"(\s*[:=]\s*|\s+)(Bearer\s+)?[^\s,;]+"
-)
+MASK_PATTERNS: list[tuple[Any, ...]] = [(re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", re.I), "<UUID>"), (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<IP>"), (re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?"), "<TIME>"), (re.compile(r"\b0x[0-9a-f]+\b", re.I), "<HEX>"), (re.compile(r"\b\d+\b"), "<N>")]
+SECRET_RE = re.compile(r"(?i)\b(api[_-]?key|token|password|passwd|secret|authorization)" r"(\s*[:=]\s*|\s+)(Bearer\s+)?[^\s,;]+")
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d .()-]{7,}\d)(?!\w)")
 
@@ -272,11 +245,7 @@ def redact(text: str, strict: bool = False) -> str:
         text = PHONE_RE.sub("<PHONE>", text)
         # Keep loopback/private network topology useful in local analysis; mask
         # public-looking IPv4 addresses in material sent to hosted providers.
-        text = re.sub(
-            r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
-            lambda m,: "<IP>" if not m.group().startswith(("10.", "127.", "192.168.")) else m.group(),
-            text,
-        )
+        text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", lambda m, : "<IP>" if not m.group().startswith(("10.", "127.", "192.168.")) else m.group(), text)
     return text
 
 
@@ -302,17 +271,7 @@ def _display_time(timestamp: dt.datetime | None) -> str:
 
 
 def _severity(level: str) -> int:
-    return {
-        "TRACE": 5,
-        "DEBUG": 10,
-        "INFO": 20,
-        "NOTICE": 25,
-        "WARN": 30,
-        "WARNING": 30,
-        "ERROR": 40,
-        "FATAL": 50,
-        "CRITICAL": 50,
-    }.get(level.upper(), 0)
+    return {"TRACE": 5, "DEBUG": 10, "INFO": 20, "NOTICE": 25, "WARN": 30, "WARNING": 30, "ERROR": 40, "FATAL": 50, "CRITICAL": 50}.get(level.upper(), 0)
 
 
 @dataclasses.dataclass
@@ -375,14 +334,7 @@ def reduce_records(records: list[Any], baseline_templates: set[str] | None = Non
         stats = templates.get(normalized)
         if stats is None:
             template_id = f"T{len(templates) + 1}"
-            stats = TemplateStats(
-                template_id,
-                normalized,
-                record,
-                record,
-                context=[*rolling, f"{record.line}: {redact(record.message)}"],
-                is_new=normalized not in baseline_templates,
-            )
+            stats = TemplateStats(template_id, normalized, record, record, context=[*rolling, f"{record.line}: {redact(record.message)}"], is_new=normalized not in baseline_templates)
             templates[normalized] = stats
             first_seen.append(template_id)
             pending_context[template_id] = 0
@@ -408,9 +360,7 @@ def reduce_records(records: list[Any], baseline_templates: set[str] | None = Non
 def _rank_templates(reduction: Reduction):
     # With a baseline, new templates get priority. Otherwise, rank by peak
     # per-minute rate, then count, then first appearance.
-    return sorted(
-        reduction.templates.values(), key=lambda s,: (0 if s.is_new else 1, -s.peak_rate, -s.count, s.first.line)
-    )
+    return sorted(reduction.templates.values(), key=lambda s, : (0 if s.is_new else 1, -s.peak_rate, -s.count, s.first.line))
 
 
 # ---------- Digest and prompt budget ----------
@@ -418,7 +368,6 @@ def _rank_templates(reduction: Reduction):
 
 def _token_count(text: str) -> tuple[int, str]:
     try:
-        import tiktoken  # type: ignore
 
         encoder = tiktoken.get_encoding("cl100k_base")
         return len(encoder.encode(text)), "tiktoken cl100k_base"
@@ -428,10 +377,7 @@ def _token_count(text: str) -> tuple[int, str]:
 
 def build_digest(reduction: Reduction, baseline: Reduction | None = None) -> str:
     ranked = _rank_templates(reduction)
-    lines = [
-        "DETERMINISTIC LOG DIGEST (observations only)",
-        f"Records: {reduction.total_records}; error/exception records: {reduction.error_records}",
-    ]
+    lines = ["DETERMINISTIC LOG DIGEST (observations only)", f"Records: {reduction.total_records}; error/exception records: {reduction.error_records}"]
     if reduction.naive_timestamps:
         lines.append("Timezone note: naive timestamps treated as UTC for bucketing; specify --tz if appropriate.")
     if not reduction.error_records:
@@ -445,11 +391,7 @@ def build_digest(reduction: Reduction, baseline: Reduction | None = None) -> str
     for stats in ranked[:10]:
         change = " NEW vs baseline" if baseline and stats.is_new else ""
         rate = stats.peak_rate
-        lines.append(
-            f"{stats.id} [{stats.count}x; peak {rate}/min; first "
-            f"{_display_time(stats.first.timestamp)} (line {stats.first.line}); "
-            f"last {_display_time(stats.last.timestamp)}]{change}: {stats.template}"
-        )
+        lines.append(f"{stats.id} [{stats.count}x; peak {rate}/min; first " f"{_display_time(stats.first.timestamp)} (line {stats.first.line}); " f"last {_display_time(stats.last.timestamp)}]{change}: {stats.template}")
 
     lines.append("FIRST-SEEN ORDER (observed; not proof of causality):")
     for template_id in reduction.first_seen[:10]:
@@ -486,43 +428,20 @@ def fit_prompt(reduction: Reduction, baseline: Reduction | None, max_tokens: int
         # only. Never truncate template or exception evidence silently.
         lines = digest.splitlines()
         while token_count > max_tokens:
-            context_index = next(
-                (
-                    i
-                    for i in range(len(lines) - 1, -1, -1)
-                    if lines[i].startswith(" ") or (re.match(r"^\d+:", lines[i]) and i > 0)
-                ),
-                None,
-            )
+            context_index = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(" ") or (re.match(r"^\d+:", lines[i]) and i > 0)), None)
             if context_index is not None:
                 lines.pop(context_index)
             else:
-                hist_indices = [
-                    i for i, line in enumerate(lines) if line.startswith("- ") and ":" in line and "Z:" in line
-                ]
+                hist_indices = [i for i, line in enumerate(lines) if line.startswith("- ") and ":" in line and "Z:" in line]
                 if not hist_indices:
-                    raise ValueError(
-                        f"Digest requires {token_count} tokens, exceeding --max-tokens={max_tokens}; "
-                        "increase the budget."
-                    )
+                    raise ValueError(f"Digest requires {token_count} tokens, exceeding --max-tokens={max_tokens}; " "increase the budget.")
                 lines.pop(hist_indices[-1])
             digest = "\n".join(lines)
             token_count, method = _token_count(digest)
-    prompt = (
-        "You are analyzing a deterministic, redacted log digest, not raw logs. "
-        "Separate observed facts from hypotheses. Do not infer facts absent from evidence. "
-        "Return JSON only with this shape: "
-        '{"claims":[{"text":"...","citations":["T1"],"quote_lines":["exact complete line from digest"]}]} '
-        "Every claim must cite one or more template IDs present in the digest and include an exact "
-        "verbatim digest line as evidence. If evidence is insufficient, return no claim. "
-        "Do not give operationally risky instructions.\n\n"
-        f"DIGEST:\n{digest}"
-    )
+    prompt = ("You are analyzing a deterministic, redacted log digest, not raw logs. " "Separate observed facts from hypotheses. Do not infer facts absent from evidence. " "Return JSON only with this shape: " '{"claims":[{"text":"...","citations":["T1"],"quote_lines":["exact complete line from digest"]}]} ' "Every claim must cite one or more template IDs present in the digest and include an exact " "verbatim digest line as evidence. If evidence is insufficient, return no claim. " "Do not give operationally risky instructions.\n\n" f"DIGEST:\n{digest}")
     prompt_tokens, _ = _token_count(prompt)
     if prompt_tokens > max_tokens:
-        raise ValueError(
-            f"Prompt requires {prompt_tokens} tokens, exceeding --max-tokens={max_tokens}; increase the budget."
-        )
+        raise ValueError(f"Prompt requires {prompt_tokens} tokens, exceeding --max-tokens={max_tokens}; increase the budget.")
     return digest, prompt, prompt_tokens
 
 
@@ -538,34 +457,19 @@ def _post_json(url: str, payload: dict, headers: dict[str, str] | None = None) -
 
 def call_model(provider: str, model: str, prompt: str) -> str:
     if provider == "ollama":
-        result = _post_json(
-            os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate"),
-            {"model": model, "prompt": prompt, "stream": False, "format": "json"},
-        )
+        result = _post_json(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate"), {"model": model, "prompt": prompt, "stream": False, "format": "json"})
         return str(result.get("response", ""))
     if provider == "openai":
         key = os.getenv("OPENAI_API_KEY")
         if not key:
             raise RuntimeError("OPENAI_API_KEY is not set")
-        result = _post_json(
-            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1/chat/completions"),
-            {
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "response_format": {"type": "json_object"},
-            },
-            {"Authorization": f"Bearer {key}"},
-        )
+        result = _post_json(os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1/chat/completions"), {"model": model, "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}}, {"Authorization": f"Bearer {key}"})
         return str(result["choices"][0]["message"]["content"])
     if provider == "anthropic":
         key = os.getenv("ANTHROPIC_API_KEY")
         if not key:
             raise RuntimeError("ANTHROPIC_API_KEY is not set")
-        result = _post_json(
-            os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1/messages"),
-            {"model": model, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]},
-            {"x-api-key": key, "anthropic-version": "2023-06-01"},
-        )
+        result = _post_json(os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1/messages"), {"model": model, "max_tokens": 1500, "messages": [{"role": "user", "content": prompt}]}, {"x-api-key": key, "anthropic-version": "2023-06-01"})
         return "".join(part.get("text", "") for part in result.get("content", []))
     raise ValueError(f"Unknown provider: {provider}")
 
@@ -608,21 +512,10 @@ def verify_response(response: str, digest: str) -> tuple[list[dict], int, int]:
 # ---------- Rendering and CLI ----------
 
 
-def render_report(
-    reduction: Reduction,
-    digest: str,
-    claims: list[dict] | None = None,
-    cited: int = 0,
-    dropped: int = 0,
-    as_json: bool = False,
-) -> str:
+def render_report(reduction: Reduction, digest: str, claims: list[dict] | None = None, cited: int = 0, dropped: int = 0, as_json: bool = False) -> str:
     claims = claims or []
     if as_json:
-        return json.dumps(
-            {"digest": digest, "hypotheses": claims, "citation_ids_checked": cited, "claims_dropped": dropped},
-            indent=2,
-            ensure_ascii=False,
-        )
+        return json.dumps({"digest": digest, "hypotheses": claims, "citation_ids_checked": cited, "claims_dropped": dropped}, indent=2, ensure_ascii=False)
 
     out = ["ROOT-CAUSE SUMMARY (deterministic observations; no causal claim implied)", digest]
     out.append("HYPOTHESES / NEXT STEPS (model-generated; citation-verified):")
@@ -659,12 +552,7 @@ def collect_files(paths):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create an inspectable root-cause digest from a large log.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        metavar="PATH",
-        help="Log file(s) or directories to scan recursively (default: current directory)",
-    )
+    parser.add_argument("paths", nargs="*", metavar="PATH", help="Log file(s) or directories to scan recursively (default: current directory)")
     parser.add_argument("-f", "--format", choices=("auto", "json", "logfmt", "plain"), default="auto")
     parser.add_argument("-i", "--include-debug", action="store_true")
     parser.add_argument("-b", "--baseline", help="Previous good-run log")
@@ -724,9 +612,7 @@ def _analyze_log(log_path, args, baseline_reduction, baseline_templates) -> None
         prompt += addition
         prompt_tokens, method = _token_count(prompt)
         if prompt_tokens > args.max_tokens:
-            raise ValueError(
-                f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}."
-            )
+            raise ValueError(f"Prompt with --changes requires {prompt_tokens} tokens, exceeding --max-tokens={args.max_tokens}.")
 
     token_count, method = _token_count(prompt)
     if args.show_prompt:
@@ -744,12 +630,7 @@ def _analyze_log(log_path, args, baseline_reduction, baseline_templates) -> None
             # public IPs and phone-like strings before sending it to a hosted API.
             sent_digest = redact(digest, strict=strict)
             prompt = prompt.split("DIGEST:\n", 1)[0] + "DIGEST:\n" + sent_digest
-            print(
-                "Privacy notice: sending the bounded digest only "
-                f"(provider={args.provider}, model={args.model}); "
-                f"redaction={'strict' if strict else 'basic'}; raw log is not sent.",
-                file=sys.stderr,
-            )
+            print("Privacy notice: sending the bounded digest only " f"(provider={args.provider}, model={args.model}); " f"redaction={'strict' if strict else 'basic'}; raw log is not sent.", file=sys.stderr)
         try:
             raw = call_model(args.provider, args.model, prompt)
             claims, cited, dropped = verify_response(raw, digest)

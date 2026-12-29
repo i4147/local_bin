@@ -112,6 +112,7 @@ import sys
 from textwrap import dedent
 from typing import List, Optional, Tuple
 import unicodedata
+# fmt: off
 
 __version__: str = "1.0.0"
 __all__: list[str] = ["Buffer", "main", "char_width", "line_width", "visual_col"]
@@ -539,9 +540,7 @@ class Buffer:
         return len(data)
 
     # --------------------------------------------------------- search
-    def find(
-        self, needle: str, opts: str = "", start: Optional[tuple[int, int]] = None, wrap: bool = True
-    ) -> Optional[tuple[int, int]]:
+    def find(self, needle: str, opts: str = "", start: Optional[tuple[int, int]] = None, wrap: bool = True) -> Optional[tuple[int, int]]:
         """Return (line, col) of the next match, or None.
 
         opts: U case-insensitive, W whole-word, B backwards, G global-from-top
@@ -689,69 +688,7 @@ C_HOT2: int = 14  # hotkey in dropdown: red on white
 class Editor:
     """The curses application: owns the screen, buffers, menus, dialogs."""
 
-    MENUS = [
-        (
-            "File",
-            "F",
-            [
-                ("New", "N", "new"),
-                ("Open...", "O", "open"),
-                ("Save", "S", "save"),
-                ("Save as...", "A", "saveas"),
-                ("Save all", "L", "saveall"),
-                ("-", "", ""),
-                ("Change dir...", "D", "cd"),
-                ("DOS/Shell out", "D", "shell"),
-                ("-", "", ""),
-                ("Quit", "Q", "quit"),
-            ],
-        ),
-        (
-            "Edit",
-            "E",
-            [
-                ("Cut", "T", "cut"),
-                ("Copy", "C", "copy"),
-                ("Paste", "P", "paste"),
-                ("Clear", "L", "clear"),
-                ("-", "", ""),
-                ("Show clipboard", "S", "showclip"),
-            ],
-        ),
-        ("Search", "S", [("Find", "F", "find"), ("Replace", "R", "replace"), ("Search again", "A", "search_again")]),
-        (
-            "Undo",
-            "U",
-            [("Undo", "U", "undo"), ("Redo", "R", "redo"), ("-", "", ""), ("Clear history", "C", "clearundo")],
-        ),
-        (
-            "Move",
-            "M",
-            [
-                ("Go to line...", "L", "goto_line"),
-                ("Go to column...", "C", "goto_col"),
-                ("-", "", ""),
-                ("Go to top", "T", "goto_top"),
-                ("Go to bottom", "B", "goto_bottom"),
-                ("-", "", ""),
-                ("Toggle bookmark", "K", "bm_toggle"),
-                ("Go to bookmark...", "G", "bm_goto"),
-            ],
-        ),
-        (
-            "Windows",
-            "W",
-            [
-                ("Buffer list", "B", "buffers"),
-                ("Next buffer", "N", "nextbuf"),
-                ("Close buffer", "C", "closebuf"),
-                ("-", "", ""),
-                ("Split window", "S", "split"),
-                ("Zoom window", "Z", "zoom"),
-            ],
-        ),
-        ("Help", "H", [("Editor help", "E", "help"), ("About", "A", "about")]),
-    ]
+    MENUS = [("File", "F", [("New", "N", "new"), ("Open...", "O", "open"), ("Save", "S", "save"), ("Save as...", "A", "saveas"), ("Save all", "L", "saveall"), ("-", "", ""), ("Change dir...", "D", "cd"), ("DOS/Shell out", "D", "shell"), ("-", "", ""), ("Quit", "Q", "quit")]), ("Edit", "E", [("Cut", "T", "cut"), ("Copy", "C", "copy"), ("Paste", "P", "paste"), ("Clear", "L", "clear"), ("-", "", ""), ("Show clipboard", "S", "showclip")]), ("Search", "S", [("Find", "F", "find"), ("Replace", "R", "replace"), ("Search again", "A", "search_again")]), ("Undo", "U", [("Undo", "U", "undo"), ("Redo", "R", "redo"), ("-", "", ""), ("Clear history", "C", "clearundo")]), ("Move", "M", [("Go to line...", "L", "goto_line"), ("Go to column...", "C", "goto_col"), ("-", "", ""), ("Go to top", "T", "goto_top"), ("Go to bottom", "B", "goto_bottom"), ("-", "", ""), ("Toggle bookmark", "K", "bm_toggle"), ("Go to bookmark...", "G", "bm_goto")]), ("Windows", "W", [("Buffer list", "B", "buffers"), ("Next buffer", "N", "nextbuf"), ("Close buffer", "C", "closebuf"), ("-", "", ""), ("Split window", "S", "split"), ("Zoom window", "Z", "zoom")]), ("Help", "H", [("Editor help", "E", "help"), ("About", "A", "about")])]
 
     STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu  Alt+X Quit"
 
@@ -1010,27 +947,7 @@ class Editor:
         self._put(y + height + 2, x + 2, " " * width, sh)
 
     def menu_shortcut(self, action: str) -> str:
-        return {
-            "save": "F2",
-            "find": "^Q F",
-            "replace": "^Q A",
-            "search_again": "F3",
-            "undo": "Alt+Bksp",
-            "redo": "Alt+Sh+Bksp",
-            "quit": "Alt+X",
-            "cut": "Sh+Del",
-            "copy": "^Ins",
-            "paste": "Sh+Ins",
-            "clear": "Del",
-            "nextbuf": "F6",
-            "closebuf": "Alt+F3",
-            "zoom": "^F5",
-            "help": "F1",
-            "goto_top": "^Q R",
-            "goto_bottom": "^Q C",
-            "bm_toggle": "^K 0-9",
-            "bm_goto": "^Q 0-9",
-        }.get(action, "")
+        return {"save": "F2", "find": "^Q F", "replace": "^Q A", "search_again": "F3", "undo": "Alt+Bksp", "redo": "Alt+Sh+Bksp", "quit": "Alt+X", "cut": "Sh+Del", "copy": "^Ins", "paste": "Sh+Ins", "clear": "Del", "nextbuf": "F6", "closebuf": "Alt+F3", "zoom": "^F5", "help": "F1", "goto_top": "^Q R", "goto_bottom": "^Q C", "bm_toggle": "^K 0-9", "bm_goto": "^Q 0-9"}.get(action, "")
 
     def draw(self) -> None:
         self.stdscr.erase()
@@ -1188,14 +1105,11 @@ class Editor:
     def help_screen(self) -> None:
         """Full-screen help (paged)."""
 
-        text = (
-            dedent("""
+        text = (dedent("""
         ╔══════════════════════════════════════════╗
         ║        turbo-text-editor  Help            ║
         ╚══════════════════════════════════════════╝
-        """)
-            + self._help_body()
-        )
+        """) + self._help_body())
         lines = text.strip("\n").split("\n")
         top = 0
         while True:
@@ -1257,33 +1171,9 @@ OTHER
 
     # Manual decodings for terminals that keep sending CSI arrow sequences
     # even while ncurses has enabled application cursor mode (smkx).
-    _CSI_KEYS = {
-        "A": "KEY_UP",
-        "B": "KEY_DOWN",
-        "C": "KEY_RIGHT",
-        "D": "KEY_LEFT",
-        "H": "KEY_HOME",
-        "F": "KEY_END",
-        "1~": "KEY_HOME",
-        "4~": "KEY_END",
-        "5~": "KEY_PPAGE",
-        "6~": "KEY_NPAGE",
-        "2~": "KEY_IC",
-        "3~": "KEY_DC",
-        "7~": "KEY_HOME",
-        "8~": "KEY_END",
-    }
+    _CSI_KEYS = {"A": "KEY_UP", "B": "KEY_DOWN", "C": "KEY_RIGHT", "D": "KEY_LEFT", "H": "KEY_HOME", "F": "KEY_END", "1~": "KEY_HOME", "4~": "KEY_END", "5~": "KEY_PPAGE", "6~": "KEY_NPAGE", "2~": "KEY_IC", "3~": "KEY_DC", "7~": "KEY_HOME", "8~": "KEY_END"}
     # modifier = param - 1; 2 = Shift
-    _CSI_MOD = {
-        ("A", 2): "KEY_SR",
-        ("B", 2): "KEY_SF",
-        ("C", 2): "KEY_SRIGHT",
-        ("D", 2): "KEY_SLEFT",
-        ("H", 2): "KEY_SHOME",
-        ("F", 2): "KEY_SEND",
-        ("3", "2~"): "KEY_SDC",
-        ("2", "2~"): "KEY_SIC",
-    }
+    _CSI_MOD = {("A", 2): "KEY_SR", ("B", 2): "KEY_SF", ("C", 2): "KEY_SRIGHT", ("D", 2): "KEY_SLEFT", ("H", 2): "KEY_SHOME", ("F", 2): "KEY_SEND", ("3", "2~"): "KEY_SDC", ("2", "2~"): "KEY_SIC"}
 
     def _read_more(self, timeout_ms: int) -> int:
         """Read one more byte with a short timeout; -1 if nothing arrives."""
@@ -1296,18 +1186,7 @@ OTHER
             return -1
         return self.stdscr.getch()
 
-    _SS3_KEYS = {
-        "A": "KEY_UP",
-        "B": "KEY_DOWN",
-        "C": "KEY_RIGHT",
-        "D": "KEY_LEFT",
-        "H": "KEY_HOME",
-        "F": "KEY_END",
-        "P": "F1",
-        "Q": "F2",
-        "R": "F3",
-        "S": "F4",
-    }
+    _SS3_KEYS = {"A": "KEY_UP", "B": "KEY_DOWN", "C": "KEY_RIGHT", "D": "KEY_LEFT", "H": "KEY_HOME", "F": "KEY_END", "P": "F1", "Q": "F2", "R": "F3", "S": "F4"}
 
     def _decode_escape(self) -> int:
         """We got ESC (27) from getch: read the rest of the sequence and
@@ -1394,14 +1273,7 @@ OTHER
             base_num, mod, letter = m.group(1), m.group(2), m.group(3)
             base = self._CSI_KEYS.get(letter)
             if base and mod == "2":  # Shift modifier
-                mod_map = {
-                    "KEY_UP": "KEY_SR",
-                    "KEY_DOWN": "KEY_SF",
-                    "KEY_RIGHT": "KEY_SRIGHT",
-                    "KEY_LEFT": "KEY_SLEFT",
-                    "KEY_HOME": "KEY_SHOME",
-                    "KEY_END": "KEY_SEND",
-                }
+                mod_map = {"KEY_UP": "KEY_SR", "KEY_DOWN": "KEY_SF", "KEY_RIGHT": "KEY_SRIGHT", "KEY_LEFT": "KEY_SLEFT", "KEY_HOME": "KEY_SHOME", "KEY_END": "KEY_SEND"}
                 if base in mod_map:
                     return getattr(curses, mod_map[base], 27)
             if base:
@@ -1534,12 +1406,7 @@ OTHER
                 except OSError as e:
                     self.message("Error", f"Cannot chdir:\n{e.strerror or e}", err=True)
         elif action == "shell":
-            self.message(
-                "DOS/Shell out",
-                "Shell out is unavailable.\n\n"
-                "turbo-text-editor is a single-file editor and never\n"
-                "spawns subprocesses. Press any key to return.",
-            )
+            self.message("DOS/Shell out", "Shell out is unavailable.\n\n" "turbo-text-editor is a single-file editor and never\n" "spawns subprocesses. Press any key to return.")
         elif action == "quit":
             self.try_quit()
         elif action == "cut":
@@ -1629,12 +1496,7 @@ OTHER
         elif action == "help":
             self.help_screen()
         elif action == "about":
-            self.message(
-                "About",
-                f"{APP_NAME} {__version__}\n\n"
-                "A single-file Turbo-style text editor.\n"
-                "Python 3.11+ / curses. No dependencies.",
-            )
+            self.message("About", f"{APP_NAME} {__version__}\n\n" "A single-file Turbo-style text editor.\n" "Python 3.11+ / curses. No dependencies.")
         self.status_flash_off_timer = 0
 
     def set_status_flash_off(self) -> None:
@@ -1820,9 +1682,7 @@ OTHER
 
     # ------------------------------------------------- buffer list dialog
     def buffer_list_dialog(self) -> None:
-        items = [
-            f"{i + 1}. {b.name}{' *' if b.modified else ''}  ({len(b.lines)} lines)" for i, b in enumerate(self.buffers)
-        ]
+        items = [f"{i + 1}. {b.name}{' *' if b.modified else ''}  ({len(b.lines)} lines)" for i, b in enumerate(self.buffers)]
         sel = self.cur
         while True:
             w = min(self.screen_cols - 2, max(36, max(len(i) for i in items) + 6))
@@ -1846,10 +1706,7 @@ OTHER
             elif ch in (ord("d"), ord("D")):
                 self.cur = sel
                 self.close_buffer()
-                items = [
-                    f"{i + 1}. {b.name}{' *' if b.modified else ''}  ({len(b.lines)} lines)"
-                    for i, b in enumerate(self.buffers)
-                ]
+                items = [f"{i + 1}. {b.name}{' *' if b.modified else ''}  ({len(b.lines)} lines)" for i, b in enumerate(self.buffers)]
                 sel = min(sel, len(items) - 1)
 
     # ------------------------------------------------------ key dispatch
@@ -2325,11 +2182,7 @@ def _run(stdscr: "curses.window", filenames: list[str], exit_code_box: list[int]
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    ap = argparse.ArgumentParser(
-        prog=APP_NAME,
-        description="A single-file Turbo-style text editor (curses, stdlib only).",
-        epilog="Happy editing — Alt+H or F1 for help inside the editor.",
-    )
+    ap = argparse.ArgumentParser(prog=APP_NAME, description="A single-file Turbo-style text editor (curses, stdlib only).", epilog="Happy editing — Alt+H or F1 for help inside the editor.")
     ap.add_argument("files", nargs="*", help="file(s) to edit (each gets a buffer)")
     ap.add_argument("-V", "--version", action="version", version=f"{APP_NAME} {__version__}")
     args = ap.parse_args(argv)

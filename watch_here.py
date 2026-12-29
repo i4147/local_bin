@@ -16,6 +16,7 @@ import signal
 import sys
 import time
 from typing import Any, Iterable, Set
+# fmt: off
 
 # ---------------------------------------------------------------------------
 # Optional backends
@@ -40,12 +41,7 @@ except ImportError:
     pass
 
 if not HAS_WATCHFILES and not HAS_WATCHDOG:
-    print(
-        "Error: neither 'watchfiles' nor 'watchdog' is installed.\n"
-        "  pip install watchfiles          # preferred\n"
-        "  pip install watchdog            # fallback",
-        file=sys.stderr,
-    )
+    print("Error: neither 'watchfiles' nor 'watchdog' is installed.\n" "  pip install watchfiles          # preferred\n" "  pip install watchdog            # fallback", file=sys.stderr)
     sys.exit(1)
 
 # ---------------------------------------------------------------------------
@@ -103,9 +99,7 @@ def copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool, dry_r
 # ---------------------------------------------------------------------------
 
 
-def run_watchfiles(
-    watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
-) -> None:
+def run_watchfiles(watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int) -> None:
     logging.info("Using watchfiles backend (debounce=%d ms)", debounce_ms)
 
     for changes in watch(watch_path, recursive=True, debounce=debounce_ms, step=50, raise_interrupt=False):
@@ -130,9 +124,7 @@ def run_watchfiles(
 
 
 class CopyHandler(FileSystemEventHandler):
-    def __init__(
-        self, watch_root: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce: float
-    ) -> None:
+    def __init__(self, watch_root: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce: float) -> None:
         super().__init__()
         self.watch_root = watch_root
         self.dest = dest
@@ -165,9 +157,7 @@ class CopyHandler(FileSystemEventHandler):
         self._handle(event)
 
 
-def run_watchdog(
-    watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
-) -> None:
+def run_watchdog(watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int) -> None:
     logging.info("Using watchdog backend (debounce=%d ms)", debounce_ms)
     handler = CopyHandler(watch_path, dest, ignore, flatten, dry_run, debounce_ms / 1000.0)
     observer = Observer()
@@ -190,16 +180,11 @@ def run_watchdog(
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description="Watch a directory recursively and copy changed files, preserving relative directory structure.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    p = argparse.ArgumentParser(description="Watch a directory recursively and copy changed files, preserving relative directory structure.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("-p", "--path", default=".", help="Directory to watch")
     p.add_argument("-d", "--dest", default="~/tmp/tgz", help="Destination directory for copies")
     p.add_argument("--flatten", action="store_true", help="Copy only the basename (no directory structure)")
-    p.add_argument(
-        "--ignore", action="append", default=[], metavar="PATTERN", help="Extra ignore patterns (can be repeated)"
-    )
+    p.add_argument("--ignore", action="append", default=[], metavar="PATTERN", help="Extra ignore patterns (can be repeated)")
     p.add_argument("--debounce", type=int, default=300, metavar="MS", help="Debounce window in milliseconds")
     p.add_argument("--dry-run", action="store_true", help="Only log what would be copied")
     p.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
@@ -210,11 +195,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s  %(levelname)-7s  %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s  %(levelname)-7s  %(message)s", datefmt="%H:%M:%S")
 
     watch_path = Path(args.path).resolve()
     if not watch_path.is_dir():
@@ -224,25 +205,7 @@ def main() -> None:
     dest = expand_dest(args.dest)
     dest.mkdir(parents=True, exist_ok=True)
 
-    default_ignore = [
-        ".git",
-        ".git/*",
-        "__pycache__",
-        "*.pyc",
-        "*.pyo",
-        ".DS_Store",
-        "*.swp",
-        "*.swo",
-        "*~",
-        ".idea",
-        ".vscode",
-        "node_modules",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".pytest_cache",
-        "*.tmp",
-        "*.temp",
-    ]
+    default_ignore = [".git", ".git/*", "__pycache__", "*.pyc", "*.pyo", ".DS_Store", "*.swp", "*.swo", "*~", ".idea", ".vscode", "node_modules", ".mypy_cache", ".ruff_cache", ".pytest_cache", "*.tmp", "*.temp"]
     ignore = default_ignore + args.ignore
 
     logging.info("Watching : %s", watch_path)

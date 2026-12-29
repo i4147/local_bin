@@ -2,6 +2,7 @@
 # optimize this code for speed & termyx env
 # extend it to cover other syntaxes that develipers use in stead of sys.exit(main()), like main() and
 from __future__ import annotations
+# fmt: off
 
 with contextlib.suppress(SystemExit):
     SystemExit(main())
@@ -71,37 +72,16 @@ class MainGuardTransformer(cst.CSTTransformer):
         self._sys_still_needed = True
 
     def _is_main_guard(self, node: cst.If) -> bool:
-        return m.matches(
-            node.test,
-            m.Comparison(
-                left=m.Name("__name__"),
-                comparisons=[
-                    m.ComparisonTarget(
-                        operator=m.Equal(),
-                        comparator=m.SimpleString(value=m.MatchIfTrue(lambda v: v in ('"__main__"', "'__main__'"))),
-                    )
-                ],
-            ),
-        )
+        return m.matches(node.test, m.Comparison(left=m.Name("__name__"), comparisons=[m.ComparisonTarget(operator=m.Equal(), comparator=m.SimpleString(value=m.MatchIfTrue(lambda v: v in ('"__main__"', "'__main__'"))))]))
 
     def _is_sys_exit_main(self, node: cst.SimpleStatementLine) -> bool:
         if len(node.body) != 1:
             return False
         stmt = node.body[0]
-        return m.matches(
-            stmt,
-            m.Expr(
-                value=m.Call(
-                    func=m.Attribute(value=m.Name("sys"), attr=m.Name("exit")),
-                    args=[m.Arg(value=m.Call(func=m.Name("main"), args=[]))],
-                )
-            ),
-        )
+        return m.matches(stmt, m.Expr(value=m.Call(func=m.Attribute(value=m.Name("sys"), attr=m.Name("exit")), args=[m.Arg(value=m.Call(func=m.Name("main"), args=[]))])))
 
     def _make_raise_systemexit(self, original: cst.SimpleStatementLine) -> cst.SimpleStatementLine:
-        raise_stmt = cst.Raise(
-            exc=cst.Call(func=cst.Name("SystemExit"), args=[cst.Arg(value=cst.Call(func=cst.Name("main"), args=[]))])
-        )
+        raise_stmt = cst.Raise(exc=cst.Call(func=cst.Name("SystemExit"), args=[cst.Arg(value=cst.Call(func=cst.Name("main"), args=[]))]))
         return original.with_changes(body=[raise_stmt])
 
     def leave_If(self, original_node: cst.If, updated_node: cst.If) -> cst.If:
@@ -231,10 +211,7 @@ def collect_python_files(paths: Iterable[Path]) -> list[Path]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Optimized sys.exit(main()) refactor for Termux",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    parser = argparse.ArgumentParser(description="Optimized sys.exit(main()) refactor for Termux", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("paths", nargs="*", type=Path, default=[Path(".")], help="Paths to process")
     parser.add_argument("-n", "--dry-run", action="store_true", help="Dry run mode")
     parser.add_argument("-b", "--backup", action="store_true", help="Create .bak files")

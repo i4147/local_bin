@@ -7,6 +7,8 @@ Requires Python 3.11+; optional Ed25519 support uses cryptography.
 """
 
 from __future__ import annotations
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import argparse
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -28,6 +30,7 @@ import tempfile
 import time
 import tomllib
 from typing import Any, TextIO
+# fmt: off
 
 
 class DrillError(RuntimeError):
@@ -74,14 +77,7 @@ def sha256_file(path: Path) -> str:
         return sha256_stream(f)
 
 
-def run_process(
-    argv: list[str],
-    *,
-    timeout: float,
-    env: dict[str, str] | None = None,
-    cwd: Path | None = None,
-    stdout: Any = subprocess.PIPE,
-) -> subprocess.CompletedProcess:
+def run_process(argv: list[str], *, timeout: float, env: dict[str, str] | None = None, cwd: Path | None = None, stdout: Any = subprocess.PIPE) -> subprocess.CompletedProcess:
     """Run a command in its own process group and kill the group on timeout."""
 
     try:
@@ -101,9 +97,7 @@ def run_process(
 
     if proc.returncode:
         message = (err or b"").decode(errors="replace").strip()
-        raise DrillError(
-            f"Command failed ({proc.returncode}): {shlex.join(argv)}" + (f"\n{message}" if message else "")
-        )
+        raise DrillError(f"Command failed ({proc.returncode}): {shlex.join(argv)}" + (f"\n{message}" if message else ""))
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
@@ -254,9 +248,7 @@ class ResticAdapter(Adapter):
         self.restic = str(source.get("executable", "restic"))
 
     def _run(self, args: list[str], *, stdout: Any = subprocess.PIPE) -> subprocess.CompletedProcess:
-        return run_process(
-            nice_prefix() + [self.restic, "-r", self.repo, *args], timeout=self.timeout, env=self.env, stdout=stdout
-        )
+        return run_process(nice_prefix() + [self.restic, "-r", self.repo, *args], timeout=self.timeout, env=self.env, stdout=stdout)
 
     def _snapshot_id(self) -> str:
 
@@ -323,9 +315,7 @@ class BorgAdapter(Adapter):
         self.archive_ref = f"{self.repo}::{self.archive}"
 
     def _run(self, args: list[str], *, cwd: Path | None = None, stdout: Any = subprocess.PIPE):
-        return run_process(
-            nice_prefix() + [self.borg, *args], timeout=self.timeout, env=self.env, cwd=cwd, stdout=stdout
-        )
+        return run_process(nice_prefix() + [self.borg, *args], timeout=self.timeout, env=self.env, cwd=cwd, stdout=stdout)
 
     def inventory(self) -> tuple[list[Item], str | None]:
 
@@ -371,11 +361,7 @@ class RcloneAdapter(Adapter):
             rows = json.loads(result.stdout)
         except ValueError as e:
             raise DrillError("Could not parse rclone lsjson output") from e
-        items = [
-            Item(norm_path(str(row["Path"])), int(row.get("Size", 0)), _parse_time(row.get("ModTime")))
-            for row in rows
-            if row.get("IsDir") is False
-        ]
+        items = [Item(norm_path(str(row["Path"])), int(row.get("Size", 0)), _parse_time(row.get("ModTime"))) for row in rows if row.get("IsDir") is False]
         return items, None
 
     def hash_path(self, path: str) -> str:
@@ -427,14 +413,7 @@ class CommandAdapter(Adapter):
         run_process(nice_prefix() + argv, timeout=self.timeout, env=self.env)
 
 
-ADAPTERS: dict[str, Any] = {
-    "dir": DirAdapter,
-    "tar": TarAdapter,
-    "restic": ResticAdapter,
-    "borg": BorgAdapter,
-    "rclone": RcloneAdapter,
-    "command": CommandAdapter,
-}
+ADAPTERS: dict[str, Any] = {"dir": DirAdapter, "tar": TarAdapter, "restic": ResticAdapter, "borg": BorgAdapter, "rclone": RcloneAdapter, "command": CommandAdapter}
 
 
 def _parse_time(value: Any) -> float | None:
@@ -536,13 +515,7 @@ def write_inventory(adapter: Adapter, source_name: str, output: Path) -> dict[st
     items, snapshot = adapter.inventory()
     for item in items:
         item.sha256 = adapter.hash_path(item.path)
-    data = {
-        "format": "backup-validator-inventory-v1",
-        "source": source_name,
-        "snapshot": snapshot,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "files": [asdict(x) for x in items],
-    }
+    data = {"format": "backup-validator-inventory-v1", "source": source_name, "snapshot": snapshot, "created_at": datetime.now(timezone.utc).isoformat(), "files": [asdict(x) for x in items]}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     return data
@@ -551,8 +524,7 @@ def write_inventory(adapter: Adapter, source_name: str, output: Path) -> dict[st
 def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
 
     try:
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        pass
     except ImportError as e:
         raise DrillError("Signing requires: pip install cryptography") from e
 
@@ -573,17 +545,11 @@ def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
     if not isinstance(key, Ed25519PrivateKey):
         raise DrillError("Signing key is not an Ed25519 private key")
     payload = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
-    report["signature"] = {
-        "algorithm": "Ed25519",
-        "manifest_sha256": hashlib.sha256(payload).hexdigest(),
-        "signature_b64": __import__("base64").b64encode(key.sign(payload)).decode(),
-    }
+    report["signature"] = {"algorithm": "Ed25519", "manifest_sha256": hashlib.sha256(payload).hexdigest(), "signature_b64": __import__("base64").b64encode(key.sign(payload)).decode()}
     return report
 
 
-def do_drill(
-    drill: dict[str, Any], source: dict[str, Any], config_path: Path, *, json_output: bool, sign_key: Path | None
-) -> dict[str, Any]:
+def do_drill(drill: dict[str, Any], source: dict[str, Any], config_path: Path, *, json_output: bool, sign_key: Path | None) -> dict[str, Any]:
 
     limit = float(drill.get("max_minutes", 30)) * 60
     adapter = make_adapter(source, limit)
@@ -596,19 +562,7 @@ def do_drill(
     if not dest.is_absolute():
         dest = (config_path.parent / dest).resolve()
 
-    result: dict[str, Any] = {
-        "format": "backup-validator-report-v1",
-        "drill": drill["name"],
-        "source": source["name"],
-        "source_kind": source.get("kind"),
-        "started_at": datetime.now(timezone.utc).isoformat(),
-        "status": "failed",
-        "files_selected": 0,
-        "files_verified": 0,
-        "bytes_verified": 0,
-        "verification": drill.get("verify", ["exists", "sha256", "path"]),
-        "files": [],
-    }
+    result: dict[str, Any] = {"format": "backup-validator-report-v1", "drill": drill["name"], "source": source["name"], "source_kind": source.get("kind"), "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "files_selected": 0, "files_verified": 0, "bytes_verified": 0, "verification": drill.get("verify", ["exists", "sha256", "path"]), "files": []}
 
     try:
         all_items, snapshot = adapter.inventory()
@@ -632,12 +586,7 @@ def do_drill(
         mtime_tolerance = float(drill.get("mtime_tolerance_seconds", 300))
         for item in sample:
             target = disk_path(dest, item.path)
-            row: dict[str, Any] = {
-                "path": item.path,
-                "size_expected": item.size,
-                "size_restored": target.stat().st_size if target.is_file() else None,
-                "checks": {},
-            }
+            row: dict[str, Any] = {"path": item.path, "size_expected": item.size, "size_restored": target.stat().st_size if target.is_file() else None, "checks": {}}
             if "exists" in checks:
                 row["checks"]["exists"] = target.is_file()
             if "path" in checks:
@@ -665,10 +614,7 @@ def do_drill(
                 result["bytes_verified"] += int(row["size_restored"] or 0)
 
         result["status"] = "passed" if result["files_verified"] == result["files_selected"] else "failed"
-        result["summary"] = (
-            f"{result['files_verified']} of {result['files_in_scope']} files verified "
-            f"({result['sample_strategy']} sample)"
-        )
+        result["summary"] = (f"{result['files_verified']} of {result['files_in_scope']} files verified " f"({result['sample_strategy']} sample)")
     except Exception as e:
         result["error"] = str(e)
         result["status"] = "failed"
@@ -717,17 +663,7 @@ def main() -> int:
             adapter = make_adapter(source, 3600)
             output = args.output or inventory_path(args.source_name, config_path)
             data = write_inventory(adapter, args.source_name, output)
-            print(
-                json.dumps(
-                    {
-                        "source": args.source_name,
-                        "snapshot": data["snapshot"],
-                        "files": len(data["files"]),
-                        "inventory": str(output),
-                    },
-                    indent=2,
-                )
-            )
+            print(json.dumps({"source": args.source_name, "snapshot": data["snapshot"], "files": len(data["files"]), "inventory": str(output)}, indent=2))
             return 0
 
         selected = list(drills.values()) if not args.name else [drills[args.name]] if args.name in drills else []

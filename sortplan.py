@@ -96,21 +96,16 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 VERSION: int = 1
 DEFAULT_STATE = Path.home() / ".sortplan"
 CHUNK: int = 1024 * 1024
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-DATE_RE = re.compile(
-    r"(?<!\d)(?P<year>19\d{2}|20\d{2})[-_. ](?P<month>0?[1-9]|1[0-2])[-_. ](?P<day>0?[1-9]|[12]\d|3[01])(?!\d)"
-)
+DATE_RE = re.compile(r"(?<!\d)(?P<year>19\d{2}|20\d{2})[-_. ](?P<month>0?[1-9]|1[0-2])[-_. ](?P<day>0?[1-9]|[12]\d|3[01])(?!\d)")
 
 
 def absolute(path: str | Path) -> Path:
@@ -152,12 +147,7 @@ def fingerprint(path: Path) -> dict[str, Any]:
         raise ValueError(msg)
     sha = digest(path)
     after = path.lstat()
-    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    ):
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
         msg = f"file changed while hashing: {path}"
         raise RuntimeError(msg)
     return {"sha256": sha, "size": after.st_size, "mtime_ns": after.st_mtime_ns, "kind": kind}
@@ -167,9 +157,7 @@ def same_content(path: Path, item: Mapping[str, Any], *, mtime: bool = False) ->
     """Check kind, length and hash (and optionally mtime), returning false on IO errors."""
     try:
         info = fingerprint(path)
-        return all(info[k] == item[k] for k in ("kind", "size", "sha256")) and (
-            not mtime or info["mtime_ns"] == item["mtime_ns"]
-        )
+        return all(info[k] == item[k] for k in ("kind", "size", "sha256")) and (not mtime or info["mtime_ns"] == item["mtime_ns"])
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -189,17 +177,7 @@ def size_value(value: str | float) -> int:
         msg = f"invalid size: {value!r}"
         raise ValueError(msg)
     unit = (m.group(2) or "B").upper()
-    multipliers = {
-        "B": 1,
-        "KB": 1000,
-        "MB": 1000**2,
-        "GB": 1000**3,
-        "TB": 1000**4,
-        "KIB": 1024,
-        "MIB": 1024**2,
-        "GIB": 1024**3,
-        "TIB": 1024**4,
-    }
+    multipliers = {"B": 1, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3, "TB": 1000 ** 4, "KIB": 1024, "MIB": 1024 ** 2, "GIB": 1024 ** 3, "TIB": 1024 ** 4}
     return int(float(m.group(1)) * multipliers[unit])
 
 
@@ -221,12 +199,7 @@ def load_config(path: str | Path | None) -> dict[str, Any]:
         msg = "min_age_days must be nonnegative"
         raise ValueError(msg)
     for rule in rules:
-        if (
-            not isinstance(rule, dict)
-            or not isinstance(rule.get("name"), str)
-            or not isinstance(rule.get("dest"), str)
-            or not isinstance(rule.get("match"), dict)
-        ):
+        if (not isinstance(rule, dict) or not isinstance(rule.get("name"), str) or not isinstance(rule.get("dest"), str) or not isinstance(rule.get("match"), dict)):
             msg = "every rule requires name, dest and a match table"
             raise ValueError(msg)
         match = rule["match"]
@@ -350,11 +323,7 @@ def _metadata_worker(path: str, conn: Any) -> None:
                 pos = 10
                 while pos + 10 <= len(data):
                     key, rawlen = data[pos : pos + 4], data[pos + 4 : pos + 8]
-                    n = (
-                        int.from_bytes(rawlen, "big")
-                        if data[3] == 3
-                        else sum((b & 127) << (7 * (3 - i)) for i, b in enumerate(rawlen))
-                    )
+                    n = (int.from_bytes(rawlen, "big") if data[3] == 3 else sum((b & 127) << (7 * (3 - i)) for i, b in enumerate(rawlen)))
                     if not n or n > len(data) - pos - 10:
                         break
                     raw = data[pos + 10 : pos + 10 + n]
@@ -379,19 +348,7 @@ def metadata(path: Path, budget_ms: int) -> tuple[dict[str, str], str]:
     Process launch/cleanup has overhead outside the wait; OS scheduling cannot
     guarantee a strict end-to-end deadline on a stalled filesystem.
     """
-    if budget_ms <= 0 or path.suffix.lower() not in (
-        ".pdf",
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".tif",
-        ".tiff",
-        ".webp",
-        ".docx",
-        ".xlsx",
-        ".pptx",
-        ".mp3",
-    ):
+    if budget_ms <= 0 or path.suffix.lower() not in (".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".docx", ".xlsx", ".pptx", ".mp3"):
         return {}, "not inspected"
 
     ctx = mp.get_context("spawn")
@@ -454,9 +411,7 @@ def classify(path: Path, config: Mapping[str, Any], budget_ms: int) -> dict[str,
         groups: dict[str, str] = {}
         if "glob" in match and not any(fnmatch.fnmatchcase(path.name, p) for p in _values(match["glob"])):
             continue
-        if "ext" in match and path.suffix.lower().lstrip(".") not in [
-            x.lower().lstrip(".") for x in _values(match["ext"])
-        ]:
+        if "ext" in match and path.suffix.lower().lstrip(".") not in [x.lower().lstrip(".") for x in _values(match["ext"])]:
             continue
         if "min_size" in match and info.st_size < size_value(match["min_size"]):
             continue
@@ -501,16 +456,7 @@ def classify(path: Path, config: Mapping[str, Any], budget_ms: int) -> dict[str,
         elif {"year", "month", "day"} - date.keys():
             date_source += " (missing fields from mtime)"
         date = {"year": f"{fallback.year:04d}", "month": f"{fallback.month:02d}", "day": f"{fallback.day:02d}", **date}
-        return {
-            "rule": rule["name"],
-            "dest_template": rule["dest"],
-            "groups": groups,
-            "date": date,
-            "date_source": date_source,
-            "mime": mime,
-            "inspection": meta_status,
-            "matched": dict(match),
-        }
+        return {"rule": rule["name"], "dest_template": rule["dest"], "groups": groups, "date": date, "date_source": date_source, "mime": mime, "inspection": meta_status, "matched": dict(match)}
     return {"rule": None, "groups": {}, "reason": "no matching rule", "mime": mime, "inspection": meta_status}
 
 
@@ -630,18 +576,7 @@ def sync_dir(path: Path) -> None:
         pass
 
 
-def build_plan(
-    root: str | Path,
-    config: Mapping[str, Any],
-    *,
-    state: str | Path = DEFAULT_STATE,
-    recursive: bool = False,
-    follow_symlinks: bool = False,
-    keep: str = "oldest",
-    budget_ms: int = 200,
-    dedupe_only: bool = False,
-    now: float | None = None,
-) -> dict[str, Any]:
+def build_plan(root: str | Path, config: Mapping[str, Any], *, state: str | Path = DEFAULT_STATE, recursive: bool = False, follow_symlinks: bool = False, keep: str = "oldest", budget_ms: int = 200, dedupe_only: bool = False, now: float | None = None) -> dict[str, Any]:
     """Create and persist a plan; source and destination file bytes are untouched.
 
     Hashes every eligible regular file to identify duplicate groups and validate
@@ -689,11 +624,7 @@ def build_plan(
         else:
             key = lambda x: (len(Path(x["path"]).relative_to(root).parts), x["path"])
         ordered = sorted(members, key=key)
-        duplicates.append({
-            "keep": ordered[0]["path"],
-            "copies": [x["path"] for x in ordered[1:]],
-            "reclaimable_bytes": sum(x["size"] for x in ordered[1:]),
-        })
+        duplicates.append({"keep": ordered[0]["path"], "copies": [x["path"] for x in ordered[1:]], "reclaimable_bytes": sum(x["size"] for x in ordered[1:])})
         dupe_paths.update(x["path"] for x in ordered[1:])
     reserved: set[str] = set()
     moves: list[dict[str, Any]] = []
@@ -720,30 +651,10 @@ def build_plan(
             if chosen is None:
                 unsorted.append({"path": str(path), "reason": "destination collision (skip)"})
                 continue
-            moves.append({
-                "src": str(path),
-                "dst": str(chosen),
-                **{k: f[k] for k in ("sha256", "size", "mtime_ns", "kind")},
-                "rule": reason["rule"],
-                "details": reason,
-                "conflict": str(chosen) != str(target),
-            })
+            moves.append({"src": str(path), "dst": str(chosen), **{k: f[k] for k in ("sha256", "size", "mtime_ns", "kind")}, "rule": reason["rule"], "details": reason, "conflict": str(chosen) != str(target)})
         except (OSError, ValueError, RuntimeError) as exc:
             unsorted.append({"path": str(path), "reason": str(exc)})
-    result: dict[str, Any] = {
-        "version": VERSION,
-        "id": plan_id,
-        "created": utc_now(),
-        "root": str(root),
-        "state_dir": str(state),
-        "moves": moves,
-        "duplicates": duplicates,
-        "unsorted": unsorted,
-        "skipped": skipped,
-        "keep": keep,
-        "recursive": recursive,
-        "follow_symlinks": follow_symlinks,
-    }
+    result: dict[str, Any] = {"version": VERSION, "id": plan_id, "created": utc_now(), "root": str(root), "state_dir": str(state), "moves": moves, "duplicates": duplicates, "unsorted": unsorted, "skipped": skipped, "keep": keep, "recursive": recursive, "follow_symlinks": follow_symlinks}
     plan_path = state / "plans" / (plan_id + ".json")
     result["plan_path"] = str(plan_path)
     _atomic_json(plan_path, result)
@@ -897,16 +808,7 @@ def _apply_plan_unlocked(plan_path: str | Path, *, yes: bool = False, fail_after
     os.fsync(fd)
     os.close(fd)
     sync_dir(journal.parent)
-    append_record(
-        journal,
-        {
-            "ts": utc_now(),
-            "op": "begin",
-            "plan_id": plan_id,
-            "plan_path": str(absolute(plan_path)),
-            "started_ns": time.time_ns(),
-        },
-    )
+    append_record(journal, {"ts": utc_now(), "op": "begin", "plan_id": plan_id, "plan_path": str(absolute(plan_path)), "started_ns": time.time_ns()})
     completed = 0
     errors: list[dict[str, str]] = []
     if fail_after is not None and fail_after <= 0:
@@ -928,15 +830,7 @@ def _apply_plan_unlocked(plan_path: str | Path, *, yes: bool = False, fail_after
         except OSError as exc:
             errors.append({"src": str(src), "error": str(exc)})
             continue
-        record = {
-            "ts": utc_now(),
-            "op": "move",
-            "index": i,
-            "src": str(src),
-            "dst": str(dst),
-            **{k: item[k] for k in ("sha256", "size", "mtime_ns", "kind", "rule")},
-            "conflict": item.get("conflict", False),
-        }
+        record = {"ts": utc_now(), "op": "move", "index": i, "src": str(src), "dst": str(dst), **{k: item[k] for k in ("sha256", "size", "mtime_ns", "kind", "rule")}, "conflict": item.get("conflict", False)}
         append_record(journal, record)  # write-ahead, durable before move
         try:
             move_noreplace(src, dst, item)
@@ -984,9 +878,7 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
         if not same_content(dst, item):
             errors.append({"src": str(src), "error": "destination modified; refusing to undo"})
             continue
-        append_record(
-            journal, {"ts": utc_now(), "op": "undo_intent", "index": item["index"], "src": str(dst), "dst": str(src)}
-        )
+        append_record(journal, {"ts": utc_now(), "op": "undo_intent", "index": item["index"], "src": str(dst), "dst": str(src)})
         try:
             # Use the destination's current mtime for safe move verification, then restore original.
             current = dict(item)
@@ -1007,9 +899,7 @@ def _undo_plan_unlocked(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> d
                 sync_dir(folder.parent)
             except OSError:
                 pass  # nonempty, already gone, or inaccessible: never force-remove
-    append_record(
-        journal, {"ts": utc_now(), "op": "undo_end", "restored": restored, "already": already, "errors": errors}
-    )
+    append_record(journal, {"ts": utc_now(), "op": "undo_end", "restored": restored, "already": already, "errors": errors})
     return {"plan_id": plan_id, "restored": restored, "already": already, "errors": errors}
 
 
@@ -1074,9 +964,7 @@ def print_plan(plan: Mapping[str, Any]) -> None:
     print(f"WOULD MOVE ({len(plan['moves'])} files, {sum(m['size'] for m in plan['moves'])} bytes)")
     for m in plan["moves"]:
         print(f"  {m['dst']!r} <- {m['src']!r} [{m['rule']}; date={m['details'].get('date_source')}]")
-    print(
-        f"DUPLICATES ({len(plan['duplicates'])} groups; {sum(d['reclaimable_bytes'] for d in plan['duplicates'])} bytes in extra copies; quarantined, not reclaimed)"
-    )
+    print(f"DUPLICATES ({len(plan['duplicates'])} groups; {sum(d['reclaimable_bytes'] for d in plan['duplicates'])} bytes in extra copies; quarantined, not reclaimed)")
     for d in plan["duplicates"]:
         print(f"  keep {d['keep']!r}; quarantine {d['copies']!r}")
     print(f"UNSORTED ({len(plan['unsorted'])}); SKIPPED ({len(plan['skipped'])})")
@@ -1096,14 +984,8 @@ def make_parser() -> argparse.ArgumentParser:
 
     def scan_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--config", help="TOML config")
-        p.add_argument(
-            "--recursive", action="store_true", help="scan subdirectories, never traverse directory symlinks"
-        )
-        p.add_argument(
-            "--follow-symlinks",
-            action="store_true",
-            help="inspect file symlinks and move the link itself, never its target",
-        )
+        p.add_argument("--recursive", action="store_true", help="scan subdirectories, never traverse directory symlinks")
+        p.add_argument("--follow-symlinks", action="store_true", help="inspect file symlinks and move the link itself, never its target")
         p.add_argument("--keep", choices=("oldest", "newest", "shallowest"), default="oldest")
         p.add_argument("--max-inspect-ms", type=int, default=200, help="metadata worker timeout; 0 disables metadata")
         p.add_argument("--json", action="store_true", help="print machine-readable result")
@@ -1111,14 +993,10 @@ def make_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("plan", help="create a persistent dry-run plan")
-    sub_0.add_argument(
-        "roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)"
-    )
+    sub_0.add_argument("roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)")
     scan_args(sub_0)
     sub_1 = subparsers.add_parser("dedupe", help="plan duplicate quarantine (does not move anything)")
-    sub_1.add_argument(
-        "roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)"
-    )
+    sub_1.add_argument("roots", nargs="*", metavar="ROOT", default=["."], help="scan roots (default: .; overrides general.root)")
     sub_1.add_argument("--by", choices=["content"], default="content")
     scan_args(sub_1)
     sub_2 = subparsers.add_parser("apply", help="execute a plan with a durable undo journal")
@@ -1144,16 +1022,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command in ("plan", "dedupe"):
             config = load_config(args.config)
             for root in args.roots:
-                plan = build_plan(
-                    root,
-                    config,
-                    state=args.state_dir,
-                    recursive=args.recursive,
-                    follow_symlinks=args.follow_symlinks,
-                    keep=args.keep,
-                    budget_ms=args.max_inspect_ms,
-                    dedupe_only=args.command == "dedupe",
-                )
+                plan = build_plan(root, config, state=args.state_dir, recursive=args.recursive, follow_symlinks=args.follow_symlinks, keep=args.keep, budget_ms=args.max_inspect_ms, dedupe_only=args.command == "dedupe")
                 if args.json:
                     print(json.dumps(plan, indent=2, ensure_ascii=True))
                 else:

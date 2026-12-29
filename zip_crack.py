@@ -16,13 +16,10 @@ import zipfile
 import zlib
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 DEFAULT_BATCH_SIZE: Final[int] = 2000
 DEFAULT_UPDATE_INTERVAL: Final[float] = 5.0
@@ -94,13 +91,7 @@ def count_lines(path: Path) -> int:
     return count
 
 
-def brute_force_zip(
-    zip_path: Path,
-    wordlist_path: Path,
-    num_processes: int | None = None,
-    batch_size: int = DEFAULT_BATCH_SIZE,
-    update_interval: float = DEFAULT_UPDATE_INTERVAL,
-) -> CrackResult:
+def brute_force_zip(zip_path: Path, wordlist_path: Path, num_processes: int | None = None, batch_size: int = DEFAULT_BATCH_SIZE, update_interval: float = DEFAULT_UPDATE_INTERVAL) -> CrackResult:
 
     if not zip_path.exists():
         print(f"❌ Error: Zip file not found: {zip_path}")
@@ -140,10 +131,7 @@ def brute_force_zip(
                     progress = result.tested_count / total_passwords * 40 if total_passwords > 0 else 0
                     elapsed = current_time - result.start_time
                     pps = result.tested_count / elapsed if elapsed > 0 else 0
-                    print(
-                        f"Progress: {progress:6.2f}% | Tested: {result.tested_count:10,} | Speed: {pps:8.1f} p/s | Elapsed: {format_duration(elapsed)}",
-                        end="\r",
-                    )
+                    print(f"Progress: {progress:6.2f}% | Tested: {result.tested_count:10,} | Speed: {pps:8.1f} p/s | Elapsed: {format_duration(elapsed)}", end="\r")
                     last_update = current_time
     except KeyboardInterrupt:
         print("\n\n⚠️  Interrupted by user.")
@@ -168,22 +156,11 @@ def brute_force_zip(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Optimized Zip Brute-Forcer for Python 3.11+")
-    parser.add_argument(
-        "zip_file",
-        nargs="*",
-        type=Path,
-        help="Path(s) to the protected zip file(s); directories are scanned recursively (default: current directory)",
-    )
-    parser.add_argument(
-        "-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist"
-    )
-    parser.add_argument(
-        "-p", "--processes", type=int, default=None, help="Number of parallel processes (default: CPU count)"
-    )
+    parser.add_argument("zip_file", nargs="*", type=Path, help="Path(s) to the protected zip file(s); directories are scanned recursively (default: current directory)")
+    parser.add_argument("-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist")
+    parser.add_argument("-p", "--processes", type=int, default=None, help="Number of parallel processes (default: CPU count)")
     parser.add_argument("-b", "--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Passwords per worker batch")
-    parser.add_argument(
-        "-i", "--interval", type=float, default=DEFAULT_UPDATE_INTERVAL, help="Status update interval in seconds"
-    )
+    parser.add_argument("-i", "--interval", type=float, default=DEFAULT_UPDATE_INTERVAL, help="Status update interval in seconds")
     return parser
 
 
@@ -216,13 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
     for zip_path in zip_files:
         try:
-            result: CrackResult = brute_force_zip(
-                zip_path,
-                args.wordlist,
-                num_processes=args.processes,
-                batch_size=args.batch_size,
-                update_interval=args.interval,
-            )
+            result: CrackResult = brute_force_zip(zip_path, args.wordlist, num_processes=args.processes, batch_size=args.batch_size, update_interval=args.interval)
             if not result.success:
                 exit_code = 1
         except Exception as e:

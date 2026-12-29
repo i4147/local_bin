@@ -21,6 +21,7 @@ import token
 import tokenize
 from typing import NamedTuple
 import warnings
+# fmt: off
 
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")
@@ -138,11 +139,7 @@ def scan(source: str, lines: list[str], strip_all: bool) -> tuple[list[tuple[int
                 continue
             text = tok.string
             standalone = not lines[row - 1][:col].strip()
-            if (
-                (row == 1 and col == 0 and text.startswith("#!"))
-                or (row <= 2 and standalone and COOKIE.match(text))
-                or KEEP.match(text)
-            ):
+            if ((row == 1 and col == 0 and text.startswith("#!")) or (row <= 2 and standalone and COOKIE.match(text)) or KEEP.match(text)):
                 flush()
             elif not standalone:
                 flush()
@@ -388,10 +385,7 @@ def row(done: int, total: int, result: Result, width: int) -> None:
     name = display(TARGETS[result.index].path)
     if len(name) > room:
         name = name[: room - 1] + "…"
-    say(
-        f"{paint(counter, '2', COLOR_ERR)} {name:<{room}} "
-        f"{paint(f'{value:>10}', '32' if result.removed else '2', COLOR_ERR)}"
-    )
+    say(f"{paint(counter, '2', COLOR_ERR)} {name:<{room}} " f"{paint(f'{value:>10}', '32' if result.removed else '2', COLOR_ERR)}")
 
 
 def results(workers: int) -> Iterator[Result]:
@@ -443,10 +437,7 @@ def run(roots: Sequence[str]) -> int:
         for result in sorted(failures):
             say(f"  {os.path.relpath(TARGETS[result.index].path)!r}: {result.error}", "31")
     verb = "Would free" if OPTIONS.dry_run else "Freed"
-    summary = (
-        f"{verb} {saved:,} net bytes ({saved / size if size else 0:.1%}) across "
-        f"{changed:,}/{total:,} files, {len(failures)} failed, {time.perf_counter() - started:.2f}s."
-    )
+    summary = (f"{verb} {saved:,} net bytes ({saved / size if size else 0:.1%}) across " f"{changed:,}/{total:,} files, {len(failures)} failed, {time.perf_counter() - started:.2f}s.")
     if OPTIONS.dry_run:
         summary += "  [dry run: nothing written]"
     say(summary, "1")
@@ -463,21 +454,11 @@ def positive_int(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Remove comments, docstrings, bare strings and blank lines.")
     parser.add_argument("paths", nargs="*", metavar="PATH", help="Python files or directories; default: .")
-    parser.add_argument(
-        "-a",
-        "--all",
-        dest="strip_all",
-        action="store_true",
-        help="Also strip protected comments, shebangs, and coding cookies.",
-    )
+    parser.add_argument("-a", "--all", dest="strip_all", action="store_true", help="Also strip protected comments, shebangs, and coding cookies.")
     parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff.")
-    parser.add_argument(
-        "-n", "--dry-run", action="store_true", help="Validate without writing; combine with -d to preview."
-    )
+    parser.add_argument("-n", "--dry-run", action="store_true", help="Validate without writing; combine with -d to preview.")
     workers = default_workers()
-    parser.add_argument(
-        "-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers})."
-    )
+    parser.add_argument("-j", "--workers", type=positive_int, default=workers, help=f"Worker processes (default: {workers}).")
     return parser
 
 

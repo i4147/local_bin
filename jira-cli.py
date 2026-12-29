@@ -1,7 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""A lightweight, SQLite-backed Jira CLI."""
+"""
+A lightweight, SQLite-backed Jira CLI.
+
+"""
 
 from __future__ import annotations
+import keyring
 
 import argparse
 import base64
@@ -19,6 +23,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+# fmt: off
 
 SERVICE_NAME = "jira-cli"
 FIELDS = "summary,status,assignee,project,updated,description,comment"
@@ -168,8 +173,7 @@ class Store:
         raw = json.dumps(issue, ensure_ascii=False)
 
         with self.db:
-            self.db.execute(
-                """
+            self.db.execute("""
                 INSERT INTO issues
                     (key, project, summary, status, assignee, updated,
                      description, raw_json)
@@ -182,14 +186,10 @@ class Store:
                     updated=excluded.updated,
                     description=excluded.description,
                     raw_json=excluded.raw_json
-            """,
-                (key, project, summary, status, assignee, updated, description, raw),
-            )
+            """, (key, project, summary, status, assignee, updated, description, raw))
             if self.fts:
                 self.db.execute("DELETE FROM issue_fts WHERE key=?", (key,))
-                self.db.execute(
-                    "INSERT INTO issue_fts(key,summary,description) VALUES(?,?,?)", (key, summary, description)
-                )
+                self.db.execute("INSERT INTO issue_fts(key,summary,description) VALUES(?,?,?)", (key, summary, description))
 
         comment_field = fields.get("comment") or {}
         for comment in comment_field.get("comments", []):
@@ -203,8 +203,7 @@ class Store:
         updated = comment.get("updated") or comment.get("created") or ""
         raw = json.dumps(comment, ensure_ascii=False)
         with self.db:
-            self.db.execute(
-                """
+            self.db.execute("""
                 INSERT INTO comments(id,issue_key,body,updated,raw_json)
                 VALUES(?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET
@@ -212,25 +211,16 @@ class Store:
                     body=excluded.body,
                     updated=excluded.updated,
                     raw_json=excluded.raw_json
-            """,
-                (comment_id, issue_key, body, updated, raw),
-            )
+            """, (comment_id, issue_key, body, updated, raw))
             if self.fts:
-                self.db.execute(
-                    "DELETE FROM comment_fts WHERE rowid IN (SELECT rowid FROM comment_fts WHERE issue_key=?)",
-                    (issue_key,),
-                )
+                self.db.execute("DELETE FROM comment_fts WHERE rowid IN (SELECT rowid FROM comment_fts WHERE issue_key=?)", (issue_key,))
                 rows = self.db.execute("SELECT body FROM comments WHERE issue_key=?", (issue_key,)).fetchall()
-                self.db.executemany(
-                    "INSERT INTO comment_fts(issue_key,body) VALUES(?,?)", [(issue_key, row["body"]) for row in rows]
-                )
+                self.db.executemany("INSERT INTO comment_fts(issue_key,body) VALUES(?,?)", [(issue_key, row["body"]) for row in rows])
 
     def cached_issue(self, key: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM issues WHERE key=?", (key.upper(),)).fetchone()
 
-    def list_issues(
-        self, limit: int, project: str | None, status: str | None, assignee: str | None
-    ) -> list[sqlite3.Row]:
+    def list_issues(self, limit: int, project: str | None, status: str | None, assignee: str | None) -> list[sqlite3.Row]:
         sql = "SELECT * FROM issues WHERE 1=1"
         params: list[Any] = []
         if project:
@@ -250,43 +240,31 @@ class Store:
         if self.fts:
             phrase = '"' + query.replace('"', '""') + '"'
             try:
-                issues = self.db.execute(
-                    """
+                issues = self.db.execute("""
                     SELECT i.key, i.summary, snippet(issue_fts, 2, '', '', '…', 18) AS match
                     FROM issue_fts JOIN issues i ON i.key=issue_fts.key
                     WHERE issue_fts MATCH ? LIMIT ?
-                """,
-                    (phrase, limit),
-                ).fetchall()
-                comments = self.db.execute(
-                    """
+                """, (phrase, limit)).fetchall()
+                comments = self.db.execute("""
                     SELECT issue_key AS key, '' AS summary,
                            snippet(comment_fts, 1, '', '', '…', 18) AS match
                     FROM comment_fts WHERE comment_fts MATCH ? LIMIT ?
-                """,
-                    (phrase, limit),
-                ).fetchall()
+                """, (phrase, limit)).fetchall()
                 return [dict(row) for row in (*issues, *comments)]
             except sqlite3.OperationalError:
                 pass
 
         pattern = f"%{query}%"
-        issues = self.db.execute(
-            """
+        issues = self.db.execute("""
             SELECT key, summary, substr(description,1,160) AS match
             FROM issues
             WHERE summary LIKE ? OR description LIKE ?
             LIMIT ?
-        """,
-            (pattern, pattern, limit),
-        ).fetchall()
-        comments = self.db.execute(
-            """
+        """, (pattern, pattern, limit)).fetchall()
+        comments = self.db.execute("""
             SELECT issue_key AS key, '' AS summary, substr(body,1,160) AS match
             FROM comments WHERE body LIKE ? LIMIT ?
-        """,
-            (pattern, limit),
-        ).fetchall()
+        """, (pattern, limit)).fetchall()
         return [dict(row) for row in (*issues, *comments)]
 
 
@@ -300,7 +278,7 @@ class JiraClient:
             raise JiraError("Not logged in. Run: jira login --url URL --email EMAIL")
 
         try:
-            import keyring
+            pass
         except ImportError as exc:
             raise JiraError("The keyring package is required for credentials: python -m pip install keyring") from exc
 
@@ -309,21 +287,14 @@ class JiraClient:
         if not self.token:
             raise JiraError("No API token found in the OS keyring. Run jira login.")
 
-    def request(
-        self, method: str, path: str, *, params: dict[str, Any] | None = None, body: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    def request(self, method: str, path: str, *, params: dict[str, Any] | None = None, body: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}/rest/api/{self.version}/{path.lstrip('/')}"
         if params:
             url += "?" + urllib.parse.urlencode(params, doseq=True)
 
         user = self.email or "jira"
         credentials = base64.b64encode(f"{user}:{self.token}".encode("utf-8")).decode("ascii")
-        headers = {
-            "Authorization": f"Basic {credentials}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": "jira-cli/0.1",
-        }
+        headers = {"Authorization": f"Basic {credentials}", "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "jira-cli/0.1"}
         data = json.dumps(body).encode("utf-8") if body is not None else None
         retryable_read = method.upper() in {"GET", "HEAD"}
 
@@ -345,9 +316,7 @@ class JiraClient:
                         time.sleep(delay)
                         continue
                 detail = content[:1000]
-                raise JiraError(
-                    f"Jira API returned HTTP {exc.code} for {method} {path}" + (f": {detail}" if detail else "")
-                ) from exc
+                raise JiraError(f"Jira API returned HTTP {exc.code} for {method} {path}" + (f": {detail}" if detail else "")) from exc
             except (urllib.error.URLError, TimeoutError) as exc:
                 if retryable_read and attempt < 4:
                     time.sleep(min(30.0, 2**attempt))
@@ -369,17 +338,13 @@ class JiraClient:
                 body["nextPageToken"] = token
             return self.request("POST", "search/jql", body=body)
 
-        return self.request(
-            "GET", "search", params={"jql": jql, "startAt": start_at, "maxResults": 100, "fields": fields}
-        )
+        return self.request("GET", "search", params={"jql": jql, "startAt": start_at, "maxResults": 100, "fields": fields})
 
     def comments(self, key: str) -> list[dict[str, Any]]:
         comments: list[dict[str, Any]] = []
         start_at = 0
         while True:
-            page = self.request(
-                "GET", f"issue/{urllib.parse.quote(key)}/comment", params={"startAt": start_at, "maxResults": 100}
-            )
+            page = self.request("GET", f"issue/{urllib.parse.quote(key)}/comment", params={"startAt": start_at, "maxResults": 100})
             batch = page.get("comments", [])
             comments.extend(batch)
             start_at += len(batch)
@@ -400,7 +365,6 @@ class JiraClient:
 
 def keyring_module():
     try:
-        import keyring
 
         return keyring
     except ImportError as exc:
@@ -484,10 +448,7 @@ def print_issues(rows: list[sqlite3.Row], output_format: str) -> None:
         print("| Key | Status | Summary | Assignee | Updated |")
         print("| --- | --- | --- | --- | --- |")
         for item in items:
-            cells = [
-                str(item.get(k) or "").replace("|", "\\|").replace("\n", " ")
-                for k in ("key", "status", "summary", "assignee", "updated")
-            ]
+            cells = [str(item.get(k) or "").replace("|", "\\|").replace("\n", " ") for k in ("key", "status", "summary", "assignee", "updated")]
             print("| " + " | ".join(cells) + " |")
     else:
         for item in items:
@@ -585,19 +546,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise JiraError("Invalid Jira issue key.")
             request_id = str(uuid.uuid4())
             with store.db:
-                store.db.execute(
-                    """
+                store.db.execute("""
                     INSERT INTO queue(issue_key,kind,payload,request_id,queued_at)
                     VALUES(?,?,?,?,?)
-                """,
-                    (
-                        args.key.upper(),
-                        "comment",
-                        json.dumps({"text": args.text}, ensure_ascii=False),
-                        request_id,
-                        timestamp(utc_now()),
-                    ),
-                )
+                """, (args.key.upper(), "comment", json.dumps({"text": args.text}, ensure_ascii=False), request_id, timestamp(utc_now())))
             print(f"Comment queued for {args.key.upper()} ({request_id}).")
             return 0
 

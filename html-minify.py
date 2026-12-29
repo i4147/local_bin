@@ -17,13 +17,10 @@ from typing import NamedTuple
 
 from dh import get_files, runcmd
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 
 class FileResult(NamedTuple):
@@ -47,23 +44,7 @@ def minify_file(job: tuple[str, str]) -> FileResult:
         return FileResult(path, None, None, 1, str(error))
 
     try:
-        returncode, txt, err = runcmd(
-            [
-                binary,
-                "--allow-noncompliant-unquoted-attribute-values",
-                "--allow-optimal-entities",
-                "--allow-removing-spaces-between-attributes",
-                "--minify-css",
-                "--minify-js",
-                "--minify-doctype",
-                "--remove-bangs",
-                "--remove-processing-instructions",
-                "--preserve-brace-template-syntax",
-                "--preserve-chevron-percent-template-syntax",
-                str(path),
-            ],
-            show_output=False,
-        )
+        returncode, txt, err = runcmd([binary, "--allow-noncompliant-unquoted-attribute-values", "--allow-optimal-entities", "--allow-removing-spaces-between-attributes", "--minify-css", "--minify-js", "--minify-doctype", "--remove-bangs", "--remove-processing-instructions", "--preserve-brace-template-syntax", "--preserve-chevron-percent-template-syntax", str(path)], show_output=False)
     except OSError as error:
         return FileResult(path, before, None, 1, str(error))
 
@@ -138,15 +119,9 @@ def collect_files(paths: list[str]) -> list[Path]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Minify HTML files in the current directory in place.")
-    parser.add_argument(
-        "-b", "--binary", default="min-html", help="min-html executable name or path (default: min-html)"
-    )
-    parser.add_argument(
-        "-j", "--workers", type=int, default=max(1, os.cpu_count() or 1), help="number of files to process concurrently"
-    )
-    parser.add_argument(
-        "paths", nargs="*", help="files or directories to process (default: current directory, recursive)"
-    )
+    parser.add_argument("-b", "--binary", default="min-html", help="min-html executable name or path (default: min-html)")
+    parser.add_argument("-j", "--workers", type=int, default=max(1, os.cpu_count() or 1), help="number of files to process concurrently")
+    parser.add_argument("paths", nargs="*", help="files or directories to process (default: current directory, recursive)")
     return parser
 
 

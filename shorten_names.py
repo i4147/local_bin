@@ -93,13 +93,10 @@ from typing import TypeVar
 from dh import atomic_write
 import libcst as cst
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 _DeclT = TypeVar("_DeclT", cst.Global, cst.Nonlocal)
 from libcst.helpers import get_full_name_for_node
@@ -457,15 +454,7 @@ class _Analyzer(cst.CSTVisitor):
                 self.f.import_qnames.add(dotted.split(".")[0])
             if not bound:
                 continue
-            record = _AliasRecord(
-                node_id=id(node),
-                index=index,
-                binding=bound,
-                asname=asname,
-                source_name=dotted,
-                target=None,
-                module_ref=True,
-            )
+            record = _AliasRecord(node_id=id(node), index=index, binding=bound, asname=asname, source_name=dotted, target=None, module_ref=True)
             self.f.aliases.append(record)
             self.f.bindings_by_name.setdefault(bound, []).append(record)
             self.f.module_slot_names.add(bound)
@@ -497,9 +486,7 @@ class _Analyzer(cst.CSTVisitor):
             if isinstance(alias, cst.ImportStar):
                 self.f.has_star_import = True
                 continue
-            source_name = (
-                alias.name.value if isinstance(alias.name, cst.Name) else (get_full_name_for_node(alias.name) or "")
-            )
+            source_name = (alias.name.value if isinstance(alias.name, cst.Name) else (get_full_name_for_node(alias.name) or ""))
             asname = alias.asname.name.value if alias.asname and isinstance(alias.asname.name, cst.Name) else None
             binding = asname or source_name
             self.f.identifiers.update(n for n in (source_name, asname) if n)
@@ -509,16 +496,7 @@ class _Analyzer(cst.CSTVisitor):
             if scope is not None and isinstance(alias.name, cst.Name):
                 with contextlib.suppress(KeyError):
                     binding_qnames = {q.name for q in scope.get_qualified_names_for(alias.name)}
-            record = _AliasRecord(
-                node_id=id(node),
-                index=index,
-                binding=binding,
-                asname=asname,
-                source_name=source_name,
-                target=target_primary,
-                module_ref=module_ref,
-                binding_qnames=binding_qnames,
-            )
+            record = _AliasRecord(node_id=id(node), index=index, binding=binding, asname=asname, source_name=source_name, target=target_primary, module_ref=module_ref, binding_qnames=binding_qnames)
             self.f.aliases.append(record)
             self.f.bindings_by_name.setdefault(binding, []).append(record)
             self.f.module_slot_names.add(binding)
@@ -707,18 +685,7 @@ class _Plan:
         facts = self.facts.get(module_name)
         if facts is None:
             return name  # target module was skipped (e.g. parse failure)
-        if (
-            _protected(name)
-            or name in RESERVED
-            or name in facts.import_qnames
-            or name in facts.empty_names
-            or name in facts.keep_names
-            or name in facts.ambiguous_qnames
-            or facts.reflects
-            or facts.has_star_import
-            or name in self.frozen_module
-            or (module_name, name) in self.force_keep
-        ):
+        if (_protected(name) or name in RESERVED or name in facts.import_qnames or name in facts.empty_names or name in facts.keep_names or name in facts.ambiguous_qnames or facts.reflects or facts.has_star_import or name in self.frozen_module or (module_name, name) in self.force_keep):
             return name
         record = _follow_binding(facts, name)
         if record is not None and record.target is not None:
@@ -778,14 +745,7 @@ class _Plan:
         local_gen = _short_names(local_taken)
         for qname in sorted(facts.local_qnames, key=lambda q: (-facts.qname_counts[q], q)):
             name = qname.rsplit(".", 1)[-1]
-            if (
-                qname in facts.ambiguous_qnames
-                or name in facts.empty_names
-                or name in facts.keep_names
-                or name in self.frozen_kwargs
-                or _protected(name)
-                or name in RESERVED
-            ):
+            if (qname in facts.ambiguous_qnames or name in facts.empty_names or name in facts.keep_names or name in self.frozen_kwargs or _protected(name) or name in RESERVED):
                 continue
             new_name = next(local_gen)
             local_taken.add(new_name)
@@ -979,13 +939,7 @@ def shorten_names(path: str | Path, backup: bool = True, *, dry_run: bool = Fals
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Shorten identifier names in a Python file or package.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        default=["."],
-        metavar="PATH",
-        help="a .py file or a package directory (default: current directory, recursive)",
-    )
+    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="a .py file or a package directory (default: current directory, recursive)")
     parser.add_argument("--no-backup", action="store_true", help="do not write .bak files")
     parser.add_argument("--dry-run", action="store_true", help="analyze only, write nothing")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file output")

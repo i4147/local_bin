@@ -48,6 +48,7 @@ from loguru import logger
 from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+# fmt: off
 
 _msgpack: Any
 try:
@@ -84,87 +85,16 @@ EXIT_INVALID: int = 3
 EXIT_NETWORK: int = 4
 EXIT_INTERNAL: int = 5
 
-CONFUSABLE_AFFIXES: tuple[str, ...] = (
-    "py-",
-    "python-",
-    "py",
-    "-py",
-    "-cli",
-    "-tool",
-    "-lib",
-    "-kit",
-    "-utils",
-    "-dev",
-    "-core",
-    "get-",
-    "-next",
-    "-ng",
-    "-alt",
-)
+CONFUSABLE_AFFIXES: tuple[str, ...] = ("py-", "python-", "py", "-py", "-cli", "-tool", "-lib", "-kit", "-utils", "-dev", "-core", "get-", "-next", "-ng", "-alt")
 
 RECOMMEND_PREFIXES: tuple[str, ...] = ("py-", "python-", "get-")
-RECOMMEND_SUFFIXES: tuple[str, ...] = (
-    "-cli",
-    "-tool",
-    "-lib",
-    "-kit",
-    "-utils",
-    "-dev",
-    "-core",
-    "-next",
-    "-ng",
-    "-alt",
-    "-lite",
-    "-mini",
-    "-py",
-    "2",
-    "3",
-)
+RECOMMEND_SUFFIXES: tuple[str, ...] = ("-cli", "-tool", "-lib", "-kit", "-utils", "-dev", "-core", "-next", "-ng", "-alt", "-lite", "-mini", "-py", "2", "3")
 
-SYNONYMS: dict[str, tuple[str, ...]] = {
-    "fs": ("filesystem",),
-    "walk": ("traverse", "scan", "iter"),
-    "dir": ("directory",),
-    "pkg": ("package",),
-    "cfg": ("config",),
-    "util": ("utils",),
-    "db": ("database",),
-}
+SYNONYMS: dict[str, tuple[str, ...]] = {"fs": ("filesystem",), "walk": ("traverse", "scan", "iter"), "dir": ("directory",), "pkg": ("package",), "cfg": ("config",), "util": ("utils",), "db": ("database",)}
 
-KNOWN_BRANDS: frozenset[str] = frozenset({
-    "requests",
-    "numpy",
-    "pandas",
-    "django",
-    "flask",
-    "fastapi",
-    "sqlalchemy",
-    "pillow",
-    "pytest",
-    "click",
-    "typer",
-    "httpx",
-    "pydantic",
-    "matplotlib",
-    "scipy",
-    "tensorflow",
-    "torch",
-    "google",
-    "microsoft",
-    "apple",
-    "amazon",
-    "facebook",
-    "twitter",
-})
+KNOWN_BRANDS: frozenset[str] = frozenset({"requests", "numpy", "pandas", "django", "flask", "fastapi", "sqlalchemy", "pillow", "pytest", "click", "typer", "httpx", "pydantic", "matplotlib", "scipy", "tensorflow", "torch", "google", "microsoft", "apple", "amazon", "facebook", "twitter"})
 
-STRATEGY_RANK: dict[str, int] = {
-    "separator": 0,
-    "suffix": 1,
-    "prefix": 2,
-    "synonym": 3,
-    "reversal": 3,
-    "abbreviation": 4,
-}
+STRATEGY_RANK: dict[str, int] = {"separator": 0, "suffix": 1, "prefix": 2, "synonym": 3, "reversal": 3, "abbreviation": 4}
 MAX_CANDIDATES: int = 2000
 
 # --------------------------------------------------------------------------
@@ -206,15 +136,7 @@ class Match:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
-        return {
-            "name": self.name,
-            "normalized": self.normalized,
-            "reason": self.reason,
-            "distance": self.distance,
-            "summary": self.summary,
-            "version": self.version,
-            "origin": self.origin,
-        }
+        return {"name": self.name, "normalized": self.normalized, "reason": self.reason, "distance": self.distance, "summary": self.summary, "version": self.version, "origin": self.origin}
 
 
 @dataclass
@@ -229,13 +151,7 @@ class Recommendation:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
-        return {
-            "name": self.name,
-            "normalized": self.normalized,
-            "strategy": self.strategy,
-            "score": self.score,
-            "verified_offline": self.verified_offline,
-        }
+        return {"name": self.name, "normalized": self.normalized, "strategy": self.strategy, "score": self.score, "verified_offline": self.verified_offline}
 
 
 @dataclass
@@ -254,18 +170,7 @@ class CheckResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "query": self.query,
-            "normalized": self.normalized,
-            "status": self.status.value,
-            "source": self.source,
-            "used_local_index": self.used_local_index,
-            "warnings": list(self.warnings),
-            "matches": [m.to_dict() for m in self.matches],
-            "recommendations": [r.to_dict() for r in self.recommendations],
-            "errors": list(self.errors),
-        }
+        return {"schema_version": SCHEMA_VERSION, "query": self.query, "normalized": self.normalized, "status": self.status.value, "source": self.source, "used_local_index": self.used_local_index, "warnings": list(self.warnings), "matches": [m.to_dict() for m in self.matches], "recommendations": [r.to_dict() for r in self.recommendations], "errors": list(self.errors)}
 
 
 @dataclass(frozen=True)
@@ -293,16 +198,7 @@ class IndexStats:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dict."""
-        return {
-            "source_path": self.source_path,
-            "file_size": self.file_size,
-            "sha256": self.sha256,
-            "entry_count": self.entry_count,
-            "cache_path": self.cache_path,
-            "load_time_ms": round(self.load_time_ms, 2),
-            "available": self.available,
-            "error": self.error,
-        }
+        return {"source_path": self.source_path, "file_size": self.file_size, "sha256": self.sha256, "entry_count": self.entry_count, "cache_path": self.cache_path, "load_time_ms": round(self.load_time_ms, 2), "available": self.available, "error": self.error}
 
 
 # --------------------------------------------------------------------------
@@ -347,10 +243,7 @@ def validate(name: str) -> None:
     if len(name) > MAX_NAME_LENGTH:
         raise InvalidNameError(f"package name is {len(name)} characters; PyPI allows at most {MAX_NAME_LENGTH}")
     if _NAME_RE.fullmatch(name) is None:
-        raise InvalidNameError(
-            f"invalid package name {name!r}: names must start and end with a letter "
-            "or digit and may only contain letters, digits, '-', '_' and '.'"
-        )
+        raise InvalidNameError(f"invalid package name {name!r}: names must start and end with a letter " "or digit and may only contain letters, digits, '-', '_' and '.'")
 
 
 def warnings_for(normalized_name: str) -> list[str]:
@@ -391,9 +284,7 @@ def reason_for(query: str, candidate: str, distance: int, config: SimilarityConf
     return f"edit distance {distance}"
 
 
-def _length_filtered(
-    query: str, names: Sequence[str], distance: int, buckets: dict[int, list[str]] | None = None
-) -> list[str]:
+def _length_filtered(query: str, names: Sequence[str], distance: int, buckets: dict[int, list[str]] | None = None) -> list[str]:
     if buckets is not None:
         pool: list[str] = []
         for length in range(max(0, len(query) - distance), len(query) + distance + 1):
@@ -402,16 +293,7 @@ def _length_filtered(
     return [n for n in names if abs(len(n) - len(query)) <= distance]
 
 
-def find_similar(
-    query: str,
-    names_list: Sequence[str],
-    names_set: set[str],
-    config: SimilarityConfig,
-    *,
-    origin: str = "local index (piwheels)",
-    limit: int = 50,
-    length_buckets: dict[int, list[str]] | None = None,
-) -> list[Match]:
+def find_similar(query: str, names_list: Sequence[str], names_set: set[str], config: SimilarityConfig, *, origin: str = "local index (piwheels)", limit: int = 50, length_buckets: dict[int, list[str]] | None = None) -> list[Match]:
     """Find similar."""
     found: dict[str, Match] = {}
 
@@ -419,13 +301,7 @@ def find_similar(
         if candidate in found:
             return
         d = Levenshtein.distance(query, candidate)
-        found[candidate] = Match(
-            name=candidate,
-            normalized=candidate,
-            reason=reason_for(query, candidate, d, config),
-            distance=d,
-            origin=origin,
-        )
+        found[candidate] = Match(name=candidate, normalized=candidate, reason=reason_for(query, candidate, d, config), distance=d, origin=origin)
 
     pool = _length_filtered(query, names_list, config.distance, length_buckets)
     if pool:
@@ -449,14 +325,7 @@ def find_similar(
     return sorted(found.values(), key=lambda m: (m.distance, m.normalized))[:limit]
 
 
-def is_too_similar(
-    candidate: str,
-    names_list: Sequence[str],
-    names_set: set[str],
-    config: SimilarityConfig,
-    *,
-    length_buckets: dict[int, list[str]] | None = None,
-) -> bool:
+def is_too_similar(candidate: str, names_list: Sequence[str], names_set: set[str], config: SimilarityConfig, *, length_buckets: dict[int, list[str]] | None = None) -> bool:
     """Return whether too similar."""
     if candidate in names_set:
         return True
@@ -541,25 +410,9 @@ def _is_retryable(exc: BaseException) -> bool:
 class PyPIClient:
     """Async PyPI JSON API client with retries, LRU cache, bounded concurrency."""
 
-    def __init__(
-        self,
-        *,
-        timeout: float = 10.0,
-        concurrency: int = 10,
-        transport: httpx.AsyncBaseTransport | None = None,
-        base_url: str = PYPI_BASE_URL,
-        max_retries: int = 3,
-        backoff_multiplier: float = 1.0,
-        cache_size: int = 4096,
-    ) -> None:
+    def __init__(self, *, timeout: float = 10.0, concurrency: int = 10, transport: httpx.AsyncBaseTransport | None = None, base_url: str = PYPI_BASE_URL, max_retries: int = 3, backoff_multiplier: float = 1.0, cache_size: int = 4096) -> None:
         """Initialize the instance state from the supplied arguments."""
-        self._client = httpx.AsyncClient(
-            timeout=timeout,
-            headers={"User-Agent": USER_AGENT},
-            transport=transport,
-            base_url=base_url,
-            follow_redirects=True,
-        )
+        self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}, transport=transport, base_url=base_url, follow_redirects=True)
         self._semaphore = asyncio.Semaphore(concurrency)
         self._max_retries = max_retries
         self._backoff_multiplier = backoff_multiplier
@@ -570,9 +423,7 @@ class PyPIClient:
         """Enter the async managed context and return its resource."""
         return self
 
-    async def __aexit__(
-        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
-    ) -> None:
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None) -> None:
         """Release resources acquired by the async managed context."""
         await self.close()
 
@@ -598,28 +449,13 @@ class PyPIClient:
             if info is None:
                 return None
             distance = Levenshtein.distance(name, variant)
-            return Match(
-                name=info.name,
-                normalized=variant,
-                reason=reason_for(name, variant, distance, config),
-                distance=distance,
-                summary=info.summary,
-                version=info.version,
-                origin="pypi",
-            )
+            return Match(name=info.name, normalized=variant, reason=reason_for(name, variant, distance, config), distance=distance, summary=info.summary, version=info.version, origin="pypi")
 
         results = await asyncio.gather(*(probe(v) for v, _hint in variants))
         return sorted((r for r in results if r is not None), key=lambda m: (m.distance, m.normalized))
 
     async def _get_with_retry(self, normalized_name: str) -> ProjectInfo | None:
-        async for attempt in AsyncRetrying(
-            stop=stop_after_attempt(self._max_retries),
-            wait=wait_exponential(
-                multiplier=self._backoff_multiplier, min=self._backoff_multiplier, max=8 * self._backoff_multiplier
-            ),
-            retry=retry_if_exception(_is_retryable),
-            reraise=True,
-        ):
+        async for attempt in AsyncRetrying(stop=stop_after_attempt(self._max_retries), wait=wait_exponential(multiplier=self._backoff_multiplier, min=self._backoff_multiplier, max=8 * self._backoff_multiplier), retry=retry_if_exception(_is_retryable), reraise=True):
             with attempt:
                 return await self._get_once(normalized_name)
         raise AssertionError("unreachable")  # pragma: no cover
@@ -638,25 +474,12 @@ class PyPIClient:
             except ValueError as exc:
                 raise PyPIClientError(f"invalid JSON from PyPI for {normalized_name!r}", retryable=False) from exc
             info = payload.get("info") or {}
-            return ProjectInfo(
-                name=str(info.get("name") or normalized_name),
-                normalized=normalized_name,
-                summary=info.get("summary") or None,
-                version=info.get("version") or None,
-            )
+            return ProjectInfo(name=str(info.get("name") or normalized_name), normalized=normalized_name, summary=info.get("summary") or None, version=info.get("version") or None)
         if response.status_code == 404:
             return None
         if response.status_code == 429 or response.status_code >= 500:
-            raise PyPIClientError(
-                f"PyPI returned {response.status_code} for {normalized_name!r} (rate limited or server error)",
-                retryable=True,
-                status_code=response.status_code,
-            )
-        raise PyPIClientError(
-            f"PyPI returned {response.status_code} for {normalized_name!r}",
-            retryable=False,
-            status_code=response.status_code,
-        )
+            raise PyPIClientError(f"PyPI returned {response.status_code} for {normalized_name!r} (rate limited or server error)", retryable=True, status_code=response.status_code)
+        raise PyPIClientError(f"PyPI returned {response.status_code} for {normalized_name!r}", retryable=False, status_code=response.status_code)
 
 
 # --------------------------------------------------------------------------
@@ -781,16 +604,7 @@ class LocalIndex:
     def stats(self) -> IndexStats:
         if not self._loaded:
             self.load()
-        return IndexStats(
-            source_path=str(self.path),
-            file_size=self._file_size,
-            sha256=self._sha256,
-            entry_count=len(self._names_list),
-            cache_path=str(self._cache_path) if self._cache_path else None,
-            load_time_ms=self._load_time_ms,
-            available=self.available,
-            error=self.error,
-        )
+        return IndexStats(source_path=str(self.path), file_size=self._file_size, sha256=self._sha256, entry_count=len(self._names_list), cache_path=str(self._cache_path) if self._cache_path else None, load_time_ms=self._load_time_ms, available=self.available, error=self.error)
 
     # -- internals ---------------------------------------------------------
 
@@ -961,9 +775,7 @@ def score_candidate(original: str, candidate: str, strategy: str) -> float:
     return round(max(0.0, score), 4)
 
 
-async def recommend(
-    name: str, *, index: LocalIndex | None, client: PyPIClient | None, sim_config: SimilarityConfig, limit: int
-) -> list[Recommendation]:
+async def recommend(name: str, *, index: LocalIndex | None, client: PyPIClient | None, sim_config: SimilarityConfig, limit: int) -> list[Recommendation]:
     """Return up to ``limit`` alternatives that look available.
 
     Phase A filters against the local index; Phase B confirms against PyPI
@@ -972,25 +784,11 @@ async def recommend(
     """
     survivors: list[tuple[str, str]] = []
     for candidate, strategy in generate_candidates(name):
-        if (
-            index is not None
-            and index.available
-            and is_too_similar(
-                candidate, index.names_list, index.names_set, sim_config, length_buckets=index.length_buckets
-            )
-        ):
+        if (index is not None and index.available and is_too_similar(candidate, index.names_list, index.names_set, sim_config, length_buckets=index.length_buckets)):
             continue
         survivors.append((candidate, strategy))
 
-    survivors.sort(
-        key=lambda cs: (
-            -score_candidate(name, cs[0], cs[1]),
-            Levenshtein.distance(name, cs[0]),
-            STRATEGY_RANK.get(cs[1], 5),
-            len(cs[0]),
-            cs[0],
-        )
-    )
+    survivors.sort(key=lambda cs: (-score_candidate(name, cs[0], cs[1]), Levenshtein.distance(name, cs[0]), STRATEGY_RANK.get(cs[1], 5), len(cs[0]), cs[0]))
 
     results: list[Recommendation] = []
     for candidate, strategy in survivors:
@@ -1001,15 +799,7 @@ async def recommend(
                 continue
             if await client.probe_variants(candidate, sim_config):
                 continue
-        results.append(
-            Recommendation(
-                name=candidate,
-                normalized=candidate,
-                strategy=strategy,
-                score=score_candidate(name, candidate, strategy),
-                verified_offline=client is None,
-            )
-        )
+        results.append(Recommendation(name=candidate, normalized=candidate, strategy=strategy, score=score_candidate(name, candidate, strategy), verified_offline=client is None))
     return results
 
 
@@ -1030,20 +820,10 @@ async def _pypi_exact(normalized: str, client: PyPIClient) -> Match | None:
     info = await client.get_project(normalized)
     if info is None:
         return None
-    return Match(
-        name=info.name,
-        normalized=normalized,
-        reason="exact match",
-        distance=0,
-        summary=info.summary,
-        version=info.version,
-        origin="pypi",
-    )
+    return Match(name=info.name, normalized=normalized, reason="exact match", distance=0, summary=info.summary, version=info.version, origin="pypi")
 
 
-async def _exact_check(
-    source: str, normalized: str, index: LocalIndex | None, client: PyPIClient | None
-) -> Match | None:
+async def _exact_check(source: str, normalized: str, index: LocalIndex | None, client: PyPIClient | None) -> Match | None:
     in_index = index is not None and index.available and normalized in index
 
     if source == "local":
@@ -1065,29 +845,12 @@ async def _exact_check(
     return await _pypi_exact(normalized, client) if client is not None else None
 
 
-async def run_check(
-    name: str,
-    *,
-    source: str,
-    index_path: Path | None,
-    recommend_flag: bool | None,
-    limit: int,
-    distance: int,
-    timeout: float,
-    concurrency: int,
-) -> CheckResult:
+async def run_check(name: str, *, source: str, index_path: Path | None, recommend_flag: bool | None, limit: int, distance: int, timeout: float, concurrency: int) -> CheckResult:
     """Run check."""
     validate(name)
     normalized = normalize(name)
     sim_config = SimilarityConfig(distance=distance)
-    result = CheckResult(
-        query=name,
-        normalized=normalized,
-        status=Status.AVAILABLE,
-        source=source,
-        used_local_index=False,
-        warnings=warnings_for(normalized),
-    )
+    result = CheckResult(query=name, normalized=normalized, status=Status.AVAILABLE, source=source, used_local_index=False, warnings=warnings_for(normalized))
 
     index: LocalIndex | None = None
     if source in ("auto", "hybrid", "local"):
@@ -1111,13 +874,7 @@ async def run_check(
         if exact is not None:
             matches = [exact]
         elif live_index is not None:
-            matches = find_similar(
-                normalized,
-                live_index.names_list,
-                live_index.names_set,
-                sim_config,
-                length_buckets=live_index.length_buckets,
-            )
+            matches = find_similar(normalized, live_index.names_list, live_index.names_set, sim_config, length_buckets=live_index.length_buckets)
         elif client is not None:
             matches = await client.probe_variants(normalized, sim_config)
 
@@ -1129,9 +886,7 @@ async def run_check(
 
         if _wants_recommendations(recommend_flag, result.status):
             try:
-                result.recommendations = await recommend(
-                    normalized, index=live_index, client=client, sim_config=sim_config, limit=limit
-                )
+                result.recommendations = await recommend(normalized, index=live_index, client=client, sim_config=sim_config, limit=limit)
             except PyPIClientError as exc:
                 # Keep the verdict; never show unverified alternatives.
                 result.warnings.append(f"could not verify alternatives on PyPI: {exc}")
@@ -1177,18 +932,7 @@ def _render(result: CheckResult, as_json: bool, *, recommendations_requested: bo
 
 def _emit_error(query: str, message: str, as_json: bool) -> None:
     if as_json:
-        payload = {
-            "schema_version": SCHEMA_VERSION,
-            "query": query,
-            "normalized": None,
-            "status": "ERROR",
-            "source": None,
-            "used_local_index": False,
-            "warnings": [],
-            "matches": [],
-            "recommendations": [],
-            "errors": [message],
-        }
+        payload = {"schema_version": SCHEMA_VERSION, "query": query, "normalized": None, "status": "ERROR", "source": None, "used_local_index": False, "warnings": [], "matches": [], "recommendations": [], "errors": [message]}
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(f"error: {message}", file=sys.stderr)
@@ -1204,18 +948,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     name: str = args.name
     as_json: bool = args.json
     try:
-        result = asyncio.run(
-            run_check(
-                name,
-                source=args.source,
-                index_path=args.index,
-                recommend_flag=args.recommend,
-                limit=args.limit,
-                distance=args.distance,
-                timeout=args.timeout,
-                concurrency=args.concurrency,
-            )
-        )
+        result = asyncio.run(run_check(name, source=args.source, index_path=args.index, recommend_flag=args.recommend, limit=args.limit, distance=args.distance, timeout=args.timeout, concurrency=args.concurrency))
     except InvalidNameError as exc:
         _emit_error(name, str(exc), as_json)
         return EXIT_INVALID
@@ -1299,50 +1032,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="Check a package name.")
     check.add_argument("name", help="Package name to check.")
-    check.add_argument(
-        "-s",
-        "--source",
-        choices=[m.value for m in SourceMode],
-        default=SourceMode.auto.value,
-        help="Data-source mode (default: %(default)s).",
-    )
+    check.add_argument("-s", "--source", choices=[m.value for m in SourceMode], default=SourceMode.auto.value, help="Data-source mode (default: %(default)s).")
     check.add_argument("-i", "--index", type=Path, default=None, help="Path to pip.json.")
     check.add_argument("-j", "--json", action="store_true", help="Emit machine-readable JSON only.")
-    check.add_argument(
-        "-r",
-        "--recommend",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Force or disable recommendations (default: only when not AVAILABLE).",
-    )
-    check.add_argument(
-        "-l",
-        "--limit",
-        type=_int_at_least(1),
-        default=DEFAULT_LIMIT,
-        help="Max recommendations (default: %(default)s).",
-    )
-    check.add_argument(
-        "-d",
-        "--distance",
-        type=_int_at_least(0),
-        default=DEFAULT_DISTANCE,
-        help="Levenshtein threshold (default: %(default)s).",
-    )
-    check.add_argument(
-        "-t",
-        "--timeout",
-        type=_float_at_least(0.1),
-        default=DEFAULT_TIMEOUT,
-        help="Per-request timeout in seconds (default: %(default)s).",
-    )
-    check.add_argument(
-        "-c",
-        "--concurrency",
-        type=_int_at_least(1),
-        default=DEFAULT_CONCURRENCY,
-        help="Max in-flight requests (default: %(default)s).",
-    )
+    check.add_argument("-r", "--recommend", action=argparse.BooleanOptionalAction, default=None, help="Force or disable recommendations (default: only when not AVAILABLE).")
+    check.add_argument("-l", "--limit", type=_int_at_least(1), default=DEFAULT_LIMIT, help="Max recommendations (default: %(default)s).")
+    check.add_argument("-d", "--distance", type=_int_at_least(0), default=DEFAULT_DISTANCE, help="Levenshtein threshold (default: %(default)s).")
+    check.add_argument("-t", "--timeout", type=_float_at_least(0.1), default=DEFAULT_TIMEOUT, help="Per-request timeout in seconds (default: %(default)s).")
+    check.add_argument("-c", "--concurrency", type=_int_at_least(1), default=DEFAULT_CONCURRENCY, help="Max in-flight requests (default: %(default)s).")
     check.add_argument("-v", "--verbose", action="store_true", help="Verbose logging to stderr.")
     check.set_defaults(func=cmd_check)
 

@@ -32,13 +32,10 @@ import tokenize
 from typing import Any, BinaryIO, Final, TypeAlias, cast
 
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 PROG: Final = Path(sys.argv[0]).name or "refactor-imports"
 VERSION: Final = "2.0.0"
@@ -58,32 +55,7 @@ Parents: TypeAlias = Mapping[cst.CSTNode, cst.CSTNode]
 DEFAULT: Final = cst.MaybeSentinel.DEFAULT
 
 DEFAULT_EXTENSIONS: Final[tuple[str, ...]] = (".py",)
-DEFAULT_EXCLUDES: Final[tuple[str, ...]] = (
-    ".git",
-    ".hg",
-    ".svn",
-    ".bzr",
-    ".tox",
-    ".nox",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".hypothesis",
-    ".idea",
-    ".vscode",
-    "build",
-    "dist",
-    "node_modules",
-    "site-packages",
-    "*.egg-info",
-    "*.egg",
-    ".eggs",
-)
+DEFAULT_EXCLUDES: Final[tuple[str, ...]] = (".git", ".hg", ".svn", ".bzr", ".tox", ".nox", ".venv", "venv", "env", ".env", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".hypothesis", ".idea", ".vscode", "build", "dist", "node_modules", "site-packages", "*.egg-info", "*.egg", ".eggs")
 ANSI_RESET: Final = "\033[0m"
 ANSI_GREEN: Final = "\033[32m"
 ANSI_RED: Final = "\033[31m"
@@ -181,9 +153,7 @@ def legacy_names(stmt: Import, paths: set[str], following: Mapping[Small, Small]
     result: dict[str, dict[str, str]] = {}
     peer: Small | None = following.get(stmt)
     while isinstance(peer, cst.ImportFrom) and not peer.relative and peer.module is not None:
-        if isinstance(peer.names, cst.ImportStar) or not all(
-            re.fullmatch(rf"_{re.escape(a.evaluated_name)}(?:_\d+)?", a.evaluated_alias or "") for a in peer.names
-        ):
+        if isinstance(peer.names, cst.ImportStar) or not all(re.fullmatch(rf"_{re.escape(a.evaluated_name)}(?:_\d+)?", a.evaluated_alias or "") for a in peer.names):
             break
         origin: str | None = get_full_name_for_node(peer.module)
         if origin is None or origin not in paths:
@@ -228,29 +198,21 @@ def syntax_sensitive(node: cst.Attribute, parents: Parents) -> bool:
 
 
 class Planner:
-    def __init__(
-        self, wrapper: md.MetadataWrapper, keep_imports: bool, skip: Collection[str], conservative: bool
-    ) -> None:
+    def __init__(self, wrapper: md.MetadataWrapper, keep_imports: bool, skip: Collection[str], conservative: bool) -> None:
         self.module: cst.Module = wrapper.module
         self.parents: Parents = wrapper.resolve(md.ParentNodeProvider)
         self.scopes: Mapping[cst.CSTNode, md.Scope | None] = wrapper.resolve(md.ScopeProvider)
         self.contexts: Mapping[cst.CSTNode, md.ExpressionContext] = wrapper.resolve(md.ExpressionContextProvider)
         self.keep_imports: bool = keep_imports
         self.conservative: bool = conservative
-        self.positions: Mapping[cst.CSTNode, md.CodeRange] = (
-            wrapper.resolve(md.PositionProvider) if conservative else {}
-        )
+        self.positions: Mapping[cst.CSTNode, md.CodeRange] = (wrapper.resolve(md.PositionProvider) if conservative else {})
         self.following: Mapping[Small, Small] = successors(self.parents)
         self.occupied: set[str] = {n.value for n in self.parents if isinstance(n, cst.Name)}
         self.pinned: set[str] = set()
         self.ambiguous: set[str] = set()
         self.reads: dict[cst.Attribute, str] = {}
         self.statements: dict[Small, list[Small]] = {}
-        self.star_scopes: set[md.Scope | None] = {
-            self.scopes.get(n)
-            for n in self.parents
-            if isinstance(n, cst.ImportFrom) and isinstance(n.names, cst.ImportStar)
-        }
+        self.star_scopes: set[md.Scope | None] = {self.scopes.get(n) for n in self.parents if isinstance(n, cst.ImportFrom) and isinstance(n.names, cst.ImportStar)}
         for node, parent in self.parents.items():
             if isinstance(node, cst.Comment) and node.value.startswith("# type:"):
                 self.pinned.update(re.findall(r"\w+", node.value))
@@ -267,18 +229,9 @@ class Planner:
                         if isinstance(value, str) and value.isidentifier():
                             self.pinned.add(value)
         self.occupied.update(self.pinned)
-        self.blocked: set[str] = set(skip) | {
-            q.name
-            for node, ctx in self.contexts.items()
-            if isinstance(node, cst.Attribute) and ctx != md.ExpressionContext.LOAD
-            if (scope := self.scopes.get(node)) is not None
-            for q in scope.get_qualified_names_for(node)
-            if q.source is md.QualifiedNameSource.IMPORT
-        }
+        self.blocked: set[str] = set(skip) | {q.name for node, ctx in self.contexts.items() if isinstance(node, cst.Attribute) and ctx != md.ExpressionContext.LOAD if (scope := self.scopes.get(node)) is not None for q in scope.get_qualified_names_for(node) if q.source is md.QualifiedNameSource.IMPORT}
 
-    def plan_alias(
-        self, stmt: Import, alias: cst.ImportAlias, path: str, legacy: Mapping[str, str]
-    ) -> tuple[bool, cst.ImportFrom | None] | None:
+    def plan_alias(self, stmt: Import, alias: cst.ImportAlias, path: str, legacy: Mapping[str, str]) -> tuple[bool, cst.ImportFrom | None] | None:
         spelling = alias.evaluated_alias or alias.evaluated_name
         root = spelling.split(".", 1)[0]
         scope: md.Scope | None = self.scopes.get(alias)
@@ -288,11 +241,7 @@ class Planner:
         full = scope.assignments[spelling]
         if not roots or len(full) != 1:
             return None
-        if len(roots) > 1 and any(
-            not isinstance(a, md.ImportAssignment)
-            or a.get_qualified_names_for(root) != {md.QualifiedName(root, md.QualifiedNameSource.IMPORT)}
-            for a in roots
-        ):
+        if len(roots) > 1 and any(not isinstance(a, md.ImportAssignment) or a.get_qualified_names_for(root) != {md.QualifiedName(root, md.QualifiedNameSource.IMPORT)} for a in roots):
             return None
         binding = next(iter(full))
         if not isinstance(binding, md.ImportAssignment) or binding.node is not stmt:
@@ -300,12 +249,7 @@ class Planner:
         if any(path == name or path.startswith(name + ".") for name in self.blocked):
             return None
 
-        keep = (
-            self.keep_imports
-            or root in self.pinned
-            or isinstance(scope, md.ClassScope)
-            or alias.evaluated_alias == alias.evaluated_name
-        )
+        keep = (self.keep_imports or root in self.pinned or isinstance(scope, md.ClassScope) or alias.evaluated_alias == alias.evaluated_name)
         prefix = spelling
         while "." in prefix:
             prefix = prefix.rsplit(".", 1)[0]
@@ -314,17 +258,7 @@ class Planner:
         reads: defaultdict[str, list[cst.Attribute]] = defaultdict(list)
         for ref in binding.references:
             attr: cst.CSTNode | None = self.parents.get(ref.node)
-            if (
-                not isinstance(attr, cst.Attribute)
-                or attr.value is not ref.node
-                or set(ref.referents) != {binding}
-                or (root != spelling and ref.scope[root] != roots)
-                or (self.conservative and self.positions[attr].start.line <= self.positions[stmt].start.line)
-                or self.contexts.get(attr) != md.ExpressionContext.LOAD
-                or f"{path}.{attr.attr.value}" in self.blocked
-                or syntax_sensitive(attr, self.parents)
-                or "#" in self.module.code_for_node(attr)
-            ):
+            if (not isinstance(attr, cst.Attribute) or attr.value is not ref.node or set(ref.referents) != {binding} or (root != spelling and ref.scope[root] != roots) or (self.conservative and self.positions[attr].start.line <= self.positions[stmt].start.line) or self.contexts.get(attr) != md.ExpressionContext.LOAD or f"{path}.{attr.attr.value}" in self.blocked or syntax_sensitive(attr, self.parents) or "#" in self.module.code_for_node(attr)):
                 keep = True
             else:
                 reads[attr.attr.value].append(attr)
@@ -332,11 +266,7 @@ class Planner:
         names: list[cst.ImportAlias] = []
         for field, uses in sorted(reads.items()):
             existing: str | None = legacy.get(field)
-            if (
-                existing
-                and len(scope.assignments[existing]) == 1
-                and all((here := self.scopes.get(n)) is not None and here[existing] == scope[existing] for n in uses)
-            ):
+            if (existing and len(scope.assignments[existing]) == 1 and all((here := self.scopes.get(n)) is not None and here[existing] == scope[existing] for n in uses)):
                 local = existing
             else:
                 local = fresh(field, self.occupied)
@@ -351,12 +281,7 @@ class Planner:
     def plan(self, include_from_imports: bool) -> None:
         if self.conservative and self.star_scopes:
             return
-        candidates: dict[Import, list[tuple[cst.ImportAlias, str]]] = {
-            stmt: imported_paths(stmt, include_from_imports)
-            for stmt in self.parents
-            if isinstance(stmt, (cst.Import, cst.ImportFrom))
-            and (not self.conservative or standalone(stmt, self.parents))
-        }
+        candidates: dict[Import, list[tuple[cst.ImportAlias, str]]] = {stmt: imported_paths(stmt, include_from_imports) for stmt in self.parents if isinstance(stmt, (cst.Import, cst.ImportFrom)) and (not self.conservative or standalone(stmt, self.parents))}
         counts: Counter[str] = Counter(path for pairs in candidates.values() for path in {p for _, p in pairs})
         for stmt, pairs in candidates.items():
             if not pairs or "#" in self.module.code_for_node(stmt):
@@ -398,20 +323,12 @@ class Rewrite(cst.CSTTransformer):
         if not any(s in self.plan.statements for s in old.body):
             return None
         tail: cst.TrailingWhitespace = new.trailing_whitespace
-        lines: list[cst.SimpleStatementLine] = [
-            cst.SimpleStatementLine(
-                [s.with_changes(semicolon=DEFAULT)], trailing_whitespace=cst.TrailingWhitespace(newline=tail.newline)
-            )
-            for before, after in zip(old.body, new.body)
-            for s in self.plan.statements.get(before, [after])
-        ]
+        lines: list[cst.SimpleStatementLine] = [cst.SimpleStatementLine([s.with_changes(semicolon=DEFAULT)], trailing_whitespace=cst.TrailingWhitespace(newline=tail.newline)) for before, after in zip(old.body, new.body) for s in self.plan.statements.get(before, [after])]
         if lines:
             lines[-1] = lines[-1].with_changes(trailing_whitespace=tail)
         return lines
 
-    def leave_SimpleStatementLine(
-        self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
-    ) -> cst.SimpleStatementLine | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
+    def leave_SimpleStatementLine(self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine) -> cst.SimpleStatementLine | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
         parent: cst.CSTNode = self.plan.parents[original_node]
         carry: list[cst.EmptyLine] = self.leading.pop(parent, [])
         lines = self.lines(original_node, updated_node)
@@ -429,24 +346,14 @@ class Rewrite(cst.CSTTransformer):
         lines[0] = lines[0].with_changes(leading_lines=carry)
         return cst.FlattenSentinel(lines)
 
-    def leave_SimpleStatementSuite(
-        self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite
-    ) -> cst.BaseSuite:
+    def leave_SimpleStatementSuite(self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite) -> cst.BaseSuite:
         lines = self.lines(original_node, updated_node)
         if lines is None:
             return updated_node
         return cst.IndentedBlock(lines, header=cst.TrailingWhitespace(newline=updated_node.trailing_whitespace.newline))
 
 
-def refactor_imports(
-    source: str,
-    *,
-    include_from_imports: bool = False,
-    keep_imports: bool = False,
-    conservative: bool = False,
-    skip: Collection[str] = (),
-    max_passes: int = 100,
-) -> str:
+def refactor_imports(source: str, *, include_from_imports: bool = False, keep_imports: bool = False, conservative: bool = False, skip: Collection[str] = (), max_passes: int = 100) -> str:
     if max_passes < 1:
         raise ValueError("max_passes must be >= 1")
     trailing = source.endswith(("\n", "\r"))
@@ -509,13 +416,7 @@ def normalize_pattern(pattern: str) -> str:
 
 
 def resolve_mode(*, write: bool, dry_run: bool, diff: bool, check: bool, stdout: bool) -> Mode:
-    flags: tuple[tuple[Mode, bool], ...] = (
-        (Mode.write, write),
-        (Mode.dry_run, dry_run),
-        (Mode.diff, diff),
-        (Mode.check, check),
-        (Mode.stdout, stdout),
-    )
+    flags: tuple[tuple[Mode, bool], ...] = ((Mode.write, write), (Mode.dry_run, dry_run), (Mode.diff, diff), (Mode.check, check), (Mode.stdout, stdout))
     selected = [mode for mode, enabled in flags if enabled]
     if len(selected) > 1:
         names = ", ".join(mode.value.replace("_", "-") for mode in selected)
@@ -523,27 +424,7 @@ def resolve_mode(*, write: bool, dry_run: bool, diff: bool, check: bool, stdout:
     return selected[0] if selected else Mode.write
 
 
-def build_options(
-    *,
-    files: Sequence[Path] | Path | None,
-    mode: Mode,
-    color: Color,
-    context: int,
-    conservative: bool,
-    skip: Sequence[str] | None,
-    keep_imports: bool,
-    include_from_imports: bool,
-    extensions: Sequence[str] | None,
-    exclude: Sequence[str] | None,
-    no_default_excludes: bool,
-    follow_symlinks: bool,
-    jobs: int,
-    max_passes: int,
-    quiet: bool,
-    verbose: bool,
-    backend: ParserBackend,
-    requested_backend: ParserBackend,
-) -> Options:
+def build_options(*, files: Sequence[Path] | Path | None, mode: Mode, color: Color, context: int, conservative: bool, skip: Sequence[str] | None, keep_imports: bool, include_from_imports: bool, extensions: Sequence[str] | None, exclude: Sequence[str] | None, no_default_excludes: bool, follow_symlinks: bool, jobs: int, max_passes: int, quiet: bool, verbose: bool, backend: ParserBackend, requested_backend: ParserBackend) -> Options:
     if context < 0:
         raise UsageError("--context must be >= 0")
     if jobs < 1:
@@ -558,25 +439,7 @@ def build_options(
     base_excludes: tuple[str, ...] = () if no_default_excludes else DEFAULT_EXCLUDES
     exclude_values = tuple(dict.fromkeys((*base_excludes, *user_excludes)))
 
-    return Options(
-        paths=normalize_paths(files),
-        mode=Mode(mode),
-        color=Color(color),
-        context=context,
-        conservative=conservative,
-        skip=skip_values,
-        keep_imports=keep_imports,
-        include_from_imports=include_from_imports,
-        extensions=normalize_extensions(flatten_values(extensions)),
-        exclude=exclude_values,
-        follow_symlinks=follow_symlinks,
-        jobs=jobs,
-        max_passes=max_passes,
-        quiet=quiet,
-        verbose=verbose,
-        backend=ParserBackend(backend),
-        requested_backend=ParserBackend(requested_backend),
-    )
+    return Options(paths=normalize_paths(files), mode=Mode(mode), color=Color(color), context=context, conservative=conservative, skip=skip_values, keep_imports=keep_imports, include_from_imports=include_from_imports, extensions=normalize_extensions(flatten_values(extensions)), exclude=exclude_values, follow_symlinks=follow_symlinks, jobs=jobs, max_passes=max_passes, quiet=quiet, verbose=verbose, backend=ParserBackend(backend), requested_backend=ParserBackend(requested_backend))
 
 
 class Excluder:
@@ -593,12 +456,7 @@ class Excluder:
         rel = rel.rstrip("/")
         parts = tuple(part for part in rel.split("/") if part)
         for pattern in self.patterns:
-            if (
-                fnmatchcase(rel, pattern)
-                or fnmatchcase("/" + rel, pattern)
-                or fnmatchcase(rel, pattern + "/*")
-                or any(fnmatchcase(part, pattern) for part in parts)
-            ):
+            if (fnmatchcase(rel, pattern) or fnmatchcase("/" + rel, pattern) or fnmatchcase(rel, pattern + "/*") or any(fnmatchcase(part, pattern) for part in parts)):
                 return True
         return False
 
@@ -653,9 +511,7 @@ def flush_stdout() -> None:
 def emit_diff(before: str, after: str, path: Path, context: int, color: Color) -> None:
 
     enabled = color_enabled(color)
-    diff: Iterable[str] = difflib.unified_diff(
-        before.splitlines(True), after.splitlines(True), str(path), f"{path} (refactored)", n=context
-    )
+    diff: Iterable[str] = difflib.unified_diff(before.splitlines(True), after.splitlines(True), str(path), f"{path} (refactored)", n=context)
     palette: dict[str, str] = {"+": ANSI_GREEN, "-": ANSI_RED, "@": ANSI_CYAN}
     for index, line in enumerate(diff):
         code = ANSI_CYAN if index < 2 else palette.get(line[:1], "")
@@ -719,21 +575,12 @@ def process_file(path: Path, options: Options) -> FileResult:
         validate_python(raw, path, stage="Input")
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
         before = raw.decode(encoding)
-        after = refactor_imports(
-            before,
-            include_from_imports=options.include_from_imports,
-            keep_imports=options.keep_imports,
-            conservative=options.conservative,
-            skip=options.skip,
-            max_passes=options.max_passes,
-        )
+        after = refactor_imports(before, include_from_imports=options.include_from_imports, keep_imports=options.keep_imports, conservative=options.conservative, skip=options.skip, max_passes=options.max_passes)
         candidate = raw if after == before else after.encode(encoding)
         changed = candidate != raw
         if changed:
             validate_python(candidate, path, stage="Refactored output")
-        return FileResult(
-            path=path, changed=changed, before=before, after=after, candidate=candidate, encoding=encoding
-        )
+        return FileResult(path=path, changed=changed, before=before, after=after, candidate=candidate, encoding=encoding)
     except Exception as exc:
         return FileResult(path=path, error=f"{type(exc).__name__}: {exc}")
 
@@ -863,11 +710,7 @@ def report_file_error(path: Path, error: str, options: Options) -> None:
 
 
 def run(options: Options) -> int:
-    note(
-        options,
-        f"backend={options.backend.value} (requested={options.requested_backend.value}), mode={options.mode.value}",
-        verbose_only=True,
-    )
+    note(options, f"backend={options.backend.value} (requested={options.requested_backend.value}), mode={options.mode.value}", verbose_only=True)
     paths, problems = collect_paths(options)
     for problem in problems:
         report_problem(problem)
@@ -976,12 +819,7 @@ def positive_int(value: str) -> int:
 
 def build_argparse_parser() -> argparse.ArgumentParser:
 
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Rewrite Python imports in place; with no paths, scan '.' recursively.",
-        epilog=dedent(f"""\
+    parser = argparse.ArgumentParser(prog=PROG, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter, description="Rewrite Python imports in place; with no paths, scan '.' recursively.", epilog=dedent(f"""\
             examples:
               {PROG}                         # rewrite every .py file under . recursively
               {PROG} src tests               # rewrite files and directories recursively
@@ -992,163 +830,37 @@ def build_argparse_parser() -> argparse.ArgumentParser:
 
             explicit files are processed regardless of --ext; --ext and --exclude apply to
             directory discovery. Typer is used when installed, otherwise argparse is used.
-            """),
-    )
-    parser.add_argument(
-        "files",
-        nargs="*",
-        type=Path,
-        metavar="FILE_OR_DIR",
-        help="Files/directories to process. If omitted, recursively process Python files under '.'.",
-    )
+            """))
+    parser.add_argument("files", nargs="*", type=Path, metavar="FILE_OR_DIR", help="Files/directories to process. If omitted, recursively process Python files under '.'.")
     parser.add_argument("--version", "-V", action="store_true", help="Show version and exit.")
 
     mode_group = parser.add_mutually_exclusive_group()
-    mode_group.add_argument(
-        "--write",
-        "-w",
-        dest="mode",
-        action="store_const",
-        const=Mode.write,
-        help="Rewrite files in place (default behavior).",
-    )
-    mode_group.add_argument(
-        "--dry-run",
-        "--no-write",
-        "-n",
-        dest="mode",
-        action="store_const",
-        const=Mode.dry_run,
-        help="Report what would change without writing (does not print file contents).",
-    )
-    mode_group.add_argument(
-        "--diff", "-d", dest="mode", action="store_const", const=Mode.diff, help="Show a unified diff without writing."
-    )
-    mode_group.add_argument(
-        "--check",
-        "-c",
-        dest="mode",
-        action="store_const",
-        const=Mode.check,
-        help="Exit 1 if any file would change; never write.",
-    )
-    mode_group.add_argument(
-        "-s",
-        "--stdout",
-        dest="mode",
-        action="store_const",
-        const=Mode.stdout,
-        help="Print the refactored bytes of exactly one file to stdout; never write.",
-    )
+    mode_group.add_argument("--write", "-w", dest="mode", action="store_const", const=Mode.write, help="Rewrite files in place (default behavior).")
+    mode_group.add_argument("--dry-run", "--no-write", "-n", dest="mode", action="store_const", const=Mode.dry_run, help="Report what would change without writing (does not print file contents).")
+    mode_group.add_argument("--diff", "-d", dest="mode", action="store_const", const=Mode.diff, help="Show a unified diff without writing.")
+    mode_group.add_argument("--check", "-c", dest="mode", action="store_const", const=Mode.check, help="Exit 1 if any file would change; never write.")
+    mode_group.add_argument("-s", "--stdout", dest="mode", action="store_const", const=Mode.stdout, help="Print the refactored bytes of exactly one file to stdout; never write.")
     parser.set_defaults(mode=Mode.write)
 
-    parser.add_argument(
-        "-o",
-        "--color",
-        type=Color,
-        choices=tuple(Color),
-        default=Color.auto,
-        help="Diff coloring: auto, always or never (auto honors NO_COLOR/FORCE_COLOR).",
-    )
-    parser.add_argument(
-        "--context", "-U", type=nonnegative_int, default=3, metavar="N", help="Unified diff context lines (default: 3)."
-    )
-    parser.add_argument(
-        "--conservative",
-        "-C",
-        action="store_true",
-        help="Only unique standalone top-level imports and later uses; skip files with star imports.",
-    )
-    parser.add_argument(
-        "-S",
-        "--skip",
-        action="append",
-        metavar="NAME",
-        help="Do not bind this module/attribute directly (repeatable/comma-separated, e.g. sys.stderr).",
-    )
-    parser.add_argument(
-        "--keep-imports", "-k", action="store_true", help="Retain module bindings, e.g. for re-exports."
-    )
-    parser.add_argument(
-        "-i",
-        "--include-from-imports",
-        action="store_true",
-        help="Assume absolute from-imported objects are submodules. Unsafe for classes/functions.",
-    )
-    parser.add_argument(
-        "-e",
-        "--ext",
-        "-E",
-        "--extension",
-        action="append",
-        metavar="EXT",
-        help="Directory-discovery extension (repeatable/comma-separated; default .py). Add .pyi for stubs.",
-    )
-    parser.add_argument(
-        "-x",
-        "--exclude",
-        action="append",
-        metavar="GLOB",
-        help="Additional path glob to skip during directory discovery (repeatable/comma-separated).",
-    )
-    parser.add_argument(
-        "-N", "--no-default-excludes", action="store_true", help="Do not apply the built-in directory excludes."
-    )
-    parser.add_argument(
-        "--follow-symlinks",
-        "-L",
-        action="store_true",
-        help="Follow directory symlinks during discovery (with loop protection).",
-    )
-    parser.add_argument(
-        "--jobs",
-        "--workers",
-        "-j",
-        type=positive_int,
-        default=1,
-        metavar="N",
-        help="Number of files to process in parallel (default: 1).",
-    )
-    parser.add_argument(
-        "-m",
-        "--max-passes",
-        type=positive_int,
-        default=100,
-        metavar="N",
-        help="Maximum refactoring passes per file (default: 100).",
-    )
+    parser.add_argument("-o", "--color", type=Color, choices=tuple(Color), default=Color.auto, help="Diff coloring: auto, always or never (auto honors NO_COLOR/FORCE_COLOR).")
+    parser.add_argument("--context", "-U", type=nonnegative_int, default=3, metavar="N", help="Unified diff context lines (default: 3).")
+    parser.add_argument("--conservative", "-C", action="store_true", help="Only unique standalone top-level imports and later uses; skip files with star imports.")
+    parser.add_argument("-S", "--skip", action="append", metavar="NAME", help="Do not bind this module/attribute directly (repeatable/comma-separated, e.g. sys.stderr).")
+    parser.add_argument("--keep-imports", "-k", action="store_true", help="Retain module bindings, e.g. for re-exports.")
+    parser.add_argument("-i", "--include-from-imports", action="store_true", help="Assume absolute from-imported objects are submodules. Unsafe for classes/functions.")
+    parser.add_argument("-e", "--ext", "-E", "--extension", action="append", metavar="EXT", help="Directory-discovery extension (repeatable/comma-separated; default .py). Add .pyi for stubs.")
+    parser.add_argument("-x", "--exclude", action="append", metavar="GLOB", help="Additional path glob to skip during directory discovery (repeatable/comma-separated).")
+    parser.add_argument("-N", "--no-default-excludes", action="store_true", help="Do not apply the built-in directory excludes.")
+    parser.add_argument("--follow-symlinks", "-L", action="store_true", help="Follow directory symlinks during discovery (with loop protection).")
+    parser.add_argument("--jobs", "--workers", "-j", type=positive_int, default=1, metavar="N", help="Number of files to process in parallel (default: 1).")
+    parser.add_argument("-m", "--max-passes", type=positive_int, default=100, metavar="N", help="Maximum refactoring passes per file (default: 100).")
     parser.add_argument("--quiet", "-q", action="store_true", help="Suppress non-error status messages.")
     parser.add_argument("--verbose", "-v", action="store_true", help="Print extra status messages.")
 
     backend_group = parser.add_argument_group("CLI backend")
-    backend_group.add_argument(
-        "-p",
-        "--parser",
-        dest="parser_backend",
-        type=ParserBackend,
-        choices=tuple(ParserBackend),
-        default=ParserBackend.auto,
-        metavar="BACKEND",
-        help="Parser backend: auto, typer or argparse (default: auto).",
-    )
-    backend_group.add_argument(
-        "-t",
-        "--typer",
-        dest="parser_backend",
-        action="store_const",
-        const=ParserBackend.typer,
-        help="Force the Typer backend (error if Typer is unavailable).",
-    )
-    backend_group.add_argument(
-        "-a",
-        "--argparse",
-        "-O",
-        "--no-typer",
-        dest="parser_backend",
-        action="store_const",
-        const=ParserBackend.argparse,
-        help="Force the argparse backend, even if Typer is installed.",
-    )
+    backend_group.add_argument("-p", "--parser", dest="parser_backend", type=ParserBackend, choices=tuple(ParserBackend), default=ParserBackend.auto, metavar="BACKEND", help="Parser backend: auto, typer or argparse (default: auto).")
+    backend_group.add_argument("-t", "--typer", dest="parser_backend", action="store_const", const=ParserBackend.typer, help="Force the Typer backend (error if Typer is unavailable).")
+    backend_group.add_argument("-a", "--argparse", "-O", "--no-typer", dest="parser_backend", action="store_const", const=ParserBackend.argparse, help="Force the argparse backend, even if Typer is installed.")
     return parser
 
 
@@ -1159,26 +871,7 @@ def run_argparse(args: Sequence[str], *, backend: ParserBackend, requested: Pars
         print(f"{PROG} {VERSION}")
         return 0
     try:
-        options = build_options(
-            files=namespace.files,
-            mode=namespace.mode,
-            color=namespace.color,
-            context=namespace.context,
-            conservative=namespace.conservative,
-            skip=namespace.skip,
-            keep_imports=namespace.keep_imports,
-            include_from_imports=namespace.include_from_imports,
-            extensions=namespace.ext,
-            exclude=namespace.exclude,
-            no_default_excludes=namespace.no_default_excludes,
-            follow_symlinks=namespace.follow_symlinks,
-            jobs=namespace.jobs,
-            max_passes=namespace.max_passes,
-            quiet=namespace.quiet,
-            verbose=namespace.verbose,
-            backend=backend,
-            requested_backend=requested,
-        )
+        options = build_options(files=namespace.files, mode=namespace.mode, color=namespace.color, context=namespace.context, conservative=namespace.conservative, skip=namespace.skip, keep_imports=namespace.keep_imports, include_from_imports=namespace.include_from_imports, extensions=namespace.ext, exclude=namespace.exclude, no_default_excludes=namespace.no_default_excludes, follow_symlinks=namespace.follow_symlinks, jobs=namespace.jobs, max_passes=namespace.max_passes, quiet=namespace.quiet, verbose=namespace.verbose, backend=backend, requested_backend=requested)
         return run(options)
     except UsageError as exc:
         parser.error(str(exc))

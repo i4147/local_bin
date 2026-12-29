@@ -34,13 +34,10 @@ from pygments import highlight
 from pygments.formatters.terminal import TerminalFormatter
 from pygments.lexers.data import JsonLexer
 import requests
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 try:
     import idna
@@ -73,11 +70,7 @@ WHOIS_BASE: str = "https://www.whoisxmlapi.com/whoisserver/WhoisService"
 DNS_BASE: str = "https://www.whoisxmlapi.com/whoisserver/DNSService"
 REVERSE_BASE: str = "https://reverse-whois-api.whoisxmlapi.com/api/v2"
 ACCOUNT_BASE: str = "https://user.whoisxmlapi.com"
-RC_FILE_LOCS: tuple[Path, ...] = (
-    Path(".bestwhoisrc"),
-    Path("~/.bestwhoisrc").expanduser(),
-    Path("data/data/com.termux/files/usr/etc/bestwhois/bestwhoisrc"),
-)
+RC_FILE_LOCS: tuple[Path, ...] = (Path(".bestwhoisrc"), Path("~/.bestwhoisrc").expanduser(), Path("data/data/com.termux/files/usr/etc/bestwhois/bestwhoisrc"))
 
 
 @dataclass
@@ -230,9 +223,7 @@ def encode_domain(domain: str) -> str:
     if idna is not None:
         return idna.encode(domain).decode("utf-8")
     if not all(ord(c) < 128 for c in domain):
-        sys.stderr.write(
-            'Please install the "idna" Python package to query non-ASCII unicode domain names.\nExiting.\n'
-        )
+        sys.stderr.write('Please install the "idna" Python package to query non-ASCII unicode domain names.\nExiting.\n')
         sys.exit(3)
     return domain
 
@@ -343,12 +334,7 @@ def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Na
             msg = f"--reverse expects TYPE:VALUE, got {target!r}"
             raise ValueError(msg)
         type_, value = target.split(":", 1)
-        params: dict[str, Any] = {
-            "apiKey": api_key,
-            "searchType": "current",
-            "mode": "purchase",
-            "basicSearchTerms": json.dumps({type_: [value]}),
-        }
+        params: dict[str, Any] = {"apiKey": api_key, "searchType": "current", "mode": "purchase", "basicSearchTerms": json.dumps({type_: [value]})}
         return f"{REVERSE_BASE}?{urlencode(params)}", False
 
     if mode == "ip":
@@ -359,15 +345,7 @@ def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Na
         params = {"apiKey": api_key, "domainName": target, "type": "_all", "outputFormat": "JSON"}
         return f"{DNS_BASE}?{urlencode(params)}", False
 
-    history = args.history or any((
-        args.since_date,
-        args.created_date_from,
-        args.created_date_to,
-        args.updated_date_from,
-        args.updated_date_to,
-        args.expired_date_from,
-        args.expired_date_to,
-    ))
+    history = args.history or any((args.since_date, args.created_date_from, args.created_date_to, args.updated_date_from, args.updated_date_to, args.expired_date_from, args.expired_date_to))
     domain = encode_domain(target)
     if history:
         params = {"apiKey": api_key, "outputformat": "JSON", "mode": "purchase", "domainName": domain}
@@ -396,16 +374,7 @@ def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Na
     return f"{WHOIS_BASE}?{urlencode(params)}", False
 
 
-def fetch(
-    url: str,
-    *,
-    timeout: float,
-    retries: int,
-    backoff: float,
-    verify: bool | str,
-    proxies: dict[str, str] | None,
-    headers: dict[str, str] | None,
-) -> requests.Response:
+def fetch(url: str, *, timeout: float, retries: int, backoff: float, verify: bool | str, proxies: dict[str, str] | None, headers: dict[str, str] | None) -> requests.Response:
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
@@ -453,9 +422,7 @@ def postprocess_record(record: dict[str, Any], args: argparse.Namespace) -> dict
     return record
 
 
-def parse_response(
-    target: str, data: dict[str, Any], mode: str, is_history: bool, args: argparse.Namespace
-) -> QueryResult:
+def parse_response(target: str, data: dict[str, Any], mode: str, is_history: bool, args: argparse.Namespace) -> QueryResult:
     "Parse response."
     if mode in ("ip", "reverse", "dns"):
         record = data if isinstance(data, dict) else {"value": data}
@@ -470,28 +437,11 @@ def parse_response(
 
     raw = data.get("WhoisRecord")
     if raw is None:
-        return QueryResult(
-            domain=target, records=[], record_count=0, is_history=False, error="no WhoisRecord in response"
-        )
+        return QueryResult(domain=target, records=[], record_count=0, is_history=False, error="no WhoisRecord in response")
     return QueryResult(domain=target, records=[postprocess_record(raw, args)], record_count=1, is_history=False)
 
 
-def query_one(
-    target: str,
-    mode: str,
-    api_key: str,
-    args: argparse.Namespace,
-    *,
-    timeout: float,
-    retries: int,
-    retry_backoff: float,
-    verify: bool | str,
-    proxies: dict[str, str] | None,
-    headers: dict[str, str] | None,
-    cache_dir: Path | None,
-    cache_ttl: int,
-    rate_limiter: RateLimiter | None,
-) -> QueryResult:
+def query_one(target: str, mode: str, api_key: str, args: argparse.Namespace, *, timeout: float, retries: int, retry_backoff: float, verify: bool | str, proxies: dict[str, str] | None, headers: dict[str, str] | None, cache_dir: Path | None, cache_ttl: int, rate_limiter: RateLimiter | None) -> QueryResult:
     url, is_history = build_url_for_target(target, mode, api_key, args)
     if args.verbose:
         sys.stderr.write(f"[verbose] GET {redact_key(url)}\n")
@@ -504,13 +454,9 @@ def query_one(
     if rate_limiter is not None:
         rate_limiter.wait()
     started = time.monotonic()
-    r = fetch(
-        url, timeout=timeout, retries=retries, backoff=retry_backoff, verify=verify, proxies=proxies, headers=headers
-    )
+    r = fetch(url, timeout=timeout, retries=retries, backoff=retry_backoff, verify=verify, proxies=proxies, headers=headers)
     if args.verbose:
-        sys.stderr.write(
-            f"[verbose] HTTP {r.status_code} in {time.monotonic() - started:.2f}s ({len(r.content)} bytes)\n"
-        )
+        sys.stderr.write(f"[verbose] HTTP {r.status_code} in {time.monotonic() - started:.2f}s ({len(r.content)} bytes)\n")
     if args.trace:
         sys.stderr.write(f"[trace] url={redact_key(url)}\n")
         for k, v in r.headers.items():
@@ -670,9 +616,7 @@ def write_output(results: list[QueryResult], args: argparse.Namespace, color_on:
     _write_to_stream(results, args, color_on, theme, sys.stdout)
 
 
-def _write_to_stream(
-    results: list[QueryResult], args: argparse.Namespace, color_on: bool, theme: str, stream: Any
-) -> None:
+def _write_to_stream(results: list[QueryResult], args: argparse.Namespace, color_on: bool, theme: str, stream: Any) -> None:
     if args.csv:
         write_csv_results(results, stream)
         stream.flush()
@@ -681,9 +625,7 @@ def _write_to_stream(
         for result in results:
             if result.error:
                 if not args.quiet:
-                    stream.write(
-                        json.dumps({"domain": result.domain, "error": result.error}, ensure_ascii=False) + "\n"
-                    )
+                    stream.write(json.dumps({"domain": result.domain, "error": result.error}, ensure_ascii=False) + "\n")
                 continue
             for record in result.records:
                 if args.csv:
@@ -736,41 +678,11 @@ def read_domains_stdin() -> list[str]:
     return [line.strip() for line in sys.stdin.read().splitlines() if line.strip() and not line.startswith("#")]
 
 
-def execute_targets(
-    targets: list[str],
-    mode: str,
-    api_key: str,
-    args: argparse.Namespace,
-    *,
-    parallel: int,
-    timeout: float,
-    retries: int,
-    retry_backoff: float,
-    verify: bool | str,
-    proxies: dict[str, str] | None,
-    headers: dict[str, str] | None,
-    cache_dir: Path | None,
-    cache_ttl: int,
-    rate_limiter: RateLimiter | None,
-) -> list[QueryResult]:
+def execute_targets(targets: list[str], mode: str, api_key: str, args: argparse.Namespace, *, parallel: int, timeout: float, retries: int, retry_backoff: float, verify: bool | str, proxies: dict[str, str] | None, headers: dict[str, str] | None, cache_dir: Path | None, cache_ttl: int, rate_limiter: RateLimiter | None) -> list[QueryResult]:
 
     def run(target: str) -> QueryResult:
         try:
-            return query_one(
-                target,
-                mode,
-                api_key,
-                args,
-                timeout=timeout,
-                retries=retries,
-                retry_backoff=retry_backoff,
-                verify=verify,
-                proxies=proxies,
-                headers=headers,
-                cache_dir=cache_dir,
-                cache_ttl=cache_ttl,
-                rate_limiter=rate_limiter,
-            )
+            return query_one(target, mode, api_key, args, timeout=timeout, retries=retries, retry_backoff=retry_backoff, verify=verify, proxies=proxies, headers=headers, cache_dir=cache_dir, cache_ttl=cache_ttl, rate_limiter=rate_limiter)
         except Exception as exc:
             if args.debug:
                 traceback.print_exc()
@@ -818,37 +730,10 @@ def run_check_key(api_key: str, args: argparse.Namespace) -> int:
     return 0
 
 
-def print_config(
-    args: argparse.Namespace, profile: dict[str, Any], api_key: str | None, key_source: str | None
-) -> None:
+def print_config(args: argparse.Namespace, profile: dict[str, Any], api_key: str | None, key_source: str | None) -> None:
     "Print config."
     redacted = "***" if not api_key else ("***" + api_key[-4:] if len(api_key) > 4 else "***")
-    payload = {
-        "version": VERSION,
-        "profile": args.profile,
-        "apikey": redacted,
-        "apikey_source": key_source,
-        "cli": {
-            "config": str(args.config) if args.config else None,
-            "rcfile": str(args.rcfile) if args.rcfile else None,
-        },
-        "settings": {
-            "timeout": args.timeout,
-            "retries": args.retries,
-            "retry_backoff": args.retry_backoff,
-            "color": args.color,
-            "theme": args.theme,
-            "cache_dir": str(args.cache_dir) if args.cache_dir else None,
-            "cache_ttl": args.cache_ttl,
-            "no_cache": args.no_cache,
-            "parallel": args.parallel,
-            "rate_limit": args.rate_limit,
-            "output": args.output,
-            "pager": args.pager,
-            "rawtext": args.rawtext,
-        },
-        "profile_table": profile,
-    }
+    payload = {"version": VERSION, "profile": args.profile, "apikey": redacted, "apikey_source": key_source, "cli": {"config": str(args.config) if args.config else None, "rcfile": str(args.rcfile) if args.rcfile else None}, "settings": {"timeout": args.timeout, "retries": args.retries, "retry_backoff": args.retry_backoff, "color": args.color, "theme": args.theme, "cache_dir": str(args.cache_dir) if args.cache_dir else None, "cache_ttl": args.cache_ttl, "no_cache": args.no_cache, "parallel": args.parallel, "rate_limit": args.rate_limit, "output": args.output, "pager": args.pager, "rawtext": args.rawtext}, "profile_table": profile}
     print(json.dumps(payload, indent=2, default=str, ensure_ascii=False))
 
 
@@ -858,15 +743,7 @@ def version_full() -> str:
 
 def generate_manpage(parser: argparse.ArgumentParser) -> str:
     "Generate manpage."
-    lines = [
-        f".TH {parser.prog.upper()} 1",
-        ".SH NAME",
-        f"{parser.prog} \\- {parser.description or ''}",
-        ".SH SYNOPSIS",
-        f".B {parser.prog}",
-        "[options] [domainName]",
-        ".SH OPTIONS",
-    ]
+    lines = [f".TH {parser.prog.upper()} 1", ".SH NAME", f"{parser.prog} \\- {parser.description or ''}", ".SH SYNOPSIS", f".B {parser.prog}", "[options] [domainName]", ".SH OPTIONS"]
     for action in parser._actions:
         if not action.option_strings:
             continue
@@ -881,206 +758,65 @@ def generate_completion(parser: argparse.ArgumentParser, shell: str) -> str:
     options = [opt for action in parser._actions for opt in action.option_strings]
     joined = " ".join(options)
     if shell == "bash":
-        return (
-            f"_{parser.prog}_completion() {{\n"
-            f'    local cur="${{COMP_WORDS[COMP_CWORD]}}"\n'
-            f'    COMPREPLY=( $(compgen -W "{joined}" -- "$cur") )\n'
-            f"}}\n"
-            f"complete -F _{parser.prog}_completion {parser.prog}\n"
-        )
+        return (f"_{parser.prog}_completion() {{\n" f'    local cur="${{COMP_WORDS[COMP_CWORD]}}"\n' f'    COMPREPLY=( $(compgen -W "{joined}" -- "$cur") )\n' f"}}\n" f"complete -F _{parser.prog}_completion {parser.prog}\n")
     if shell == "zsh":
-        return (
-            f"#compdef {parser.prog}\n"
-            f"_{parser.prog}() {{\n"
-            f"    compadd -- {joined}\n"
-            f"}}\n"
-            f"compdef _{parser.prog} {parser.prog}\n"
-        )
+        return (f"#compdef {parser.prog}\n" f"_{parser.prog}() {{\n" f"    compadd -- {joined}\n" f"}}\n" f"compdef _{parser.prog} {parser.prog}\n")
     if shell == "fish":
-        return (
-            "\n".join(
-                f"complete -c {parser.prog} -l {opt.lstrip('-').replace('-', '_')}"
-                for opt in options
-                if opt.startswith("--")
-            )
-            + "\n"
-        )
+        return ("\n".join(f"complete -c {parser.prog} -l {opt.lstrip('-').replace('-', '_')}" for opt in options if opt.startswith("--")) + "\n")
     return ""
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(
-        description="Command-line utility to query domains in the WhoisXML API WHOIS service similarly to the whois command."
-    )
-    parser.add_argument(
-        "domainName",
-        nargs="?",
-        default=None,
-        help="The domain to be queried (or @FILE, or - for stdin). Unicode/IDN accepted.",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"{MYNAME} ver. {VERSION}\n    (c) WhoisXML API Inc.",
-        help="show program's version number and exit",
-    )
-    parser.add_argument(
-        "--version-full",
-        action="store_true",
-        default=False,
-        help="Print version, Python version, and platform, then exit.",
-    )
+    parser = argparse.ArgumentParser(description="Command-line utility to query domains in the WhoisXML API WHOIS service similarly to the whois command.")
+    parser.add_argument("domainName", nargs="?", default=None, help="The domain to be queried (or @FILE, or - for stdin). Unicode/IDN accepted.")
+    parser.add_argument("--version", action="version", version=f"{MYNAME} ver. {VERSION}\n    (c) WhoisXML API Inc.", help="show program's version number and exit")
+    parser.add_argument("--version-full", action="store_true", default=False, help="Print version, Python version, and platform, then exit.")
     parser.add_argument("--changelog", action="store_true", default=False, help="Print changelog and exit.")
-    parser.add_argument(
-        "--rcfile",
-        type=Path,
-        default=None,
-        help="Use this rc file (plain text API key). Overrides default rc locations.",
-    )
+    parser.add_argument("--rcfile", type=Path, default=None, help="Use this rc file (plain text API key). Overrides default rc locations.")
     parser.add_argument("--config", type=Path, default=None, help="Use this TOML config file.")
     parser.add_argument("--profile", default=None, help="Named section in the TOML config to use.")
     parser.add_argument("--dotenv", type=Path, default=None, help="Load environment from this .env file.")
     parser.add_argument("--apikey", default=None, help="Directly specify the API key. Overrides any other source.")
-    parser.add_argument(
-        "--print-key-source", action="store_true", default=False, help="Print which source the API key came from."
-    )
-    parser.add_argument(
-        "--print-config", action="store_true", default=False, help="Print resolved configuration and exit."
-    )
-    parser.add_argument(
-        "--check-key", action="store_true", default=False, help="Check API key and print account balance, then exit."
-    )
+    parser.add_argument("--print-key-source", action="store_true", default=False, help="Print which source the API key came from.")
+    parser.add_argument("--print-config", action="store_true", default=False, help="Print resolved configuration and exit.")
+    parser.add_argument("--check-key", action="store_true", default=False, help="Check API key and print account balance, then exit.")
     parser.add_argument("--balance", action="store_true", default=False, help="Alias for --check-key.")
-    parser.add_argument(
-        "--file", type=Path, default=None, help="Read domains from file (one per line, '#' comments allowed)."
-    )
+    parser.add_argument("--file", type=Path, default=None, help="Read domains from file (one per line, '#' comments allowed).")
     parser.add_argument("--stdin", action="store_true", default=False, help="Read domains from standard input.")
-    parser.add_argument(
-        "--batch",
-        action="store_true",
-        default=False,
-        help="Emit one NDJSON object per domain (default for multi-domain inputs).",
-    )
-    parser.add_argument(
-        "--parallel", type=int, default=None, metavar="N", help="Process N domains concurrently (default 1)."
-    )
+    parser.add_argument("--batch", action="store_true", default=False, help="Emit one NDJSON object per domain (default for multi-domain inputs).")
+    parser.add_argument("--parallel", type=int, default=None, metavar="N", help="Process N domains concurrently (default 1).")
     parser.add_argument("--rate-limit", type=float, default=None, metavar="N", help="Global requests-per-second limit.")
-    parser.add_argument(
-        "--stop-on-error", action="store_true", default=False, help="Stop processing on the first error."
-    )
-    parser.add_argument(
-        "--skip-empty", action="store_true", default=False, help="Skip records that resolve to empty results."
-    )
+    parser.add_argument("--stop-on-error", action="store_true", default=False, help="Stop processing on the first error.")
+    parser.add_argument("--skip-empty", action="store_true", default=False, help="Skip records that resolve to empty results.")
     parser.add_argument("--ip", default=None, metavar="ADDRESS", help="Query an IP address instead of a domain.")
     parser.add_argument("--dns", action="store_true", default=False, help="Query the DNS API instead of WHOIS.")
-    parser.add_argument(
-        "--reverse",
-        default=None,
-        metavar="TYPE:VALUE",
-        help='Reverse WHOIS lookup, e.g. email:user@example.com or org:"Example Inc".',
-    )
-    parser.add_argument(
-        "--history",
-        action="store_true",
-        default=False,
-        help="Get historic records from the history API. Implied by date filters.",
-    )
-    parser.add_argument(
-        "--since-date",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Search activities discovered since this date.",
-    )
-    parser.add_argument(
-        "--created-date-from",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains created after this date.",
-    )
-    parser.add_argument(
-        "--created-date-to",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains created before this date.",
-    )
-    parser.add_argument(
-        "--updated-date-from",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains updated after this date.",
-    )
-    parser.add_argument(
-        "--updated-date-to",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains updated before this date.",
-    )
-    parser.add_argument(
-        "--expired-date-from",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains expired after this date.",
-    )
-    parser.add_argument(
-        "--expired-date-to",
-        type=valid_date,
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="(history) Domains expired before this date.",
-    )
-    parser.add_argument(
-        "--history-limit", type=int, default=None, metavar="N", help="(history) Maximum number of records to return."
-    )
+    parser.add_argument("--reverse", default=None, metavar="TYPE:VALUE", help='Reverse WHOIS lookup, e.g. email:user@example.com or org:"Example Inc".')
+    parser.add_argument("--history", action="store_true", default=False, help="Get historic records from the history API. Implied by date filters.")
+    parser.add_argument("--since-date", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Search activities discovered since this date.")
+    parser.add_argument("--created-date-from", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains created after this date.")
+    parser.add_argument("--created-date-to", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains created before this date.")
+    parser.add_argument("--updated-date-from", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains updated after this date.")
+    parser.add_argument("--updated-date-to", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains updated before this date.")
+    parser.add_argument("--expired-date-from", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains expired after this date.")
+    parser.add_argument("--expired-date-to", type=valid_date, default=None, metavar="YYYY-MM-DD", help="(history) Domains expired before this date.")
+    parser.add_argument("--history-limit", type=int, default=None, metavar="N", help="(history) Maximum number of records to return.")
     parser.add_argument("--history-offset", type=int, default=None, metavar="N", help="(history) Pagination offset.")
-    parser.add_argument(
-        "--history-sort", default=None, metavar="FIELD", help="(history) Sort field if supported by the API."
-    )
-    parser.add_argument(
-        "--rawtext",
-        choices=["none", "stripped", "full"],
-        default=None,
-        help="Raw-text handling: none (default), stripped (first 64 chars), full.",
-    )
+    parser.add_argument("--history-sort", default=None, metavar="FIELD", help="(history) Sort field if supported by the API.")
+    parser.add_argument("--rawtext", choices=["none", "stripped", "full"], default=None, help="Raw-text handling: none (default), stripped (first 64 chars), full.")
     parser.add_argument("--fullrawtext", action="store_true", default=False, help=argparse.SUPPRESS)
     parser.add_argument("--strippedrawtext", action="store_true", default=False, help=argparse.SUPPRESS)
-    parser.add_argument(
-        "--keep-empty", action="store_true", default=False, help="Keep and display fields with empty and null values."
-    )
-    parser.add_argument(
-        "--keep-null",
-        action="store_true",
-        default=False,
-        help="Keep null fields while still removing empty strings/collections.",
-    )
-    parser.add_argument(
-        "--no-purge-nested",
-        action="store_true",
-        default=False,
-        help="Only purge empty fields at the top level; do not recurse.",
-    )
+    parser.add_argument("--keep-empty", action="store_true", default=False, help="Keep and display fields with empty and null values.")
+    parser.add_argument("--keep-null", action="store_true", default=False, help="Keep null fields while still removing empty strings/collections.")
+    parser.add_argument("--no-purge-nested", action="store_true", default=False, help="Only purge empty fields at the top level; do not recurse.")
     parser.add_argument("--text", action="store_true", default=False, help="Print a textual output instead of JSON.")
-    parser.add_argument(
-        "--json", action="store_true", default=False, help="Force machine-readable JSON (disables coloring)."
-    )
+    parser.add_argument("--json", action="store_true", default=False, help="Force machine-readable JSON (disables coloring).")
     parser.add_argument("--yaml", action="store_true", default=False, help="Print YAML instead of JSON.")
-    parser.add_argument(
-        "--csv", action="store_true", default=False, help="Print CSV (flattened records, one row each)."
-    )
+    parser.add_argument("--csv", action="store_true", default=False, help="Print CSV (flattened records, one row each).")
     parser.add_argument("--raw-whois", action="store_true", default=False, help="Print only the raw WHOIS text.")
-    parser.add_argument(
-        "--jsonpath", default=None, metavar="EXPR", help="Select a subset of the record using a JSONPath expression."
-    )
+    parser.add_argument("--jsonpath", default=None, metavar="EXPR", help="Select a subset of the record using a JSONPath expression.")
     parser.add_argument("--fields", default=None, metavar="A,B.C,...", help="Only output the given dotted-path fields.")
-    parser.add_argument(
-        "--exclude-fields", default=None, metavar="A,B.C,...", help="Drop the given dotted-path fields."
-    )
+    parser.add_argument("--exclude-fields", default=None, metavar="A,B.C,...", help="Drop the given dotted-path fields.")
     parser.add_argument("--compact", action="store_true", default=False, help="Compact JSON output.")
     parser.add_argument("--indent", type=int, default=None, metavar="N", help="JSON indent (default 1).")
     parser.add_argument("--sort-keys", action="store_true", default=False, help="Sort JSON keys.")
@@ -1091,50 +827,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--quiet", "-q", action="store_true", default=False, help="Suppress informational output.")
     parser.add_argument("--verbose", "-v", action="store_true", default=False, help="Print verbose info to stderr.")
     parser.add_argument("--debug", action="store_true", default=False, help="Print full tracebacks on error.")
-    parser.add_argument(
-        "--trace", action="store_true", default=False, help="Print HTTP request/response details to stderr."
-    )
-    parser.add_argument(
-        "--wrap", type=int, default=0, metavar="N", help="Wrap text/raw output at N columns (0 = no wrap)."
-    )
-    parser.add_argument(
-        "--pager", "-P", action="store_true", default=False, help="Pipe output through $PAGER when stdout is a tty."
-    )
+    parser.add_argument("--trace", action="store_true", default=False, help="Print HTTP request/response details to stderr.")
+    parser.add_argument("--wrap", type=int, default=0, metavar="N", help="Wrap text/raw output at N columns (0 = no wrap).")
+    parser.add_argument("--pager", "-P", action="store_true", default=False, help="Pipe output through $PAGER when stdout is a tty.")
     parser.add_argument("--output", "-o", default=None, metavar="FILE", help="Write output to FILE ('-' for stdout).")
-    parser.add_argument(
-        "--timeout", type=float, default=None, metavar="SECS", help="Per-request timeout (default 30s)."
-    )
-    parser.add_argument(
-        "--retries", type=int, default=None, metavar="N", help="Retry count for transient failures (default 0)."
-    )
-    parser.add_argument(
-        "--retry-backoff", type=float, default=None, metavar="SECS", help="Base delay between retries (default 0.5s)."
-    )
+    parser.add_argument("--timeout", type=float, default=None, metavar="SECS", help="Per-request timeout (default 30s).")
+    parser.add_argument("--retries", type=int, default=None, metavar="N", help="Retry count for transient failures (default 0).")
+    parser.add_argument("--retry-backoff", type=float, default=None, metavar="SECS", help="Base delay between retries (default 0.5s).")
     parser.add_argument("--no-verify", action="store_true", default=False, help="Disable TLS certificate verification.")
     parser.add_argument("--ca-bundle", default=None, metavar="PATH", help="Custom CA bundle for TLS verification.")
     parser.add_argument("--user-agent", default=None, metavar="UA", help="Override the HTTP User-Agent header.")
     parser.add_argument("--proxy", default=None, metavar="URL", help="HTTP(S) proxy to use for requests.")
-    parser.add_argument(
-        "--dry-run", action="store_true", default=False, help="Print effective URLs (API key redacted) and exit."
-    )
+    parser.add_argument("--dry-run", action="store_true", default=False, help="Print effective URLs (API key redacted) and exit.")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Cache directory (default: XDG cache).")
     parser.add_argument("--no-cache", action="store_true", default=False, help="Disable response caching.")
-    parser.add_argument(
-        "--cache-ttl", type=int, default=None, metavar="SECS", help="Cache time-to-live (default 0 = off)."
-    )
-    parser.add_argument(
-        "--reconcile",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Compare results against a saved JSON file and report changes on stderr.",
-    )
-    parser.add_argument(
-        "--shell-completion",
-        choices=["bash", "zsh", "fish"],
-        default=None,
-        help="Print shell completion script and exit.",
-    )
+    parser.add_argument("--cache-ttl", type=int, default=None, metavar="SECS", help="Cache time-to-live (default 0 = off).")
+    parser.add_argument("--reconcile", type=Path, default=None, metavar="PATH", help="Compare results against a saved JSON file and report changes on stderr.")
+    parser.add_argument("--shell-completion", choices=["bash", "zsh", "fish"], default=None, help="Print shell completion script and exit.")
     parser.add_argument("--manpage", action="store_true", default=False, help="Print a manpage and exit.")
     return parser
 
@@ -1184,9 +893,7 @@ def main() -> int:
         return 0
 
     if api_key is None:
-        sys.stderr.write(
-            "No API key found. Check rc files, TOML config, env var WHOISXML_API_KEY, or specify --apikey.\n"
-        )
+        sys.stderr.write("No API key found. Check rc files, TOML config, env var WHOISXML_API_KEY, or specify --apikey.\n")
         return 1
 
     if args.print_key_source:
@@ -1250,22 +957,7 @@ def main() -> int:
             print(redact_key(url))
         return 0
 
-    results = execute_targets(
-        targets,
-        mode,
-        api_key,
-        args,
-        parallel=parallel,
-        timeout=timeout,
-        retries=retries,
-        retry_backoff=retry_backoff,
-        verify=verify,
-        proxies=proxies,
-        headers=headers,
-        cache_dir=cache_dir,
-        cache_ttl=cache_ttl,
-        rate_limiter=rate_limiter,
-    )
+    results = execute_targets(targets, mode, api_key, args, parallel=parallel, timeout=timeout, retries=retries, retry_backoff=retry_backoff, verify=verify, proxies=proxies, headers=headers, cache_dir=cache_dir, cache_ttl=cache_ttl, rate_limiter=rate_limiter)
 
     if args.reconcile:
         try:

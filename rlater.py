@@ -54,13 +54,10 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 
 __version__: str = "1.0.0"
 APP: Final = "rlater"
@@ -169,11 +166,7 @@ def page(text: str, enabled: bool) -> None:
 # URL handling
 # =============================================================================
 
-TRACKING_PARAM: Final = re.compile(
-    r"^(utm_.*|fbclid|gclid|dclid|msclkid|yclid|mc_cid|mc_eid|igshid|ref_src|"
-    r"_hsenc|_hsmi|mkt_tok|oly_.*|vero_.*|spm|share)$",
-    re.IGNORECASE,
-)
+TRACKING_PARAM: Final = re.compile(r"^(utm_.*|fbclid|gclid|dclid|msclkid|yclid|mc_cid|mc_eid|igshid|ref_src|" r"_hsenc|_hsmi|mkt_tok|oly_.*|vero_.*|spm|share)$", re.IGNORECASE)
 URL_RE: Final = re.compile(r"""https?://[^\s<>"'`]+""", re.IGNORECASE)
 
 
@@ -274,15 +267,7 @@ def decode_html(raw: bytes, declared: str | None = None) -> str:
 
 
 def fetch(url: str, opts: FetchOptions) -> Page:
-    request = Request(
-        url,
-        headers={
-            "User-Agent": opts.user_agent,
-            "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5,*/*;q=0.1",
-            "Accept-Language": "en;q=0.9,*;q=0.5",
-            "Accept-Encoding": "gzip, deflate",
-        },
-    )
+    request = Request(url, headers={"User-Agent": opts.user_agent, "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5,*/*;q=0.1", "Accept-Language": "en;q=0.9,*;q=0.5", "Accept-Encoding": "gzip, deflate"})
     try:
         with urlopen(request, timeout=opts.timeout) as resp:
             content_type = resp.headers.get_content_type()
@@ -317,43 +302,9 @@ def fetch(url: str, opts: FetchOptions) -> Page:
 # Tiny, forgiving HTML tree
 # =============================================================================
 
-VOID: Final = frozenset([
-    "area",
-    "base",
-    "br",
-    "col",
-    "embed",
-    "hr",
-    "img",
-    "input",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-])
+VOID: Final = frozenset(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
 HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
-P_CLOSERS: Final = (
-    frozenset([
-        "div",
-        "ul",
-        "ol",
-        "table",
-        "blockquote",
-        "pre",
-        "section",
-        "article",
-        "aside",
-        "header",
-        "footer",
-        "nav",
-        "figure",
-        "form",
-        "hr",
-    ])
-    | HEADINGS
-)
+P_CLOSERS: Final = (frozenset(["div", "ul", "ol", "table", "blockquote", "pre", "section", "article", "aside", "header", "footer", "nav", "figure", "form", "hr"]) | HEADINGS)
 AUTO_CLOSE: Final = frozenset(["p", "li", "dt", "dd", "tr", "td", "th", "option", "thead", "tbody"])
 MAX_DEPTH: Final = 120
 
@@ -447,81 +398,10 @@ def raw_text(node: Node) -> str:
 # Clutter removal + main-content detection
 # =============================================================================
 
-DROP_TAGS: Final = frozenset([
-    "script",
-    "style",
-    "noscript",
-    "template",
-    "svg",
-    "canvas",
-    "iframe",
-    "object",
-    "embed",
-    "button",
-    "select",
-    "textarea",
-    "input",
-    "nav",
-    "footer",
-    "aside",
-    "dialog",
-    "audio",
-    "video",
-    "map",
-    "datalist",
-    "head",
-    "title",
-    "meta",
-    "link",
-    "base",
-])
+DROP_TAGS: Final = frozenset(["script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed", "button", "select", "textarea", "input", "nav", "footer", "aside", "dialog", "audio", "video", "map", "datalist", "head", "title", "meta", "link", "base"])
 NOISE_ROLES: Final = frozenset({"navigation", "banner", "contentinfo", "complementary", "search", "dialog"})
-NEG_TOKENS: Final = frozenset([
-    "comment",
-    "comments",
-    "sidebar",
-    "footer",
-    "nav",
-    "navbar",
-    "navigation",
-    "menu",
-    "ad",
-    "ads",
-    "advert",
-    "advertisement",
-    "promo",
-    "share",
-    "sharing",
-    "social",
-    "cookie",
-    "cookies",
-    "popup",
-    "modal",
-    "newsletter",
-    "subscribe",
-    "subscription",
-    "related",
-    "breadcrumb",
-    "breadcrumbs",
-    "toolbar",
-    "banner",
-    "outbrain",
-    "taboola",
-    "sponsored",
-    "recommended",
-])
-POS_TOKENS: Final = frozenset([
-    "article",
-    "content",
-    "post",
-    "entry",
-    "story",
-    "body",
-    "main",
-    "text",
-    "hentry",
-    "prose",
-])
+NEG_TOKENS: Final = frozenset(["comment", "comments", "sidebar", "footer", "nav", "navbar", "navigation", "menu", "ad", "ads", "advert", "advertisement", "promo", "share", "sharing", "social", "cookie", "cookies", "popup", "modal", "newsletter", "subscribe", "subscription", "related", "breadcrumb", "breadcrumbs", "toolbar", "banner", "outbrain", "taboola", "sponsored", "recommended"])
+POS_TOKENS: Final = frozenset(["article", "content", "post", "entry", "story", "body", "main", "text", "hentry", "prose"])
 TOKEN_SPLIT: Final = re.compile(r"[^a-z0-9]+")
 HIDDEN_STYLE: Final = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
 SCORE_TAGS: Final = frozenset({"p", "pre", "td", "blockquote"})
@@ -628,41 +508,7 @@ def find_main(body: Node) -> Node:
 # Node tree -> light Markdown
 # =============================================================================
 
-BLOCK_TAGS: Final = frozenset([
-    "address",
-    "article",
-    "aside",
-    "blockquote",
-    "body",
-    "center",
-    "dd",
-    "details",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "header",
-    "hgroup",
-    "html",
-    "main",
-    "nav",
-    "section",
-    "summary",
-    "tbody",
-    "thead",
-    "tfoot",
-    "caption",
-    "p",
-    "table",
-    "tr",
-    "td",
-    "th",
-    "#root",
-])
+BLOCK_TAGS: Final = frozenset(["address", "article", "aside", "blockquote", "body", "center", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "html", "main", "nav", "section", "summary", "tbody", "thead", "tfoot", "caption", "p", "table", "tr", "td", "th", "#root"])
 BLOCKISH: Final = BLOCK_TAGS | HEADINGS | {"ul", "ol", "li", "pre", "hr"}
 MD_START: Final = re.compile(r"^(#{1,6} |[-*+] |\d+[.)] |>|\||`{3})")
 HEADING_MARK: Final = re.compile(r"^#{1,6} ")
@@ -899,9 +745,7 @@ def extract(page_text: str, url: str, final_url: str) -> Extracted:
     author = first_meta(meta, "author", "article:author", "parsely-author", "dc.creator", "twitter:creator")
     if author.startswith("http"):
         author = ""
-    published = first_meta(
-        meta, "article:published_time", "og:published_time", "datepublished", "date", "dc.date", "pubdate"
-    ) or (time_node.attr("datetime") if time_node else "")
+    published = first_meta(meta, "article:published_time", "og:published_time", "datepublished", "date", "dc.date", "pubdate") or (time_node.attr("datetime") if time_node else "")
     if re.match(r"^\d{4}-\d{2}-\d{2}", published):
         published = published[:10]
     site = first_meta(meta, "og:site_name", "application-name") or host
@@ -997,14 +841,7 @@ CREATE TRIGGER IF NOT EXISTS articles_au AFTER UPDATE OF title, content, author,
 END;
 """
 
-FLAG_ACTIONS: Final[dict[str, tuple[str, str]]] = {
-    "archive": ("archived = 1", "archived"),
-    "unarchive": ("archived = 0", "unarchived"),
-    "star": ("starred = 1", "starred"),
-    "unstar": ("starred = 0", "unstarred"),
-    "unread": ("read_at = NULL", "marked unread"),
-    "done": ("read_at = COALESCE(read_at, :now)", "marked read"),
-}
+FLAG_ACTIONS: Final[dict[str, tuple[str, str]]] = {"archive": ("archived = 1", "archived"), "unarchive": ("archived = 0", "unarchived"), "star": ("starred = 1", "starred"), "unstar": ("starred = 0", "unstarred"), "unread": ("read_at = NULL", "marked unread"), "done": ("read_at = COALESCE(read_at, :now)", "marked read")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1106,9 +943,7 @@ class Library:
     def add_tags(self, article_id: int, tags: Sequence[str]) -> None:
         "Add tags."
         with self.conn:
-            self.conn.executemany(
-                "INSERT OR IGNORE INTO tags (article_id, tag) VALUES (?, ?)", [(article_id, t) for t in tags]
-            )
+            self.conn.executemany("INSERT OR IGNORE INTO tags (article_id, tag) VALUES (?, ?)", [(article_id, t) for t in tags])
 
     def remove_tags(self, article_id: int, tags: Sequence[str]) -> None:
         "Remove tags."
@@ -1121,9 +956,7 @@ class Library:
         changed = 0
         with self.conn:
             for article_id in ids:
-                cur = self.conn.execute(
-                    f"UPDATE articles SET {clause} WHERE id = :id", {"id": article_id, "now": now_iso()}
-                )
+                cur = self.conn.execute(f"UPDATE articles SET {clause} WHERE id = :id", {"id": article_id, "now": now_iso()})
                 changed += cur.rowcount
         return changed
 
@@ -1144,22 +977,14 @@ class Library:
         if self.has_fts:
             match = query if raw else " ".join('"' + t.replace('"', '""') + '"*' for t in query.split())
             try:
-                cur = self.conn.execute(
-                    "SELECT a.id, a.title, a.site, a.archived, snippet(articles_fts, -1, ?, ?, '…', 16) AS snip "
-                    "FROM articles_fts JOIN articles a ON a.id = articles_fts.rowid "
-                    "WHERE articles_fts MATCH ? ORDER BY bm25(articles_fts, 8.0, 1.0, 2.0, 1.0) LIMIT ?",
-                    (mark[0], mark[1], match, limit),
-                )
+                cur = self.conn.execute("SELECT a.id, a.title, a.site, a.archived, snippet(articles_fts, -1, ?, ?, '…', 16) AS snip " "FROM articles_fts JOIN articles a ON a.id = articles_fts.rowid " "WHERE articles_fts MATCH ? ORDER BY bm25(articles_fts, 8.0, 1.0, 2.0, 1.0) LIMIT ?", (mark[0], mark[1], match, limit))
                 return [Hit(r["id"], r["title"], r["site"], bool(r["archived"]), clean_ws(r["snip"] or "")) for r in cur]  # fmt: skip
             except sqlite3.OperationalError as exc:
                 die(f"bad search query ({exc}); try again without --raw")
         tokens = query.lower().split()
         where = " AND ".join(["(lower(title) LIKE ? OR lower(content) LIKE ?)"] * len(tokens))
         params: list[str | int] = [p for t in tokens for p in (f"%{t}%", f"%{t}%")]
-        cur = self.conn.execute(
-            f"SELECT id, title, site, archived, content FROM articles WHERE {where} ORDER BY added_at DESC LIMIT ?",
-            [*params, limit],
-        )
+        cur = self.conn.execute(f"SELECT id, title, site, archived, content FROM articles WHERE {where} ORDER BY added_at DESC LIMIT ?", [*params, limit])
         hits: list[Hit] = []
         for r in cur:
             text = clean_ws(r["content"])
@@ -1326,25 +1151,10 @@ def dedupe_ints(ids: Sequence[int]) -> list[int]:
 
 def fetch_options(args: argparse.Namespace) -> FetchOptions:
     "Fetch options."
-    return FetchOptions(
-        timeout=args.timeout,
-        max_bytes=int(args.max_size * 1024 * 1024),
-        user_agent=args.user_agent,
-        jobs=max(1, args.jobs),
-    )
+    return FetchOptions(timeout=args.timeout, max_bytes=int(args.max_size * 1024 * 1024), user_agent=args.user_agent, jobs=max(1, args.jobs))
 
 
-def add_urls(
-    lib: Library,
-    urls: Sequence[str],
-    *,
-    tags: Sequence[str],
-    star: bool,
-    force: bool,
-    opts: FetchOptions,
-    html_override: str | None = None,
-    title: str | None = None,
-) -> tuple[list[int], int]:
+def add_urls(lib: Library, urls: Sequence[str], *, tags: Sequence[str], star: bool, force: bool, opts: FetchOptions, html_override: str | None = None, title: str | None = None) -> tuple[list[int], int]:
     """Fetch + store each URL. Returns (article ids touched, failure count)."""
     ids: list[int] = []
     failures = 0
@@ -1473,11 +1283,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         where.append("a.word_count <= ?")
         params.append(args.max_minutes * WORDS_PER_MINUTE)
     order = {"newest": "a.added_at DESC, a.id DESC", "oldest": "a.added_at ASC, a.id ASC", "title": "a.title COLLATE NOCASE", "longest": "a.word_count DESC", "shortest": "a.word_count ASC"}[args.sort]  # fmt: skip
-    sql = (
-        "SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, "
-        "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags "
-        "FROM articles a" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}"
-    )
+    sql = ("SELECT a.id, a.url, a.title, a.site, a.author, a.published, a.added_at, a.read_at, a.archived, " "a.starred, a.word_count, (SELECT group_concat(tag, ',') FROM tags WHERE article_id = a.id) AS tags " "FROM articles a" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}")
     if args.limit:
         sql += " LIMIT ?"
         params.append(args.limit)
@@ -1487,10 +1293,7 @@ def cmd_list(lib: Library, args: argparse.Namespace) -> int:
         print("\n".join(str(r["id"]) for r in rows))
         return 0
     if args.json:
-        payload = [
-            {**{k: r[k] for k in r if k != "tags"}, "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else []}
-            for r in rows
-        ]
+        payload = [{**{k: r[k] for k in r if k != "tags"}, "tags": sorted((r["tags"] or "").split(",")) if r["tags"] else []} for r in rows]
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
         print()
         return 0
@@ -1559,11 +1362,7 @@ def cmd_search(lib: Library, args: argparse.Namespace) -> int:
         flag = style(" (archived)", "2") if hit.archived else ""
         print(f"{style(f'{hit.id:>4}', '1')}  {hit.title}{style(f'  — {hit.site}' if hit.site else '', '2')}{flag}")
         if hit.snippet:
-            print(
-                textwrap.fill(
-                    hit.snippet, width=terminal_width(None), initial_indent="      ", subsequent_indent="      "
-                )
-            )
+            print(textwrap.fill(hit.snippet, width=terminal_width(None), initial_indent="      ", subsequent_indent="      "))
     return 0
 
 
@@ -1699,13 +1498,7 @@ def cmd_backup(lib: Library, args: argparse.Namespace) -> int:
 
 def cmd_stats(lib: Library, args: argparse.Namespace) -> int:
     """Run the stats subcommand."""
-    row = lib.conn.execute(
-        "SELECT COUNT(*) AS total, "
-        "SUM(read_at IS NULL AND archived = 0) AS unread, SUM(archived) AS archived, SUM(starred) AS starred, "
-        "COALESCE(SUM(word_count), 0) AS words, "
-        "COALESCE(SUM(CASE WHEN read_at IS NULL AND archived = 0 THEN word_count END), 0) AS unread_words "
-        "FROM articles"
-    ).fetchone()
+    row = lib.conn.execute("SELECT COUNT(*) AS total, " "SUM(read_at IS NULL AND archived = 0) AS unread, SUM(archived) AS archived, SUM(starred) AS starred, " "COALESCE(SUM(word_count), 0) AS words, " "COALESCE(SUM(CASE WHEN read_at IS NULL AND archived = 0 THEN word_count END), 0) AS unread_words " "FROM articles").fetchone()
     db_path = Path(lib.conn.execute("PRAGMA database_list").fetchone()["file"] or "")
     size = db_path.stat().st_size if db_path.is_file() else 0
     print(f"articles   {row['total']}")
@@ -1724,13 +1517,7 @@ def cmd_stats(lib: Library, args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
-    parser = argparse.ArgumentParser(
-        prog=APP,
-        description="Local-first read-it-later: save pages to SQLite, read them in your terminal.",
-        epilog="Environment: RLATER_DB, RLATER_PAGER (or PAGER), RLATER_WIDTH, RLATER_USER_AGENT, NO_COLOR.\n"
-        "Run with no arguments to list your queue, or pipe URLs in to save them.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    parser = argparse.ArgumentParser(prog=APP, description="Local-first read-it-later: save pages to SQLite, read them in your terminal.", epilog="Environment: RLATER_DB, RLATER_PAGER (or PAGER), RLATER_WIDTH, RLATER_USER_AGENT, NO_COLOR.\n" "Run with no arguments to list your queue, or pipe URLs in to save them.", formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, help="database file (default: $RLATER_DB or XDG data dir)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
@@ -1755,9 +1542,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--html", metavar="FILE", help="use this HTML ('-' = stdin) instead of downloading URL")
     p.add_argument("-r", "--read", action="store_true", help="open it in the pager right after saving")
 
-    p = command(
-        "import", cmd_import, parents=[net], help_="bulk-add URLs from a text file or a bookmarks/Pocket HTML export"
-    )
+    p = command("import", cmd_import, parents=[net], help_="bulk-add URLs from a text file or a bookmarks/Pocket HTML export")
     p.add_argument("file", help="file path, or '-' for stdin")
     p.add_argument("-t", "--tag", action="append", default=[], help="tag every imported article")
 

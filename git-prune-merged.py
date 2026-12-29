@@ -17,13 +17,10 @@ from typing import Literal
 
 from dh import atomic_write
 from loguru import logger
+# fmt: off
 
 logger.remove()
-logger.add(
-    sys.stderr,
-    level=os.environ.get("LOGURU_LEVEL", "INFO"),
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-)
+logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
 Scope = Literal["local", "remote"]
 Kind = Literal["merged", "squash"]
 DEFAULT_PROTECTED: tuple[str, ...] = ("main", "master", "develop", "dev", "trunk", "release/*")
@@ -110,16 +107,7 @@ class Git:
 
     def exec(self, *args: str) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run(
-                ["git", *args],
-                cwd=self.cwd,
-                env=self.env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            return subprocess.run(["git", *args], cwd=self.cwd, env=self.env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         except FileNotFoundError as exc:
             msg = "git executable not found"
             raise GitError(msg) from exc
@@ -403,13 +391,7 @@ def run(opts: Options) -> int:
     result = scan(git, opts, con, base, locked)
     candidates = result.candidates
     if opts.as_json:
-        payload = {
-            "base": base,
-            "candidates": [asdict(item) for item in candidates],
-            "skipped": [{**asdict(item), "reason": reason} for item, reason in result.skipped],
-            "unmerged": result.unmerged,
-            "filtered": result.filtered,
-        }
+        payload = {"base": base, "candidates": [asdict(item) for item in candidates], "skipped": [{**asdict(item), "reason": reason} for item, reason in result.skipped], "unmerged": result.unmerged, "filtered": result.filtered}
         print(json.dumps(payload, indent=2))
         return 0
     now = time.time()
@@ -420,10 +402,7 @@ def run(opts: Options) -> int:
             con.say(line)
         con.say()
     squash_count = sum(1 for item in candidates if item.kind == "squash")
-    con.say(
-        f"{len(candidates)} deletable ({len(candidates) - squash_count} merged, {squash_count} squash-merged); "
-        f"kept {len(result.skipped)} protected, {result.unmerged} unmerged, {result.filtered} filtered out"
-    )
+    con.say(f"{len(candidates)} deletable ({len(candidates) - squash_count} merged, {squash_count} squash-merged); " f"kept {len(result.skipped)} protected, {result.unmerged} unmerged, {result.filtered} filtered out")
     if opts.show_skipped:
         for item, reason in result.skipped:
             con.say(f"  keep  {item.display}  ({reason})")
@@ -443,88 +422,26 @@ def run(opts: Options) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="List and bulk-delete branches that are already merged into the base branch."
-    )
+    parser = argparse.ArgumentParser(description="List and bulk-delete branches that are already merged into the base branch.")
     parser.add_argument("patterns", nargs="*", metavar="PATTERN", help="only consider branches matching these globs")
     parser.add_argument("-C", "--repo", type=Path, default=Path(), help="repository path (default: current directory)")
-    parser.add_argument(
-        "-b", "--base", default=None, help="base ref to compare against (default: remote HEAD, main or master)"
-    )
-    parser.add_argument(
-        "-s", "--scope", choices=["local", "remote", "both"], default="local", help="which branches to consider"
-    )
+    parser.add_argument("-b", "--base", default=None, help="base ref to compare against (default: remote HEAD, main or master)")
+    parser.add_argument("-s", "--scope", choices=["local", "remote", "both"], default="local", help="which branches to consider")
     parser.add_argument("-r", "--remote", default="origin", help="remote name (default: origin)")
-    parser.add_argument(
-        "-x",
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="skip branches matching this glob (repeatable)",
-    )
-    parser.add_argument(
-        "-e", "--regex", default=None, help="only consider branch names matching this regular expression"
-    )
-    parser.add_argument(
-        "-o",
-        "--older-than",
-        type=int,
-        default=None,
-        metavar="DAYS",
-        help="only branches whose last commit is older than DAYS",
-    )
-    parser.add_argument(
-        "-a", "--author", default=None, help="only branches whose last commit author contains this text"
-    )
-    parser.add_argument(
-        "-p", "--protect", action="append", default=[], metavar="GLOB", help="extra protected branch globs (repeatable)"
-    )
-    parser.add_argument(
-        "-N",
-        "--no-default-protect",
-        action="store_true",
-        default=False,
-        help=f"do not protect {', '.join(DEFAULT_PROTECTED)}",
-    )
-    parser.add_argument(
-        "-S",
-        "--squash",
-        action="store_true",
-        default=False,
-        help="also detect squash/rebase-merged branches (git 2.38+)",
-    )
-    parser.add_argument(
-        "-F", "--fetch", action="store_true", default=False, help="run 'git fetch --prune' on the remote first"
-    )
-    parser.add_argument(
-        "-d", "--delete", action="store_true", default=False, help="delete the listed branches after confirmation"
-    )
+    parser.add_argument("-x", "--exclude", action="append", default=[], metavar="GLOB", help="skip branches matching this glob (repeatable)")
+    parser.add_argument("-e", "--regex", default=None, help="only consider branch names matching this regular expression")
+    parser.add_argument("-o", "--older-than", type=int, default=None, metavar="DAYS", help="only branches whose last commit is older than DAYS")
+    parser.add_argument("-a", "--author", default=None, help="only branches whose last commit author contains this text")
+    parser.add_argument("-p", "--protect", action="append", default=[], metavar="GLOB", help="extra protected branch globs (repeatable)")
+    parser.add_argument("-N", "--no-default-protect", action="store_true", default=False, help=f"do not protect {', '.join(DEFAULT_PROTECTED)}")
+    parser.add_argument("-S", "--squash", action="store_true", default=False, help="also detect squash/rebase-merged branches (git 2.38+)")
+    parser.add_argument("-F", "--fetch", action="store_true", default=False, help="run 'git fetch --prune' on the remote first")
+    parser.add_argument("-d", "--delete", action="store_true", default=False, help="delete the listed branches after confirmation")
     parser.add_argument("-y", "--yes", action="store_true", default=False, help="skip the confirmation prompt")
-    parser.add_argument(
-        "-n",
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="with --delete, print the commands without running them",
-    )
-    parser.add_argument(
-        "--show-skipped",
-        action="store_true",
-        default=False,
-        help="list protected and checked-out branches that were kept",
-    )
-    parser.add_argument(
-        "-j",
-        "--json",
-        dest="as_json",
-        action="store_true",
-        default=False,
-        help="print machine-readable output (no deletion)",
-    )
-    parser.add_argument(
-        "-u", "--undo-file", type=Path, default=None, help="write a shell script that restores the deleted branches"
-    )
+    parser.add_argument("-n", "--dry-run", action="store_true", default=False, help="with --delete, print the commands without running them")
+    parser.add_argument("--show-skipped", action="store_true", default=False, help="list protected and checked-out branches that were kept")
+    parser.add_argument("-j", "--json", dest="as_json", action="store_true", default=False, help="print machine-readable output (no deletion)")
+    parser.add_argument("-u", "--undo-file", type=Path, default=None, help="write a shell script that restores the deleted branches")
     parser.add_argument("-O", "--no-color", action="store_true", default=False, help="disable colored output")
     return parser
 
@@ -540,31 +457,9 @@ def build_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"invalid --regex: {exc}")
     scopes: dict[str, tuple[Scope, ...]] = {"local": ("local",), "remote": ("remote",), "both": ("local", "remote")}
     protected = tuple(args.protect) + (() if args.no_default_protect else DEFAULT_PROTECTED)
-    policy = Policy(
-        protected=protected,
-        include=tuple(args.patterns),
-        exclude=tuple(args.exclude),
-        pattern=pattern,
-        older_than=args.older_than,
-        author=args.author,
-    )
+    policy = Policy(protected=protected, include=tuple(args.patterns), exclude=tuple(args.exclude), pattern=pattern, older_than=args.older_than, author=args.author)
     color = not args.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
-    return Options(
-        repo=args.repo,
-        remote=args.remote,
-        scopes=scopes[args.scope],
-        base=args.base,
-        policy=policy,
-        squash=args.squash,
-        fetch=args.fetch,
-        delete=args.delete,
-        yes=args.yes,
-        dry_run=args.dry_run,
-        show_skipped=args.show_skipped,
-        as_json=args.as_json,
-        undo_file=args.undo_file,
-        color=color,
-    )
+    return Options(repo=args.repo, remote=args.remote, scopes=scopes[args.scope], base=args.base, policy=policy, squash=args.squash, fetch=args.fetch, delete=args.delete, yes=args.yes, dry_run=args.dry_run, show_skipped=args.show_skipped, as_json=args.as_json, undo_file=args.undo_file, color=color)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
