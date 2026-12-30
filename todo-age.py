@@ -118,13 +118,16 @@ def python_regex_ranges(source: str) -> list[tuple[int, int, int, int]]:
             continue
         func = parent.func
         if (
-            isinstance(func, ast.Attribute)
-            and func.attr in REGEX_METHODS
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "re"
+            (
+                isinstance(func, ast.Attribute)
+                and func.attr in REGEX_METHODS
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "re"
+            )
+            and node.end_lineno is not None
+            and node.end_col_offset is not None
         ):
-            if node.end_lineno is not None and node.end_col_offset is not None:
-                ranges.append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
+            ranges.append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
     return ranges
 
 

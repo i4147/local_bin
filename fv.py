@@ -428,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     # Pre-parse --config so the file can supply defaults before full parsing.
     import dataclasses
     import tomllib
+
     import argcomplete
     from loguru import logger
 

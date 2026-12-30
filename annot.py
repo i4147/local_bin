@@ -3782,6 +3782,7 @@ def _collect_python_files(paths: list[Path]):
 
 def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], interrupt: Any, *, verbose: bool):
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     from loguru import logger
 
     results = []

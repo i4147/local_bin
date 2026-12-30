@@ -323,6 +323,7 @@ print(json.dumps(records))
 
 def read_installed_distributions_current() -> dict[str, DistributionInfo]:
     from importlib import metadata
+
     from packaging.requirements import Requirement
 
     graph: dict[str, DistributionInfo] = {}

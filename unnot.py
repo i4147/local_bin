@@ -287,6 +287,7 @@ def _create_progress() -> Progress:
 
 def main() -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     from loguru import logger
 
     parser = argparse.ArgumentParser(description="Strip Python type annotations fast with cache & resume.")

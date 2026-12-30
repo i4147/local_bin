@@ -2615,6 +2615,7 @@ def _pyrg_command(
     1 if none, and 2 on usage/error.
     """
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     from loguru import logger
 
     if version_flag:

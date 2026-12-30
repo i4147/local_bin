@@ -16,8 +16,6 @@ from rich.console import Console
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from rich.console import Console
-
 
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)

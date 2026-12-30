@@ -51,17 +51,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
@@ -960,6 +963,7 @@ def _run_pool_operation(pool: MpPool, operation: str, tasks: list[Task], chunk: 
 
 def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | None = None) -> Iterator[StripFileResult]:
     import concurrent.futures as cf
+
     from joblib import Parallel, delayed
 
     if not tasks:
@@ -1058,6 +1062,7 @@ def colorize_diff(diff: str, color: bool) -> str:
 
 def main() -> int:
     import concurrent.futures as cf
+
     from loguru import logger
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn

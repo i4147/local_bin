@@ -281,6 +281,7 @@ def guess_subtitle(sublist: list[str], video_detail: dict[str, Any]) -> tuple[bo
 def get_file_list(data: bytes, datatype: str) -> dict[str, Any]:
     "Return file list."
     import zipfile
+
     import rarfile
 
     sub_buff: BytesIO = BytesIO(data)
@@ -472,6 +473,7 @@ class ZimukuDownloader(Downloader):
     ) -> dict[str, Any]:
 
         from urllib.parse import quote, urljoin
+
         from bs4 import BeautifulSoup, Tag
 
         def _get_archive_dowload_link(sub_page_link: str) -> str:
@@ -559,6 +561,7 @@ class ZimukuDownloader(Downloader):
     def get_subtitles(self, video: Video, sub_num: int = 10) -> dict[str, Any]:
         "Return subtitles."
         from urllib.parse import quote, urljoin
+
         from bs4 import BeautifulSoup, Tag
         from guessit import guessit
 

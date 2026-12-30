@@ -8,6 +8,7 @@ Save Termux clipboard contents to a file.
 from __future__ import annotations
 import argparse
 import ast
+import contextlib
 from datetime import datetime
 import os
 from pathlib import Path
@@ -94,9 +95,7 @@ def verify_treesitter(content, extension):
         try:
             parser = tspack.get_parser(language)
         except (ImportError, LookupError):
-            try:
-                pass
-            except ImportError:
+            with contextlib.suppress(ImportError):
                 pass
 
             parser = get_parser(language)

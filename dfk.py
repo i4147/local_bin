@@ -15,7 +15,7 @@ import tokenize
 from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
-from libcst import CSTTransformer, CSTVisitor, RemovalSentinel
+from libcst import CSTTransformer, CSTVisitor
 from libcst.metadata import (
     ExpressionContext,
     ExpressionContextProvider,
@@ -763,6 +763,7 @@ def _build_parser():
 def main(argv: list[str] | None = None):
 
     from multiprocessing import Pool
+
     from loguru import logger
 
     parser = _build_parser()

@@ -63,6 +63,7 @@ class LanguageDetector:
     def __init__(self, backend: Backend) -> None:
         """Initialize the selected backend, raising an install hint if absent."""
         import importlib
+
         from langdetect import DetectorFactory, detect_langs
         import langid
         from lingua import LanguageDetectorBuilder

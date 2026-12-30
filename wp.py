@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 import sys
 import time
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from dh import fsz, gsz, runcmd
 

@@ -34,17 +34,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
@@ -3475,9 +3478,8 @@ def _bare_os_path(tree: "cst.Module") -> bool:
                 and not small.relative
                 and _dotted(small.module) == "os"
                 and not isinstance(small.names, cst.ImportStar)
-            ):
-                if any(isinstance(alias, cst.ImportAlias) and alias.name.value == "path" for alias in small.names):
-                    return True
+            ) and any(isinstance(alias, cst.ImportAlias) and alias.name.value == "path" for alias in small.names):
+                return True
     return False
 
 
@@ -3493,12 +3495,11 @@ def _ensure_pathlib_import(tree: "cst.Module") -> "cst.Module":
                 and not small.relative
                 and _dotted(small.module) == "pathlib"
                 and not isinstance(small.names, cst.ImportStar)
+            ) and any(
+                isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None
+                for alias in small.names
             ):
-                if any(
-                    isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None
-                    for alias in small.names
-                ):
-                    return tree
+                return tree
     body = list(tree.body)
     index = 0
     if body and is_docstring(body[0]):

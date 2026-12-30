@@ -1,0 +1,483 @@
+#!/data/data/com.termux/files/usr/bin/env python
+"""Lazify heavy top-level imports in root-level standalone Python scripts.
+
+For every root-level *.py file, find top-level imports of *heavy* modules
+(slow third-party or slow stdlib) whose every use is deferred (inside
+function/method bodies) and safe to move; then move the import statement
+into the top of each function that uses it (after the docstring).
+
+Never moves:
+  - `from pathlib import Path` / any pathlib import (explicit rule)
+  - anything from typing / typing_extensions / __future__ (explicit rule)
+  - cheap stdlib (os, sys, re, json, argparse, subprocess, ...)
+  - local sibling modules (same repo dir)
+  - imports used at module level, in class bodies, in decorators,
+    default arguments or annotations (needed at definition time)
+  - imports in files using eval/exec/globals()/locals()/dir()/
+    sys.modules[__name__], star imports, or lines that cannot be
+    edited cleanly
+"""
+
+from __future__ import annotations
+import argparse
+import ast
+from io import BytesIO
+import json
+import os
+import sys
+import tokenize
+
+
+NEVER_ROOTS = {"__future__", "typing", "typing_extensions", "pathlib"}
+
+# stdlib modules whose import cost >= ~10ms (measured via -X importtime, py3.12)
+SLOW_STDLIB_PREFIXES = (
+    "unittest",
+    "importlib.metadata",
+    "email.mime",
+    "urllib.request",
+    "http.cookiejar",
+    "http.client",
+    "multiprocessing",
+    "concurrent.futures",
+    "xml.etree",
+    "xml.dom",
+    "xml.sax",
+    "zipfile",
+    "tarfile",
+    "logging",
+    "inspect",
+    "dataclasses",
+)
+
+STDLIB = sys.stdlib_module_names
+
+
+def module_is_slow(path: str) -> bool:
+    return any(path == p or path.startswith(p + ".") for p in SLOW_STDLIB_PREFIXES)
+
+
+class ImportBinding:
+    def __init__(self, stmt, kind, root, full, names):
+        self.stmt = stmt
+        self.kind = kind  # 'import' | 'from'
+        self.root = root  # first segment, e.g. 'requests'
+        self.full = full  # full module path
+        self.names = names  # [(local_name, imported_name)]
+
+
+def classify_import(stmt):
+    if isinstance(stmt, ast.Import):
+        names = [(a.asname or a.name.split(".")[0], a.name) for a in stmt.names]
+        root = stmt.names[0].name.split(".")[0]
+        return ImportBinding(stmt, "import", root, stmt.names[0].name, names), None
+    if stmt.level:
+        return None, "relative"
+    mod = stmt.module or ""
+    names = [(a.asname or a.name, a.name) for a in stmt.names]
+    return ImportBinding(stmt, "from", mod.split(".")[0], mod, names), None
+
+
+class Usage:
+    __slots__ = ("class_body", "deferred", "func", "node")
+
+    def __init__(self, node, deferred, func, class_body):
+        self.node = node
+        self.deferred = deferred
+        self.func = func  # outermost enclosing top-level function
+        self.class_body = class_body
+
+
+def collect_uses(tree, name):
+    """All Name references to `name` with deferred/blocking context."""
+    uses = []
+
+    def walk(node, deferred, fstack, in_class):
+        if isinstance(node, ast.Name):
+            if node.id == name:
+                uses.append(Usage(node, deferred, fstack[0] if fstack else None, in_class))
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # decorators/args/annotations evaluate in the ENCLOSING scope/time
+            for e in node.decorator_list:
+                walk(e, deferred, fstack, in_class)
+            walk(node.args, deferred, fstack, in_class)
+            if node.returns:
+                walk(node.returns, deferred, fstack, in_class)
+            tp = getattr(node, "type_params", None)
+            if tp:
+                for e in tp:
+                    walk(e, deferred, fstack, in_class)
+            for s in node.body:
+                walk(s, True, fstack + [node], False)
+            return
+        if isinstance(node, ast.Lambda):
+            walk(node.args, deferred, fstack, in_class)
+            walk(node.body, deferred, fstack, in_class)
+            return
+        if isinstance(node, ast.ClassDef):
+            for e in node.decorator_list:
+                walk(e, deferred, fstack, in_class)
+            for e in node.bases:
+                walk(e, deferred, fstack, in_class)
+            for e in node.keywords:
+                walk(e, deferred, fstack, in_class)
+            tp = getattr(node, "type_params", None)
+            if tp:
+                for e in tp:
+                    walk(e, deferred, fstack, in_class)
+            for s in node.body:
+                walk(s, deferred, fstack, True)
+            return
+        if isinstance(node, ast.arguments):
+            for sub in (node.posonlyargs, node.args, node.kwonlyargs):
+                for a in sub:
+                    if a.annotation:
+                        walk(a.annotation, deferred, fstack, in_class)
+            for a in (node.vararg, node.kwarg):
+                if a is not None and a.annotation:
+                    walk(a.annotation, deferred, fstack, in_class)
+            for e in node.defaults:
+                walk(e, deferred, fstack, in_class)
+            for e in node.kw_defaults:
+                if e is not None:
+                    walk(e, deferred, fstack, in_class)
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, deferred, fstack, in_class)
+
+    for s in tree.body:
+        walk(s, False, [], False)
+    return uses
+
+
+def func_scope_conflict(func, name):
+    """True if `name` is bound in func's own scope (params, assignments,
+    imports, except-as) or declared global/nonlocal anywhere inside func."""
+    bad = False
+
+    def scan(node, own):
+        nonlocal bad
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del)) and own:
+            bad = True
+        if isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names:
+            bad = True
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                if a.name == "*":
+                    bad = True
+                local = a.asname or (a.name.split(".")[0] if isinstance(node, ast.Import) else a.name)
+                if local == name:
+                    bad = True
+        if isinstance(node, ast.ExceptHandler) and node.name == name:
+            bad = True
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                scan(child, False)  # nested scope bindings shadow only locally
+            else:
+                scan(child, own)
+
+    scan(func, True)
+    return bad
+
+
+def get_all_names(tree):
+    exported = set()
+    for s in tree.body:
+        targets = s.targets if isinstance(s, ast.Assign) else ([s.target] if isinstance(s, ast.AnnAssign) else [])
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id == "__all__":
+                if isinstance(s.value, (ast.List, ast.Tuple, ast.Set)):
+                    for e in s.value.elts:
+                        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                            exported.add(e.value)
+    return exported
+
+
+class FileResult:
+    def __init__(self, path):
+        self.path = path
+        self.status = "clean"
+        self.moved = []
+        self.reasons = []
+        self.blocked = []
+        self.new_src = None
+
+
+def analyze(path, local_modules, apply_edit):
+    res = FileResult(path)
+    with open(path, "rb") as f:
+        raw = f.read()
+    enc = tokenize.detect_encoding(BytesIO(raw).readline)[0]
+    text = raw.decode(enc)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as e:
+        res.status = "skipped"
+        res.reasons.append(f"parse-error: {e}")
+        return res, None, enc
+
+    if any(p in text for p in ("eval(", "exec(", "globals(", "locals()", "dir()")):
+        res.status = "skipped"
+        res.reasons.append("dynamic name access (eval/exec/globals/locals/dir)")
+        return res, None, enc
+    if "sys.modules[__name__]" in text:
+        res.status = "skipped"
+        res.reasons.append("sys.modules[__name__]")
+        return res, None, enc
+
+    lines = text.splitlines(keepends=True)
+    nl = "\r\n" if any(l.endswith("\r\n") for l in lines) else "\n"
+
+    plain_imports = [s for s in tree.body if isinstance(s, (ast.Import, ast.ImportFrom))]
+
+    # note guarded/conditional imports (kept untouched)
+    for s in tree.body:
+        if isinstance(s, (ast.Try, ast.If)):
+            for sub in ast.walk(s):
+                if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                    res.reasons.append(f"conditional import kept: L{sub.lineno}")
+
+    exported = get_all_names(tree)
+
+    # duplicate top-level binding guard
+    binding_count = {}
+    for s in plain_imports:
+        ib, _ = classify_import(s)
+        if ib is None:
+            continue
+        for local, _n in ib.names:
+            binding_count[local] = binding_count.get(local, 0) + 1
+    dup_locals = {k for k, v in binding_count.items() if v > 1}
+
+    moves = {}
+    for s in plain_imports:
+        ib, _reason = classify_import(s)
+        if ib is None:
+            res.reasons.append(f"L{s.lineno}: relative import kept")
+            continue
+        mod_desc = ast.get_source_segment(text, s).strip().split("\n")[0]
+        if ib.root in NEVER_ROOTS:
+            continue  # never move (rule)
+        if ib.root in STDLIB:
+            full_paths = [ib.full]
+            if ib.kind == "from":
+                full_paths += [ib.full + "." + n for _l, n in ib.names if n != "*"]
+            if not any(p and module_is_slow(p) for p in full_paths):
+                continue  # cheap stdlib
+        elif ib.root in local_modules:
+            continue  # local sibling module
+        if ib.kind == "from" and any(a.name == "*" for a in s.names):
+            res.reasons.append(f"L{s.lineno}: star import kept")
+            continue
+        if any(local in exported for local, _n in ib.names):
+            res.reasons.append(f"L{s.lineno}: exported via __all__ kept")
+            continue
+        if any(local in dup_locals for local, _n in ib.names):
+            res.reasons.append(f"L{s.lineno}: duplicate binding kept")
+            continue
+
+        all_uses = []
+        for local, _n in ib.names:
+            all_uses.extend(collect_uses(tree, local))
+        if not all_uses:
+            continue  # unused import: leave alone
+        blocking = [u for u in all_uses if (not u.deferred) or u.class_body or u.func is None]
+        if blocking:
+            res.blocked.append(f"{mod_desc} (module-level/class-body use)")
+            continue
+        targets = {u.func for u in all_uses}
+        conflict = False
+        for f in targets:
+            for local, _n in ib.names:
+                if func_scope_conflict(f, local):
+                    res.reasons.append(f"L{s.lineno}: name '{local}' bound in function '{f.name}' — kept")
+                    conflict = True
+        if conflict:
+            continue
+        moves[s] = (ib, targets)
+
+    if not moves:
+        return res, None, enc
+
+    for s, (ib, targets) in moves.items():
+        res.moved.append((ast.get_source_segment(text, s), sorted(f.name for f in targets)))
+    if not apply_edit:
+        res.status = "changed"
+        return res, None, enc
+
+    # ---------------- perform the edit ----------------
+    def seg_lines_of(stmt):
+        seg = ast.get_source_segment(text, stmt)
+        last = lines[stmt.end_lineno - 1]
+        after = last[stmt.end_col_offset :].strip()
+        if after.startswith("#"):
+            seg = seg + "  " + after
+        return [l for l in seg.split("\n") if l != "" or seg.count("\n") == 0], seg
+
+    # deletion spans (must own whole lines)
+    del_spans = []
+    for s in moves:
+        first, last = s.lineno - 1, s.end_lineno - 1
+        before = lines[first][: s.col_offset]
+        after = lines[last][s.end_col_offset :]
+        if before.strip() or (after.strip() and not after.strip().startswith("#")):
+            res.status = "skipped"
+            res.reasons.append(f"L{s.lineno}: import shares its line with other code — file skipped")
+            return res, None, enc
+        del_spans.append((first, last, s))
+
+    # insertions grouped by insertion point (one block per function)
+    insert_map = {}
+    for s, (ib, targets) in sorted(moves.items(), key=lambda kv: kv[0].lineno):
+        seg_list, _ = seg_lines_of(s)
+        for f in targets:
+            stmt0 = f.body[0]
+            idx = 0
+            if (
+                isinstance(stmt0, ast.Expr)
+                and isinstance(stmt0.value, ast.Constant)
+                and isinstance(stmt0.value.value, str)
+                and len(f.body) > 1
+            ):
+                idx = 1
+            anchor = f.body[idx]
+            if anchor.lineno == f.lineno:
+                res.status = "skipped"
+                res.reasons.append(f"one-line function '{f.name}' — file skipped")
+                return res, None, enc
+            anchorline = lines[anchor.lineno - 1]
+            indent = anchorline[: len(anchorline) - len(anchorline.lstrip(" \t"))]
+            seg_ind = [indent + l if l.strip() else "" for l in seg_list]
+            insert_map.setdefault(anchor.lineno - 1, []).extend(seg_ind)
+
+    inserts = []
+    for pos, segs in insert_map.items():
+        block = list(segs)
+        block.append("")  # single blank separator after the import block
+        inserts.append((pos, block))
+
+    out = list(lines)
+    events = [(first, "del", (first, last)) for first, last, _s in del_spans]
+    events += [(idx, "ins", block) for idx, block in inserts]
+    for pos, kind, payload in sorted(events, key=lambda e: -e[0]):
+        if kind == "del":
+            first, last = payload
+            prev_blank = pos > 0 and out[pos - 1].strip() == ""
+            nxt_blank = last + 1 < len(out) and out[last + 1].strip() == ""
+            del out[first : last + 1]
+            if nxt_blank and (prev_blank or first == 0):
+                del out[first]
+        else:
+            block = [l + nl for l in payload]
+            out[pos:pos] = block
+
+    new_src = "".join(out)
+    if text.endswith("\n") and not new_src.endswith("\n"):
+        new_src += "\n" if not nl.endswith("\r\n") else "\r\n"
+    try:
+        tree2 = ast.parse(new_src)
+    except SyntaxError as e:
+        res.status = "skipped"
+        res.reasons.append(f"post-edit parse failure: {e}")
+        return res, None, enc
+
+    # verify: every remaining use of moved names is deferred AND its
+    # outermost function now contains an import binding that name
+    ok = True
+    for s, (ib, _targets) in moves.items():
+        for local, _n in ib.names:
+            for u in collect_uses(tree2, local):
+                if (not u.deferred) or u.class_body or u.func is None:
+                    ok = False
+                    res.reasons.append(f"verify: module-level use of '{local}' after edit")
+                    break
+                has_import = False
+                for sub in ast.walk(u.func):
+                    if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                        for a in sub.names:
+                            b = a.asname or (a.name.split(".")[0] if isinstance(sub, ast.Import) else a.name)
+                            if b == local:
+                                has_import = True
+                        if isinstance(sub, ast.ImportFrom) and any(a.name == "*" for a in sub.names):
+                            has_import = True
+                if not has_import:
+                    ok = False
+                    res.reasons.append(f"verify: '{local}' unresolved in '{u.func.name}'")
+    if not ok:
+        res.status = "skipped"
+        return res, None, enc
+
+    compile(new_src, path, "exec")
+    res.status = "changed"
+    res.new_src = new_src
+    return res, new_src, enc
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("repo")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--only", help="comma-separated file names")
+    ap.add_argument("--out-report", default="")
+    args = ap.parse_args()
+
+    root_files = sorted(
+        f for f in os.listdir(args.repo) if f.endswith(".py") and os.path.isfile(os.path.join(args.repo, f))
+    )
+    local_modules = set()
+    for f in os.listdir(args.repo):
+        p = os.path.join(args.repo, f)
+        if os.path.isfile(p) and f.endswith(".py"):
+            local_modules.add(f[:-3])
+        elif os.path.isdir(p) and os.path.isfile(os.path.join(p, "__init__.py")):
+            local_modules.add(f)
+
+    if args.only:
+        keep = set(args.only.split(","))
+        root_files = [f for f in root_files if f in keep]
+
+    results = []
+    for i, fname in enumerate(root_files):
+        if args.limit and i >= args.limit:
+            break
+        path = os.path.join(args.repo, fname)
+        res, new_src, enc = analyze(path, local_modules, apply_edit=args.apply)
+        results.append(res)
+        if args.apply and res.status == "changed" and new_src is not None:
+            with open(path, "w", encoding=enc, newline="") as f:
+                f.write(new_src)
+
+    n_changed = sum(1 for r in results if r.status == "changed")
+    n_skip = sum(1 for r in results if r.status == "skipped")
+    n_clean = sum(1 for r in results if r.status == "clean")
+    total_moves = sum(len(r.moved) for r in results)
+    print(
+        f"files: {len(results)}  changed: {n_changed}  clean: {n_clean}  "
+        f"skipped: {n_skip}  imports moved: {total_moves}"
+    )
+
+    if args.out_report:
+        rep = {
+            "changed": [
+                {"file": r.path, "moves": [{"import": imp.strip(), "functions": fns} for imp, fns in r.moved]}
+                for r in results
+                if r.status == "changed"
+            ],
+            "skipped": [{"file": r.path, "reasons": r.reasons} for r in results if r.status == "skipped"],
+            "kept_heavy": [{"file": r.path, "kept": r.blocked} for r in results if r.blocked],
+        }
+        with open(args.out_report, "w") as f:
+            json.dump(rep, f, indent=1)
+    else:
+        for r in results:
+            if r.status == "changed":
+                for imp, fns in r.moved:
+                    print(f"  {os.path.basename(r.path)}: {imp.strip()[:60]} -> {fns}")
+            elif r.status == "skipped":
+                print(f"  SKIP {os.path.basename(r.path)}: {'; '.join(r.reasons[:2])}")
+
+
+if __name__ == "__main__":
+    main()

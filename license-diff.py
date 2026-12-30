@@ -16,7 +16,7 @@ Examples:
 
 from __future__ import annotations
 import argparse
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 import importlib.metadata
 import json
 from pathlib import Path

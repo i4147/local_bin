@@ -40,7 +40,7 @@ from dataclasses import dataclass
 import fnmatch
 import os
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Iterator, Optional, Sequence
 
 import libcst as cst
 from libcst import RemovalSentinel

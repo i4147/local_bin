@@ -14,7 +14,7 @@ import shutil
 import signal
 import sys
 import time
-from typing import Any, Iterable, Set
+from typing import Any, Iterable
 
 
 # ---------------------------------------------------------------------------

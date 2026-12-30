@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import difflib
 import fnmatch
 import io
@@ -19,7 +19,7 @@ import threading
 from time import perf_counter
 import tokenize
 import traceback
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import libcst as cst
 from rich.console import Console

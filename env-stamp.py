@@ -18,7 +18,6 @@ Usage:
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from fnmatch import translate
 import hashlib
@@ -32,7 +31,11 @@ import shutil
 import sys
 import sysconfig
 import time
-from typing import Iterable, Sequence
+from typing import TYPE_CHECKING, Iterable, Sequence
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -47,17 +50,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:

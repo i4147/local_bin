@@ -28,7 +28,6 @@ import math
 import os
 import re
 import sys
-from types import SimpleNamespace
 
 
 QUANTUM = 255.0  # 8-bit quantum range used for all percentage math

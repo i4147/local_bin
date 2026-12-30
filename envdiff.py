@@ -142,6 +142,7 @@ def _parse_requirements(text: str, source: str) -> dict[str, str]:
 def _load_toml_module() -> Any:
     """Return tomllib or the optional Python 3.10 tomli compatibility module."""
     import tomllib
+
     import tomli
 
     try:

@@ -603,6 +603,7 @@ class PyPIClient:
 
     async def probe_variants(self, name: str, config: SimilarityConfig) -> list[Match]:
         import asyncio
+
         from rapidfuzz.distance import Levenshtein
 
         variants = generate_variants(name, config)

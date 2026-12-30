@@ -5149,18 +5149,17 @@ def _apply_transforms_plugin(root: Document, params: dict[str, Any], info: dict[
             data = matrix.data
             if (data[0] != data[3] or data[1] != -data[2]) and (data[0] != -data[3] or data[1] != data[2]):
                 return
-            if scale != 1:
-                if element.attributes.get("vector-effect") != "non-scaling-stroke":
-                    base_stroke_width = stroke_width or ATTRS_GROUPS_DEFAULTS["presentation"]["stroke-width"]
-                    element.attributes["stroke-width"] = _scale_numeric_attr(base_stroke_width, scale)
-                    if element.attributes.get("stroke-dashoffset") is not None:
-                        element.attributes["stroke-dashoffset"] = _scale_numeric_attr(
-                            element.attributes["stroke-dashoffset"], scale
-                        )
-                    if element.attributes.get("stroke-dasharray") is not None:
-                        element.attributes["stroke-dasharray"] = _scale_numeric_attr(
-                            element.attributes["stroke-dasharray"], scale
-                        )
+            if scale != 1 and element.attributes.get("vector-effect") != "non-scaling-stroke":
+                base_stroke_width = stroke_width or ATTRS_GROUPS_DEFAULTS["presentation"]["stroke-width"]
+                element.attributes["stroke-width"] = _scale_numeric_attr(base_stroke_width, scale)
+                if element.attributes.get("stroke-dashoffset") is not None:
+                    element.attributes["stroke-dashoffset"] = _scale_numeric_attr(
+                        element.attributes["stroke-dashoffset"], scale
+                    )
+                if element.attributes.get("stroke-dasharray") is not None:
+                    element.attributes["stroke-dasharray"] = _scale_numeric_attr(
+                        element.attributes["stroke-dasharray"], scale
+                    )
         path_data = path2js(element)
         apply_matrix_to_path_data(path_data, matrix.data)
         del element.attributes["transform"]
@@ -5779,13 +5778,11 @@ def _filters(
                 params.get("convertToZ", True)
                 and (is_safe_to_use_z or (nxt is not None and nxt.command in ("Z", "z")))
                 and command in ("l", "h", "v")
+            ) and (
+                abs(path_base[0] - item.coords[0]) < state.error and abs(path_base[1] - item.coords[1]) < state.error
             ):
-                if (
-                    abs(path_base[0] - item.coords[0]) < state.error
-                    and abs(path_base[1] - item.coords[1]) < state.error
-                ):
-                    command = "z"
-                    data = []
+                command = "z"
+                data = []
         else:
             rel_subpoint[0] = path_base[0]
             rel_subpoint[1] = path_base[1]
@@ -6145,8 +6142,9 @@ def _remove_useless_stroke_and_fill(
         fill_opacity = computed_style.get("fill-opacity")
         computed_parent_style = compute_style(stylesheet, parent) if parent.type == "element" else None
         parent_stroke = computed_parent_style.get("stroke") if computed_parent_style else None
-        if remove_stroke:
-            if (
+        if (
+            remove_stroke
+            and (
                 stroke is None
                 or (stroke["type"] == "static" and stroke.get("value") == "none")
                 or (
@@ -6155,34 +6153,35 @@ def _remove_useless_stroke_and_fill(
                     and stroke_opacity.get("value") == "0"
                 )
                 or (stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0")
-            ):
-                if (
-                    stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0"
-                ) or marker_end is None:
-                    for name in list(element.attributes):
-                        if name.startswith("stroke"):
-                            del element.attributes[name]
-                    if (
-                        parent_stroke is not None
-                        and parent_stroke["type"] == "static"
-                        and parent_stroke.get("value") != "none"
-                    ):
-                        element.attributes["stroke"] = "none"
-        if remove_fill:
-            if (fill is not None and fill["type"] == "static" and fill.get("value") == "none") or (
-                fill_opacity is not None and fill_opacity["type"] == "static" and fill_opacity.get("value") == "0"
-            ):
-                for name in list(element.attributes):
-                    if name.startswith("fill-"):
-                        del element.attributes[name]
-                if fill is None or (fill["type"] == "static" and fill.get("value") != "none"):
-                    element.attributes["fill"] = "none"
-        if remove_none:
-            if (stroke is None or element.attributes.get("stroke") == "none") and (
+            )
+            and (
+                (stroke_width is not None and stroke_width["type"] == "static" and stroke_width.get("value") == "0")
+                or marker_end is None
+            )
+        ):
+            for name in list(element.attributes):
+                if name.startswith("stroke"):
+                    del element.attributes[name]
+            if parent_stroke is not None and parent_stroke["type"] == "static" and parent_stroke.get("value") != "none":
+                element.attributes["stroke"] = "none"
+        if remove_fill and (
+            (fill is not None and fill["type"] == "static" and fill.get("value") == "none")
+            or (fill_opacity is not None and fill_opacity["type"] == "static" and fill_opacity.get("value") == "0")
+        ):
+            for name in list(element.attributes):
+                if name.startswith("fill-"):
+                    del element.attributes[name]
+            if fill is None or (fill["type"] == "static" and fill.get("value") != "none"):
+                element.attributes["fill"] = "none"
+        if (
+            remove_none
+            and (stroke is None or element.attributes.get("stroke") == "none")
+            and (
                 (fill is not None and fill["type"] == "static" and fill.get("value") == "none")
                 or element.attributes.get("fill") == "none"
-            ):
-                detach_node_from_parent(element, parent)
+            )
+        ):
+            detach_node_from_parent(element, parent)
         return None
 
     return {"element": {"enter": enter}}

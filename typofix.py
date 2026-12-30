@@ -117,6 +117,7 @@ class SymSpellBackend:
     def __init__(self, custom_words, lang):
 
         import importlib.resources
+
         from symspellpy import SymSpell, Verbosity
 
         self._verbosity = Verbosity.TOP

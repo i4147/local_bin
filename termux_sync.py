@@ -29,7 +29,6 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
-import rich
 
 
 logger.remove()

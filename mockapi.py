@@ -31,9 +31,7 @@ from pathlib import Path
 import random
 import re
 import sys
-import time
 from typing import Any, Union, get_args, get_origin
-import urllib.parse
 import uuid
 
 from fastapi import FastAPI, Request
@@ -262,6 +260,7 @@ class MockServer:
 
     def _configure_middleware(self) -> None:
         import asyncio
+
         from fastapi.middleware.cors import CORSMiddleware
 
         args = self.args

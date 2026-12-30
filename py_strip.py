@@ -680,6 +680,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         130 if interrupted by the user.
     """
     import multiprocessing as mp
+
     from loguru import logger
 
     args = build_parser().parse_args(argv)

@@ -918,6 +918,7 @@ def json_report(results: list[Any], summary: Any) -> str:
 
 def scan(cfg: Any, targets: list[Any]) -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
     from loguru import logger
 
     style = get_style()

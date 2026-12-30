@@ -10,7 +10,6 @@ a thread pool.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass, field, replace
 import difflib
@@ -32,6 +31,43 @@ from loguru import logger
 from rich.console import Console
 
 
+try:
+    from black import TargetVersion
+
+    _HAS_TARGET_VERSION = True
+except ImportError:
+    TargetVersion = None
+    _HAS_TARGET_VERSION = False
+try:
+    import tomllib
+except ImportError:
+    try:
+        import tomli as tomllib
+    except ImportError:
+        tomllib = None
+try:
+    import pathspec as _pathspec
+except ImportError:
+    _pathspec = None
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    from watchdog.events import FileSystemEventHandler
+    from watchdog.observers import Observer
+
+    _HAS_WATCHDOG: bool = True
+else:
+    try:
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+
+        _HAS_WATCHDOG = True
+    except ImportError:
+        Observer = None
+        FileSystemEventHandler = object
+        _HAS_WATCHDOG = False
+
+
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -44,17 +80,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
@@ -121,41 +160,6 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     yield from select(root, parts)
 
 
-try:
-    from black import TargetVersion
-
-    _HAS_TARGET_VERSION = True
-except ImportError:
-    TargetVersion = None
-    _HAS_TARGET_VERSION = False
-try:
-    import tomllib
-except ImportError:
-    try:
-        import tomli as tomllib
-    except ImportError:
-        tomllib = None
-try:
-    import pathspec as _pathspec
-except ImportError:
-    _pathspec = None
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from watchdog.events import FileSystemEventHandler
-    from watchdog.observers import Observer
-
-    _HAS_WATCHDOG: bool = True
-else:
-    try:
-        from watchdog.events import FileSystemEventHandler
-        from watchdog.observers import Observer
-
-        _HAS_WATCHDOG = True
-    except ImportError:
-        Observer = None
-        FileSystemEventHandler = object
-        _HAS_WATCHDOG = False
 TARGET_VERSIONS: dict[str, Any] = {}
 if _HAS_TARGET_VERSION:
     for _name in ("PY33", "PY34", "PY35", "PY36", "PY37", "PY38", "PY39", "PY310", "PY311", "PY312", "PY313"):
@@ -858,6 +862,7 @@ def main(
     """Run the command-line interface."""
 
     import tempfile
+
     from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
     from rich.table import Table
 

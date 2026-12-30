@@ -33,15 +33,11 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
-import builtins
-import collections
-from collections.abc import Iterator
 import dataclasses
 import fnmatch
 from fnmatch import translate
 import hashlib
 import json
-import marshal
 import os
 from pathlib import Path
 import re
@@ -49,8 +45,11 @@ import shutil
 import sys
 import textwrap
 import time
-import types
-from typing import Any, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -65,17 +64,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg_0 = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg_0)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg_0 = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg_0)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg_0 = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg_0)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
@@ -280,6 +282,7 @@ class Config:
     @classmethod
     def load(cls, path: str | Path) -> "Config":
         import tomllib
+
         import toml
 
         p = Path(path)
@@ -319,9 +322,8 @@ class Config:
                 "obfuscate_key",
                 "config_file",
                 "entry_point",
-            ):
-                if value is None or value == "":
-                    continue
+            ) and (value is None or value == ""):
+                continue
             if key == "check_version":
                 if isinstance(value, str):
                     value = tuple(int(x) for x in re.findall(r"\d+", value)[:2])
@@ -1263,13 +1265,16 @@ class Pinliner:
                     if isinstance(t, ast.Name) and t.id.startswith("__") and t.id.endswith("__"):
                         if isinstance(node.value, ast.Constant) and isinstance(node.value.value, (str, int, float)):
                             meta[t.id] = node.value.value
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                if (
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and (
                     node.target.id.startswith("__")
                     and node.target.id.endswith("__")
                     and isinstance(node.value, ast.Constant)
-                ):
-                    meta[node.target.id] = node.value.value
+                )
+            ):
+                meta[node.target.id] = node.value.value
         return meta
 
     # -- analysis layer ----------------------------------------------------

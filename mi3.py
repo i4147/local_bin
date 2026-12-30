@@ -41,17 +41,20 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
@@ -215,11 +218,15 @@ def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None
         node = getattr(current, "node", None)
         if isinstance(current, FunctionScope) and isinstance(node, cst.FunctionDef):
             return node, current
-        if isinstance(current, ClassScope) and isinstance(node, cst.ClassDef):
-            if current is access_scope or (
-                isinstance(access_scope, AnnotationScope) and access_scope.parent is current
-            ):
-                return node, current
+        if (
+            isinstance(current, ClassScope)
+            and isinstance(node, cst.ClassDef)
+            and (
+                current is access_scope
+                or (isinstance(access_scope, AnnotationScope) and access_scope.parent is current)
+            )
+        ):
+            return node, current
         parent = getattr(current, "parent", None)
         if parent is current:
             break
@@ -831,6 +838,7 @@ def build_parser() -> LoggingArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
     from loguru import logger
 
     _configure_logging("auto")

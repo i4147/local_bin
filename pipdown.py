@@ -416,6 +416,7 @@ class Finder:
 
     def _collect(self, kind: str, source: str, req: Requirement) -> list[Link]:
         from urllib.parse import parse_qs, unquote, urljoin, urlparse
+
         from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 
         if kind == "index":
@@ -486,6 +487,7 @@ def verify_archive(path: Path) -> bool:
     "Verify archive."
     import tarfile
     import zipfile
+
     from loguru import logger
 
     name = path.name.lower()
@@ -524,15 +526,9 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
     going so one bad artifact does not abort the others.
     """
     import importlib
+
     from loguru import logger
-    from rich.progress import (
-        BarColumn,
-        DownloadColumn,
-        Progress,
-        TextColumn,
-        TimeRemainingColumn,
-        TransferSpeedColumn,
-    )
+    from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn
 
     try:
         pycurl = importlib.import_module("pycurl")

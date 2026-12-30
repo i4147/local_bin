@@ -2,7 +2,6 @@
 from __future__ import annotations
 import argparse
 import ast
-from collections.abc import Iterator
 from datetime import datetime, timezone
 import difflib
 from fnmatch import translate
@@ -13,10 +12,14 @@ import re
 import shutil
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
 import libcst as cst
 from rich.console import Console
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -27,27 +30,25 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
     wildcards; dotfiles are matched; ``**`` does not descend into symlinked
     directories), but the tree is walked with ``os.scandir()`` so entries
     are classified from directory data without extra stat() calls.
-    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
-    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
     """
     if pattern.startswith("/"):
-        raise NotImplementedError("Non-relative patterns are unsupported")
+        msg = "Non-relative patterns are unsupported"
+        raise NotImplementedError(msg)
     parts = [part for part in pattern.split("/") if part and part != "."]
     if pattern and pattern.endswith("/"):
         parts.append("")
     if recursive:
         parts.insert(0, "**")
     elif not pattern:
-        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        msg = f"Unacceptable pattern: {pattern!r}"
+        raise ValueError(msg)
     for part in parts:
         if part not in ("", "**") and "**" in part:
-            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+            msg = "Invalid pattern: '**' can only be an entire path component"
+            raise ValueError(msg)
     matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
 
     def iter_dirs(directory: Path) -> Iterator[Path]:
-        # Directories at and below *directory*, in the order Path.glob()
-        # visits them for a '**' component: *directory* itself, then each
-        # directory's children as the tree is walked depth-first.
         yield directory
         pending = [directory]
         while pending:
@@ -88,7 +89,6 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
         else:
             match = matchers[part]
             try:
-                # Snapshot so the scandir handle is closed before recursing.
                 with os.scandir(directory) as entries:
                     collected = list(entries)
             except OSError:
@@ -110,27 +110,49 @@ def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Itera
 
 console = Console()
 
+_SCOPE_NODES = (cst.FunctionDef, cst.ClassDef)
 
-class ImportRelocator(cst.CSTTransformer):
-    """Collect imports from *nested* scopes (functions / classes) and hoist
-    them to the module head, preserving docstring and __future__ order."""
 
-    def __init__(self):
-        self.collected_imports: list[cst.CSTNode] = []
+class NestedImportDetector(cst.CSTVisitor):
+    """Set ``found`` to True if any import appears inside a function or class."""
+
+    def __init__(self) -> None:
+        self.found = False
         self._scope_depth = 0
 
-    # --- scope tracking ---------------------------------------------------
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
+        self._scope_depth += 1
+
+    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:
+        self._scope_depth -= 1
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> None:
+        self._scope_depth += 1
+
+    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:
+        self._scope_depth -= 1
+
+    def visit_Import(self, node: cst.Import) -> None:
+        if self._scope_depth > 0:
+            self.found = True
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
+        if self._scope_depth > 0:
+            self.found = True
+
+
+class ImportRelocator(cst.CSTTransformer):
+    """Collect imports from nested scopes (functions / classes) and hoist
+    them to the module head, after the docstring and __future__ imports."""
+
+    def __init__(self) -> None:
+        self.collected_imports: list[cst.BaseSmallStatement] = []
+        self._scope_depth = 0
+
     def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
         self._scope_depth += 1
 
     def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-        self._scope_depth -= 1
-        return updated_node
-
-    def visit_AsyncFunctionDef(self, node: cst.FunctionDef) -> None:
-        self._scope_depth += 1
-
-    def leave_AsyncFunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
         self._scope_depth -= 1
         return updated_node
 
@@ -141,23 +163,18 @@ class ImportRelocator(cst.CSTTransformer):
         self._scope_depth -= 1
         return updated_node
 
-    # --- import collection ------------------------------------------------
-    def _is_at_module_level(self, node: cst.CSTNode) -> bool:
-        return self._scope_depth == 0
-
-    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.CSTNode:
-        if self._is_at_module_level(original_node):
+    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.BaseSmallStatement:
+        if self._scope_depth == 0:
             return updated_node
         self.collected_imports.append(updated_node)
         return cst.RemoveFromParent()
 
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.CSTNode:
-        if self._is_at_module_level(original_node):
+    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.BaseSmallStatement:
+        if self._scope_depth == 0:
             return updated_node
         self.collected_imports.append(updated_node)
         return cst.RemoveFromParent()
 
-    # --- reinsertion ------------------------------------------------------
     def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
         if not self.collected_imports:
             return updated_node
@@ -165,20 +182,14 @@ class ImportRelocator(cst.CSTTransformer):
         body = list(updated_node.body)
         insert_pos = 0
 
-        # Keep the module docstring first.
         if body and self._is_docstring(body[0]):
             insert_pos = 1
 
-        # Keep __future__ imports right after the docstring.
         while insert_pos < len(body) and self._is_future_import(body[insert_pos]):
             insert_pos += 1
 
-        # Import is a BaseSmallStatement — it MUST be wrapped in a
-        # SimpleStatementLine (which carries the trailing newline).
         new_lines = [cst.SimpleStatementLine(body=[imp]) for imp in self.collected_imports]
-
-        new_body = body[:insert_pos] + new_lines + body[insert_pos:]
-        return updated_node.with_changes(body=new_body)
+        return updated_node.with_changes(body=body[:insert_pos] + new_lines + body[insert_pos:])
 
     @staticmethod
     def _is_docstring(node: cst.BaseStatement) -> bool:
@@ -191,18 +202,17 @@ class ImportRelocator(cst.CSTTransformer):
 
     @staticmethod
     def _is_future_import(node: cst.BaseStatement) -> bool:
+        if not isinstance(node, cst.SimpleStatementLine) or len(node.body) != 1:
+            return False
+        stmt = node.body[0]
         return (
-            isinstance(node, cst.SimpleStatementLine)
-            and len(node.body) == 1
-            and isinstance(node.body[0], cst.ImportFrom)
-            and isinstance(node.body[0].module, cst.Name)
-            and node.body[0].module.value == "__future__"
+            isinstance(stmt, cst.ImportFrom) and isinstance(stmt.module, cst.Name) and stmt.module.value == "__future__"
         )
 
 
 class EnsureNonEmptyBlocks(cst.CSTTransformer):
     """After imports are removed, any block that became empty is illegal
-    Python — put a `pass` back so the file still parses."""
+    Python, so a `pass` is put back to keep the file parseable."""
 
     def leave_IndentedBlock(
         self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
@@ -212,48 +222,34 @@ class EnsureNonEmptyBlocks(cst.CSTTransformer):
         return updated_node
 
     def leave_SimpleStatementSuite(
-        self,
-        original_node: cst.SimpleStatementSuite,
-        updated_node: cst.SimpleStatementSuite,
+        self, original_node: cst.SimpleStatementSuite, updated_node: cst.SimpleStatementSuite
     ) -> cst.SimpleStatementSuite:
         if not updated_node.body:
             return updated_node.with_changes(body=[cst.Pass()])
         return updated_node
 
 
-def get_nested_imports_ast(file_path: Path) -> bool:
-    """Return True iff an import exists inside a function or class body."""
-    try:
-        tree = ast.parse(file_path.read_text(encoding="utf-8"))
-    except Exception:
-        return False
-
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            for child in ast.walk(node):
-                if isinstance(child, (ast.Import, ast.ImportFrom)):
-                    return True
-    return False
-
-
-def process_file(file_path: Path, flags: argparse.Namespace):
-    if not get_nested_imports_ast(file_path):
-        return file_path, False, None, None, None
-
+def process_file(file_path: Path) -> tuple[Path, bool, str | None, str | None, str | None]:
+    """Return (path, found, original_code, modified_code, error)."""
     try:
         original_code = file_path.read_text(encoding="utf-8")
         source_tree = cst.parse_module(original_code)
+    except (OSError, UnicodeDecodeError, cst.ParserSyntaxError) as e:
+        return file_path, False, None, None, f"{type(e).__name__}: {e}"
 
-        modified_tree = source_tree.visit(ImportRelocator())
-        # Fix any empty blocks left behind so the result is legal Python.
-        modified_tree = modified_tree.visit(EnsureNonEmptyBlocks())
+    detector = NestedImportDetector()
+    source_tree.visit(detector)
+    if not detector.found:
+        return file_path, False, None, None, None
 
+    try:
+        modified_tree = source_tree.visit(ImportRelocator()).visit(EnsureNonEmptyBlocks())
         modified_code = modified_tree.code
         ast.parse(modified_code)  # sanity check
-
-        return file_path, True, original_code, modified_code, None
     except Exception as e:
         return file_path, False, None, None, f"{type(e).__name__}: {e}"
+
+    return file_path, True, original_code, modified_code, None
 
 
 def write_json_report(report: dict[str, Any], report_path: Path) -> bool:
@@ -267,8 +263,9 @@ def write_json_report(report: dict[str, Any], report_path: Path) -> bool:
         return False
 
 
-def main():
+def main() -> None:
     from concurrent.futures import ProcessPoolExecutor
+
     from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
     from rich.text import Text
 
@@ -286,14 +283,13 @@ def main():
     parser.add_argument("--check", action="store_true", help="Exit with non-zero status if nested imports are found")
     parser.add_argument("--write", action="store_true", help="Move nested imports to the top of the file")
     parser.add_argument("--diff", action="store_true", help="Show colored diff of changes")
-    parser.add_argument("--backup", action="store_true", help="Create a .bak copy of files before writing")
+    parser.add_argument("--backup", action="store_true", help="Create a .py.bak copy of files before writing")
     parser.add_argument(
         "--report",
         metavar="PATH",
         default="import_report.json",
         help="Path for the JSON report (default: import_report.json). Use '-' to print it to stdout instead",
     )
-
     args = parser.parse_args()
 
     started_at = datetime.now(timezone.utc)
@@ -313,7 +309,7 @@ def main():
         task = progress.add_task("[cyan]Inspecting files...", total=len(files))
 
         with ProcessPoolExecutor() as executor:
-            futures = [executor.submit(process_file, f, args) for f in files]
+            futures = [executor.submit(process_file, f) for f in files]
 
             for future in futures:
                 file_path, found, old_code, new_code, error = future.result()
@@ -342,6 +338,7 @@ def main():
                             new_code.splitlines(),
                             fromfile="original",
                             tofile="modified",
+                            lineterm="",
                         )
                         for line in diff:
                             if line.startswith("+") and not line.startswith("+++"):
@@ -353,7 +350,7 @@ def main():
 
                     if args.write and not args.dry_run:
                         if args.backup:
-                            backup_path = file_path.with_suffix(".py.bak")
+                            backup_path = file_path.with_name(file_path.name + ".bak")
                             shutil.copy(file_path, backup_path)
                             record["backup"] = str(backup_path)
                         file_path.write_text(new_code, encoding="utf-8")
@@ -391,9 +388,7 @@ def main():
         if write_json_report(report, report_path):
             console.print(f"[cyan]JSON report saved to:[/cyan] {report_path}")
 
-    if args.check and found_any:
-        sys.exit(1)
-    sys.exit(0)
+    sys.exit(1 if args.check and found_any else 0)
 
 
 if __name__ == "__main__":

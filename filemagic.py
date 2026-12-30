@@ -54,10 +54,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
-
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "1.0.0"
 DEFAULT_READ_SIZE: int = 65536
@@ -147,12 +149,67 @@ def _signatures() -> tuple[Signature, ...]:
         rules.append(Signature(parts, Result(mime, description)))
 
     # Specific containers precede generic ones. RIFF alone does NOT mean WAV.
-    for subtype, mime, description in ((b"WAVE", "audio/wav", "WAVE audio"), (b"AVI ", "video/x-msvideo", "AVI video"), (b"WEBP", "image/webp", "WebP image")):
+    for subtype, mime, description in (
+        (b"WAVE", "audio/wav", "WAVE audio"),
+        (b"AVI ", "video/x-msvideo", "AVI video"),
+        (b"WEBP", "image/webp", "WebP image"),
+    ):
         add(mime, description, (0, b"RIFF"), (8, subtype))
     for subtype in (b"AIFF", b"AIFC"):
         add("audio/aiff", "AIFF audio", (0, b"FORM"), (8, subtype))
     add("application/vnd.debian.binary-package", "Debian package", (0, b"!<arch>\ndebian-binary"))
-    for prefix, mime, description in ((b"\x89PNG\r\n\x1a\n", "image/png", "PNG image"), (b"GIF87a", "image/gif", "GIF image"), (b"GIF89a", "image/gif", "GIF image"), (b"\xff\xd8\xff", "image/jpeg", "JPEG image"), (b"II*\x00", "image/tiff", "TIFF image"), (b"MM\x00*", "image/tiff", "TIFF image"), (b"II+\x00\x08\x00\x00\x00", "image/tiff", "BigTIFF image"), (b"MM\x00+\x00\x08\x00\x00", "image/tiff", "BigTIFF image"), (b"BM", "image/bmp", "BMP image"), (b"\x00\x00\x01\x00", "image/vnd.microsoft.icon", "Windows icon"), (b"%PDF-", "application/pdf", "PDF document"), (b"{\\rtf", "application/rtf", "RTF document"), (b"%!", "application/postscript", "PostScript document"), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/x-ole-storage", "OLE compound document"), (b"PK\x03\x04", "application/zip", "ZIP archive"), (b"PK\x05\x06", "application/zip", "Empty ZIP archive"), (b"PK\x07\x08", "application/zip", "Spanned ZIP archive"), (b"\x1f\x8b\x08", "application/gzip", "gzip compressed data"), (b"BZh", "application/x-bzip2", "bzip2 compressed data"), (b"\xfd7zXZ\x00", "application/x-xz", "XZ compressed data"), (b"7z\xbc\xaf\x27\x1c", "application/x-7z-compressed", "7-Zip archive"), (b"Rar!\x1a\x07\x00", "application/vnd.rar", "RAR archive"), (b"Rar!\x1a\x07\x01\x00", "application/vnd.rar", "RAR 5 archive"), (b"\x28\xb5\x2f\xfd", "application/zstd", "Zstandard compressed data"), (b"\x04\x22\x4d\x18", "application/x-lz4", "LZ4 frame"), (b"!<arch>\n", "application/x-archive", "ar archive"), (b"070701", "application/x-cpio", "cpio archive"), (b"070702", "application/x-cpio", "cpio archive"), (b"070707", "application/x-cpio", "cpio archive"), (b"\x7fELF", "application/x-elf", "ELF binary"), (b"\x00asm\x01\x00\x00\x00", "application/wasm", "WebAssembly module"), (b"SQLite format 3\x00", "application/vnd.sqlite3", "SQLite 3 database"), (b"fLaC", "audio/flac", "FLAC audio"), (b"OggS\x00", "application/ogg", "Ogg container"), (b"MThd\x00\x00\x00\x06", "audio/midi", "MIDI audio"), (b".snd", "audio/basic", "Sun/NeXT audio"), (b"\x1aE\xdf\xa3", "application/x-ebml", "EBML container (e.g. Matroska/WebM)"), (b"\xac\xed\x00\x05", "application/x-java-serialized-object", "Java serialized object"), (b"wOFF", "font/woff", "WOFF font"), (b"wOF2", "font/woff2", "WOFF2 font"), (b"OTTO", "font/otf", "OpenType font"), (b"\x00\x01\x00\x00", "font/ttf", "TrueType font"), (b"TZif", "application/tzif", "Time zone data"), (b"gimp xcf ", "image/x-xcf", "GIMP image"), (b"regf", "application/x-windows-registry", "Windows registry hive"), (b"\xa1\xb2\xc3\xd4", "application/vnd.tcpdump.pcap", "pcap capture (big endian)"), (b"\xd4\xc3\xb2\xa1", "application/vnd.tcpdump.pcap", "pcap capture (little endian)"), (b"\xa1\xb2\x3c\x4d", "application/vnd.tcpdump.pcap", "pcap capture (nanoseconds, big endian)"), (b"\x4d\x3c\xb2\xa1", "application/vnd.tcpdump.pcap", "pcap capture (nanoseconds, little endian)"), (b"\x0a\x0d\x0d\x0a", "application/x-pcapng", "pcapng capture")):
+    for prefix, mime, description in (
+        (b"\x89PNG\r\n\x1a\n", "image/png", "PNG image"),
+        (b"GIF87a", "image/gif", "GIF image"),
+        (b"GIF89a", "image/gif", "GIF image"),
+        (b"\xff\xd8\xff", "image/jpeg", "JPEG image"),
+        (b"II*\x00", "image/tiff", "TIFF image"),
+        (b"MM\x00*", "image/tiff", "TIFF image"),
+        (b"II+\x00\x08\x00\x00\x00", "image/tiff", "BigTIFF image"),
+        (b"MM\x00+\x00\x08\x00\x00", "image/tiff", "BigTIFF image"),
+        (b"BM", "image/bmp", "BMP image"),
+        (b"\x00\x00\x01\x00", "image/vnd.microsoft.icon", "Windows icon"),
+        (b"%PDF-", "application/pdf", "PDF document"),
+        (b"{\\rtf", "application/rtf", "RTF document"),
+        (b"%!", "application/postscript", "PostScript document"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/x-ole-storage", "OLE compound document"),
+        (b"PK\x03\x04", "application/zip", "ZIP archive"),
+        (b"PK\x05\x06", "application/zip", "Empty ZIP archive"),
+        (b"PK\x07\x08", "application/zip", "Spanned ZIP archive"),
+        (b"\x1f\x8b\x08", "application/gzip", "gzip compressed data"),
+        (b"BZh", "application/x-bzip2", "bzip2 compressed data"),
+        (b"\xfd7zXZ\x00", "application/x-xz", "XZ compressed data"),
+        (b"7z\xbc\xaf\x27\x1c", "application/x-7z-compressed", "7-Zip archive"),
+        (b"Rar!\x1a\x07\x00", "application/vnd.rar", "RAR archive"),
+        (b"Rar!\x1a\x07\x01\x00", "application/vnd.rar", "RAR 5 archive"),
+        (b"\x28\xb5\x2f\xfd", "application/zstd", "Zstandard compressed data"),
+        (b"\x04\x22\x4d\x18", "application/x-lz4", "LZ4 frame"),
+        (b"!<arch>\n", "application/x-archive", "ar archive"),
+        (b"070701", "application/x-cpio", "cpio archive"),
+        (b"070702", "application/x-cpio", "cpio archive"),
+        (b"070707", "application/x-cpio", "cpio archive"),
+        (b"\x7fELF", "application/x-elf", "ELF binary"),
+        (b"\x00asm\x01\x00\x00\x00", "application/wasm", "WebAssembly module"),
+        (b"SQLite format 3\x00", "application/vnd.sqlite3", "SQLite 3 database"),
+        (b"fLaC", "audio/flac", "FLAC audio"),
+        (b"OggS\x00", "application/ogg", "Ogg container"),
+        (b"MThd\x00\x00\x00\x06", "audio/midi", "MIDI audio"),
+        (b".snd", "audio/basic", "Sun/NeXT audio"),
+        (b"\x1aE\xdf\xa3", "application/x-ebml", "EBML container (e.g. Matroska/WebM)"),
+        (b"\xac\xed\x00\x05", "application/x-java-serialized-object", "Java serialized object"),
+        (b"wOFF", "font/woff", "WOFF font"),
+        (b"wOF2", "font/woff2", "WOFF2 font"),
+        (b"OTTO", "font/otf", "OpenType font"),
+        (b"\x00\x01\x00\x00", "font/ttf", "TrueType font"),
+        (b"TZif", "application/tzif", "Time zone data"),
+        (b"gimp xcf ", "image/x-xcf", "GIMP image"),
+        (b"regf", "application/x-windows-registry", "Windows registry hive"),
+        (b"\xa1\xb2\xc3\xd4", "application/vnd.tcpdump.pcap", "pcap capture (big endian)"),
+        (b"\xd4\xc3\xb2\xa1", "application/vnd.tcpdump.pcap", "pcap capture (little endian)"),
+        (b"\xa1\xb2\x3c\x4d", "application/vnd.tcpdump.pcap", "pcap capture (nanoseconds, big endian)"),
+        (b"\x4d\x3c\xb2\xa1", "application/vnd.tcpdump.pcap", "pcap capture (nanoseconds, little endian)"),
+        (b"\x0a\x0d\x0d\x0a", "application/x-pcapng", "pcapng capture"),
+    ):
         add(mime, description, (0, prefix))
     for prefix in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"):
         add("application/x-mach-binary", "Mach-O binary", (0, prefix))
@@ -307,14 +364,36 @@ def load_rules(path: str | os.PathLike[str]) -> tuple[MagicRule, ...]:
     return tuple(roots)
 
 
-_SCRIPT_TYPES: dict[str, tuple[Any, ...]] = {"python": ("text/x-python", "Python script"), "perl": ("text/x-perl", "Perl script"), "ruby": ("text/x-ruby", "Ruby script"), "node": ("text/javascript", "JavaScript script"), "nodejs": ("text/javascript", "JavaScript script"), "sh": ("application/x-sh", "Shell script"), "bash": ("application/x-sh", "Bash script"), "dash": ("application/x-sh", "Dash script"), "ash": ("application/x-sh", "Ash script"), "ksh": ("application/x-sh", "Korn shell script"), "zsh": ("application/x-sh", "Z shell script"), "csh": ("application/x-csh", "C shell script"), "tcsh": ("application/x-csh", "C shell script"), "awk": ("text/x-awk", "AWK script"), "gawk": ("text/x-awk", "AWK script"), "nawk": ("text/x-awk", "AWK script")}
+_SCRIPT_TYPES: dict[str, tuple[Any, ...]] = {
+    "python": ("text/x-python", "Python script"),
+    "perl": ("text/x-perl", "Perl script"),
+    "ruby": ("text/x-ruby", "Ruby script"),
+    "node": ("text/javascript", "JavaScript script"),
+    "nodejs": ("text/javascript", "JavaScript script"),
+    "sh": ("application/x-sh", "Shell script"),
+    "bash": ("application/x-sh", "Bash script"),
+    "dash": ("application/x-sh", "Dash script"),
+    "ash": ("application/x-sh", "Ash script"),
+    "ksh": ("application/x-sh", "Korn shell script"),
+    "zsh": ("application/x-sh", "Z shell script"),
+    "csh": ("application/x-csh", "C shell script"),
+    "tcsh": ("application/x-csh", "C shell script"),
+    "awk": ("text/x-awk", "AWK script"),
+    "gawk": ("text/x-awk", "AWK script"),
+    "nawk": ("text/x-awk", "AWK script"),
+}
 
 
 def _text_result(data: bytes) -> Result | None:
 
     # Incremental decoders tolerate a bounded sample ending within a character.
     encoding = "utf-8-sig"
-    for bom, name in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+    for bom, name in (
+        (codecs.BOM_UTF32_LE, "utf-32"),
+        (codecs.BOM_UTF32_BE, "utf-32"),
+        (codecs.BOM_UTF16_LE, "utf-16"),
+        (codecs.BOM_UTF16_BE, "utf-16"),
+    ):
         if data.startswith(bom):
             encoding = name
             break
@@ -362,7 +441,9 @@ def _text_result(data: bytes) -> Result | None:
 
 
 class Detector:
-    def __init__(self, rules: Iterable[MagicRule] = (), *, read_size: int = DEFAULT_READ_SIZE, text: bool = True) -> None:
+    def __init__(
+        self, rules: Iterable[MagicRule] = (), *, read_size: int = DEFAULT_READ_SIZE, text: bool = True
+    ) -> None:
         if not 1 <= read_size <= MAX_READ_SIZE:
             msg = f"read_size must be between 1 and {MAX_READ_SIZE}"
             raise ValueError(msg)
@@ -478,13 +559,29 @@ def collect_files(paths: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
-    parser.add_argument("paths", nargs="*", help="files/directories; '-' reads standard input (default: current directory, recursive)")
+    parser.add_argument(
+        "paths", nargs="*", help="files/directories; '-' reads standard input (default: current directory, recursive)"
+    )
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("-m", "--magic", action="append", default=[], metavar="FILE", help="load custom rules before built-ins (repeatable)")
+    parser.add_argument(
+        "-m",
+        "--magic",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="load custom rules before built-ins (repeatable)",
+    )
     parser.add_argument("-b", "--brief", action="store_true", help="omit filename labels")
     parser.add_argument("-M", "--mime", action="store_true", help="print MIME type instead of description")
     parser.add_argument("-j", "--json", action="store_true", help="emit one JSON object per path (JSON Lines)")
-    parser.add_argument("-B", "--bytes", type=int, default=DEFAULT_READ_SIZE, metavar="N", help=f"maximum sample size, 1..{MAX_READ_SIZE} (default: %(default)s)")
+    parser.add_argument(
+        "-B",
+        "--bytes",
+        type=int,
+        default=DEFAULT_READ_SIZE,
+        metavar="N",
+        help=f"maximum sample size, 1..{MAX_READ_SIZE} (default: %(default)s)",
+    )
     parser.add_argument("-n", "--no-text", action="store_true", help="disable text/script heuristics")
     parser.add_argument("-N", "--no-follow-symlinks", action="store_true", help="report links without opening targets")
     args = parser.parse_args(argv)
@@ -501,7 +598,11 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     for path in paths:
         try:
-            result = (detector.identify(sys.stdin.buffer.read(detector.read_size)) if path == "-" else detector.identify_file(path, follow_symlinks=not args.no_follow_symlinks))
+            result = (
+                detector.identify(sys.stdin.buffer.read(detector.read_size))
+                if path == "-"
+                else detector.identify_file(path, follow_symlinks=not args.no_follow_symlinks)
+            )
         except (OSError, ValueError) as exc:
             status = 1
             if args.json:

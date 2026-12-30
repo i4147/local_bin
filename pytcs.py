@@ -14,7 +14,7 @@ ENCODING = "utf-8"
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 TIMEOUT_SECONDS = 30
 APPEND_TEXT = (
-    "Rewrite this code from scratch with your own logic.\n"
+    "Rewrite this code from scratch with your own logic, optimized for speed in termux env.\n"
     "Add any functionality,feature & flag that you recommend,\n"
     "by preserving script's orig behaviour & functionality, "
     "and return the full refactored code"
@@ -84,16 +84,19 @@ def copy_to_clipboard(payload: bytes) -> None:
 
     exe = shutil.which(CLIPBOARD_CMD)
     if exe is None:
-        raise SystemExit(
+        msg = (
             f"error: '{CLIPBOARD_CMD}' not found. "
             "In Termux run: pkg install termux-api, then install the Termux:API app."
         )
+        raise SystemExit(msg)
     try:
         subprocess.run([exe], input=payload, check=True, timeout=TIMEOUT_SECONDS)
     except subprocess.CalledProcessError as exc:
-        raise SystemExit(f"error: {CLIPBOARD_CMD} failed with exit code {exc.returncode}") from None
+        msg = f"error: {CLIPBOARD_CMD} failed with exit code {exc.returncode}"
+        raise SystemExit(msg) from None
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"error: {CLIPBOARD_CMD} timed out after {TIMEOUT_SECONDS}s") from None
+        msg = f"error: {CLIPBOARD_CMD} timed out after {TIMEOUT_SECONDS}s"
+        raise SystemExit(msg) from None
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:

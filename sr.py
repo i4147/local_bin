@@ -411,6 +411,7 @@ def _search_file_json(path: Path, cfg: Config) -> tuple[int, bool]:
 
 def replace_file(path: Path, cfg: Config, console: Console) -> int:
     import tempfile
+
     from rich.prompt import Confirm
 
     try:
