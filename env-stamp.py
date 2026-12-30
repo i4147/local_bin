@@ -18,7 +18,9 @@ Usage:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
+from fnmatch import translate
 import hashlib
 import importlib.metadata
 import json
@@ -37,7 +39,94 @@ import zipfile
 import packaging.tags
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 SCHEMA: int = 1
 DENY_NAME = re.compile(r"(?i)(key|token|secret|pass|cred|auth|dsn|url)")
@@ -46,7 +135,25 @@ SAFE_VALUES: set[str] = {"TZ", "LANG", "PYTHONHASHSEED"}
 MAX_DIFF_LINES: int = 10
 
 # Packages where binary/native behaviour is especially likely to differ.
-BINARY_PACKAGES: set[str] = {"numpy", "cryptography", "pydantic-core", "lxml", "pyarrow", "torch", "tensorflow", "opencv-python", "opencv-python-headless", "polars", "pillow", "cffi", "greenlet", "psutil", "regex", "orjson", "charset-normalizer"}
+BINARY_PACKAGES: set[str] = {
+    "numpy",
+    "cryptography",
+    "pydantic-core",
+    "lxml",
+    "pyarrow",
+    "torch",
+    "tensorflow",
+    "opencv-python",
+    "opencv-python-headless",
+    "polars",
+    "pillow",
+    "cffi",
+    "greenlet",
+    "psutil",
+    "regex",
+    "orjson",
+    "charset-normalizer",
+}
 
 
 @dataclass
@@ -140,7 +247,14 @@ def command_version(command: str) -> str | None:
     if not executable:
         return None
     try:
-        result = subprocess.run([executable, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3, check=False)
+        result = subprocess.run(
+            [executable, "--version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=3,
+            check=False,
+        )
         output = " ".join(result.stdout.strip().split())
         if not output:
             return None
@@ -174,7 +288,32 @@ for d in m.distributions(path=[os.path.join(sys.prefix, "lib")]):
 """
     # Resolve metadata paths using the target executable.
     try:
-        result = subprocess.run([str(executable), "-c", ("import importlib.metadata as m, json, site, sys, os;" "paths=[];" "paths += site.getsitepackages();" "paths.append(os.path.join(sys.prefix, 'Lib', 'site-packages'));" "rows=[];" "print(json.dumps([" "{'name': d.metadata.get('Name') or d.metadata.get('name')," "'version': d.version," "'direct': False," "'installer': ('uv' if os.environ.get('UV') else None)," "'tags': []}" " for d in m.distributions(path=paths) if d.metadata.get('Name') or d.metadata.get('name')" "]))")], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False)
+        result = subprocess.run(
+            [
+                str(executable),
+                "-c",
+                (
+                    "import importlib.metadata as m, json, site, sys, os;"
+                    "paths=[];"
+                    "paths += site.getsitepackages();"
+                    "paths.append(os.path.join(sys.prefix, 'Lib', 'site-packages'));"
+                    "rows=[];"
+                    "print(json.dumps(["
+                    "{'name': d.metadata.get('Name') or d.metadata.get('name'),"
+                    "'version': d.version,"
+                    "'direct': False,"
+                    "'installer': ('uv' if os.environ.get('UV') else None),"
+                    "'tags': []}"
+                    " for d in m.distributions(path=paths) if d.metadata.get('Name') or d.metadata.get('name')"
+                    "]))"
+                ),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=20,
+            check=False,
+        )
         if result.returncode == 0:
             raw = json.loads(result.stdout)
             output = []
@@ -187,7 +326,13 @@ for d in m.distributions(path=[os.path.join(sys.prefix, "lib")]):
                 if normalized in seen:
                     continue
                 seen.add(normalized)
-                output.append({"name": normalized, "version": str(row["version"]), "direct": False, "installer": row["installer"], "wheel_tags": []})
+                output.append({
+                    "name": normalized,
+                    "version": str(row["version"]),
+                    "direct": False,
+                    "installer": row["installer"],
+                    "wheel_tags": [],
+                })
             return sorted(output, key=lambda item: item["name"])
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         pass
@@ -216,7 +361,13 @@ def capture_stamp(allow_values: Iterable[str] = (), no_redact: bool = False, no_
             continue
         if no_paths and ("/ " in str(version) or str(version).startswith(("file:", "git+", "http:", "https:", "/"))):
             continue
-        packages.append({"name": normalized, "version": str(version), "direct": False, "installer": None, "wheel_tags": wheel_tags(dist)})
+        packages.append({
+            "name": normalized,
+            "version": str(version),
+            "direct": False,
+            "installer": None,
+            "wheel_tags": wheel_tags(dist),
+        })
 
     packages.sort(key=lambda item: item["name"])
 
@@ -225,7 +376,29 @@ def capture_stamp(allow_values: Iterable[str] = (), no_redact: bool = False, no_
     env_keys = sorted(os.environ)
     redacted, leak_warnings = redact_environment(os.environ, allowed=allow_values, no_redact=no_redact)
 
-    stamp = {"schema": SCHEMA, "captured_at": utc_now(), "host": platform.node(), "python": {"version": platform.python_version(), "implementation": platform.python_implementation().lower(), "abiflags": getattr(sys, "abiflags", ""), "executable_kind": executable_kind(sys.executable), "platform_tag": platform_tag()}, "os": {"name": platform.system().lower(), "distro": distro_name(), "kernel": platform.release(), "libc": libc_string()}, "packages": packages, "env_keys": env_keys, "env_redacted": redacted, "tools": {"pip": command_version("pip"), "uv": command_version("uv"), "gcc": command_version("gcc")}, "hash": ""}
+    stamp = {
+        "schema": SCHEMA,
+        "captured_at": utc_now(),
+        "host": platform.node(),
+        "python": {
+            "version": platform.python_version(),
+            "implementation": platform.python_implementation().lower(),
+            "abiflags": getattr(sys, "abiflags", ""),
+            "executable_kind": executable_kind(sys.executable),
+            "platform_tag": platform_tag(),
+        },
+        "os": {
+            "name": platform.system().lower(),
+            "distro": distro_name(),
+            "kernel": platform.release(),
+            "libc": libc_string(),
+        },
+        "packages": packages,
+        "env_keys": env_keys,
+        "env_redacted": redacted,
+        "tools": {"pip": command_version("pip"), "uv": command_version("uv"), "gcc": command_version("gcc")},
+        "hash": "",
+    }
 
     payload = json.dumps(stamp, sort_keys=True, separators=(",", ":")).encode()
     stamp["hash"] = "blake2b:" + hashlib.blake2b(payload, digest_size=16).hexdigest()
@@ -236,7 +409,9 @@ def capture_stamp(allow_values: Iterable[str] = (), no_redact: bool = False, no_
     return stamp
 
 
-def redact_environment(env: os._Environ | dict[str, str], allowed: Iterable[str] = (), no_redact: bool = False) -> tuple[dict[str, str], list[str]]:
+def redact_environment(
+    env: os._Environ | dict[str, str], allowed: Iterable[str] = (), no_redact: bool = False
+) -> tuple[dict[str, str], list[str]]:
     allowed_set = {key.upper() for key in allowed}
     redacted: dict[str, str] = {}
     warnings: list[str] = []
@@ -266,7 +441,6 @@ def redact_environment(env: os._Environ | dict[str, str], allowed: Iterable[str]
 
 def platform_tag() -> str:
     try:
-
         tags = list(packaging.tags.sys_tags())
         return tags[0].lower() if tags else sysconfig_platform()
     except Exception:
@@ -275,7 +449,6 @@ def platform_tag() -> str:
 
 def sysconfig_platform() -> str:
     try:
-
         return sysconfig.get_platform().replace("-", "_").replace(".", "_")
     except Exception:
         return "unknown"
@@ -308,7 +481,11 @@ def stdin_stamp() -> dict:
 
 
 def package_map(stamp: dict) -> dict[str, str]:
-    return {norm_package_name(item["name"]): str(item["version"]) for item in stamp.get("packages", []) if isinstance(item, dict) and item.get("name")}
+    return {
+        norm_package_name(item["name"]): str(item["version"])
+        for item in stamp.get("packages", [])
+        if isinstance(item, dict) and item.get("name")
+    }
 
 
 def major_version(version: str) -> str:
@@ -330,7 +507,13 @@ def render_diff(baseline: dict, candidate: dict, fmt: str) -> str:
     py_a = baseline.get("python", {})
     py_b = candidate.get("python", {})
     py_details = []
-    for key, label in (("version", "Python"), ("implementation", "implementation"), ("abiflags", "ABI flags"), ("executable_kind", "executable kind"), ("platform_tag", "platform tag")):
+    for key, label in (
+        ("version", "Python"),
+        ("implementation", "implementation"),
+        ("abiflags", "ABI flags"),
+        ("executable_kind", "executable kind"),
+        ("platform_tag", "platform tag"),
+    ):
         if py_a.get(key) != py_b.get(key):
             py_details.append(f"{label}: {py_a.get(key, '<missing>')} -> {py_b.get(key, '<missing>')}")
 
@@ -363,7 +546,10 @@ def render_diff(baseline: dict, candidate: dict, fmt: str) -> str:
     binary_change_details = [f"{name}: {pkg_a[name]} -> {pkg_b[name]}" for name in binary_changed]
     add("binary package versions", "Binary/C-extension package versions differ", binary_change_details)
 
-    absent_details = [*(f"{name}: absent -> present" for name in missing_b), *(f"{name}: present -> absent" for name in missing_a)]
+    absent_details = [
+        *(f"{name}: absent -> present" for name in missing_b),
+        *(f"{name}: present -> absent" for name in missing_a),
+    ]
     # Ordinary additions/removals come before major-only version changes.
     add("package presence", "Packages are absent/present", absent_details[:] if normal_missing else [])
 
@@ -443,7 +629,7 @@ def package_requirement_name_from_dist_info(dist_info: Path) -> str | None:
 
 def discover_local_wheels(directory: Path) -> dict[str, Path]:
     wheels: dict[str, Path] = {}
-    for wheel in directory.rglob("*.whl"):
+    for wheel in _scandir_glob(directory, "*.whl", recursive=True):
         try:
             with zipfile.ZipFile(wheel) as archive:
                 for info in archive.namelist():
@@ -467,7 +653,16 @@ def cache_key(packages: dict[str, str]) -> str:
 
 def run_test(test_command: str, cwd: Path) -> bool:
     try:
-        result = subprocess.run(test_command, cwd=cwd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300, check=False)
+        result = subprocess.run(
+            test_command,
+            cwd=cwd,
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=300,
+            check=False,
+        )
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -481,7 +676,13 @@ def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[
     absent entries are names to uninstall.
     """
     if absent:
-        result = subprocess.run([str(venv_python), "-m", "pip", "uninstall", "-y", *sorted(absent)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        result = subprocess.run(
+            [str(venv_python), "-m", "pip", "uninstall", "-y", *sorted(absent)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
         if result.returncode != 0:
             return False
 
@@ -492,7 +693,9 @@ def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[
                 command = ["uv", "pip", "install", "--python", str(venv_python), *requirements]
             else:
                 command = [str(venv_python), "-m", "pip", "install", *requirements]
-            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300, check=False)
+            result = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300, check=False
+            )
             if result.returncode != 0:
                 return False
     return True
@@ -501,24 +704,51 @@ def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[
 def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Path, max_runs: int) -> dict:
     baseline_python = baseline.get("python", {})
     candidate_python = candidate.get("python", {})
-    if baseline_python.get("implementation") != candidate_python.get("implementation") or major_version(baseline_python.get("version", "")) != major_version(candidate_python.get("version", "")):
-        return {"refused": True, "reason": ("Cannot bisect interpreter major/minor implementation differences. " "Bisecting package sets alone would give a misleading result.")}
+    if baseline_python.get("implementation") != candidate_python.get("implementation") or major_version(
+        baseline_python.get("version", "")
+    ) != major_version(candidate_python.get("version", "")):
+        return {
+            "refused": True,
+            "reason": (
+                "Cannot bisect interpreter major/minor implementation differences. "
+                "Bisecting package sets alone would give a misleading result."
+            ),
+        }
 
     if candidate_python.get("version") != baseline_python.get("version"):
-        return {"refused": True, "reason": ("Cannot safely bisect interpreter patch/build differences. " "Native and Python-build differences require separate interpreter environments.")}
+        return {
+            "refused": True,
+            "reason": (
+                "Cannot safely bisect interpreter patch/build differences. "
+                "Native and Python-build differences require separate interpreter environments."
+            ),
+        }
 
     os_a = baseline.get("os", {})
     os_b = candidate.get("os", {})
     for key in ("name", "distro", "kernel", "libc"):
         if os_a.get(key) != os_b.get(key):
-            return {"refused": True, "reason": ("OS, libc, distro, or kernel differs. C-level/native behaviour cannot " "be reliably attributed to package changes in a throwaway virtualenv.")}
+            return {
+                "refused": True,
+                "reason": (
+                    "OS, libc, distro, or kernel differs. C-level/native behaviour cannot "
+                    "be reliably attributed to package changes in a throwaway virtualenv."
+                ),
+            }
 
     baseline_packages = package_map(baseline)
     candidate_packages = package_map(candidate)
-    differences = sorted(name for name in set(baseline_packages) | set(candidate_packages) if baseline_packages.get(name) != candidate_packages.get(name))
+    differences = sorted(
+        name
+        for name in set(baseline_packages) | set(candidate_packages)
+        if baseline_packages.get(name) != candidate_packages.get(name)
+    )
 
     if not differences:
-        return {"refused": True, "reason": "No package differences exist, and package bisect requires at least one differing package."}
+        return {
+            "refused": True,
+            "reason": "No package differences exist, and package bisect requires at least one differing package.",
+        }
 
     if not venv.exists():
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
@@ -592,17 +822,28 @@ def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Pa
             hi = mid
             found = differences[max(0, mid)]
 
-    return {"refused": False, "candidate_packages": len(differences), "runs": runs, "cache_entries": len(cache), "minimal_name": found, "result": "candidate package set isolation could not determine a unique package"}
+    return {
+        "refused": False,
+        "candidate_packages": len(differences),
+        "runs": runs,
+        "cache_entries": len(cache),
+        "minimal_name": found,
+        "result": "candidate package set isolation could not determine a unique package",
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="env-stamp", description="Capture and compare reproducible environment fingerprints.")
+    parser = argparse.ArgumentParser(
+        prog="env-stamp", description="Capture and compare reproducible environment fingerprints."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     capture = sub.add_parser("capture", help="Capture the current environment")
     capture.add_argument("--out", "-o", help="Write the stamp to this file")
     capture.add_argument("-n", "--no-redact", action="store_true", help="WARNING: values are not included in output")
-    capture.add_argument("-a", "--allow-values", default="", help="Comma-separated variable names allowed in env_redacted")
+    capture.add_argument(
+        "-a", "--allow-values", default="", help="Comma-separated variable names allowed in env_redacted"
+    )
     capture.add_argument("-N", "--no-paths", action="store_true", help="Strip local/file and editable paths")
 
     diff = sub.add_parser("diff", help="Rank differences between two stamps")
@@ -628,7 +869,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "capture":
             allowed = {item.strip() for item in args.allow_values.split(",") if item.strip()}
             if args.no_redact:
-                print("WARNING: --no-redact was requested. Environment values are not serialized by this implementation.", file=sys.stderr)
+                print(
+                    "WARNING: --no-redact was requested. Environment values are not serialized by this implementation.",
+                    file=sys.stderr,
+                )
 
             stamp = capture_stamp(allow_values=allowed, no_redact=args.no_redact, no_paths=args.no_paths)
             rendered = json.dumps(stamp, indent=2, ensure_ascii=False) + "\n"
@@ -658,7 +902,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.max_runs < 1:
                 parser.error("--max-runs must be at least 1")
             baseline = read_stamp(args.baseline)
-            result = bisect_packages(baseline=baseline, candidate={}, test_command=args.test, venv=Path(args.venv), max_runs=args.max_runs)
+            result = bisect_packages(
+                baseline=baseline, candidate={}, test_command=args.test, venv=Path(args.venv), max_runs=args.max_runs
+            )
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
             return 0
 

@@ -7,9 +7,11 @@ Rule-based file organization with planning, journaling, and undo.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 import datetime as dt
 import fnmatch
+from fnmatch import translate
 import hashlib
 import json
 import mimetypes
@@ -30,7 +32,94 @@ from PIL import ExifTags, Image
 from pypdf import PdfReader
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 APP_DIR: str = ".download-sort"
 CHUNK_SIZE: int = 1024 * 1024
@@ -99,7 +188,6 @@ def iter_files(root: Path, recursive: bool, include_symlinks: bool):
 def sniff_mime(path: Path) -> str:
     """Use optional python-magic, then common signatures, then mimetypes."""
     try:
-
         result = magic.from_file(str(path), mime=True)
         if result:
             return str(result)
@@ -141,7 +229,9 @@ def parse_size(value: Any) -> int | None:
     if not match:
         msg = f"Invalid size: {value!r}"
         raise ValueError(msg)
-    multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get((match.group(2) or "B").upper(), 1)
+    multiplier = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}.get(
+        (match.group(2) or "B").upper(), 1
+    )
     return int(float(match.group(1)) * multiplier)
 
 
@@ -153,7 +243,6 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         if suffix == ".pdf":
             try:
-
                 reader = PdfReader(str(path), strict=False)
                 info = reader.metadata
                 raw = getattr(info, "creation_date", None) if info else None
@@ -171,7 +260,6 @@ def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
 
         elif suffix in {".jpg", ".jpeg", ".tif", ".tiff"}:
             try:
-
                 with Image.open(path) as image:
                     exif = image.getexif()
                     tags = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
@@ -207,7 +295,10 @@ def date_context(path: Path, captures: dict[str, str], max_inspect_ms: int) -> t
         return context, "filename-regex"
 
     # Common date patterns in filenames.
-    patterns = (re.compile(r"(?<!\d)(20\d{2})[-_. ]([01]\d)(?:[-_. ]([0-3]\d))?(?!\d)"), re.compile(r"(?<!\d)(20\d{2})([01]\d)([0-3]\d)(?!\d)"))
+    patterns = (
+        re.compile(r"(?<!\d)(20\d{2})[-_. ]([01]\d)(?:[-_. ]([0-3]\d))?(?!\d)"),
+        re.compile(r"(?<!\d)(20\d{2})([01]\d)([0-3]\d)(?!\d)"),
+    )
     for pattern in patterns:
         match = pattern.search(path.name)
         if match:
@@ -266,7 +357,9 @@ def rule_priority(rule: dict[str, Any]) -> int:
     return 3
 
 
-def evaluate_rule(path: Path, rules: list[dict[str, Any]], mime: str, size: int) -> tuple[dict[str, Any] | None, dict[str, str]]:
+def evaluate_rule(
+    path: Path, rules: list[dict[str, Any]], mime: str, size: int
+) -> tuple[dict[str, Any] | None, dict[str, str]]:
     indexed = sorted(enumerate(rules), key=lambda item: (rule_priority(item[1]), item[0]))
 
     for _, rule in indexed:
@@ -282,7 +375,10 @@ def evaluate_rule(path: Path, rules: list[dict[str, Any]], mime: str, size: int)
         extensions = match_spec.get("extension", match_spec.get("extensions"))
         if matched and extensions is not None:
             extensions = [extensions] if isinstance(extensions, str) else extensions
-            matched = path.suffix.casefold() in {str(extension).casefold() if str(extension).startswith(".") else "." + str(extension).casefold() for extension in extensions}
+            matched = path.suffix.casefold() in {
+                str(extension).casefold() if str(extension).startswith(".") else "." + str(extension).casefold()
+                for extension in extensions
+            }
 
         if matched and "filename" in match_spec:
             pattern = re.compile(str(match_spec["filename"]))
@@ -459,7 +555,12 @@ def build_plan(args: argparse.Namespace) -> int:
             keeper = min(group, key=lambda p: (p.stat().st_mtime_ns, str(p).casefold()))
             for duplicate in sorted((p for p in group if p != keeper), key=lambda p: str(p).casefold()):
                 duplicate_paths.add(duplicate)
-                duplicates.append({"path": str(duplicate), "keep": str(keeper), "sha256": digest, "size": file_size(duplicate)})
+                duplicates.append({
+                    "path": str(duplicate),
+                    "keep": str(keeper),
+                    "sha256": digest,
+                    "size": file_size(duplicate),
+                })
 
     actions = []
     unsorted = []
@@ -476,7 +577,17 @@ def build_plan(args: argparse.Namespace) -> int:
 
             destination_dir, date_source = target_for(path, rule, captures, max_inspect_ms)
             destination = destination_dir / path.name
-            actions.append({"src": str(path), "dst": str(destination), "rule": str(rule.get("name", "unnamed")), "captures": captures, "mime": mime, "size": size, "mtime_ns": path.lstat().st_mtime_ns, "date_source": date_source, "sha256": hashes.get(path)})
+            actions.append({
+                "src": str(path),
+                "dst": str(destination),
+                "rule": str(rule.get("name", "unnamed")),
+                "captures": captures,
+                "mime": mime,
+                "size": size,
+                "mtime_ns": path.lstat().st_mtime_ns,
+                "date_source": date_source,
+                "sha256": hashes.get(path),
+            })
         except Exception as exc:
             unsorted.append(str(path))
             print(f"Warning: could not plan {path!s}: {exc}", file=sys.stderr)
@@ -488,7 +599,20 @@ def build_plan(args: argparse.Namespace) -> int:
         item["src"] = str(source)
         item["dst"] = str(quarantine / relative)
 
-    plan = {"version": 1, "id": plan_id, "created_at": utc_now(), "root": str(root), "state_dir": str(state_dir), "journal": str(journal_path), "on_conflict": general["on_conflict"], "recursive": args.recursive, "actions": actions, "duplicates": duplicates, "unsorted": unsorted, "skipped": skipped}
+    plan = {
+        "version": 1,
+        "id": plan_id,
+        "created_at": utc_now(),
+        "root": str(root),
+        "state_dir": str(state_dir),
+        "journal": str(journal_path),
+        "on_conflict": general["on_conflict"],
+        "recursive": args.recursive,
+        "actions": actions,
+        "duplicates": duplicates,
+        "unsorted": unsorted,
+        "skipped": skipped,
+    }
     write_json_atomic(plan_path, plan)
 
     total_bytes = sum(item["size"] for item in actions)
@@ -533,7 +657,9 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
                 raise FileNotFoundError(source)
 
             signature = stat_signature(source)
-            if signature["size"] != int(action["size"]) or signature["mtime_ns"] != int(action["mtime_ns"] if "mtime_ns" in action else signature["mtime_ns"]):
+            if signature["size"] != int(action["size"]) or signature["mtime_ns"] != int(
+                action["mtime_ns"] if "mtime_ns" in action else signature["mtime_ns"]
+            ):
                 msg = "source changed since the plan was created"
                 raise RuntimeError(msg)
 
@@ -543,7 +669,16 @@ def apply_plan(plan_path: Path, yes: bool) -> int:
                 print(f"SKIP collision: {source}")
                 continue
 
-            record = {"ts": utc_now(), "op": "move", "src": str(source), "dst": str(destination), "sha256": digest, "size": signature["size"], "mtime_ns": signature["mtime_ns"], "rule": action.get("rule", "duplicate-quarantine")}
+            record = {
+                "ts": utc_now(),
+                "op": "move",
+                "src": str(source),
+                "dst": str(destination),
+                "sha256": digest,
+                "size": signature["size"],
+                "mtime_ns": signature["mtime_ns"],
+                "rule": action.get("rule", "duplicate-quarantine"),
+            }
             # Intent is durable before the move, making interrupted applies recoverable.
             append_journal(journal, record)
             move_without_overwrite(source, destination)
@@ -617,7 +752,7 @@ def undo_journal(journal_path: Path) -> int:
 
 
 def find_last_journal(state_dir: Path) -> Path:
-    candidates = sorted(state_dir.glob("journal-*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
+    candidates = sorted(_scandir_glob(state_dir, "journal-*.jsonl"), key=lambda p: p.stat().st_mtime_ns)
     if not candidates:
         msg = f"No journals found in {state_dir}"
         raise FileNotFoundError(msg)
@@ -674,7 +809,19 @@ def dedupe_command(args: argparse.Namespace) -> int:
                 destination = quarantine / relative
                 try:
                     info = duplicate.lstat()
-                    append_journal(journal, {"ts": utc_now(), "op": "move", "src": str(duplicate), "dst": str(destination), "sha256": digest, "size": info.st_size, "mtime_ns": info.st_mtime_ns, "rule": f"dedupe-keep-{args.keep}"})
+                    append_journal(
+                        journal,
+                        {
+                            "ts": utc_now(),
+                            "op": "move",
+                            "src": str(duplicate),
+                            "dst": str(destination),
+                            "sha256": digest,
+                            "size": info.st_size,
+                            "mtime_ns": info.st_mtime_ns,
+                            "rule": f"dedupe-keep-{args.keep}",
+                        },
+                    )
                     move_without_overwrite(duplicate, destination)
                     moved += 1
                     print(f"QUARANTINED {duplicate} (kept {keeper})")
@@ -719,7 +866,9 @@ def make_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = subparsers.add_parser("plan", help="create a dry-run plan")
-    plan_parser.add_argument("root", nargs="?", default=Path(), type=Path, help="directory to organize (default: current directory)")
+    plan_parser.add_argument(
+        "root", nargs="?", default=Path(), type=Path, help="directory to organize (default: current directory)"
+    )
     plan_parser.add_argument("-c", "--config", type=Path)
     plan_parser.add_argument("-o", "--output", type=Path)
     plan_parser.add_argument("-j", "--json", action="store_true")
@@ -738,7 +887,16 @@ def make_parser() -> argparse.ArgumentParser:
     selection.add_argument("-P", "--plan-id")
     undo_parser.add_argument("-R", "--root", type=Path, default=Path("~/Downloads"))
     undo_parser.add_argument("-s", "--state-dir", type=Path)
-    undo_parser.set_defaults(func=lambda a: undo_journal((expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR) / (find_last_journal(expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR).name if a.last else f"journal-{a.plan_id}.jsonl")))
+    undo_parser.set_defaults(
+        func=lambda a: undo_journal(
+            (expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR)
+            / (
+                find_last_journal(expand_path(a.state_dir) if a.state_dir else expand_path(a.root) / APP_DIR).name
+                if a.last
+                else f"journal-{a.plan_id}.jsonl"
+            )
+        )
+    )
 
     dedupe_parser = subparsers.add_parser("dedupe", help="quarantine duplicate files by content")
     dedupe_parser.add_argument("-O", "--root", type=Path, default=Path("~/Downloads"))
@@ -753,7 +911,9 @@ def make_parser() -> argparse.ArgumentParser:
     explain_parser.add_argument("filename")
     explain_parser.add_argument("-C", "--config", type=Path)
     explain_parser.add_argument("-t", "--root", type=Path)
-    explain_parser.set_defaults(func=lambda a: explain_command(a.filename, expand_path(a.config) if a.config else None, a.root))
+    explain_parser.set_defaults(
+        func=lambda a: explain_command(a.filename, expand_path(a.config) if a.config else None, a.root)
+    )
     return parser
 
 

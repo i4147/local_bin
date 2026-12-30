@@ -33,9 +33,6 @@ from typing import Any
 import tomli
 
 
-# fmt: off
-
-
 class ExitCode(IntEnum):
     """Documented process result codes returned by envdiff.
 
@@ -135,7 +132,10 @@ def _parse_requirements(text: str, source: str) -> dict[str, str]:
         line = re.split(r"\s+#", line, maxsplit=1)[0].strip()
         match = _REQUIREMENT_RE.fullmatch(line)
         if match is None:
-            msg = f"{source}:{line_number}: unsupported requirement syntax; " "expected an exact pin such as 'requests==2.31.0'"
+            msg = (
+                f"{source}:{line_number}: unsupported requirement syntax; "
+                "expected an exact pin such as 'requests==2.31.0'"
+            )
             raise EnvDiffError(msg)
         name, version = match.groups()
         _add_package(packages, name, version, f"{source}:{line_number}")
@@ -146,11 +146,9 @@ def _parse_requirements(text: str, source: str) -> dict[str, str]:
 def _load_toml_module() -> Any:
     """Return tomllib or the optional Python 3.10 tomli compatibility module."""
     try:
-
         return tomllib
     except ModuleNotFoundError:
         try:
-
             return tomli
         except ModuleNotFoundError as exc:
             msg = "Reading poetry.lock on Python 3.10 requires 'tomli'; install it with: python -m pip install tomli"
@@ -206,16 +204,29 @@ def _read_file(path_text: str) -> Snapshot:
         packages = _parse_requirements(text, source)
         format_name = "requirements-style file"
     else:
-        msg = f"{source}: unsupported file format. Supported formats are " "pinned requirements-style .txt/.in/.requirements files and " "Poetry files named exactly 'poetry.lock'."
+        msg = (
+            f"{source}: unsupported file format. Supported formats are "
+            "pinned requirements-style .txt/.in/.requirements files and "
+            "Poetry files named exactly 'poetry.lock'."
+        )
         raise EnvDiffError(msg)
 
-    return Snapshot(source=source, packages=packages, python=None, limitations=(f"Parsed as {format_name}; Python version and implementation are not recorded in this snapshot.",))
+    return Snapshot(
+        source=source,
+        packages=packages,
+        python=None,
+        limitations=(f"Parsed as {format_name}; Python version and implementation are not recorded in this snapshot.",),
+    )
 
 
 def _interpreter_path(environment: Path) -> Path:
     """Locate the platform-specific Python executable in a virtual environment."""
 
-    candidates = ((environment / "Scripts" / "python.exe", environment / "bin" / "python") if os.name == "nt" else (environment / "bin" / "python", environment / "Scripts" / "python.exe"))
+    candidates = (
+        (environment / "Scripts" / "python.exe", environment / "bin" / "python")
+        if os.name == "nt"
+        else (environment / "bin" / "python", environment / "Scripts" / "python.exe")
+    )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -239,7 +250,14 @@ def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
 
     interpreter = _interpreter_path(environment)
     try:
-        result = subprocess.run([str(interpreter), "-I", "-c", _INSPECTION_SCRIPT], check=False, capture_output=True, text=True, timeout=timeout, env=_subprocess_environment())
+        result = subprocess.run(
+            [str(interpreter), "-I", "-c", _INSPECTION_SCRIPT],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=_subprocess_environment(),
+        )
     except subprocess.TimeoutExpired as exc:
         msg = f"{interpreter}: inspection timed out after {timeout:g} seconds"
         raise EnvDiffError(msg) from exc
@@ -281,7 +299,17 @@ def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
             raise EnvDiffError(msg)
         _add_package(packages, name, package_version, str(interpreter))
 
-    return Snapshot(source=f"virtual environment: {environment}", packages=packages, python=PythonInfo(implementation=implementation, version=version), limitations=(("Package inventory comes from importlib.metadata; editable or " "otherwise incomplete distribution metadata may not be represented."),))
+    return Snapshot(
+        source=f"virtual environment: {environment}",
+        packages=packages,
+        python=PythonInfo(implementation=implementation, version=version),
+        limitations=(
+            (
+                "Package inventory comes from importlib.metadata; editable or "
+                "otherwise incomplete distribution metadata may not be represented."
+            ),
+        ),
+    )
 
 
 def _compare(left: Snapshot, right: Snapshot) -> Comparison:
@@ -289,7 +317,11 @@ def _compare(left: Snapshot, right: Snapshot) -> Comparison:
 
     added = tuple(PackageChange(name, None, right.packages[name]) for name in sorted(right_names - left_names))
     removed = tuple(PackageChange(name, left.packages[name], None) for name in sorted(left_names - right_names))
-    changed = tuple(PackageChange(name, left.packages[name], right.packages[name]) for name in sorted(left_names & right_names) if left.packages[name] != right.packages[name])
+    changed = tuple(
+        PackageChange(name, left.packages[name], right.packages[name])
+        for name in sorted(left_names & right_names)
+        if left.packages[name] != right.packages[name]
+    )
 
     return Comparison(left, right, added, removed, changed)
 
@@ -306,9 +338,44 @@ def _json_result(comparison: Comparison) -> dict[str, Any]:
     python_differs = _python_differs(comparison)
 
     def changes(items: tuple[PackageChange, ...]) -> list[dict[str, str | None]]:
-        return [{"name": item.name, "left_version": item.left_version, "right_version": item.right_version} for item in items]
+        return [
+            {"name": item.name, "left_version": item.left_version, "right_version": item.right_version}
+            for item in items
+        ]
 
-    return {"schema_version": 1, "inputs": {"left": comparison.left.source, "right": comparison.right.source}, "python": {"left": ({"implementation": comparison.left.python.implementation, "version": comparison.left.python.version} if comparison.left.python else None), "right": ({"implementation": comparison.right.python.implementation, "version": comparison.right.python.version} if comparison.right.python else None), "differs": python_differs}, "packages": {"added": changes(comparison.added), "removed": changes(comparison.removed), "changed": changes(comparison.changed)}, "summary": {"added": len(comparison.added), "removed": len(comparison.removed), "changed": len(comparison.changed), "total_differences": (len(comparison.added) + len(comparison.removed) + len(comparison.changed))}, "hint": ("These differences are candidates to investigate; the comparison " "does not establish that any difference caused a failure."), "limitations": {"left": list(comparison.left.limitations), "right": list(comparison.right.limitations)}}
+    return {
+        "schema_version": 1,
+        "inputs": {"left": comparison.left.source, "right": comparison.right.source},
+        "python": {
+            "left": (
+                {"implementation": comparison.left.python.implementation, "version": comparison.left.python.version}
+                if comparison.left.python
+                else None
+            ),
+            "right": (
+                {"implementation": comparison.right.python.implementation, "version": comparison.right.python.version}
+                if comparison.right.python
+                else None
+            ),
+            "differs": python_differs,
+        },
+        "packages": {
+            "added": changes(comparison.added),
+            "removed": changes(comparison.removed),
+            "changed": changes(comparison.changed),
+        },
+        "summary": {
+            "added": len(comparison.added),
+            "removed": len(comparison.removed),
+            "changed": len(comparison.changed),
+            "total_differences": (len(comparison.added) + len(comparison.removed) + len(comparison.changed)),
+        },
+        "hint": (
+            "These differences are candidates to investigate; the comparison "
+            "does not establish that any difference caused a failure."
+        ),
+        "limitations": {"left": list(comparison.left.limitations), "right": list(comparison.right.limitations)},
+    }
 
 
 def _format_text(comparison: Comparison) -> str:
@@ -317,13 +384,20 @@ def _format_text(comparison: Comparison) -> str:
 
     if comparison.left.python and comparison.right.python:
         left_python, right_python = comparison.left.python, comparison.right.python
-        lines.append(f"Python: left {left_python.implementation} {left_python.version}; " f"right {right_python.implementation} {right_python.version}")
+        lines.append(
+            f"Python: left {left_python.implementation} {left_python.version}; "
+            f"right {right_python.implementation} {right_python.version}"
+        )
         lines.append("Python difference: " + ("yes" if python_differs else "no"))
     else:
         lines.append("Python: unavailable for file snapshots")
 
     lines.append("")
-    sections = (("Added on right", comparison.added, "right_version"), ("Removed on right", comparison.removed, "left_version"), ("Version changed", comparison.changed, None))
+    sections = (
+        ("Added on right", comparison.added, "right_version"),
+        ("Removed on right", comparison.removed, "left_version"),
+        ("Version changed", comparison.changed, None),
+    )
     for title, items, version_field in sections:
         lines.append(f"{title} ({len(items)}):")
         if not items:
@@ -337,7 +411,17 @@ def _format_text(comparison: Comparison) -> str:
                 lines.append(f"  {item.name}: {item.left_version} -> {item.right_version}")
 
     total = len(comparison.added) + len(comparison.removed) + len(comparison.changed)
-    lines.extend(["", (f"Summary: {total} package difference(s) " f"({len(comparison.added)} added, {len(comparison.removed)} removed, " f"{len(comparison.changed)} version-changed)."), "Hint: Differences are candidates to investigate, not proof of cause.", "", "Limitations:"])
+    lines.extend([
+        "",
+        (
+            f"Summary: {total} package difference(s) "
+            f"({len(comparison.added)} added, {len(comparison.removed)} removed, "
+            f"{len(comparison.changed)} version-changed)."
+        ),
+        "Hint: Differences are candidates to investigate, not proof of cause.",
+        "",
+        "Limitations:",
+    ])
     for side, snapshot in (("left", comparison.left), ("right", comparison.right)):
         for limitation in snapshot.limitations:
             lines.append(f"  {side}: {limitation}")
@@ -346,9 +430,23 @@ def _format_text(comparison: Comparison) -> str:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="envdiff", description=("Compare Python environments or supported dependency snapshots. " "Differences are evidence to investigate, not a diagnosis."))
+    parser = argparse.ArgumentParser(
+        prog="envdiff",
+        description=(
+            "Compare Python environments or supported dependency snapshots. "
+            "Differences are evidence to investigate, not a diagnosis."
+        ),
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    compare_parser = subparsers.add_parser("compare", help="compare two environments or two supported files", description=("Each side must specify exactly one of --left-env/--left-file and " "--right-env/--right-file. Supported files: pinned requirements " "syntax in .txt/.in/.requirements files, and Poetry poetry.lock."))
+    compare_parser = subparsers.add_parser(
+        "compare",
+        help="compare two environments or two supported files",
+        description=(
+            "Each side must specify exactly one of --left-env/--left-file and "
+            "--right-env/--right-file. Supported files: pinned requirements "
+            "syntax in .txt/.in/.requirements files, and Poetry poetry.lock."
+        ),
+    )
 
     left = compare_parser.add_mutually_exclusive_group(required=True)
     left.add_argument("-l", "--left-env", metavar="PATH", help="left virtual environment")
@@ -358,7 +456,14 @@ def _build_parser() -> argparse.ArgumentParser:
     right.add_argument("-r", "--right-env", metavar="PATH", help="right virtual environment")
     right.add_argument("-R", "--right-file", metavar="PATH", help="right dependency snapshot")
 
-    compare_parser.add_argument("-t", "--timeout", type=float, default=10.0, metavar="SECONDS", help="maximum time for each interpreter inspection (default: 10)")
+    compare_parser.add_argument(
+        "-t",
+        "--timeout",
+        type=float,
+        default=10.0,
+        metavar="SECONDS",
+        help="maximum time for each interpreter inspection (default: 10)",
+    )
     compare_parser.add_argument("-j", "--json", action="store_true", help="print schema-versioned JSON only to stdout")
     return parser
 

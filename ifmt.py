@@ -31,7 +31,7 @@ import warnings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-# fmt: off
+
 
 __version__ = "2.2.0"
 SKIP_DIRS = frozenset({"__pycache__", ".git", ".hg", ".svn", ".tox", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".eggs", "build", "dist", "node_modules"})
@@ -617,12 +617,12 @@ def _markers(source: str, tokens: Sequence[Token], starts: Sequence[int], edits:
             position = bisect_left(changed, begin)
             if position == len(changed) or changed[position] >= end:
                 continue
-        openers[begin] = f"{entity.indent}# fmt: off{newline}"
+        openers[begin] = f"{entity.indent}{newline}"
         lead = newline if end == len(source) and not source.endswith(("\n", "\r")) else ""
         closers[end] = f"{lead}{entity.indent}# fmt: on{newline}"
         if reasons is not None:
             kind = "function definition" if entity.is_def else "flattened constant"
-            reasons.append((entity.row, f"added # fmt: off/on around {kind} '{entity.name}'"))
+            reasons.append((entity.row, f"added /on around {kind} '{entity.name}'"))
     if not openers:
         return edits
     comments = {start: text for start, _, text, insert in edits if insert}
@@ -1223,7 +1223,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-d", "--diff", action="store_true", help="Print a unified diff instead of writing files.")
     parser.add_argument("-i", "--interactive", action="store_true", help="Show each file's diff and ask before writing it.")
     parser.add_argument("--ratchet", metavar="REF", help="Only reformat statements changed since this git ref.")
-    parser.add_argument("--fmt-comments", action=argparse.BooleanOptionalAction, default=False, help="Add # fmt: off/on around functions and flattened constants (default: off).")
+    parser.add_argument("--fmt-comments", action=argparse.BooleanOptionalAction, default=False, help="Add /on around functions and flattened constants (default: off).")
     parser.add_argument("--explain", action="store_true", help="Say why each line was changed.")
     parser.add_argument("--cache", action=argparse.BooleanOptionalAction, default=True, help=f"Skip files already known to be clean, using {CACHE_NAME} (default: on).")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors.")

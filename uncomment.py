@@ -2,16 +2,22 @@
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import fnmatch
+from fnmatch import translate
 import glob
 import importlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from typing import TYPE_CHECKING, Any
+
+from tree_sitter import Language, Parser
+import tspack
 
 
 if TYPE_CHECKING:
@@ -20,7 +26,94 @@ if TYPE_CHECKING:
     from tree_sitter import Node, Tree
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 version: str
 __version__: str
@@ -59,7 +152,17 @@ def format_plain(files: list[FileResult]) -> str:
 
 def format_json(files: list[FileResult]) -> str:
 
-    data: list[dict[str, Any]] = [{"path": f.path, "original_bytes": f.original_bytes, "new_bytes": f.new_bytes, "bytes_reduced": f.bytes_reduced, "content": f.content, "note": f.note} for f in files]
+    data: list[dict[str, Any]] = [
+        {
+            "path": f.path,
+            "original_bytes": f.original_bytes,
+            "new_bytes": f.new_bytes,
+            "bytes_reduced": f.bytes_reduced,
+            "content": f.content,
+            "note": f.note,
+        }
+        for f in files
+    ]
     return json.dumps(data, indent=2)
 
 
@@ -85,7 +188,26 @@ def _is_python_docstring(node: Node) -> bool:
     return False
 
 
-LANGUAGE_MAP: dict[str, LanguageConfig] = {".py": LanguageConfig(comment_types={"comment"}, docstring_types=set(), docstring_detector=_is_python_docstring), ".js": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".ts": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".tsx": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".html": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".css": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".go": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".rs": LanguageConfig(comment_types={"line_comment", "block_comment"}, docstring_types=set()), ".c": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".cpp": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".java": LanguageConfig(comment_types={"comment", "line_comment", "block_comment"}, docstring_types=set()), ".rb": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".php": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".sh": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".json": LanguageConfig(comment_types=set(), docstring_types=set()), ".lua": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".toml": LanguageConfig(comment_types={"comment"}, docstring_types=set()), ".cs": LanguageConfig(comment_types={"comment"}, docstring_types=set())}
+LANGUAGE_MAP: dict[str, LanguageConfig] = {
+    ".py": LanguageConfig(comment_types={"comment"}, docstring_types=set(), docstring_detector=_is_python_docstring),
+    ".js": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".ts": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".tsx": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".html": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".css": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".go": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".rs": LanguageConfig(comment_types={"line_comment", "block_comment"}, docstring_types=set()),
+    ".c": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".cpp": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".java": LanguageConfig(comment_types={"comment", "line_comment", "block_comment"}, docstring_types=set()),
+    ".rb": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".php": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".sh": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".json": LanguageConfig(comment_types=set(), docstring_types=set()),
+    ".lua": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".toml": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+    ".cs": LanguageConfig(comment_types={"comment"}, docstring_types=set()),
+}
 
 
 def get_language_config(ext: str) -> LanguageConfig:
@@ -107,10 +229,48 @@ class UnsupportedExtensionError(Exception):
         super().__init__(f"Unsupported extension: {ext}. Supported: {', '.join(sorted(_EXTENSION_TO_MODULE.keys()))}")
 
 
-_EXTENSION_TO_MODULE: dict[str, tuple[str, str, str]] = {".py": ("tree_sitter_python", "language", "tree-sitter-python"), ".js": ("tree_sitter_javascript", "language", "tree-sitter-javascript"), ".ts": ("tree_sitter_typescript", "language_typescript", "tree-sitter-typescript"), ".tsx": ("tree_sitter_typescript", "language_tsx", "tree-sitter-typescript"), ".html": ("tree_sitter_html", "language", "tree-sitter-html"), ".css": ("tree_sitter_css", "language", "tree-sitter-css"), ".go": ("tree_sitter_go", "language", "tree-sitter-go"), ".rs": ("tree_sitter_rust", "language", "tree-sitter-rust"), ".c": ("tree_sitter_c", "language", "tree-sitter-c"), ".cpp": ("tree_sitter_cpp", "language", "tree-sitter-cpp"), ".java": ("tree_sitter_java", "language", "tree-sitter-java"), ".rb": ("tree_sitter_ruby", "language", "tree-sitter-ruby"), ".php": ("tree_sitter_php", "language_php", "tree-sitter-php"), ".sh": ("tree_sitter_bash", "language", "tree-sitter-bash"), ".json": ("tree_sitter_json", "language", "tree-sitter-json"), ".lua": ("tree_sitter_lua", "language", "tree-sitter-lua"), ".toml": ("tree_sitter_toml", "language", "tree-sitter-toml"), ".cs": ("tree_sitter_c_sharp", "language", "tree-sitter-c-sharp")}
+_EXTENSION_TO_MODULE: dict[str, tuple[str, str, str]] = {
+    ".py": ("tree_sitter_python", "language", "tree-sitter-python"),
+    ".js": ("tree_sitter_javascript", "language", "tree-sitter-javascript"),
+    ".ts": ("tree_sitter_typescript", "language_typescript", "tree-sitter-typescript"),
+    ".tsx": ("tree_sitter_typescript", "language_tsx", "tree-sitter-typescript"),
+    ".html": ("tree_sitter_html", "language", "tree-sitter-html"),
+    ".css": ("tree_sitter_css", "language", "tree-sitter-css"),
+    ".go": ("tree_sitter_go", "language", "tree-sitter-go"),
+    ".rs": ("tree_sitter_rust", "language", "tree-sitter-rust"),
+    ".c": ("tree_sitter_c", "language", "tree-sitter-c"),
+    ".cpp": ("tree_sitter_cpp", "language", "tree-sitter-cpp"),
+    ".java": ("tree_sitter_java", "language", "tree-sitter-java"),
+    ".rb": ("tree_sitter_ruby", "language", "tree-sitter-ruby"),
+    ".php": ("tree_sitter_php", "language_php", "tree-sitter-php"),
+    ".sh": ("tree_sitter_bash", "language", "tree-sitter-bash"),
+    ".json": ("tree_sitter_json", "language", "tree-sitter-json"),
+    ".lua": ("tree_sitter_lua", "language", "tree-sitter-lua"),
+    ".toml": ("tree_sitter_toml", "language", "tree-sitter-toml"),
+    ".cs": ("tree_sitter_c_sharp", "language", "tree-sitter-c-sharp"),
+}
 
 
-_TSPACK_NAMES: dict[str, str] = {".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx": "tsx", ".html": "html", ".css": "css", ".go": "go", ".rs": "rust", ".c": "c", ".cpp": "cpp", ".java": "java", ".rb": "ruby", ".php": "php", ".sh": "bash", ".json": "json", ".lua": "lua", ".toml": "toml", ".cs": "c_sharp"}
+_TSPACK_NAMES: dict[str, str] = {
+    ".py": "python",
+    ".js": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".html": "html",
+    ".css": "css",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c",
+    ".cpp": "cpp",
+    ".java": "java",
+    ".rb": "ruby",
+    ".php": "php",
+    ".sh": "bash",
+    ".json": "json",
+    ".lua": "lua",
+    ".toml": "toml",
+    ".cs": "c_sharp",
+}
 
 
 def load_language(ext: str) -> Any:
@@ -120,8 +280,6 @@ def load_language(ext: str) -> Any:
     tspack_name = _TSPACK_NAMES.get(ext)
     if tspack_name is not None:
         try:
-            import tspack
-
             return tspack.get_language(tspack_name)
         except (ImportError, LookupError):
             pass
@@ -135,7 +293,6 @@ def load_language(ext: str) -> Any:
 
 
 def parse(source: str, language: Any) -> Any:
-    from tree_sitter import Language, Parser
 
     if not isinstance(language, Language):
         language = Language(language)
@@ -148,7 +305,12 @@ def _strip_docstrings(tree: ast.Module) -> None:
         if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         body = node.body
-        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str)):
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
             if isinstance(node, ast.Module):
                 node.body = body[1:]
             else:
@@ -193,7 +355,9 @@ def strip_comments(tree: Tree, config: LanguageConfig, source: str) -> str:
 
     def collect(node: Node) -> None:
         is_comment = node.type in config.comment_types
-        is_docstring = node.type in config.docstring_types or (config.docstring_detector is not None and config.docstring_detector(node))
+        is_docstring = node.type in config.docstring_types or (
+            config.docstring_detector is not None and config.docstring_detector(node)
+        )
         if not (is_comment or is_docstring):
             return
         start_byte = node.start_byte
@@ -265,7 +429,23 @@ def _verify_result(ext: str, original: str, result: str, lang: Any, original_tre
     return True
 
 
-DEFAULT_EXCLUDES: list[str] = [".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", "dist", "build", ".eggs", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".idea", ".vscode", "*.egg-info"]
+DEFAULT_EXCLUDES: list[str] = [
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    "dist",
+    "build",
+    ".eggs",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".idea",
+    ".vscode",
+    "*.egg-info",
+]
 
 
 def _is_default_excluded(path_obj: Path) -> bool:
@@ -277,10 +457,12 @@ def _is_default_excluded(path_obj: Path) -> bool:
     return False
 
 
-def _collect_files(directory: str, include: list[str] | None, exclude: list[str] | None, no_default_excludes: bool = False) -> list[str]:
+def _collect_files(
+    directory: str, include: list[str] | None, exclude: list[str] | None, no_default_excludes: bool = False
+) -> list[str]:
 
     dir_path = Path(directory)
-    all_files = [str(p) for p in dir_path.rglob("*") if p.is_file()]
+    all_files = [str(p) for p in _scandir_glob(dir_path, "*", recursive=True) if p.is_file()]
     files = []
     for str_path in all_files:
         path_obj = Path(str_path)
@@ -302,7 +484,36 @@ def _normalize_lang(lang: str) -> str:
     lang = lang.lower().strip()
     if lang.startswith("."):
         return lang
-    mapping = {"py": ".py", "python": ".py", "js": ".js", "javascript": ".js", "ts": ".ts", "typescript": ".ts", "tsx": ".tsx", "html": ".html", "css": ".css", "go": ".go", "golang": ".go", "rs": ".rs", "rust": ".rs", "c": ".c", "cpp": ".cpp", "c++": ".cpp", "java": ".java", "rb": ".rb", "ruby": ".rb", "php": ".php", "sh": ".sh", "bash": ".sh", "json": ".json", "lua": ".lua", "toml": ".toml", "cs": ".cs", "csharp": ".cs", "c#": ".cs"}
+    mapping = {
+        "py": ".py",
+        "python": ".py",
+        "js": ".js",
+        "javascript": ".js",
+        "ts": ".ts",
+        "typescript": ".ts",
+        "tsx": ".tsx",
+        "html": ".html",
+        "css": ".css",
+        "go": ".go",
+        "golang": ".go",
+        "rs": ".rs",
+        "rust": ".rs",
+        "c": ".c",
+        "cpp": ".cpp",
+        "c++": ".cpp",
+        "java": ".java",
+        "rb": ".rb",
+        "ruby": ".rb",
+        "php": ".php",
+        "sh": ".sh",
+        "bash": ".sh",
+        "json": ".json",
+        "lua": ".lua",
+        "toml": ".toml",
+        "cs": ".cs",
+        "csharp": ".cs",
+        "c#": ".cs",
+    }
     return mapping.get(lang, f".{lang}")
 
 
@@ -323,7 +534,14 @@ def process_file(path: str, args: argparse.Namespace) -> FileResult:
         lang = load_language(ext)
     except (GrammarNotInstalledError, UnsupportedExtensionError):
         note = f"Stripping not available for {ext}" if ext else "Stripping not available"
-        return FileResult(path=path, content=source, original_bytes=original_bytes, new_bytes=original_bytes, bytes_reduced=0, note=note)
+        return FileResult(
+            path=path,
+            content=source,
+            original_bytes=original_bytes,
+            new_bytes=original_bytes,
+            bytes_reduced=0,
+            note=note,
+        )
     config = get_language_config(ext)
     tree = parse(source, lang)
     if ext == ".py" and getattr(args, "compact", True):
@@ -334,15 +552,30 @@ def process_file(path: str, args: argparse.Namespace) -> FileResult:
     else:
         content = strip_comments(tree, config, source)
     if not _verify_result(ext, source, content, lang, tree):
-        return FileResult(path=path, content=source, original_bytes=original_bytes, new_bytes=original_bytes, bytes_reduced=0, note="Verification failed; file left unchanged")
+        return FileResult(
+            path=path,
+            content=source,
+            original_bytes=original_bytes,
+            new_bytes=original_bytes,
+            bytes_reduced=0,
+            note="Verification failed; file left unchanged",
+        )
     new_raw = content.encode("utf-8")
     new_bytes = len(new_raw)
     if new_raw != raw_bytes:
         file_path.write_bytes(new_raw)
-    return FileResult(path=path, content=content, original_bytes=original_bytes, new_bytes=new_bytes, bytes_reduced=original_bytes - new_bytes)
+    return FileResult(
+        path=path,
+        content=content,
+        original_bytes=original_bytes,
+        new_bytes=new_bytes,
+        bytes_reduced=original_bytes - new_bytes,
+    )
 
 
-def _process_files_parallel(files: list[str], args: argparse.Namespace, max_workers: int = DEFAULT_WORKERS) -> list[FileResult]:
+def _process_files_parallel(
+    files: list[str], args: argparse.Namespace, max_workers: int = DEFAULT_WORKERS
+) -> list[FileResult]:
 
     unique_files = list(dict.fromkeys(files))
     if not unique_files:
@@ -372,7 +605,14 @@ def process_stdin(args: argparse.Namespace) -> FileResult:
         lang = load_language(ext)
     except (GrammarNotInstalledError, UnsupportedExtensionError):
         note = f"Stripping not available for {ext}" if ext else "Stripping not available"
-        return FileResult(path=args.stdin_filename, content=source, original_bytes=original_bytes, new_bytes=original_bytes, bytes_reduced=0, note=note)
+        return FileResult(
+            path=args.stdin_filename,
+            content=source,
+            original_bytes=original_bytes,
+            new_bytes=original_bytes,
+            bytes_reduced=0,
+            note=note,
+        )
     config = get_language_config(ext)
     tree = parse(source, lang)
     if ext == ".py" and getattr(args, "compact", True):
@@ -383,9 +623,22 @@ def process_stdin(args: argparse.Namespace) -> FileResult:
     else:
         content = strip_comments(tree, config, source)
     if not _verify_result(ext, source, content, lang, tree):
-        return FileResult(path=args.stdin_filename, content=source, original_bytes=original_bytes, new_bytes=original_bytes, bytes_reduced=0, note="Verification failed; content left unchanged")
+        return FileResult(
+            path=args.stdin_filename,
+            content=source,
+            original_bytes=original_bytes,
+            new_bytes=original_bytes,
+            bytes_reduced=0,
+            note="Verification failed; content left unchanged",
+        )
     new_bytes = len(content.encode("utf-8"))
-    return FileResult(path=args.stdin_filename, content=content, original_bytes=original_bytes, new_bytes=new_bytes, bytes_reduced=original_bytes - new_bytes)
+    return FileResult(
+        path=args.stdin_filename,
+        content=content,
+        original_bytes=original_bytes,
+        new_bytes=new_bytes,
+        bytes_reduced=original_bytes - new_bytes,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -395,8 +648,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", default=False, help="Output as JSON")
     parser.add_argument("--include", action="append", default=None, help="Include files matching glob pattern")
     parser.add_argument("--exclude", action="append", default=None, help="Exclude files matching glob pattern")
-    parser.add_argument("--no-default-excludes", action="store_true", default=False, help="Do not exclude common directories (e.g. node_modules, __pycache__, .venv)")
-    parser.add_argument("--no-compact", dest="compact", action="store_false", default=True, help="Disable Python whitespace compaction (keep original layout)")
+    parser.add_argument(
+        "--no-default-excludes",
+        action="store_true",
+        default=False,
+        help="Do not exclude common directories (e.g. node_modules, __pycache__, .venv)",
+    )
+    parser.add_argument(
+        "--no-compact",
+        dest="compact",
+        action="store_false",
+        default=True,
+        help="Disable Python whitespace compaction (keep original layout)",
+    )
     parser.add_argument("--stdin", action="store_true", default=False, help="Read source from stdin")
     parser.add_argument("-l", "--lang", default=None, help="Language/extension for stdin mode (e.g. py, .py, python)")
     parser.add_argument("--stdin-filename", default="<stdin>", help="Display name for stdin output")
@@ -413,7 +677,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"-- {result.note} --")
                 print()
             print(result.content, end="")
-            print(f"Bytes reduced: {result.bytes_reduced} ({result.original_bytes} -> {result.new_bytes} bytes)", file=sys.stderr)
+            print(
+                f"Bytes reduced: {result.bytes_reduced} ({result.original_bytes} -> {result.new_bytes} bytes)",
+                file=sys.stderr,
+            )
         return 0
     paths = args.path or ["."]
     files = []

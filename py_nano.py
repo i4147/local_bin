@@ -20,8 +20,6 @@ import time
 from typing import Any
 
 
-# fmt: off
-
 try:
     import curses
 except ImportError as exc:
@@ -201,7 +199,14 @@ class PythonDebugger(bdb.Bdb):
         lineno = frame.f_lineno
         current = self.snapshot(frame)
 
-        stop = PythonStop(filename=filename, lineno=lineno, event=event, frame_values=current, locals_before=dict(self.previous_locals), locals_after=dict(current))
+        stop = PythonStop(
+            filename=filename,
+            lineno=lineno,
+            event=event,
+            frame_values=current,
+            locals_before=dict(self.previous_locals),
+            locals_after=dict(current),
+        )
         self.stop_queue.append(stop)
         self.previous_locals = dict(current)
 
@@ -219,7 +224,14 @@ class PythonDebugger(bdb.Bdb):
     def user_return(self, frame: Any, return_value: Any) -> None:
         values = self.snapshot(frame)
         values["<return>"] = self.safe_repr(return_value)
-        stop = PythonStop(filename=frame.f_code.co_filename, lineno=frame.f_lineno, event="return", frame_values=values, locals_before=dict(self.previous_locals), locals_after=dict(values))
+        stop = PythonStop(
+            filename=frame.f_code.co_filename,
+            lineno=frame.f_lineno,
+            event="return",
+            frame_values=values,
+            locals_before=dict(self.previous_locals),
+            locals_after=dict(values),
+        )
         self.stop_queue.append(stop)
         self.previous_locals = dict(values)
         self.paused.set()
@@ -231,7 +243,14 @@ class PythonDebugger(bdb.Bdb):
         typ, value, _tb = exc_info
         values = self.snapshot(frame)
         values["<exception>"] = f"{typ.__name__}: {value}"
-        stop = PythonStop(filename=frame.f_code.co_filename, lineno=frame.f_lineno, event="exception", frame_values=values, locals_before=dict(self.previous_locals), locals_after=dict(values))
+        stop = PythonStop(
+            filename=frame.f_code.co_filename,
+            lineno=frame.f_lineno,
+            event="exception",
+            frame_values=values,
+            locals_before=dict(self.previous_locals),
+            locals_after=dict(values),
+        )
         self.stop_queue.append(stop)
         self.paused.set()
         self.continue_requested.wait()
@@ -246,7 +265,14 @@ class PythonDebugger(bdb.Bdb):
             sys.settrace(self.trace_dispatch)
             exec(code, globals_dict, globals_dict)
         except Exception as exc:
-            stop = PythonStop(filename=filename, lineno=getattr(exc, "__traceback__", None).tb_lineno if exc.__traceback__ else 0, event="exception", frame_values={"<exception>": f"{type(exc).__name__}: {exc}"}, locals_before={}, locals_after={})
+            stop = PythonStop(
+                filename=filename,
+                lineno=getattr(exc, "__traceback__", None).tb_lineno if exc.__traceback__ else 0,
+                event="exception",
+                frame_values={"<exception>": f"{type(exc).__name__}: {exc}"},
+                locals_before={},
+                locals_after={},
+            )
             self.stop_queue.append(stop)
         finally:
             sys.settrace(None)
@@ -342,7 +368,14 @@ class NanoPythonEditor:
             return
         self.save()
         try:
-            result = subprocess.run([sys.executable, self.filename], cwd=str(Path(self.filename).resolve().parent), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+            result = subprocess.run(
+                [sys.executable, self.filename],
+                cwd=str(Path(self.filename).resolve().parent),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=30,
+            )
             self.debug_output = result.stdout.splitlines()[-500:]
             self.status = f"Program exited with code {result.returncode}"
         except subprocess.TimeoutExpired:
@@ -366,7 +399,9 @@ class NanoPythonEditor:
         self.current_stop = None
         self.debug_output = []
         self.debugger = PythonDebugger()
-        self.debug_thread = threading.Thread(target=self.debugger.run_script, args=(str(Path(self.filename).resolve()),), daemon=True)
+        self.debug_thread = threading.Thread(
+            target=self.debugger.run_script, args=(str(Path(self.filename).resolve()),), daemon=True
+        )
         self.debug_thread.start()
         self.status = "Debugger running"
 
@@ -608,7 +643,26 @@ class NanoPythonEditor:
             self.status = "Pasted"
 
     def help_lines(self) -> list[str]:
-        return ["Nano-Python Python Editor", "", "Ctrl-X  Exit       Ctrl-S  Save", "Ctrl-Z  Undo       Ctrl-Y  Redo", "Ctrl-K  Cut        Ctrl-V  Paste", "Ctrl-A  Mark       Ctrl-F  Find", "Ctrl-R  Replace    Ctrl-I  Insert tab", "Ctrl-D  Find next  Ctrl-T  Go to line", "Ctrl-L  Refresh", "M-W     Save       M-J     Justify", "M-H     Help", "F5      Run script", "F6      Start debugger", "F7      Step line", "F8      Continue", "F9      Run / stop debug", "", "This editor includes live local-variable reporting."]
+        return [
+            "Nano-Python Python Editor",
+            "",
+            "Ctrl-X  Exit       Ctrl-S  Save",
+            "Ctrl-Z  Undo       Ctrl-Y  Redo",
+            "Ctrl-K  Cut        Ctrl-V  Paste",
+            "Ctrl-A  Mark       Ctrl-F  Find",
+            "Ctrl-R  Replace    Ctrl-I  Insert tab",
+            "Ctrl-D  Find next  Ctrl-T  Go to line",
+            "Ctrl-L  Refresh",
+            "M-W     Save       M-J     Justify",
+            "M-H     Help",
+            "F5      Run script",
+            "F6      Start debugger",
+            "F7      Step line",
+            "F8      Continue",
+            "F9      Run / stop debug",
+            "",
+            "This editor includes live local-variable reporting.",
+        ]
 
     def render(self, stdscr: Any) -> None:
         h, w = stdscr.getmaxyx()

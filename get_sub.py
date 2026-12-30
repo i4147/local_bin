@@ -32,15 +32,56 @@ import requests
 from requests import exceptions
 
 
-# fmt: off
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "0.0.0"
 SUB_FORMATS: list[str] = [".ass", ".srt", ".ssa", ".sub", ".sup"]
 ARCHIVE_TYPES: list[str] = [".zip", ".rar", ".7z"]
-VIDEO_FORMATS: list[str] = [".webm", ".mkv", ".flv", ".vob", ".ogv", ".ogg", ".drc", ".gif", ".gifv", ".mng", ".avi", ".mov", ".qt", ".wmv", ".yuv", ".rm", ".rmvb", ".asf", ".amv", ".mp4", ".m4p", ".m4v", ".mpg", ".mp2", ".mpeg", ".mpe", ".mpv", ".m2v", ".svi", ".3gp", ".3g2", ".mxf", ".roq", ".nsv", ".f4v", ".f4p", ".f4a", ".f4b"]
+VIDEO_FORMATS: list[str] = [
+    ".webm",
+    ".mkv",
+    ".flv",
+    ".vob",
+    ".ogv",
+    ".ogg",
+    ".drc",
+    ".gif",
+    ".gifv",
+    ".mng",
+    ".avi",
+    ".mov",
+    ".qt",
+    ".wmv",
+    ".yuv",
+    ".rm",
+    ".rmvb",
+    ".asf",
+    ".amv",
+    ".mp4",
+    ".m4p",
+    ".m4v",
+    ".mpg",
+    ".mp2",
+    ".mpeg",
+    ".mpe",
+    ".mpv",
+    ".m2v",
+    ".svi",
+    ".3gp",
+    ".3g2",
+    ".mxf",
+    ".roq",
+    ".nsv",
+    ".f4v",
+    ".f4p",
+    ".f4a",
+    ".f4b",
+]
 
 
 class ProgressBar:
@@ -361,7 +402,11 @@ class Video:
 class Downloader:
     name: str = ""
     choice_prefix: str = ""
-    header: dict[str, str] = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit 537.36 (KHTML, like Gecko) Chrome", "Accept-Language": "zh-CN,zh;q=0.8", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"}
+    header: dict[str, str] = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit 537.36 (KHTML, like Gecko) Chrome",
+        "Accept-Language": "zh-CN,zh;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+    }
     service_short_names: dict[str, str] = {"amazon prime": "amzn"}
 
     @classmethod
@@ -395,7 +440,9 @@ class Downloader:
         "Return subtitles."
         raise NotImplementedError
 
-    def download_file(self, file_name: str, sub_url: str, session: requests.Session | None = None) -> tuple[str | None, bytes | None, str]:
+    def download_file(
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
+    ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         raise NotImplementedError
 
@@ -414,7 +461,9 @@ class ZimukuDownloader(Downloader):
         else:
             return super().get_keywords(video)
 
-    def _parse_episode_page(self, session: requests.Session, link: str, info: dict[str, Any], match_episode: bool = True) -> dict[str, Any]:
+    def _parse_episode_page(
+        self, session: requests.Session, link: str, info: dict[str, Any], match_episode: bool = True
+    ) -> dict[str, Any]:
 
         def _get_archive_dowload_link(sub_page_link: str) -> str:
             r = session.get(sub_page_link)
@@ -458,7 +507,12 @@ class ZimukuDownloader(Downloader):
             download_link: str = _get_archive_dowload_link(sub_page_link)
             backup_session: requests.Session = copy.deepcopy(session)
             backup_session.headers["Referer"] = link
-            subs[ZimukuDownloader.choice_prefix + name] = {"link": download_link, "lan": type_score, "session": backup_session, "score": score}
+            subs[ZimukuDownloader.choice_prefix + name] = {
+                "link": download_link,
+                "lan": type_score,
+                "session": backup_session,
+                "score": score,
+            }
         return subs
 
     def _parse_shooter_episode_page(self, session: requests.Session, title: str, link: str) -> dict[str, Any]:
@@ -484,7 +538,11 @@ class ZimukuDownloader(Downloader):
         download_link: str = str(down1.attrs["href"])
         backup_session: requests.Session = copy.deepcopy(session)
         backup_session.headers["Referer"] = link
-        sub[ZimukuDownloader.choice_prefix + title] = {"lan": type_score, "link": download_link, "session": backup_session}
+        sub[ZimukuDownloader.choice_prefix + title] = {
+            "lan": type_score,
+            "link": download_link,
+            "session": backup_session,
+        }
         return sub
 
     def get_subtitles(self, video: Video, sub_num: int = 10) -> dict[str, Any]:
@@ -552,7 +610,9 @@ class ZimukuDownloader(Downloader):
         keys: list[str] = list(sub_dict.keys())[:sub_num]
         return {key: sub_dict[key] for key in keys}
 
-    def download_file(self, file_name: str, sub_url: str, session: requests.Session | None = None) -> tuple[str | None, bytes | None, str]:
+    def download_file(
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
+    ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         try:
             if not session:
@@ -605,7 +665,9 @@ class ZimuzuDownloader(Downloader):
             tab_text: str = tab.text
             if "字幕(0)" not in tab_text:
                 for one_box in bs_obj.find_all("div", {"class": "search-item"}):
-                    sub_name: str = (ZimuzuDownloader.choice_prefix + one_box.find("strong", {"class": "list_title"}).text)
+                    sub_name: str = (
+                        ZimuzuDownloader.choice_prefix + one_box.find("strong", {"class": "list_title"}).text
+                    )
                     if video.info["type"] == "movie" and "美剧字幕" in sub_name:
                         continue
                     a = one_box.find("a")
@@ -629,7 +691,9 @@ class ZimuzuDownloader(Downloader):
             sub_dict = OrderedDict(sorted(sub_dict.items(), key=lambda e: e[1]["lan"], reverse=True))
         return sub_dict
 
-    def download_file(self, file_name: str, sub_url: str, session: requests.Session | None = None) -> tuple[str | None, bytes | None, str]:
+    def download_file(
+        self, file_name: str, sub_url: str, session: requests.Session | None = None
+    ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         s: requests.Session = requests.session()
         header: dict[str, str] = Downloader.header.copy()
@@ -705,7 +769,20 @@ class DownloaderManager:
 
 
 class GetSubtitles:
-    def __init__(self, name: str, query: bool, single: bool, more: bool, both: bool, over: bool, plex: bool, debug: bool, sub_num: str | None, downloader: str | None, sub_path: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        query: bool,
+        single: bool,
+        more: bool,
+        both: bool,
+        over: bool,
+        plex: bool,
+        debug: bool,
+        sub_num: str | None,
+        downloader: str | None,
+        sub_path: str,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.arg_name: str = name
         self.both: bool = both
@@ -725,7 +802,9 @@ class GetSubtitles:
             self.downloader: tuple[Downloader, ...] = DownloaderManager.downloaders
         else:
             if downloader not in DownloaderManager.downloader_names:
-                print("\nNO SUCH DOWNLOADER:", "PLEASE CHOOSE FROM", ", ".join(DownloaderManager.downloader_names), "\n")
+                print(
+                    "\nNO SUCH DOWNLOADER:", "PLEASE CHOOSE FROM", ", ".join(DownloaderManager.downloader_names), "\n"
+                )
                 sys.exit(1)
             found: Downloader | None = DownloaderManager.get_downloader_by_name(downloader)
             assert found is not None
@@ -750,7 +829,9 @@ class GetSubtitles:
                     v_type: str = (str(Path(file).with_suffix("")), Path(file).suffix)[-1]
                     if v_type not in VIDEO_FORMATS:
                         continue
-                    video: Video = Video(Path(root).joinpath(file), sub_store_path=self.sub_store_path, identifier=self.sub_identifier)
+                    video: Video = Video(
+                        Path(root).joinpath(file), sub_store_path=self.sub_store_path, identifier=self.sub_identifier
+                    )
                     videos.append(video)
         elif Path(raw_path).is_absolute():
             v_type = (str(Path(raw_path).with_suffix("")), Path(raw_path).suffix)[-1]
@@ -835,7 +916,9 @@ class GetSubtitles:
         extract_subs: list[list[str]] = [[sub_name, datatype]]
         return "", extract_subs
 
-    def process_result(self, video: Video, chosen_sub: str, link: str, session: requests.Session | None) -> tuple[str, list[list[str]]]:
+    def process_result(
+        self, video: Video, chosen_sub: str, link: str, session: requests.Session | None
+    ) -> tuple[str, list[list[str]]]:
         "Process result."
         choice_prefix: str = chosen_sub[: chosen_sub.find("]") + 1]
         downloader: Downloader | None = DownloaderManager.get_downloader_by_choice_prefix(choice_prefix)
@@ -887,7 +970,9 @@ class GetSubtitles:
             if should_exit:
                 break
             try:
-                error, extract_subs = self.process_result(video, chosen_sub, sub_dict[chosen_sub]["link"], sub_dict[chosen_sub]["session"])
+                error, extract_subs = self.process_result(
+                    video, chosen_sub, sub_dict[chosen_sub]["link"], sub_dict[chosen_sub]["session"]
+                )
                 if error:
                     print("error: " + error + "\n")
             except Exception as e:
@@ -923,7 +1008,12 @@ class GetSubtitles:
             if self.s_error and not self.debug:
                 self.s_error += "add --debug to get more info of the error"
             if self.s_error:
-                self.failed_list.append({"name": video.name, "path": video.path, "error": self.s_error, "trace_back": self.f_error})
+                self.failed_list.append({
+                    "name": video.name,
+                    "path": video.path,
+                    "error": self.s_error,
+                    "trace_back": self.f_error,
+                })
                 print("ERROR:" + self.s_error)
             if i == len(videos) - 1:
                 break
@@ -937,23 +1027,53 @@ class GetSubtitles:
                 print("%3s info: %s" % ("", one["error"]))
                 if self.debug:
                     print("%3s TRACE_BACK: %s" % ("", one["trace_back"]))
-        print(f"\ntotal: {len(videos)}  success: {len(videos) - len(self.failed_list)}  fail: {len(self.failed_list)}\n")
-        return {"total": len(videos), "success": len(videos) - len(self.failed_list), "fail": len(self.failed_list), "fail_videos": self.failed_list}
+        print(
+            f"\ntotal: {len(videos)}  success: {len(videos) - len(self.failed_list)}  fail: {len(self.failed_list)}\n"
+        )
+        return {
+            "total": len(videos),
+            "success": len(videos) - len(self.failed_list),
+            "fail": len(self.failed_list),
+            "fail_videos": self.failed_list,
+        }
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="download subtitles easily")
     parser.add_argument("name", help="the video's name or full path or a dir with videos")
     parser.add_argument("-p", "--directory", default="", help="set specified subtitle download path")
-    parser.add_argument("-q", "--query", action="store_true", default=False, help="show search results and choose one to download")
-    parser.add_argument("-s", "--single", action="store_true", default=False, help="show subtitles in the compacted file and choose one to download")
+    parser.add_argument(
+        "-q", "--query", action="store_true", default=False, help="show search results and choose one to download"
+    )
+    parser.add_argument(
+        "-s",
+        "--single",
+        action="store_true",
+        default=False,
+        help="show subtitles in the compacted file and choose one to download",
+    )
     parser.add_argument("-o", "--over", action="store_true", default=False, help="replace the subtitle already exists")
     parser.add_argument("-m", "--more", action="store_true", default=False, help="save original download file.")
-    parser.add_argument("-n", "--number", default=None, help="set max number of subtitles to be choosen when in query mode")
-    parser.add_argument("-b", "--both", action="store_true", default=False, help="save .srt and .ass subtitles at the same time if two types exist in the same archive")
-    parser.add_argument("-d", "--downloader", default=None, help="choose downloader from " + ", ".join(DownloaderManager.downloader_names))
+    parser.add_argument(
+        "-n", "--number", default=None, help="set max number of subtitles to be choosen when in query mode"
+    )
+    parser.add_argument(
+        "-b",
+        "--both",
+        action="store_true",
+        default=False,
+        help="save .srt and .ass subtitles at the same time if two types exist in the same archive",
+    )
+    parser.add_argument(
+        "-d",
+        "--downloader",
+        default=None,
+        help="choose downloader from " + ", ".join(DownloaderManager.downloader_names),
+    )
     parser.add_argument("-D", "--debug", action="store_true", default=False, help="show more info of the error")
-    parser.add_argument("-P", "--plex", action="store_true", default=False, help="add .zh to the subtitle's name for plex to recognize")
+    parser.add_argument(
+        "-P", "--plex", action="store_true", default=False, help="add .zh to the subtitle's name for plex to recognize"
+    )
     return parser
 
 
@@ -963,7 +1083,19 @@ def main() -> None:
     args = arg_parser.parse_args()
     if args.over:
         print("\nThe script will replace the old subtitles if exist...\n")
-    GetSubtitles(args.name, args.query, args.single, args.more, args.both, args.over, args.plex, args.debug, sub_num=args.number, downloader=args.downloader, sub_path=args.directory).start()
+    GetSubtitles(
+        args.name,
+        args.query,
+        args.single,
+        args.more,
+        args.both,
+        args.over,
+        args.plex,
+        args.debug,
+        sub_num=args.number,
+        downloader=args.downloader,
+        sub_path=args.directory,
+    ).start()
 
 
 if __name__ == "__main__":

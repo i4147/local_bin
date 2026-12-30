@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
 
-# fmt: off
+
 
 __all__: list[str] = ["Branch", "BranchReport", "Classification", "DeleteOutcome", "GitError", "Mainline", "Method", "PruneOutcome", "ScanResult", "UndoOutcome", "Verdict", "app", "classify_branches", "delete_branches", "list_branches", "main", "prune_remote", "scan_branches", "undo_deletions"]
 

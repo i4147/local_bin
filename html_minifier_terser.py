@@ -7,7 +7,9 @@ Single-file Python port of html-minifier-terser (Python 3.12+).
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass
+from fnmatch import translate
 import json
 import os
 from pathlib import Path
@@ -19,10 +21,101 @@ from dh import atomic_write
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "1.0.0"
 try:
@@ -39,10 +132,70 @@ class HTMLMinifierError(ValueError):
     """Signal an error raised by this module."""
 
 
-BOOLEAN_ATTRS: set[str] = {"allowfullscreen", "async", "autofocus", "autoplay", "checked", "compact", "controls", "declare", "default", "defaultchecked", "defaultmuted", "defaultselected", "defer", "disabled", "enabled", "formnovalidate", "hidden", "indeterminate", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nohref", "noresize", "noshade", "novalidate", "nowrap", "open", "pauseonexit", "readonly", "required", "reversed", "scoped", "seamless", "selected", "sortable", "truespeed", "typemustmatch", "visible"}
+BOOLEAN_ATTRS: set[str] = {
+    "allowfullscreen",
+    "async",
+    "autofocus",
+    "autoplay",
+    "checked",
+    "compact",
+    "controls",
+    "declare",
+    "default",
+    "defaultchecked",
+    "defaultmuted",
+    "defaultselected",
+    "defer",
+    "disabled",
+    "enabled",
+    "formnovalidate",
+    "hidden",
+    "indeterminate",
+    "inert",
+    "ismap",
+    "itemscope",
+    "loop",
+    "multiple",
+    "muted",
+    "nohref",
+    "noresize",
+    "noshade",
+    "novalidate",
+    "nowrap",
+    "open",
+    "pauseonexit",
+    "readonly",
+    "required",
+    "reversed",
+    "scoped",
+    "seamless",
+    "selected",
+    "sortable",
+    "truespeed",
+    "typemustmatch",
+    "visible",
+}
 REDUNDANT_ATTRS: dict[tuple[Any, ...], str] = {("input", "type"): "text", ("form", "method"): "get"}
-VOID_ELEMENTS: set[str] = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-TOKEN_RE = re.compile(r"<!--(?P<comment>.*?)-->|<(?P<cdata>!\[CDATA\[.*?\]\])>|<!(?P<declaration>[^>]*)>|</(?P<close>[a-zA-Z][^\s>/]*)\s*>|<(?P<open>[a-zA-Z][^\s>/]*)((?P<attrs>[^>]*?)(?P<self>/?)>)", re.DOTALL | re.IGNORECASE)
+VOID_ELEMENTS: set[str] = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+TOKEN_RE = re.compile(
+    r"<!--(?P<comment>.*?)-->|<(?P<cdata>!\[CDATA\[.*?\]\])>|<!(?P<declaration>[^>]*)>|</(?P<close>[a-zA-Z][^\s>/]*)\s*>|<(?P<open>[a-zA-Z][^\s>/]*)((?P<attrs>[^>]*?)(?P<self>/?)>)",
+    re.DOTALL | re.IGNORECASE,
+)
 ATTR_RE = re.compile(r"""([^\s=/>"']+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
 
 
@@ -94,7 +247,9 @@ class Options:
 def _patterns(values: list[Any] | None):
     out = []
     for v in values or []:
-        out.append(re.compile(v[1:-1]) if v.startswith("/") and v.endswith("/") and len(v) > 1 else re.compile(re.escape(v)))
+        out.append(
+            re.compile(v[1:-1]) if v.startswith("/") and v.endswith("/") and len(v) > 1 else re.compile(re.escape(v))
+        )
     return out
 
 
@@ -232,9 +387,27 @@ class _Minifier:
             if self.o.removeEmptyAttributes and value is not None and not value.strip():
                 continue
             if value is not None:
-                if (name == "script" and a == "type" and self.o.removeScriptTypeAttributes and value.lower() in {"text/javascript", "text/ecmascript", "text/jscript", "application/javascript", "application/x-javascript", "application/ecmascript"}):
+                if (
+                    name == "script"
+                    and a == "type"
+                    and self.o.removeScriptTypeAttributes
+                    and value.lower()
+                    in {
+                        "text/javascript",
+                        "text/ecmascript",
+                        "text/jscript",
+                        "application/javascript",
+                        "application/x-javascript",
+                        "application/ecmascript",
+                    }
+                ):
                     continue
-                if (name in {"style", "link"} and a == "type" and self.o.removeStyleLinkTypeAttributes and value.lower() == "text/css"):
+                if (
+                    name in {"style", "link"}
+                    and a == "type"
+                    and self.o.removeStyleLinkTypeAttributes
+                    and value.lower() == "text/css"
+                ):
                     continue
             if self.o.removeRedundantAttributes and value is not None:
                 if REDUNDANT_ATTRS.get((name, a)) == value.lower():
@@ -274,14 +447,59 @@ def minify_sync(value: str, options: Options | dict[str, Any] | None = None) -> 
     return _Minifier(opts).minify(value)
 
 
-CLI_FLAGS: list[tuple[Any, ...]] = [("--case-sensitive", "caseSensitive", "store_true", None), ("--collapse-boolean-attributes", "collapseBooleanAttributes", "store_true", None), ("--collapse-inline-tag-whitespace", "collapseInlineTagWhitespace", "store_true", None), ("--collapse-whitespace", "collapseWhitespace", "store_true", None), ("--conservative-collapse", "conservativeCollapse", "store_true", None), ("--continue-on-parse-error", "continueOnParseError", "store_true", None), ("--custom-attr-assign", "customAttrAssign", "append", "value"), ("--custom-attr-collapse", "customAttrCollapse", "append", "value"), ("--custom-attr-surround", "customAttrSurround", "append", "value"), ("--custom-event-attributes", "customEventAttributes", "append", "value"), ("--decode-entities", "decodeEntities", "store_true", None), ("--no-html5", "html5", "store_false", None), ("--ignore-custom-comments", "ignoreCustomComments", "append", "value"), ("--ignore-custom-fragments", "ignoreCustomFragments", "append", "value"), ("--no-include-auto-generated-tags", "includeAutoGeneratedTags", "store_false", None), ("--keep-closing-slash", "keepClosingSlash", "store_true", None), ("--max-line-length", "maxLineLength", None, "value"), ("--minify-css", "minifyCSS", None, "[value]"), ("--minify-js", "minifyJS", None, "[value]"), ("--minify-urls", "minifyURLs", None, "[value]"), ("--no-newlines-before-tag-close", "newlinesBeforeTagClose", "store_false", None), ("--preserve-line-breaks", "preserveLineBreaks", "store_true", None), ("--prevent-attributes-escaping", "preventAttributesEscaping", "store_true", None), ("--process-conditional-comments", "processConditionalComments", "store_true", None), ("--process-scripts", "processScripts", "append", "value"), ("--quote-character", "quoteCharacter", None, "value"), ("--remove-attribute-quotes", "removeAttributeQuotes", "store_true", None), ("--remove-comments", "removeComments", "store_true", None), ("--remove-empty-attributes", "removeEmptyAttributes", "store_true", None), ("--remove-empty-elements", "removeEmptyElements", "store_true", None), ("--remove-optional-tags", "removeOptionalTags", "store_true", None), ("--remove-redundant-attributes", "removeRedundantAttributes", "store_true", None), ("--remove-script-type-attributes", "removeScriptTypeAttributes", "store_true", None), ("--remove-style-link-type-attributes", "removeStyleLinkTypeAttributes", "store_true", None), ("--remove-tag-whitespace", "removeTagWhitespace", "store_true", None), ("--sort-attributes", "sortAttributes", "store_true", None), ("--sort-style-class", "sortClassName", "store_true", None), ("--use-short-doctype", "useShortDoctype", "store_true", None)]
+CLI_FLAGS: list[tuple[Any, ...]] = [
+    ("--case-sensitive", "caseSensitive", "store_true", None),
+    ("--collapse-boolean-attributes", "collapseBooleanAttributes", "store_true", None),
+    ("--collapse-inline-tag-whitespace", "collapseInlineTagWhitespace", "store_true", None),
+    ("--collapse-whitespace", "collapseWhitespace", "store_true", None),
+    ("--conservative-collapse", "conservativeCollapse", "store_true", None),
+    ("--continue-on-parse-error", "continueOnParseError", "store_true", None),
+    ("--custom-attr-assign", "customAttrAssign", "append", "value"),
+    ("--custom-attr-collapse", "customAttrCollapse", "append", "value"),
+    ("--custom-attr-surround", "customAttrSurround", "append", "value"),
+    ("--custom-event-attributes", "customEventAttributes", "append", "value"),
+    ("--decode-entities", "decodeEntities", "store_true", None),
+    ("--no-html5", "html5", "store_false", None),
+    ("--ignore-custom-comments", "ignoreCustomComments", "append", "value"),
+    ("--ignore-custom-fragments", "ignoreCustomFragments", "append", "value"),
+    ("--no-include-auto-generated-tags", "includeAutoGeneratedTags", "store_false", None),
+    ("--keep-closing-slash", "keepClosingSlash", "store_true", None),
+    ("--max-line-length", "maxLineLength", None, "value"),
+    ("--minify-css", "minifyCSS", None, "[value]"),
+    ("--minify-js", "minifyJS", None, "[value]"),
+    ("--minify-urls", "minifyURLs", None, "[value]"),
+    ("--no-newlines-before-tag-close", "newlinesBeforeTagClose", "store_false", None),
+    ("--preserve-line-breaks", "preserveLineBreaks", "store_true", None),
+    ("--prevent-attributes-escaping", "preventAttributesEscaping", "store_true", None),
+    ("--process-conditional-comments", "processConditionalComments", "store_true", None),
+    ("--process-scripts", "processScripts", "append", "value"),
+    ("--quote-character", "quoteCharacter", None, "value"),
+    ("--remove-attribute-quotes", "removeAttributeQuotes", "store_true", None),
+    ("--remove-comments", "removeComments", "store_true", None),
+    ("--remove-empty-attributes", "removeEmptyAttributes", "store_true", None),
+    ("--remove-empty-elements", "removeEmptyElements", "store_true", None),
+    ("--remove-optional-tags", "removeOptionalTags", "store_true", None),
+    ("--remove-redundant-attributes", "removeRedundantAttributes", "store_true", None),
+    ("--remove-script-type-attributes", "removeScriptTypeAttributes", "store_true", None),
+    ("--remove-style-link-type-attributes", "removeStyleLinkTypeAttributes", "store_true", None),
+    ("--remove-tag-whitespace", "removeTagWhitespace", "store_true", None),
+    ("--sort-attributes", "sortAttributes", "store_true", None),
+    ("--sort-style-class", "sortClassName", "store_true", None),
+    ("--use-short-doctype", "useShortDoctype", "store_true", None),
+]
 
 
 def build_parser():
     """Build parser."""
-    p = argparse.ArgumentParser(prog="html-minifier-terser", description="Minify HTML, CSS and JavaScript in HTML files.")
+    p = argparse.ArgumentParser(
+        prog="html-minifier-terser", description="Minify HTML, CSS and JavaScript in HTML files."
+    )
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("files", nargs="*", help="input HTML files or directories (default: current directory, recursive); '-' for stdin")
+    p.add_argument(
+        "files",
+        nargs="*",
+        help="input HTML files or directories (default: current directory, recursive); '-' for stdin",
+    )
     p.add_argument("-o", "--output", help="output file (default: stdout)")
     p.add_argument("-c", "--config-file", help="JSON configuration file")
     p.add_argument("-i", "--input-dir", help="input directory")
@@ -311,7 +529,15 @@ def _options(args: Any) -> Options:
         v = getattr(args, dest)
         if v is None:
             continue
-        if dest in {"customAttrAssign", "customAttrCollapse", "customAttrSurround", "customEventAttributes", "ignoreCustomComments", "ignoreCustomFragments", "processScripts"}:
+        if dest in {
+            "customAttrAssign",
+            "customAttrCollapse",
+            "customAttrSurround",
+            "customEventAttributes",
+            "ignoreCustomComments",
+            "ignoreCustomFragments",
+            "processScripts",
+        }:
             data[dest] = v
         elif dest in {"minifyCSS", "minifyJS", "minifyURLs"}:
             data[dest] = _jsonish(v)
@@ -330,7 +556,7 @@ def _files(args: Any) -> list[Path]:
     """Expand CLI inputs into a list of HTML files; '-' means standard input."""
     if args.input_dir:
         root = Path(args.input_dir)
-        return sorted(p for p in root.rglob(f"*.{args.file_ext.lstrip('.')}") if p.is_file())
+        return sorted(p for p in _scandir_glob(root, f"*.{args.file_ext.lstrip('.')}", recursive=True) if p.is_file())
     ext = args.file_ext.lstrip(".")
     out: list[Path] = []
     seen: set[str] = set()
@@ -342,7 +568,7 @@ def _files(args: Any) -> list[Path]:
             continue
         path = Path(raw)
         if path.is_dir():
-            candidates = sorted(p for p in path.rglob(f"*.{ext}") if p.is_file())
+            candidates = sorted(p for p in _scandir_glob(path, f"*.{ext}", recursive=True) if p.is_file())
         elif path.is_file():
             candidates = [path]
         else:

@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 
-# fmt: off
+
 
 _msgpack: Any
 try:

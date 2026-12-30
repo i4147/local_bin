@@ -4,13 +4,15 @@ import argparse
 import ast
 import builtins
 from collections import Counter
+from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass
 import difflib
-from fnmatch import fnmatch
+from fnmatch import fnmatch, translate
 import multiprocessing as mp
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import sys
@@ -22,7 +24,94 @@ import libcst as cst
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:  # optional: only needed for --progress
     from rich.console import Console
@@ -44,10 +133,46 @@ except ImportError:
 
 __version__: str = "2.1.0"
 
-SKIP_DIRS: set[str] = {".git", ".hg", ".venv", "venv", "env", "__pycache__", "node_modules", "site-packages", "build", "dist"}
+SKIP_DIRS: set[str] = {
+    ".git",
+    ".hg",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    "node_modules",
+    "site-packages",
+    "build",
+    "dist",
+}
 
 # Platform-specific, optional or side-effecting: these are often lazy on purpose.
-KEEP_LAZY: set[str] = {"__future__", "this", "antigravity", "msvcrt", "winreg", "winsound", "nt", "_winapi", "fcntl", "termios", "tty", "pty", "pwd", "grp", "posix", "resource", "syslog", "curses", "_curses", "readline", "tkinter", "turtle", "idlelib", "ctypes.wintypes"}
+KEEP_LAZY: set[str] = {
+    "__future__",
+    "this",
+    "antigravity",
+    "msvcrt",
+    "winreg",
+    "winsound",
+    "nt",
+    "_winapi",
+    "fcntl",
+    "termios",
+    "tty",
+    "pty",
+    "pwd",
+    "grp",
+    "posix",
+    "resource",
+    "syslog",
+    "curses",
+    "_curses",
+    "readline",
+    "tkinter",
+    "turtle",
+    "idlelib",
+    "ctypes.wintypes",
+}
 
 SCOPES: tuple[Any, ...] = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
@@ -263,11 +388,18 @@ class Hoister(cst.CSTTransformer):
 
 
 def is_docstring(stmt: ast.stmt) -> bool:
-    return (isinstance(stmt, cst.SimpleStatementLine) and len(stmt.body) == 1 and isinstance(stmt.body[0], cst.Expr) and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+    return (
+        isinstance(stmt, cst.SimpleStatementLine)
+        and len(stmt.body) == 1
+        and isinstance(stmt.body[0], cst.Expr)
+        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+    )
 
 
 def is_import_line(stmt: ast.stmt) -> bool:
-    return isinstance(stmt, cst.SimpleStatementLine) and all(isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body)
+    return isinstance(stmt, cst.SimpleStatementLine) and all(
+        isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body
+    )
 
 
 def add_top(module: cst.Module, keys: list) -> cst.Module:
@@ -281,7 +413,9 @@ def add_top(module: cst.Module, keys: list) -> cst.Module:
         for stmt in line.body:
             if not isinstance(stmt.names, cst.ImportStar):
                 present.update(alias_key(stmt, a) for a in stmt.names)
-    missing = sorted((k for k in keys if k not in present), key=lambda k: (k[1] is not None, k[0], k[1] or "", k[2] or ""))
+    missing = sorted(
+        (k for k in keys if k not in present), key=lambda k: (k[1] is not None, k[0], k[1] or "", k[2] or "")
+    )
     if not missing:
         return module
     lines, grouped = [], {}
@@ -329,7 +463,11 @@ def prune_type_checking(module: cst.Module, hoisted: set) -> cst.Module:
             suite = stmt.body
             block = isinstance(suite, cst.IndentedBlock)
             lines = suite.body if block else [suite]
-            emptied = all(isinstance(line, (cst.SimpleStatementLine, cst.SimpleStatementSuite)) and all(pruner.split(s) is None for s in line.body) for line in lines)
+            emptied = all(
+                isinstance(line, (cst.SimpleStatementLine, cst.SimpleStatementSuite))
+                and all(pruner.split(s) is None for s in line.body)
+                for line in lines
+            )
             if emptied and stmt.orelse is None:
                 # the whole `if` goes; keep its comments
                 pending += [x for x in stmt.leading_lines if x.comment]
@@ -454,7 +592,15 @@ def process(job: tuple) -> Result:
         new, names, blocked, forced = transform(data, str(path), local, force)
         res = Result(path, new != data, tuple(names), tuple(blocked.items()), tuple(forced))
         if res.changed and want_diff:
-            res.diff = "".join(line if line.endswith("\n") else line + "\n" for line in difflib.unified_diff(data.decode("utf-8", "replace").splitlines(keepends=True), new.decode("utf-8", "replace").splitlines(keepends=True), f"a/{path}", f"b/{path}"))
+            res.diff = "".join(
+                line if line.endswith("\n") else line + "\n"
+                for line in difflib.unified_diff(
+                    data.decode("utf-8", "replace").splitlines(keepends=True),
+                    new.decode("utf-8", "replace").splitlines(keepends=True),
+                    f"a/{path}",
+                    f"b/{path}",
+                )
+            )
         if res.changed and apply:
             if backup:
                 make_backup(path)
@@ -481,7 +627,11 @@ def collect(paths: list, excludes: list = ()) -> list:
         if root.is_file():
             files = [root]
         elif root.is_dir():
-            files = (p for p in root.rglob("*.py") if not SKIP_DIRS.intersection(p.relative_to(root).parts[:-1]))
+            files = (
+                p
+                for p in _scandir_glob(root, "*.py", recursive=True)
+                if not SKIP_DIRS.intersection(p.relative_to(root).parts[:-1])
+            )
         else:
             logger.error("no such path: {}", root)
             continue
@@ -528,7 +678,13 @@ def _ignore_sigint() -> None:
 LOG_FORMAT: str = "<level>{level: <8}</level> {message}"
 
 # rich styles used for loguru levels when the progress bar is active.
-LEVEL_STYLES: dict[str, str] = {"DEBUG": "magenta", "INFO": "cyan", "SUCCESS": "green", "WARNING": "yellow", "ERROR": "red"}
+LEVEL_STYLES: dict[str, str] = {
+    "DEBUG": "magenta",
+    "INFO": "cyan",
+    "SUCCESS": "green",
+    "WARNING": "yellow",
+    "ERROR": "red",
+}
 
 
 class Reporter:
@@ -576,12 +732,26 @@ class Reporter:
         if not RICH:
             logger.warning("--progress ignored: the rich package is not available")
             return
-        console = Console(stderr=True, color_system="standard" if self.args.color == "always" else "auto", no_color=False if self.args.color == "always" else (True if self.args.color == "never" else None))
+        console = Console(
+            stderr=True,
+            color_system="standard" if self.args.color == "always" else "auto",
+            no_color=False if self.args.color == "always" else (True if self.args.color == "never" else None),
+        )
         if not console.is_terminal:
             logger.info("--progress disabled: stderr is not a terminal")
             return
         logger.remove(self.plain_sink)
-        self.progress = Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(bar_width=None), MofNCompleteColumn(), TaskProgressColumn(), TimeElapsedColumn(), TimeRemainingColumn(), TextColumn("[dim]{task.fields[status]}"), console=console)
+        self.progress = Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(bar_width=None),
+            MofNCompleteColumn(),
+            TaskProgressColumn(),
+            TimeElapsedColumn(),
+            TimeRemainingColumn(),
+            TextColumn("[dim]{task.fields[status]}"),
+            console=console,
+        )
         self.task = self.progress.add_task("imports", total=total, status="")
         self.progress.start()
         logger.add(self._rich_sink, filter=self._allow)
@@ -621,7 +791,9 @@ class Reporter:
 
     def _print_diff(self, diff: str) -> None:
         if self.progress is not None:
-            self.progress.console.print(Text.from_ansi(colorize(diff, tty=self.diff_colored)), highlight=False, soft_wrap=True)
+            self.progress.console.print(
+                Text.from_ansi(colorize(diff, tty=self.diff_colored)), highlight=False, soft_wrap=True
+            )
         else:
             sys.stdout.write(colorize(diff, tty=self.diff_colored))
             sys.stdout.flush()
@@ -672,14 +844,37 @@ def main() -> int:
     ap.add_argument("--backup", action="store_true", help="keep .bak copies (with --write)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes (default: cpus)")
     ap.add_argument("--log", type=Path, default=Path("restore_imports.log"), help="error log file")
-    ap.add_argument("--progress", action="store_true", help="live rich progress bar (needs rich; off when stderr is not a terminal)")
-    ap.add_argument("--ordered", action="store_true", help="report results in path order instead of completion order (still live)")
-    ap.add_argument("-f", "--force", action="store_true", help=("force-hoist imports normally kept lazy for safety: KEEP_LAZY modules " "(platform-specific / side-effecting), would-be builtin shadows, and " "class-level imports used as attributes. Genuine name conflicts and " "enclosing-scope rebinds are still blocked. Use with care: forced " "platform-specific imports can break on other platforms."))
+    ap.add_argument(
+        "--progress", action="store_true", help="live rich progress bar (needs rich; off when stderr is not a terminal)"
+    )
+    ap.add_argument(
+        "--ordered", action="store_true", help="report results in path order instead of completion order (still live)"
+    )
+    ap.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help=(
+            "force-hoist imports normally kept lazy for safety: KEEP_LAZY modules "
+            "(platform-specific / side-effecting), would-be builtin shadows, and "
+            "class-level imports used as attributes. Genuine name conflicts and "
+            "enclosing-scope rebinds are still blocked. Use with care: forced "
+            "platform-specific imports can break on other platforms."
+        ),
+    )
     group = ap.add_mutually_exclusive_group()
     group.add_argument("-v", "--verbose", action="store_true", help="also report unchanged files")
     group.add_argument("-q", "--quiet", action="store_true", help="only warnings, errors and the final summary")
-    ap.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="diff coloring (default: auto)")
-    ap.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip files matching a glob (repeatable; matched against the full path and the path relative to any root)")
+    ap.add_argument(
+        "--color", choices=("auto", "always", "never"), default="auto", help="diff coloring (default: auto)"
+    )
+    ap.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="skip files matching a glob (repeatable; matched against the full path and the path relative to any root)",
+    )
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args()
     if args.check and args.write:

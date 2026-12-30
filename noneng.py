@@ -23,17 +23,23 @@ import sys
 from typing import Any, Literal, cast
 
 from dh import SKIP_DIRS, atomic_write
+from langdetect import DetectorFactory, detect_langs
+import langid
+from lingua import LanguageDetectorBuilder
 from loguru import logger
+import py3langid
 from rich.console import Console, Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
 
-# fmt: off
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 Backend = Literal["langdetect", "lingua", "pycld2", "gcld3", "py3langid", "langid"]
 
@@ -68,7 +74,7 @@ class LanguageDetector:
         self._detector: Any
         if backend == "langdetect":
             try:
-                from langdetect import DetectorFactory, detect_langs
+                pass
             except ImportError as exc:
                 msg = "Install the default backend with: python -m pip install langdetect"
                 raise RuntimeError(msg) from exc
@@ -76,7 +82,7 @@ class LanguageDetector:
             self._detector = detect_langs
         elif backend == "lingua":
             try:
-                from lingua import LanguageDetectorBuilder
+                pass
             except ImportError as exc:
                 msg = "Install this backend with: python -m pip install lingua-language-detector"
                 raise RuntimeError(msg) from exc
@@ -97,14 +103,14 @@ class LanguageDetector:
             self._detector = gcld3.NNetLanguageIdentifier(min_num_bytes=0, max_num_bytes=1000)
         elif backend == "py3langid":
             try:
-                import py3langid
+                pass
             except ImportError as exc:
                 msg = "Install this backend with: python -m pip install py3langid"
                 raise RuntimeError(msg) from exc
             self._detector = py3langid
         else:
             try:
-                import langid
+                pass
             except ImportError as exc:
                 msg = "Install this additional backend with: python -m pip install langid"
                 raise RuntimeError(msg) from exc
@@ -246,7 +252,15 @@ def _live_view(scanned: int, total: int, findings: list[Finding]) -> Group:
     return Group(heading, table)
 
 
-def scan_files(files: list[Path], detector: LanguageDetector, confidence_threshold: float, minimum_letters: int, console: Console, working_directory: Path, roots: list[Path]) -> tuple[list[Finding], int, int, int]:
+def scan_files(
+    files: list[Path],
+    detector: LanguageDetector,
+    confidence_threshold: float,
+    minimum_letters: int,
+    console: Console,
+    working_directory: Path,
+    roots: list[Path],
+) -> tuple[list[Finding], int, int, int]:
     """Scan files and update Rich Live immediately whenever a finding appears."""
     findings: list[Finding] = []
     scanned_lines = 0
@@ -268,16 +282,39 @@ def scan_files(files: list[Path], detector: LanguageDetector, confidence_thresho
                     continue
                 if result.confidence is not None and result.confidence < confidence_threshold:
                     continue
-                findings.append(Finding(file=display, line=line_number, language=result.language, confidence=result.confidence, text=line))
+                findings.append(
+                    Finding(
+                        file=display,
+                        line=line_number,
+                        language=result.language,
+                        confidence=result.confidence,
+                        text=line,
+                    )
+                )
                 # Force a refresh on each match so findings appear as soon as found.
                 live.update(_live_view(file_index, len(files), findings), refresh=True)
             live.update(_live_view(file_index, len(files), findings))
     return findings, scanned_lines, unreadable, len(files)
 
 
-def save_report(report_path: Path, backend: Backend, findings: list[Finding], files_scanned: int, lines_scanned: int, unreadable_files: int) -> None:
+def save_report(
+    report_path: Path,
+    backend: Backend,
+    findings: list[Finding],
+    files_scanned: int,
+    lines_scanned: int,
+    unreadable_files: int,
+) -> None:
     """Write a UTF-8 JSON report with metadata and all findings."""
-    payload = {"generated_at": datetime.now(UTC).isoformat(), "backend": backend, "files_scanned": files_scanned, "lines_scanned": lines_scanned, "unreadable_or_binary_files": unreadable_files, "non_english_lines": len(findings), "findings": [asdict(finding) for finding in findings]}
+    payload = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "backend": backend,
+        "files_scanned": files_scanned,
+        "lines_scanned": lines_scanned,
+        "unreadable_or_binary_files": unreadable_files,
+        "non_english_lines": len(findings),
+        "findings": [asdict(finding) for finding in findings],
+    }
     report_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(report_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -300,12 +337,33 @@ def _positive_int(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(description="Detect non-English lines under the given paths and save a JSON report.")
-    parser.add_argument("paths", nargs="*", type=Path, help="Files/directories to scan; defaults to the current directory recursively.")
-    parser.add_argument("-b", "--backend", type=str.lower, choices=("langdetect", "lingua", "pycld2", "gcld3", "py3langid", "langid"), default="langdetect", help="Language detector: langdetect, lingua, pycld2, gcld3, py3langid, or langid.")
-    parser.add_argument("-o", "--report", type=Path, default=Path("noneng-report.json"), help="JSON report destination.")
-    parser.add_argument("-m", "--min-confidence", type=_confidence_float, default=0.80, help="Minimum backend confidence when available.")
-    parser.add_argument("-M", "--min-letters", type=_positive_int, default=4, help="Ignore lines with fewer alphabetic characters.")
+    parser = argparse.ArgumentParser(
+        description="Detect non-English lines under the given paths and save a JSON report."
+    )
+    parser.add_argument(
+        "paths", nargs="*", type=Path, help="Files/directories to scan; defaults to the current directory recursively."
+    )
+    parser.add_argument(
+        "-b",
+        "--backend",
+        type=str.lower,
+        choices=("langdetect", "lingua", "pycld2", "gcld3", "py3langid", "langid"),
+        default="langdetect",
+        help="Language detector: langdetect, lingua, pycld2, gcld3, py3langid, or langid.",
+    )
+    parser.add_argument(
+        "-o", "--report", type=Path, default=Path("noneng-report.json"), help="JSON report destination."
+    )
+    parser.add_argument(
+        "-m",
+        "--min-confidence",
+        type=_confidence_float,
+        default=0.80,
+        help="Minimum backend confidence when available.",
+    )
+    parser.add_argument(
+        "-M", "--min-letters", type=_positive_int, default=4, help="Ignore lines with fewer alphabetic characters."
+    )
     return parser
 
 
@@ -332,7 +390,9 @@ def main(argv: list[str] | None = None) -> int:
     for error in errors:
         err_console.print(Text(error, style="yellow"))
 
-    findings, line_count, unreadable, file_count = scan_files(files, detector, min_confidence, min_letters, console, working_directory, roots)
+    findings, line_count, unreadable, file_count = scan_files(
+        files, detector, min_confidence, min_letters, console, working_directory, roots
+    )
     console.print()
     try:
         save_report(report_path, backend, findings, file_count, line_count, unreadable)

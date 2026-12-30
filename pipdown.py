@@ -27,13 +27,19 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, interpreter_name, interpreter_version
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
+from rich.progress import (
+    BarColumn,
+    DownloadColumn,
+    Progress,
+    TextColumn,
+    TimeRemainingColumn,
+    TransferSpeedColumn,
+)
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-
-# fmt: off
 
 PYPI: str = "https://pypi.org/simple/"
 TSINGHUA: str = "https://pypi.tuna.tsinghua.edu.cn/simple/"
@@ -41,10 +47,27 @@ YANDEX: str = "https://mirror-pypi.runflare.com/simple/"
 DEFAULT_INDEXES: tuple[str, ...] = (YANDEX, TSINGHUA, PYPI)
 HASH_ALGOS: frozenset[str] = frozenset({"sha256", "sha512", "sha384", "sha224", "sha1", "md5"})
 HASH_PREFERENCE: dict[str, int] = {"sha512": 6, "sha384": 5, "sha256": 4, "sha224": 3, "sha1": 2, "md5": 1}
-SOURCE_SUFFIXES: tuple[str, ...] = (".tar.gz", ".tar.bz2", ".tar.bz", ".tar.xz", ".tar.lz", ".tar.lzma", ".tar.zst", ".tgz", ".tbz", ".tbz2", ".txz", ".tlz", ".zip", ".tar")
+SOURCE_SUFFIXES: tuple[str, ...] = (
+    ".tar.gz",
+    ".tar.bz2",
+    ".tar.bz",
+    ".tar.xz",
+    ".tar.lz",
+    ".tar.lzma",
+    ".tar.zst",
+    ".tgz",
+    ".tbz",
+    ".tbz2",
+    ".txz",
+    ".tlz",
+    ".zip",
+    ".tar",
+)
 CHUNK: int = 1024 * 1024
 WORKERS: int = 4
-ACCEPT_HEADER: str = ("application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01")
+ACCEPT_HEADER: str = (
+    "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"
+)
 JSON_TYPES: frozenset[str] = frozenset({"application/vnd.pypi.simple.v1+json"})
 HTML_TYPES: frozenset[str] = frozenset({"text/html", "application/vnd.pypi.simple.v1+html"})
 
@@ -128,7 +151,15 @@ class Package:
         return Version(self.version)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "version": self.version, "link": self.link.url, "filename": self.link.filename, "requires_python": self.link.requires_python, "yanked": self.link.yanked, "hashes": self.link.hashes}
+        return {
+            "name": self.name,
+            "version": self.version,
+            "link": self.link.url,
+            "filename": self.link.filename,
+            "requires_python": self.link.requires_python,
+            "yanked": self.link.yanked,
+            "hashes": self.link.hashes,
+        }
 
 
 @dataclass(slots=True)
@@ -189,7 +220,12 @@ def parse_html(response: httpx.Response) -> Iterator[Link]:
         if not href:
             continue
         yanked = attrs.get("data-yanked")
-        yield Link(url=urljoin(base, href), comes_from=base, requires_python=attrs.get("data-requires-python"), yanked="" if yanked == "" else yanked)
+        yield Link(
+            url=urljoin(base, href),
+            comes_from=base,
+            requires_python=attrs.get("data-requires-python"),
+            yanked="" if yanked == "" else yanked,
+        )
 
 
 def parse_json(response: httpx.Response) -> Iterator[Link]:
@@ -201,7 +237,13 @@ def parse_json(response: httpx.Response) -> Iterator[Link]:
         if not url:
             continue
         yanked = item.get("yanked")
-        yield Link(url=urljoin(base, url), comes_from=base, requires_python=item.get("requires-python"), yanked=yanked if isinstance(yanked, str) else "yanked" if yanked else None, hashes=item.get("hashes") or {})
+        yield Link(
+            url=urljoin(base, url),
+            comes_from=base,
+            requires_python=item.get("requires-python"),
+            yanked=yanked if isinstance(yanked, str) else "yanked" if yanked else None,
+            hashes=item.get("hashes") or {},
+        )
 
 
 def fetch_page(client: httpx.Client, url: str) -> list[Link]:
@@ -245,7 +287,16 @@ def tag_priority(link: Link, priorities: dict[Tag, int]) -> int:
     return min((priorities.get(t, fallback) for t in tags), default=fallback)
 
 
-def make_candidate(link: Link, req: Requirement, target: TargetPython, priorities: dict[Tag, int], *, pre: bool | None, no_binary: bool, only_binary: bool) -> Package | None:
+def make_candidate(
+    link: Link,
+    req: Requirement,
+    target: TargetPython,
+    priorities: dict[Tag, int],
+    *,
+    pre: bool | None,
+    no_binary: bool,
+    only_binary: bool,
+) -> Package | None:
     "Create candidate."
     version: Version
     if link.is_wheel:
@@ -295,7 +346,13 @@ def source_rank(link: Link) -> int:
 
 
 class Finder:
-    def __init__(self, indexes: list[str] | tuple[str, ...] = (), find_links: list[str] | tuple[str, ...] = (), target: TargetPython | None = None, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        indexes: list[str] | tuple[str, ...] = (),
+        find_links: list[str] | tuple[str, ...] = (),
+        target: TargetPython | None = None,
+        client: httpx.Client | None = None,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.sources: list[tuple[str, str]] = []
         idx = list(indexes)
@@ -327,7 +384,9 @@ class Finder:
         "Release resources acquired by the managed context."
         self.close()
 
-    def find(self, req: Requirement, *, pre: bool | None = None, no_binary: bool = False, only_binary: bool = False) -> list[Package]:
+    def find(
+        self, req: Requirement, *, pre: bool | None = None, no_binary: bool = False, only_binary: bool = False
+    ) -> list[Package]:
         results: list[Package] = []
         seen: set[str] = set()
         for kind, source in self.sources:
@@ -337,7 +396,9 @@ class Finder:
                 logger.warning("skipping {} {}: {}", kind, source, exc)
                 continue
             for link in links:
-                pkg = make_candidate(link, req, self.target, self.priorities, pre=pre, no_binary=no_binary, only_binary=only_binary)
+                pkg = make_candidate(
+                    link, req, self.target, self.priorities, pre=pre, no_binary=no_binary, only_binary=only_binary
+                )
                 if pkg is None:
                     continue
                 key = pkg.link.clean_url
@@ -370,7 +431,13 @@ class Finder:
 
     def _sort_key(self, pkg: Package) -> tuple[Any, ...]:
         link = pkg.link
-        return (-int(link.yanked is not None), pkg.parsed_version, source_rank(link), -tag_priority(link, self.priorities), link.filename.lower())
+        return (
+            -int(link.yanked is not None),
+            pkg.parsed_version,
+            source_rank(link),
+            -tag_priority(link, self.priorities),
+            link.filename.lower(),
+        )
 
 
 def pick_hash(hashes: dict[str, str]) -> tuple[str, str] | None:
@@ -446,14 +513,7 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
         msg = "pycurl backend requires: pip install pycurl"
         raise RuntimeError(msg) from exc
     try:
-        from rich.progress import (
-            BarColumn,
-            DownloadColumn,
-            Progress,
-            TextColumn,
-            TimeRemainingColumn,
-            TransferSpeedColumn,
-        )
+        pass
     except ImportError as exc:
         msg = "progress display requires: pip install rich"
         raise RuntimeError(msg) from exc
@@ -503,7 +563,17 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
 
     errors: list[str] = []
 
-    with Progress(TextColumn("[bold blue]{task.fields[name]:<40}", justify="right"), BarColumn(bar_width=None), "[progress.percentage]{task.percentage:>3.1f}%", "•", DownloadColumn(), "•", TransferSpeedColumn(), "•", TimeRemainingColumn()) as progress:
+    with Progress(
+        TextColumn("[bold blue]{task.fields[name]:<40}", justify="right"),
+        BarColumn(bar_width=None),
+        "[progress.percentage]{task.percentage:>3.1f}%",
+        "•",
+        DownloadColumn(),
+        "•",
+        TransferSpeedColumn(),
+        "•",
+        TimeRemainingColumn(),
+    ) as progress:
         multi = pycurl.CurlMulti()
         multi.setopt(pycurl.M_MAX_TOTAL_CONNECTIONS, workers)
         multi.setopt(pycurl.M_MAX_HOST_CONNECTIONS, workers)
@@ -533,7 +603,9 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                         _f.write(data)
                         return len(data)
 
-                    def progress_cb(dt: int, dd: Any, ut: Any, ud: Any, _task=task_id, _p: dict[str, Any] = progress) -> int:
+                    def progress_cb(
+                        dt: int, dd: Any, ut: Any, ud: Any, _task=task_id, _p: dict[str, Any] = progress
+                    ) -> int:
                         if dt and dt > 0:
                             _p.update(_task, completed=dd, total=dt)
                         elif dd:
@@ -560,7 +632,16 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
                         errors.append(f"{link.clean_url}: {exc}")
                         continue
 
-                    state[id(curl)] = {"idx": idx, "link": link, "tmp": tmp, "dest": dest, "file": file_obj, "task": task_id, "curl": curl, "display": display}
+                    state[id(curl)] = {
+                        "idx": idx,
+                        "link": link,
+                        "tmp": tmp,
+                        "dest": dest,
+                        "file": file_obj,
+                        "task": task_id,
+                        "curl": curl,
+                        "display": display,
+                    }
                     active += 1
 
                 if active == 0:
@@ -674,14 +755,47 @@ def parse_requirements_file(path: Path) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     "Build parser."
-    p = argparse.ArgumentParser(prog="pkg-downloader", description="Find and download Python distributions from PEP 503/691 indexes.")
-    p.add_argument("requirement", nargs="*", metavar="REQ", help="one or more PEP 508 requirements, e.g. requests>=2.28 black==24.3.0")
-    p.add_argument("-f", "--file", type=Path, action="append", default=[], metavar="FILE", help="file containing one requirement per line; repeatable")
-    p.add_argument("-i", "--index-url", action="append", default=[], metavar="URL", help="simple index URL, repeatable; defaults to PyPI, Tsinghua, Yandex")
-    p.add_argument("-L", "--find-link", action="append", default=[], metavar="DIR_OR_URL", help="additional find-links source, repeatable")
+    p = argparse.ArgumentParser(
+        prog="pkg-downloader", description="Find and download Python distributions from PEP 503/691 indexes."
+    )
+    p.add_argument(
+        "requirement",
+        nargs="*",
+        metavar="REQ",
+        help="one or more PEP 508 requirements, e.g. requests>=2.28 black==24.3.0",
+    )
+    p.add_argument(
+        "-f",
+        "--file",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="file containing one requirement per line; repeatable",
+    )
+    p.add_argument(
+        "-i",
+        "--index-url",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="simple index URL, repeatable; defaults to PyPI, Tsinghua, Yandex",
+    )
+    p.add_argument(
+        "-L",
+        "--find-link",
+        action="append",
+        default=[],
+        metavar="DIR_OR_URL",
+        help="additional find-links source, repeatable",
+    )
     p.add_argument("-d", "--dest", type=Path, default=Path(), metavar="DIR", help="download destination directory")
-    p.add_argument("-p", "--py-version", type=parse_version_arg, default=None, metavar="X.Y", help="override target Python version")
-    p.add_argument("-P", "--platform", action="append", default=[], metavar="TAG", help="override platform tag, repeatable")
+    p.add_argument(
+        "-p", "--py-version", type=parse_version_arg, default=None, metavar="X.Y", help="override target Python version"
+    )
+    p.add_argument(
+        "-P", "--platform", action="append", default=[], metavar="TAG", help="override platform tag, repeatable"
+    )
     p.add_argument("-A", "--abi", action="append", default=[], metavar="TAG", help="override ABI tag, repeatable")
     p.add_argument("-I", "--impl", default=None, metavar="IMPL", help="override Python implementation")
     p.add_argument("-n", "--no-binary", action="store_true", help="exclude wheels")
@@ -735,14 +849,18 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("no valid requirements after filtering")
         return 1
 
-    target = TargetPython(py_version=args.py_version, abis=args.abi or None, implementation=args.impl, platforms=args.platform or None)
+    target = TargetPython(
+        py_version=args.py_version, abis=args.abi or None, implementation=args.impl, platforms=args.platform or None
+    )
     dest_dir = args.dest.expanduser().resolve()
 
     with Finder(indexes=args.index_url, find_links=args.find_link, target=target) as finder:
         all_pkgs: list[Package] = []
         failures = 0
         for req in requirements:
-            matches = finder.find(req, pre=True if args.pre else None, no_binary=args.no_binary, only_binary=args.only_binary)
+            matches = finder.find(
+                req, pre=True if args.pre else None, no_binary=args.no_binary, only_binary=args.only_binary
+            )
             if not matches:
                 logger.error("no matching distributions for {}", req)
                 failures += 1

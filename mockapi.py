@@ -38,8 +38,10 @@ from typing import Any, Union, get_args, get_origin
 import urllib.parse
 import uuid
 
+from faker import Faker
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -47,9 +49,18 @@ import uvicorn
 import yaml
 
 
-# fmt: off
-
-HOP_BY_HOP_HEADERS: set[str] = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
+HOP_BY_HOP_HEADERS: set[str] = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "content-length",
+}
 
 
 def pluralize(name: str) -> str:
@@ -82,8 +93,6 @@ class SampleGenerator:
         self.rng = random.Random(seed)
         self.refs = refs
         try:
-            from faker import Faker
-
             Faker.seed(seed)
             self.faker = Faker()
         except ImportError:
@@ -257,10 +266,14 @@ class MockServer:
         args = self.args
 
         if args.cors:
-            from fastapi.middleware.cors import CORSMiddleware
-
             origins = ["*"] if args.cors == "*" else args.cors.split(",")
-            self.app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=args.cors != "*", allow_methods=["*"], allow_headers=["*"])
+            self.app.add_middleware(
+                CORSMiddleware,
+                allow_origins=origins,
+                allow_credentials=args.cors != "*",
+                allow_methods=["*"],
+                allow_headers=["*"],
+            )
 
         @self.app.middleware("http")
         async def mock_middleware(request: Request, call_next: Any) -> Response:
@@ -289,7 +302,9 @@ class MockServer:
                     try:
                         payload = json.loads(body)
                         self._make_stale(payload)
-                        response = JSONResponse(payload, status_code=response.status_code, headers=dict(response.headers))
+                        response = JSONResponse(
+                            payload, status_code=response.status_code, headers=dict(response.headers)
+                        )
                     except (ValueError, TypeError):
                         pass
 
@@ -533,7 +548,11 @@ class MockServer:
                 return merged
             kind = schema.get("type")
             if kind == "object" or "properties" in schema:
-                return {key: sample(value, depth + 1) for key, value in schema.get("properties", {}).items() if not schema.get("required") or key in schema["required"]}
+                return {
+                    key: sample(value, depth + 1)
+                    for key, value in schema.get("properties", {}).items()
+                    if not schema.get("required") or key in schema["required"]
+                }
             if kind == "array":
                 return [sample(schema.get("items", {}), depth + 1)]
             if kind == "string":
@@ -562,12 +581,21 @@ class MockServer:
                     continue
 
                 responses = operation.get("responses", {})
-                success = next((value for code, value in responses.items() if str(code).startswith("2") and isinstance(value, dict)), {})
+                success = next(
+                    (
+                        value
+                        for code, value in responses.items()
+                        if str(code).startswith("2") and isinstance(value, dict)
+                    ),
+                    {},
+                )
                 content = success.get("content", {})
                 media = content.get("application/json") or next(iter(content.values()), {})
                 response_schema = media.get("schema", {}) if isinstance(media, dict) else {}
 
-                def make_openapi_endpoint(op: dict[str, Any], response_media: dict[str, Any], response_schema_value: Any) -> Any:
+                def make_openapi_endpoint(
+                    op: dict[str, Any], response_media: dict[str, Any], response_schema_value: Any
+                ) -> Any:
                     async def endpoint(request: Request) -> Response:
                         prefer = request.headers.get("Prefer", "")
                         example_name = None
@@ -593,7 +621,12 @@ class MockServer:
 
                     return endpoint
 
-                self.app.add_api_route(path, make_openapi_endpoint(operation, media, response_schema), methods=[method_upper], name=f"openapi_{method}_{path}")
+                self.app.add_api_route(
+                    path,
+                    make_openapi_endpoint(operation, media, response_schema),
+                    methods=[method_upper],
+                    name=f"openapi_{method}_{path}",
+                )
 
     @staticmethod
     def _request_key(method: str, url: str, body: bytes) -> str:
@@ -633,12 +666,22 @@ class MockServer:
         async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
             upstream_response = await client.request(request.method, upstream, content=body, headers=headers)
 
-        response_headers = {key: value for key, value in upstream_response.headers.items() if key.lower() not in HOP_BY_HOP_HEADERS}
+        response_headers = {
+            key: value for key, value in upstream_response.headers.items() if key.lower() not in HOP_BY_HOP_HEADERS
+        }
         response_body = upstream_response.content
         request_url = request.url.path
         if request.url.query:
             request_url += "?" + request.url.query
-        entry = {"key": self._request_key(request.method, request_url, body), "method": request.method, "url": request_url, "request_body": base64.b64encode(body).decode("ascii"), "status": upstream_response.status_code, "headers": response_headers, "body": base64.b64encode(response_body).decode("ascii")}
+        entry = {
+            "key": self._request_key(request.method, request_url, body),
+            "method": request.method,
+            "url": request_url,
+            "request_body": base64.b64encode(body).decode("ascii"),
+            "status": upstream_response.status_code,
+            "headers": response_headers,
+            "body": base64.b64encode(response_body).decode("ascii"),
+        }
 
         async with self.record_lock:
             with Path(self.args.record).open("a", encoding="utf-8") as file:

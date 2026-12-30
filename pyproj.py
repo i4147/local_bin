@@ -8,8 +8,10 @@ Dry-run by default; use --apply / -g for side effects.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import datetime as dt
+from fnmatch import translate
 import json
 import os
 from pathlib import Path
@@ -26,20 +28,157 @@ from dotenv import load_dotenv
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 ENV_PATH: Final[Path] = Path.home() / ".env"
 GITHUB_API: Final[str] = "https://api.github.com"
 DEFAULT_BRANCH: Final[str] = "main"
 SCAFFOLD_VERSION: Final[str] = "2.0.0"
 DEFAULT_VERSION: Final[str] = "0.1.0"
-DEFAULT_CONFIG_PATH: Final[Path] = (Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "scaffold" / "config.toml")
-RESERVED_NAMES: Final[set[str]] = {"test", "tests", "setup", "src", "main", "__main__", "conftest", "pyproject", "build", "dist", "wheel", "site-packages"}
-TEXT_EXTS: Final[set[str]] = {".py", ".pyi", ".pyx", ".pxd", ".toml", ".cfg", ".ini", ".md", ".rst", ".txt", ".yaml", ".yml", ".json", ".in", ".j2", ".jinja", ".dockerfile"}
-SKIP_DIRS: Final[set[str]] = {".git", "__pycache__", "node_modules", ".venv", "venv", ".tox", ".pytest_cache", ".mypy_cache", ".ruff_cache", "build", "dist", ".eggs"}
+DEFAULT_CONFIG_PATH: Final[Path] = (
+    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "scaffold" / "config.toml"
+)
+RESERVED_NAMES: Final[set[str]] = {
+    "test",
+    "tests",
+    "setup",
+    "src",
+    "main",
+    "__main__",
+    "conftest",
+    "pyproject",
+    "build",
+    "dist",
+    "wheel",
+    "site-packages",
+}
+TEXT_EXTS: Final[set[str]] = {
+    ".py",
+    ".pyi",
+    ".pyx",
+    ".pxd",
+    ".toml",
+    ".cfg",
+    ".ini",
+    ".md",
+    ".rst",
+    ".txt",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".in",
+    ".j2",
+    ".jinja",
+    ".dockerfile",
+}
+SKIP_DIRS: Final[set[str]] = {
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".tox",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    ".eggs",
+}
 VALID_BACKENDS: Final[tuple[str, ...]] = ("setuptools", "hatchling", "flit", "poetry-core", "pdm-backend")
 VALID_CI: Final[tuple[str, ...]] = ("github", "gitlab", "none")
 VALID_DOCS: Final[tuple[str, ...]] = ("mkdocs", "sphinx", "none")
@@ -239,16 +378,22 @@ def set_github_topics(token: str, owner: str, name: str, topics: list[str]) -> N
     github_request("PUT", f"{GITHUB_API}/repos/{owner}/{name}/topics", token, {"names": topics})
 
 
-def create_github_repo(token: str, name: str, *, private: bool = True, description: str = "", org: str = "") -> dict[str, Any]:
+def create_github_repo(
+    token: str, name: str, *, private: bool = True, description: str = "", org: str = ""
+) -> dict[str, Any]:
     "Create github repo."
     if org:
         url = f"{GITHUB_API}/orgs/{org}/repos"
     else:
         url = f"{GITHUB_API}/user/repos"
-    return github_request("POST", url, token, {"name": name, "private": private, "description": description, "auto_init": False})
+    return github_request(
+        "POST", url, token, {"name": name, "private": private, "description": description, "auto_init": False}
+    )
 
 
-def get_or_create_github_repo(token: str, owner: str, name: str, *, private: bool = True, description: str = "", org: str = "") -> dict[str, Any]:
+def get_or_create_github_repo(
+    token: str, owner: str, name: str, *, private: bool = True, description: str = "", org: str = ""
+) -> dict[str, Any]:
     "Return or create github repo."
     try:
         return github_request("GET", f"{GITHUB_API}/repos/{owner}/{name}", token)
@@ -320,7 +465,14 @@ def render_pyproject(cfg: ProjectConfig) -> str:
     if target:
         lines.append(f'target-version = "{target}"')
 
-    lines += ["", "[tool.mypy]", "strict = true", "warn_unused_ignores = true", "warn_redundant_casts = true", "warn_unreachable = true"]
+    lines += [
+        "",
+        "[tool.mypy]",
+        "strict = true",
+        "warn_unused_ignores = true",
+        "warn_redundant_casts = true",
+        "warn_unreachable = true",
+    ]
     if cfg.layout == "package":
         lines.append('files = ["src"]')
     else:
@@ -342,7 +494,15 @@ def render_setup_py(cfg: ProjectConfig) -> str:
                 ext_args = f'Extension("{cfg.name}", ["{pkg}/__init__.py"]'
             else:
                 ext_args = f'Extension("{cfg.name}", ["{pkg}/__init__.pyx"]'
-            exts = [ext_args + (", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]" if cfg.cython_include_dirs else "") + ")"]
+            exts = [
+                ext_args
+                + (
+                    ", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]"
+                    if cfg.cython_include_dirs
+                    else ""
+                )
+                + ")"
+            ]
             if cfg.with_cli:
                 if cfg.cython_pure_python:
                     exts.append(f'Extension("{cfg.name}.cli", ["{pkg}/cli.py"])')
@@ -353,17 +513,39 @@ def render_setup_py(cfg: ProjectConfig) -> str:
                 ext_args = f'Extension("{cfg.name}", ["{cfg.name}.py"]'
             else:
                 ext_args = f'Extension("{cfg.name}", ["{cfg.name}.pyx"]'
-            extra = (", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]" if cfg.cython_include_dirs else "")
+            extra = (
+                ", include_dirs=[" + ", ".join(f'"{d}"' for d in cfg.cython_include_dirs) + "]"
+                if cfg.cython_include_dirs
+                else ""
+            )
             exts = [ext_args + extra + ")"]
         ext_lines = ",\n    ".join(exts)
-        return ("from setuptools import Extension, setup\n" "from Cython.Build import cythonize\n\n" "extensions = [\n    " + ext_lines + ",\n]\n\n" "setup(\n" "    ext_modules=cythonize(\n" "        extensions,\n" f"        compiler_directives={{{d_str}}},\n" f"        annotate={cfg.cython_annotate},\n" "    ),\n" ")\n")
+        return (
+            "from setuptools import Extension, setup\n"
+            "from Cython.Build import cythonize\n\n"
+            "extensions = [\n    " + ext_lines + ",\n]\n\n"
+            "setup(\n"
+            "    ext_modules=cythonize(\n"
+            "        extensions,\n"
+            f"        compiler_directives={{{d_str}}},\n"
+            f"        annotate={cfg.cython_annotate},\n"
+            "    ),\n"
+            ")\n"
+        )
     return SETUP_PY_SHIM
 
 
 def render_setup_cfg(cfg: ProjectConfig) -> str:
     "Render setup cfg."
     if cfg.layout == "package":
-        return ("[options]\n" "package_dir =\n    = src\n" "packages = find:\n" f"python_requires = {cfg.python}\n\n" "[options.packages.find]\n" "where = src\n")
+        return (
+            "[options]\n"
+            "package_dir =\n    = src\n"
+            "packages = find:\n"
+            f"python_requires = {cfg.python}\n\n"
+            "[options.packages.find]\n"
+            "where = src\n"
+        )
     if cfg.layout == "single":
         return f"[options]\npy_modules = {cfg.name}\npython_requires = {cfg.python}\n"
     return f"[options]\npython_requires = {cfg.python}\n"
@@ -376,17 +558,42 @@ def render_init_py(cfg: ProjectConfig) -> str:
 
 def render_cli_py_typer(cfg: ProjectConfig) -> str:
     "Render cli py typer."
-    return ("import typer\n" "from rich.console import Console\n\n" "app = typer.Typer()\n" "console = Console()\n\n\n" "@app.command()\n" "def main() -> None:\n" '    console.print("Hello from ' + cfg.name + '")\n\n\n' 'if __name__ == "__main__":\n' "    app()\n")
+    return (
+        "import typer\n"
+        "from rich.console import Console\n\n"
+        "app = typer.Typer()\n"
+        "console = Console()\n\n\n"
+        "@app.command()\n"
+        "def main() -> None:\n"
+        '    console.print("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "    app()\n"
+    )
 
 
 def render_cli_py_argparse(cfg: ProjectConfig) -> str:
     "Render cli py argparse."
-    return ("import argparse\n\n\n" "def main() -> None:\n" '    parser = argparse.ArgumentParser(prog="' + cfg.name + '")\n' "    parser.parse_args()\n" '    print("Hello from ' + cfg.name + '")\n\n\n' 'if __name__ == "__main__":\n' "        raise SystemExit(main())\n")
+    return (
+        "import argparse\n\n\n"
+        "def main() -> None:\n"
+        '    parser = argparse.ArgumentParser(prog="' + cfg.name + '")\n'
+        "    parser.parse_args()\n"
+        '    print("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "        raise SystemExit(main())\n"
+    )
 
 
 def render_cli_py_click(cfg: ProjectConfig) -> str:
     "Render cli py click."
-    return ("import click\n\n\n" "@click.command()\n" "def main() -> None:\n" '    click.echo("Hello from ' + cfg.name + '")\n\n\n' 'if __name__ == "__main__":\n' "        raise SystemExit(main())\n")
+    return (
+        "import click\n\n\n"
+        "@click.command()\n"
+        "def main() -> None:\n"
+        '    click.echo("Hello from ' + cfg.name + '")\n\n\n'
+        'if __name__ == "__main__":\n'
+        "        raise SystemExit(main())\n"
+    )
 
 
 def render_cli_py(cfg: ProjectConfig) -> str:
@@ -409,9 +616,30 @@ def render_single_file_py(cfg: ProjectConfig) -> str:
         if cfg.with_cli and cfg.cli_framework == "argparse":
             lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
         elif cfg.with_cli and cfg.cli_framework == "click":
-            lines += ["", "", "import click", "", "", "@click.command()", "def main() -> None:", '    click.echo("Hello from ' + cfg.name + '")']
+            lines += [
+                "",
+                "",
+                "import click",
+                "",
+                "",
+                "@click.command()",
+                "def main() -> None:",
+                '    click.echo("Hello from ' + cfg.name + '")',
+            ]
         elif cfg.with_cli and cfg.cli_framework == "typer":
-            lines += ["", "", "import typer", "", "", "app = typer.Typer()", "", "", "@app.command()", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
+            lines += [
+                "",
+                "",
+                "import typer",
+                "",
+                "",
+                "app = typer.Typer()",
+                "",
+                "",
+                "@app.command()",
+                "def main() -> None:",
+                '    print("Hello from ' + cfg.name + '")',
+            ]
         else:
             lines += ["", "", "def main() -> None:", '    print("Hello from ' + cfg.name + '")']
         lines += ["", "", 'if __name__ == "__main__":', "        raise SystemExit(main())"]
@@ -445,8 +673,20 @@ def render_test(cfg: ProjectConfig) -> str:
         has_main = cfg.with_cli or cfg.module_vars
     if cfg.tests_framework == "unittest":
         if has_main:
-            return ("import unittest\n\n" f"from {import_target} import main\n\n\n" "class TestMain(unittest.TestCase):\n" "    def test_main(self) -> None:\n" "            raise SystemExit(main())\n")
-        return ("import unittest\n\n" f"import {import_target}\n\n\n" "class TestImport(unittest.TestCase):\n" "    def test_import(self) -> None:\n" f"        self.assertIsNotNone({import_target})\n")
+            return (
+                "import unittest\n\n"
+                f"from {import_target} import main\n\n\n"
+                "class TestMain(unittest.TestCase):\n"
+                "    def test_main(self) -> None:\n"
+                "            raise SystemExit(main())\n"
+            )
+        return (
+            "import unittest\n\n"
+            f"import {import_target}\n\n\n"
+            "class TestImport(unittest.TestCase):\n"
+            "    def test_import(self) -> None:\n"
+            f"        self.assertIsNotNone({import_target})\n"
+        )
     if has_main:
         return f"from {import_target} import main\n\n\ndef test_main() -> None:\n        raise SystemExit(main())\n"
     return f"import {import_target}\n\n\ndef test_import() -> None:\n    assert {import_target} is not None\n"
@@ -466,17 +706,61 @@ def render_license(cfg: ProjectConfig) -> str:
 
 def render_pre_commit(_cfg: ProjectConfig) -> str:
     "Render pre commit."
-    return ("repos:\n" "  - repo: https://github.com/astral-sh/ruff-pre-commit\n" "    rev: v0.6.9\n" "    hooks:\n" "      - id: ruff\n" "      - id: ruff-format\n" "  - repo: https://github.com/pre-commit/pre-commit-hooks\n" "    rev: v4.6.0\n" "    hooks:\n" "      - id: trailing-whitespace\n" "      - id: end-of-file-fixer\n" "      - id: check-yaml\n" "      - id: check-toml\n" "      - id: check-added-large-files\n")
+    return (
+        "repos:\n"
+        "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+        "    rev: v0.6.9\n"
+        "    hooks:\n"
+        "      - id: ruff\n"
+        "      - id: ruff-format\n"
+        "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+        "    rev: v4.6.0\n"
+        "    hooks:\n"
+        "      - id: trailing-whitespace\n"
+        "      - id: end-of-file-fixer\n"
+        "      - id: check-yaml\n"
+        "      - id: check-toml\n"
+        "      - id: check-added-large-files\n"
+    )
 
 
 def render_ci_github(cfg: ProjectConfig) -> str:
     "Render ci github."
-    return ("name: CI\n" "on: [push, pull_request]\n" "jobs:\n" "  test:\n" "    runs-on: ubuntu-latest\n" "    strategy:\n" "      matrix:\n" '        python-version: ["3.11", "3.12", "3.13"]\n' "    steps:\n" "      - uses: actions/checkout@v4\n" "      - uses: actions/setup-python@v5\n" "        with:\n" "          python-version: ${{ matrix.python-version }}\n" '      - run: pip install -e ".[dev]"\n' "      - run: ruff check .\n" "      - run: mypy .\n" "      - run: pytest\n")
+    return (
+        "name: CI\n"
+        "on: [push, pull_request]\n"
+        "jobs:\n"
+        "  test:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    strategy:\n"
+        "      matrix:\n"
+        '        python-version: ["3.11", "3.12", "3.13"]\n'
+        "    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/setup-python@v5\n"
+        "        with:\n"
+        "          python-version: ${{ matrix.python-version }}\n"
+        '      - run: pip install -e ".[dev]"\n'
+        "      - run: ruff check .\n"
+        "      - run: mypy .\n"
+        "      - run: pytest\n"
+    )
 
 
 def render_ci_gitlab(_cfg: ProjectConfig) -> str:
     "Render ci gitlab."
-    return ("stages:\n" "  - test\n\n" "test:\n" "  image: python:3.12\n" "  stage: test\n" "  script:\n" '    - pip install -e ".[dev]"\n' "    - ruff check .\n" "    - mypy .\n" "    - pytest\n")
+    return (
+        "stages:\n"
+        "  - test\n\n"
+        "test:\n"
+        "  image: python:3.12\n"
+        "  stage: test\n"
+        "  script:\n"
+        '    - pip install -e ".[dev]"\n'
+        "    - ruff check .\n"
+        "    - mypy .\n"
+        "    - pytest\n"
+    )
 
 
 def render_dockerfile(cfg: ProjectConfig) -> str:
@@ -501,7 +785,14 @@ def render_docs_index_md(cfg: ProjectConfig) -> str:
 
 def render_sphinx_conf(cfg: ProjectConfig) -> str:
     "Render sphinx conf."
-    return (f'project = "{cfg.name}"\n' f'release = "{cfg.version}"\n' "extensions = []\n" "templates_path = []\n" "exclude_patterns = []\n" 'html_theme = "alabaster"\n')
+    return (
+        f'project = "{cfg.name}"\n'
+        f'release = "{cfg.version}"\n'
+        "extensions = []\n"
+        "templates_path = []\n"
+        "exclude_patterns = []\n"
+        'html_theme = "alabaster"\n'
+    )
 
 
 def render_docs_index_rst(cfg: ProjectConfig) -> str:
@@ -521,11 +812,20 @@ def render_readme(cfg: ProjectConfig) -> str:
 def render_repo_templates(cfg: ProjectConfig) -> dict[Path, str]:
     "Render repo templates."
     templates: dict[Path, str] = {}
-    templates[Path(".github") / "ISSUE_TEMPLATE" / "bug_report.md"] = ("---\nname: Bug report\nabout: Report a bug\n---\n\n" "**Describe the bug**\n\n**To reproduce**\n\n**Expected behavior**\n")
-    templates[Path(".github") / "ISSUE_TEMPLATE" / "feature_request.md"] = ("---\nname: Feature request\nabout: Suggest an idea\n---\n\n**Describe the feature**\n\n**Use case**\n")
-    templates[Path(".github") / "PULL_REQUEST_TEMPLATE.md"] = ("## Summary\n\n## Testing\n\n## Checklist\n- [ ] Tests added\n- [ ] Docs updated\n")
+    templates[Path(".github") / "ISSUE_TEMPLATE" / "bug_report.md"] = (
+        "---\nname: Bug report\nabout: Report a bug\n---\n\n"
+        "**Describe the bug**\n\n**To reproduce**\n\n**Expected behavior**\n"
+    )
+    templates[Path(".github") / "ISSUE_TEMPLATE" / "feature_request.md"] = (
+        "---\nname: Feature request\nabout: Suggest an idea\n---\n\n**Describe the feature**\n\n**Use case**\n"
+    )
+    templates[Path(".github") / "PULL_REQUEST_TEMPLATE.md"] = (
+        "## Summary\n\n## Testing\n\n## Checklist\n- [ ] Tests added\n- [ ] Docs updated\n"
+    )
     templates[Path("CONTRIBUTING.md")] = f"# Contributing to {cfg.name}\n\nPRs welcome!\n"
-    templates[Path("CODE_OF_CONDUCT.md")] = ("# Contributor Covenant Code of Conduct\n\nBe respectful and constructive.\n")
+    templates[Path("CODE_OF_CONDUCT.md")] = (
+        "# Contributor Covenant Code of Conduct\n\nBe respectful and constructive.\n"
+    )
     templates[Path("SECURITY.md")] = "# Security Policy\n\nPlease report vulnerabilities privately.\n"
     return templates
 
@@ -629,7 +929,9 @@ def check_git_clean(cwd: Path) -> None:
         msg = "Error: git not installed"
         raise SystemExit(msg)
     if out.returncode == 0 and out.stdout.strip() == "true":
-        status = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, check=True).stdout
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, check=True
+        ).stdout
         if status.strip():
             msg = "Error: git working tree is not clean"
             raise SystemExit(msg)
@@ -657,7 +959,12 @@ def scaffold_project(cfg: ProjectConfig, *, force: bool, dry_run: bool, quiet: b
             mode = abs_path.stat().st_mode
             abs_path.chmod(mode | 0o111)
         created.append(abs_path)
-    return {"root": str(root), "created": [str(p.relative_to(root)) for p in created], "skipped": [str(p.relative_to(root)) for p in skipped], "github_url": None}
+    return {
+        "root": str(root),
+        "created": [str(p.relative_to(root)) for p in created],
+        "skipped": [str(p.relative_to(root)) for p in skipped],
+        "github_url": None,
+    }
 
 
 def git_init_and_push(cfg: ProjectConfig, root: Path, remote_url: str, quiet: bool) -> None:
@@ -710,7 +1017,7 @@ def rename_tree(root: Path, old: str, new: str) -> None:
 def replace_content(root: Path, old: str, new: str) -> list[Path]:
     pattern = re.compile(r"\b" + re.escape(old) + r"\b")
     modified: list[Path] = []
-    for path in root.rglob("*"):
+    for path in _scandir_glob(root, "*", recursive=True):
         if not path.is_file():
             continue
         if any(part in SKIP_DIRS for part in path.parts):
@@ -753,7 +1060,7 @@ def do_rename(args: argparse.Namespace) -> int:
         return 0
     if args.dry_run:
         print(f"[dry-run] Would rename {old_name!r} -> {new_name!r} in {root}")
-        for entry in root.rglob("*"):
+        for entry in _scandir_glob(root, "*", recursive=True):
             rel = entry.relative_to(root)
             if any(p == old_name for p in rel.parts):
                 new_rel = Path(*[new_name if p == old_name else p for p in rel.parts])
@@ -776,7 +1083,13 @@ def do_rename(args: argparse.Namespace) -> int:
 
 
 def prompt_missing(cfg: dict[str, Any]) -> dict[str, Any]:
-    prompts = [("author", "Author name"), ("email", "Author email"), ("description", "Project description"), ("license", f"License ({'/'.join(VALID_LICENSES)})"), ("backend", f"Build backend ({'/'.join(VALID_BACKENDS)})")]
+    prompts = [
+        ("author", "Author name"),
+        ("email", "Author email"),
+        ("description", "Project description"),
+        ("license", f"License ({'/'.join(VALID_LICENSES)})"),
+        ("backend", f"Build backend ({'/'.join(VALID_BACKENDS)})"),
+    ]
     for key, label in prompts:
         current = cfg.get(key) or ""
         if current:
@@ -797,7 +1110,50 @@ def _toml_value(v: Any) -> str:
     return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-CONFIG_KEYS: Final[dict[str, Any]] = {"author": "", "email": "", "description": "", "version": DEFAULT_VERSION, "python": ">=3.12", "license": "", "url": "", "keywords": [], "readme_format": "md", "backend": "setuptools", "cli_framework": "typer", "tests_framework": "pytest", "docs": "none", "ci": "github", "pre_commit": True, "tests": True, "docker": False, "py_typed": False, "executable": False, "module_vars": False, "cython_annotate": False, "cython_directives": [], "cython_include_dirs": [], "cython_pure_python": False, "cython_package": False, "repo_templates": False, "git_message": "Initial commit", "initial_tag": "", "git_user_name": "", "git_user_email": "", "ssh_remote": False, "no_scrub": False, "public": False, "github_description": "", "github_topics": [], "github_org": "", "token_env": "GITHUB_TOKEN", "env_file": str(ENV_PATH), "no_dotenv": False, "force": False, "check_pypi": False, "require_git_clean": False}
+CONFIG_KEYS: Final[dict[str, Any]] = {
+    "author": "",
+    "email": "",
+    "description": "",
+    "version": DEFAULT_VERSION,
+    "python": ">=3.12",
+    "license": "",
+    "url": "",
+    "keywords": [],
+    "readme_format": "md",
+    "backend": "setuptools",
+    "cli_framework": "typer",
+    "tests_framework": "pytest",
+    "docs": "none",
+    "ci": "github",
+    "pre_commit": True,
+    "tests": True,
+    "docker": False,
+    "py_typed": False,
+    "executable": False,
+    "module_vars": False,
+    "cython_annotate": False,
+    "cython_directives": [],
+    "cython_include_dirs": [],
+    "cython_pure_python": False,
+    "cython_package": False,
+    "repo_templates": False,
+    "git_message": "Initial commit",
+    "initial_tag": "",
+    "git_user_name": "",
+    "git_user_email": "",
+    "ssh_remote": False,
+    "no_scrub": False,
+    "public": False,
+    "github_description": "",
+    "github_topics": [],
+    "github_org": "",
+    "token_env": "GITHUB_TOKEN",
+    "env_file": str(ENV_PATH),
+    "no_dotenv": False,
+    "force": False,
+    "check_pypi": False,
+    "require_git_clean": False,
+}
 
 
 def load_config_file(path: Path, profile: str | None) -> dict[str, Any]:
@@ -888,14 +1244,66 @@ def build_config_from_args(args: argparse.Namespace) -> ProjectConfig:
                 k, v = pair.split("=", 1)
                 directives[k.strip()] = v.strip()
     include_dirs = [d.strip() for d in (args.cython_include_dirs or "").split(",") if d.strip()]
-    return ProjectConfig(name=args.pkgname or "", version=args.version or DEFAULT_VERSION, author=args.author or "", email=args.email or "", description=args.description or args.github_description or "", python=args.python or ">=3.12", license=args.license or "", url=args.url or "", keywords=keywords, readme_format=args.readme_format or "md", backend=args.backend or "setuptools", layout=layout, with_cli=with_cli, cli_framework=args.cli_framework or "typer", with_tests=not args.no_tests, tests_framework=args.tests_framework or "pytest", docs=args.docs or "none", ci=args.ci or "github", pre_commit=not args.no_pre_commit, docker=bool(args.docker), py_typed=bool(args.py_typed), executable=bool(args.executable), module_vars=bool(args.module_vars), cython_annotate=bool(args.cython_annotate), cython_directives=directives, cython_include_dirs=include_dirs, cython_pure_python=bool(args.cython_pure_python), cython_package=bool(args.cython_package), repo_templates=bool(args.repo_templates), git_message=args.git_message or "Initial commit", initial_tag=args.initial_tag or "", git_user_name=args.git_user_name or "", git_user_email=args.git_user_email or "", ssh_remote=bool(args.ssh_remote), no_scrub=bool(args.no_scrub), github_public=bool(args.public), github_description=args.github_description or "", github_topics=topics, github_org=args.github_org or "", token_env=args.token_env or "GITHUB_TOKEN", do_git=bool(args.git))
+    return ProjectConfig(
+        name=args.pkgname or "",
+        version=args.version or DEFAULT_VERSION,
+        author=args.author or "",
+        email=args.email or "",
+        description=args.description or args.github_description or "",
+        python=args.python or ">=3.12",
+        license=args.license or "",
+        url=args.url or "",
+        keywords=keywords,
+        readme_format=args.readme_format or "md",
+        backend=args.backend or "setuptools",
+        layout=layout,
+        with_cli=with_cli,
+        cli_framework=args.cli_framework or "typer",
+        with_tests=not args.no_tests,
+        tests_framework=args.tests_framework or "pytest",
+        docs=args.docs or "none",
+        ci=args.ci or "github",
+        pre_commit=not args.no_pre_commit,
+        docker=bool(args.docker),
+        py_typed=bool(args.py_typed),
+        executable=bool(args.executable),
+        module_vars=bool(args.module_vars),
+        cython_annotate=bool(args.cython_annotate),
+        cython_directives=directives,
+        cython_include_dirs=include_dirs,
+        cython_pure_python=bool(args.cython_pure_python),
+        cython_package=bool(args.cython_package),
+        repo_templates=bool(args.repo_templates),
+        git_message=args.git_message or "Initial commit",
+        initial_tag=args.initial_tag or "",
+        git_user_name=args.git_user_name or "",
+        git_user_email=args.git_user_email or "",
+        ssh_remote=bool(args.ssh_remote),
+        no_scrub=bool(args.no_scrub),
+        github_public=bool(args.public),
+        github_description=args.github_description or "",
+        github_topics=topics,
+        github_org=args.github_org or "",
+        token_env=args.token_env or "GITHUB_TOKEN",
+        do_git=bool(args.git),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects.")
+    parser = argparse.ArgumentParser(
+        description="Scaffold a new Python project or rename an existing one. Dry-run by default; use --apply / -g for side effects."
+    )
     parser.add_argument("pkgname", nargs="?", default=None, help="Package name (or old name for --rename)")
-    parser.add_argument("-V", "--scaffold-version", action="version", version=f"scaffold {SCAFFOLD_VERSION}", help="show program's version number and exit")
-    parser.add_argument("-r", "--rename", default=None, metavar="NEW", help="Rename the current (or given) project to NEW")
+    parser.add_argument(
+        "-V",
+        "--scaffold-version",
+        action="version",
+        version=f"scaffold {SCAFFOLD_VERSION}",
+        help="show program's version number and exit",
+    )
+    parser.add_argument(
+        "-r", "--rename", default=None, metavar="NEW", help="Rename the current (or given) project to NEW"
+    )
     parser.add_argument("-s", "--single-file", action="store_true", default=False)
     parser.add_argument("-c", "--cython", action="store_true", default=False)
     parser.add_argument("-C", "--cython-package", action="store_true", default=False)
@@ -980,7 +1388,13 @@ def main(argv: list[str] | None = None) -> int:
     apply_config(args, config)
 
     if args.interactive and not args.rename and not args.check_auth:
-        updated = prompt_missing({"author": args.author, "email": args.email, "description": args.description, "license": args.license, "backend": args.backend})
+        updated = prompt_missing({
+            "author": args.author,
+            "email": args.email,
+            "description": args.description,
+            "license": args.license,
+            "backend": args.backend,
+        })
         args.author = updated.get("author") or args.author
         args.email = updated.get("email") or args.email
         args.description = updated.get("description") or args.description
@@ -1028,7 +1442,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.quiet:
         print(f"Scaffolding {cfg.layout} layout for {cfg.name!r}")
-    result: dict[str, Any] = scaffold_project(cfg, force=bool(args.force), dry_run=bool(args.dry_run), quiet=bool(args.quiet))
+    result: dict[str, Any] = scaffold_project(
+        cfg, force=bool(args.force), dry_run=bool(args.dry_run), quiet=bool(args.quiet)
+    )
     root: Path = Path(result["root"])
 
     if args.dry_run:
@@ -1049,7 +1465,14 @@ def main(argv: list[str] | None = None) -> int:
         token = get_github_token(cfg.token_env)
         user = get_github_user(token)
         owner = cfg.github_org or user
-        repo = get_or_create_github_repo(token, owner, cfg.name, private=not cfg.github_public, description=cfg.github_description or cfg.description, org=cfg.github_org)
+        repo = get_or_create_github_repo(
+            token,
+            owner,
+            cfg.name,
+            private=not cfg.github_public,
+            description=cfg.github_description or cfg.description,
+            org=cfg.github_org,
+        )
         if cfg.github_topics:
             set_github_topics(token, owner, cfg.name, cfg.github_topics)
         remote_url = f"https://{user}:{token}@github.com/{owner}/{cfg.name}.git"

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import unicodedata
 import zipfile
 
+from dh import atomic_write
 from loguru import logger
 
 
@@ -35,21 +36,34 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-# fmt: off
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 try:
     from compression import zstd as _stdlib_zstd
 except ImportError:
     _stdlib_zstd = None
 
-# fmt: off
 
 APP_NAME: str = "Midnight Commander (mc.py)"
 APP_VERSION: str = "1.0.0"
 MIN_PYTHON: tuple[int, int] = (3, 14)
-ARCHIVE_SUFFIXES: tuple[str, ...] = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst")
+ARCHIVE_SUFFIXES: tuple[str, ...] = (
+    ".zip",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tar.bz2",
+    ".tbz2",
+    ".tar.xz",
+    ".txz",
+    ".tar.zst",
+    ".tzst",
+)
 
 
 def safe_str(value: str | bytes) -> str:
@@ -397,12 +411,15 @@ class AppConfig:
                     return [x for x in data if isinstance(x, dict) and "path" in x]
         except Exception:
             pass
-        return [{"label": "Home", "path": str(Path.home())}, {"label": "Root", "path": "/"}, {"label": "Temp", "path": "/tmp"}, {"label": "Etc", "path": "/etc"}]
+        return [
+            {"label": "Home", "path": str(Path.home())},
+            {"label": "Root", "path": "/"},
+            {"label": "Temp", "path": "/tmp"},
+            {"label": "Etc", "path": "/etc"},
+        ]
 
     def save_hotlist(self, items: list[dict[str, str]]) -> None:
         """Save hotlist."""
-
-        from dh import atomic_write
 
         try:
             self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -460,7 +477,20 @@ def classify_local_entry(entry: os.DirEntry[str]) -> FileEntry:
         kind = FileKind.ARCHIVE
     elif mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
         kind = FileKind.EXEC
-    return FileEntry(name=name, path=full_path, kind=kind, size=st.st_size, mtime=st.st_mtime, mode=mode, uid=st.st_uid, gid=st.st_gid, nlink=st.st_nlink, link_target=link_target, is_hidden=is_hidden, is_dir_like=is_dir_like)
+    return FileEntry(
+        name=name,
+        path=full_path,
+        kind=kind,
+        size=st.st_size,
+        mtime=st.st_mtime,
+        mode=mode,
+        uid=st.st_uid,
+        gid=st.st_gid,
+        nlink=st.st_nlink,
+        link_target=link_target,
+        is_hidden=is_hidden,
+        is_dir_like=is_dir_like,
+    )
 
 
 def sort_entries(entries: list[FileEntry], field_name: SortField, reverse: bool) -> list[FileEntry]:
@@ -505,7 +535,17 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
         except OSError:
             parent_mtime = 0.0
             parent_mode = stat.S_IFDIR | 0o755
-        entries.append(FileEntry(name="..", path=cwd.parent, kind=FileKind.PARENT, size=0, mtime=parent_mtime, mode=parent_mode, is_dir_like=True))
+        entries.append(
+            FileEntry(
+                name="..",
+                path=cwd.parent,
+                kind=FileKind.PARENT,
+                size=0,
+                mtime=parent_mtime,
+                mode=parent_mode,
+                is_dir_like=True,
+            )
+        )
     err_msg: str | None = None
     scanned: list[FileEntry] = []
     try:
@@ -514,7 +554,9 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
                 fe = classify_local_entry(item)
                 if not panel.show_hidden and fe.is_hidden:
                     continue
-                if (panel.filter_glob and panel.filter_glob != "*" and not fe.is_dir_like) and not fnmatch.fnmatch(fe.name, panel.filter_glob):
+                if (panel.filter_glob and panel.filter_glob != "*" and not fe.is_dir_like) and not fnmatch.fnmatch(
+                    fe.name, panel.filter_glob
+                ):
                     continue
                 scanned.append(fe)
     except OSError as exc:
@@ -548,15 +590,41 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                     if "/" in rel:
                         top_dir = rel.split("/", 1)[0]
                         if top_dir not in seen_dirs:
-                            seen_dirs[top_dir] = FileEntry(name=safe_str(top_dir), path=vfs.archive_path, kind=FileKind.DIR, mode=stat.S_IFDIR | 0o755, is_dir_like=True, is_hidden=top_dir.startswith("."), vfs_member=prefix + top_dir)
+                            seen_dirs[top_dir] = FileEntry(
+                                name=safe_str(top_dir),
+                                path=vfs.archive_path,
+                                kind=FileKind.DIR,
+                                mode=stat.S_IFDIR | 0o755,
+                                is_dir_like=True,
+                                is_hidden=top_dir.startswith("."),
+                                vfs_member=prefix + top_dir,
+                            )
                     elif info.is_dir():
                         if rel not in seen_dirs:
-                            seen_dirs[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=FileKind.DIR, mode=stat.S_IFDIR | 0o755, mtime=time.mktime((*info.date_time, 0, 0, -1)), is_dir_like=True, is_hidden=rel.startswith("."), vfs_member=info.filename)
+                            seen_dirs[rel] = FileEntry(
+                                name=safe_str(rel),
+                                path=vfs.archive_path,
+                                kind=FileKind.DIR,
+                                mode=stat.S_IFDIR | 0o755,
+                                mtime=time.mktime((*info.date_time, 0, 0, -1)),
+                                is_dir_like=True,
+                                is_hidden=rel.startswith("."),
+                                vfs_member=info.filename,
+                            )
                     else:
                         ext_attr = (info.external_attr >> 16) & 0xFFFF
                         mode = ext_attr or (stat.S_IFREG | 0o644)
                         is_exec = bool(mode & 0o111)
-                        seen_files[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=FileKind.EXEC if is_exec else FileKind.REGULAR, size=info.file_size, mtime=time.mktime((*info.date_time, 0, 0, -1)), mode=mode, is_hidden=rel.startswith("."), vfs_member=info.filename)
+                        seen_files[rel] = FileEntry(
+                            name=safe_str(rel),
+                            path=vfs.archive_path,
+                            kind=FileKind.EXEC if is_exec else FileKind.REGULAR,
+                            size=info.file_size,
+                            mtime=time.mktime((*info.date_time, 0, 0, -1)),
+                            mode=mode,
+                            is_hidden=rel.startswith("."),
+                            vfs_member=info.filename,
+                        )
         else:
             with open_tar_archive(vfs.archive_path) as tf:
                 for member in tf:
@@ -569,12 +637,43 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
                     if "/" in rel:
                         top_dir = rel.split("/", 1)[0]
                         if top_dir not in seen_dirs:
-                            seen_dirs[top_dir] = FileEntry(name=safe_str(top_dir), path=vfs.archive_path, kind=FileKind.DIR, mode=stat.S_IFDIR | 0o755, is_dir_like=True, is_hidden=top_dir.startswith("."), vfs_member=prefix + top_dir)
+                            seen_dirs[top_dir] = FileEntry(
+                                name=safe_str(top_dir),
+                                path=vfs.archive_path,
+                                kind=FileKind.DIR,
+                                mode=stat.S_IFDIR | 0o755,
+                                is_dir_like=True,
+                                is_hidden=top_dir.startswith("."),
+                                vfs_member=prefix + top_dir,
+                            )
                     elif member.isdir():
-                        seen_dirs[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=FileKind.DIR, mode=stat.S_IFDIR | (member.mode or 0o755), mtime=float(member.mtime), is_dir_like=True, is_hidden=rel.startswith("."), vfs_member=member.name)
+                        seen_dirs[rel] = FileEntry(
+                            name=safe_str(rel),
+                            path=vfs.archive_path,
+                            kind=FileKind.DIR,
+                            mode=stat.S_IFDIR | (member.mode or 0o755),
+                            mtime=float(member.mtime),
+                            is_dir_like=True,
+                            is_hidden=rel.startswith("."),
+                            vfs_member=member.name,
+                        )
                     else:
-                        kind = (FileKind.SYMLINK if member.issym() else (FileKind.EXEC if (member.mode & 0o111) else FileKind.REGULAR))
-                        seen_files[rel] = FileEntry(name=safe_str(rel), path=vfs.archive_path, kind=kind, size=member.size, mtime=float(member.mtime), mode=stat.S_IFREG | (member.mode or 0o644), link_target=member.linkname if member.issym() else None, is_hidden=rel.startswith("."), vfs_member=member.name)
+                        kind = (
+                            FileKind.SYMLINK
+                            if member.issym()
+                            else (FileKind.EXEC if (member.mode & 0o111) else FileKind.REGULAR)
+                        )
+                        seen_files[rel] = FileEntry(
+                            name=safe_str(rel),
+                            path=vfs.archive_path,
+                            kind=kind,
+                            size=member.size,
+                            mtime=float(member.mtime),
+                            mode=stat.S_IFREG | (member.mode or 0o644),
+                            link_target=member.linkname if member.issym() else None,
+                            is_hidden=rel.startswith("."),
+                            vfs_member=member.name,
+                        )
     except Exception as exc:
         err_msg = str(exc)
     combined = list(seen_dirs.values()) + [f for f in seen_files.values() if f.name not in seen_dirs]
@@ -606,8 +705,6 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
 
 def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> None:
     """Extract vfs member."""
-
-    from dh import atomic_write
 
     if entry.vfs_member is None:
         return
@@ -769,7 +866,16 @@ class ThemeManager:
 
     def attr(self, role: int, extra: int = 0) -> int:
         if not self.has_colors:
-            if role in (Palette.PANEL_CURSOR, Palette.PANEL_CURSOR_SEL, Palette.PANEL_HEADER_ACTIVE, Palette.MENU_BAR, Palette.FN_LABEL, Palette.DIALOG_BUTTON_ACT, Palette.VIEWER_STATUS, Palette.MARK_BLOCK):
+            if role in (
+                Palette.PANEL_CURSOR,
+                Palette.PANEL_CURSOR_SEL,
+                Palette.PANEL_HEADER_ACTIVE,
+                Palette.MENU_BAR,
+                Palette.FN_LABEL,
+                Palette.DIALOG_BUTTON_ACT,
+                Palette.VIEWER_STATUS,
+                Palette.MARK_BLOCK,
+            ):
                 return curses.A_REVERSE | extra
             if role in (Palette.PANEL_DIR, Palette.PANEL_SELECTED, Palette.DIALOG_TITLE):
                 return curses.A_BOLD | extra
@@ -840,7 +946,17 @@ class Canvas:
         for row in range(y, min(self.height, y + h)):
             self.draw(row, x, line, attr)
 
-    def draw_box(self, y: int, x: int, h: int, w: int, attr: int, title: str = "", title_attr: int | None = None, fill: bool = False) -> None:
+    def draw_box(
+        self,
+        y: int,
+        x: int,
+        h: int,
+        w: int,
+        attr: int,
+        title: str = "",
+        title_attr: int | None = None,
+        fill: bool = False,
+    ) -> None:
         """Draw box."""
         if h < 2 or w < 2:
             return
@@ -1034,7 +1150,9 @@ def draw_fn_bar(canvas: Canvas, labels: list[tuple[int, str]]) -> None:
         x += w
 
 
-def modal_message(canvas: Canvas, title: str, lines: list[str], buttons: list[str] | None = None, is_error: bool = False) -> int:
+def modal_message(
+    canvas: Canvas, title: str, lines: list[str], buttons: list[str] | None = None, is_error: bool = False
+) -> int:
     if buttons is None:
         buttons = ["OK"]
     theme = canvas.theme
@@ -1089,7 +1207,9 @@ def modal_message(canvas: Canvas, title: str, lines: list[str], buttons: list[st
                     return idx
 
 
-def modal_input(canvas: Canvas, title: str, prompt: str, initial: str = "", checkboxes: list[tuple[str, bool]] | None = None) -> tuple[str | None, list[bool]]:
+def modal_input(
+    canvas: Canvas, title: str, prompt: str, initial: str = "", checkboxes: list[tuple[str, bool]] | None = None
+) -> tuple[str | None, list[bool]]:
     theme = canvas.theme
     bg = theme.attr(Palette.DIALOG_BG)
     title_attr = theme.attr(Palette.DIALOG_TITLE, curses.A_BOLD)
@@ -1254,7 +1374,18 @@ class FileViewer:
     def run(self) -> None:
         with contextlib.suppress(curses.error):
             curses.curs_set(0)
-        fn_labels = [(1, "Help"), (2, "Wrap"), (3, "Quit"), (4, "Hex"), (5, "Goto"), (6, ""), (7, "Search"), (8, "Raw"), (9, ""), (10, "Quit")]
+        fn_labels = [
+            (1, "Help"),
+            (2, "Wrap"),
+            (3, "Quit"),
+            (4, "Hex"),
+            (5, "Goto"),
+            (6, ""),
+            (7, "Search"),
+            (8, "Raw"),
+            (9, ""),
+            (10, "Quit"),
+        ]
         while True:
             h, w = self.canvas.refresh_size()
             theme = self.canvas.theme
@@ -1283,7 +1414,10 @@ class FileViewer:
                 cur_src_line = wrapped[self.top_line][0] + 1 if wrapped else 1
                 pct = 100 if total_rows <= body_h else int((self.top_line + body_h) * 100 / total_rows)
                 mode_tag = "Wrap" if self.wrap_mode else "Unwrap"
-                status = (f" {truncate_middle(self.title, max(10, w - 48))} | " f"Ln {cur_src_line}/{len(self.lines)} | {len(self.raw)} B | {mode_tag} | {min(100, pct)}%")
+                status = (
+                    f" {truncate_middle(self.title, max(10, w - 48))} | "
+                    f"Ln {cur_src_line}/{len(self.lines)} | {len(self.raw)} B | {mode_tag} | {min(100, pct)}%"
+                )
                 self.canvas.draw(0, 0, pad_right(status, w), hdr)
                 for r in range(body_h):
                     idx = self.top_line + r
@@ -1326,7 +1460,11 @@ class FileViewer:
                 self.top_line = 0
                 self.horiz_offset = 0
             elif key == curses.KEY_F5:
-                val, _ = modal_input(self.canvas, "Goto", "Enter hex offset (0x...) or line number:" if self.hex_mode else "Enter line number:")
+                val, _ = modal_input(
+                    self.canvas,
+                    "Goto",
+                    "Enter hex offset (0x...) or line number:" if self.hex_mode else "Enter line number:",
+                )
                 if val:
                     try:
                         if val.lower().startswith("0x") or self.hex_mode:
@@ -1346,10 +1484,65 @@ class FileViewer:
             elif key == ord("N"):
                 self._do_search(forward=False)
             elif key == curses.KEY_F1:
-                modal_message(self.canvas, "Viewer Help", ["Up/Down, PgUp/PgDn, Home/End : Scroll", "F2                           : Toggle Wrap/Unwrap", "F4                           : Toggle Text / Hex Dump", "F5                           : Goto line or hex offset", "F7 or /                      : Search text", "n / N                        : Next / Previous match", "F3 / F10 / Esc / q           : Exit viewer"])
+                modal_message(
+                    self.canvas,
+                    "Viewer Help",
+                    [
+                        "Up/Down, PgUp/PgDn, Home/End : Scroll",
+                        "F2                           : Toggle Wrap/Unwrap",
+                        "F4                           : Toggle Text / Hex Dump",
+                        "F5                           : Goto line or hex offset",
+                        "F7 or /                      : Search text",
+                        "n / N                        : Next / Previous match",
+                        "F3 / F10 / Esc / q           : Exit viewer",
+                    ],
+                )
 
 
-_PY_KEYWORDS = frozenset({"def", "class", "return", "if", "elif", "else", "for", "while", "break", "continue", "import", "from", "as", "try", "except", "finally", "raise", "with", "yield", "async", "await", "match", "case", "type", "lambda", "pass", "True", "False", "None", "and", "or", "not", "in", "is", "function", "const", "let", "var", "struct", "enum", "fn", "pub"})
+_PY_KEYWORDS = frozenset({
+    "def",
+    "class",
+    "return",
+    "if",
+    "elif",
+    "else",
+    "for",
+    "while",
+    "break",
+    "continue",
+    "import",
+    "from",
+    "as",
+    "try",
+    "except",
+    "finally",
+    "raise",
+    "with",
+    "yield",
+    "async",
+    "await",
+    "match",
+    "case",
+    "type",
+    "lambda",
+    "pass",
+    "True",
+    "False",
+    "None",
+    "and",
+    "or",
+    "not",
+    "in",
+    "is",
+    "function",
+    "const",
+    "let",
+    "var",
+    "struct",
+    "enum",
+    "fn",
+    "pub",
+})
 
 
 class TextEditor:
@@ -1404,7 +1597,6 @@ class TextEditor:
         return lo, min(hi, len(self.lines) - 1)
 
     def _save(self) -> bool:
-        from dh import atomic_write
 
         try:
             self.file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1428,7 +1620,9 @@ class TextEditor:
         cmt_attr = theme.attr(Palette.SYNTAX_COMMENT)
         num_attr = theme.attr(Palette.SYNTAX_NUMBER)
         self.canvas.draw(y, x, " " * width, base)
-        token_re = re.compile(r'(#.*$|//.*$)|("(?:\\.|[^"])*"|\'(?:\\.|[^\'])*\')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b')
+        token_re = re.compile(
+            r'(#.*$|//.*$)|("(?:\\.|[^"])*"|\'(?:\\.|[^\'])*\')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b'
+        )
         col_pos = 0
         last_end = 0
 
@@ -1464,7 +1658,18 @@ class TextEditor:
             emit_segment(line[last_end:], base)
 
     def run(self) -> None:
-        fn_labels = [(1, "Help"), (2, "Save"), (3, "Mark"), (4, "Replac"), (5, "Copy"), (6, "Move"), (7, "Search"), (8, "Delete"), (9, "Undo"), (10, "Quit")]
+        fn_labels = [
+            (1, "Help"),
+            (2, "Save"),
+            (3, "Mark"),
+            (4, "Replac"),
+            (5, "Copy"),
+            (6, "Move"),
+            (7, "Search"),
+            (8, "Delete"),
+            (9, "Undo"),
+            (10, "Quit"),
+        ]
         while True:
             h, w = self.canvas.refresh_size()
             theme = self.canvas.theme
@@ -1487,7 +1692,11 @@ class TextEditor:
             ins_flag = "OVR" if self.overwrite else "INS"
             cur_ord = ord(self.lines[self.cy][self.cx]) if self.cx < len(self.lines[self.cy]) else 10
             note = f" | {self.status_note}" if self.status_note else ""
-            status = (f" {truncate_middle(str(self.file_path.name), max(10, w - 58))} " f"{mod_flag} Ln {self.cy + 1}/{len(self.lines)} Col {self.cx + 1} " f"0x{cur_ord:02X} {ins_flag}{note}")
+            status = (
+                f" {truncate_middle(str(self.file_path.name), max(10, w - 58))} "
+                f"{mod_flag} Ln {self.cy + 1}/{len(self.lines)} Col {self.cx + 1} "
+                f"0x{cur_ord:02X} {ins_flag}{note}"
+            )
             self.canvas.draw(0, 0, pad_right(status, w), hdr)
             marked = self._marked_range()
             gutter_attr = theme.attr(Palette.PANEL_COLUMN_HDR)
@@ -1512,7 +1721,12 @@ class TextEditor:
                 continue
             if key in (27, curses.KEY_F10):
                 if self.modified:
-                    res = modal_message(self.canvas, "Close Editor", [f"Save changes to {self.file_path.name}?"], buttons=["Yes", "No", "Cancel"])
+                    res = modal_message(
+                        self.canvas,
+                        "Close Editor",
+                        [f"Save changes to {self.file_path.name}?"],
+                        buttons=["Yes", "No", "Cancel"],
+                    )
                     if res == 0:
                         if self._save():
                             return
@@ -1522,7 +1736,20 @@ class TextEditor:
                     return
                 continue
             if key == curses.KEY_F1:
-                modal_message(self.canvas, "Editor Help", ["F2       : Save file", "F3       : Mark / unmark line block", "F4       : Search and Replace", "F5 / F6  : Copy / Move marked block here", "F7       : Search text", "F8       : Delete marked block or current line", "F9/Ctrl+Z: Undo", "F10/Esc  : Quit editor"])
+                modal_message(
+                    self.canvas,
+                    "Editor Help",
+                    [
+                        "F2       : Save file",
+                        "F3       : Mark / unmark line block",
+                        "F4       : Search and Replace",
+                        "F5 / F6  : Copy / Move marked block here",
+                        "F7       : Search text",
+                        "F8       : Delete marked block or current line",
+                        "F9/Ctrl+Z: Undo",
+                        "F10/Esc  : Quit editor",
+                    ],
+                )
             elif key in (curses.KEY_F2, 19):
                 self._save()
             elif key == curses.KEY_F3:
@@ -1763,7 +1990,9 @@ class MidnightCommander:
 
     def _entry_attr(self, entry: FileEntry, is_cursor: bool, is_selected: bool) -> int:
         if is_cursor:
-            return self.theme.attr(Palette.PANEL_CURSOR_SEL if is_selected else Palette.PANEL_CURSOR, curses.A_BOLD if is_selected else 0)
+            return self.theme.attr(
+                Palette.PANEL_CURSOR_SEL if is_selected else Palette.PANEL_CURSOR, curses.A_BOLD if is_selected else 0
+            )
         if is_selected:
             return self.theme.attr(Palette.PANEL_SELECTED, curses.A_BOLD)
         match entry.kind:
@@ -1814,7 +2043,10 @@ class MidnightCommander:
         is_active = panel.side == self.active_side
         bg = self.theme.attr(Palette.PANEL_BG)
         col_hdr_attr = self.theme.attr(Palette.PANEL_COLUMN_HDR, curses.A_BOLD)
-        hdr_attr = self.theme.attr(Palette.PANEL_HEADER_ACTIVE if is_active else Palette.PANEL_HEADER_INACTIVE, curses.A_BOLD if is_active else 0)
+        hdr_attr = self.theme.attr(
+            Palette.PANEL_HEADER_ACTIVE if is_active else Palette.PANEL_HEADER_INACTIVE,
+            curses.A_BOLD if is_active else 0,
+        )
         self.canvas.draw_box(top, x, h, w, bg, fill=True)
         path_label = panel.display_cwd()
         if panel.filter_glob and panel.filter_glob != "*":
@@ -1837,7 +2069,9 @@ class MidnightCommander:
         b = self.canvas.box
         if panel.listing_format == ListingFormat.BRIEF:
             col_w = max(8, inner_w // 2)
-            self.canvas.draw(top + 1, x + 1, pad_right("Name", col_w) + b.v + pad_right("Name", inner_w - col_w - 1), col_hdr_attr)
+            self.canvas.draw(
+                top + 1, x + 1, pad_right("Name", col_w) + b.v + pad_right("Name", inner_w - col_w - 1), col_hdr_attr
+            )
             for row in range(list_rows):
                 self.canvas.draw(list_top + row, x + 1 + col_w, b.v, bg)
                 for col in range(2):
@@ -1854,7 +2088,17 @@ class MidnightCommander:
         elif panel.listing_format == ListingFormat.LONG:
             fixed = 10 + 1 + 3 + 1 + 8 + 1 + 7 + 1 + 12 + 1
             name_w = max(8, inner_w - fixed)
-            hdr_line = (pad_right("Name", name_w) + " " + pad_left("Size", 7) + " " + pad_right("Perm", 10) + " " + pad_right("Owner", 8) + " " + pad_right("MTime", 12))
+            hdr_line = (
+                pad_right("Name", name_w)
+                + " "
+                + pad_left("Size", 7)
+                + " "
+                + pad_right("Perm", 10)
+                + " "
+                + pad_right("Owner", 8)
+                + " "
+                + pad_right("MTime", 12)
+            )
             self.canvas.draw(top + 1, x + 1, pad_right(hdr_line, inner_w), col_hdr_attr)
             for row in range(list_rows):
                 idx = panel.scroll + row
@@ -1864,11 +2108,25 @@ class MidnightCommander:
                 is_cur = is_active and idx == panel.cursor
                 is_sel = e.name in panel.selected
                 attr = self._entry_attr(e, is_cur, is_sel)
-                sz = ("UP--DIR" if e.kind == FileKind.PARENT else ("SUB-DIR" if e.kind == FileKind.DIR else format_size_compact(e.size, 7)))
+                sz = (
+                    "UP--DIR"
+                    if e.kind == FileKind.PARENT
+                    else ("SUB-DIR" if e.kind == FileKind.DIR else format_size_compact(e.size, 7))
+                )
                 perm = stat.filemode(e.mode) if e.mode else "----------"
                 own = lookup_user(e.uid)[:8]
                 mt = format_mtime(e.mtime)
-                line = (pad_right(f"{e.prefix_sigil}{e.name}", name_w) + " " + pad_left(sz, 7) + " " + pad_right(perm, 10) + " " + pad_right(own, 8) + " " + pad_right(mt, 12))
+                line = (
+                    pad_right(f"{e.prefix_sigil}{e.name}", name_w)
+                    + " "
+                    + pad_left(sz, 7)
+                    + " "
+                    + pad_right(perm, 10)
+                    + " "
+                    + pad_right(own, 8)
+                    + " "
+                    + pad_right(mt, 12)
+                )
                 self.canvas.draw(list_top + row, x + 1, pad_right(line, inner_w), attr)
         else:
             size_w = 7
@@ -1894,7 +2152,13 @@ class MidnightCommander:
                     else:
                         sz = format_size_compact(e.size, size_w)
                     mt = format_mtime(e.mtime)
-                    line = (pad_right(f"{e.prefix_sigil}{e.name}", name_w) + b.v + pad_left(sz, size_w) + b.v + pad_right(mt, time_w))
+                    line = (
+                        pad_right(f"{e.prefix_sigil}{e.name}", name_w)
+                        + b.v
+                        + pad_left(sz, size_w)
+                        + b.v
+                        + pad_right(mt, time_w)
+                    )
                     self.canvas.draw(list_top + row, x + 1, line, attr)
                 else:
                     empty_line = (" " * name_w) + b.v + (" " * size_w) + b.v + (" " * time_w)
@@ -1956,7 +2220,10 @@ class MidnightCommander:
             free_b = vfs.f_frsize * vfs.f_bavail
             pct = int((total_b - free_b) * 100 / total_b) if total_b else 0
             lines.append((f" Filesystem: {other.cwd}", hi))
-            lines.append((f" Free space: {format_human_bytes(free_b)} / {format_human_bytes(total_b)} ({100 - pct}% free)", bg))
+            lines.append((
+                f" Free space: {format_human_bytes(free_b)} / {format_human_bytes(total_b)} ({100 - pct}% free)",
+                bg,
+            ))
             lines.append((f" Free inodes: {vfs.f_favail} / {vfs.f_files}", bg))
         except OSError:
             pass
@@ -2024,13 +2291,31 @@ class MidnightCommander:
             prompt = truncate_middle(prompt, max(8, w // 3))
             self.canvas.draw(cmd_y, 0, prompt, cmd_attr)
             self.cmdline.render(self.canvas, cmd_y, display_width(prompt), max(1, w - display_width(prompt)), cmd_attr)
-        fn_labels = [(1, "Help"), (2, "Menu"), (3, "View"), (4, "Edit"), (5, "Copy"), (6, "RenMov"), (7, "Mkdir"), (8, "Delete"), (9, "PullDn"), (10, "Quit")]
+        fn_labels = [
+            (1, "Help"),
+            (2, "Menu"),
+            (3, "View"),
+            (4, "Edit"),
+            (5, "Copy"),
+            (6, "RenMov"),
+            (7, "Mkdir"),
+            (8, "Delete"),
+            (9, "PullDn"),
+            (10, "Quit"),
+        ]
         draw_fn_bar(self.canvas, fn_labels)
         if not self.status_message:
             prompt_w = display_width(truncate_middle(f"{self.active.display_cwd()}$ ", max(8, w // 3)))
             try:
                 curses.curs_set(1)
-                self.cmdline.render(self.canvas, cmd_y, prompt_w, max(1, w - prompt_w), self.theme.attr(Palette.CMD_LINE), place_cursor=True)
+                self.cmdline.render(
+                    self.canvas,
+                    cmd_y,
+                    prompt_w,
+                    max(1, w - prompt_w),
+                    self.theme.attr(Palette.CMD_LINE),
+                    place_cursor=True,
+                )
             except curses.error:
                 pass
         else:
@@ -2306,7 +2591,12 @@ TOOLS & SHELL
         if not targets:
             return
         if is_move and self.active.vfs is not None:
-            modal_message(self.canvas, "Move", ["Cannot move files out of read-only VFS archives. Use Copy (F5) to extract."], is_error=True)
+            modal_message(
+                self.canvas,
+                "Move",
+                ["Cannot move files out of read-only VFS archives. Use Copy (F5) to extract."],
+                is_error=True,
+            )
             return
         if self.inactive.vfs is not None:
             modal_message(self.canvas, "Destination Error", ["Cannot copy/move into a VFS archive."], is_error=True)
@@ -2315,7 +2605,11 @@ TOOLS & SHELL
         default_dest = str(self.inactive.cwd)
         if len(targets) == 1 and is_move:
             default_dest = str(self.inactive.cwd / targets[0].name)
-        prompt = (f"{action_name} '{targets[0].name}' to:" if len(targets) == 1 else f"{action_name} {len(targets)} item(s) to:")
+        prompt = (
+            f"{action_name} '{targets[0].name}' to:"
+            if len(targets) == 1
+            else f"{action_name} {len(targets)} item(s) to:"
+        )
         checks = [("Preserve attributes", True), ("Follow symlinks", False)]
         dest_str, check_vals = modal_input(self.canvas, action_name, prompt, initial=default_dest, checkboxes=checks)
         if not dest_str:
@@ -2351,7 +2645,12 @@ TOOLS & SHELL
                 if overwrite_policy == "none":
                     continue
                 if overwrite_policy != "all" and self.config.confirm_overwrite:
-                    ans = modal_message(self.canvas, "File Exists", ["Target already exists:", str(target_out)], buttons=["Overwrite", "Skip", "All", "None", "Abort"])
+                    ans = modal_message(
+                        self.canvas,
+                        "File Exists",
+                        ["Target already exists:", str(target_out)],
+                        buttons=["Overwrite", "Skip", "All", "None", "Abort"],
+                    )
                     if ans == 1:
                         continue
                     if ans == 2:
@@ -2390,7 +2689,9 @@ TOOLS & SHELL
 
     def action_mkdir(self) -> None:
         if self.active.vfs is not None:
-            modal_message(self.canvas, "Mkdir", ["Cannot create directories inside read-only VFS archives."], is_error=True)
+            modal_message(
+                self.canvas, "Mkdir", ["Cannot create directories inside read-only VFS archives."], is_error=True
+            )
             return
         name, _ = modal_input(self.canvas, "Create Directory", "Enter directory name:")
         if not name:
@@ -2412,7 +2713,9 @@ TOOLS & SHELL
         if not targets:
             return
         if self.config.confirm_delete:
-            msg = ([f"Delete '{targets[0].name}'?"] if len(targets) == 1 else [f"Delete {len(targets)} selected item(s)?"])
+            msg = (
+                [f"Delete '{targets[0].name}'?"] if len(targets) == 1 else [f"Delete {len(targets)} selected item(s)?"]
+            )
             ans = modal_message(self.canvas, "Delete", msg, buttons=["Yes", "No"])
             if ans != 0:
                 return
@@ -2448,7 +2751,9 @@ TOOLS & SHELL
                 it = items[i]
                 line = f" {it.get('label', ''):<16} {it.get('path', '')}"
                 self.canvas.draw(by + 1 + i, bx + 1, pad_right(line, bw - 2), act if i == sel else bg)
-            self.canvas.draw(by + bh - 2, bx + 2, pad_right("Enter: Jump | a: Add current | d: Delete | Esc: Close", bw - 4), bg)
+            self.canvas.draw(
+                by + bh - 2, bx + 2, pad_right("Enter: Jump | a: Add current | d: Delete | Esc: Close", bw - 4), bg
+            )
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F10, ord("q")):
@@ -2530,14 +2835,18 @@ TOOLS & SHELL
                 scroll = sel
             elif sel >= scroll + list_h:
                 scroll = sel - list_h + 1
-            self.canvas.draw_box(by, bx, bh, bw, bg, title=f"Find File ({len(results)} match(es))", title_attr=t_attr, fill=True)
+            self.canvas.draw_box(
+                by, bx, bh, bw, bg, title=f"Find File ({len(results)} match(es))", title_attr=t_attr, fill=True
+            )
             for row in range(list_h):
                 idx = scroll + row
                 if idx >= len(results):
                     break
                 line = shorten_home(str(results[idx]))
                 self.canvas.draw(by + 1 + row, bx + 1, pad_right(f" {line}", bw - 2), act if idx == sel else bg)
-            self.canvas.draw(by + bh - 2, bx + 2, pad_right("Enter: Go to panel | F3: View | F4: Edit | Esc: Close", bw - 4), bg)
+            self.canvas.draw(
+                by + bh - 2, bx + 2, pad_right("Enter: Go to panel | F3: View | F4: Edit | Esc: Close", bw - 4), bg
+            )
             self.canvas.win.refresh()
             key = read_key(self.canvas.win)
             if key in (27, curses.KEY_F10):
@@ -2568,7 +2877,17 @@ TOOLS & SHELL
         if cur is None or cur.kind == FileKind.PARENT:
             return
         mode = stat.S_IMODE(cur.mode)
-        bits = [("Owner Read   (u+r)", stat.S_IRUSR), ("Owner Write  (u+w)", stat.S_IWUSR), ("Owner Exec   (u+x)", stat.S_IXUSR), ("Group Read   (g+r)", stat.S_IRGRP), ("Group Write  (g+w)", stat.S_IWGRP), ("Group Exec   (g+x)", stat.S_IXGRP), ("Other Read   (o+r)", stat.S_IROTH), ("Other Write  (o+w)", stat.S_IWOTH), ("Other Exec   (o+x)", stat.S_IXOTH)]
+        bits = [
+            ("Owner Read   (u+r)", stat.S_IRUSR),
+            ("Owner Write  (u+w)", stat.S_IWUSR),
+            ("Owner Exec   (u+x)", stat.S_IXUSR),
+            ("Group Read   (g+r)", stat.S_IRGRP),
+            ("Group Write  (g+w)", stat.S_IWGRP),
+            ("Group Exec   (g+x)", stat.S_IXGRP),
+            ("Other Read   (o+r)", stat.S_IROTH),
+            ("Other Write  (o+w)", stat.S_IWOTH),
+            ("Other Exec   (o+x)", stat.S_IXOTH),
+        ]
         state = [bool(mode & b) for _, b in bits]
         focus = 0
         while True:
@@ -2619,7 +2938,12 @@ TOOLS & SHELL
         target, _ = modal_input(self.canvas, "Symbolic Link", "Existing target path:", initial=target_init)
         if not target:
             return
-        link_name, _ = modal_input(self.canvas, "Symbolic Link", "Symlink path (in inactive panel or relative):", initial=str(self.inactive.cwd / Path(target).name))
+        link_name, _ = modal_input(
+            self.canvas,
+            "Symbolic Link",
+            "Symlink path (in inactive panel or relative):",
+            initial=str(self.inactive.cwd / Path(target).name),
+        )
         if not link_name:
             return
         try:
@@ -2649,7 +2973,13 @@ TOOLS & SHELL
 
     def action_user_menu(self) -> None:
 
-        options = ["1  Create .tar.gz archive from tagged/current item", "2  Compute SHA-256 checksum of current file", "3  Show disk usage (du -sh) of current item", "4  Compare directories across panels", "5  Touch / create empty file"]
+        options = [
+            "1  Create .tar.gz archive from tagged/current item",
+            "2  Compute SHA-256 checksum of current file",
+            "3  Show disk usage (du -sh) of current item",
+            "4  Compare directories across panels",
+            "5  Touch / create empty file",
+        ]
         sel = 0
         while True:
             h, w = self.canvas.refresh_size()
@@ -2681,7 +3011,9 @@ TOOLS & SHELL
                 targets = self.active.target_entries()
                 if not targets or self.active.vfs is not None:
                     return
-                out_name, _ = modal_input(self.canvas, "Create .tar.gz", "Archive filename:", initial=f"{targets[0].name}.tar.gz")
+                out_name, _ = modal_input(
+                    self.canvas, "Create .tar.gz", "Archive filename:", initial=f"{targets[0].name}.tar.gz"
+                )
                 if out_name:
                     out_path = self.active.cwd / out_name
                     try:
@@ -2719,7 +3051,15 @@ TOOLS & SHELL
                     else:
                         total_files = 1
                         total_bytes = cur.size
-                    modal_message(self.canvas, "Disk Usage", [f"Path : {cur.path}", f"Files: {total_files}", f"Total: {format_human_bytes(total_bytes)} ({total_bytes:,} bytes)"])
+                    modal_message(
+                        self.canvas,
+                        "Disk Usage",
+                        [
+                            f"Path : {cur.path}",
+                            f"Files: {total_files}",
+                            f"Total: {format_human_bytes(total_bytes)} ({total_bytes:,} bytes)",
+                        ],
+                    )
             case 3:
                 self.action_compare_dirs()
             case 4:
@@ -2770,9 +3110,71 @@ TOOLS & SHELL
             self.canvas.set_ascii(self.config.ascii_lines)
 
         def panel_menu(p: PanelState) -> list[tuple[str, Callable[[], None]]]:
-            return [("Listing: Full", lambda: set_listing(p, ListingFormat.FULL)), ("Listing: Brief", lambda: set_listing(p, ListingFormat.BRIEF)), ("Listing: Long", lambda: set_listing(p, ListingFormat.LONG)), ("Mode: Info", lambda: setattr(p, "mode", PanelMode.INFO)), ("Mode: Quick View", lambda: setattr(p, "mode", PanelMode.QUICK_VIEW)), ("Sort: Name", lambda: set_sort(p, SortField.NAME)), ("Sort: Extension", lambda: set_sort(p, SortField.EXT)), ("Sort: Size", lambda: set_sort(p, SortField.SIZE)), ("Sort: Modify time", lambda: set_sort(p, SortField.MTIME)), ("Filter...", lambda: set_filter(p)), ("Rescan         Ctrl+R", lambda: self.rescan_panel(p))]
+            return [
+                ("Listing: Full", lambda: set_listing(p, ListingFormat.FULL)),
+                ("Listing: Brief", lambda: set_listing(p, ListingFormat.BRIEF)),
+                ("Listing: Long", lambda: set_listing(p, ListingFormat.LONG)),
+                ("Mode: Info", lambda: setattr(p, "mode", PanelMode.INFO)),
+                ("Mode: Quick View", lambda: setattr(p, "mode", PanelMode.QUICK_VIEW)),
+                ("Sort: Name", lambda: set_sort(p, SortField.NAME)),
+                ("Sort: Extension", lambda: set_sort(p, SortField.EXT)),
+                ("Sort: Size", lambda: set_sort(p, SortField.SIZE)),
+                ("Sort: Modify time", lambda: set_sort(p, SortField.MTIME)),
+                ("Filter...", lambda: set_filter(p)),
+                ("Rescan         Ctrl+R", lambda: self.rescan_panel(p)),
+            ]
 
-        menus: list[tuple[str, int, list[tuple[str, Callable[[], None]]]]] = [("Left", 2, panel_menu(self.left)), ("File", 10, [("View           F3", self.action_view), ("Edit           F4", self.action_edit), ("Copy           F5", self.action_copy), ("Rename/Move    F6", self.action_move), ("Mkdir          F7", self.action_mkdir), ("Delete         F8", self.action_delete), ("Symlink    Ctrl+X s", self.action_symlink), ("Chmod      Ctrl+X c", self.action_chmod), ("Select group   +", lambda: self.select_group(True)), ("Unselect group -", lambda: self.select_group(False)), ("Invert sel     *", self.invert_selection), ("Quit           F10", self.request_quit)]), ("Command", 18, [("User menu      F2", self.action_user_menu), ("Find file      Alt+?", self.action_find_file), ("Hotlist        Ctrl+\\", self.action_hotlist), ("Compare dirs   Ctrl+X d", self.action_compare_dirs), ("Swap panels    Ctrl+U", self.swap_panels), ("Subshell       Ctrl+O", self.open_subshell)]), ("Options", 29, [(f"[{'x' if self.config.show_hidden else ' '}] Show hidden files", toggle_hidden), (f"[{'x' if self.config.confirm_delete else ' '}] Confirm delete", lambda: setattr(self.config, "confirm_delete", not self.config.confirm_delete)), (f"[{'x' if self.config.confirm_overwrite else ' '}] Confirm overwrite", lambda: setattr(self.config, "confirm_overwrite", not self.config.confirm_overwrite)), (f"[{'x' if self.config.ascii_lines else ' '}] ASCII box lines", toggle_ascii), (f"Theme: {self.config.theme.value}", cycle_theme)]), ("Right", 40, panel_menu(self.right))]
+        menus: list[tuple[str, int, list[tuple[str, Callable[[], None]]]]] = [
+            ("Left", 2, panel_menu(self.left)),
+            (
+                "File",
+                10,
+                [
+                    ("View           F3", self.action_view),
+                    ("Edit           F4", self.action_edit),
+                    ("Copy           F5", self.action_copy),
+                    ("Rename/Move    F6", self.action_move),
+                    ("Mkdir          F7", self.action_mkdir),
+                    ("Delete         F8", self.action_delete),
+                    ("Symlink    Ctrl+X s", self.action_symlink),
+                    ("Chmod      Ctrl+X c", self.action_chmod),
+                    ("Select group   +", lambda: self.select_group(True)),
+                    ("Unselect group -", lambda: self.select_group(False)),
+                    ("Invert sel     *", self.invert_selection),
+                    ("Quit           F10", self.request_quit),
+                ],
+            ),
+            (
+                "Command",
+                18,
+                [
+                    ("User menu      F2", self.action_user_menu),
+                    ("Find file      Alt+?", self.action_find_file),
+                    ("Hotlist        Ctrl+\\", self.action_hotlist),
+                    ("Compare dirs   Ctrl+X d", self.action_compare_dirs),
+                    ("Swap panels    Ctrl+U", self.swap_panels),
+                    ("Subshell       Ctrl+O", self.open_subshell),
+                ],
+            ),
+            (
+                "Options",
+                29,
+                [
+                    (f"[{'x' if self.config.show_hidden else ' '}] Show hidden files", toggle_hidden),
+                    (
+                        f"[{'x' if self.config.confirm_delete else ' '}] Confirm delete",
+                        lambda: setattr(self.config, "confirm_delete", not self.config.confirm_delete),
+                    ),
+                    (
+                        f"[{'x' if self.config.confirm_overwrite else ' '}] Confirm overwrite",
+                        lambda: setattr(self.config, "confirm_overwrite", not self.config.confirm_overwrite),
+                    ),
+                    (f"[{'x' if self.config.ascii_lines else ' '}] ASCII box lines", toggle_ascii),
+                    (f"Theme: {self.config.theme.value}", cycle_theme),
+                ],
+            ),
+            ("Right", 40, panel_menu(self.right)),
+        ]
         col = max(0, min(len(menus) - 1, initial_col))
         row = 0
         while True:
@@ -2812,7 +3214,9 @@ TOOLS & SHELL
         self.active_side = "right" if self.active_side == "left" else "left"
 
     def request_quit(self) -> None:
-        if self.config.confirm_exit and (modal_message(self.canvas, "Quit", ["Exit Midnight Commander?"], buttons=["Yes", "No"]) != 0):
+        if self.config.confirm_exit and (
+            modal_message(self.canvas, "Quit", ["Exit Midnight Commander?"], buttons=["Yes", "No"]) != 0
+        ):
             return
         self.running = False
 
@@ -2835,7 +3239,9 @@ TOOLS & SHELL
             case "i":
                 self.inactive.mode = PanelMode.LISTING if self.inactive.mode == PanelMode.INFO else PanelMode.INFO
             case "q":
-                self.inactive.mode = (PanelMode.LISTING if self.inactive.mode == PanelMode.QUICK_VIEW else PanelMode.QUICK_VIEW)
+                self.inactive.mode = (
+                    PanelMode.LISTING if self.inactive.mode == PanelMode.QUICK_VIEW else PanelMode.QUICK_VIEW
+                )
             case _:
                 pass
 
@@ -2858,7 +3264,18 @@ TOOLS & SHELL
         if my == h - 1:
             slot_w = max(6, w // 10)
             fn_idx = min(9, mx // slot_w) + 1
-            fn_actions: dict[int, Callable[[], None]] = {1: self.action_help, 2: self.action_user_menu, 3: self.action_view, 4: self.action_edit, 5: self.action_copy, 6: self.action_move, 7: self.action_mkdir, 8: self.action_delete, 9: lambda: self.open_pulldown_menu(0), 10: self.request_quit}
+            fn_actions: dict[int, Callable[[], None]] = {
+                1: self.action_help,
+                2: self.action_user_menu,
+                3: self.action_view,
+                4: self.action_edit,
+                5: self.action_copy,
+                6: self.action_move,
+                7: self.action_mkdir,
+                8: self.action_delete,
+                9: lambda: self.open_pulldown_menu(0),
+                10: self.request_quit,
+            }
             fn_actions[fn_idx]()
             return
         side: Literal["left", "right"] = "left" if mx < left_w else "right"
@@ -2884,7 +3301,11 @@ TOOLS & SHELL
                 idx = panel.scroll + row
             if 0 <= idx < len(panel.entries):
                 now = time.monotonic()
-                is_double = (bstate & curses.BUTTON1_DOUBLE_CLICKED) or (self._last_click_side == side and self._last_click_row == idx and (now - self._last_click_time) < 0.45)
+                is_double = (bstate & curses.BUTTON1_DOUBLE_CLICKED) or (
+                    self._last_click_side == side
+                    and self._last_click_row == idx
+                    and (now - self._last_click_time) < 0.45
+                )
                 panel.cursor = idx
                 self._last_click_time = now
                 self._last_click_row = idx
@@ -2961,7 +3382,9 @@ TOOLS & SHELL
                     cur = self.active.current_entry()
                     if cur and cur.kind != FileKind.PARENT:
                         ins = cur.name + " "
-                        self.cmdline.text = (self.cmdline.text[:self.cmdline.cursor] + ins + self.cmdline.text[self.cmdline.cursor:])
+                        self.cmdline.text = (
+                            self.cmdline.text[: self.cmdline.cursor] + ins + self.cmdline.text[self.cmdline.cursor :]
+                        )
                         self.cmdline.cursor += len(ins)
                 case _:
                     pass
@@ -3066,7 +3489,9 @@ TOOLS & SHELL
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse args."""
-    parser = argparse.ArgumentParser(prog="mc", description="GNU Midnight Commander clone in a single-file Python 3.14+ script.")
+    parser = argparse.ArgumentParser(
+        prog="mc", description="GNU Midnight Commander clone in a single-file Python 3.14+ script."
+    )
     parser.add_argument("left_dir", nargs="?", default=None, help="Initial directory for left panel")
     parser.add_argument("right_dir", nargs="?", default=None, help="Initial directory for right panel")
     parser.add_argument("-v", "--view", metavar="FILE", help="Start internal file viewer on FILE")
@@ -3084,7 +3509,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _curses_main(stdscr: curses.window, args: argparse.Namespace) -> Path:
     theme_mode = ColorTheme.MONO if args.nocolor else ColorTheme.CLASSIC
-    config = AppConfig(ascii_lines=args.stickchars, theme=theme_mode, mouse_enabled=not args.nomouse, nosubshell=args.nosubshell)
+    config = AppConfig(
+        ascii_lines=args.stickchars, theme=theme_mode, mouse_enabled=not args.nomouse, nosubshell=args.nosubshell
+    )
     if args.view:
         theme = ThemeManager(config.theme)
         canvas = Canvas(stdscr, theme, config.ascii_lines)
@@ -3111,12 +3538,14 @@ def _curses_main(stdscr: curses.window, args: argparse.Namespace) -> Path:
 def main(argv: list[str] | None = None) -> int:
     """Run the command-line interface."""
 
-    from dh import atomic_write
-
     args = parse_args(argv)
     if args.version:
         zstd_status = "enabled (stdlib compression.zstd)" if _stdlib_zstd else "unavailable (<3.14)"
-        print(f"{APP_NAME} v{APP_VERSION}\n" f"Python {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})\n" f"Zstandard VFS: {zstd_status}")
+        print(
+            f"{APP_NAME} v{APP_VERSION}\n"
+            f"Python {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})\n"
+            f"Zstandard VFS: {zstd_status}"
+        )
         return 0
     with contextlib.suppress(locale.Error):
         locale.setlocale(locale.LC_ALL, "")

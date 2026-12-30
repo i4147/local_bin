@@ -24,10 +24,12 @@ Examples:
 from __future__ import annotations
 import argparse
 from contextlib import contextmanager, suppress
+import fcntl
 import getpass
 import hashlib
 import hmac
 import json
+import msvcrt
 import os
 from pathlib import Path
 import secrets
@@ -37,8 +39,8 @@ import tempfile
 import time
 from typing import Iterator
 
+import pyperclip
 
-# fmt: off
 
 try:
     from argon2.low_level import Type, hash_secret_raw
@@ -120,7 +122,15 @@ def derive_key(password: str, salt: bytes, time_cost: int, memory_kib: int, para
     try:
         # The temporary bytes copy and Python/runtime copies cannot be reliably
         # erased; see the security warning in this file's docstring.
-        return hash_secret_raw(secret=bytes(password_buffer), salt=salt, time_cost=time_cost, memory_cost=memory_kib, parallelism=parallelism, hash_len=KEY_SIZE, type=Type.ID)
+        return hash_secret_raw(
+            secret=bytes(password_buffer),
+            salt=salt,
+            time_cost=time_cost,
+            memory_cost=memory_kib,
+            parallelism=parallelism,
+            hash_len=KEY_SIZE,
+            type=Type.ID,
+        )
     except Exception as exc:
         msg = "Could not derive the encryption key."
         raise VaultError(msg) from exc
@@ -197,11 +207,15 @@ def decode_vault(data: bytes, password: str) -> dict[str, str]:
 def encode_vault(entries: dict[str, str], password: str) -> bytes:
     salt = secrets.token_bytes(SALT_SIZE)
     nonce = secrets.token_bytes(NONCE_SIZE)
-    header = HEADER.pack(MAGIC, VERSION, KDF_ARGON2ID, ARGON_TIME_COST, ARGON_MEMORY_KIB, ARGON_PARALLELISM, salt, nonce)
+    header = HEADER.pack(
+        MAGIC, VERSION, KDF_ARGON2ID, ARGON_TIME_COST, ARGON_MEMORY_KIB, ARGON_PARALLELISM, salt, nonce
+    )
     key = derive_key(password, salt, ARGON_TIME_COST, ARGON_MEMORY_KIB, ARGON_PARALLELISM)
 
     try:
-        plaintext = json.dumps({"entries": entries}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        plaintext = json.dumps({"entries": entries}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         encrypted = AESGCM(key).encrypt(nonce, plaintext, header)
     except Exception as exc:
         msg = "Could not encrypt the vault contents."
@@ -269,8 +283,6 @@ def vault_lock(path: Path) -> Iterator[None]:
 
     try:
         if os.name == "posix":
-            import fcntl
-
             os.fchmod(fd, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
             try:
@@ -278,8 +290,6 @@ def vault_lock(path: Path) -> Iterator[None]:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
         elif os.name == "nt":
-            import msvcrt
-
             os.chmod(lock_path, 0o600)
             if os.fstat(fd).st_size == 0:
                 os.write(fd, b"\0")
@@ -319,7 +329,7 @@ def read_entry_secret(args: argparse.Namespace) -> str:
 
 def copy_entry_to_clipboard(secret: str) -> None:
     try:
-        import pyperclip
+        pass
     except ImportError as exc:
         msg = "Clipboard support requires pyperclip: python -m pip install pyperclip"
         raise VaultError(msg) from exc
@@ -351,8 +361,12 @@ def copy_entry_to_clipboard(secret: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Experimental encrypted local store — NOT AUDITED.")
-    parser.add_argument("--vault", type=Path, default=default_vault_path(), help=f"vault file (default: {default_vault_path()})")
-    parser.add_argument("--master-password-stdin", action="store_true", help="read the master password from one line of stdin, not argv")
+    parser.add_argument(
+        "--vault", type=Path, default=default_vault_path(), help=f"vault file (default: {default_vault_path()})"
+    )
+    parser.add_argument(
+        "--master-password-stdin", action="store_true", help="read the master password from one line of stdin, not argv"
+    )
 
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create a new empty vault")
@@ -361,7 +375,11 @@ def build_parser() -> argparse.ArgumentParser:
     set_parser.add_argument("name")
     set_parser.add_argument("--secret-stdin", action="store_true", help="read the entry secret from one line of stdin")
 
-    for command, help_text in (("get", "print an entry secret to stdout"), ("copy", "copy an entry secret to the clipboard"), ("delete", "delete an entry")):
+    for command, help_text in (
+        ("get", "print an entry secret to stdout"),
+        ("copy", "copy an entry secret to the clipboard"),
+        ("delete", "delete an entry"),
+    ):
         subparser = commands.add_parser(command, help=help_text)
         subparser.add_argument("name")
 

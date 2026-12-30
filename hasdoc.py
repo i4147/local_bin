@@ -9,12 +9,15 @@ expressions.
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from fnmatch import translate
 from functools import partial
 import io
 import json
 import multiprocessing as mp
+import os
 from pathlib import Path
 import re
 import sys
@@ -35,13 +38,125 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 DEFAULT_WORKERS: int = 4
 
-DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({"__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist", ".eggs", "node_modules", "site-packages"})
+DEFAULT_SKIP_DIRS: frozenset[str] = frozenset({
+    "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "env",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    ".eggs",
+    "node_modules",
+    "site-packages",
+})
 
-DEFAULT_ALLOW_COMMENT_PATTERNS: tuple[str, ...] = (r"^#\s*type:\s*ignore", r"^#\s*noqa\b", r"^#\s*pragma:\s*no\s*cover", r"^#\s*pylint:", r"^#\s*pyright:", r"^#\s*fmt:\s*(off|on|skip)")
+DEFAULT_ALLOW_COMMENT_PATTERNS: tuple[str, ...] = (
+    r"^#\s*type:\s*ignore",
+    r"^#\s*noqa\b",
+    r"^#\s*pragma:\s*no\s*cover",
+    r"^#\s*pylint:",
+    r"^#\s*pyright:",
+    r"^#\s*fmt:\s*(off|on|skip)",
+)
 
 
 class FindingKind(StrEnum):
@@ -125,7 +240,14 @@ def _collect_comments(raw: bytes, report: FileReport, config: ScanConfig) -> Non
     try:
         for tok in tokenize.tokenize(io.BytesIO(raw).readline):
             if tok.type == tokenize.COMMENT:
-                report.findings.append(Finding(lineno=tok.start[0], col=tok.start[1], kind=_classify_comment(tok.string, tok.start[0], compiled_patterns), text=tok.string))
+                report.findings.append(
+                    Finding(
+                        lineno=tok.start[0],
+                        col=tok.start[1],
+                        kind=_classify_comment(tok.string, tok.start[0], compiled_patterns),
+                        text=tok.string,
+                    )
+                )
     except (tokenize.TokenError, SyntaxError, UnicodeDecodeError) as exc:
         report.errors.append(f"Tokenize error: {exc}")
 
@@ -180,7 +302,9 @@ class _StringAuditor(cst.CSTVisitor):
         if self.config.ignore_docstrings or (is_module and self.config.ignore_module_docstrings):
             return
         pos = self.get_metadata(PositionProvider, expr)
-        self.findings.append(Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.DOCSTRING, text=text, scope=scope))
+        self.findings.append(
+            Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.DOCSTRING, text=text, scope=scope)
+        )
 
     def visit_Module(self, node: cst.Module) -> None:
         self._handle_docstring(_first_expr(node.body), "module <module>", is_module=True)
@@ -198,7 +322,9 @@ class _StringAuditor(cst.CSTVisitor):
         if text is None:
             return True
         pos = self.get_metadata(PositionProvider, node)
-        self.findings.append(Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.BARE_STRING, text=text))
+        self.findings.append(
+            Finding(lineno=pos.start.line, col=pos.start.column, kind=FindingKind.BARE_STRING, text=text)
+        )
         return True
 
 
@@ -236,7 +362,9 @@ def scan_file(path: Path, config: ScanConfig) -> FileReport:
     return report
 
 
-def scan_all(files: Sequence[Path], config: ScanConfig, workers: int, show_progress: bool, err_console: Console) -> dict[Path, FileReport]:
+def scan_all(
+    files: Sequence[Path], config: ScanConfig, workers: int, show_progress: bool, err_console: Console
+) -> dict[Path, FileReport]:
     """Scan all."""
 
     results: dict[Path, FileReport] = {}
@@ -247,7 +375,15 @@ def scan_all(files: Sequence[Path], config: ScanConfig, workers: int, show_progr
         return results
 
     worker = partial(scan_file, config=config)
-    progress = Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), MofNCompleteColumn(), console=err_console, transient=True, disable=not show_progress)
+    progress = Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        console=err_console,
+        transient=True,
+        disable=not show_progress,
+    )
     with progress, mp.Pool(processes=workers) as pool:
         task = progress.add_task("Scanning Python files...", total=len(files))
         for report in pool.imap_unordered(worker, files):
@@ -271,34 +407,97 @@ def collect_python_files(inputs: Sequence[Path], skip_dirs: frozenset[str], excl
             if target.suffix == ".py" and not is_excluded(target):
                 collected.add(target)
         elif target.is_dir():
-            collected.update(p for p in target.rglob("*.py") if not is_excluded(p))
+            collected.update(p for p in _scandir_glob(target, "*.py", recursive=True) if not is_excluded(p))
 
     return sorted(collected)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse args."""
-    parser = argparse.ArgumentParser(prog="pyaudit", description="Audit Python files for unstripped comments, docstrings, and bare strings.")
-    parser.add_argument("inputs", nargs="*", type=Path, help="Files or directories to scan (defaults to current directory recursively).")
-    parser.add_argument("-j", "--workers", type=int, default=DEFAULT_WORKERS, help=f"Number of parallel worker processes (default: {DEFAULT_WORKERS}).")
-    parser.add_argument("-s", "--skip-dir", action="append", default=[], metavar="DIR", help="Additional directory name to skip (repeatable).")
-    parser.add_argument("-n", "--no-default-skips", action="store_true", help="Do not skip default directories (.venv, __pycache__, .git, etc.).")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="Exclude paths matching glob pattern (repeatable).")
+    parser = argparse.ArgumentParser(
+        prog="pyaudit", description="Audit Python files for unstripped comments, docstrings, and bare strings."
+    )
+    parser.add_argument(
+        "inputs", nargs="*", type=Path, help="Files or directories to scan (defaults to current directory recursively)."
+    )
+    parser.add_argument(
+        "-j",
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"Number of parallel worker processes (default: {DEFAULT_WORKERS}).",
+    )
+    parser.add_argument(
+        "-s",
+        "--skip-dir",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Additional directory name to skip (repeatable).",
+    )
+    parser.add_argument(
+        "-n",
+        "--no-default-skips",
+        action="store_true",
+        help="Do not skip default directories (.venv, __pycache__, .git, etc.).",
+    )
+    parser.add_argument(
+        "-e",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Exclude paths matching glob pattern (repeatable).",
+    )
     parser.add_argument("-N", "--no-comments", action="store_true", help="Ignore regular comments.")
-    parser.add_argument("-o", "--no-docstrings", action="store_true", help="Ignore module, class, and function docstrings.")
-    parser.add_argument("-O", "--no-module-docstrings", action="store_true", help="Ignore top-level module docstrings only.")
-    parser.add_argument("-b", "--no-bare-strings", action="store_true", help="Ignore standalone bare string expressions.")
-    parser.add_argument("-a", "--allow-directives", action="store_true", help="Treat linter/type directives (# noqa, # type: ignore, # pragma, # fmt) as allowed.")
-    parser.add_argument("-A", "--allow-pattern", action="append", default=[], metavar="REGEX", help="Regex pattern of comments to treat as allowed (repeatable).")
-    parser.add_argument("-S", "--show-special", action="store_true", help="Display special/allowed comments (shebangs, encoding, directives) in output.")
-    parser.add_argument("-q", "--quiet", action="store_true", help="Only print summary and errors (suppress per-file findings).")
-    parser.add_argument("-J", "--json", dest="json_output", action="store_true", help="Emit machine-readable JSON output to stdout.")
+    parser.add_argument(
+        "-o", "--no-docstrings", action="store_true", help="Ignore module, class, and function docstrings."
+    )
+    parser.add_argument(
+        "-O", "--no-module-docstrings", action="store_true", help="Ignore top-level module docstrings only."
+    )
+    parser.add_argument(
+        "-b", "--no-bare-strings", action="store_true", help="Ignore standalone bare string expressions."
+    )
+    parser.add_argument(
+        "-a",
+        "--allow-directives",
+        action="store_true",
+        help="Treat linter/type directives (# noqa, # type: ignore, # pragma, # fmt) as allowed.",
+    )
+    parser.add_argument(
+        "-A",
+        "--allow-pattern",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="Regex pattern of comments to treat as allowed (repeatable).",
+    )
+    parser.add_argument(
+        "-S",
+        "--show-special",
+        action="store_true",
+        help="Display special/allowed comments (shebangs, encoding, directives) in output.",
+    )
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="Only print summary and errors (suppress per-file findings)."
+    )
+    parser.add_argument(
+        "-J", "--json", dest="json_output", action="store_true", help="Emit machine-readable JSON output to stdout."
+    )
     parser.add_argument("-c", "--no-color", action="store_true", help="Disable colored ANSI terminal output.")
     return parser.parse_args(argv)
 
 
 def _kind_badge(kind: FindingKind) -> Text:
-    styles: dict[FindingKind, tuple[str, str]] = {FindingKind.COMMENT: ("COMMENT", "bold yellow"), FindingKind.DOCSTRING: ("DOCSTRING", "bold magenta"), FindingKind.BARE_STRING: ("BARE STR", "bold red"), FindingKind.SHEBANG: ("SHEBANG", "dim cyan"), FindingKind.ENCODING: ("ENCODING", "dim cyan"), FindingKind.ALLOWED_COMMENT: ("ALLOWED", "dim green")}
+    styles: dict[FindingKind, tuple[str, str]] = {
+        FindingKind.COMMENT: ("COMMENT", "bold yellow"),
+        FindingKind.DOCSTRING: ("DOCSTRING", "bold magenta"),
+        FindingKind.BARE_STRING: ("BARE STR", "bold red"),
+        FindingKind.SHEBANG: ("SHEBANG", "dim cyan"),
+        FindingKind.ENCODING: ("ENCODING", "dim cyan"),
+        FindingKind.ALLOWED_COMMENT: ("ALLOWED", "dim green"),
+    }
     label, style = styles[kind]
     return Text(f"{label:<9}", style=style)
 
@@ -322,7 +521,9 @@ def render_rich_reports(reports: Sequence[FileReport], console: Console, show_sp
                 table.add_column("scope", style="dim italic", no_wrap=True)
                 table.add_column("snippet", style="white")
                 for item in items:
-                    table.add_row(f"  L{item.lineno}:{item.col}", _kind_badge(item.kind), item.scope or "", repr(item.preview()))
+                    table.add_row(
+                        f"  L{item.lineno}:{item.col}", _kind_badge(item.kind), item.scope or "", repr(item.preview())
+                    )
                 console.print(table)
 
     total_files = len(reports)
@@ -335,10 +536,22 @@ def render_rich_reports(reports: Sequence[FileReport], console: Console, show_sp
 
     console.print()
     if total_actionable == 0 and total_errors == 0:
-        console.print(Panel.fit(f"[bold green]✔ Clean[/bold green] — Checked [bold]{total_files}[/bold] file(s); " "no leftover comments, docstrings, or bare strings found.", border_style="green"))
+        console.print(
+            Panel.fit(
+                f"[bold green]✔ Clean[/bold green] — Checked [bold]{total_files}[/bold] file(s); "
+                "no leftover comments, docstrings, or bare strings found.",
+                border_style="green",
+            )
+        )
         return
 
-    summary = (f"[bold red]✘ Found {total_actionable} item(s)[/bold red] across " f"[bold]{files_with_issues}/{total_files}[/bold] file(s)\n" f"  • Comments:     [yellow]{total_comments}[/yellow]\n" f"  • Docstrings:   [magenta]{total_docstrings}[/magenta]\n" f"  • Bare strings: [red]{total_bare}[/red]")
+    summary = (
+        f"[bold red]✘ Found {total_actionable} item(s)[/bold red] across "
+        f"[bold]{files_with_issues}/{total_files}[/bold] file(s)\n"
+        f"  • Comments:     [yellow]{total_comments}[/yellow]\n"
+        f"  • Docstrings:   [magenta]{total_docstrings}[/magenta]\n"
+        f"  • Bare strings: [red]{total_bare}[/red]"
+    )
     if total_errors:
         summary += f"\n  • Parse errors: [bold red]{total_errors}[/bold red]"
     console.print(Panel.fit(summary, title="Audit Summary", border_style="red"))
@@ -346,7 +559,23 @@ def render_rich_reports(reports: Sequence[FileReport], console: Console, show_sp
 
 def emit_json(reports: Sequence[FileReport], show_special: bool) -> None:
     """Emit json."""
-    payload = {"files_checked": len(reports), "files_with_issues": sum(1 for r in reports if r.actionable_findings or r.errors), "total_issues": sum(len(r.actionable_findings) for r in reports), "results": [{"path": str(r.path), "errors": r.errors, "findings": [{"line": f.lineno, "col": f.col, "kind": f.kind.value, "scope": f.scope, "text": f.text} for f in (r.findings if show_special else r.actionable_findings)]} for r in reports if r.errors or (r.findings if show_special else r.actionable_findings)]}
+    payload = {
+        "files_checked": len(reports),
+        "files_with_issues": sum(1 for r in reports if r.actionable_findings or r.errors),
+        "total_issues": sum(len(r.actionable_findings) for r in reports),
+        "results": [
+            {
+                "path": str(r.path),
+                "errors": r.errors,
+                "findings": [
+                    {"line": f.lineno, "col": f.col, "kind": f.kind.value, "scope": f.scope, "text": f.text}
+                    for f in (r.findings if show_special else r.actionable_findings)
+                ],
+            }
+            for r in reports
+            if r.errors or (r.findings if show_special else r.actionable_findings)
+        ],
+    }
     print(json.dumps(payload, indent=2))
 
 
@@ -373,7 +602,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.allow_directives:
         allow_patterns.extend(DEFAULT_ALLOW_COMMENT_PATTERNS)
 
-    config = ScanConfig(ignore_comments=args.no_comments, ignore_docstrings=args.no_docstrings, ignore_bare_strings=args.no_bare_strings, ignore_module_docstrings=args.no_module_docstrings, allow_patterns=tuple(allow_patterns))
+    config = ScanConfig(
+        ignore_comments=args.no_comments,
+        ignore_docstrings=args.no_docstrings,
+        ignore_bare_strings=args.no_bare_strings,
+        ignore_module_docstrings=args.no_module_docstrings,
+        allow_patterns=tuple(allow_patterns),
+    )
 
     files = collect_python_files(args.inputs, skip_dirs=skip_dirs, exclude_globs=args.exclude)
     if not files:
@@ -386,7 +621,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     workers = max(1, args.workers)
     logger.info("Scanning {} file(s) with {} worker(s)", len(files), workers)
 
-    results = scan_all(files, config=config, workers=workers, show_progress=not (args.json_output or args.quiet), err_console=err_console)
+    results = scan_all(
+        files,
+        config=config,
+        workers=workers,
+        show_progress=not (args.json_output or args.quiet),
+        err_console=err_console,
+    )
     ordered_reports = [results[f] for f in files]
 
     for report in ordered_reports:

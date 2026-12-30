@@ -32,7 +32,9 @@ errors.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -49,10 +51,101 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 
 @dataclass
@@ -177,8 +270,34 @@ def dominant_eol(lines: Sequence[Line], fallback: str = "\n") -> str:
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 DIFF_GIT_RE = re.compile(r'^diff --git (?P<old>"[^"]*"|\S+) (?P<new>"[^"]*"|\S+)\s*$')
-HEADER_MARKERS: tuple[str, ...] = ("index ", "old mode ", "new mode ", "new file mode ", "deleted file mode ", "similarity index ", "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ", "Binary files ", "GIT binary patch", "literal ", "delta ")
-_ESCAPES: dict[str, str] = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "a": "\a", "\\": "\\", '"': '"'}
+HEADER_MARKERS: tuple[str, ...] = (
+    "index ",
+    "old mode ",
+    "new mode ",
+    "new file mode ",
+    "deleted file mode ",
+    "similarity index ",
+    "dissimilarity index ",
+    "rename from ",
+    "rename to ",
+    "copy from ",
+    "copy to ",
+    "Binary files ",
+    "GIT binary patch",
+    "literal ",
+    "delta ",
+)
+_ESCAPES: dict[str, str] = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "a": "\a",
+    "\\": "\\",
+    '"': '"',
+}
 
 
 def unquote_path(value: str) -> str:
@@ -263,7 +382,13 @@ def read_hunk(lines: list[str], index: int) -> tuple[Hunk, int]:
     if match is None:
         msg = f"unsupported hunk header: {lines[index]!r}"
         raise PatchError(msg)
-    hunk = Hunk(old_start=int(match.group(1)), old_count=int(match.group(2) or 1), new_start=int(match.group(3)), new_count=int(match.group(4) or 1), heading=match.group(5).strip())
+    hunk = Hunk(
+        old_start=int(match.group(1)),
+        old_count=int(match.group(2) or 1),
+        new_start=int(match.group(3)),
+        new_count=int(match.group(4) or 1),
+        heading=match.group(5).strip(),
+    )
     i = index + 1
     old_seen = new_seen = 0
     while i < len(lines) and (old_seen < hunk.old_count or new_seen < hunk.new_count):
@@ -353,7 +478,9 @@ def comparison_text(text: str, ignore_whitespace: bool) -> str:
     return text.strip() if ignore_whitespace else text
 
 
-def find_match(source: Sequence[Line], hunk: Hunk, hint: int, min_pos: int, ignore_whitespace: bool, max_offset: int) -> int | None:
+def find_match(
+    source: Sequence[Line], hunk: Hunk, hint: int, min_pos: int, ignore_whitespace: bool, max_offset: int
+) -> int | None:
     """Find where a hunk applies, allowing line-number offsets like git does."""
     old_lines = hunk.old_lines
     if not old_lines:
@@ -387,7 +514,14 @@ def find_match(source: Sequence[Line], hunk: Hunk, hint: int, min_pos: int, igno
     return None
 
 
-def apply_hunks(source: Sequence[Line], hunks: Sequence[Hunk], *, default_eol: str = "\n", ignore_whitespace: bool = False, max_offset: int = 0) -> list[Line]:
+def apply_hunks(
+    source: Sequence[Line],
+    hunks: Sequence[Hunk],
+    *,
+    default_eol: str = "\n",
+    ignore_whitespace: bool = False,
+    max_offset: int = 0,
+) -> list[Line]:
     """Apply all hunks of one file diff to ``source`` and return the new lines."""
     result: list[Line] = []
     pos = 0
@@ -396,7 +530,10 @@ def apply_hunks(source: Sequence[Line], hunks: Sequence[Hunk], *, default_eol: s
         hint = hunk.anchor + offset
         match = find_match(source, hunk, hint, pos, ignore_whitespace, max_offset)
         if match is None:
-            msg = f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} " f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file"
+            msg = (
+                f"hunk #{number} (@@ -{hunk.old_start},{hunk.old_count} "
+                f"+{hunk.new_start},{hunk.new_count} @@) does not match the source file"
+            )
             raise PatchError(msg)
         result.extend(source[pos:match])
         pos = match
@@ -441,7 +578,11 @@ def discover_patches(patch_dir: Path, patterns: Sequence[str]) -> list[Path]:
     """Discover patches (bare patterns match recursively)."""
     found: set[Path] = set()
     for pattern in patterns:
-        matches = patch_dir.rglob(pattern) if "/" not in pattern and "\\" not in pattern else patch_dir.glob(pattern)
+        matches = (
+            _scandir_glob(patch_dir, pattern, recursive=True)
+            if "/" not in pattern and "\\" not in pattern
+            else _scandir_glob(patch_dir, pattern)
+        )
         for path in matches:
             if path.is_file():
                 found.add(path)
@@ -472,8 +613,15 @@ def run(args: argparse.Namespace) -> int:
     if not source_dir.is_dir():
         print(f"error: source directory does not exist: {source_dir}", file=sys.stderr)
         return 2
-    explicit = [(path if path.is_absolute() else (path if path.is_file() else patch_dir / path)).resolve() for path in (Path(name) for name in getattr(args, "explicit_patches", []))]
-    patches = (sorted({p for p in explicit if p.is_file()}, key=lambda p : p.name) if explicit else discover_patches(patch_dir, args.patches))
+    explicit = [
+        (path if path.is_absolute() else (path if path.is_file() else patch_dir / path)).resolve()
+        for path in (Path(name) for name in getattr(args, "explicit_patches", []))
+    ]
+    patches = (
+        sorted({p for p in explicit if p.is_file()}, key=lambda p: p.name)
+        if explicit
+        else discover_patches(patch_dir, args.patches)
+    )
     if not patches:
         if explicit:
             print(f"error: patch file(s) not found: {', '.join(map(str, explicit))}", file=sys.stderr)
@@ -552,7 +700,13 @@ def run(args: argparse.Namespace) -> int:
                 result = list(source_lines)
             else:
                 try:
-                    result = apply_hunks(source_lines, diff.hunks, default_eol=dominant_eol(source_lines, patch_eol), ignore_whitespace=args.ignore_whitespace, max_offset=args.max_offset)
+                    result = apply_hunks(
+                        source_lines,
+                        diff.hunks,
+                        default_eol=dominant_eol(source_lines, patch_eol),
+                        ignore_whitespace=args.ignore_whitespace,
+                        max_offset=args.max_offset,
+                    )
                 except PatchError as exc:
                     stats.failed += 1
                     print(f"  FAIL  [{patch.name}] {target}: {exc}", file=sys.stderr)
@@ -577,9 +731,18 @@ def run(args: argparse.Namespace) -> int:
             if per_patch and wrote_here:
                 stats.per_patch_copies += 1
     if not args.quiet:
-        print(f"Patches: {stats.patches} | applied: {stats.applied} file(s) " f"({stats.written} written to {output_dir}) | " f"skipped missing: {stats.missing} | skipped other: {stats.skipped} | " f"failed: {stats.failed}")
+        print(
+            f"Patches: {stats.patches} | applied: {stats.applied} file(s) "
+            f"({stats.written} written to {output_dir}) | "
+            f"skipped missing: {stats.missing} | skipped other: {stats.skipped} | "
+            f"failed: {stats.failed}"
+        )
         if stats.per_patch_copies:
-            print(f"Note: {stats.per_patch_copies} result(s) also saved per patch under " f"{output_dir}/<patch-name>/ (several patches touch the same path); " f"the flat copy holds the last successfully applied patch.")
+            print(
+                f"Note: {stats.per_patch_copies} result(s) also saved per patch under "
+                f"{output_dir}/<patch-name>/ (several patches touch the same path); "
+                f"the flat copy holds the last successfully applied patch."
+            )
     if stats.failed and args.strict:
         return 1
     return 0
@@ -587,19 +750,67 @@ def run(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
-    parser = argparse.ArgumentParser(description="Apply .patch files to the corresponding source files, " "writing the patched results into an output directory.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog="By default: patches and sources are in the current directory, " "results go to ./output, and sections for missing files are skipped.")
-    parser.add_argument("patch_files", nargs="*", metavar="PATCH", help="optional explicit patch file(s); by default all *.patch/*.diff in the patch directory are used")
-    parser.add_argument("-p", "--patches", action="append", metavar="GLOB", help="glob(s) for patch files (default: *.patch and *.diff); repeatable")
-    parser.add_argument("-P", "--patch-dir", default=".", metavar="DIR", help="directory holding patch files (default: .)")
-    parser.add_argument("-s", "--source-dir", default=".", metavar="DIR", help="directory holding the source files (default: .)")
-    parser.add_argument("-o", "--output-dir", default="output", metavar="DIR", help="directory for the results (default: output)")
-    parser.add_argument("-l", "--layout", choices=("auto", "flat", "by-patch"), default="auto", help="flat: output/<path>; by-patch: output/<patch>/<path>; " "auto: flat, plus per-patch copies for paths appearing " "in more than one patch (default)")
-    parser.add_argument("-n", "--new-files", choices=("skip", "create"), default="skip", help="what to do with '--- /dev/null' sections: skip them (default) or create the file from the patch")
-    parser.add_argument("-m", "--max-offset", type=int, default=0, metavar="N", help="max line offset when locating a hunk (0 = search whole file)")
-    parser.add_argument("-i", "--ignore-whitespace", action="store_true", help="match hunk context ignoring surrounding whitespace")
+    parser = argparse.ArgumentParser(
+        description="Apply .patch files to the corresponding source files, "
+        "writing the patched results into an output directory.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="By default: patches and sources are in the current directory, "
+        "results go to ./output, and sections for missing files are skipped.",
+    )
+    parser.add_argument(
+        "patch_files",
+        nargs="*",
+        metavar="PATCH",
+        help="optional explicit patch file(s); by default all *.patch/*.diff in the patch directory are used",
+    )
+    parser.add_argument(
+        "-p",
+        "--patches",
+        action="append",
+        metavar="GLOB",
+        help="glob(s) for patch files (default: *.patch and *.diff); repeatable",
+    )
+    parser.add_argument(
+        "-P", "--patch-dir", default=".", metavar="DIR", help="directory holding patch files (default: .)"
+    )
+    parser.add_argument(
+        "-s", "--source-dir", default=".", metavar="DIR", help="directory holding the source files (default: .)"
+    )
+    parser.add_argument(
+        "-o", "--output-dir", default="output", metavar="DIR", help="directory for the results (default: output)"
+    )
+    parser.add_argument(
+        "-l",
+        "--layout",
+        choices=("auto", "flat", "by-patch"),
+        default="auto",
+        help="flat: output/<path>; by-patch: output/<patch>/<path>; "
+        "auto: flat, plus per-patch copies for paths appearing "
+        "in more than one patch (default)",
+    )
+    parser.add_argument(
+        "-n",
+        "--new-files",
+        choices=("skip", "create"),
+        default="skip",
+        help="what to do with '--- /dev/null' sections: skip them (default) or create the file from the patch",
+    )
+    parser.add_argument(
+        "-m",
+        "--max-offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="max line offset when locating a hunk (0 = search whole file)",
+    )
+    parser.add_argument(
+        "-i", "--ignore-whitespace", action="store_true", help="match hunk context ignoring surrounding whitespace"
+    )
     parser.add_argument("-c", "--clean", action="store_true", help="empty the output directory before writing")
     parser.add_argument("-d", "--dry-run", action="store_true", help="check patches without writing anything")
-    parser.add_argument("-S", "--strict", action="store_true", help="exit with status 1 if any section could not be applied")
+    parser.add_argument(
+        "-S", "--strict", action="store_true", help="exit with status 1 if any section could not be applied"
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="print every file section")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress the summary")
     return parser
@@ -614,7 +825,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in args.patch_files:
         path = Path(name)
         if path.is_dir():
-            patch_names.extend(str(p) for p in sorted(path.rglob("*")) if p.is_file() and p.suffix.lower() in patch_exts)
+            patch_names.extend(
+                str(p)
+                for p in sorted(_scandir_glob(path, "*", recursive=True))
+                if p.is_file() and p.suffix.lower() in patch_exts
+            )
         else:
             patch_names.append(name)
     args.explicit_patches = [name for name in patch_names if Path(name).suffix.lower() in patch_exts]

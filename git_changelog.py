@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 
 
-# fmt: off
+
 
 __all__: list[str] = ["ApiChange", "ApiSnapshot", "Audience", "Category", "Change", "Commit", "GitError", "PullRequest", "PullRequestFetcher", "ReleaseNotes", "RevRange", "Version", "app", "build_release_notes", "diff_api", "extract_api", "extract_migration_section", "insert_into_changelog", "main", "parse_commit", "parse_version", "render_json", "render_markdown", "resolve_range", "snapshot_api"]
 

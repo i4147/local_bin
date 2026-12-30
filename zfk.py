@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 
-# fmt: off
+
 
 VERSION: str = "2.0.0"
 STATE_DIR_NAME: str = ".cache"

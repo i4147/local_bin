@@ -9,9 +9,11 @@ No subprocess / os.system is used.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass
 from enum import IntEnum
+from fnmatch import translate
 import glob
 import html
 import html.parser
@@ -45,12 +47,104 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     from loguru import logger
 except ImportError as _exc:
-    sys.stderr.write("glow.py: 'loguru' is required. Install dependencies with:\n" "  pip install loguru rich markdown-it-py markdownify beautifulsoup4 " "linkify-it-py pygments\n" "or run with:  uv run glow.py --help\n")
+    sys.stderr.write(
+        "glow.py: 'loguru' is required. Install dependencies with:\n"
+        "  pip install loguru rich markdown-it-py markdownify beautifulsoup4 "
+        "linkify-it-py pygments\n"
+        "or run with:  uv run glow.py --help\n"
+    )
     raise SystemExit(3) from _exc
 
 if sys.platform != "win32":
@@ -240,7 +334,15 @@ class Dependency:
     required: bool
 
 
-DEPENDENCIES: Final[tuple[Dependency, ...]] = (Dependency("loguru", "loguru", "error logging", True), Dependency("rich", "rich", "primary terminal Markdown renderer", False), Dependency("markdown-it-py", "markdown_it", "CommonMark -> HTML backend", False), Dependency("linkify-it-py", "linkify_it", "autolinks in HTML output", False), Dependency("markdownify", "markdownify", "HTML -> Markdown backend", False), Dependency("beautifulsoup4", "bs4", "HTML cleaning / fallback converter", False), Dependency("pygments", "pygments", "code-block highlighting in rich", False))
+DEPENDENCIES: Final[tuple[Dependency, ...]] = (
+    Dependency("loguru", "loguru", "error logging", True),
+    Dependency("rich", "rich", "primary terminal Markdown renderer", False),
+    Dependency("markdown-it-py", "markdown_it", "CommonMark -> HTML backend", False),
+    Dependency("linkify-it-py", "linkify_it", "autolinks in HTML output", False),
+    Dependency("markdownify", "markdownify", "HTML -> Markdown backend", False),
+    Dependency("beautifulsoup4", "bs4", "HTML cleaning / fallback converter", False),
+    Dependency("pygments", "pygments", "code-block highlighting in rich", False),
+)
 
 
 def has_module(name: str) -> bool:
@@ -345,8 +447,36 @@ class Palette:
     dim: str
 
 
-DARK_PALETTE: Final = Palette(h1="38;5;111", h2="38;5;114", heading="38;5;183", code_fg="38;5;147", code_bg="48;5;236", link="38;5;110", quote="38;5;244", bullet="38;5;215", rule="38;5;240", table="38;5;109", image="38;5;176", strike="38;5;244", dim="38;5;244")
-LIGHT_PALETTE: Final = Palette(h1="38;5;19", h2="38;5;22", heading="38;5;54", code_fg="38;5;52", code_bg="48;5;254", link="38;5;25", quote="38;5;242", bullet="38;5;94", rule="38;5;247", table="38;5;24", image="38;5;90", strike="38;5;242", dim="38;5;242")
+DARK_PALETTE: Final = Palette(
+    h1="38;5;111",
+    h2="38;5;114",
+    heading="38;5;183",
+    code_fg="38;5;147",
+    code_bg="48;5;236",
+    link="38;5;110",
+    quote="38;5;244",
+    bullet="38;5;215",
+    rule="38;5;240",
+    table="38;5;109",
+    image="38;5;176",
+    strike="38;5;244",
+    dim="38;5;244",
+)
+LIGHT_PALETTE: Final = Palette(
+    h1="38;5;19",
+    h2="38;5;22",
+    heading="38;5;54",
+    code_fg="38;5;52",
+    code_bg="48;5;254",
+    link="38;5;25",
+    quote="38;5;242",
+    bullet="38;5;94",
+    rule="38;5;247",
+    table="38;5;24",
+    image="38;5;90",
+    strike="38;5;242",
+    dim="38;5;242",
+)
 MONO_PALETTE: Final = Palette("", "", "", "", "", "", "", "", "", "", "", "", "")
 
 
@@ -389,7 +519,12 @@ def clamp_width(value: int) -> int:
 
 def bootstrap_logging() -> None:
     logger.remove()
-    logger.add(sys.stderr, level="WARNING", colorize=sys.stderr.isatty(), format="<level>{level: <8}</level> | <level>{message}</level>")
+    logger.add(
+        sys.stderr,
+        level="WARNING",
+        colorize=sys.stderr.isatty(),
+        format="<level>{level: <8}</level> | <level>{message}</level>",
+    )
 
 
 def configure_logging(opts: Options) -> None:
@@ -397,11 +532,23 @@ def configure_logging(opts: Options) -> None:
 
     logger.remove()
     level = "DEBUG" if opts.verbose else "WARNING"
-    logger.add(sys.stderr, level=level, colorize=opts.log_colorize, format=("<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>"))
+    logger.add(
+        sys.stderr,
+        level=level,
+        colorize=opts.log_colorize,
+        format=("<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>"),
+    )
     if opts.log_file is not None:
         try:
             opts.log_file.parent.mkdir(parents=True, exist_ok=True)
-            logger.add(str(opts.log_file), level="DEBUG", rotation="5 MB", retention=3, encoding="utf-8", format=("{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} | {message}"))
+            logger.add(
+                str(opts.log_file),
+                level="DEBUG",
+                rotation="5 MB",
+                retention=3,
+                encoding="utf-8",
+                format=("{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} | {message}"),
+            )
         except OSError as exc:
             msg = f"cannot open log file {opts.log_file}: {exc}"
             raise InputError(msg) from exc
@@ -555,8 +702,12 @@ class HtmlBlock:
 Block: TypeAlias = Heading | Paragraph | CodeBlock | QuoteBlock | ListBlock | TableBlock | RuleBlock | HtmlBlock
 LinkRef: TypeAlias = tuple[str, str | None]
 
-_REF_RE: Final = re.compile(r"^ {0,3}\[(?P<label>[^\]]+)\]:\s*<?(?P<url>[^>\s]+)>?" r"(?:\s+(?:\"(?P<t1>.*?)\"|'(?P<t2>.*?)'|\((?P<t3>.*?)\)))?\s*$")
-_INLINE_RE: Final = re.compile(r"""
+_REF_RE: Final = re.compile(
+    r"^ {0,3}\[(?P<label>[^\]]+)\]:\s*<?(?P<url>[^>\s]+)>?"
+    r"(?:\s+(?:\"(?P<t1>.*?)\"|'(?P<t2>.*?)'|\((?P<t3>.*?)\)))?\s*$"
+)
+_INLINE_RE: Final = re.compile(
+    r"""
       (?P<escape>\\[\\`*_{}\[\]()#+\-.!>~|/])
     | (?P<code>(?P<fence>`+)(?P<codebody>.*?)(?P=fence))
     | (?P<hard>[ ]{2,}\n|\\\n)
@@ -570,7 +721,9 @@ _INLINE_RE: Final = re.compile(r"""
     | (?P<strike>~~(?P<stbody>.+?)~~)
     | (?P<emph>\*(?P<ebody>[^*\n]+?)\*|_(?P<ebody2>[^_\n]+?)_)
     | (?P<entity>&(?:\#\d+|\#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);)
-    """, re.VERBOSE | re.DOTALL)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
 _FENCE_RE: Final = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<lang>[^`\n]*)$")
 _FENCE_CLOSE_RE: Final = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})\s*$")
@@ -578,10 +731,17 @@ _ATX_RE: Final = re.compile(r"^ {0,3}(?P<hashes>#{1,6})(?:\s+(?P<text>.*?))?\s*$
 _SETEXT_RE: Final = re.compile(r"^ {0,3}(?P<underline>=+|-+)\s*$")
 _HR_RE: Final = re.compile(r"^ {0,3}(?P<char>\*|-|_)(?:\s*(?P=char)){2,}\s*$")
 _QUOTE_RE: Final = re.compile(r"^ {0,3}>[ ]?(?P<content>.*)$")
-_LIST_RE: Final = re.compile(r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])" r"(?P<space>[ \t]+)(?P<content>.*)$")
+_LIST_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]{0,12})(?P<marker>(?P<num>\d{1,9})[.)]|[-+*])" r"(?P<space>[ \t]+)(?P<content>.*)$"
+)
 _TASK_RE: Final = re.compile(r"^\[(?P<x>[ xX])\]\s*(?P<rest>.*)$")
 _TABLE_DELIM_RE: Final = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$")
-_HTML_BLOCK_RE: Final = re.compile(r"^ {0,3}<(?:/?(?:div|table|pre|p|h[1-6]|ul|ol|li|blockquote|section|" r"article|header|footer|main|aside|hr|br|img|figure|details|summary|" r"script|style|head|body|html|!--)\b)", re.IGNORECASE)
+_HTML_BLOCK_RE: Final = re.compile(
+    r"^ {0,3}<(?:/?(?:div|table|pre|p|h[1-6]|ul|ol|li|blockquote|section|"
+    r"article|header|footer|main|aside|hr|br|img|figure|details|summary|"
+    r"script|style|head|body|html|!--)\b)",
+    re.IGNORECASE,
+)
 
 
 def normalise_label(label: str) -> str:
@@ -716,10 +876,22 @@ def _paragraph_line(line: str) -> str:
 def _starts_block(line: str, next_line: str) -> bool:
     if not line.strip():
         return False
-    return bool(_FENCE_RE.match(line) or _ATX_RE.match(line) or _HR_RE.match(line) or _SETEXT_RE.match(line) or _QUOTE_RE.match(line) or _LIST_RE.match(line) or _REF_RE.match(line) or _HTML_BLOCK_RE.match(line) or (_TABLE_DELIM_RE.match(next_line) and "|" in line))
+    return bool(
+        _FENCE_RE.match(line)
+        or _ATX_RE.match(line)
+        or _HR_RE.match(line)
+        or _SETEXT_RE.match(line)
+        or _QUOTE_RE.match(line)
+        or _LIST_RE.match(line)
+        or _REF_RE.match(line)
+        or _HTML_BLOCK_RE.match(line)
+        or (_TABLE_DELIM_RE.match(next_line) and "|" in line)
+    )
 
 
-def parse_list(lines: Sequence[str], start: int, refs: Mapping[str, LinkRef], *, allow_html: bool) -> tuple[ListBlock, int]:
+def parse_list(
+    lines: Sequence[str], start: int, refs: Mapping[str, LinkRef], *, allow_html: bool
+) -> tuple[ListBlock, int]:
     "Parse list."
     first = _LIST_RE.match(lines[start])
     assert first is not None
@@ -780,7 +952,9 @@ def parse_list(lines: Sequence[str], start: int, refs: Mapping[str, LinkRef], *,
     return ListBlock(ordered, start_num, tuple(items)), i
 
 
-def parse_table(lines: Sequence[str], start: int, refs: Mapping[str, LinkRef], *, allow_html: bool) -> tuple[TableBlock, int]:
+def parse_table(
+    lines: Sequence[str], start: int, refs: Mapping[str, LinkRef], *, allow_html: bool
+) -> tuple[TableBlock, int]:
     "Parse table."
     header_cells = _split_table_row(lines[start])
     delim_cells = _split_table_row(lines[start + 1])
@@ -921,7 +1095,9 @@ def _merge_lines(target: list[StyledLine], extra: list[StyledLine]) -> None:
         target.append(line)
 
 
-def inline_to_lines(nodes: Iterable[InlineNode], base: SgrCodes, pal: Palette, *, show_links: bool, allow_html: bool) -> list[StyledLine]:
+def inline_to_lines(
+    nodes: Iterable[InlineNode], base: SgrCodes, pal: Palette, *, show_links: bool, allow_html: bool
+) -> list[StyledLine]:
     result: list[StyledLine] = [[]]
     for node in nodes:
         if isinstance(node, Text):
@@ -930,9 +1106,13 @@ def inline_to_lines(nodes: Iterable[InlineNode], base: SgrCodes, pal: Palette, *
             codes = base + tuple(c for c in (pal.code_fg, pal.code_bg, "1") if c)
             result[-1].append(Segment(f" {node.text} ", codes))
         elif isinstance(node, Strong):
-            _merge_lines(result, inline_to_lines(node.body, base + ("1",), pal, show_links=show_links, allow_html=allow_html))
+            _merge_lines(
+                result, inline_to_lines(node.body, base + ("1",), pal, show_links=show_links, allow_html=allow_html)
+            )
         elif isinstance(node, Emph):
-            _merge_lines(result, inline_to_lines(node.body, base + ("3",), pal, show_links=show_links, allow_html=allow_html))
+            _merge_lines(
+                result, inline_to_lines(node.body, base + ("3",), pal, show_links=show_links, allow_html=allow_html)
+            )
         elif isinstance(node, Strike):
             codes = base + tuple(c for c in (pal.strike, "9") if c)
             _merge_lines(result, inline_to_lines(node.body, codes, pal, show_links=show_links, allow_html=allow_html))
@@ -1112,7 +1292,9 @@ class BuiltinRenderer:
         return out
 
     def _quote(self, block: QuoteBlock) -> list[str]:
-        inner = BuiltinRenderer(width=max(1, self.width - 2), pal=self.pal, color=self.color, opts=self.opts).render(block.blocks)
+        inner = BuiltinRenderer(width=max(1, self.width - 2), pal=self.pal, color=self.color, opts=self.opts).render(
+            block.blocks
+        )
         prefix = ansi(tuple(c for c in (self.pal.quote,) if c), "│ ", enabled=self.color)
         return [prefix + line for line in inner]
 
@@ -1129,7 +1311,9 @@ class BuiltinRenderer:
             else:
                 marker = "• "
             mw = len(marker)
-            inner = BuiltinRenderer(width=max(1, self.width - mw), pal=self.pal, color=self.color, opts=self.opts).render(item.blocks)
+            inner = BuiltinRenderer(
+                width=max(1, self.width - mw), pal=self.pal, color=self.color, opts=self.opts
+            ).render(item.blocks)
             while inner and not strip_ansi(inner[-1]).strip():
                 inner.pop()
             for pos, line in enumerate(inner):
@@ -1157,7 +1341,10 @@ class BuiltinRenderer:
             return " ".join(strip_ansi(segments_to_ansi(line, color=False)) for line in self._inline(nodes)).strip()
 
         def cell_ansi(nodes: Iterable[InlineNode], codes: SgrCodes) -> str:
-            return " ".join(segments_to_ansi([Segment(seg.text, codes + seg.codes) for seg in line], color=self.color) for line in self._inline(nodes)).strip()
+            return " ".join(
+                segments_to_ansi([Segment(seg.text, codes + seg.codes) for seg in line], color=self.color)
+                for line in self._inline(nodes)
+            ).strip()
 
         widths = [len(cell_text(h)) for h in block.headers]
         for row in block.rows:
@@ -1205,7 +1392,9 @@ class BuiltinRenderer:
 
 def render_markdown_builtin(text: str, opts: Options) -> str:
     "Render markdown builtin."
-    renderer = BuiltinRenderer(width=resolve_width(opts, text), pal=get_palette(opts.theme), color=resolve_color(opts), opts=opts)
+    renderer = BuiltinRenderer(
+        width=resolve_width(opts, text), pal=get_palette(opts.theme), color=resolve_color(opts), opts=opts
+    )
     blocks = parse_markdown(text, allow_html=opts.allow_html)
     return "\n".join(renderer.render(blocks))
 
@@ -1321,7 +1510,14 @@ def _table_to_html(block: TableBlock, *, allow_html: bool) -> str:
 
     aligns = block.aligns
     head = "\n".join(th(cell, aligns[i] if i < len(aligns) else "none") for i, cell in enumerate(block.headers))
-    rows = "\n".join("<tr>\n" + "\n".join(td(cell, aligns[i] if i < len(aligns) else "none") for i, cell in enumerate(row[:len(block.headers)])) + "\n</tr>" for row in block.rows)
+    rows = "\n".join(
+        "<tr>\n"
+        + "\n".join(
+            td(cell, aligns[i] if i < len(aligns) else "none") for i, cell in enumerate(row[: len(block.headers)])
+        )
+        + "\n</tr>"
+        for row in block.rows
+    )
     return "<table>\n<thead>\n<tr>\n" + head + "\n</tr>\n</thead>\n<tbody>\n" + rows + "\n</tbody>\n</table>"
 
 
@@ -1338,11 +1534,16 @@ def _taskify_html(fragment: str) -> str:
 def markdown_to_html(text: str, opts: Options) -> str:
 
     if opts.allow_html:
-        logger.warning("--allow-html is on: raw HTML (including scripts) is passed through " "unsanitised; only use it with trusted input")
+        logger.warning(
+            "--allow-html is on: raw HTML (including scripts) is passed through "
+            "unsanitised; only use it with trusted input"
+        )
     if has_module("markdown_it"):
         try:
-
-            md = MarkdownIt("commonmark", {"html": opts.allow_html, "linkify": has_module("linkify_it"), "typographer": True, "breaks": False})
+            md = MarkdownIt(
+                "commonmark",
+                {"html": opts.allow_html, "linkify": has_module("linkify_it"), "typographer": True, "breaks": False},
+            )
             for rule in ("table", "strikethrough", "linkify"):
                 with contextlib.suppress(ValueError, KeyError):
                     md.enable(rule)
@@ -1360,7 +1561,34 @@ def markdown_to_html(text: str, opts: Options) -> str:
 
 
 _SKIP_TAGS: Final = frozenset({"script", "style", "head", "noscript", "iframe", "svg", "canvas", "template"})
-_HTML_BLOCK_TAGS: Final = frozenset({"p", "div", "section", "article", "header", "footer", "main", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "table", "tr", "hr", "figure", "figcaption", "details", "summary"})
+_HTML_BLOCK_TAGS: Final = frozenset({
+    "p",
+    "div",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "main",
+    "aside",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "table",
+    "tr",
+    "hr",
+    "figure",
+    "figcaption",
+    "details",
+    "summary",
+})
 
 
 def clean_html(text: str) -> tuple[str, str]:
@@ -1371,7 +1599,6 @@ def clean_html(text: str) -> tuple[str, str]:
         title = html.unescape(TAG_RE.sub("", tm.group(1))).strip()
     if has_module("bs4"):
         try:
-
             soup = BeautifulSoup(text, "html.parser")
             for node in soup.find_all(string=lambda s: isinstance(s, (Comment, Doctype))):
                 node.extract()
@@ -1390,7 +1617,12 @@ def clean_html(text: str) -> tuple[str, str]:
             return html_out, title
         except Exception as exc:
             logger.debug("BeautifulSoup cleaning failed: {}", exc)
-    cleaned = re.sub(r"<(script|style|head|noscript|iframe|svg|canvas|template)\b[^>]*>.*?</\1>", "", text, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(
+        r"<(script|style|head|noscript|iframe|svg|canvas|template)\b[^>]*>.*?</\1>",
+        "",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
     cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
     return cleaned, title
 
@@ -1410,7 +1642,21 @@ def _code_language(pre: Any) -> str:
 
 def html_to_markdown_markdownify(cleaned: str, opts: Options) -> str:
 
-    result: str = markdownify(cleaned, heading_style="ATX", bullets="-", strong_em_symbol="*", autolinks=True, default_title=False, strip_pre="strip", code_language_callback=_code_language, escape_asterisks=True, escape_underscores=True, wrap=opts.width > 0, wrap_width=resolve_width(opts), table_infer_header=True)
+    result: str = markdownify(
+        cleaned,
+        heading_style="ATX",
+        bullets="-",
+        strong_em_symbol="*",
+        autolinks=True,
+        default_title=False,
+        strip_pre="strip",
+        code_language_callback=_code_language,
+        escape_asterisks=True,
+        escape_underscores=True,
+        wrap=opts.width > 0,
+        wrap_width=resolve_width(opts),
+        table_infer_header=True,
+    )
     return result
 
 
@@ -1626,7 +1872,9 @@ def html_to_markdown(text: str, opts: Options) -> str:
             backend = "stdlib"
             result = html_to_markdown_plain(cleaned)
     except Exception as exc:
-        logger.opt(exception=opts.verbose).warning("HTML -> Markdown ({}) failed: {}; using simple fallback", backend, exc)
+        logger.opt(exception=opts.verbose).warning(
+            "HTML -> Markdown ({}) failed: {}; using simple fallback", backend, exc
+        )
         try:
             result = html_to_markdown_plain(cleaned)
         except Exception as inner:
@@ -1672,8 +1920,20 @@ def render_with_rich(text: str, opts: Options) -> str:
     code_theme = "monokai" if opts.theme != "light" else "default"
     theme = Theme({"markdown.h1": "bold", "markdown.h2": "bold", "markdown.code": "bold", "markdown.link": "underline"})
     buf = io.StringIO()
-    console = Console(file=buf, width=width, force_terminal=color, color_system="truecolor" if color else None, no_color=opts.theme == "mono", theme=theme, highlight=False, soft_wrap=opts.no_wrap)
-    console.print(Markdown(text, code_theme=code_theme, hyperlinks=opts.show_links and color, inline_code_theme=code_theme), soft_wrap=opts.no_wrap)
+    console = Console(
+        file=buf,
+        width=width,
+        force_terminal=color,
+        color_system="truecolor" if color else None,
+        no_color=opts.theme == "mono",
+        theme=theme,
+        highlight=False,
+        soft_wrap=opts.no_wrap,
+    )
+    console.print(
+        Markdown(text, code_theme=code_theme, hyperlinks=opts.show_links and color, inline_code_theme=code_theme),
+        soft_wrap=opts.no_wrap,
+    )
     return buf.getvalue().rstrip("\n")
 
 
@@ -1748,7 +2008,9 @@ def expand_sources(patterns: Sequence[str]) -> list[Source]:
             continue
         path = Path(pattern).expanduser()
         if path.is_dir():
-            files = sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in DOC_EXTS)
+            files = sorted(
+                p for p in _scandir_glob(path, "*", recursive=True) if p.is_file() and p.suffix.lower() in DOC_EXTS
+            )
             if not files:
                 msg = f"no Markdown/HTML files in directory: {path}"
                 raise InputError(msg)
@@ -1878,7 +2140,6 @@ def load_documents(opts: Options) -> list[Document]:
 def html_body_fragment(text: str) -> str:
     if has_module("bs4"):
         try:
-
             soup = BeautifulSoup(text, "html.parser")
             if soup.body:
                 return "".join(str(child) for child in soup.body.contents)
@@ -1915,7 +2176,12 @@ def run_to_html(docs: Sequence[Document], opts: Options) -> str:
         return standalone_html(fragments, opts)
     if len(fragments) == 1:
         return fragments[0][1].rstrip() + "\n"
-    return ('\n\n<hr class="doc-separator">\n\n'.join(f"<!-- {html.escape(title)} -->\n\n{fragment.strip()}" for title, fragment in fragments) + "\n")
+    return (
+        '\n\n<hr class="doc-separator">\n\n'.join(
+            f"<!-- {html.escape(title)} -->\n\n{fragment.strip()}" for title, fragment in fragments
+        )
+        + "\n"
+    )
 
 
 def run_to_markdown(docs: Sequence[Document], opts: Options) -> str:
@@ -2193,13 +2459,28 @@ def write_output(text: str, opts: Options) -> None:
 def print_doctor(opts: Options) -> None:
     "Print doctor."
 
-    rows: list[tuple[str, str, str]] = [("glow.py", VERSION, ""), ("Python", platform.python_version(), ">=3.12 required"), ("platform", platform.platform(), ""), ("terminal", f"{shutil.get_terminal_size((DEFAULT_WIDTH, 24)).columns}x{shutil.get_terminal_size((DEFAULT_WIDTH, 24)).lines}", "")]
+    rows: list[tuple[str, str, str]] = [
+        ("glow.py", VERSION, ""),
+        ("Python", platform.python_version(), ">=3.12 required"),
+        ("platform", platform.platform(), ""),
+        (
+            "terminal",
+            f"{shutil.get_terminal_size((DEFAULT_WIDTH, 24)).columns}x{shutil.get_terminal_size((DEFAULT_WIDTH, 24)).lines}",
+            "",
+        ),
+    ]
     for dep in DEPENDENCIES:
         ok = has_module(dep.import_name)
         version = module_version(dep.distribution) if ok else "missing"
         role = dep.purpose + (" (required)" if dep.required else " (optional)")
         rows.append((dep.distribution, version, role))
-    rows += [("render backend", resolve_backend(opts), "live"), ("color", f"{opts.color} -> {resolve_color(opts)}", "live"), ("width", str(resolve_width(opts)), "live"), ("md -> html", "markdown-it-py" if has_module("markdown_it") else "builtin", ""), ("html -> md", "markdownify" if has_module("markdownify") else "bs4" if has_module("bs4") else "stdlib", "")]
+    rows += [
+        ("render backend", resolve_backend(opts), "live"),
+        ("color", f"{opts.color} -> {resolve_color(opts)}", "live"),
+        ("width", str(resolve_width(opts)), "live"),
+        ("md -> html", "markdown-it-py" if has_module("markdown_it") else "builtin", ""),
+        ("html -> md", "markdownify" if has_module("markdownify") else "bs4" if has_module("bs4") else "stdlib", ""),
+    ]
     name_w = max(len(r[0]) for r in rows)
     ver_w = max(len(r[1]) for r in rows)
     print(f"{'component':<{name_w}}  {'version':<{ver_w}}  note")
@@ -2215,38 +2496,129 @@ class GlowArgumentParser(argparse.ArgumentParser):
 
 def build_parser() -> GlowArgumentParser:
     "Build parser."
-    parser = GlowArgumentParser(prog=APP_NAME, description=("Render Markdown in your terminal, page through it, and convert " "between Markdown and HTML.  No subprocess / os.system is used."), epilog=("examples:\n" "  glow.py README.md\n" "  glow.py -p docs/                 browse page by page\n" "  glow.py --to-html README.md -o README.html --standalone\n" "  glow.py --to-markdown page.html -o page.md\n" "  curl-less: glow.py https://example.com/README.md -p\n"), formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = GlowArgumentParser(
+        prog=APP_NAME,
+        description=(
+            "Render Markdown in your terminal, page through it, and convert "
+            "between Markdown and HTML.  No subprocess / os.system is used."
+        ),
+        epilog=(
+            "examples:\n"
+            "  glow.py README.md\n"
+            "  glow.py -p docs/                 browse page by page\n"
+            "  glow.py --to-html README.md -o README.html --standalone\n"
+            "  glow.py --to-markdown page.html -o page.md\n"
+            "  curl-less: glow.py https://example.com/README.md -p\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")
-    parser.add_argument("-p", "--pager", action="store_true", help="browse the output page by page (in-process pager, like less)")
+    parser.add_argument(
+        "-p", "--pager", action="store_true", help="browse the output page by page (in-process pager, like less)"
+    )
 
     convert = parser.add_mutually_exclusive_group()
-    convert.add_argument("-t", "--to-html", "-m", "--md2html", dest="to_html", action="store_true", help="convert Markdown input to HTML")
-    convert.add_argument("-T", "--to-markdown", "--html2md", dest="to_markdown", action="store_true", help="convert HTML input to Markdown")
-    parser.add_argument("-i", "--input-format", choices=("auto", "markdown", "html"), default="auto", help="force the input format (default: auto-detect)")
-    parser.add_argument("-s", "--standalone", action="store_true", help="with --to-html: emit a complete self-contained HTML document")
+    convert.add_argument(
+        "-t", "--to-html", "-m", "--md2html", dest="to_html", action="store_true", help="convert Markdown input to HTML"
+    )
+    convert.add_argument(
+        "-T",
+        "--to-markdown",
+        "--html2md",
+        dest="to_markdown",
+        action="store_true",
+        help="convert HTML input to Markdown",
+    )
+    parser.add_argument(
+        "-i",
+        "--input-format",
+        choices=("auto", "markdown", "html"),
+        default="auto",
+        help="force the input format (default: auto-detect)",
+    )
+    parser.add_argument(
+        "-s", "--standalone", action="store_true", help="with --to-html: emit a complete self-contained HTML document"
+    )
     parser.add_argument("-I", "--title", default=None, help="document title for --standalone HTML")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="write to FILE instead of stdout ('-' = stdout)")
+    parser.add_argument(
+        "-o", "--output", type=Path, default=None, help="write to FILE instead of stdout ('-' = stdout)"
+    )
 
     look = parser.add_argument_group("appearance")
-    look.add_argument("-w", "--width", type=int, default=0, metavar="COLS", help=f"render width (default: terminal width, {MIN_WIDTH}-{MAX_WIDTH})")
+    look.add_argument(
+        "-w",
+        "--width",
+        type=int,
+        default=0,
+        metavar="COLS",
+        help=f"render width (default: terminal width, {MIN_WIDTH}-{MAX_WIDTH})",
+    )
     look.add_argument("-n", "--no-wrap", action="store_true", help="do not wrap long lines")
-    look.add_argument("-c", "--color", choices=("auto", "always", "never"), default="auto", help="ANSI colour policy (default: auto)")
-    look.add_argument("-H", "--theme", choices=("dark", "light", "mono"), default="dark", help="colour theme (default: dark)")
-    look.add_argument("-b", "--backend", choices=("auto", "rich", "builtin"), default="auto", help="renderer backend (default: auto)")
-    look.add_argument("-S", "--show-links", action=argparse.BooleanOptionalAction, default=False, help="show link/image URLs and enable OSC-8 hyperlinks")
-    look.add_argument("-r", "--raw-html", action="store_true", help="show raw HTML blocks instead of their text in the builtin renderer")
+    look.add_argument(
+        "-c", "--color", choices=("auto", "always", "never"), default="auto", help="ANSI colour policy (default: auto)"
+    )
+    look.add_argument(
+        "-H", "--theme", choices=("dark", "light", "mono"), default="dark", help="colour theme (default: dark)"
+    )
+    look.add_argument(
+        "-b", "--backend", choices=("auto", "rich", "builtin"), default="auto", help="renderer backend (default: auto)"
+    )
+    look.add_argument(
+        "-S",
+        "--show-links",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="show link/image URLs and enable OSC-8 hyperlinks",
+    )
+    look.add_argument(
+        "-r",
+        "--raw-html",
+        action="store_true",
+        help="show raw HTML blocks instead of their text in the builtin renderer",
+    )
 
     io_group = parser.add_argument_group("input / output")
-    io_group.add_argument("-e", "--encoding", default="", metavar="ENC", help="input text encoding (default: utf-8-sig, then utf-8, latin-1)")
-    io_group.add_argument("-M", "--timeout", type=float, default=DEFAULT_TIMEOUT, metavar="SEC", help=f"network timeout (default: {DEFAULT_TIMEOUT})")
-    io_group.add_argument("-a", "--max-bytes", type=int, default=DEFAULT_MAX_BYTES, metavar="N", help=f"maximum input size (default: {DEFAULT_MAX_BYTES})")
-    io_group.add_argument("-A", "--allow-html", action=argparse.BooleanOptionalAction, default=False, help="allow raw HTML inside Markdown (default: escape it)")
+    io_group.add_argument(
+        "-e",
+        "--encoding",
+        default="",
+        metavar="ENC",
+        help="input text encoding (default: utf-8-sig, then utf-8, latin-1)",
+    )
+    io_group.add_argument(
+        "-M",
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        metavar="SEC",
+        help=f"network timeout (default: {DEFAULT_TIMEOUT})",
+    )
+    io_group.add_argument(
+        "-a",
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_MAX_BYTES,
+        metavar="N",
+        help=f"maximum input size (default: {DEFAULT_MAX_BYTES})",
+    )
+    io_group.add_argument(
+        "-A",
+        "--allow-html",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="allow raw HTML inside Markdown (default: escape it)",
+    )
 
     diag = parser.add_argument_group("diagnostics")
     diag.add_argument("-v", "--verbose", action="store_true", help="verbose loguru logging")
     diag.add_argument("-l", "--log-file", type=Path, default=None, metavar="FILE", help="also log to FILE")
     diag.add_argument("-d", "--doctor", action="store_true", help="print dependency/backend information and exit")
-    parser.add_argument("sources", nargs="*", metavar="SOURCE", help="file, directory, glob, URL, or '-' for stdin (default: current directory, recursive)")
+    parser.add_argument(
+        "sources",
+        nargs="*",
+        metavar="SOURCE",
+        help="file, directory, glob, URL, or '-' for stdin (default: current directory, recursive)",
+    )
     return parser
 
 
@@ -2276,7 +2648,29 @@ def parse_args(argv: Sequence[str]) -> Options:
         msg = "--max-bytes must be positive"
         raise UsageError(msg)
 
-    opts = Options(sources=tuple(ns.sources), pager=bool(ns.pager), convert=convert, input_format=ns.input_format, output=ns.output, standalone=bool(ns.standalone), title=ns.title, width=int(ns.width), no_wrap=bool(ns.no_wrap), color=ns.color, theme=ns.theme, backend=ns.backend, encoding=str(ns.encoding or ""), timeout=float(ns.timeout), max_bytes=int(ns.max_bytes), allow_html=bool(ns.allow_html), show_links=bool(ns.show_links), raw_html=bool(ns.raw_html), log_file=ns.log_file, verbose=bool(ns.verbose), doctor=bool(ns.doctor))
+    opts = Options(
+        sources=tuple(ns.sources),
+        pager=bool(ns.pager),
+        convert=convert,
+        input_format=ns.input_format,
+        output=ns.output,
+        standalone=bool(ns.standalone),
+        title=ns.title,
+        width=int(ns.width),
+        no_wrap=bool(ns.no_wrap),
+        color=ns.color,
+        theme=ns.theme,
+        backend=ns.backend,
+        encoding=str(ns.encoding or ""),
+        timeout=float(ns.timeout),
+        max_bytes=int(ns.max_bytes),
+        allow_html=bool(ns.allow_html),
+        show_links=bool(ns.show_links),
+        raw_html=bool(ns.raw_html),
+        log_file=ns.log_file,
+        verbose=bool(ns.verbose),
+        doctor=bool(ns.doctor),
+    )
     if opts.pager and opts.writes_to_file:
         logger.warning("-p is ignored when -o points at a file")
     return opts

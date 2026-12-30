@@ -9,10 +9,13 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import defaultdict, deque
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
+from fnmatch import translate
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tomllib
@@ -21,7 +24,93 @@ from typing import Any, Iterable
 import grimp
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
 
 
 @dataclass(frozen=True)
@@ -48,7 +137,7 @@ class Analysis:
 
 def discover_modules(root: Path) -> dict[str, Path]:
     modules: dict[str, Path] = {}
-    for path in sorted(root.rglob("*.py")):
+    for path in sorted(_scandir_glob(root, "*.py", recursive=True)):
         rel = path.relative_to(root)
         if any(part.startswith(".") or part in {"__pycache__", "venv", ".venv"} for part in rel.parts):
             continue
@@ -74,7 +163,9 @@ def resolve_module(name: str, modules: set[str]) -> str | None:
     return None
 
 
-def resolve_from_import(source: str, path: Path, level: int, module: str | None, imported: Iterable[str], known: set[str]) -> set[str]:
+def resolve_from_import(
+    source: str, path: Path, level: int, module: str | None, imported: Iterable[str], known: set[str]
+) -> set[str]:
     package = module_package(source, path)
     if level:
         bits = package.split(".")
@@ -136,14 +227,18 @@ def parse_imports(source: str, path: Path, modules: dict[str, Path]) -> tuple[li
 
         def _add(self, target: str | None, node: ast.AST, kind: str | None = None) -> None:
             if target and target != source_module:
-                sites.append(ImportSite(source_module, target, str(path), getattr(node, "lineno", 1), kind or self._kind()))
+                sites.append(
+                    ImportSite(source_module, target, str(path), getattr(node, "lineno", 1), kind or self._kind())
+                )
 
         def visit_Import(self, node: ast.Import) -> None:
             for alias in node.names:
                 self._add(resolve_module(alias.name, known), node)
 
         def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-            targets = resolve_from_import(source_module, path, node.level, node.module, (alias.name for alias in node.names), known)
+            targets = resolve_from_import(
+                source_module, path, node.level, node.module, (alias.name for alias in node.names), known
+            )
             for target in targets:
                 self._add(target, node)
 
@@ -166,7 +261,9 @@ def parse_imports(source: str, path: Path, modules: dict[str, Path]) -> tuple[li
 
         def visit_Call(self, node: ast.Call) -> None:
             func = node.func
-            dynamic_call = (isinstance(func, ast.Name) and func.id == "__import__") or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+            dynamic_call = (isinstance(func, ast.Name) and func.id == "__import__") or (
+                isinstance(func, ast.Attribute) and func.attr == "import_module"
+            )
             if dynamic_call and node.args and isinstance(node.args[0], ast.Constant):
                 value = node.args[0].value
                 if isinstance(value, str):
@@ -368,13 +465,25 @@ def shortest_cycles(nodes: Iterable[str], edges: set[tuple[str, str]]) -> list[l
 
 def churn_counts(root: Path, since: str, warnings: list[str]) -> dict[str, int]:
     try:
-        repo = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        repo = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         warnings.append("Git history unavailable; churn is reported as zero.")
         return {}
     git_root = Path(repo)
     try:
-        result = subprocess.run(["git", "-C", repo, "log", f"--since={since}", "--name-only", "--format=%x1e%H", "--"], check=True, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(
+            ["git", "-C", repo, "log", f"--since={since}", "--name-only", "--format=%x1e%H", "--"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         warnings.append(f"Could not read Git churn history ({exc}); churn is reported as zero.")
         return {}
@@ -418,7 +527,14 @@ def layer_violations(edges: set[tuple[str, str]], layers: list[str], sites: list
         src_layer, dst_layer = layer_name(source, layers), layer_name(target, layers)
         if src_layer in order and dst_layer in order and order[src_layer] > order[dst_layer]:
             locations = grouped.get((source, target), [])
-            violations.append({"source": source, "target": target, "source_layer": src_layer, "target_layer": dst_layer, "sites": [{"path": site.path, "line": site.line} for site in locations], "count": len(locations)})
+            violations.append({
+                "source": source,
+                "target": target,
+                "source_layer": src_layer,
+                "target_layer": dst_layer,
+                "sites": [{"path": site.path, "line": site.line} for site in locations],
+                "count": len(locations),
+            })
     return violations
 
 
@@ -453,8 +569,15 @@ def cluster_importers(target: str, edges: set[tuple[str, str]], modules: dict[st
     for node, label in labels.items():
         groups[label].append(node)
     clusters = sorted((sorted(group) for group in groups.values()), key=lambda group: (-len(group), group))
-    sizes = [sum(len(modules[module].read_text(encoding="utf-8").splitlines()) for module in group) for group in clusters]
-    return {"count": len(clusters), "largest_lines": max(sizes, default=0), "largest_modules": clusters[0], "clusters": clusters}
+    sizes = [
+        sum(len(modules[module].read_text(encoding="utf-8").splitlines()) for module in group) for group in clusters
+    ]
+    return {
+        "count": len(clusters),
+        "largest_lines": max(sizes, default=0),
+        "largest_modules": clusters[0],
+        "clusters": clusters,
+    }
 
 
 def make_report(analysis: Analysis, since: str, layers: list[str]) -> dict[str, Any]:
@@ -471,23 +594,68 @@ def make_report(analysis: Analysis, since: str, layers: list[str]) -> dict[str, 
         instability = fan_out / (fan_in + fan_out) if fan_in + fan_out else 0.0
         score = fan_in * (1.0 - instability)
         relative = modules[module].relative_to(analysis.root).as_posix()
-        metrics.append({"module": module, "path": relative, "fan_in": fan_in, "fan_out": fan_out, "instability": round(instability, 3), "god_score": round(score, 3), "churn": churn.get((analysis.root.parent.parent / relative).as_posix(), 0)})
+        metrics.append({
+            "module": module,
+            "path": relative,
+            "fan_in": fan_in,
+            "fan_out": fan_out,
+            "instability": round(instability, 3),
+            "god_score": round(score, 3),
+            "churn": churn.get((analysis.root.parent.parent / relative).as_posix(), 0),
+        })
     # Use the repository-relative file path for churn, including arbitrary root depth.
     try:
-        repo = Path(subprocess.run(["git", "-C", str(analysis.root), "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True, timeout=10).stdout.strip())
+        repo = Path(
+            subprocess.run(
+                ["git", "-C", str(analysis.root), "rev-parse", "--show-toplevel"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.strip()
+        )
         for metric in metrics:
-            metric["churn"] = churn.get((analysis.root / metric["path"]).resolve().relative_to(repo.resolve()).as_posix(), 0)
+            metric["churn"] = churn.get(
+                (analysis.root / metric["path"]).resolve().relative_to(repo.resolve()).as_posix(), 0
+            )
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    god_modules = sorted((item for item in metrics if item["fan_in"]), key=lambda item: (-item["god_score"], -item["churn"], item["module"]))[:3]
+    god_modules = sorted(
+        (item for item in metrics if item["fan_in"]),
+        key=lambda item: (-item["god_score"], -item["churn"], item["module"]),
+    )[:3]
     for item in god_modules:
         item["clusters"] = cluster_importers(item["module"], edges, modules)
     cycles = shortest_cycles(modules, edges)
     violations = layer_violations(edges, layers, analysis.sites) if layers else []
-    dead = [item for item in metrics if item["fan_in"] == 0 and item["module"] not in analysis.entry_points and not any(part in {"migrations", "conftest"} for part in item["module"].split(".")) and not item["module"].endswith(".setup") and item["module"] not in analysis.string_refs]
+    dead = [
+        item
+        for item in metrics
+        if item["fan_in"] == 0
+        and item["module"] not in analysis.entry_points
+        and not any(part in {"migrations", "conftest"} for part in item["module"].split("."))
+        and not item["module"].endswith(".setup")
+        and item["module"] not in analysis.string_refs
+    ]
     deferred = [asdict(site) for site in analysis.sites if site.kind == "deferred"]
     dynamic = [asdict(site) for site in analysis.sites if site.kind == "dynamic"]
-    return {"root": str(analysis.root), "engine": analysis.engine, "since": since, "module_count": len(modules), "edge_count": len(edges), "metrics": metrics, "god_modules": god_modules, "cycles": cycles, "layer_violations": violations, "dead_modules": dead, "deferred_imports": deferred, "dynamic_imports": dynamic, "string_referenced_modules": sorted(analysis.string_refs), "warnings": analysis.warnings, "edges": sorted([list(edge) for edge in edges])}
+    return {
+        "root": str(analysis.root),
+        "engine": analysis.engine,
+        "since": since,
+        "module_count": len(modules),
+        "edge_count": len(edges),
+        "metrics": metrics,
+        "god_modules": god_modules,
+        "cycles": cycles,
+        "layer_violations": violations,
+        "dead_modules": dead,
+        "deferred_imports": deferred,
+        "dynamic_imports": dynamic,
+        "string_referenced_modules": sorted(analysis.string_refs),
+        "warnings": analysis.warnings,
+        "edges": sorted([list(edge) for edge in edges]),
+    }
 
 
 def graph_nodes(report: dict[str, Any], max_nodes: int) -> tuple[list[str], list[list[str]], bool]:
@@ -502,26 +670,45 @@ def render(report: dict[str, Any], fmt: str, max_nodes: int) -> str:
     if fmt == "json":
         return json.dumps(report, indent=2)
     if fmt == "markdown":
-        lines = [f"# Import graph: `{Path(report['root']).name}`", "", f"{report['module_count']} modules, {report['edge_count']} internal import edges; engine: {report['engine']}.", ""]
+        lines = [
+            f"# Import graph: `{Path(report['root']).name}`",
+            "",
+            f"{report['module_count']} modules, {report['edge_count']} internal import edges; engine: {report['engine']}.",
+            "",
+        ]
         lines += ["## God modules", ""]
         if not report["god_modules"]:
             lines.append("None found.")
         for item in report["god_modules"]:
-            lines.append(f"- `{item['path']}` — fan-in {item['fan_in']}, fan-out {item['fan_out']}, churn {item['churn']} commits/{report['since']}, score {item['god_score']}.")
+            lines.append(
+                f"- `{item['path']}` — fan-in {item['fan_in']}, fan-out {item['fan_out']}, churn {item['churn']} commits/{report['since']}, score {item['god_score']}."
+            )
             clusters = item.get("clusters")
             if clusters:
                 names = ", ".join(Path(name.replace(".", "/")).name for name in clusters["largest_modules"])
-                lines.append(f" Importer seams: {clusters['count']} clusters; largest {clusters['largest_lines']} lines ({names}).")
+                lines.append(
+                    f" Importer seams: {clusters['count']} clusters; largest {clusters['largest_lines']} lines ({names})."
+                )
         lines += ["", f"## Cycles ({len(report['cycles'])})", ""]
         lines += ["- " + " → ".join(cycle) for cycle in report["cycles"]] or ["None found."]
         lines += ["", "## Layer violations", ""]
-        lines += [f"- `{item['source']}` → `{item['target']}` ({item['source_layer']} imports higher layer {item['target_layer']}; {item['count']} site(s)): " + ", ".join(f"`{site['path']}:{site['line']}`" for site in item["sites"]) for item in report["layer_violations"]] or ["None found (or no layer configuration)."]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` ({item['source_layer']} imports higher layer {item['target_layer']}; {item['count']} site(s)): "
+            + ", ".join(f"`{site['path']}:{site['line']}`" for site in item["sites"])
+            for item in report["layer_violations"]
+        ] or ["None found (or no layer configuration)."]
         lines += ["", "## Dead modules", ""]
         lines += [f"- `{item['path']}`" for item in report["dead_modules"]] or ["None found."]
         lines += ["", "## Deferred imports", ""]
-        lines += [f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`" for item in report["deferred_imports"]] or ["None found."]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`"
+            for item in report["deferred_imports"]
+        ] or ["None found."]
         lines += ["", "## Dynamic imports", ""]
-        lines += [f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`" for item in report["dynamic_imports"]] or ["None found."]
+        lines += [
+            f"- `{item['source']}` → `{item['target']}` at `{item['path']}:{item['line']}`"
+            for item in report["dynamic_imports"]
+        ] or ["None found."]
         if report["warnings"]:
             lines += ["", "## Warnings", "", *[f"- {warning}" for warning in report["warnings"]]]
         lines += ["", "Edges mean **source imports target**.", ""]
@@ -548,12 +735,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report internal dependencies in a Python package.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     report_parser = subparsers.add_parser("report", help="analyze a package directory")
-    report_parser.add_argument("roots", type=Path, nargs="*", default=[Path()], help="package root(s), e.g. src/shop (default: current directory)")
+    report_parser.add_argument(
+        "roots",
+        type=Path,
+        nargs="*",
+        default=[Path()],
+        help="package root(s), e.g. src/shop (default: current directory)",
+    )
     report_parser.add_argument("--since", default="12mo", help="Git history window (default: 12mo)")
     report_parser.add_argument("--format", choices=("mermaid", "dot", "json", "markdown"), default="markdown")
     report_parser.add_argument("--max-nodes", type=int, default=100, help="maximum graph nodes for Mermaid/DOT")
     report_parser.add_argument("--layers", help='layer order, e.g. "api > services > core"')
-    report_parser.add_argument("--include-type-checking", action="store_true", help="include TYPE_CHECKING-only imports as edges")
+    report_parser.add_argument(
+        "--include-type-checking", action="store_true", help="include TYPE_CHECKING-only imports as edges"
+    )
     args = parser.parse_args(argv)
     if args.max_nodes < 1:
         parser.error("--max-nodes must be at least 1")

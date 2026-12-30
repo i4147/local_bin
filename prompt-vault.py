@@ -20,9 +20,11 @@ There is deliberately no conditional template syntax.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import concurrent.futures
 from dataclasses import dataclass
 import difflib
+from fnmatch import translate
 import hashlib
 import json
 import os
@@ -37,8 +39,97 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from jsonschema import validate
 
-# fmt: off
+
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     import yaml
@@ -172,7 +263,7 @@ class Prompt:
 def discover_prompts(root: Path) -> list[str]:
     if not root.exists():
         return []
-    return sorted(p.parent.name for p in root.glob("*/prompt.md"))
+    return sorted(p.parent.name for p in _scandir_glob(root, "*/prompt.md"))
 
 
 def load_prompt(root: Path, name: str) -> Prompt:
@@ -221,7 +312,15 @@ def load_cache(path: Path) -> dict[str, Any]:
 _cache_lock = threading.Lock()
 
 
-def provider_completion(model_spec: str, system: str, user: str, temperature: float, max_tokens: int, stop: list[str] | None = None, timeout: int = 120) -> dict[str, Any]:
+def provider_completion(
+    model_spec: str,
+    system: str,
+    user: str,
+    temperature: float,
+    max_tokens: int,
+    stop: list[str] | None = None,
+    timeout: int = 120,
+) -> dict[str, Any]:
     """Return text, usage counts, and provider metadata."""
     provider, separator, model = model_spec.partition(":")
     if not separator:
@@ -231,29 +330,62 @@ def provider_completion(model_spec: str, system: str, user: str, temperature: fl
 
     if provider == "ollama":
         base = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-        payload = {"model": model, "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}], "stream": False, "options": {"temperature": temperature, "num_predict": max_tokens}}
+        payload = {
+            "model": model,
+            "messages": ([{"role": "system", "content": system}] if system else [])
+            + [{"role": "user", "content": user}],
+            "stream": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
         if stop:
             payload["options"]["stop"] = stop
-        request = urllib.request.Request(f"{base}/api/chat", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        request = urllib.request.Request(
+            f"{base}/api/chat",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
     elif provider in ("openai", "openai-compatible"):
         key = os.environ.get("OPENAI_API_KEY")
         if not key:
             msg = "Set OPENAI_API_KEY to use the OpenAI-compatible provider"
             raise VaultError(msg)
         base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        payload = {"model": model, "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}], "temperature": temperature, "max_tokens": max_tokens}
+        payload = {
+            "model": model,
+            "messages": ([{"role": "system", "content": system}] if system else [])
+            + [{"role": "user", "content": user}],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
         if stop:
             payload["stop"] = stop
-        request = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"}, method="POST")
+        request = urllib.request.Request(
+            f"{base}/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+            method="POST",
+        )
     elif provider == "anthropic":
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             msg = "Set ANTHROPIC_API_KEY to use Anthropic"
             raise VaultError(msg)
-        payload = {"model": model, "max_tokens": max_tokens, "temperature": temperature, "system": system, "messages": [{"role": "user", "content": user}]}
+        payload = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
         if stop:
             payload["stop_sequences"] = stop
-        request = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}, method="POST")
+        request = urllib.request.Request(
+            "https://api.anthropic.com/v1/messages",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
+            method="POST",
+        )
     else:
         msg = f"Unknown provider in model {model_spec!r}"
         raise VaultError(msg)
@@ -310,7 +442,7 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
                 schema = check.get("schema")
                 if schema is not None:
                     try:
-                        from jsonschema import validate
+                        pass
                     except ImportError as exc:
                         msg = "JSON Schema checks require: python -m pip install jsonschema"
                         raise VaultError(msg) from exc
@@ -336,7 +468,12 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
             elif kind == "language":
                 language = str(check.get("language", "en")).lower()
                 words = re.findall(r"[a-zA-ZÀ-ÿ']+", output.lower())
-                indicators = {"en": {"the", "and", "is", "are", "this", "that", "with"}, "es": {"el", "la", "los", "las", "que", "una", "con"}, "fr": {"le", "la", "les", "une", "des", "est", "avec"}, "de": {"der", "die", "das", "und", "ist", "mit", "ein"}}
+                indicators = {
+                    "en": {"the", "and", "is", "are", "this", "that", "with"},
+                    "es": {"el", "la", "los", "las", "que", "una", "con"},
+                    "fr": {"le", "la", "les", "une", "des", "est", "avec"},
+                    "de": {"der", "die", "das", "und", "ist", "mit", "ein"},
+                }
                 vocabulary = indicators.get(language)
                 if vocabulary is None:
                     msg = f"Language heuristic supports en/es/fr/de, not {language}"
@@ -356,25 +493,45 @@ def assertion_results(output: str, expected: str | None, assertions: list[dict[s
 
 def case_files(prompt: Prompt) -> list[Path]:
     folder = prompt.directory / "cases"
-    return sorted(p for p in folder.glob("*.md") if not p.name.endswith(".expected.md")) if folder.exists() else []
+    return (
+        sorted(p for p in _scandir_glob(folder, "*.md") if not p.name.endswith(".expected.md"))
+        if folder.exists()
+        else []
+    )
 
 
-def run_one(prompt: Prompt, case_path: Path, model: str, supplied: dict[str, Any], temperature: float, use_cache: bool, cache_path: Path) -> dict[str, Any]:
+def run_one(
+    prompt: Prompt,
+    case_path: Path,
+    model: str,
+    supplied: dict[str, Any],
+    temperature: float,
+    use_cache: bool,
+    cache_path: Path,
+) -> dict[str, Any]:
     input_text, expected, assertions = read_case(prompt, case_path)
     values = {**supplied, "input": input_text}
     renderer = Renderer(prompt.directory)
     rendered_system = renderer.render(prompt.system, values) if prompt.system else ""
     rendered_user = renderer.render(prompt.body, values)
-    params = {"temperature": temperature, "max_tokens": int(prompt.meta.get("max_tokens", 512)), "stop": prompt.meta.get("stop", [])}
+    params = {
+        "temperature": temperature,
+        "max_tokens": int(prompt.meta.get("max_tokens", 512)),
+        "stop": prompt.meta.get("stop", []),
+    }
     version = prompt.version
-    cache_key = sha(json.dumps([rendered_system, rendered_user, model, params, version], sort_keys=True, ensure_ascii=False))
+    cache_key = sha(
+        json.dumps([rendered_system, rendered_user, model, params, version], sort_keys=True, ensure_ascii=False)
+    )
     cache = load_cache(cache_path)
     started = time.perf_counter()
     cached = use_cache and cache_key in cache
     if cached:
         result = cache[cache_key]
     else:
-        result = provider_completion(model, rendered_system, rendered_user, params["temperature"], params["max_tokens"], params["stop"])
+        result = provider_completion(
+            model, rendered_system, rendered_user, params["temperature"], params["max_tokens"], params["stop"]
+        )
         if use_cache:
             with _cache_lock:
                 cache = load_cache(cache_path)
@@ -388,9 +545,27 @@ def run_one(prompt: Prompt, case_path: Path, model: str, supplied: dict[str, Any
     price = prompt.meta.get("pricing", {}).get(model, {})
     cost = None
     if isinstance(price, dict) and ("input_per_1k" in price or "output_per_1k" in price):
-        cost = (input_tokens * float(price.get("input_per_1k", 0)) + output_tokens * float(price.get("output_per_1k", 0))) / 1000
+        cost = (
+            input_tokens * float(price.get("input_per_1k", 0)) + output_tokens * float(price.get("output_per_1k", 0))
+        ) / 1000
     checks = assertion_results(result["text"], expected, assertions)
-    return {"prompt": prompt.name, "case": case_path.stem, "model": model, "version": version, "prompt_hash": prompt.prompt_hash, "output": result["text"], "output_hash": sha(result["text"]), "assertions": checks, "passed": all(c["passed"] for c in checks), "latency_seconds": round(latency, 4), "input_tokens": input_tokens, "output_tokens": output_tokens, "token_counts_estimated": not bool(usage.get("input") and usage.get("output")), "cost": cost, "cached": cached}
+    return {
+        "prompt": prompt.name,
+        "case": case_path.stem,
+        "model": model,
+        "version": version,
+        "prompt_hash": prompt.prompt_hash,
+        "output": result["text"],
+        "output_hash": sha(result["text"]),
+        "assertions": checks,
+        "passed": all(c["passed"] for c in checks),
+        "latency_seconds": round(latency, 4),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "token_counts_estimated": not bool(usage.get("input") and usage.get("output")),
+        "cost": cost,
+        "cached": cached,
+    }
 
 
 def snapshot_key(row: dict[str, Any]) -> str:
@@ -418,7 +593,9 @@ def save_report(rows: list[dict[str, Any]], path: Path, fmt: str) -> None:
         for row in rows:
             checks = row["assertions"] or [{"type": "run", "passed": True, "detail": "completed"}]
             for check in checks:
-                case = ET.SubElement(suite, "testcase", classname=row["prompt"], name=f"{row['model']}:{row['case']}:{check['type']}")
+                case = ET.SubElement(
+                    suite, "testcase", classname=row["prompt"], name=f"{row['model']}:{row['case']}:{check['type']}"
+                )
                 if not check["passed"]:
                     failure = ET.SubElement(case, "failure", message=check["detail"])
                     failure.text = row["output"][:2000]
@@ -432,14 +609,25 @@ def print_results(rows: list[dict[str, Any]], json_output: bool = False) -> None
     for row in rows:
         state = "PASS" if row["passed"] else "FAIL"
         drift = " DRIFT" if row.get("drift") else ""
-        print(f"{state}{drift}  {row['prompt']} / {row['model']} / {row['case']} " f"({row['latency_seconds']:.2f}s{' cached' if row['cached'] else ''})")
+        print(
+            f"{state}{drift}  {row['prompt']} / {row['model']} / {row['case']} "
+            f"({row['latency_seconds']:.2f}s{' cached' if row['cached'] else ''})"
+        )
         for assertion in row["assertions"]:
             print(f"  {'✓' if assertion['passed'] else '✗'} {assertion['type']}: {assertion['detail']}")
         if not row["assertions"]:
             print("  (no assertions configured)")
 
 
-def execute_eval(prompt: Prompt, models: list[str], supplied: dict[str, Any], temperature: float, concurrency: int, cache_path: Path, no_cache: bool) -> list[dict[str, Any]]:
+def execute_eval(
+    prompt: Prompt,
+    models: list[str],
+    supplied: dict[str, Any],
+    temperature: float,
+    concurrency: int,
+    cache_path: Path,
+    no_cache: bool,
+) -> list[dict[str, Any]]:
     cases = case_files(prompt)
     if not cases:
         msg = f"No cases found in {prompt.directory / 'cases'}"
@@ -447,7 +635,10 @@ def execute_eval(prompt: Prompt, models: list[str], supplied: dict[str, Any], te
     tasks = [(case, model) for case in cases for model in models]
     rows: list[dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
-        futures = [pool.submit(run_one, prompt, case, model, supplied, temperature, not no_cache, cache_path) for case, model in tasks]
+        futures = [
+            pool.submit(run_one, prompt, case, model, supplied, temperature, not no_cache, cache_path)
+            for case, model in tasks
+        ]
         for future in concurrent.futures.as_completed(futures):
             rows.append(future.result())
     return sorted(rows, key=lambda row: (row["case"], row["model"]))
@@ -455,7 +646,9 @@ def execute_eval(prompt: Prompt, models: list[str], supplied: dict[str, Any], te
 
 def git(*args: str, cwd: Path) -> str:
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(
+            ["git", *args], cwd=cwd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
         return result.stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         detail = getattr(exc, "stderr", "") or str(exc)
@@ -495,18 +688,33 @@ def command_run(args: argparse.Namespace) -> int:
             raise VaultError(msg)
         supplied[key] = parse_value(value)
     model = args.model or str(prompt.meta.get("model", "ollama:llama3.1:8b"))
-    row = run_one(prompt, case_path, model, supplied, args.temperature if args.temperature is not None else float(prompt.meta.get("temperature", 0)), not args.no_cache, args.cache)
+    row = run_one(
+        prompt,
+        case_path,
+        model,
+        supplied,
+        args.temperature if args.temperature is not None else float(prompt.meta.get("temperature", 0)),
+        not args.no_cache,
+        args.cache,
+    )
     if args.json:
         print(json.dumps(row, ensure_ascii=False, indent=2))
     else:
         print(row["output"])
-        print(f"\n[{row['latency_seconds']:.2f}s; {row['input_tokens']} in / {row['output_tokens']} out" f"{'; cached' if row['cached'] else ''}]")
+        print(
+            f"\n[{row['latency_seconds']:.2f}s; {row['input_tokens']} in / {row['output_tokens']} out"
+            f"{'; cached' if row['cached'] else ''}]"
+        )
     return 0 if row["passed"] else 1
 
 
 def command_eval(args: argparse.Namespace) -> int:
     prompt = load_prompt(args.prompts, args.name)
-    models = ([m.strip() for m in args.models.split(",") if m.strip()] if args.models else [str(prompt.meta.get("model", "ollama:llama3.1:8b"))])
+    models = (
+        [m.strip() for m in args.models.split(",") if m.strip()]
+        if args.models
+        else [str(prompt.meta.get("model", "ollama:llama3.1:8b"))]
+    )
     supplied = {}
     for item in args.set:
         key, sep, value = item.partition("=")
@@ -551,7 +759,9 @@ def command_diff(args: argparse.Namespace) -> int:
     print("Rendered prompt diff (variables without defaults shown as placeholders):")
     old_rendered = re.sub(r"{{\s*([A-Za-z_][A-Za-z0-9_]*)\s*}}", r"<\1>", old_rendered)
     new_rendered = re.sub(r"{{\s*([A-Za-z_][A-Za-z0-9_]*)\s*}}", r"<\1>", new_rendered)
-    diff = difflib.unified_diff(old_rendered.splitlines(), new_rendered.splitlines(), fromfile=old_ref, tofile=new_ref, lineterm="")
+    diff = difflib.unified_diff(
+        old_rendered.splitlines(), new_rendered.splitlines(), fromfile=old_ref, tofile=new_ref, lineterm=""
+    )
     print("\n".join(diff) or "(no rendered prompt changes)")
     changed_meta = sorted(k for k in set(old_front) | set(new_front) if old_front.get(k) != new_front.get(k))
     print(f"Front-matter keys changed: {', '.join(changed_meta) or '(none)'}")
@@ -607,7 +817,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("name")
     evaluate.add_argument("-M", "--models", help="comma-separated model specs")
     evaluate.add_argument("-s", "--set", action="append", default=[], metavar="NAME=VALUE")
-    evaluate.add_argument("-T", "--temperature", type=float, default=0.0, help="defaults to deterministic temperature 0")
+    evaluate.add_argument(
+        "-T", "--temperature", type=float, default=0.0, help="defaults to deterministic temperature 0"
+    )
     evaluate.add_argument("-C", "--concurrency", type=int, default=2)
     evaluate.add_argument("-N", "--no-cache", action="store_true")
     evaluate.add_argument("-b", "--baseline", help="previous JSON report for snapshot comparison")

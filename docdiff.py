@@ -12,10 +12,13 @@ Examples:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 import difflib
+from fnmatch import translate
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -23,7 +26,94 @@ import sys
 from typing import Any, Iterable
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     from markdown_it import MarkdownIt
@@ -147,7 +237,12 @@ def parse_markdown(text: str) -> Document:
             if not any(cells):
                 continue
             sequence_nonlocal[0] += 1
-            step = Step(id=sequence_nonlocal[0], text=" — ".join(cell for cell in cells if cell), section=section_path(), position=sequence_nonlocal[0])
+            step = Step(
+                id=sequence_nonlocal[0],
+                text=" — ".join(cell for cell in cells if cell),
+                section=section_path(),
+                position=sequence_nonlocal[0],
+            )
             doc.steps.append(step)
 
     # Mutable holder lets the nested table helper advance the shared position.
@@ -165,7 +260,12 @@ def parse_markdown(text: str) -> Document:
         if token.type == "list_item_open":
             sequence_nonlocal[0] += 1
             parent = active_steps[-1] if active_steps else None
-            step = Step(id=sequence_nonlocal[0], section=section_path(), position=sequence_nonlocal[0], parent_id=parent.id if parent else None)
+            step = Step(
+                id=sequence_nonlocal[0],
+                section=section_path(),
+                position=sequence_nonlocal[0],
+                parent_id=parent.id if parent else None,
+            )
             if parent:
                 parent.children.append(step.id)
             doc.steps.append(step)
@@ -231,7 +331,13 @@ def parse_markdown(text: str) -> Document:
             continue
 
         if token.type in ("fence", "code_block"):
-            block = CodeBlock(language=(token.info or "").strip().split(maxsplit=1)[0].lower(), content=token.content.rstrip(), section=section_path(), position=sequence_nonlocal[0], step_id=active_steps[-1].id if active_steps else None)
+            block = CodeBlock(
+                language=(token.info or "").strip().split(maxsplit=1)[0].lower(),
+                content=token.content.rstrip(),
+                section=section_path(),
+                position=sequence_nonlocal[0],
+                step_id=active_steps[-1].id if active_steps else None,
+            )
             if active_steps:
                 active_steps[-1].code_blocks.append(block)
             else:
@@ -270,7 +376,9 @@ def heading_similarity(a: tuple[str, ...], b: tuple[str, ...]) -> float:
     return similarity(" / ".join(a), " / ".join(b))
 
 
-def match_steps(old_steps: list[Step], new_steps: list[Step], threshold: float, ignored_words: Iterable[str]) -> tuple[list[tuple[Step, Step, float]], list[Step], list[Step]]:
+def match_steps(
+    old_steps: list[Step], new_steps: list[Step], threshold: float, ignored_words: Iterable[str]
+) -> tuple[list[tuple[Step, Step, float]], list[Step], list[Step]]:
     """Match exact text first, then fuzzy text, then short positional steps."""
     unmatched_old = set(range(len(old_steps)))
     unmatched_new = set(range(len(new_steps)))
@@ -288,7 +396,13 @@ def match_steps(old_steps: list[Step], new_steps: list[Step], threshold: float, 
             continue
         candidates = [new_i for new_i in unmatched_new if normalize(new_steps[new_i].text, ignored_words) == key]
         if candidates:
-            chosen = min(candidates, key=lambda i: (-heading_similarity(old.section, new_steps[i].section), abs(old.position - new_steps[i].position)))
+            chosen = min(
+                candidates,
+                key=lambda i: (
+                    -heading_similarity(old.section, new_steps[i].section),
+                    abs(old.position - new_steps[i].position),
+                ),
+            )
             pair(old_i, chosen, 1.0)
 
     # Greedy best-first fuzzy matching.
@@ -308,15 +422,45 @@ def match_steps(old_steps: list[Step], new_steps: list[Step], threshold: float, 
         old = old_steps[old_i]
         if len(normalize(old.text, ignored_words).split()) > 4:
             continue
-        candidates = [i for i in unmatched_new if new_steps[i].section == old.section and abs(new_steps[i].position - old.position) <= 1]
+        candidates = [
+            i
+            for i in unmatched_new
+            if new_steps[i].section == old.section and abs(new_steps[i].position - old.position) <= 1
+        ]
         if candidates:
             new_i = min(candidates, key=lambda i: abs(new_steps[i].position - old.position))
             pair(old_i, new_i, similarity(old.text, new_steps[new_i].text, ignored_words))
 
-    return (sorted(pairs, key=lambda pair_item: pair_item[0].position), [old_steps[i] for i in sorted(unmatched_old)], [new_steps[i] for i in sorted(unmatched_new)])
+    return (
+        sorted(pairs, key=lambda pair_item: pair_item[0].position),
+        [old_steps[i] for i in sorted(unmatched_old)],
+        [new_steps[i] for i in sorted(unmatched_new)],
+    )
 
 
-ACTION_VERBS: set[str] = {"add", "allow", "click", "configure", "create", "delete", "disable", "enable", "enter", "install", "open", "remove", "restart", "run", "select", "set", "start", "stop", "update", "verify", "visit"}
+ACTION_VERBS: set[str] = {
+    "add",
+    "allow",
+    "click",
+    "configure",
+    "create",
+    "delete",
+    "disable",
+    "enable",
+    "enter",
+    "install",
+    "open",
+    "remove",
+    "restart",
+    "run",
+    "select",
+    "set",
+    "start",
+    "stop",
+    "update",
+    "verify",
+    "visit",
+}
 PREREQUISITE_RE = re.compile(r"\b(before|first|prerequisite|requires?|must have|only after)\b", re.IGNORECASE)
 
 
@@ -348,16 +492,37 @@ def classify_pair(old: Step, new: Step, score: float) -> Change | None:
     section_changed = old.section != new.section
     renamed_heading = heading_similarity(old.section, new.section) >= 0.75
     if section_changed and not renamed_heading:
-        return Change(kind="MOVED", title=old.text or new.text, section=" / ".join(new.section), before=old.text, after=new.text, impact=["moved"], severity="informational", score=score, details={"from_section": " / ".join(old.section), "to_section": " / ".join(new.section)})
+        return Change(
+            kind="MOVED",
+            title=old.text or new.text,
+            section=" / ".join(new.section),
+            before=old.text,
+            after=new.text,
+            impact=["moved"],
+            severity="informational",
+            score=score,
+            details={"from_section": " / ".join(old.section), "to_section": " / ".join(new.section)},
+        )
 
     if not impacts:
         return None
 
     severity = "breaking" if any(item != "cosmetic" for item in impacts) else "cosmetic"
-    return Change(kind="STEP CHANGED", title=new.text or old.text, section=" / ".join(new.section or old.section), before=old.text, after=new.text, impact=impacts, severity=severity, score=score)
+    return Change(
+        kind="STEP CHANGED",
+        title=new.text or old.text,
+        section=" / ".join(new.section or old.section),
+        before=old.text,
+        after=new.text,
+        impact=impacts,
+        severity=severity,
+        score=score,
+    )
 
 
-def compare_documents(old_doc: Document, new_doc: Document, threshold: float = 0.75, ignored_words: Iterable[str] = ()) -> list[Change]:
+def compare_documents(
+    old_doc: Document, new_doc: Document, threshold: float = 0.75, ignored_words: Iterable[str] = ()
+) -> list[Change]:
     old_steps = flatten_steps(old_doc)
     new_steps = flatten_steps(new_doc)
     pairs, removed, added = match_steps(old_steps, new_steps, threshold, ignored_words)
@@ -369,9 +534,27 @@ def compare_documents(old_doc: Document, new_doc: Document, threshold: float = 0
             changes.append(change)
 
     for step in removed:
-        changes.append(Change(kind="STEP REMOVED", title=step.text, section=" / ".join(step.section), before=step.text, impact=["instruction_removed"], severity="breaking"))
+        changes.append(
+            Change(
+                kind="STEP REMOVED",
+                title=step.text,
+                section=" / ".join(step.section),
+                before=step.text,
+                impact=["instruction_removed"],
+                severity="breaking",
+            )
+        )
     for step in added:
-        changes.append(Change(kind="STEP ADDED", title=step.text, section=" / ".join(step.section), after=step.text, impact=["instruction_added"], severity="breaking"))
+        changes.append(
+            Change(
+                kind="STEP ADDED",
+                title=step.text,
+                section=" / ".join(step.section),
+                after=step.text,
+                impact=["instruction_added"],
+                severity="breaking",
+            )
+        )
 
     # Report standalone code blocks (blocks belonging to steps are compared
     # as part of their matched step).
@@ -382,7 +565,17 @@ def compare_documents(old_doc: Document, new_doc: Document, threshold: float = 0
         after = new_code[index] if index < len(new_code) else None
         if before and after and before.content == after.content and before.language == after.language:
             continue
-        changes.append(Change(kind="CODE CHANGED", title=(after or before).language or "code block", section=" / ".join((after or before).section), before=before.content if before else None, after=after.content if after else None, impact=["command"], severity="breaking"))
+        changes.append(
+            Change(
+                kind="CODE CHANGED",
+                title=(after or before).language or "code block",
+                section=" / ".join((after or before).section),
+                before=before.content if before else None,
+                after=after.content if after else None,
+                impact=["command"],
+                severity="breaking",
+            )
+        )
 
     # Pair images by order. Hashes intentionally describe the source string:
     # without fetching external assets, doc-diff cannot hash image bytes.
@@ -391,7 +584,18 @@ def compare_documents(old_doc: Document, new_doc: Document, threshold: float = 0
         after = new_doc.images[index] if index < len(new_doc.images) else None
         if before and after and before.digest == after.digest:
             continue
-        changes.append(Change(kind="IMAGE CHANGED", title=(after or before).alt or (after or before).src, section=" / ".join((after or before).section), before=before.src if before else None, after=after.src if after else None, impact=["visual_instruction"], severity="breaking", details={"review_manually": True}))
+        changes.append(
+            Change(
+                kind="IMAGE CHANGED",
+                title=(after or before).alt or (after or before).src,
+                section=" / ".join((after or before).section),
+                before=before.src if before else None,
+                after=after.src if after else None,
+                impact=["visual_instruction"],
+                severity="breaking",
+                details={"review_manually": True},
+            )
+        )
 
     return changes
 
@@ -433,7 +637,10 @@ def render_text(changes: list[Change], old_doc: Document, new_doc: Document) -> 
         for change in section_changes:
             lines.append(f"  {change.kind}  {change.title!r}")
             if change.kind == "MOVED":
-                lines.append(f"    from {change.details.get('from_section') or '(document)'}" f" to {change.details.get('to_section') or '(document)'}")
+                lines.append(
+                    f"    from {change.details.get('from_section') or '(document)'}"
+                    f" to {change.details.get('to_section') or '(document)'}"
+                )
             elif change.before is not None and change.after is not None:
                 lines.append(f"    {word_diff(change.before, change.after)}")
             elif change.before is not None:
@@ -460,7 +667,10 @@ def render_markdown(changes: list[Change]) -> str:
         if change.after is not None:
             lines.extend(["", "**After:**", "", "```text", change.after, "```"])
         if change.kind == "MOVED":
-            lines.append(f"\nMoved from **{change.details.get('from_section') or '(document)'}** " f"to **{change.details.get('to_section') or '(document)'}**.")
+            lines.append(
+                f"\nMoved from **{change.details.get('from_section') or '(document)'}** "
+                f"to **{change.details.get('to_section') or '(document)'}**."
+            )
         if change.kind == "IMAGE CHANGED":
             lines.append("\nReview the image manually.")
         lines.append("")
@@ -487,7 +697,9 @@ def read_working_file(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def compare_file_pair(old_text: str, new_text: str, threshold: float, ignored_words: Iterable[str]) -> tuple[list[Change], Document, Document]:
+def compare_file_pair(
+    old_text: str, new_text: str, threshold: float, ignored_words: Iterable[str]
+) -> tuple[list[Change], Document, Document]:
     old_doc = parse_markdown(old_text)
     new_doc = parse_markdown(new_text)
     return (compare_documents(old_doc, new_doc, threshold, ignored_words), old_doc, new_doc)
@@ -497,7 +709,9 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
     """Best-effort check of changed shell commands against CLI help output."""
 
     try:
-        result = subprocess.run([cli, "--help"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        result = subprocess.run(
+            [cli, "--help"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [{"command": cli, "status": f"could not read CLI help: {exc}"}]
 
@@ -527,7 +741,11 @@ def _pair_markdown_dirs(old_root: Path, new_root: Path) -> list:
     """Pair *.md files from two directories by relative path; a missing side becomes empty text."""
 
     def collect(root: Path) -> dict:
-        return {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*.md")) if p.is_file()}
+        return {
+            p.relative_to(root).as_posix(): p
+            for p in sorted(_scandir_glob(root, "*.md", recursive=True))
+            if p.is_file()
+        }
 
     old_files, new_files = collect(old_root), collect(new_root)
     pairs = []
@@ -540,7 +758,9 @@ def _pair_markdown_dirs(old_root: Path, new_root: Path) -> list:
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(prog="doc-diff", description="Compare Markdown instructions, not just Markdown lines.")
+    parser = argparse.ArgumentParser(
+        prog="doc-diff", description="Compare Markdown instructions, not just Markdown lines."
+    )
     parser.add_argument("paths", nargs="+", help="Two Markdown files/directories, or a path with --ref")
     parser.add_argument("-r", "--ref", action="append", default=[], help="Git ref; specify twice to compare refs")
     parser.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
@@ -563,7 +783,14 @@ def main(argv: list[str] | None = None) -> int:
             is_dir = target.endswith("/") or Path(target).is_dir()
             if is_dir:
                 files = sorted(set(git_files(old_ref, target)) | set(git_files(new_ref, target)))
-                pairs = [(name, git_file(old_ref, name) if name in git_files(old_ref, target) else "", git_file(new_ref, name) if name in git_files(new_ref, target) else "") for name in files]
+                pairs = [
+                    (
+                        name,
+                        git_file(old_ref, name) if name in git_files(old_ref, target) else "",
+                        git_file(new_ref, name) if name in git_files(new_ref, target) else "",
+                    )
+                    for name in files
+                ]
             else:
                 pairs = [(target, git_file(old_ref, target), git_file(new_ref, target))]
         elif len(args.ref) == 1:
@@ -574,7 +801,10 @@ def main(argv: list[str] | None = None) -> int:
             is_dir = target.endswith("/") or Path(target).is_dir()
             if is_dir:
                 files = git_files(ref, target)
-                pairs = [(name, git_file(ref, name), read_working_file(name) if Path(name).exists() else "") for name in files]
+                pairs = [
+                    (name, git_file(ref, name), read_working_file(name) if Path(name).exists() else "")
+                    for name in files
+                ]
             else:
                 pairs = [(target, git_file(ref, target), read_working_file(target) if Path(target).exists() else "")]
         else:

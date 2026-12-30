@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
 
 
-# fmt: off
+
 
 Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]

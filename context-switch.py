@@ -24,12 +24,15 @@ Project files live in ~/.config/switch/projects/*.toml by default.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 from datetime import datetime, timezone
+from fnmatch import translate
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -41,7 +44,94 @@ import tomllib
 from typing import Any
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "switch" / "projects"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "switch"
@@ -95,7 +185,7 @@ def project_state(state: dict[str, Any], name: str) -> dict[str, Any]:
 def config_files() -> list[Path]:
     if not CONFIG_DIR.exists():
         return []
-    return sorted(CONFIG_DIR.glob("*.toml"))
+    return sorted(_scandir_glob(CONFIG_DIR, "*.toml"))
 
 
 def load_projects() -> dict[str, dict[str, Any]]:
@@ -145,7 +235,14 @@ def load_projects() -> dict[str, dict[str, Any]]:
                 raise SwitchError(msg)
 
         project["dir"] = str(directory)
-        projects[name] = {"name": name, "path": path, "project": project, "env": raw.get("env", {}), "services": services, "hooks": raw.get("hooks", {})}
+        projects[name] = {
+            "name": name,
+            "path": path,
+            "project": project,
+            "env": raw.get("env", {}),
+            "services": services,
+            "hooks": raw.get("hooks", {}),
+        }
 
     # Catch ambiguous configured ports before starting anything.
     declared: dict[int, tuple[str, str]] = {}
@@ -229,7 +326,9 @@ def run_setup(cfg: dict[str, Any], state: dict[str, Any], env: dict[str, str]) -
         return
 
     info(f"{cfg['name']}: running setup hook")
-    result = subprocess.run(str(command), shell=True, cwd=directory, env=env, stdin=None, stdout=sys.stderr, stderr=sys.stderr)
+    result = subprocess.run(
+        str(command), shell=True, cwd=directory, env=env, stdin=None, stdout=sys.stderr, stderr=sys.stderr
+    )
     if result.returncode:
         msg = f"{cfg['name']}: setup hook failed with exit code {result.returncode}"
         raise SwitchError(msg)
@@ -334,7 +433,9 @@ def docker_base(cfg: dict[str, Any], service: dict[str, Any]) -> list[str]:
 def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set[str]:
     command = docker_base(cfg, service) + ["ps", "--services", "--filter", "status=running"]
     try:
-        result = subprocess.run(command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+        result = subprocess.run(
+            command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         msg = f"{cfg['name']}: cannot query Docker Compose: {exc}"
         raise SwitchError(msg) from exc
@@ -346,7 +447,9 @@ def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set
     return set(result.stdout.split())
 
 
-def start_docker_service(cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]) -> None:
+def start_docker_service(
+    cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]
+) -> None:
     compose_name = str(service["service"])
     running = docker_running_services(cfg, service)
     if compose_name in running:
@@ -354,7 +457,9 @@ def start_docker_service(cfg: dict[str, Any], service_name: str, service: dict[s
     else:
         info(f"{cfg['name']}.{service_name}: starting Docker service")
         command = docker_base(cfg, service) + ["up", "-d", compose_name]
-        result = subprocess.run(command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        result = subprocess.run(
+            command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
+        )
         if result.returncode:
             detail = result.stderr.strip().splitlines()
             message = detail[-1] if detail else "docker compose up failed"
@@ -365,10 +470,18 @@ def start_docker_service(cfg: dict[str, Any], service_name: str, service: dict[s
             raise SwitchError(msg)
 
     entry = project_state(state, cfg["name"])
-    entry.setdefault("services", {})[service_name] = {"type": "docker", "compose": str(service.get("compose", "compose.yaml")), "service": compose_name, "port": service.get("port"), "started_at": utc_now()}
+    entry.setdefault("services", {})[service_name] = {
+        "type": "docker",
+        "compose": str(service.get("compose", "compose.yaml")),
+        "service": compose_name,
+        "port": service.get("port"),
+        "started_at": utc_now(),
+    }
 
 
-def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any], env: dict[str, str]) -> None:
+def start_process_service(
+    cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any], env: dict[str, str]
+) -> None:
     entry = project_state(state, cfg["name"])
     services = entry.setdefault("services", {})
     record = services.get(service_name, {})
@@ -393,7 +506,16 @@ def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[
     log_path = log_dir / f"{cfg['name']}-{service_name}.log"
     try:
         log_file = log_path.open("ab")
-        proc = subprocess.Popen(str(service["cmd"]), shell=True, cwd=cfg["project"]["dir"], env=env, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen(
+            str(service["cmd"]),
+            shell=True,
+            cwd=cfg["project"]["dir"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         log_file.close()
     except OSError as exc:
         msg = f"{cfg['name']}.{service_name}: cannot start process: {exc}"
@@ -406,7 +528,14 @@ def start_process_service(cfg: dict[str, Any], service_name: str, service: dict[
             break
         time.sleep(0.025)
 
-    record = {"type": "process", "pid": proc.pid, "start_time": start_time, "port": port, "log": str(log_path), "started_at": utc_now()}
+    record = {
+        "type": "process",
+        "pid": proc.pid,
+        "start_time": start_time,
+        "port": port,
+        "log": str(log_path),
+        "started_at": utc_now(),
+    }
     services[service_name] = record
     if not wait_for_health(record, health):
         stop_process(record)
@@ -500,7 +629,13 @@ def prepare_project(cfg: dict[str, Any], state: dict[str, Any], no_services: boo
 
 def git_branch(directory: Path) -> str | None:
     try:
-        result = subprocess.run(["git", "-C", str(directory), "branch", "--show-current"], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+        result = subprocess.run(
+            ["git", "-C", str(directory), "branch", "--show-current"],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
         branch = result.stdout.strip()
         return branch or None
     except (OSError, subprocess.TimeoutExpired):
@@ -519,7 +654,10 @@ def down_project(name: str, cfg: dict[str, Any], state: dict[str, Any]) -> None:
                 stop_process(record)
             records.pop(service_name, None)
         elif record.get("type") == "docker":
-            docker_groups.setdefault((str(record.get("compose", "compose.yaml")), str(record["service"])), []).append((service_name, record))
+            docker_groups.setdefault((str(record.get("compose", "compose.yaml")), str(record["service"])), []).append((
+                service_name,
+                record,
+            ))
 
     for (compose_file, compose_service), owned in docker_groups.items():
         service_config = {"compose": compose_file, "type": "docker"}
@@ -528,7 +666,14 @@ def down_project(name: str, cfg: dict[str, Any], state: dict[str, Any]) -> None:
             if compose_service in running:
                 info(f"{name}.{owned[0][0]}: stopping Docker service")
                 command = docker_base(cfg, service_config) + ["stop", compose_service]
-                result = subprocess.run(command, cwd=cfg["project"]["dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                result = subprocess.run(
+                    command,
+                    cwd=cfg["project"]["dir"],
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                )
                 if result.returncode:
                     detail = result.stderr.strip().splitlines()
                     message = detail[-1] if detail else "docker compose stop failed"
@@ -584,15 +729,26 @@ def list_projects(projects: dict[str, dict[str, Any]], state: dict[str, Any]) ->
 
 def shell_init(shell: str) -> str:
     if shell in ("bash", "zsh"):
-        return ("# Add this function to your shell startup file; do not run it as a " "standalone command.\n" 'switch() { eval "$(command switch \\"$@\\")"; }\n')
+        return (
+            "# Add this function to your shell startup file; do not run it as a "
+            "standalone command.\n"
+            'switch() { eval "$(command switch \\"$@\\")"; }\n'
+        )
     if shell == "fish":
-        return ("# Add this function to ~/.config/fish/config.fish\n" "function switch\n" "    eval (command switch $argv | string collect)\n" "end\n")
+        return (
+            "# Add this function to ~/.config/fish/config.fish\n"
+            "function switch\n"
+            "    eval (command switch $argv | string collect)\n"
+            "end\n"
+        )
     msg = f"unsupported shell {shell!r}; choose bash, zsh, or fish"
     raise SwitchError(msg)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="switch", description="Start a configured project; use `switch init --shell bash` first.")
+    parser = argparse.ArgumentParser(
+        prog="switch", description="Start a configured project; use `switch init --shell bash` first."
+    )
     parser.add_argument("target", nargs="?", help="project name, status, down, ls, or init")
     parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)
     parser.add_argument("-n", "--no-editor", action="store_true", help="do not open the editor")

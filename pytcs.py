@@ -2,13 +2,13 @@
 """Copy a file's contents to the Termux clipboard using termux-clipboard-set."""
 
 from __future__ import annotations
-
 import argparse
 import ast
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+
 
 CLIPBOARD_CMD = "termux-clipboard-set"
 ENCODING = "utf-8"

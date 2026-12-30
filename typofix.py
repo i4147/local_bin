@@ -18,6 +18,11 @@ import shutil
 import sys
 import time
 
+from cyhunspell import Hunspell
+from hunspell import HunSpell
+from spellchecker import SpellChecker
+from symspellpy import SymSpell, Verbosity
+
 
 WORD_RE = re.compile(r"[A-Za-z]+")
 BATCH = 128
@@ -49,7 +54,6 @@ class PySpellBackend:
     name = "pyspellchecker"
 
     def __init__(self, custom_words, lang):
-        from spellchecker import SpellChecker
 
         self._spell = SpellChecker()
         self._spell.word_frequency.load_words(custom_words)
@@ -69,13 +73,11 @@ class HunspellBackend:
     def __init__(self, custom_words, lang):
         dic, aff = self._find_dictionary(lang)
         try:
-            from cyhunspell import Hunspell  # Cython binding
-
             self._h = Hunspell(lang, hunspell_data_dir=str(Path(dic).parent))
             self._check, self._suggest = self._h.spell, self._h.suggest
         except ImportError:
             try:
-                from hunspell import HunSpell  # pyhunspell binding
+                pass
             except ImportError as exc:
                 msg = "hunspell backend needs 'cyhunspell' or 'hunspell' (pip install cyhunspell)"
                 raise ImportError(msg) from exc
@@ -115,7 +117,6 @@ class SymSpellBackend:
     name = "symspellpy"
 
     def __init__(self, custom_words, lang):
-        from symspellpy import SymSpell, Verbosity
 
         self._verbosity = Verbosity.TOP
         self._sym = SymSpell(max_dictionary_edit_distance=2, prefix_length=7)

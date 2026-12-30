@@ -8,9 +8,12 @@ langdetect.
 
 from __future__ import annotations
 import argparse
+from fnmatch import translate
 import json
 import multiprocessing
+import os
 from pathlib import Path
+import re
 import sys
 import threading
 from typing import TYPE_CHECKING, Any
@@ -25,7 +28,94 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 DetectorFactory.seed = 0
 
@@ -73,7 +163,7 @@ def iter_files(paths: Iterable[Path], stats: dict[str, int] | None = None) -> It
                 if accept(path):
                     yield path
             elif path.is_dir():
-                for entry in path.rglob("*"):
+                for entry in _scandir_glob(path, "*", recursive=True):
                     if entry.is_symlink() or not entry.is_file():
                         continue
                     if accept(entry):
@@ -198,7 +288,11 @@ def pick_consensus(detections: dict[str, Detection | None]) -> str | None:
 
 
 def build_record(path: Path, text: str) -> dict[str, Any]:
-    detections: dict[str, Detection | None] = {"gcld3": detect_gcld3(text), "pycld2": detect_pycld2(text), "langdetect": detect_langdetect(text)}
+    detections: dict[str, Detection | None] = {
+        "gcld3": detect_gcld3(text),
+        "pycld2": detect_pycld2(text),
+        "langdetect": detect_langdetect(text),
+    }
     record: dict[str, Any] = {"path": str(path)}
     for name in DETECTORS:
         found = detections[name]
@@ -260,9 +354,21 @@ def write_output(path: Path, results: list[dict[str, Any]]) -> None:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Detect the natural language of text files.")
     parser.add_argument("paths", nargs="*", type=Path, help="files or directories (default: current directory)")
-    parser.add_argument("-j", "--jobs", type=int, default=multiprocessing.cpu_count(), help="worker processes; 1 runs sequentially (default: CPU count)")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=multiprocessing.cpu_count(),
+        help="worker processes; 1 runs sequentially (default: CPU count)",
+    )
     parser.add_argument("-o", "--output", type=Path, help="write aggregated results as JSON")
-    parser.add_argument("-m", "--min-len", type=int, default=DEFAULT_MIN_LEN, help=f"minimum characters of text to analyze (default: {DEFAULT_MIN_LEN})")
+    parser.add_argument(
+        "-m",
+        "--min-len",
+        type=int,
+        default=DEFAULT_MIN_LEN,
+        help=f"minimum characters of text to analyze (default: {DEFAULT_MIN_LEN})",
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file console lines")
     args = parser.parse_args(argv)
     if args.jobs < 1:
@@ -316,7 +422,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     skipped = stats["binary"] + stats["short"] + stats["empty"]
-    safe_print(f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  " f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  " f"errors: {stats['error']}")
+    safe_print(
+        f"scanned: {len(files) + stats['binary']}  analyzed: {stats['analyzed']}  "
+        f"skipped: {skipped} (binary {stats['binary']}, short {stats['short']}, empty {stats['empty']})  "
+        f"errors: {stats['error']}"
+    )
     if not files:
         safe_print("error: no text files found", err=True)
         return 1

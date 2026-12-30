@@ -30,12 +30,15 @@ import urllib.request
 
 from dh import atomic_write
 from loguru import logger
+import rich
 
-
-# fmt: off
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 try:
     from rich import box
@@ -75,7 +78,12 @@ DEFAULT_DEST = Path.home() / "termux-backups"
 TERMUX_HOME: Path = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))
 TERMUX_FILES: Path = Path(os.environ.get("HOME", str(Path.home())))
 
-BACKUP_ITEMS: list[tuple[Any, ...]] = [("packages", "Installed package list", None), ("home", "Home directory (~)", TERMUX_FILES), ("usr_etc", "Termux config (/usr/etc)", TERMUX_HOME / "etc"), ("usr_lib", "Shared libraries (/usr/lib)", TERMUX_HOME / "lib")]
+BACKUP_ITEMS: list[tuple[Any, ...]] = [
+    ("packages", "Installed package list", None),
+    ("home", "Home directory (~)", TERMUX_FILES),
+    ("usr_etc", "Termux config (/usr/etc)", TERMUX_HOME / "etc"),
+    ("usr_lib", "Shared libraries (/usr/lib)", TERMUX_HOME / "lib"),
+]
 
 BANNER: str = r"""
   ████████╗███████╗██████╗ ███╗   ███╗██╗   ██╗██╗  ██╗
@@ -94,7 +102,39 @@ def log(level: str, message: str) -> None:
         f.write(f"[{ts}] [{level.upper()}] {message}\n")
 
 
-DEFAULT_CONFIG: dict[str, Any] = {"storage": "local", "local_path": str(DEFAULT_DEST), "gdrive_folder_id": "", "github_token": "", "github_repo": "", "github_branch": "main", "compression": "gz", "exclude_patterns": [".cache", ".npm", "__pycache__", "node_modules", ".gradle", ".android", ".thumbnails", "DCIM", "Movies", "Music", ".local/share/Trash", ".local/lib", ".java", ".m2", ".ivy2", "go/pkg", ".rustup/toolchains", ".cargo/registry", ".cargo/git"], "max_backups": 5, "encrypt": False, "encrypt_password": ""}
+DEFAULT_CONFIG: dict[str, Any] = {
+    "storage": "local",
+    "local_path": str(DEFAULT_DEST),
+    "gdrive_folder_id": "",
+    "github_token": "",
+    "github_repo": "",
+    "github_branch": "main",
+    "compression": "gz",
+    "exclude_patterns": [
+        ".cache",
+        ".npm",
+        "__pycache__",
+        "node_modules",
+        ".gradle",
+        ".android",
+        ".thumbnails",
+        "DCIM",
+        "Movies",
+        "Music",
+        ".local/share/Trash",
+        ".local/lib",
+        ".java",
+        ".m2",
+        ".ivy2",
+        "go/pkg",
+        ".rustup/toolchains",
+        ".cargo/registry",
+        ".cargo/git",
+    ],
+    "max_backups": 5,
+    "encrypt": False,
+    "encrypt_password": "",
+}
 
 
 def load_config() -> dict:
@@ -122,7 +162,14 @@ console = Console()
 def print_banner() -> None:
     """Print banner."""
     console.print(Align.center(f"[bold green]{BANNER}[/bold green]"))
-    console.print(Align.center(f"[dim]Version: [/dim][bold white]v{VERSION}[/bold white]\n" f"[dim]Source: [/dim][bold white]https://github.com/djunekz/termux-sync[/bold white]\n" " • [dim]Termux Backup & Restore[/dim]\n" " • [dim]Opensource & License MIT[/dim]"))
+    console.print(
+        Align.center(
+            f"[dim]Version: [/dim][bold white]v{VERSION}[/bold white]\n"
+            f"[dim]Source: [/dim][bold white]https://github.com/djunekz/termux-sync[/bold white]\n"
+            " • [dim]Termux Backup & Restore[/dim]\n"
+            " • [dim]Opensource & License MIT[/dim]"
+        )
+    )
     console.print()
 
 
@@ -175,7 +222,13 @@ def install_packages(pkg_list: list[str], console: Console) -> None:
     if not pkg_list:
         console.print("  [yellow]No packages to install.[/yellow]")
         return
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), TaskProgressColumn(), console=console) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        console=console,
+    ) as progress:
         task = progress.add_task("[cyan]Installing packages…", total=len(pkg_list))
         for pkg in pkg_list:
             with contextlib.suppress(Exception):
@@ -183,7 +236,9 @@ def install_packages(pkg_list: list[str], console: Console) -> None:
             progress.advance(task)
 
 
-def create_archive(source_path: Path, archive_path: Path, compression: str, excludes: list[str], label: str, progress: Progress) -> Path:
+def create_archive(
+    source_path: Path, archive_path: Path, compression: str, excludes: list[str], label: str, progress: Progress
+) -> Path:
     """Create archive."""
     mode_map: dict[str, Literal["w:gz", "w:bz2", "w:xz"]] = {"gz": "w:gz", "bz2": "w:bz2", "xz": "w:xz"}
     if compression not in mode_map:
@@ -425,12 +480,19 @@ class GDriveStorage:
 
     def list_backups(self) -> list[dict]:
         try:
-            result = subprocess.run(["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True)
+            result = subprocess.run(
+                ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
+            )
             items = json.loads(result.stdout)
             backups = []
             for item in sorted(items, key=lambda x: x.get("ModTime", ""), reverse=True):
                 try:
-                    r = subprocess.run(["rclone", "cat", self._remote_path(f"{item['Name']}/manifest.json")], capture_output=True, text=True, check=True)
+                    r = subprocess.run(
+                        ["rclone", "cat", self._remote_path(f"{item['Name']}/manifest.json")],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
                     backups.append(json.loads(r.stdout))
                 except Exception:
                     backups.append({"name": item["Name"], "date": item.get("ModTime", "")})
@@ -447,7 +509,9 @@ class GDriveStorage:
     def delete_old(self, max_keep: int) -> None:
         """Delete old."""
         try:
-            result = subprocess.run(["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True)
+            result = subprocess.run(
+                ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
+            )
             items = json.loads(result.stdout)
             items.sort(key=lambda x: x.get("ModTime", ""), reverse=True)
             for old in items[max_keep:]:
@@ -521,7 +585,18 @@ class GitHubStorage:
         self._api("PUT", f"/repos/{self.repo}/contents/{remote_path}", json=payload)
 
     def _create_release(self, backup_name: str) -> dict:
-        return self._api("POST", f"/repos/{self.repo}/releases", json={"tag_name": backup_name, "name": backup_name, "body": f"termux-sync backup — {backup_name}", "draft": False, "prerelease": False, "target_commitish": self.branch})
+        return self._api(
+            "POST",
+            f"/repos/{self.repo}/releases",
+            json={
+                "tag_name": backup_name,
+                "name": backup_name,
+                "body": f"termux-sync backup — {backup_name}",
+                "draft": False,
+                "prerelease": False,
+                "target_commitish": self.branch,
+            },
+        )
 
     def _get_release_by_tag(self, tag: str) -> dict | None:
         try:
@@ -577,12 +652,18 @@ class GitHubStorage:
             except (urllib.error.URLError, OSError, ConnectionError) as e:
                 last_err = e
                 wait = 15 * (attempt + 1)
-                progress.update(progress_task, description=f"[yellow]Retry {attempt + 1}/{self.MAX_RETRIES} ({local_path.name})...")
+                progress.update(
+                    progress_task, description=f"[yellow]Retry {attempt + 1}/{self.MAX_RETRIES} ({local_path.name})..."
+                )
                 _time.sleep(wait)
             except urllib.error.HTTPError as e:
                 body = e.read().decode()
                 if e.code == 422:
-                    progress.update(progress_task, completed=file_size, description=f"[yellow]{local_path.name} already uploaded, skipping")
+                    progress.update(
+                        progress_task,
+                        completed=file_size,
+                        description=f"[yellow]{local_path.name} already uploaded, skipping",
+                    )
                     return {}
                 msg = f"Asset upload failed {e.code}: {body}"
                 raise RuntimeError(msg) from e
@@ -603,7 +684,9 @@ class GitHubStorage:
 
         existing_assets = {a["name"] for a in release.get("assets", [])}
 
-        tmp_split = (Path(os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")) / f"termux-sync-split-{backup_name}")
+        tmp_split = (
+            Path(os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp")) / f"termux-sync-split-{backup_name}"
+        )
         tmp_split.mkdir(parents=True, exist_ok=True)
         try:
             for f in sorted(backup_dir.iterdir()):
@@ -632,8 +715,6 @@ class GitHubStorage:
             for asset in rel.get("assets", []):
                 if asset["name"] == "manifest.json":
                     try:
-                        import urllib.request
-
                         req = urllib.request.Request(self._asset_url(asset["id"]), headers=self._asset_headers())
                         with urllib.request.urlopen(req, timeout=30) as r:
                             manifest = json.loads(r.read())
@@ -757,7 +838,18 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
     excludes = cfg.get("exclude_patterns", [])
     storage = get_storage(cfg)
 
-    meta = {"name": backup_name, "date": dt.datetime.now().isoformat(), "label": label, "termux_home": str(TERMUX_FILES), "termux_usr": str(TERMUX_HOME), "storage": cfg["storage"], "compression": compression, "version": VERSION, "files": {}, "packages": []}
+    meta = {
+        "name": backup_name,
+        "date": dt.datetime.now().isoformat(),
+        "label": label,
+        "termux_home": str(TERMUX_FILES),
+        "termux_usr": str(TERMUX_HOME),
+        "storage": cfg["storage"],
+        "compression": compression,
+        "version": VERSION,
+        "files": {},
+        "packages": [],
+    }
 
     console.print("  [bold]Step 1/4[/bold]  Collecting installed packages…")
     pkgs = get_installed_packages()
@@ -771,8 +863,19 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
     console.print("  [bold]Step 2/4[/bold]  Archiving directories…")
     console.print()
 
-    with Progress(SpinnerColumn(), TextColumn("  {task.description}"), BarColumn(bar_width=30), TextColumn("[dim]{task.percentage:>3.0f}%"), TimeElapsedColumn(), console=console, expand=False) as progress:
-        archive_items = [("home", "Home directory (~)", TERMUX_FILES), ("usr_etc", "Termux config (/usr/etc)", TERMUX_HOME / "etc")]
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("  {task.description}"),
+        BarColumn(bar_width=30),
+        TextColumn("[dim]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+        expand=False,
+    ) as progress:
+        archive_items = [
+            ("home", "Home directory (~)", TERMUX_FILES),
+            ("usr_etc", "Termux config (/usr/etc)", TERMUX_HOME / "etc"),
+        ]
         for key, label_text, src in archive_items:
             if not src.exists():
                 console.print(f"  [yellow]⚠ Skipping {src} (not found)[/yellow]")
@@ -781,7 +884,12 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
             try:
                 actual_out = create_archive(src, out_path, compression, excludes, label_text, progress)
                 checksum = sha256(actual_out)
-                meta["files"][key] = {"archive": actual_out.name, "size": actual_out.stat().st_size, "checksum": checksum, "source": str(src)}
+                meta["files"][key] = {
+                    "archive": actual_out.name,
+                    "size": actual_out.stat().st_size,
+                    "checksum": checksum,
+                    "source": str(src),
+                }
                 log("INFO", f"Archived {src} → {actual_out.name} ({human_size(actual_out.stat().st_size)})")
             except Exception as e:
                 console.print(f"  [red]✗ Failed to archive {src}: {e}[/red]")
@@ -797,7 +905,13 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
     console.print()
 
     location = ""
-    with Progress(SpinnerColumn(), TextColumn("  {task.description}"), BarColumn(bar_width=30), TimeElapsedColumn(), console=console) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("  {task.description}"),
+        BarColumn(bar_width=30),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
         try:
             location = storage.upload(tmp_dir, backup_name, progress)
             storage.delete_old(cfg.get("max_backups", 5))
@@ -815,7 +929,20 @@ def cmd_backup(cfg: dict, label: str = "") -> None:
     total_size = sum(v["size"] for v in meta["files"].values())
 
     console.print()
-    console.print(Panel(f"[bold green]✓ Backup completed successfully![/bold green]\n\n" f"  [dim]Name      :[/dim]  [white]{backup_name}[/white]\n" f"  [dim]Date      :[/dim]  [white]{meta['date'][:19].replace('T', ' ')}[/white]\n" f"  [dim]Packages  :[/dim]  [white]{len(pkgs)}[/white]\n" f"  [dim]Total size:[/dim]  [white]{human_size(total_size)}[/white]\n" f"  [dim]Storage   :[/dim]  [white]{cfg['storage'].upper()}[/white]\n" f"  [dim]Location  :[/dim]  [white]{location}[/white]", title="[bold yellow]  Backup Summary  [/bold yellow]", border_style="green", padding=(1, 2)))
+    console.print(
+        Panel(
+            f"[bold green]✓ Backup completed successfully![/bold green]\n\n"
+            f"  [dim]Name      :[/dim]  [white]{backup_name}[/white]\n"
+            f"  [dim]Date      :[/dim]  [white]{meta['date'][:19].replace('T', ' ')}[/white]\n"
+            f"  [dim]Packages  :[/dim]  [white]{len(pkgs)}[/white]\n"
+            f"  [dim]Total size:[/dim]  [white]{human_size(total_size)}[/white]\n"
+            f"  [dim]Storage   :[/dim]  [white]{cfg['storage'].upper()}[/white]\n"
+            f"  [dim]Location  :[/dim]  [white]{location}[/white]",
+            title="[bold yellow]  Backup Summary  [/bold yellow]",
+            border_style="green",
+            padding=(1, 2),
+        )
+    )
     log("INFO", f"Backup completed: {backup_name} ({human_size(total_size)})")
 
 
@@ -833,7 +960,13 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
         return
 
     if not backup_name:
-        table = Table(box=box.ROUNDED, title="[bold yellow]Available Backups[/bold yellow]", show_header=True, header_style="bold cyan", padding=(0, 1))
+        table = Table(
+            box=box.ROUNDED,
+            title="[bold yellow]Available Backups[/bold yellow]",
+            show_header=True,
+            header_style="bold cyan",
+            padding=(0, 1),
+        )
         table.add_column("#", style="dim", width=4)
         table.add_column("Name", style="bold white", min_width=30)
         table.add_column("Date", style="green")
@@ -842,7 +975,14 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
         table.add_column("Storage", style="blue")
 
         for i, b in enumerate(backups, 1):
-            table.add_row(str(i), b.get("name", "—"), b.get("date", "—")[:19].replace("T", " "), b.get("label", "") or "—", str(len(b.get("packages", []))), b.get("storage", cfg["storage"]).upper())
+            table.add_row(
+                str(i),
+                b.get("name", "—"),
+                b.get("date", "—")[:19].replace("T", " "),
+                b.get("label", "") or "—",
+                str(len(b.get("packages", []))),
+                b.get("storage", cfg["storage"]).upper(),
+            )
 
         console.print(table)
         console.print()
@@ -868,7 +1008,13 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
 
     console.print()
     console.print("  [bold]Step 1/4[/bold]  Downloading backup…")
-    with Progress(SpinnerColumn(), TextColumn("  {task.description}"), BarColumn(bar_width=30), TimeElapsedColumn(), console=console) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("  {task.description}"),
+        BarColumn(bar_width=30),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
         try:
             storage.download(backup_name, tmp_dir, progress)
         except Exception as e:
@@ -904,7 +1050,18 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
         return
 
     console.print()
-    console.print(Panel(f"  [bold]About to restore:[/bold]\n\n" f"  Backup   : [white]{backup_name}[/white]\n" f"  Date     : [white]{manifest.get('date', '—')[:19].replace('T', ' ')}[/white]\n" f"  Packages : [white]{len(manifest.get('packages', []))}[/white]\n" f"  Archives : [white]{len(manifest.get('files', {}))}[/white]", title="[bold yellow]  Restore Preview  [/bold yellow]", border_style="yellow", padding=(1, 2)))
+    console.print(
+        Panel(
+            f"  [bold]About to restore:[/bold]\n\n"
+            f"  Backup   : [white]{backup_name}[/white]\n"
+            f"  Date     : [white]{manifest.get('date', '—')[:19].replace('T', ' ')}[/white]\n"
+            f"  Packages : [white]{len(manifest.get('packages', []))}[/white]\n"
+            f"  Archives : [white]{len(manifest.get('files', {}))}[/white]",
+            title="[bold yellow]  Restore Preview  [/bold yellow]",
+            border_style="yellow",
+            padding=(1, 2),
+        )
+    )
 
     if not Confirm.ask("\n  [bold yellow]Proceed with restore? This will overwrite existing files.[/bold yellow]"):
         console.print("  [dim]Restore cancelled.[/dim]")
@@ -913,7 +1070,13 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
 
     console.print()
     console.print("  [bold]Step 3/4[/bold]  Extracting archives…")
-    with Progress(SpinnerColumn(), TextColumn("  {task.description}"), BarColumn(bar_width=30), TimeElapsedColumn(), console=console) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("  {task.description}"),
+        BarColumn(bar_width=30),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
         allowed_roots = {}
         for item_key, _label, item_root in BACKUP_ITEMS:
             if item_root is not None:
@@ -945,7 +1108,15 @@ def cmd_restore(cfg: dict, backup_name: str = "") -> None:
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
     console.print()
-    console.print(Panel("[bold green]✓ Restore completed successfully![/bold green]\n\n" "  Please restart Termux for all changes to take effect.", title="[bold yellow]  Restore Summary  [/bold yellow]", border_style="green", padding=(1, 2)))
+    console.print(
+        Panel(
+            "[bold green]✓ Restore completed successfully![/bold green]\n\n"
+            "  Please restart Termux for all changes to take effect.",
+            title="[bold yellow]  Restore Summary  [/bold yellow]",
+            border_style="green",
+            padding=(1, 2),
+        )
+    )
     log("INFO", f"Restore completed from: {backup_name}")
 
 
@@ -995,7 +1166,13 @@ def cmd_delete(cfg: dict, backup_name: str = "") -> None:
         console.print("  [yellow]No backups found.[/yellow]")
         return
 
-    table = Table(box=box.ROUNDED, title="[bold yellow]Available Backups[/bold yellow]", show_header=True, header_style="bold cyan", padding=(0, 1))
+    table = Table(
+        box=box.ROUNDED,
+        title="[bold yellow]Available Backups[/bold yellow]",
+        show_header=True,
+        header_style="bold cyan",
+        padding=(0, 1),
+    )
     table.add_column("#", style="dim", width=4)
     table.add_column("Name", style="bold white", min_width=30)
     table.add_column("Date", style="green")
@@ -1042,7 +1219,9 @@ def cmd_setup() -> None:
     console.print("  Choose your [bold]storage backend[/bold]:\n")
     console.print("  [bold cyan][1][/bold cyan]  Local storage  (saves on device)")
     console.print("  [bold cyan][2][/bold cyan]  Google Drive   (via rclone)")
-    console.print("  [bold cyan][3][/bold cyan]  GitHub         (private repository) [bold yellow]★ Recommended[/bold yellow]")
+    console.print(
+        "  [bold cyan][3][/bold cyan]  GitHub         (private repository) [bold yellow]★ Recommended[/bold yellow]"
+    )
     console.print()
 
     choice = Prompt.ask("  Storage", choices=["1", "2", "3"], default="3")
@@ -1061,11 +1240,16 @@ def cmd_setup() -> None:
         console.print()
         console.print("  [dim]Make sure rclone is configured with a remote named[/dim] [bold]termux-sync-gdrive[/bold]")
         console.print("  [dim]Run: [/dim][white]rclone config[/white]")
-        cfg["gdrive_folder_id"] = Prompt.ask("  Google Drive folder ID (leave blank for root)", default=cfg.get("gdrive_folder_id", ""))
+        cfg["gdrive_folder_id"] = Prompt.ask(
+            "  Google Drive folder ID (leave blank for root)", default=cfg.get("gdrive_folder_id", "")
+        )
 
     elif cfg["storage"] == "github":
         console.print()
-        console.print("  [dim]Create a [bold]private repository[/bold] on GitHub and generate a" " Personal Access Token with [white]repo[/white] scope.[/dim]")
+        console.print(
+            "  [dim]Create a [bold]private repository[/bold] on GitHub and generate a"
+            " Personal Access Token with [white]repo[/white] scope.[/dim]"
+        )
         console.print("  [dim]Token URL:[/dim] [white]https://github.com/settings/tokens[/white]")
         console.print()
 
@@ -1093,7 +1277,11 @@ def cmd_setup() -> None:
         cfg["github_branch"] = Prompt.ask("  Branch", default=cfg.get("github_branch", "main"))
 
     console.print()
-    cfg["compression"] = Prompt.ask("  Compression (gz=fast, bz2=balanced, xz=best)", choices=["gz", "bz2", "xz"], default=cfg.get("compression", "gz"))
+    cfg["compression"] = Prompt.ask(
+        "  Compression (gz=fast, bz2=balanced, xz=best)",
+        choices=["gz", "bz2", "xz"],
+        default=cfg.get("compression", "gz"),
+    )
     cfg["max_backups"] = int(Prompt.ask("  Max backups to keep", default=str(cfg.get("max_backups", 5))))
 
     console.print()
@@ -1108,7 +1296,15 @@ def cmd_setup() -> None:
 
     save_config(cfg)
     console.print()
-    console.print(Panel(f"[bold green]✓ Configuration saved![/bold green]\n\n" f"  Config file: [white]{CONFIG_FILE}[/white]\n" f"  Storage    : [white]{cfg['storage'].upper()}[/white]", border_style="green", padding=(1, 2)))
+    console.print(
+        Panel(
+            f"[bold green]✓ Configuration saved![/bold green]\n\n"
+            f"  Config file: [white]{CONFIG_FILE}[/white]\n"
+            f"  Storage    : [white]{cfg['storage'].upper()}[/white]",
+            border_style="green",
+            padding=(1, 2),
+        )
+    )
     log("INFO", f"Setup complete. Storage: {cfg['storage']}")
 
 
@@ -1134,7 +1330,10 @@ def cmd_schedule() -> None:
 
     sched = load_schedule()
 
-    console.print(f"  Current schedule: [bold]{'ENABLED' if sched['enabled'] else 'DISABLED'}[/bold]  " f"@ [cyan]{sched['hour']:02d}:{sched['minute']:02d}[/cyan] daily")
+    console.print(
+        f"  Current schedule: [bold]{'ENABLED' if sched['enabled'] else 'DISABLED'}[/bold]  "
+        f"@ [cyan]{sched['hour']:02d}:{sched['minute']:02d}[/cyan] daily"
+    )
     console.print()
 
     enable = Confirm.ask("  Enable auto-backup?", default=sched["enabled"])
@@ -1166,7 +1365,17 @@ def cmd_schedule() -> None:
 
     console.print()
     if enable:
-        console.print(Panel(f"[bold green]✓ Auto-backup scheduled![/bold green]\n\n" f"  Time   : [white]{sched['hour']:02d}:{sched['minute']:02d}[/white] daily\n" f"  Label  : [white]{sched['label']}[/white]\n\n" f"  [dim]Start daemon with:[/dim]  [white]termux-sync daemon &[/white]\n" f"  [dim]Or add to Termux:Boot:[/dim]  [white]~/.termux/boot/start-sync.sh[/white]", border_style="green", padding=(1, 2)))
+        console.print(
+            Panel(
+                f"[bold green]✓ Auto-backup scheduled![/bold green]\n\n"
+                f"  Time   : [white]{sched['hour']:02d}:{sched['minute']:02d}[/white] daily\n"
+                f"  Label  : [white]{sched['label']}[/white]\n\n"
+                f"  [dim]Start daemon with:[/dim]  [white]termux-sync daemon &[/white]\n"
+                f"  [dim]Or add to Termux:Boot:[/dim]  [white]~/.termux/boot/start-sync.sh[/white]",
+                border_style="green",
+                padding=(1, 2),
+            )
+        )
     else:
         console.print("  [yellow]Auto-backup disabled.[/yellow]")
 
@@ -1178,7 +1387,10 @@ def _write_daemon_script() -> None:
     boot_dir.mkdir(parents=True, exist_ok=True)
     script = boot_dir / "termux-sync-daemon.sh"
     this_script = Path(__file__).resolve()
-    atomic_write(script, f'#!/data/data/com.termux/files/usr/bin/sh\n# Auto-generated by termux-sync\npython3 "{this_script}" daemon &\n')
+    atomic_write(
+        script,
+        f'#!/data/data/com.termux/files/usr/bin/sh\n# Auto-generated by termux-sync\npython3 "{this_script}" daemon &\n',
+    )
     script.chmod(0o755)
 
 
@@ -1189,7 +1401,9 @@ def cmd_daemon(cfg: dict) -> None:
         console.print("[yellow]Auto-backup is not enabled. Run: termux-sync schedule[/yellow]")
         return
 
-    console.print(f"[dim]termux-sync daemon started. Scheduled at {sched['hour']:02d}:{sched['minute']:02d} daily.[/dim]")
+    console.print(
+        f"[dim]termux-sync daemon started. Scheduled at {sched['hour']:02d}:{sched['minute']:02d} daily.[/dim]"
+    )
     log("INFO", "Daemon started")
 
     while True:
@@ -1238,11 +1452,20 @@ def cmd_status(cfg: dict) -> None:
     console.print(cfg_table)
     console.print()
 
-    env_table = Table(box=box.ROUNDED, show_header=False, padding=(0, 2), title="[bold yellow]Environment[/bold yellow]")
+    env_table = Table(
+        box=box.ROUNDED, show_header=False, padding=(0, 2), title="[bold yellow]Environment[/bold yellow]"
+    )
     env_table.add_column("Tool", style="dim cyan", min_width=20)
     env_table.add_column("Status")
 
-    checks = [("python3", shutil.which("python3")), ("dpkg", shutil.which("dpkg")), ("tar", shutil.which("tar")), ("rclone", shutil.which("rclone")), ("git", shutil.which("git")), ("curl", shutil.which("curl"))]
+    checks = [
+        ("python3", shutil.which("python3")),
+        ("dpkg", shutil.which("dpkg")),
+        ("tar", shutil.which("tar")),
+        ("rclone", shutil.which("rclone")),
+        ("git", shutil.which("git")),
+        ("curl", shutil.which("curl")),
+    ]
     for name, path in checks:
         if path:
             env_table.add_row(name, f"[green]✓ {path}[/green]")
@@ -1257,7 +1480,9 @@ def cmd_status(cfg: dict) -> None:
             try:
                 count = sum(1 for d in local_path.iterdir() if d.is_dir())
                 console.print()
-                console.print(f"  [dim]Stored backups:[/dim] [bold white]{count}[/bold white] [dim]at {local_path}[/dim]")
+                console.print(
+                    f"  [dim]Stored backups:[/dim] [bold white]{count}[/bold white] [dim]at {local_path}[/dim]"
+                )
             except Exception:
                 pass
 
@@ -1351,7 +1576,9 @@ def cmd_check(target: str = "") -> None:
         paths = [(label, resolved)]
 
     sizes = {}
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True
+    ) as prog:
         for label, path in paths:
             task = prog.add_task(f"[dim]Scanning {label}…", total=None)
             sizes[label] = dir_size(path)
@@ -1380,7 +1607,11 @@ def cmd_check(target: str = "") -> None:
 
 def _check_subdir_table(path: Path, parent_total: int) -> None:
     try:
-        children = sorted([c for c in path.iterdir() if not c.is_symlink()], key=lambda c: dir_size(c) if c.is_dir() else c.stat().st_size, reverse=True)[:12]
+        children = sorted(
+            [c for c in path.iterdir() if not c.is_symlink()],
+            key=lambda c: dir_size(c) if c.is_dir() else c.stat().st_size,
+            reverse=True,
+        )[:12]
     except PermissionError:
         return
 
@@ -1388,7 +1619,9 @@ def _check_subdir_table(path: Path, parent_total: int) -> None:
         return
 
     child_sizes = {}
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console, transient=True
+    ) as prog:
         for c in children:
             task = prog.add_task(f"[dim]  {c.name}…", total=None)
             child_sizes[c] = dir_size(c) if c.is_dir() else c.stat().st_size
@@ -1407,7 +1640,17 @@ def _check_subdir_table(path: Path, parent_total: int) -> None:
     console.print(sub)
 
 
-CACHE_TARGETS: list[tuple[Any, ...]] = [("$PREFIX/tmp", Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr")) / "tmp"), ("~/.cache", Path.home() / ".cache"), ("~/.npm", Path.home() / ".npm"), ("~/.cargo/registry", Path.home() / ".cargo" / "registry"), ("~/.cargo/git", Path.home() / ".cargo" / "git"), ("~/__pycache__", Path.home() / "__pycache__"), ("~/.gradle/caches", Path.home() / ".gradle" / "caches"), ("~/.m2/repository", Path.home() / ".m2" / "repository"), ("~/go/pkg/mod/cache", Path.home() / "go" / "pkg" / "mod" / "cache")]
+CACHE_TARGETS: list[tuple[Any, ...]] = [
+    ("$PREFIX/tmp", Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr")) / "tmp"),
+    ("~/.cache", Path.home() / ".cache"),
+    ("~/.npm", Path.home() / ".npm"),
+    ("~/.cargo/registry", Path.home() / ".cargo" / "registry"),
+    ("~/.cargo/git", Path.home() / ".cargo" / "git"),
+    ("~/__pycache__", Path.home() / "__pycache__"),
+    ("~/.gradle/caches", Path.home() / ".gradle" / "caches"),
+    ("~/.m2/repository", Path.home() / ".m2" / "repository"),
+    ("~/go/pkg/mod/cache", Path.home() / "go" / "pkg" / "mod" / "cache"),
+]
 
 
 def cmd_clear_cache() -> None:
@@ -1557,7 +1800,7 @@ def cmd_import_config(input_path: str = "") -> None:
 def ensure_dependencies() -> None:
     """Ensure dependencies."""
     try:
-        import rich
+        pass
     except ImportError:
         print("Installing required Python packages (rich)…")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "rich"], check=True)
@@ -1569,7 +1812,11 @@ def main() -> None:
     """Run the command-line interface."""
     ensure_dependencies()
 
-    parser = argparse.ArgumentParser(prog="termux-sync", description="Termux Backup & Restore — sync your environment across devices", formatter_class=argparse.RawDescriptionHelpFormatter, epilog="""\
+    parser = argparse.ArgumentParser(
+        prog="termux-sync",
+        description="Termux Backup & Restore — sync your environment across devices",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""\
 Commands:
   backup         Create a new backup
   restore        Restore from a backup
@@ -1603,8 +1850,30 @@ Examples:
   termux-sync clear-cache
   termux-sync export-config
   termux-sync import-config ~/termux-sync-config-export.json
-        """)
-    parser.add_argument("command", nargs="?", default="help", choices=["backup", "restore", "list", "delete", "setup", "schedule", "daemon", "status", "logs", "clear-logs", "check", "clear-cache", "export-config", "import-config", "help"])
+        """,
+    )
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="help",
+        choices=[
+            "backup",
+            "restore",
+            "list",
+            "delete",
+            "setup",
+            "schedule",
+            "daemon",
+            "status",
+            "logs",
+            "clear-logs",
+            "check",
+            "clear-cache",
+            "export-config",
+            "import-config",
+            "help",
+        ],
+    )
     parser.add_argument("target", nargs="?", default="", help="Optional path for check / import-config")
     parser.add_argument("--label", "-l", default="", help="Label for this backup")
     parser.add_argument("--name", "-n", default="", help="Backup name to restore / delete")
@@ -1660,7 +1929,16 @@ Examples:
 def _abort() -> None:
     console.print()
     console.print()
-    console.print(Panel("[bold yellow]Operation cancelled[/bold yellow]\n\n" "  You pressed [bold]Ctrl+C[/bold] — termux-sync was stopped.\n" "  [dim]Any partial temporary files have been cleaned up.[/dim]\n\n" "  Run the command again whenever you're ready.", border_style="yellow", padding=(1, 2)))
+    console.print(
+        Panel(
+            "[bold yellow]Operation cancelled[/bold yellow]\n\n"
+            "  You pressed [bold]Ctrl+C[/bold] — termux-sync was stopped.\n"
+            "  [dim]Any partial temporary files have been cleaned up.[/dim]\n\n"
+            "  Run the command again whenever you're ready.",
+            border_style="yellow",
+            padding=(1, 2),
+        )
+    )
     sys.exit(0)
 
 

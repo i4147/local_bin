@@ -7,19 +7,109 @@ Render JSON-like rows as GitHub-Flavoured Markdown tables.
 
 from __future__ import annotations
 import argparse
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 import datetime as dt
 from decimal import Decimal, InvalidOperation
+from fnmatch import translate
 import json
 import math
+import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import Any, TextIO
 import unicodedata
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     from wcwidth import wcswidth as _wcswidth
@@ -37,7 +127,10 @@ def _width(text: str) -> int:
 
     # Fallback for environments without wcwidth. Install wcwidth for more
     # accurate handling of emoji and other extended grapheme sequences.
-    return sum(0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1 for char in text)
+    return sum(
+        0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
+        for char in text
+    )
 
 
 def _stringify(value: Any) -> str:
@@ -207,7 +300,11 @@ def _pad(text: str, width: int, alignment: str) -> str:
 
 
 def _table_line(cells: Sequence[str], widths: Sequence[int], alignments: Sequence[str]) -> str:
-    return ("| " + " | ".join(_pad(cell, width, alignment) for cell, width, alignment in zip(cells, widths, alignments)) + " |")
+    return (
+        "| "
+        + " | ".join(_pad(cell, width, alignment) for cell, width, alignment in zip(cells, widths, alignments))
+        + " |"
+    )
 
 
 def _separator(widths: Sequence[int], alignments: Sequence[str]) -> str:
@@ -223,7 +320,15 @@ def _separator(widths: Sequence[int], alignments: Sequence[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
-def render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[Any] | None = None, *, align: Mapping[Any, str] | None = None, escape: bool = True, max_width: int | None = None, truncate_marker: str = "…") -> str:
+def render(
+    rows: Iterable[Mapping[str, Any] | Sequence[Any]],
+    columns: Sequence[Any] | None = None,
+    *,
+    align: Mapping[Any, str] | None = None,
+    escape: bool = True,
+    max_width: int | None = None,
+    truncate_marker: str = "…",
+) -> str:
     """Render rows as a Markdown table.
 
     When columns are omitted, keys are taken from the first mapping row.
@@ -262,9 +367,17 @@ def render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[
     alignments = [explicit_align.get(column, _infer_alignment(values)) for column, values in zip(columns, raw_columns)]
 
     headers = [_cell(column, escape=escape, max_width=max_width, marker=truncate_marker) for column in columns]
-    rendered_rows = [[_cell(value, escape=escape, max_width=max_width, marker=truncate_marker) for value in _row_values(row, columns)] for row in materialized]
+    rendered_rows = [
+        [
+            _cell(value, escape=escape, max_width=max_width, marker=truncate_marker)
+            for value in _row_values(row, columns)
+        ]
+        for row in materialized
+    ]
 
-    widths = [max(3, _width(headers[index]), *(_width(row[index]) for row in rendered_rows)) for index in range(len(columns))]
+    widths = [
+        max(3, _width(headers[index]), *(_width(row[index]) for row in rendered_rows)) for index in range(len(columns))
+    ]
 
     lines = [_table_line(headers, widths, ["left"] * len(columns)), _separator(widths, alignments)]
     lines.extend(_table_line(row, widths, alignments) for row in rendered_rows)
@@ -325,7 +438,18 @@ def _schema_type(value: Any) -> str:
     return "string"
 
 
-def _write_streaming_table(rows: Iterable[Mapping[str, Any]], output: TextIO, *, requested_columns: list[str] | None, align: Mapping[str, str], escape: bool, max_width: int | None, truncate_marker: str, sample: int | None, show_schema: bool) -> None:
+def _write_streaming_table(
+    rows: Iterable[Mapping[str, Any]],
+    output: TextIO,
+    *,
+    requested_columns: list[str] | None,
+    align: Mapping[str, str],
+    escape: bool,
+    max_width: int | None,
+    truncate_marker: str,
+    sample: int | None,
+    show_schema: bool,
+) -> None:
 
     schema: dict[str, set[str]] = {}
     columns = requested_columns
@@ -367,8 +491,13 @@ def _write_streaming_table(rows: Iterable[Mapping[str, Any]], output: TextIO, *,
             return
 
         headers = [_cell(name, escape=escape, max_width=max_width, marker=truncate_marker) for name in columns]
-        width_values = [max(width_values[index] if index < len(width_values) else 0, 3, _width(header)) for index, header in enumerate(headers)]
-        alignments = [align.get(column, _infer_alignment(alignment_values[index])) for index, column in enumerate(columns)]
+        width_values = [
+            max(width_values[index] if index < len(width_values) else 0, 3, _width(header))
+            for index, header in enumerate(headers)
+        ]
+        alignments = [
+            align.get(column, _infer_alignment(alignment_values[index])) for index, column in enumerate(columns)
+        ]
 
         print(_table_line(headers, width_values, ["left"] * len(columns)), file=output)
         print(_separator(width_values, alignments), file=output)
@@ -395,7 +524,11 @@ def _collect_inputs(paths: Sequence[str]) -> list[str]:
             continue
         path = Path(raw).expanduser()
         if path.is_dir():
-            candidates = sorted(child for ext in (".json", ".jsonl", ".ndjson") for child in path.rglob(f"*{ext}"))
+            candidates = sorted(
+                child
+                for ext in (".json", ".jsonl", ".ndjson")
+                for child in _scandir_glob(path, f"*{ext}", recursive=True)
+            )
         elif path.is_file():
             candidates = [path]
         else:
@@ -411,12 +544,26 @@ def _collect_inputs(paths: Sequence[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table.")
-    parser.add_argument("paths", nargs="*", default=[], help="JSON/JSONL files or directories (default: current directory, recursive); '-' reads stdin")
+    parser = argparse.ArgumentParser(
+        prog="mdtable", description="Render a JSON array or JSONL stream as a Markdown table."
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=[],
+        help="JSON/JSONL files or directories (default: current directory, recursive); '-' reads stdin",
+    )
     parser.add_argument("--input", "-i", default=argparse.SUPPRESS, help="input path, or - for stdin")
     parser.add_argument("-f", "--format", choices=("json", "jsonl"), help="input format (default: infer from filename)")
     parser.add_argument("-c", "--columns", help="comma-separated column names; default: keys from the first row")
-    parser.add_argument("-a", "--align", action="append", default=[], metavar="COLUMN=ALIGNMENT", help="override alignment (left, right, or center); may be repeated")
+    parser.add_argument(
+        "-a",
+        "--align",
+        action="append",
+        default=[],
+        metavar="COLUMN=ALIGNMENT",
+        help="override alignment (left, right, or center); may be repeated",
+    )
     parser.add_argument("-m", "--max-width", type=int, help="truncate cells to this display width")
     parser.add_argument("-t", "--truncate-marker", default="…", help="marker appended to truncated cells")
     parser.add_argument("-s", "--sample", type=int, help="include only the first N rows in the table")
@@ -446,7 +593,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     failed = False
     for path in sources:
-        input_format = args.format or ("jsonl" if path != "-" and Path(path).suffix.lower() in {".jsonl", ".ndjson"} else "json")
+        input_format = args.format or (
+            "jsonl" if path != "-" and Path(path).suffix.lower() in {".jsonl", ".ndjson"} else "json"
+        )
 
         try:
             if path == "-":
@@ -458,7 +607,17 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 rows = _jsonl_rows(stream) if input_format == "jsonl" else _json_rows(stream)
-                _write_streaming_table(rows, sys.stdout, requested_columns=args.columns.split(",") if args.columns else None, align=align, escape=not args.no_escape, max_width=args.max_width, truncate_marker=args.truncate_marker, sample=args.sample, show_schema=args.schema)
+                _write_streaming_table(
+                    rows,
+                    sys.stdout,
+                    requested_columns=args.columns.split(",") if args.columns else None,
+                    align=align,
+                    escape=not args.no_escape,
+                    max_width=args.max_width,
+                    truncate_marker=args.truncate_marker,
+                    sample=args.sample,
+                    show_schema=args.schema,
+                )
             finally:
                 if should_close:
                     stream.close()

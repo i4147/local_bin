@@ -13,6 +13,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 import contextlib
 import csv
 from datetime import UTC, datetime
+from fnmatch import translate
 import heapq
 import io
 import json
@@ -31,10 +32,101 @@ from typing import Any, TextIO
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 IN_MEMORY_THRESHOLD_BYTES: int = 8 * 1024 * 1024
 MMAP_THRESHOLD_BYTES: int = 1024 * 1024
@@ -92,7 +184,18 @@ def _version_key(text: str) -> list[tuple[int, Any]]:
     return out
 
 
-_HUMAN_MULT: dict[str, int] = {"": 1, "B": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4, "P": 1024 ** 5, "E": 1024 ** 6, "Z": 1024 ** 7, "Y": 1024 ** 8}
+_HUMAN_MULT: dict[str, int] = {
+    "": 1,
+    "B": 1,
+    "K": 1024,
+    "M": 1024**2,
+    "G": 1024**3,
+    "T": 1024**4,
+    "P": 1024**5,
+    "E": 1024**6,
+    "Z": 1024**7,
+    "Y": 1024**8,
+}
 _HUMAN_TOKEN = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*([KMGTPEZY]?)i?[Bb]?\s*$", re.IGNORECASE)
 
 
@@ -105,7 +208,20 @@ def _human_key(text: str) -> float:
     return number * _HUMAN_MULT.get(unit, 1)
 
 
-_MONTHS: dict[str, int] = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+_MONTHS: dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
 
 
 def _month_key(text: str) -> int:
@@ -123,7 +239,22 @@ def _numeric_key(text: str) -> float:
 
 
 class SortKeyFactory:
-    def __init__(self, *, numeric: bool = False, version: bool = False, human: bool = False, month: bool = False, ignore_case: bool = False, ignore_blanks: bool = False, dictionary: bool = False, by_length: bool = False, field: int | None = None, sep: str | None = None, locale_name: str | None = None, dedupe_by_key: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        numeric: bool = False,
+        version: bool = False,
+        human: bool = False,
+        month: bool = False,
+        ignore_case: bool = False,
+        ignore_blanks: bool = False,
+        dictionary: bool = False,
+        by_length: bool = False,
+        field: int | None = None,
+        sep: str | None = None,
+        locale_name: str | None = None,
+        dedupe_by_key: int | None = None,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.numeric = numeric
         self.version = version
@@ -210,7 +341,14 @@ class LineProcessor:
 
 
 class LineReader(LineProcessor):
-    def __init__(self, *, verbose: bool = False, use_mmap: bool = True, mmap_threshold: int = MMAP_THRESHOLD_BYTES, buffer_size: int = DEFAULT_BUFFER_SIZE) -> None:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        use_mmap: bool = True,
+        mmap_threshold: int = MMAP_THRESHOLD_BYTES,
+        buffer_size: int = DEFAULT_BUFFER_SIZE,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.use_mmap = use_mmap
@@ -267,7 +405,21 @@ class LineReader(LineProcessor):
 
 
 class LineFilter(LineProcessor):
-    def __init__(self, *, verbose: bool = False, match: str | None = None, invert_match: bool = False, min_length: int | None = None, max_length: int | None = None, strip: bool = False, ignore_comments: bool = False, comment_prefix: str = "#", normalize_whitespace: bool = False, skip_empty: bool = False, reverse_lines: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        match: str | None = None,
+        invert_match: bool = False,
+        min_length: int | None = None,
+        max_length: int | None = None,
+        strip: bool = False,
+        ignore_comments: bool = False,
+        comment_prefix: str = "#",
+        normalize_whitespace: bool = False,
+        skip_empty: bool = False,
+        reverse_lines: bool = False,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.regex = re.compile(match) if match else None
@@ -331,7 +483,9 @@ class LineSorter(LineProcessor):
         self.log(f"Sorting {len(lines):,} lines in memory")
         return sorted(lines, key=key, reverse=reverse)
 
-    def _write_chunk(self, chunk: list[str], temp_dir: Path, index: int, *, reverse: bool, key: Callable[[str], Any], encoding: str) -> Path:
+    def _write_chunk(
+        self, chunk: list[str], temp_dir: Path, index: int, *, reverse: bool, key: Callable[[str], Any], encoding: str
+    ) -> Path:
         chunk.sort(key=key, reverse=reverse)
         temp_file = temp_dir / f".sort_chunk_{os.getpid()}_{index}.tmp"
         with temp_file.open("w", encoding=encoding, newline="\n") as handle:
@@ -340,7 +494,9 @@ class LineSorter(LineProcessor):
                 handle.write("\n")
         return temp_file
 
-    def create_sorted_chunks(self, lines: Iterable[str], *, chunk_size: int, reverse: bool, key: Callable[[str], Any], encoding: str) -> list[Path]:
+    def create_sorted_chunks(
+        self, lines: Iterable[str], *, chunk_size: int, reverse: bool, key: Callable[[str], Any], encoding: str
+    ) -> list[Path]:
         "Create sorted chunks."
         self.log(f"External sort enabled (chunk size: {chunk_size:,} lines)")
         temp_dir = Path(tempfile.gettempdir())
@@ -350,10 +506,14 @@ class LineSorter(LineProcessor):
             for line in lines:
                 chunk.append(line)
                 if len(chunk) >= chunk_size:
-                    temp_files.append(self._write_chunk(chunk, temp_dir, len(temp_files), reverse=reverse, key=key, encoding=encoding))
+                    temp_files.append(
+                        self._write_chunk(chunk, temp_dir, len(temp_files), reverse=reverse, key=key, encoding=encoding)
+                    )
                     chunk = []
             if chunk:
-                temp_files.append(self._write_chunk(chunk, temp_dir, len(temp_files), reverse=reverse, key=key, encoding=encoding))
+                temp_files.append(
+                    self._write_chunk(chunk, temp_dir, len(temp_files), reverse=reverse, key=key, encoding=encoding)
+                )
         except BaseException:
             self.cleanup_temp_files(temp_files)
             raise
@@ -365,7 +525,9 @@ class LineSorter(LineProcessor):
         for raw in handle:
             yield raw.rstrip("\n")
 
-    def merge_sorted_files(self, temp_files: list[Path], *, reverse: bool, key: Callable[[str], Any], encoding: str) -> Generator[str]:
+    def merge_sorted_files(
+        self, temp_files: list[Path], *, reverse: bool, key: Callable[[str], Any], encoding: str
+    ) -> Generator[str]:
         """Merge sorted files."""
 
         handles: list[TextIO] = []
@@ -408,7 +570,9 @@ def _emit_group(group: list[str], mode: str, show_count: bool, keep: str = "firs
     yield _format_group_line(line, count, show_count)
 
 
-def coalesce(lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str = "first") -> Iterator[str]:
+def coalesce(
+    lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str = "first"
+) -> Iterator[str]:
     """Yield coalesce from the supplied input."""
     group: list[str] = []
     prev_key: Any = object()
@@ -428,11 +592,15 @@ class LineDeduplicator(LineProcessor):
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
 
-    def __call__(self, lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str) -> Iterator[str]:
+    def __call__(
+        self, lines: Iterable[str], *, group_key: Callable[[str], Any], mode: str, show_count: bool, keep: str
+    ) -> Iterator[str]:
         "Invoke the behavior represented by this object."
         yield from coalesce(lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep)
 
-    def unsorted(self, lines: Iterable[str], *, group_key: Callable[[str], Any] | None, mode: str, show_count: bool, keep: str) -> Iterator[str]:
+    def unsorted(
+        self, lines: Iterable[str], *, group_key: Callable[[str], Any] | None, mode: str, show_count: bool, keep: str
+    ) -> Iterator[str]:
         """Yield unsorted from the supplied input."""
         counter: Counter[str] = Counter()
         order: list[str] = []
@@ -447,7 +615,16 @@ class LineDeduplicator(LineProcessor):
 
 
 class LineTransformer(LineProcessor):
-    def __init__(self, *, verbose: bool = False, lower: bool = False, upper: bool = False, prefix: str = "", suffix: str = "", number: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        lower: bool = False,
+        upper: bool = False,
+        prefix: str = "",
+        suffix: str = "",
+        number: bool = False,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.lower = lower
@@ -473,7 +650,16 @@ class LineTransformer(LineProcessor):
 
 
 class LineFormatter(LineProcessor):
-    def __init__(self, *, verbose: bool = False, output_format: str = "text", null_terminated: bool = False, no_trailing_newline: bool = False, crlf: bool = False, stats: Stats | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        output_format: str = "text",
+        null_terminated: bool = False,
+        no_trailing_newline: bool = False,
+        crlf: bool = False,
+        stats: Stats | None = None,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.output_format = output_format
@@ -526,7 +712,16 @@ class LineFormatter(LineProcessor):
 
 
 class OutputWriter(LineProcessor):
-    def __init__(self, *, verbose: bool = False, dry_run: bool = False, fsync: bool = False, preserve_permissions: bool = False, preserve_mtime: bool = False, encoding: str = "utf-8") -> None:
+    def __init__(
+        self,
+        *,
+        verbose: bool = False,
+        dry_run: bool = False,
+        fsync: bool = False,
+        preserve_permissions: bool = False,
+        preserve_mtime: bool = False,
+        encoding: str = "utf-8",
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.dry_run = dry_run
@@ -535,7 +730,14 @@ class OutputWriter(LineProcessor):
         self.preserve_mtime = preserve_mtime
         self.encoding = encoding
 
-    def write(self, chunks: Iterable[str], destination: str, *, source_for_meta: Path | None = None, is_binary_stdout: bool = False) -> tuple[int, int]:
+    def write(
+        self,
+        chunks: Iterable[str],
+        destination: str,
+        *,
+        source_for_meta: Path | None = None,
+        is_binary_stdout: bool = False,
+    ) -> tuple[int, int]:
         if self.dry_run:
             size = 0
             count = 0
@@ -582,7 +784,9 @@ class OutputWriter(LineProcessor):
 
 
 class FileSorter(LineProcessor):
-    def __init__(self, *, verbose: bool = False, dry_run: bool = False, quiet: bool = False, no_stats: bool = False) -> None:
+    def __init__(
+        self, *, verbose: bool = False, dry_run: bool = False, quiet: bool = False, no_stats: bool = False
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         super().__init__(verbose=verbose)
         self.dry_run = dry_run
@@ -595,11 +799,30 @@ class FileSorter(LineProcessor):
 
     @staticmethod
     def _build_filter(args: argparse.Namespace, *, verbose: bool) -> LineFilter:
-        return LineFilter(verbose=verbose, match=args.match, invert_match=args.invert_match, min_length=args.min_length, max_length=args.max_length, strip=args.strip, ignore_comments=args.ignore_comments, comment_prefix=args.comment_prefix, normalize_whitespace=args.normalize_whitespace, skip_empty=args.skip_empty, reverse_lines=args.reverse_lines)
+        return LineFilter(
+            verbose=verbose,
+            match=args.match,
+            invert_match=args.invert_match,
+            min_length=args.min_length,
+            max_length=args.max_length,
+            strip=args.strip,
+            ignore_comments=args.ignore_comments,
+            comment_prefix=args.comment_prefix,
+            normalize_whitespace=args.normalize_whitespace,
+            skip_empty=args.skip_empty,
+            reverse_lines=args.reverse_lines,
+        )
 
     @staticmethod
     def _build_transformer(args: argparse.Namespace, *, verbose: bool) -> LineTransformer:
-        return LineTransformer(verbose=verbose, lower=args.lower, upper=args.upper, prefix=args.prefix or "", suffix=args.suffix or "", number=args.number)
+        return LineTransformer(
+            verbose=verbose,
+            lower=args.lower,
+            upper=args.upper,
+            prefix=args.prefix or "",
+            suffix=args.suffix or "",
+            number=args.number,
+        )
 
     @staticmethod
     def _dedupe_mode(args: argparse.Namespace) -> tuple[str, bool, str]:
@@ -617,10 +840,37 @@ class FileSorter(LineProcessor):
     def _dedupe_requested(args: argparse.Namespace) -> bool:
         return bool(args.unique or args.count or args.repeated or args.repeated_once or args.unique_only)
 
-    def _write_stream(self, args: argparse.Namespace, lines: Iterable[str], destination: str, *, source_for_meta: Path | None, stats: Stats) -> tuple[int, int]:
-        formatter = LineFormatter(verbose=self.verbose, output_format=args.output_format, null_terminated=args.null_terminated, no_trailing_newline=args.no_trailing_newline, crlf=args.crlf, stats=stats)
-        writer = OutputWriter(verbose=self.verbose, dry_run=self.dry_run, fsync=args.fsync, preserve_permissions=args.preserve_permissions, preserve_mtime=args.preserve_mtime, encoding=args.encoding)
-        return writer.write(formatter.serialize(lines), destination, source_for_meta=source_for_meta, is_binary_stdout=args.null_terminated)
+    def _write_stream(
+        self,
+        args: argparse.Namespace,
+        lines: Iterable[str],
+        destination: str,
+        *,
+        source_for_meta: Path | None,
+        stats: Stats,
+    ) -> tuple[int, int]:
+        formatter = LineFormatter(
+            verbose=self.verbose,
+            output_format=args.output_format,
+            null_terminated=args.null_terminated,
+            no_trailing_newline=args.no_trailing_newline,
+            crlf=args.crlf,
+            stats=stats,
+        )
+        writer = OutputWriter(
+            verbose=self.verbose,
+            dry_run=self.dry_run,
+            fsync=args.fsync,
+            preserve_permissions=args.preserve_permissions,
+            preserve_mtime=args.preserve_mtime,
+            encoding=args.encoding,
+        )
+        return writer.write(
+            formatter.serialize(lines),
+            destination,
+            source_for_meta=source_for_meta,
+            is_binary_stdout=args.null_terminated,
+        )
 
     def process_file(self, path: str, output_path: str | None = None, *, args: argparse.Namespace) -> Stats:
         "Process file."
@@ -636,7 +886,12 @@ class FileSorter(LineProcessor):
             backup_path = input_path.with_name(input_path.name + args.backup_suffix)
             shutil.copy2(input_path, backup_path)
             self.log(f"Backup written: {backup_path}")
-        reader = LineReader(verbose=self.verbose, use_mmap=not args.no_mmap, mmap_threshold=args.mmap_threshold, buffer_size=args.buffer_size)
+        reader = LineReader(
+            verbose=self.verbose,
+            use_mmap=not args.no_mmap,
+            mmap_threshold=args.mmap_threshold,
+            buffer_size=args.buffer_size,
+        )
         source_iter = reader.read(path, args.encoding)
         counted = _CountingIterator(source_iter)
         range_filter = self._build_range(args, verbose=self.verbose)
@@ -644,7 +899,20 @@ class FileSorter(LineProcessor):
         pipeline: Iterable[str] = counted
         pipeline = range_filter.apply(pipeline)
         pipeline = line_filter.apply(pipeline)
-        key_factory = SortKeyFactory(numeric=args.numeric, version=args.version_sort, human=args.human_numeric, month=args.month_sort, ignore_case=args.ignore_case_sort or args.case_insensitive, ignore_blanks=args.ignore_leading_blanks, dictionary=args.dictionary_order, by_length=args.sort_by_length, field=args.key, sep=args.field_separator, locale_name=args.locale, dedupe_by_key=args.dedupe_by_key)
+        key_factory = SortKeyFactory(
+            numeric=args.numeric,
+            version=args.version_sort,
+            human=args.human_numeric,
+            month=args.month_sort,
+            ignore_case=args.ignore_case_sort or args.case_insensitive,
+            ignore_blanks=args.ignore_leading_blanks,
+            dictionary=args.dictionary_order,
+            by_length=args.sort_by_length,
+            field=args.key,
+            sep=args.field_separator,
+            locale_name=args.locale,
+            dedupe_by_key=args.dedupe_by_key,
+        )
         if args.check or args.check_only_duplicates:
             return self._run_check(args, pipeline, key_factory, counted, input_path, start_time)
         temp_files: list[Path] = []
@@ -659,9 +927,13 @@ class FileSorter(LineProcessor):
                 base_lines: Iterable[str] = materialized
             elif args.sort and (original_size > args.in_memory_threshold and args.from_line is None):
                 lsorter = LineSorter(verbose=self.verbose)
-                temp_files = lsorter.create_sorted_chunks(pipeline, chunk_size=args.chunk_lines, reverse=args.reverse, key=key_factory, encoding=args.encoding)
+                temp_files = lsorter.create_sorted_chunks(
+                    pipeline, chunk_size=args.chunk_lines, reverse=args.reverse, key=key_factory, encoding=args.encoding
+                )
                 original_lines = counted.count
-                merge_gen = lsorter.merge_sorted_files(temp_files, reverse=args.reverse, key=key_factory, encoding=args.encoding)
+                merge_gen = lsorter.merge_sorted_files(
+                    temp_files, reverse=args.reverse, key=key_factory, encoding=args.encoding
+                )
                 base_lines = merge_gen
             elif args.sort:
                 materialized = list(pipeline)
@@ -676,9 +948,13 @@ class FileSorter(LineProcessor):
                 group_key = key_factory.group_key
                 dedupe = LineDeduplicator(verbose=self.verbose)
                 if args.sort or args.random:
-                    final_iter: Iterable[str] = dedupe(base_lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep)
+                    final_iter: Iterable[str] = dedupe(
+                        base_lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep
+                    )
                 else:
-                    final_iter = dedupe.unsorted(base_lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep)
+                    final_iter = dedupe.unsorted(
+                        base_lines, group_key=group_key, mode=mode, show_count=show_count, keep=keep
+                    )
             else:
                 final_iter = iter(base_lines)
             if args.sample is not None:
@@ -693,7 +969,13 @@ class FileSorter(LineProcessor):
             final_iter = transformer.apply(final_iter)
             final_counter = _CountingIterator(iter(final_iter))
             final_iter = final_counter
-            stats: Stats = {"input_file": path, "output_file": output, "original_lines": original_lines, "original_size_bytes": original_size, "original_size": fsz(original_size)}
+            stats: Stats = {
+                "input_file": path,
+                "output_file": output,
+                "original_lines": original_lines,
+                "original_size_bytes": original_size,
+                "original_size": fsz(original_size),
+            }
             _, written_bytes = self._write_stream(args, final_iter, output, source_for_meta=input_path, stats=stats)
         finally:
             if merge_gen is not None:
@@ -703,7 +985,12 @@ class FileSorter(LineProcessor):
                 LineSorter.cleanup_temp_files(temp_files)
         elapsed = time.monotonic() - start_time
 
-        stats.update({"final_lines": final_counter.count, "after_bytes": max(written_bytes, 0), "after": fsz(written_bytes) if written_bytes >= 0 else "n/a", "processing_time": elapsed})
+        stats.update({
+            "final_lines": final_counter.count,
+            "after_bytes": max(written_bytes, 0),
+            "after": fsz(written_bytes) if written_bytes >= 0 else "n/a",
+            "processing_time": elapsed,
+        })
 
         if args.stats_file:
             self._write_stats_file(stats, args.stats_file)
@@ -711,7 +998,15 @@ class FileSorter(LineProcessor):
             stats["backup_file"] = str(backup_path)
         return stats
 
-    def _run_check(self, args: argparse.Namespace, pipeline: Iterable[str], key_factory: SortKeyFactory, counted: _CountingIterator, input_path: Path | None, start_time: float) -> Stats:
+    def _run_check(
+        self,
+        args: argparse.Namespace,
+        pipeline: Iterable[str],
+        key_factory: SortKeyFactory,
+        counted: _CountingIterator,
+        input_path: Path | None,
+        start_time: float,
+    ) -> Stats:
         check_unique = bool(args.unique or args.unique_only or args.count or args.repeated or args.repeated_once)
         group_key = key_factory.group_key
         sorted_ok = True
@@ -759,7 +1054,13 @@ class FileSorter(LineProcessor):
             if check_unique:
                 print("unique" if unique_ok else "duplicates present")
         elapsed = time.monotonic() - start_time
-        return {"input_file": str(input_path) if input_path else "-", "check_sorted": sorted_ok if args.check else None, "check_unique": unique_ok if check_unique else None, "original_lines": counted.count, "processing_time": elapsed}
+        return {
+            "input_file": str(input_path) if input_path else "-",
+            "check_sorted": sorted_ok if args.check else None,
+            "check_unique": unique_ok if check_unique else None,
+            "original_lines": counted.count,
+            "processing_time": elapsed,
+        }
 
     """
     def process_file(
@@ -1011,7 +1312,18 @@ class FileAnalyzer(LineProcessor):
             total_length += length
             max_length = max(max_length, length)
         duplicates = total - len(counter)
-        return {"file": str(path), "size_bytes": size, "size": fsz(size), "total_lines": total, "unique_lines": len(counter), "duplicate_lines": duplicates, "duplicate_percentage": (duplicates / total * 100) if total else 0.0, "max_line_length": max_length, "avg_line_length": (total_length / total) if total else 0.0, "most_common_lines": counter.most_common(10)}
+        return {
+            "file": str(path),
+            "size_bytes": size,
+            "size": fsz(size),
+            "total_lines": total,
+            "unique_lines": len(counter),
+            "duplicate_lines": duplicates,
+            "duplicate_percentage": (duplicates / total * 100) if total else 0.0,
+            "max_line_length": max_length,
+            "avg_line_length": (total_length / total) if total else 0.0,
+            "most_common_lines": counter.most_common(10),
+        }
 
     def print_analysis(self, path: Path, encoding: str = "utf-8") -> None:
         "Print analysis."
@@ -1036,79 +1348,207 @@ class FileAnalyzer(LineProcessor):
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics; uses mmap and external merge sort for large files.")
-    parser.add_argument("filenames", nargs="*", metavar="FILE", help="Input file(s) or director(y/ies) (default: current directory, recursive); use '-' for stdin")
-    parser.add_argument("-o", "--output", default=None, metavar="FILE", help="Output filename (default: overwrite each input; '-' for stdout)")
+    parser = argparse.ArgumentParser(
+        description="Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics; uses mmap and external merge sort for large files."
+    )
+    parser.add_argument(
+        "filenames",
+        nargs="*",
+        metavar="FILE",
+        help="Input file(s) or director(y/ies) (default: current directory, recursive); use '-' for stdin",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Output filename (default: overwrite each input; '-' for stdout)",
+    )
     parser.add_argument("--output-dir", default=None, metavar="DIR", help="Write one output file per input inside DIR")
     parser.add_argument("--encoding", "-e", default="utf-8", help="File encoding (default: utf-8)")
     parser.add_argument("--from-line", type=int, default=None, metavar="X", help="Start processing at line X (1-based)")
-    parser.add_argument("--to-line", type=int, default=None, metavar="Y", help="Stop processing at line Y (1-based, inclusive)")
-    parser.add_argument("-s", "--sort", action=argparse.BooleanOptionalAction, default=True, help="Sort lines (default: enabled)")
-    parser.add_argument("-u", "--unique", action=argparse.BooleanOptionalAction, default=True, help="Coalesce duplicate lines (default: enabled)")
+    parser.add_argument(
+        "--to-line", type=int, default=None, metavar="Y", help="Stop processing at line Y (1-based, inclusive)"
+    )
+    parser.add_argument(
+        "-s", "--sort", action=argparse.BooleanOptionalAction, default=True, help="Sort lines (default: enabled)"
+    )
+    parser.add_argument(
+        "-u",
+        "--unique",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Coalesce duplicate lines (default: enabled)",
+    )
     parser.add_argument("-r", "--reverse", action="store_true", default=False, help="Reverse the sort order")
-    parser.add_argument("-i", "--case-insensitive", action="store_true", default=False, help="Case-insensitive sort (legacy alias for -f)")
+    parser.add_argument(
+        "-i",
+        "--case-insensitive",
+        action="store_true",
+        default=False,
+        help="Case-insensitive sort (legacy alias for -f)",
+    )
     parser.add_argument("-n", "--numeric", action="store_true", default=False, help="Compare lines as numbers")
-    parser.add_argument("-V", "--version-sort", action="store_true", default=False, help="Natural/version-aware sort (v2.9 < v2.10)")
+    parser.add_argument(
+        "-V", "--version-sort", action="store_true", default=False, help="Natural/version-aware sort (v2.9 < v2.10)"
+    )
     parser.add_argument("-R", "--random", action="store_true", default=False, help="Shuffle lines instead of sorting")
-    parser.add_argument("-f", "--ignore-case-sort", action="store_true", default=False, help="Ignore case for sorting (does not affect dedupe)")
-    parser.add_argument("-b", "--ignore-leading-blanks", action="store_true", default=False, help="Trim leading whitespace before comparing")
-    parser.add_argument("-d", "--dictionary-order", action="store_true", default=False, help="Compare only [A-Za-z0-9 ]")
+    parser.add_argument(
+        "-f",
+        "--ignore-case-sort",
+        action="store_true",
+        default=False,
+        help="Ignore case for sorting (does not affect dedupe)",
+    )
+    parser.add_argument(
+        "-b",
+        "--ignore-leading-blanks",
+        action="store_true",
+        default=False,
+        help="Trim leading whitespace before comparing",
+    )
+    parser.add_argument(
+        "-d", "--dictionary-order", action="store_true", default=False, help="Compare only [A-Za-z0-9 ]"
+    )
     parser.add_argument("--human-numeric", action="store_true", default=False, help="Sort 1K < 2M < 1G < 2.5G etc.")
-    parser.add_argument("-M", "--month-sort", action="store_true", default=False, help="Sort by month abbreviation Jan..Dec")
+    parser.add_argument(
+        "-M", "--month-sort", action="store_true", default=False, help="Sort by month abbreviation Jan..Dec"
+    )
     parser.add_argument("-K", "--key", type=int, default=None, metavar="N", help="Sort by the Nth field (see -t)")
-    parser.add_argument("-t", "--field-separator", default=None, metavar="SEP", help="Field separator for -K (default: whitespace)")
+    parser.add_argument(
+        "-t", "--field-separator", default=None, metavar="SEP", help="Field separator for -K (default: whitespace)"
+    )
     parser.add_argument("--locale", default=None, metavar="NAME", help="Locale-aware collation (locale.strxfrm)")
-    parser.add_argument("--sort-by-length", action="store_true", default=False, help="Sort by line length (shortest first)")
-    parser.add_argument("-c", "--count", action="store_true", default=False, help="Prefix each line with its occurrence count")
-    parser.add_argument("-D", "--repeated", action="store_true", default=False, help="Show only duplicated lines (all copies)")
-    parser.add_argument("--repeated-once", action="store_true", default=False, help="Show only duplicated lines (one copy each)")
-    parser.add_argument("-U", "--unique-only", action="store_true", default=False, help="Show only lines that appear exactly once")
-    parser.add_argument("--dedupe-ignore-case", action="store_true", default=False, help="Case-insensitive dedupe (ABC == abc)")
-    parser.add_argument("--keep", choices=["first", "last"], default="first", help="Keep first or last occurrence of each line")
-    parser.add_argument("--dedupe-by-key", type=int, default=None, metavar="N", help="Dedupe by the Nth field (needs -t)")
+    parser.add_argument(
+        "--sort-by-length", action="store_true", default=False, help="Sort by line length (shortest first)"
+    )
+    parser.add_argument(
+        "-c", "--count", action="store_true", default=False, help="Prefix each line with its occurrence count"
+    )
+    parser.add_argument(
+        "-D", "--repeated", action="store_true", default=False, help="Show only duplicated lines (all copies)"
+    )
+    parser.add_argument(
+        "--repeated-once", action="store_true", default=False, help="Show only duplicated lines (one copy each)"
+    )
+    parser.add_argument(
+        "-U", "--unique-only", action="store_true", default=False, help="Show only lines that appear exactly once"
+    )
+    parser.add_argument(
+        "--dedupe-ignore-case", action="store_true", default=False, help="Case-insensitive dedupe (ABC == abc)"
+    )
+    parser.add_argument(
+        "--keep", choices=["first", "last"], default="first", help="Keep first or last occurrence of each line"
+    )
+    parser.add_argument(
+        "--dedupe-by-key", type=int, default=None, metavar="N", help="Dedupe by the Nth field (needs -t)"
+    )
     parser.add_argument("-m", "--match", default=None, metavar="REGEX", help="Keep only lines matching REGEX")
-    parser.add_argument("-v", "--invert-match", action="store_true", default=False, help="Invert --match (drop matching lines)")
+    parser.add_argument(
+        "-v", "--invert-match", action="store_true", default=False, help="Invert --match (drop matching lines)"
+    )
     parser.add_argument("--min-length", type=int, default=None, metavar="N", help="Discard lines shorter than N")
     parser.add_argument("--max-length", type=int, default=None, metavar="N", help="Discard lines longer than N")
     parser.add_argument("--strip", action="store_true", default=False, help="str.strip() each line")
     parser.add_argument("--ignore-comments", action="store_true", default=False, help="Drop comment lines")
-    parser.add_argument("--comment-prefix", default="#", metavar="S", help="Comment prefix used by --ignore-comments (default '#')")
-    parser.add_argument("--normalize-whitespace", action="store_true", default=False, help="Collapse runs of whitespace to one space")
+    parser.add_argument(
+        "--comment-prefix", default="#", metavar="S", help="Comment prefix used by --ignore-comments (default '#')"
+    )
+    parser.add_argument(
+        "--normalize-whitespace", action="store_true", default=False, help="Collapse runs of whitespace to one space"
+    )
     parser.add_argument("--skip-empty", action="store_true", default=False, help="Skip blank lines")
     parser.add_argument("--lower", action="store_true", default=False, help="Lowercase output")
     parser.add_argument("--upper", action="store_true", default=False, help="Uppercase output")
     parser.add_argument("--prefix", default="", metavar="S", help="Prepend S to every output line")
     parser.add_argument("--suffix", default="", metavar="S", help="Append S to every output line")
-    parser.add_argument("--reverse-lines", action="store_true", default=False, help="Reverse line order without sorting")
+    parser.add_argument(
+        "--reverse-lines", action="store_true", default=False, help="Reverse line order without sorting"
+    )
     parser.add_argument("--limit", type=int, default=None, metavar="N", help="Emit at most N output lines")
     parser.add_argument("--head", type=int, default=None, metavar="N", help="Alias for --limit")
     parser.add_argument("--sample", type=int, default=None, metavar="N", help="Reservoir-sample N lines")
-    parser.add_argument("--sample-rate", type=float, default=None, metavar="P", help="Keep each line with probability P (0..1)")
-    parser.add_argument("-N", "--number", action="store_true", default=False, help="Prefix each line with its 1-based index")
-    parser.add_argument("-z", "--null-terminated", action="store_true", default=False, help="Separate lines with NUL instead of newline")
+    parser.add_argument(
+        "--sample-rate", type=float, default=None, metavar="P", help="Keep each line with probability P (0..1)"
+    )
+    parser.add_argument(
+        "-N", "--number", action="store_true", default=False, help="Prefix each line with its 1-based index"
+    )
+    parser.add_argument(
+        "-z", "--null-terminated", action="store_true", default=False, help="Separate lines with NUL instead of newline"
+    )
     parser.add_argument("--no-trailing-newline", action="store_true", default=False, help="Omit the final newline")
     parser.add_argument("--crlf", action="store_true", default=False, help="Emit CRLF line endings")
-    parser.add_argument("--output-format", choices=["text", "json", "csv"], default="text", help="Structured output format (default: text)")
+    parser.add_argument(
+        "--output-format",
+        choices=["text", "json", "csv"],
+        default="text",
+        help="Structured output format (default: text)",
+    )
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="Suppress the trailing summary")
     parser.add_argument("--no-stats", action="store_true", default=False, help="Skip the trailing summary")
     parser.add_argument("--stats-file", default=None, metavar="FILE", help="Write stats as JSON to FILE")
-    parser.add_argument("--check", action="store_true", default=False, help="Exit non-zero if input is not sorted/unique")
-    parser.add_argument("--check-only-duplicates", action="store_true", default=False, help="Report duplicates without writing output")
-    parser.add_argument("--backup", action="store_true", default=False, help="Write a backup copy before modifying a file in place")
-    parser.add_argument("--backup-suffix", default=".bak", metavar="SUFFIX", help="Suffix used for backup files (default: .bak)")
-    parser.add_argument("--dry-run", action="store_true", default=False, help="Process everything but do not write any output")
-    parser.add_argument("--fsync", action="store_true", default=False, help="fsync() the output file before the atomic rename")
-    parser.add_argument("--preserve-permissions", action="store_true", default=False, help="Copy the input file mode onto the output")
-    parser.add_argument("--preserve-mtime", action="store_true", default=False, help="Copy the input file mtime onto the output")
-    parser.add_argument("--analyze", action="store_true", default=False, help="Print a per-file analysis report and exit")
+    parser.add_argument(
+        "--check", action="store_true", default=False, help="Exit non-zero if input is not sorted/unique"
+    )
+    parser.add_argument(
+        "--check-only-duplicates", action="store_true", default=False, help="Report duplicates without writing output"
+    )
+    parser.add_argument(
+        "--backup", action="store_true", default=False, help="Write a backup copy before modifying a file in place"
+    )
+    parser.add_argument(
+        "--backup-suffix", default=".bak", metavar="SUFFIX", help="Suffix used for backup files (default: .bak)"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", default=False, help="Process everything but do not write any output"
+    )
+    parser.add_argument(
+        "--fsync", action="store_true", default=False, help="fsync() the output file before the atomic rename"
+    )
+    parser.add_argument(
+        "--preserve-permissions", action="store_true", default=False, help="Copy the input file mode onto the output"
+    )
+    parser.add_argument(
+        "--preserve-mtime", action="store_true", default=False, help="Copy the input file mtime onto the output"
+    )
+    parser.add_argument(
+        "--analyze", action="store_true", default=False, help="Print a per-file analysis report and exit"
+    )
     parser.add_argument("--report-file", default=None, metavar="FILE", help="Write a JSON summary report to FILE")
     parser.add_argument("--no-mmap", action="store_true", default=False, help="Disable mmap; always use buffered reads")
-    parser.add_argument("--mmap-threshold", type=int, default=MMAP_THRESHOLD_BYTES, metavar="BYTES", help=f"Files larger than BYTES use mmap (default: {MMAP_THRESHOLD_BYTES})")
-    parser.add_argument("--buffer-size", type=int, default=DEFAULT_BUFFER_SIZE, metavar="BYTES", help=f"Read buffer size (default: {DEFAULT_BUFFER_SIZE})")
-    parser.add_argument("--in-memory-threshold", type=int, default=IN_MEMORY_THRESHOLD_BYTES, metavar="BYTES", help=f"Inputs larger than BYTES use external sort (default: {IN_MEMORY_THRESHOLD_BYTES})")
-    parser.add_argument("--chunk-lines", type=int, default=DEFAULT_CHUNK_LINES, metavar="N", help=f"Lines per external-sort chunk (default: {DEFAULT_CHUNK_LINES})")
+    parser.add_argument(
+        "--mmap-threshold",
+        type=int,
+        default=MMAP_THRESHOLD_BYTES,
+        metavar="BYTES",
+        help=f"Files larger than BYTES use mmap (default: {MMAP_THRESHOLD_BYTES})",
+    )
+    parser.add_argument(
+        "--buffer-size",
+        type=int,
+        default=DEFAULT_BUFFER_SIZE,
+        metavar="BYTES",
+        help=f"Read buffer size (default: {DEFAULT_BUFFER_SIZE})",
+    )
+    parser.add_argument(
+        "--in-memory-threshold",
+        type=int,
+        default=IN_MEMORY_THRESHOLD_BYTES,
+        metavar="BYTES",
+        help=f"Inputs larger than BYTES use external sort (default: {IN_MEMORY_THRESHOLD_BYTES})",
+    )
+    parser.add_argument(
+        "--chunk-lines",
+        type=int,
+        default=DEFAULT_CHUNK_LINES,
+        metavar="N",
+        help=f"Lines per external-sort chunk (default: {DEFAULT_CHUNK_LINES})",
+    )
     parser.add_argument("--verbose", action="store_true", default=False, help="Emit progress diagnostics to stderr")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}", help="show program's version number and exit")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {VERSION}", help="show program's version number and exit"
+    )
     return parser
 
 
@@ -1121,7 +1561,7 @@ def _collect_input_files(paths: list[str]) -> list[str]:
             continue
         path = Path(p)
         if path.is_dir():
-            out.extend(sorted(str(f) for f in path.rglob("*") if f.is_file()))
+            out.extend(sorted(str(f) for f in _scandir_glob(path, "*", recursive=True) if f.is_file()))
         elif path.is_file():
             out.append(p)
         else:

@@ -16,6 +16,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
+from fnmatch import translate
 import json
 import logging
 import os
@@ -28,11 +29,99 @@ import textwrap
 from typing import Any, Callable, Iterable, Iterator, Sequence
 import zipfile
 
+from dh import SKIP_DIRS, atomic_write
 import libcst as cst
-from libcst.metadata import CodeRange, PositionProvider
+from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     import zstandard as zstd
@@ -57,7 +146,93 @@ def _imp(*mods: str) -> dict[str, str]:
     return {m: f"import {m}" for m in mods}
 
 
-STDLIB_IMPORTS: dict[str, str] = {**_from("typing", "List", "Dict", "Optional", "Tuple", "Set", "Any", "Union", "Callable", "Type", "ClassVar", "Final", "Literal", "Generator", "Iterator", "Iterable", "Sequence", "Mapping", "TypeVar", "overload", "cast", "TYPE_CHECKING", "Protocol", "runtime_checkable"), **_from("dataclasses", "dataclass", "field"), **_from("pathlib", "Path"), **_from("datetime", "datetime", "date", "timedelta"), **_from("enum", "Enum", "auto", "IntEnum"), **_from("abc", "ABC", "abstractmethod"), **_from("collections", "defaultdict", "OrderedDict", "Counter", "deque", "namedtuple"), **_from("contextlib", "contextmanager", "asynccontextmanager"), **_from("functools", "partial", "wraps", "lru_cache", "cached_property"), **_from("io", "StringIO", "BytesIO"), **_imp("re", "json", "os", "sys", "math", "time", "copy", "abc", "functools", "itertools", "collections", "logging", "traceback", "threading", "asyncio", "subprocess", "tempfile", "hashlib", "base64", "struct", "io", "socket", "uuid", "warnings", "weakref", "inspect", "textwrap", "string", "random", "heapq", "bisect", "array", "pickle", "shelve", "sqlite3", "csv", "configparser", "argparse", "shutil", "glob", "fnmatch", "stat", "platform", "signal", "atexit", "pprint", "unittest", "dataclasses")}
+STDLIB_IMPORTS: dict[str, str] = {
+    **_from(
+        "typing",
+        "List",
+        "Dict",
+        "Optional",
+        "Tuple",
+        "Set",
+        "Any",
+        "Union",
+        "Callable",
+        "Type",
+        "ClassVar",
+        "Final",
+        "Literal",
+        "Generator",
+        "Iterator",
+        "Iterable",
+        "Sequence",
+        "Mapping",
+        "TypeVar",
+        "overload",
+        "cast",
+        "TYPE_CHECKING",
+        "Protocol",
+        "runtime_checkable",
+    ),
+    **_from("dataclasses", "dataclass", "field"),
+    **_from("pathlib", "Path"),
+    **_from("datetime", "datetime", "date", "timedelta"),
+    **_from("enum", "Enum", "auto", "IntEnum"),
+    **_from("abc", "ABC", "abstractmethod"),
+    **_from("collections", "defaultdict", "OrderedDict", "Counter", "deque", "namedtuple"),
+    **_from("contextlib", "contextmanager", "asynccontextmanager"),
+    **_from("functools", "partial", "wraps", "lru_cache", "cached_property"),
+    **_from("io", "StringIO", "BytesIO"),
+    **_imp(
+        "re",
+        "json",
+        "os",
+        "sys",
+        "math",
+        "time",
+        "copy",
+        "abc",
+        "functools",
+        "itertools",
+        "collections",
+        "logging",
+        "traceback",
+        "threading",
+        "asyncio",
+        "subprocess",
+        "tempfile",
+        "hashlib",
+        "base64",
+        "struct",
+        "io",
+        "socket",
+        "uuid",
+        "warnings",
+        "weakref",
+        "inspect",
+        "textwrap",
+        "string",
+        "random",
+        "heapq",
+        "bisect",
+        "array",
+        "pickle",
+        "shelve",
+        "sqlite3",
+        "csv",
+        "configparser",
+        "argparse",
+        "shutil",
+        "glob",
+        "fnmatch",
+        "stat",
+        "platform",
+        "signal",
+        "atexit",
+        "pprint",
+        "unittest",
+        "dataclasses",
+    ),
+}
 _STDLIB_RE = re.compile(r"\b(" + "|".join(re.escape(n) for n in STDLIB_IMPORTS) + r")\b")
 
 
@@ -216,7 +391,21 @@ class EntityCollector(cst.CSTVisitor):
         name = node.name.value
         src = self._def_source(node)
         start, end = self._span(node)
-        self.entities.append(Entity(name=name, full_name=f"{parent}_{name}" if parent else name, type="class", source=src, path=self.path, imports=self._imports_for(src), line_start=start, line_end=end, docstring=node.get_docstring() or "", parent=parent, decorators=self._decorators(node)))
+        self.entities.append(
+            Entity(
+                name=name,
+                full_name=f"{parent}_{name}" if parent else name,
+                type="class",
+                source=src,
+                path=self.path,
+                imports=self._imports_for(src),
+                line_start=start,
+                line_end=end,
+                docstring=node.get_docstring() or "",
+                parent=parent,
+                decorators=self._decorators(node),
+            )
+        )
         if self.scope == "all":
             self._class_stack.append(name)
             return True
@@ -232,13 +421,38 @@ class EntityCollector(cst.CSTVisitor):
         name = node.name.value
         src = self._def_source(node)
         start, end = self._span(node)
-        self.entities.append(Entity(name=name, full_name=f"{parent}_{name}" if parent else name, type="method" if in_class else "function", source=src, path=self.path, imports=self._imports_for(src), line_start=start, line_end=end, docstring=node.get_docstring() or "", parent=parent, decorators=self._decorators(node)))
+        self.entities.append(
+            Entity(
+                name=name,
+                full_name=f"{parent}_{name}" if parent else name,
+                type="method" if in_class else "function",
+                source=src,
+                path=self.path,
+                imports=self._imports_for(src),
+                line_start=start,
+                line_end=end,
+                docstring=node.get_docstring() or "",
+                parent=parent,
+                decorators=self._decorators(node),
+            )
+        )
         return self.scope == "all" and not in_class
 
     # -- constants --------------------------------------------------------- #
     def _add_constant(self, node: cst.Assign | cst.AnnAssign, name: str, value: str) -> None:
         start, end = self._span(node)
-        self.entities.append(Entity(name=name, full_name=name, type="constant", source=self._code(node), path=self.path, line_start=start, line_end=end, value=value))
+        self.entities.append(
+            Entity(
+                name=name,
+                full_name=name,
+                type="constant",
+                source=self._code(node),
+                path=self.path,
+                line_start=start,
+                line_end=end,
+                value=value,
+            )
+        )
 
     def visit_Assign(self, node: cst.Assign) -> bool:
         if self._class_stack or len(node.targets) != 1:
@@ -259,7 +473,6 @@ class EntityCollector(cst.CSTVisitor):
 
 
 def extract_entities(source: str, path: str, scope: str = "all", infer: bool = True) -> ParseResult:
-    from libcst.metadata import MetadataWrapper
 
     try:
         module = cst.parse_module(source)
@@ -283,9 +496,9 @@ def _is_archive(p: Path) -> bool:
     return str(p).lower().endswith(ARCHIVE_SUFFIXES)
 
 
-def find_python_files(roots: Iterable[Path], include_archives: bool = False, skip_dirs: set[str] | None = None) -> tuple[list[Path], list[Path]]:
-
-    from dh import SKIP_DIRS
+def find_python_files(
+    roots: Iterable[Path], include_archives: bool = False, skip_dirs: set[str] | None = None
+) -> tuple[list[Path], list[Path]]:
 
     skip = skip_dirs if skip_dirs is not None else set(SKIP_DIRS)
     pys: list[Path] = []
@@ -344,7 +557,11 @@ def read_tar_members(path: Path) -> Iterator[tuple[str, str]]:
             if zstd is None:
                 log.warning("[warn] zstd missing, skipping %s", path)
                 return
-            with (path.open("rb") as fh, zstd.ZstdDecompressor().stream_reader(fh) as reader, tarfile.open(fileobj=reader, mode="r|") as tf):
+            with (
+                path.open("rb") as fh,
+                zstd.ZstdDecompressor().stream_reader(fh) as reader,
+                tarfile.open(fileobj=reader, mode="r|") as tf,
+            ):
                 yield from _iter_tar(tf, path.name)
         else:
             with tarfile.open(path, mode="r:*") as tf:
@@ -374,7 +591,6 @@ def iter_sources(pys: Sequence[Path], archives: Sequence[Path]) -> Iterator[tupl
 # Writers
 # --------------------------------------------------------------------------- #
 def write_py_entity(entity: Entity, out_dir: Path, layout: str, include_imports: bool = True) -> Path:
-    from dh import atomic_write
 
     if layout == "by-type":
         target_dir = out_dir / entity.type
@@ -399,17 +615,28 @@ def write_py_entity(entity: Entity, out_dir: Path, layout: str, include_imports:
 
 def write_json_metadata(entity: Entity, py_path: Path) -> Path:
 
-    from dh import atomic_write
-
     meta_path = py_path.with_name(py_path.stem + "_metadata.json")
-    payload = {"name": entity.name, "full_name": entity.full_name, "type": entity.type, "path": entity.path, "line_start": entity.line_start, "line_end": entity.line_end, "docstring": entity.docstring, "parent": entity.parent, "imports": entity.imports, "decorators": entity.decorators}
+    payload = {
+        "name": entity.name,
+        "full_name": entity.full_name,
+        "type": entity.type,
+        "path": entity.path,
+        "line_start": entity.line_start,
+        "line_end": entity.line_end,
+        "docstring": entity.docstring,
+        "parent": entity.parent,
+        "imports": entity.imports,
+        "decorators": entity.decorators,
+    }
     atomic_write(meta_path, json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     return meta_path
 
 
 def write_txt_entities(entities: list[Entity], out_dir: Path) -> None:
 
-    by_kind: dict[str, dict[str, list[Entity]]] = {k: defaultdict(list) for k in ("function", "method", "class", "constant")}
+    by_kind: dict[str, dict[str, list[Entity]]] = {
+        k: defaultdict(list) for k in ("function", "method", "class", "constant")
+    }
     for e in entities:
         by_kind.setdefault(e.type, defaultdict(list))[e.path].append(e)
     for kind, files in by_kind.items():
@@ -443,11 +670,29 @@ def write_db(entities: list[Entity], db_path: Path, reset: bool = False) -> None
                 docstring TEXT, value TEXT
             )
             """)
-        conn.executemany("INSERT INTO entities " "(name, full_name, type, source, path, parent, line_start, line_end, docstring, value) " "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(e.name, e.full_name, e.type, e.source, e.path, e.parent, e.line_start, e.line_end, e.docstring, e.value) for e in entities])
+        conn.executemany(
+            "INSERT INTO entities "
+            "(name, full_name, type, source, path, parent, line_start, line_end, docstring, value) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    e.name,
+                    e.full_name,
+                    e.type,
+                    e.source,
+                    e.path,
+                    e.parent,
+                    e.line_start,
+                    e.line_end,
+                    e.docstring,
+                    e.value,
+                )
+                for e in entities
+            ],
+        )
 
 
 def write_global_imports(imports: Iterable[str], out_dir: Path) -> Path:
-    from dh import atomic_write
 
     out = out_dir / "global_imports.py"
     header = "# Global imports collected from all processed files\n\n"
@@ -459,12 +704,13 @@ def write_global_imports(imports: Iterable[str], out_dir: Path) -> Path:
 # Commands
 # --------------------------------------------------------------------------- #
 def _skip_dirs(args: argparse.Namespace) -> set[str]:
-    from dh import SKIP_DIRS
 
     return set(SKIP_DIRS) | set(getattr(args, "skip_dir", None) or [])
 
 
-def _filter_entities(entities: Iterable[Entity], kinds: set[str], name_re: re.Pattern[str] | None, exclude_private: bool) -> list[Entity]:
+def _filter_entities(
+    entities: Iterable[Entity], kinds: set[str], name_re: re.Pattern[str] | None, exclude_private: bool
+) -> list[Entity]:
     out: list[Entity] = []
     for e in entities:
         if e.type not in kinds:
@@ -478,8 +724,6 @@ def _filter_entities(entities: Iterable[Entity], kinds: set[str], name_re: re.Pa
 
 
 def cmd_extract(args: argparse.Namespace) -> int:
-
-    from dh import atomic_write
 
     if args.backend not in (None, "libcst"):
         log.warning("[warn] --backend is deprecated; libcst is always used")
@@ -531,7 +775,11 @@ def cmd_extract(args: argparse.Namespace) -> int:
         if args.format == "txt":
             write_txt_entities(all_entities, out_dir)
         if args.format == "json":
-            atomic_write(out_dir / "entities.json", json.dumps([asdict(e) for e in all_entities], indent=2, ensure_ascii=False), encoding="utf-8")
+            atomic_write(
+                out_dir / "entities.json",
+                json.dumps([asdict(e) for e in all_entities], indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
         if args.format == "db":
             write_db(all_entities, args.db_path, reset=args.db_reset)
             log.info("Wrote %d rows to %s", len(all_entities), args.db_path)
@@ -560,7 +808,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return 2 if (args.strict and errors) else 0
 
 
-NODE_KIND_MAP: dict[str, set[str]] = {"class": {"class"}, "func": {"func"}, "comments": {"comment"}, "all": {"class", "func", "comment"}}
+NODE_KIND_MAP: dict[str, set[str]] = {
+    "class": {"class"},
+    "func": {"func"},
+    "comments": {"comment"},
+    "all": {"class", "func", "comment"},
+}
 
 
 class _DocstringCollector(cst.CSTVisitor):
@@ -613,8 +866,6 @@ def extract_nodes(source: str, kind: str) -> list[str]:
 
 def cmd_nodes(args: argparse.Namespace) -> int:
 
-    from dh import atomic_write
-
     roots = [p.resolve() for p in (args.paths or [Path.cwd()])]
     pys, _ = find_python_files(roots, skip_dirs=_skip_dirs(args))
     out_dir: Path = args.output.resolve()
@@ -642,7 +893,9 @@ def cmd_nodes(args: argparse.Namespace) -> int:
 _TRIVIA: tuple[Any, ...] = (cst.BaseParenthesizableWhitespace, cst.TrailingWhitespace, cst.EmptyLine, cst.Newline)
 
 
-def render_sexpr(module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0) -> str:
+def render_sexpr(
+    module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0
+) -> str:
 
     kind = type(node).__name__
     kids = [c for c in node.children if with_trivia or not isinstance(c, _TRIVIA)]
@@ -650,7 +903,10 @@ def render_sexpr(module: cst.Module, node: cst.CSTNode, *, with_trivia: bool, ma
         return f"({kind} {json.dumps(module.code_for_node(node), ensure_ascii=False)})"
     if max_depth and level >= max_depth:
         return f"({kind} ...)"
-    parts = [render_sexpr(module, c, with_trivia=with_trivia, max_depth=max_depth, pretty=pretty, level=level + 1) for c in kids]
+    parts = [
+        render_sexpr(module, c, with_trivia=with_trivia, max_depth=max_depth, pretty=pretty, level=level + 1)
+        for c in kids
+    ]
     if pretty:
         pad = "  " * (level + 1)
         return f"({kind}\n" + "\n".join(pad + p for p in parts) + ")"
@@ -663,7 +919,7 @@ def _collect_py_inputs(paths: Sequence[Path]) -> list[Path]:
     seen: set[str] = set()
     for path in paths:
         if path.is_dir():
-            candidates: Sequence[Path] = sorted(path.rglob("*.py"))
+            candidates: Sequence[Path] = sorted(_scandir_glob(path, "*.py", recursive=True))
         elif path.is_file():
             candidates = [path]
         else:
@@ -718,7 +974,6 @@ class _FuncNameCollector(cst.CSTVisitor):
 
 
 def cmd_funcnames(args: argparse.Namespace) -> int:
-    from libcst.metadata import MetadataWrapper
 
     files = _collect_py_inputs(list(args.paths) if args.paths else [Path.cwd()])
     if not files:
@@ -800,7 +1055,10 @@ def cmd_constants(args: argparse.Namespace) -> int:
 # CLI
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="merged.py", formatter_class=argparse.RawDescriptionHelpFormatter, description=textwrap.dedent("""\
+    ap = argparse.ArgumentParser(
+        prog="merged.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=textwrap.dedent("""\
             Unified Python code-entity extractor (libcst).
             Subcommands
             -----------
@@ -809,31 +1067,65 @@ def build_parser() -> argparse.ArgumentParser:
               sexpr       Print an S-expression of the libcst tree for one file.
               funcnames   List function names defined in one file.
               constants   Extract only module-level UPPER_CASE constants.
-            """))
+            """),
+    )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-q", "--quiet", action="store_true", help="Only warnings/errors on stderr")
     common.add_argument("-v", "--verbose", action="store_true", help="Debug logging (per-file stats)")
     scan = argparse.ArgumentParser(add_help=False)
-    scan.add_argument("--skip-dir", action="append", default=[], metavar="NAME", help="Extra directory name to skip while walking (repeatable)")
+    scan.add_argument(
+        "--skip-dir",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Extra directory name to skip while walking (repeatable)",
+    )
 
     sub = ap.add_subparsers(dest="command", required=True)
 
     ep = sub.add_parser("extract", parents=[common, scan], help="Extract entities from files/dirs/archives")
     ep.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: cwd)")
     ep.add_argument("--backend", choices=["ast", "libcst", "tree-sitter"], default=None, help=argparse.SUPPRESS)
-    ep.add_argument("--layout", choices=["by-type", "by-folder", "by-file", "flat"], default="by-type", help="Output directory layout (default: by-type)")
-    ep.add_argument("--format", choices=["py", "txt", "json", "db", "py+json"], default="py", help="Output format (default: py)")
-    ep.add_argument("--kinds", type=parse_kinds, default=parse_kinds("function,class,constant,method"), help="Comma-separated entity types to keep (function implies method)")
-    ep.add_argument("--scope", choices=["all", "top-level"], default="all", help="'all' records methods + nested; 'top-level' only module level")
+    ep.add_argument(
+        "--layout",
+        choices=["by-type", "by-folder", "by-file", "flat"],
+        default="by-type",
+        help="Output directory layout (default: by-type)",
+    )
+    ep.add_argument(
+        "--format", choices=["py", "txt", "json", "db", "py+json"], default="py", help="Output format (default: py)"
+    )
+    ep.add_argument(
+        "--kinds",
+        type=parse_kinds,
+        default=parse_kinds("function,class,constant,method"),
+        help="Comma-separated entity types to keep (function implies method)",
+    )
+    ep.add_argument(
+        "--scope",
+        choices=["all", "top-level"],
+        default="all",
+        help="'all' records methods + nested; 'top-level' only module level",
+    )
     ep.add_argument("-o", "--output", type=Path, default=Path("output"), help="Output directory (default: ./output)")
     ep.add_argument("--db-path", type=Path, default=Path("ext.db"), help="SQLite path for --format db")
     ep.add_argument("--db-reset", action="store_true", help="Drop the entities table before writing (--format db)")
     ep.add_argument("--global-imports", action="store_true", help="Also write output/global_imports.py")
     ep.add_argument("--archives", action="store_true", help="Also scan .zip/.whl/.tar/.tar.gz/.tar.zst archives")
     ep.add_argument("--toc", action="store_true", help="Also write TOC.txt summarising extracted entities")
-    ep.add_argument("--name-filter", type=compile_regex, default=None, metavar="REGEX", help="Keep only entities whose name matches REGEX (re.search)")
-    ep.add_argument("--exclude-private", action="store_true", help="Skip names starting with '_' (dunder names are kept)")
-    ep.add_argument("--no-imports", action="store_true", help="Don't infer/prepend stdlib imports to extracted entity files")
+    ep.add_argument(
+        "--name-filter",
+        type=compile_regex,
+        default=None,
+        metavar="REGEX",
+        help="Keep only entities whose name matches REGEX (re.search)",
+    )
+    ep.add_argument(
+        "--exclude-private", action="store_true", help="Skip names starting with '_' (dunder names are kept)"
+    )
+    ep.add_argument(
+        "--no-imports", action="store_true", help="Don't infer/prepend stdlib imports to extracted entity files"
+    )
     ep.add_argument("-j", "--jobs", type=int, default=1, help="Parallel parse workers (0 = all CPUs; default: 1)")
     ep.add_argument("--dry-run", action="store_true", help="List what would be extracted; write nothing")
     ep.add_argument("--strict", action="store_true", help="Exit with status 2 if any file failed to parse")
@@ -847,15 +1139,24 @@ def build_parser() -> argparse.ArgumentParser:
     np_.set_defaults(func=cmd_nodes)
 
     sp = sub.add_parser("sexpr", parents=[common], help="Print libcst S-expression")
-    sp.add_argument("paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)")
+    sp.add_argument(
+        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
+    )
     sp.add_argument("--pretty", action="store_true", help="Indent one node per line")
     sp.add_argument("--max-depth", type=int, default=0, help="Truncate below this depth (0 = unlimited)")
     sp.add_argument("--with-trivia", action="store_true", help="Include whitespace/newline nodes")
     sp.set_defaults(func=cmd_sexpr)
 
     fp = sub.add_parser("funcnames", parents=[common], help="List function names in a file")
-    fp.add_argument("paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)")
-    fp.add_argument("--skip-main", action=argparse.BooleanOptionalAction, default=True, help="Exclude a function literally named 'main' (default: on; --no-skip-main to disable)")
+    fp.add_argument(
+        "paths", nargs="*", type=Path, help="Python file(s); directories are scanned recursively (default: cwd)"
+    )
+    fp.add_argument(
+        "--skip-main",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Exclude a function literally named 'main' (default: on; --no-skip-main to disable)",
+    )
     fp.add_argument("--include-async", action="store_true", help="Also list 'async def' functions")
     fp.add_argument("--lines", action="store_true", help="Show line numbers")
     fp.set_defaults(func=cmd_funcnames)

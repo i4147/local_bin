@@ -64,8 +64,6 @@ import time
 from typing import Any
 
 
-# fmt: off
-
 SHARE_MAGIC: bytes = b"FESHARE\x00"
 SHARE_VERSION: int = 1
 MAX_HEADER_SIZE: int = 16 * 1024
@@ -253,7 +251,9 @@ def command_secret_split(args: argparse.Namespace) -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    targets = [out_dir / f"{source.name}.share-{index:02d}-of-{args.shares:02d}.feshare" for index in range(1, args.shares + 1)]
+    targets = [
+        out_dir / f"{source.name}.share-{index:02d}-of-{args.shares:02d}.feshare" for index in range(1, args.shares + 1)
+    ]
     if not args.force:
         existing = [str(path) for path in targets if path.exists()]
         if existing:
@@ -263,8 +263,21 @@ def command_secret_split(args: argparse.Namespace) -> None:
     created: list[Path] = []
     try:
         for index, target in enumerate(targets, start=1):
-            header = {"format": "file-encryptor-secret-share", "version": SHARE_VERSION, "threshold": args.threshold, "total": args.shares, "index": index, "secret_length": len(secret), "secret_sha256": digest}
-            atomic_write(target, encode_share(header, make_share_payload(secret, args.threshold, index)), force=args.force, mode=stat.S_IRUSR | stat.S_IWUSR)
+            header = {
+                "format": "file-encryptor-secret-share",
+                "version": SHARE_VERSION,
+                "threshold": args.threshold,
+                "total": args.shares,
+                "index": index,
+                "secret_length": len(secret),
+                "secret_sha256": digest,
+            }
+            atomic_write(
+                target,
+                encode_share(header, make_share_payload(secret, args.threshold, index)),
+                force=args.force,
+                mode=stat.S_IRUSR | stat.S_IWUSR,
+            )
             created.append(target)
     except Exception:
         # Avoid leaving a partial set behind when this invocation created it.
@@ -333,7 +346,9 @@ def command_secret_recover(args: argparse.Namespace) -> None:
 def age_run(age_bin: str, arguments: list[str]) -> None:
 
     try:
-        result = subprocess.run([age_bin, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        result = subprocess.run(
+            [age_bin, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
+        )
     except FileNotFoundError as exc:
         msg = f"Cannot find age executable: {age_bin}"
         raise AppError(msg) from exc
@@ -395,7 +410,11 @@ def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[
     if not explicit_files:
         for current, dirs, files in os.walk(root, followlinks=False):
             current_path = Path(current)
-            dirs[:] = [name for name in dirs if not (current_path / name).is_symlink() and (current_path / name).resolve() != backup.resolve()]
+            dirs[:] = [
+                name
+                for name in dirs
+                if not (current_path / name).is_symlink() and (current_path / name).resolve() != backup.resolve()
+            ]
             for name in files:
                 path = current_path / name
                 if path.suffix == ".age" and not path.is_symlink():
@@ -434,16 +453,35 @@ def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[
                 destination = backup_files / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(original, destination)
-                entries.append({"path": relative.as_posix(), "backup_path": destination.relative_to(root).as_posix(), "original_sha256": sha256_file(original)})
+                entries.append({
+                    "path": relative.as_posix(),
+                    "backup_path": destination.relative_to(root).as_posix(),
+                    "original_sha256": sha256_file(original),
+                })
 
-            manifest = {"format": "file-encryptor-age-rotate-rollback", "version": 1, "root": str(root), "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "entries": entries}
+            manifest = {
+                "format": "file-encryptor-age-rotate-rollback",
+                "version": 1,
+                "root": str(root),
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "entries": entries,
+            }
             manifest_path = backup / "manifest.json"
-            atomic_write(manifest_path, json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n", mode=stat.S_IRUSR | stat.S_IWUSR)
+            atomic_write(
+                manifest_path,
+                json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n",
+                mode=stat.S_IRUSR | stat.S_IWUSR,
+            )
 
             # Record replacement hashes in the manifest before applying changes.
             for entry, (_, rotated, _) in zip(entries, staged):
                 entry["rotated_sha256"] = sha256_file(rotated)
-            atomic_write(manifest_path, json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n", force=True, mode=stat.S_IRUSR | stat.S_IWUSR)
+            atomic_write(
+                manifest_path,
+                json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n",
+                force=True,
+                mode=stat.S_IRUSR | stat.S_IWUSR,
+            )
 
             replaced: list[tuple[Path, Path]] = []
             try:
@@ -479,7 +517,12 @@ def command_age_rollback(args: argparse.Namespace) -> None:
         msg = f"Cannot read rollback manifest: {exc}"
         raise AppError(msg) from exc
 
-    if (not isinstance(manifest, dict) or manifest.get("format") != "file-encryptor-age-rotate-rollback" or manifest.get("version") != 1 or not isinstance(manifest.get("entries"), list)):
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != "file-encryptor-age-rotate-rollback"
+        or manifest.get("version") != 1
+        or not isinstance(manifest.get("entries"), list)
+    ):
         msg = "Unsupported or invalid rollback manifest"
         raise AppError(msg)
 
@@ -533,7 +576,20 @@ def command_age_rollback(args: argparse.Namespace) -> None:
 # gzip
 # ZIP
 # JPEG
-MAGIC_PREFIXES: tuple[bytes, ...] = (b"age-encryption.org/v1\n", b"-----BEGIN PGP MESSAGE-----", b"-----BEGIN AGE ENCRYPTED FILE-----", b"Salted__", b"\x1f\x8b", b"PK\x03\x04", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"SQLite format 3\x00", b"%PDF-", b"\x7fELF", b"FESHARE\x00")
+MAGIC_PREFIXES: tuple[bytes, ...] = (
+    b"age-encryption.org/v1\n",
+    b"-----BEGIN PGP MESSAGE-----",
+    b"-----BEGIN AGE ENCRYPTED FILE-----",
+    b"Salted__",
+    b"\x1f\x8b",
+    b"PK\x03\x04",
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"SQLite format 3\x00",
+    b"%PDF-",
+    b"\x7fELF",
+    b"FESHARE\x00",
+)
 
 
 def shannon_entropy(data: bytes) -> float:
@@ -572,14 +628,22 @@ def command_encfs_audit(args: argparse.Namespace) -> None:
             print(f"warning: path not found: {raw}", file=sys.stderr)
 
 
-def _encfs_audit_root(root: Path, args: argparse.Namespace, backup_refs: dict[str, Any], explicit_files: list[Path] | None = None) -> None:
+def _encfs_audit_root(
+    root: Path, args: argparse.Namespace, backup_refs: dict[str, Any], explicit_files: list[Path] | None = None
+) -> None:
     results: list[dict[str, Any]] = []
 
     candidates: list[Path] = list(explicit_files) if explicit_files else []
     if not explicit_files:
         for current, dirs, files in os.walk(root, followlinks=False):
             current_path = Path(current)
-            dirs[:] = [name for name in dirs if not (current_path / name).is_symlink() and not name.startswith(".age-rotate-backup-") and not name.startswith(".age-rotate-stage-")]
+            dirs[:] = [
+                name
+                for name in dirs
+                if not (current_path / name).is_symlink()
+                and not name.startswith(".age-rotate-backup-")
+                and not name.startswith(".age-rotate-stage-")
+            ]
             candidates.extend(current_path / name for name in files)
 
     for path in candidates:
@@ -604,10 +668,25 @@ def _encfs_audit_root(root: Path, args: argparse.Namespace, backup_refs: dict[st
         relative = path.relative_to(root).as_posix()
         reference = backup_refs.get(relative)
         has_reference = isinstance(reference, str) and bool(reference.strip())
-        results.append({"path": relative, "sample_bytes": len(sample), "entropy_bits_per_byte": round(entropy, 4), "status": "UNVERIFIED_KEY_BACKUP" if has_reference else "AT_RISK", "key_backup_reference": reference if has_reference else None})
+        results.append({
+            "path": relative,
+            "sample_bytes": len(sample),
+            "entropy_bits_per_byte": round(entropy, 4),
+            "status": "UNVERIFIED_KEY_BACKUP" if has_reference else "AT_RISK",
+            "key_backup_reference": reference if has_reference else None,
+        })
 
     results.sort(key=lambda item: item["path"])
-    report = {"directory": str(root), "heuristic": {"minimum_sample_bytes": args.min_bytes, "sample_bytes": args.sample_bytes, "minimum_entropy_bits_per_byte": args.min_entropy, "note": "High entropy is not proof of encryption; key references are not verified."}, "candidates": results}
+    report = {
+        "directory": str(root),
+        "heuristic": {
+            "minimum_sample_bytes": args.min_bytes,
+            "sample_bytes": args.sample_bytes,
+            "minimum_entropy_bits_per_byte": args.min_entropy,
+            "note": "High entropy is not proof of encryption; key references are not verified.",
+        },
+        "candidates": results,
+    }
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -646,10 +725,22 @@ def build_parser() -> argparse.ArgumentParser:
     recover.set_defaults(func=command_secret_recover)
 
     rotate = commands.add_parser("age-rotate", help="re-encrypt .age files for new recipients")
-    rotate.add_argument("paths", nargs="*", default=["."], metavar="PATH", help=".age files and/or directories to scan (default: current directory, recursive)")
-    rotate.add_argument("-i", "--identity", action="append", required=True, help="old age identity file; repeat for multiple identities")
-    rotate.add_argument("-N", "--new-identity", action="append", help="identity used to verify new ciphertext; defaults to --identity")
-    rotate.add_argument("-r", "--recipient", action="append", required=True, help="new age recipient; repeat for multiple recipients")
+    rotate.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help=".age files and/or directories to scan (default: current directory, recursive)",
+    )
+    rotate.add_argument(
+        "-i", "--identity", action="append", required=True, help="old age identity file; repeat for multiple identities"
+    )
+    rotate.add_argument(
+        "-N", "--new-identity", action="append", help="identity used to verify new ciphertext; defaults to --identity"
+    )
+    rotate.add_argument(
+        "-r", "--recipient", action="append", required=True, help="new age recipient; repeat for multiple recipients"
+    )
     rotate.add_argument("-a", "--age-bin", default="age", help="age executable (default: age)")
     rotate.set_defaults(func=command_age_rotate)
 
@@ -658,12 +749,24 @@ def build_parser() -> argparse.ArgumentParser:
     rollback.add_argument("-R", "--force", action="store_true", help="restore even if current files changed")
     rollback.set_defaults(func=command_age_rollback)
 
-    audit = commands.add_parser("encfs-audit", help="heuristically find high-entropy files lacking key backup references")
-    audit.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="files and/or directories to scan (default: current directory, recursive)")
-    audit.add_argument("-k", "--key-backup-index", help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}')
+    audit = commands.add_parser(
+        "encfs-audit", help="heuristically find high-entropy files lacking key backup references"
+    )
+    audit.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help="files and/or directories to scan (default: current directory, recursive)",
+    )
+    audit.add_argument(
+        "-k", "--key-backup-index", help='JSON index, e.g. {"files":{"relative/file.age":"vault://ref"}}'
+    )
     audit.add_argument("-m", "--min-entropy", type=float, default=7.5, help="entropy threshold (default: 7.5)")
     audit.add_argument("-M", "--min-bytes", type=int, default=256, help="minimum sample size (default: 256)")
-    audit.add_argument("-s", "--sample-bytes", type=int, default=65536, help="maximum leading bytes sampled per file (default: 65536)")
+    audit.add_argument(
+        "-s", "--sample-bytes", type=int, default=65536, help="maximum leading bytes sampled per file (default: 65536)"
+    )
     audit.add_argument("-j", "--json", action="store_true", help="emit JSON report")
     audit.set_defaults(func=command_encfs_audit)
 

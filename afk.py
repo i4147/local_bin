@@ -26,8 +26,6 @@ from libcst.metadata import MetadataWrapper, PositionProvider
 from loguru import logger
 
 
-# fmt: off
-
 VERSION: str = "2.0.0"
 STATE_DIR: str = ".cache"
 CACHE_FILE: str = "unused-imports.json"
@@ -36,9 +34,39 @@ MAX_FILE_SIZE: int = 8 * 1024 * 1024
 DEFAULT_WORKERS: int = 4
 JOURNAL_KEEP: int = 10
 
-DEFAULT_EXCLUDES: set[str] = {".git", ".hg", ".svn", "pycache", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".nox", ".venv", "venv", "env", "node_modules", "build", "dist", ".eggs", "site-packages", ".idea", ".vscode", STATE_DIR}
+DEFAULT_EXCLUDES: set[str] = {
+    ".git",
+    ".hg",
+    ".svn",
+    "pycache",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".nox",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    "build",
+    "dist",
+    ".eggs",
+    "site-packages",
+    ".idea",
+    ".vscode",
+    STATE_DIR,
+}
 
-TYPING_CALLS: set[str] = {"cast", "TypeVar", "ParamSpec", "TypeVarTuple", "NewType", "NamedTuple", "TypedDict", "TypeAliasType"}
+TYPING_CALLS: set[str] = {
+    "cast",
+    "TypeVar",
+    "ParamSpec",
+    "TypeVarTuple",
+    "NewType",
+    "NamedTuple",
+    "TypedDict",
+    "TypeAliasType",
+}
 
 TRY_NODES: tuple[Any, ...] = (ast.Try, ast.TryStar)
 
@@ -142,7 +170,11 @@ class Style:
 
 def setup_logging(debug: bool = False, log_file: Path | None = None) -> None:
     logger.remove()
-    logger.add(sys.stderr, level="DEBUG" if debug else "INFO", format="<dim>{time:HH:mm:ss}</dim> | <level>{level:<8}</level> | <level>{message}</level>")
+    logger.add(
+        sys.stderr,
+        level="DEBUG" if debug else "INFO",
+        format="<dim>{time:HH:mm:ss}</dim> | <level>{level:<8}</level> | <level>{message}</level>",
+    )
     if log_file:
         logger.add(log_file, level="DEBUG", rotation="10 MB", encoding="utf-8")
 
@@ -189,7 +221,11 @@ def decode_source(data: bytes) -> tuple[str,]:
 
 
 def make_diff(path: Path, old: str, new: str) -> str:
-    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"))
+    return "".join(
+        difflib.unified_diff(
+            old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"
+        )
+    )
 
 
 def print_diff(diff: str, style: Any) -> None:
@@ -294,7 +330,11 @@ def collect_exports(tree: ast.AST):
                     if isinstance(child, ast.Constant) and isinstance(child.value, str):
                         exports.add(child.value)
 
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"append", "extend", "insert"}):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"append", "extend", "insert"}
+        ):
             for arg in node.args:
                 for child in ast.walk(arg):
                     if isinstance(child, ast.Constant) and isinstance(child.value, str):
@@ -379,7 +419,11 @@ def analyze_source(source: str, *, is_init: bool = False, scan_strings: bool = F
 
         drop_names = frozenset(alias_binding(node, alias) for alias in unused)
 
-        plans.append(ImportPlan(lineno=node.lineno, col=node.col_offset, drop_all=len(unused) == len(node.names), drop_names=drop_names))
+        plans.append(
+            ImportPlan(
+                lineno=node.lineno, col=node.col_offset, drop_all=len(unused) == len(node.names), drop_names=drop_names
+            )
+        )
 
         for alias in unused:
             findings.append(Finding(node.lineno, display, alias_binding(node, alias), True))
@@ -610,7 +654,12 @@ class AnalysisCache:
     def store(self, path: Path, result: Any) -> None:
         try:
             stats = path.stat()
-            self.entries[str(path)] = {"sha256": result.sha256, "mtime_ns": stats.st_mtime_ns, "size": stats.st_size, "findings": [asdict(item) for item in result.findings]}
+            self.entries[str(path)] = {
+                "sha256": result.sha256,
+                "mtime_ns": stats.st_mtime_ns,
+                "size": stats.st_size,
+                "findings": [asdict(item) for item in result.findings],
+            }
             self.dirty = True
         except OSError:
             pass
@@ -677,14 +726,23 @@ def apply_results(results: list[Any], cfg: Any, cache: dict[str, Any]):
             new_bytes = result.modified_source.encode(result.encoding)
 
             if backup_root:
-                relative = (path.resolve().relative_to(Path.cwd().resolve()) if path.resolve().is_relative_to(Path.cwd().resolve()) else Path(path.name))
+                relative = (
+                    path.resolve().relative_to(Path.cwd().resolve())
+                    if path.resolve().is_relative_to(Path.cwd().resolve())
+                    else Path(path.name)
+                )
                 backup_path = backup_root / relative
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, backup_path)
 
             atomic_write(path, new_bytes)
 
-            records.append({"path": str(path), "original_b64": base64.b64encode(original).decode("ascii"), "original_sha": sha256(original), "new_sha": sha256(new_bytes)})
+            records.append({
+                "path": str(path),
+                "original_b64": base64.b64encode(original).decode("ascii"),
+                "original_sha": sha256(original),
+                "new_sha": sha256(new_bytes),
+            })
 
             result.modified = True
             cache.store(path, result)
@@ -797,7 +855,14 @@ def report_result(result: Any, summary: Any, style: Any, cfg: Any) -> None:
 def print_summary(summary: Any, cfg: Any, style: Any) -> None:
     print()
     print(style.bold("Summary"))
-    rows = [("Files scanned", summary.scanned), ("Clean files", summary.clean), ("Files with findings", summary.affected), ("Unused imports found", summary.findings), ("Removable imports", summary.removable), ("Informational findings", summary.skipped)]
+    rows = [
+        ("Files scanned", summary.scanned),
+        ("Clean files", summary.clean),
+        ("Files with findings", summary.affected),
+        ("Unused imports found", summary.findings),
+        ("Removable imports", summary.removable),
+        ("Informational findings", summary.skipped),
+    ]
     if cfg.mode == "apply":
         rows.append(("Files modified", summary.modified))
     rows.append(("Errors", summary.errors))
@@ -807,7 +872,28 @@ def print_summary(summary: Any, cfg: Any, style: Any) -> None:
 
 
 def json_report(results: list[Any], summary: Any) -> str:
-    return json.dumps({"version": VERSION, "files_scanned": summary.scanned, "files_with_findings": summary.affected, "unused_imports": summary.findings, "removable_imports": summary.removable, "informational_findings": summary.skipped, "files_modified": summary.modified, "errors": summary.errors, "details": [{"path": item.path, "findings": [asdict(finding) for finding in item.findings], "modified": item.modified, "error": item.error} for item in results]}, indent=2)
+    return json.dumps(
+        {
+            "version": VERSION,
+            "files_scanned": summary.scanned,
+            "files_with_findings": summary.affected,
+            "unused_imports": summary.findings,
+            "removable_imports": summary.removable,
+            "informational_findings": summary.skipped,
+            "files_modified": summary.modified,
+            "errors": summary.errors,
+            "details": [
+                {
+                    "path": item.path,
+                    "findings": [asdict(finding) for finding in item.findings],
+                    "modified": item.modified,
+                    "error": item.error,
+                }
+                for item in results
+            ],
+        },
+        indent=2,
+    )
 
 
 # ============================================================
@@ -879,7 +965,11 @@ def scan(cfg: Any, targets: list[Any]) -> int:
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="unused-imports", description=("Detect and safely remove unused Python imports."), formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="unused-imports",
+        description=("Detect and safely remove unused Python imports."),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
 
     parser.add_argument("paths", nargs="*", default=["."], metavar="PATH")
 
@@ -923,7 +1013,21 @@ def main(argv: list[str] | None = None):
 
     excludes = tuple(args.exclude) if args.no_default_excludes else tuple(DEFAULT_EXCLUDES) + tuple(args.exclude)
 
-    cfg = Config(mode=args.mode, workers=args.workers, max_file_size=args.max_file_size, include_init=args.include_init, scan_strings=args.scan_strings, show_diff=args.diff or args.mode == "dry", quiet=args.quiet, json_output=args.json, backup=args.backup, state_dir=os.path.abspath(args.state_dir), excludes=excludes, cache=not args.no_cache, verbose=args.verbose)
+    cfg = Config(
+        mode=args.mode,
+        workers=args.workers,
+        max_file_size=args.max_file_size,
+        include_init=args.include_init,
+        scan_strings=args.scan_strings,
+        show_diff=args.diff or args.mode == "dry",
+        quiet=args.quiet,
+        json_output=args.json,
+        backup=args.backup,
+        state_dir=os.path.abspath(args.state_dir),
+        excludes=excludes,
+        cache=not args.no_cache,
+        verbose=args.verbose,
+    )
 
     setup_logging(args.debug, args.log_file)
 

@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
 from itertools import islice
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import sys
 import time
 from typing import TYPE_CHECKING, Final
@@ -21,10 +24,101 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 DEFAULT_BATCH_SIZE: Final[int] = 2000
 DEFAULT_UPDATE_INTERVAL: Final[float] = 5.0
@@ -96,7 +190,13 @@ def count_lines(path: Path) -> int:
     return count
 
 
-def brute_force_zip(zip_path: Path, wordlist_path: Path, num_processes: int | None = None, batch_size: int = DEFAULT_BATCH_SIZE, update_interval: float = DEFAULT_UPDATE_INTERVAL) -> CrackResult:
+def brute_force_zip(
+    zip_path: Path,
+    wordlist_path: Path,
+    num_processes: int | None = None,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    update_interval: float = DEFAULT_UPDATE_INTERVAL,
+) -> CrackResult:
 
     if not zip_path.exists():
         print(f"❌ Error: Zip file not found: {zip_path}")
@@ -136,7 +236,10 @@ def brute_force_zip(zip_path: Path, wordlist_path: Path, num_processes: int | No
                     progress = result.tested_count / total_passwords * 40 if total_passwords > 0 else 0
                     elapsed = current_time - result.start_time
                     pps = result.tested_count / elapsed if elapsed > 0 else 0
-                    print(f"Progress: {progress:6.2f}% | Tested: {result.tested_count:10,} | Speed: {pps:8.1f} p/s | Elapsed: {format_duration(elapsed)}", end="\r")
+                    print(
+                        f"Progress: {progress:6.2f}% | Tested: {result.tested_count:10,} | Speed: {pps:8.1f} p/s | Elapsed: {format_duration(elapsed)}",
+                        end="\r",
+                    )
                     last_update = current_time
     except KeyboardInterrupt:
         print("\n\n⚠️  Interrupted by user.")
@@ -161,11 +264,22 @@ def brute_force_zip(zip_path: Path, wordlist_path: Path, num_processes: int | No
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Optimized Zip Brute-Forcer for Python 3.11+")
-    parser.add_argument("zip_file", nargs="*", type=Path, help="Path(s) to the protected zip file(s); directories are scanned recursively (default: current directory)")
-    parser.add_argument("-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist")
-    parser.add_argument("-p", "--processes", type=int, default=None, help="Number of parallel processes (default: CPU count)")
+    parser.add_argument(
+        "zip_file",
+        nargs="*",
+        type=Path,
+        help="Path(s) to the protected zip file(s); directories are scanned recursively (default: current directory)",
+    )
+    parser.add_argument(
+        "-w", "--wordlist", type=Path, default=Path("wordlist.txt"), help="Path to the password wordlist"
+    )
+    parser.add_argument(
+        "-p", "--processes", type=int, default=None, help="Number of parallel processes (default: CPU count)"
+    )
     parser.add_argument("-b", "--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Passwords per worker batch")
-    parser.add_argument("-i", "--interval", type=float, default=DEFAULT_UPDATE_INTERVAL, help="Status update interval in seconds")
+    parser.add_argument(
+        "-i", "--interval", type=float, default=DEFAULT_UPDATE_INTERVAL, help="Status update interval in seconds"
+    )
     return parser
 
 
@@ -175,7 +289,7 @@ def collect_zip_files(paths: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     for path in paths:
         if path.is_dir():
-            candidates: list[Path] = sorted(path.rglob("*.zip"))
+            candidates: list[Path] = sorted(_scandir_glob(path, "*.zip", recursive=True))
         elif path.is_file():
             candidates = [path]
         else:
@@ -198,7 +312,13 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
     for zip_path in zip_files:
         try:
-            result: CrackResult = brute_force_zip(zip_path, args.wordlist, num_processes=args.processes, batch_size=args.batch_size, update_interval=args.interval)
+            result: CrackResult = brute_force_zip(
+                zip_path,
+                args.wordlist,
+                num_processes=args.processes,
+                batch_size=args.batch_size,
+                update_interval=args.interval,
+            )
             if not result.success:
                 exit_code = 1
         except Exception as e:

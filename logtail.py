@@ -22,13 +22,12 @@ import time
 from typing import Any, BinaryIO
 
 
-# fmt: off
-
 # ---------------------------------------------------------------------------
 # Predicate parser: field=value and duration_ms>500 and (level=ERROR or ...)
 # ---------------------------------------------------------------------------
 
-_TOKEN_RE = re.compile(r"""
+_TOKEN_RE = re.compile(
+    r"""
     \s*
     (?:
         (?P<keyword>and|or|not)\b
@@ -39,7 +38,9 @@ _TOKEN_RE = re.compile(r"""
       | (?P<number>-?(?:\d+(?:\.\d*)?|\.\d+))
       | (?P<ident>[A-Za-z_][A-Za-z0-9_.-]*)
     )
-    """, re.IGNORECASE | re.VERBOSE)
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
 
 
 class PredicateSyntaxError(ValueError):
@@ -474,7 +475,18 @@ def read_available(state: FileState, chunk_size: int = 64 * 1024) -> list[str]:
     return lines
 
 
-def emit_line(path: str, line: str, *, predicate: Any, cutoff: datetime | None, deduplicator: Deduplicator | None, bucket: TokenBucket | None, json_output: bool, color: bool, show_source: bool) -> None:
+def emit_line(
+    path: str,
+    line: str,
+    *,
+    predicate: Any,
+    cutoff: datetime | None,
+    deduplicator: Deduplicator | None,
+    bucket: TokenBucket | None,
+    json_output: bool,
+    color: bool,
+    show_source: bool,
+) -> None:
     record = parse_record(line)
 
     if cutoff is not None:
@@ -505,7 +517,16 @@ def emit_line(path: str, line: str, *, predicate: Any, cutoff: datetime | None, 
             level = lookup_field(record, "severity")
         level_text = str(level).upper() if level is not _MISSING else ""
 
-        color_code = {"ERROR": "\033[31m", "FATAL": "\033[1;31m", "CRITICAL": "\033[1;31m", "WARN": "\033[33m", "WARNING": "\033[33m", "INFO": "\033[32m", "DEBUG": "\033[36m", "TRACE": "\033[90m"}.get(level_text)
+        color_code = {
+            "ERROR": "\033[31m",
+            "FATAL": "\033[1;31m",
+            "CRITICAL": "\033[1;31m",
+            "WARN": "\033[33m",
+            "WARNING": "\033[33m",
+            "INFO": "\033[32m",
+            "DEBUG": "\033[36m",
+            "TRACE": "\033[90m",
+        }.get(level_text)
 
         if color_code:
             text = f"{color_code}{text}\033[0m"
@@ -513,7 +534,17 @@ def emit_line(path: str, line: str, *, predicate: Any, cutoff: datetime | None, 
     print(text, flush=True)
 
 
-def process_file_once(state: FileState, *, predicate: Any, cutoff: datetime | None, deduplicator: Deduplicator | None, bucket: TokenBucket | None, json_output: bool, color: bool, show_source: bool) -> None:
+def process_file_once(
+    state: FileState,
+    *,
+    predicate: Any,
+    cutoff: datetime | None,
+    deduplicator: Deduplicator | None,
+    bucket: TokenBucket | None,
+    json_output: bool,
+    color: bool,
+    show_source: bool,
+) -> None:
     """Read a file from its beginning to EOF, then close it."""
     if not open_file(state, from_end=False):
         state.finished = True
@@ -523,7 +554,17 @@ def process_file_once(state: FileState, *, predicate: Any, cutoff: datetime | No
     while True:
         lines = read_available(state)
         for line in lines:
-            emit_line(state.path, line, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=json_output, color=color, show_source=show_source)
+            emit_line(
+                state.path,
+                line,
+                predicate=predicate,
+                cutoff=cutoff,
+                deduplicator=deduplicator,
+                bucket=bucket,
+                json_output=json_output,
+                color=color,
+                show_source=show_source,
+            )
         if state.handle.readable() and state.handle.peek if False else False:
             # Kept intentionally empty: unbuffered reads below determine EOF.
             pass
@@ -535,13 +576,35 @@ def process_file_once(state: FileState, *, predicate: Any, cutoff: datetime | No
 
     if state.partial:
         line = state.partial.decode("utf-8", errors="replace")
-        emit_line(state.path, line, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=json_output, color=color, show_source=show_source)
+        emit_line(
+            state.path,
+            line,
+            predicate=predicate,
+            cutoff=cutoff,
+            deduplicator=deduplicator,
+            bucket=bucket,
+            json_output=json_output,
+            color=color,
+            show_source=show_source,
+        )
 
     close_file(state)
     state.finished = True
 
 
-def follow_files(states: list[FileState], *, initial_from_end: bool, predicate: Any, cutoff: datetime | None, deduplicator: Deduplicator | None, bucket: TokenBucket | None, json_output: bool, color: bool, show_source: bool, poll_interval: float = 0.2) -> None:
+def follow_files(
+    states: list[FileState],
+    *,
+    initial_from_end: bool,
+    predicate: Any,
+    cutoff: datetime | None,
+    deduplicator: Deduplicator | None,
+    bucket: TokenBucket | None,
+    json_output: bool,
+    color: bool,
+    show_source: bool,
+    poll_interval: float = 0.2,
+) -> None:
     """Follow paths by name, reopening after rotation and truncation."""
     for state in states:
         # --since requires reading existing contents to find recent records.
@@ -555,7 +618,17 @@ def follow_files(states: list[FileState], *, initial_from_end: bool, predicate: 
 
             lines = read_available(state)
             for line in lines:
-                emit_line(state.path, line, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=json_output, color=color, show_source=show_source)
+                emit_line(
+                    state.path,
+                    line,
+                    predicate=predicate,
+                    cutoff=cutoff,
+                    deduplicator=deduplicator,
+                    bucket=bucket,
+                    json_output=json_output,
+                    color=color,
+                    show_source=show_source,
+                )
 
             try:
                 current_offset = state.handle.tell()
@@ -582,7 +655,17 @@ def follow_files(states: list[FileState], *, initial_from_end: bool, predicate: 
                 # pointing at the rotated replacement.
                 if state.partial:
                     final_line = state.partial.decode("utf-8", errors="replace")
-                    emit_line(state.path, final_line, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=json_output, color=color, show_source=show_source)
+                    emit_line(
+                        state.path,
+                        final_line,
+                        predicate=predicate,
+                        cutoff=cutoff,
+                        deduplicator=deduplicator,
+                        bucket=bucket,
+                        json_output=json_output,
+                        color=color,
+                        show_source=show_source,
+                    )
                 close_file(state)
                 open_file(state, from_end=False)
 
@@ -595,14 +678,42 @@ def follow_files(states: list[FileState], *, initial_from_end: bool, predicate: 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="logtail", description="Filter structured logs from files, optionally following rotation.", epilog=("Example: logtail --follow api.log worker.log " "--where 'level=ERROR and duration_ms>500' " "--dedupe message --rate 20/s --since 10m --json"))
-    parser.add_argument("-f", "--follow", action="store_true", help="follow files by name, retry missing files, and handle rotation")
-    parser.add_argument("files", nargs="*", metavar="FILE", help="log files to read (default: current directory, recursive)")
+    parser = argparse.ArgumentParser(
+        prog="logtail",
+        description="Filter structured logs from files, optionally following rotation.",
+        epilog=(
+            "Example: logtail --follow api.log worker.log "
+            "--where 'level=ERROR and duration_ms>500' "
+            "--dedupe message --rate 20/s --since 10m --json"
+        ),
+    )
+    parser.add_argument(
+        "-f", "--follow", action="store_true", help="follow files by name, retry missing files, and handle rotation"
+    )
+    parser.add_argument(
+        "files", nargs="*", metavar="FILE", help="log files to read (default: current directory, recursive)"
+    )
     parser.add_argument("-w", "--where", metavar="EXPR", help="predicate, e.g. 'level=ERROR and duration_ms>500'")
-    parser.add_argument("-d", "--dedupe", metavar="FIELD", help="suppress repeated values of this field (falls back to the full line)")
-    parser.add_argument("-r", "--rate", type=parse_rate, metavar="N/UNIT", help="maximum output rate, e.g. 20/s, 100/m, or 1000/h")
-    parser.add_argument("-s", "--since", type=parse_duration, metavar="DURATION", help="emit records with timestamps within this lookback, e.g. 10m or 2h")
-    parser.add_argument("-j", "--json", action="store_true", dest="json_output", help="write JSON Lines containing source and parsed record")
+    parser.add_argument(
+        "-d", "--dedupe", metavar="FIELD", help="suppress repeated values of this field (falls back to the full line)"
+    )
+    parser.add_argument(
+        "-r", "--rate", type=parse_rate, metavar="N/UNIT", help="maximum output rate, e.g. 20/s, 100/m, or 1000/h"
+    )
+    parser.add_argument(
+        "-s",
+        "--since",
+        type=parse_duration,
+        metavar="DURATION",
+        help="emit records with timestamps within this lookback, e.g. 10m or 2h",
+    )
+    parser.add_argument(
+        "-j",
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="write JSON Lines containing source and parsed record",
+    )
     return parser
 
 
@@ -661,14 +772,33 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.follow:
         try:
-            follow_files(states, initial_from_end=True, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=args.json_output, color=color, show_source=show_source)
+            follow_files(
+                states,
+                initial_from_end=True,
+                predicate=predicate,
+                cutoff=cutoff,
+                deduplicator=deduplicator,
+                bucket=bucket,
+                json_output=args.json_output,
+                color=color,
+                show_source=show_source,
+            )
         except KeyboardInterrupt:
             return 0
     else:
         missing = False
         for state in states:
             try:
-                process_file_once(state, predicate=predicate, cutoff=cutoff, deduplicator=deduplicator, bucket=bucket, json_output=args.json_output, color=color, show_source=show_source)
+                process_file_once(
+                    state,
+                    predicate=predicate,
+                    cutoff=cutoff,
+                    deduplicator=deduplicator,
+                    bucket=bucket,
+                    json_output=args.json_output,
+                    color=color,
+                    show_source=show_source,
+                )
                 if state.handle is None and not os.path.exists(state.path):
                     missing = True
             except BrokenPipeError:

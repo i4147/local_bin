@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-# fmt: off
+
 
 if sys.version_info >= (3, 12):
     from typing import NotRequired, override

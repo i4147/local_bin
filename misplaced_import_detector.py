@@ -2,11 +2,15 @@
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import difflib
+from fnmatch import translate
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import time
@@ -18,64 +22,224 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn
 from rich.text import Text
 
 
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
+
 console = Console()
 
 
 class ImportRelocator(cst.CSTTransformer):
-    """
-    CST Transformer that collects imports from nested scopes
-    and prepares them to be moved to the module head.
-    """
+    """Collect imports from *nested* scopes (functions / classes) and hoist
+    them to the module head, preserving docstring and __future__ order."""
 
     def __init__(self):
-        self.collected_imports = []
+        self.collected_imports: list[cst.CSTNode] = []
+        self._scope_depth = 0
+
+    # --- scope tracking ---------------------------------------------------
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
+        self._scope_depth += 1
+
+    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
+        self._scope_depth -= 1
+        return updated_node
+
+    def visit_AsyncFunctionDef(self, node: cst.FunctionDef) -> None:
+        self._scope_depth += 1
+
+    def leave_AsyncFunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
+        self._scope_depth -= 1
+        return updated_node
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> None:
+        self._scope_depth += 1
+
+    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
+        self._scope_depth -= 1
+        return updated_node
+
+    # --- import collection ------------------------------------------------
+    def _is_at_module_level(self, node: cst.CSTNode) -> bool:
+        return self._scope_depth == 0
 
     def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.CSTNode:
-        if not self._is_at_module_level(original_node):
-            self.collected_imports.append(updated_node)
-            return cst.RemoveFromParent()
-        return updated_node
+        if self._is_at_module_level(original_node):
+            return updated_node
+        self.collected_imports.append(updated_node)
+        return cst.RemoveFromParent()
 
     def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.CSTNode:
-        if not self._is_at_module_level(original_node):
-            self.collected_imports.append(updated_node)
-            return cst.RemoveFromParent()
+        if self._is_at_module_level(original_node):
+            return updated_node
+        self.collected_imports.append(updated_node)
+        return cst.RemoveFromParent()
+
+    # --- reinsertion ------------------------------------------------------
+    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
+        if not self.collected_imports:
+            return updated_node
+
+        body = list(updated_node.body)
+        insert_pos = 0
+
+        # Keep the module docstring first.
+        if body and self._is_docstring(body[0]):
+            insert_pos = 1
+
+        # Keep __future__ imports right after the docstring.
+        while insert_pos < len(body) and self._is_future_import(body[insert_pos]):
+            insert_pos += 1
+
+        # Import is a BaseSmallStatement — it MUST be wrapped in a
+        # SimpleStatementLine (which carries the trailing newline).
+        new_lines = [cst.SimpleStatementLine(body=[imp]) for imp in self.collected_imports]
+
+        new_body = body[:insert_pos] + new_lines + body[insert_pos:]
+        return updated_node.with_changes(body=new_body)
+
+    @staticmethod
+    def _is_docstring(node: cst.BaseStatement) -> bool:
+        return (
+            isinstance(node, cst.SimpleStatementLine)
+            and len(node.body) == 1
+            and isinstance(node.body[0], cst.Expr)
+            and isinstance(node.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+        )
+
+    @staticmethod
+    def _is_future_import(node: cst.BaseStatement) -> bool:
+        return (
+            isinstance(node, cst.SimpleStatementLine)
+            and len(node.body) == 1
+            and isinstance(node.body[0], cst.ImportFrom)
+            and isinstance(node.body[0].module, cst.Name)
+            and node.body[0].module.value == "__future__"
+        )
+
+
+class EnsureNonEmptyBlocks(cst.CSTTransformer):
+    """After imports are removed, any block that became empty is illegal
+    Python — put a `pass` back so the file still parses."""
+
+    def leave_IndentedBlock(
+        self, original_node: cst.IndentedBlock, updated_node: cst.IndentedBlock
+    ) -> cst.IndentedBlock:
+        if not updated_node.body:
+            return updated_node.with_changes(body=[cst.SimpleStatementLine(body=[cst.Pass()])])
         return updated_node
 
-    def _is_at_module_level(self, node: cst.CSTNode) -> bool:
-        # Placeholder: logic handled by visitor state
-        return False
-
-    def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
-        if self.collected_imports:
-            new_body = list(self.collected_imports) + list(updated_node.body)
-            return updated_node.with_changes(body=new_body)
+    def leave_SimpleStatementSuite(
+        self,
+        original_node: cst.SimpleStatementSuite,
+        updated_node: cst.SimpleStatementSuite,
+    ) -> cst.SimpleStatementSuite:
+        if not updated_node.body:
+            return updated_node.with_changes(body=[cst.Pass()])
         return updated_node
 
 
 def get_nested_imports_ast(file_path: Path) -> bool:
-    """Fast check using built-in AST to see if nested imports exist."""
+    """Return True iff an import exists inside a function or class body."""
     try:
         tree = ast.parse(file_path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                for parent in ast.walk(tree):
-                    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                        for child in ast.walk(parent):
-                            if child is node:
-                                return True
     except Exception:
         return False
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for child in ast.walk(node):
+                if isinstance(child, (ast.Import, ast.ImportFrom)):
+                    return True
     return False
 
 
-def process_file(
-    file_path: Path, flags: argparse.Namespace
-) -> tuple[Path, bool, Optional[str], Optional[str], Optional[str]]:
-    """
-    Worker function for parallel processing.
-    Returns: (path, found_nested, original_code, modified_code, error_message)
-    """
+def process_file(file_path: Path, flags: argparse.Namespace):
     if not get_nested_imports_ast(file_path):
         return file_path, False, None, None, None
 
@@ -83,12 +247,12 @@ def process_file(
         original_code = file_path.read_text(encoding="utf-8")
         source_tree = cst.parse_module(original_code)
 
-        transformer = ImportRelocator()
-        modified_tree = source_tree.visit(transformer)
-        modified_code = modified_tree.code
+        modified_tree = source_tree.visit(ImportRelocator())
+        # Fix any empty blocks left behind so the result is legal Python.
+        modified_tree = modified_tree.visit(EnsureNonEmptyBlocks())
 
-        # Verify the modification did not break syntax
-        ast.parse(modified_code)
+        modified_code = modified_tree.code
+        ast.parse(modified_code)  # sanity check
 
         return file_path, True, original_code, modified_code, None
     except Exception as e:
@@ -134,7 +298,7 @@ def main():
     started_at = datetime.now(timezone.utc)
     start_time = time.perf_counter()
 
-    files = list(Path().rglob("*.py"))
+    files = list(_scandir_glob(Path(), "*.py", recursive=True))
     records: list[dict[str, Any]] = []
     found_any = False
 

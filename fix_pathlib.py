@@ -15,15 +15,105 @@ import ast
 from collections.abc import Sequence
 from dataclasses import dataclass
 import difflib
+from fnmatch import translate
 import multiprocessing as mp
+import os
 from pathlib import Path
+import re
 from typing import Any, Iterator
 
 import libcst as cst
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__", "site-packages"}
 WORKERS: int = 4
@@ -67,7 +157,12 @@ def _filter_line(line: cst.SimpleStatementLine) -> cst.SimpleStatementLine | Non
 
 
 def _is_docstring(stmt: cst.BaseStatement) -> bool:
-    return (isinstance(stmt, cst.SimpleStatementLine) and bool(stmt.body) and isinstance(stmt.body[0], cst.Expr) and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+    return (
+        isinstance(stmt, cst.SimpleStatementLine)
+        and bool(stmt.body)
+        and isinstance(stmt.body[0], cst.Expr)
+        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+    )
 
 
 def _has_top_level_path_import(body: Sequence[cst.BaseStatement]) -> bool:
@@ -148,7 +243,9 @@ class PathImportFixer(cst.CSTTransformer):
 
         last_import = None
         for i, stmt in enumerate(updated.body):
-            if isinstance(stmt, cst.SimpleStatementLine) and any(isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body):
+            if isinstance(stmt, cst.SimpleStatementLine) and any(
+                isinstance(s, (cst.Import, cst.ImportFrom)) for s in stmt.body
+            ):
                 last_import = i
 
         if last_import is not None:
@@ -158,7 +255,9 @@ class PathImportFixer(cst.CSTTransformer):
         else:
             index = 0
 
-        path_import = cst.SimpleStatementLine(body=[cst.ImportFrom(module=cst.Name("pathlib"), names=[cst.ImportAlias(name=cst.Name("Path"))])])
+        path_import = cst.SimpleStatementLine(
+            body=[cst.ImportFrom(module=cst.Name("pathlib"), names=[cst.ImportAlias(name=cst.Name("Path"))])]
+        )
         body = list(updated.body)
         body.insert(index, path_import)
         self.added = True
@@ -172,7 +271,15 @@ def _validate(code: str, path: Path) -> str | None:
     except SyntaxError as exc:
         return f"syntax check failed: {exc}"
 
-    path_imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "pathlib" and len(n.names) == 1 and n.names[0].name == "Path" and n.names[0].asname is None]
+    path_imports = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ImportFrom)
+        and n.module == "pathlib"
+        and len(n.names) == 1
+        and n.names[0].name == "Path"
+        and n.names[0].asname is None
+    ]
     top_level = [n for n in tree.body if n in path_imports]
 
     if not top_level:
@@ -203,7 +310,14 @@ def process(path: Path) -> Result:
     if problem:
         return Result(path, error=f"validation rejected: {problem}")
 
-    diff = "".join(difflib.unified_diff(source.splitlines(keepends=True), new_code.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"))
+    diff = "".join(
+        difflib.unified_diff(
+            source.splitlines(keepends=True),
+            new_code.splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+        )
+    )
     return Result(path, new_code=new_code, diff=diff)
 
 
@@ -230,14 +344,20 @@ def iter_python_files(root: Path) -> Iterator[Path]:
     if not root.exists():
         logger.warning("Path does not exist: {}", root)
         return
-    for path in root.rglob("*.py"):
+    for path in _scandir_glob(root, "*.py", recursive=True):
         if not SKIP_DIRS.intersection(path.parts):
             yield path
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="files or directories to process (default: current directory, recursive)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[Path()],
+        help="files or directories to process (default: current directory, recursive)",
+    )
     parser.add_argument("-w", "--write", action="store_true", help="write fixes to disk")
     args = parser.parse_args()
 

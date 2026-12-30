@@ -7,10 +7,12 @@ import sys
 from loguru import logger
 
 
-# fmt: off
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 PREFIX = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
 BIN_DIR = Path(PREFIX) / "bin"

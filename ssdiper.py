@@ -11,8 +11,8 @@ import shutil
 import sys
 import time
 
+import ssdeep as _pkg
 
-# fmt: off
 
 # ---------------------------------------------------------------------------
 # ssdeep binding: official package if present, else ctypes on libfuzzy
@@ -24,7 +24,13 @@ FUZZY_MAX_RESULT_LENGTH = 103  # from fuzzy.h (SSDEEP_BS *  ... + block size str
 def _load_libfuzzy():
     names = ["libfuzzy.so.2", "libfuzzy.so", "libfuzzy.dylib", "fuzzy.dll"]
     here = os.path.dirname(os.path.abspath(__file__))
-    search_dirs = ["/data/data/com.termux/files/usr/lib", "", "/data/data/com.termux/files//home/.local/lib", os.path.join(here, "lib"), os.path.join(here, "lib", ".fuzzy", "lib")]
+    search_dirs = [
+        "/data/data/com.termux/files/usr/lib",
+        "",
+        "/data/data/com.termux/files//home/.local/lib",
+        os.path.join(here, "lib"),
+        os.path.join(here, "lib", ".fuzzy", "lib"),
+    ]
     for d in search_dirs:
         for n in names:
             p = os.path.join(d, n) if d else n
@@ -32,7 +38,11 @@ def _load_libfuzzy():
                 return ctypes.CDLL(p)
             except OSError:
                 continue
-    msg = "libfuzzy not found. Install it (e.g. 'apt install libfuzzy-dev') or " "build ssdeep from source and place libfuzzy.so.2 in ./lib/ next to " "this script."
+    msg = (
+        "libfuzzy not found. Install it (e.g. 'apt install libfuzzy-dev') or "
+        "build ssdeep from source and place libfuzzy.so.2 in ./lib/ next to "
+        "this script."
+    )
     raise OSError(msg)
 
 
@@ -41,8 +51,6 @@ class _Ssdeep:
 
     def __init__(self):
         try:
-            import ssdeep as _pkg  # official python binding
-
             self._pkg = _pkg
             self._mode = "package"
         except ImportError:
@@ -124,7 +132,14 @@ def scan_and_hash(files, hasher):
             h = hasher.hash_file(path)
         except OSError:
             h = None
-        recs.append({"path": os.path.abspath(path), "orig": os.path.abspath(path), "name": os.path.basename(path), "size": os.path.getsize(path) if os.path.exists(path) else None, "ssdeep": h, "hash_seconds": round(time.time() - t0, 4)})
+        recs.append({
+            "path": os.path.abspath(path),
+            "orig": os.path.abspath(path),
+            "name": os.path.basename(path),
+            "size": os.path.getsize(path) if os.path.exists(path) else None,
+            "ssdeep": h,
+            "hash_seconds": round(time.time() - t0, 4),
+        })
     return recs
 
 
@@ -320,8 +335,18 @@ def build_html_report(payload):
         rows = ""
         for i in members:
             r = recs[i]
-            rows += (f"<tr><td class='mono'>{html.escape(r['name'])}</td>" f"<td class='mono'>{html.escape(r['original_path'])}</td>" f"<td>{r['size']:,} B</td></tr>")
-        clusters_html += (f"<div class='cluster'><div class='head'>Cluster {n} " f"<span class='badge'>{len(members)} files</span> " f"<span class='sub mono'>{html.escape(folder)}</span></div>" f"<table><thead><tr><th>File</th><th>Original location</th>" f"<th>Size</th></tr></thead><tbody>{rows}</tbody></table></div>")
+            rows += (
+                f"<tr><td class='mono'>{html.escape(r['name'])}</td>"
+                f"<td class='mono'>{html.escape(r['original_path'])}</td>"
+                f"<td>{r['size']:,} B</td></tr>"
+            )
+        clusters_html += (
+            f"<div class='cluster'><div class='head'>Cluster {n} "
+            f"<span class='badge'>{len(members)} files</span> "
+            f"<span class='sub mono'>{html.escape(folder)}</span></div>"
+            f"<table><thead><tr><th>File</th><th>Original location</th>"
+            f"<th>Size</th></tr></thead><tbody>{rows}</tbody></table></div>"
+        )
     if not payload["clusters"]:
         clusters_html = "<p>No clusters above the threshold.</p>"
 
@@ -333,23 +358,62 @@ def build_html_report(payload):
                 a = r["name"]
             if r["original_path"] == b:
                 b = r["name"]
-        mrows += (f"<tr><td class='mono'>{html.escape(a)}</td>" f"<td class='mono'>{html.escape(b)}</td>" f"<td class='score {score_class(m['similarity'])}'>" f"{m['similarity']}</td></tr>")
-    matches_html = (("<table><thead><tr><th>File A</th><th>File B</th>" "<th>Similarity</th></tr></thead><tbody>" + mrows + "</tbody></table>") if mrows else "<p>No pairs exceeded the threshold.</p>")
+        mrows += (
+            f"<tr><td class='mono'>{html.escape(a)}</td>"
+            f"<td class='mono'>{html.escape(b)}</td>"
+            f"<td class='score {score_class(m['similarity'])}'>"
+            f"{m['similarity']}</td></tr>"
+        )
+    matches_html = (
+        (
+            "<table><thead><tr><th>File A</th><th>File B</th>"
+            "<th>Similarity</th></tr></thead><tbody>" + mrows + "</tbody></table>"
+        )
+        if mrows
+        else "<p>No pairs exceeded the threshold.</p>"
+    )
 
     frows = ""
     for i, r in enumerate(recs):
         cl = f"#{cluster_of[i]}" if i in cluster_of else "&mdash;"
-        frows += (f"<tr><td>{i + 1}</td>" f"<td class='mono'>{html.escape(r['name'])}</td>" f"<td>{r['size']:,} B</td>" f"<td class='mono'>{html.escape(r['ssdeep'] or 'FAILED')}</td>" f"<td>{cl}</td></tr>")
+        frows += (
+            f"<tr><td>{i + 1}</td>"
+            f"<td class='mono'>{html.escape(r['name'])}</td>"
+            f"<td>{r['size']:,} B</td>"
+            f"<td class='mono'>{html.escape(r['ssdeep'] or 'FAILED')}</td>"
+            f"<td>{cl}</td></tr>"
+        )
 
     n_moved = sum(1 for mv in payload["moves"] if mv.get("moved"))
     move_note = ""
     if payload["moves"]:
-        lines = "".join(f"<li><code>{html.escape(mv['from'])}</code> &rarr; <code>{html.escape(mv['to'])}</code></li>" for mv in payload["moves"][:50])
+        lines = "".join(
+            f"<li><code>{html.escape(mv['from'])}</code> &rarr; <code>{html.escape(mv['to'])}</code></li>"
+            for mv in payload["moves"][:50]
+        )
         more = "" if len(payload["moves"]) <= 50 else f"<li>&hellip; and {len(payload['moves']) - 50} more</li>"
         mode = "would move" if payload["dry_run"] else "moved"
-        move_note = (f"<div class='note'><b>{mode} {len(payload['moves'])} " f"file(s)</b> into cluster folders:" f"<ul style='margin:8px 0 0'>{lines}{more}</ul></div>")
+        move_note = (
+            f"<div class='note'><b>{mode} {len(payload['moves'])} "
+            f"file(s)</b> into cluster folders:"
+            f"<ul style='margin:8px 0 0'>{lines}{more}</ul></div>"
+        )
 
-    return HTML_TEMPLATE.format(generated=payload["generated"], threshold=payload["threshold"], engine=payload["engine"], n_files=len(recs), n_hash_fail=sum(1 for r in recs if not r["ssdeep"]), n_pairs=payload["pairs_compared"], n_matches=len(payload["matches"]), n_clusters=len(payload["clusters"]), n_moved=n_moved, move_note=move_note, clusters_html=clusters_html, matches_html=matches_html, files_rows=frows)
+    return HTML_TEMPLATE.format(
+        generated=payload["generated"],
+        threshold=payload["threshold"],
+        engine=payload["engine"],
+        n_files=len(recs),
+        n_hash_fail=sum(1 for r in recs if not r["ssdeep"]),
+        n_pairs=payload["pairs_compared"],
+        n_matches=len(payload["matches"]),
+        n_clusters=len(payload["clusters"]),
+        n_moved=n_moved,
+        move_note=move_note,
+        clusters_html=clusters_html,
+        matches_html=matches_html,
+        files_rows=frows,
+    )
 
 
 def write_html_report(out_dir, payload):
@@ -365,10 +429,22 @@ def write_html_report(out_dir, payload):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ssdeep similarity check: cluster files with fuzzy similarity above a threshold and report.")
-    ap.add_argument("targets", nargs="*", default=["."], metavar="TARGET", help="director(y/ies) or file(s) to scan (default: .)")
-    ap.add_argument("-t", "--threshold", type=int, default=25, help="similarity threshold; files with score > threshold are grouped (default: 25)")
-    ap.add_argument("-m", "--min-cluster", type=int, default=2, help="minimum files to form a cluster folder (default: 2)")
+    ap = argparse.ArgumentParser(
+        description="ssdeep similarity check: cluster files with fuzzy similarity above a threshold and report."
+    )
+    ap.add_argument(
+        "targets", nargs="*", default=["."], metavar="TARGET", help="director(y/ies) or file(s) to scan (default: .)"
+    )
+    ap.add_argument(
+        "-t",
+        "--threshold",
+        type=int,
+        default=25,
+        help="similarity threshold; files with score > threshold are grouped (default: 25)",
+    )
+    ap.add_argument(
+        "-m", "--min-cluster", type=int, default=2, help="minimum files to form a cluster folder (default: 2)"
+    )
     ap.add_argument("-o", "--out", default=None, help="output directory for reports (default: target dir)")
     ap.add_argument("-n", "--no-move", action="store_true", help="do not move files into cluster folders")
     ap.add_argument("-d", "--dry-run", action="store_true", help="show planned moves without touching files")
@@ -409,7 +485,44 @@ def main(argv=None):
         out_dir = os.path.abspath(args.out) if args.out else root
         os.makedirs(out_dir, exist_ok=True)
 
-        payload = {"generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "target": root, "threshold": args.threshold, "cluster_rule": "similarity > threshold (union-find transitive)", "engine": engine, "dry_run": args.dry_run, "moved_files": not args.no_move, "scan_seconds": elapsed, "pairs_compared": pairs, "summary": {"files": len(recs), "hash_failures": sum(1 for r in recs if not r["ssdeep"]), "matches": len(matches), "clusters": len(clusters), "files_moved": sum(1 for mv in moves if mv.get("moved"))}, "clusters": [{"cluster": n, "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])), "files": [recs[i]["orig"] for i in members]} for n, members in enumerate(clusters, 1)], "matches": matches, "moves": moves, "files": [{"name": r["name"], "original_path": r["orig"], "path": r["path"], "size": r["size"], "ssdeep": r["ssdeep"]} for r in recs]}
+        payload = {
+            "generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "target": root,
+            "threshold": args.threshold,
+            "cluster_rule": "similarity > threshold (union-find transitive)",
+            "engine": engine,
+            "dry_run": args.dry_run,
+            "moved_files": not args.no_move,
+            "scan_seconds": elapsed,
+            "pairs_compared": pairs,
+            "summary": {
+                "files": len(recs),
+                "hash_failures": sum(1 for r in recs if not r["ssdeep"]),
+                "matches": len(matches),
+                "clusters": len(clusters),
+                "files_moved": sum(1 for mv in moves if mv.get("moved")),
+            },
+            "clusters": [
+                {
+                    "cluster": n,
+                    "folder": os.path.basename(os.path.dirname(recs[members[0]]["path"])),
+                    "files": [recs[i]["orig"] for i in members],
+                }
+                for n, members in enumerate(clusters, 1)
+            ],
+            "matches": matches,
+            "moves": moves,
+            "files": [
+                {
+                    "name": r["name"],
+                    "original_path": r["orig"],
+                    "path": r["path"],
+                    "size": r["size"],
+                    "ssdeep": r["ssdeep"],
+                }
+                for r in recs
+            ],
+        }
 
         jpath = write_json_report(out_dir, payload)
         hpath = write_html_report(out_dir, payload)
@@ -417,9 +530,14 @@ def main(argv=None):
         s = payload["summary"]
         print(f"[ssdeep] engine   : {engine}")
         print(f"[ssdeep] target   : {root}")
-        print(f"[ssdeep] files    : {s['files']} hashed, {s['hash_failures']} failed, {pairs} pairs compared ({elapsed}s)")
+        print(
+            f"[ssdeep] files    : {s['files']} hashed, {s['hash_failures']} failed, {pairs} pairs compared ({elapsed}s)"
+        )
         print(f"[ssdeep] threshold: > {args.threshold}")
-        print(f"[ssdeep] matches  : {s['matches']}  clusters: {s['clusters']}  " f"moved: {s['files_moved']}" + (" (dry run)" if args.dry_run else ""))
+        print(
+            f"[ssdeep] matches  : {s['matches']}  clusters: {s['clusters']}  "
+            f"moved: {s['files_moved']}" + (" (dry run)" if args.dry_run else "")
+        )
         print(f"[ssdeep] JSON     : {jpath}")
         print(f"[ssdeep] HTML     : {hpath}")
     return rc

@@ -18,8 +18,6 @@ import tempfile
 from typing import Any
 
 
-# fmt: off
-
 try:
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError
@@ -29,7 +27,25 @@ except ImportError:
 
 PRICE_CACHE_TTL: int = 7 * 24 * 60 * 60
 PRICE_CACHE_PATH = Path.home() / ".cache" / "cost-explain" / "prices.json"
-PRICE_LOCATIONS: dict[str, str] = {"us-east-1": "US East (N. Virginia)", "us-east-2": "US East (Ohio)", "us-west-1": "US West (N. California)", "us-west-2": "US West (Oregon)", "ca-central-1": "Canada (Central)", "ca-west-1": "Canada West (Calgary)", "eu-west-1": "EU (Ireland)", "eu-west-2": "EU (London)", "eu-west-3": "EU (Paris)", "eu-central-1": "EU (Frankfurt)", "eu-north-1": "EU (Stockholm)", "ap-south-1": "Asia Pacific (Mumbai)", "ap-southeast-1": "Asia Pacific (Singapore)", "ap-southeast-2": "Asia Pacific (Sydney)", "ap-northeast-1": "Asia Pacific (Tokyo)", "ap-northeast-2": "Asia Pacific (Seoul)", "sa-east-1": "South America (Sao Paulo)"}
+PRICE_LOCATIONS: dict[str, str] = {
+    "us-east-1": "US East (N. Virginia)",
+    "us-east-2": "US East (Ohio)",
+    "us-west-1": "US West (N. California)",
+    "us-west-2": "US West (Oregon)",
+    "ca-central-1": "Canada (Central)",
+    "ca-west-1": "Canada West (Calgary)",
+    "eu-west-1": "EU (Ireland)",
+    "eu-west-2": "EU (London)",
+    "eu-west-3": "EU (Paris)",
+    "eu-central-1": "EU (Frankfurt)",
+    "eu-north-1": "EU (Stockholm)",
+    "ap-south-1": "Asia Pacific (Mumbai)",
+    "ap-southeast-1": "Asia Pacific (Singapore)",
+    "ap-southeast-2": "Asia Pacific (Sydney)",
+    "ap-northeast-1": "Asia Pacific (Tokyo)",
+    "ap-northeast-2": "Asia Pacific (Seoul)",
+    "sa-east-1": "South America (Sao Paulo)",
+}
 
 
 def money(value: float) -> str:
@@ -84,7 +100,12 @@ def cost_value(metrics: dict[str, Any], name: str = "UnblendedCost") -> float:
 def fetch_costs(session: boto3.Session, start: dt.date, end: dt.date) -> tuple[dict[tuple[str, str], float],]:
     # Cost Explorer is hosted in us-east-1 irrespective of the workload region.
     ce = client(session, "ce", "us-east-1")
-    response = ce.get_cost_and_usage(TimePeriod={"Start": start.isoformat(), "End": end.isoformat()}, Granularity="MONTHLY", Metrics=["UnblendedCost", "AmortizedCost"], GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "RESOURCE_ID"}])
+    response = ce.get_cost_and_usage(
+        TimePeriod={"Start": start.isoformat(), "End": end.isoformat()},
+        Granularity="MONTHLY",
+        Metrics=["UnblendedCost", "AmortizedCost"],
+        GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "RESOURCE_ID"}],
+    )
     total = sum(cost_value(item.get("Metrics", {})) for item in response.get("ResultsByTime", []))
     resources: dict[tuple[str, str], float] = {}
     for period in response.get("ResultsByTime", []):
@@ -161,7 +182,9 @@ def save_price_cache(cache: dict[str, Any]) -> None:
         pass
 
 
-def price_per_unit(session: boto3.Session, region: str, service_code: str, product_family: str, attribute_matchers: dict[str, str]) -> float | None:
+def price_per_unit(
+    session: boto3.Session, region: str, service_code: str, product_family: str, attribute_matchers: dict[str, str]
+) -> float | None:
     """Look up a matching current USD rate in the AWS Price List API.
 
     Returns None rather than guessing if the product/rate cannot be matched.
@@ -178,7 +201,10 @@ def price_per_unit(session: boto3.Session, region: str, service_code: str, produ
         return cached.get("rate")
 
     pricing = client(session, "pricing", "us-east-1")
-    filters = [{"Type": "TERM_MATCH", "Field": "location", "Value": location}, {"Type": "TERM_MATCH", "Field": "productFamily", "Value": product_family}]
+    filters = [
+        {"Type": "TERM_MATCH", "Field": "location", "Value": location},
+        {"Type": "TERM_MATCH", "Field": "productFamily", "Value": product_family},
+    ]
     try:
         token = None
         while True:
@@ -189,7 +215,10 @@ def price_per_unit(session: boto3.Session, region: str, service_code: str, produ
             for raw in response.get("PriceList", []):
                 product = json.loads(raw)
                 attributes = product.get("product", {}).get("attributes", {})
-                if not all(expected.lower() in str(attributes.get(key, "")).lower() for key, expected in attribute_matchers.items()):
+                if not all(
+                    expected.lower() in str(attributes.get(key, "")).lower()
+                    for key, expected in attribute_matchers.items()
+                ):
                     continue
                 terms = product.get("terms", {}).get("OnDemand", {})
                 for term in terms.values():
@@ -223,12 +252,24 @@ def cli_delta(args: list[Any], session: boto3.Session) -> int:
         message = error.response.get("Error", {}).get("Message", str(error))
         code = error.response.get("Error", {}).get("Code", "")
         if code in {"ValidationException", "InvalidParameterValue"} or "RESOURCE_ID" in message.upper():
-            print("Cost Explorer could not group this report by resource ID. Enable resource-level " "data in Cost Explorer preferences and allow its 12–24 hour activation delay. " "Resource-ID coverage varies by service and granularity; activating cost-allocation " "tags is separate and is needed only for tag-based grouping. " f"AWS returned: {message}", file=sys.stderr)
+            print(
+                "Cost Explorer could not group this report by resource ID. Enable resource-level "
+                "data in Cost Explorer preferences and allow its 12–24 hour activation delay. "
+                "Resource-ID coverage varies by service and granularity; activating cost-allocation "
+                "tags is separate and is needed only for tag-based grouping. "
+                f"AWS returned: {message}",
+                file=sys.stderr,
+            )
             return 1
         raise
 
     delta = current_total - prior_total
-    print(f"COST DELTA (ESTIMATE) {prior_start:%b %-d}–{prior_end - dt.timedelta(days=1):%b %-d} " f"vs {start:%b %-d}–{end - dt.timedelta(days=1):%b %-d}: " f"{'+' if delta >= 0 else ''}{money(delta)} " f"(from {money(prior_total)} to {money(current_total)})")
+    print(
+        f"COST DELTA (ESTIMATE) {prior_start:%b %-d}–{prior_end - dt.timedelta(days=1):%b %-d} "
+        f"vs {start:%b %-d}–{end - dt.timedelta(days=1):%b %-d}: "
+        f"{'+' if delta >= 0 else ''}{money(delta)} "
+        f"(from {money(prior_total)} to {money(current_total)})"
+    )
     print("TOP RESOURCE CONTRIBUTORS (rounded to cents)")
     changes = []
     for key in current.keys() | prior.keys():
@@ -251,7 +292,11 @@ def cli_delta(args: list[Any], session: boto3.Session) -> int:
         print(f"  {amount:+.2f}  {service_name}  {display_id}{created_text}")
     if not changes:
         print("  No resource-level changes met the threshold.")
-    print("Note: Cost Explorer amounts are estimates of billed cost, rounded to cents. " "Savings Plans, Reserved Instances, credits, and resource-ID coverage can affect attribution. " "This report does not calculate an on-demand-equivalent total.")
+    print(
+        "Note: Cost Explorer amounts are estimates of billed cost, rounded to cents. "
+        "Savings Plans, Reserved Instances, credits, and resource-ID coverage can affect attribution. "
+        "This report does not calculate an on-demand-equivalent total."
+    )
     return 0
 
 
@@ -288,7 +333,10 @@ def cli_idle(args: list[Any], session: boto3.Session) -> int:
         for address in addresses:
             if not address.get("AssociationId"):
                 identifier = address.get("AllocationId") or address.get("PublicIp", "unknown")
-                findings.append((eip_rate * 730 if eip_rate is not None else None, f"unassociated Elastic IP {identifier}"))
+                findings.append((
+                    eip_rate * 730 if eip_rate is not None else None,
+                    f"unassociated Elastic IP {identifier}",
+                ))
     except (ClientError, BotoCoreError) as error:
         print(f"Warning: could not list Elastic IPs: {error}", file=sys.stderr)
 
@@ -304,12 +352,23 @@ def cli_idle(args: list[Any], session: boto3.Session) -> int:
                     continue
                 arn = lb.get("LoadBalancerArn", "")
                 dimension = arn.split(":loadbalancer/", 1)[-1]
-                metric = cloudwatch.get_metric_statistics(Namespace="AWS/ApplicationELB", MetricName="RequestCount", Dimensions=[{"Name": "LoadBalancer", "Value": dimension}], StartTime=start, EndTime=end, Period=86400, Statistics=["Sum"])
+                metric = cloudwatch.get_metric_statistics(
+                    Namespace="AWS/ApplicationELB",
+                    MetricName="RequestCount",
+                    Dimensions=[{"Name": "LoadBalancer", "Value": dimension}],
+                    StartTime=start,
+                    EndTime=end,
+                    Period=86400,
+                    Statistics=["Sum"],
+                )
                 points = metric.get("Datapoints", [])
                 # No datapoints is not proof of idleness; avoid claiming a saving.
                 if points and all(float(point.get("Sum", 0)) == 0 for point in points):
                     name = lb.get("LoadBalancerName", arn)
-                    findings.append((None, f"idle ALB {name} (0 requests in {args.lookback_days}d; ALB rate unavailable)"))
+                    findings.append((
+                        None,
+                        f"idle ALB {name} (0 requests in {args.lookback_days}d; ALB rate unavailable)",
+                    ))
     except (ClientError, BotoCoreError) as error:
         print(f"Warning: could not check ALB metrics: {error}", file=sys.stderr)
 
@@ -324,7 +383,10 @@ def cli_idle(args: list[Any], session: boto3.Session) -> int:
         print("  No findings met the threshold.")
     for amount, description in sorted(visible, key=lambda item: item[0] if item[0] is not None else -1, reverse=True):
         finding_line(amount, description)
-    print("Rates are retrieved from the AWS Price List API and cached locally for up to 7 days. " "A missing rate is shown as unavailable, not guessed; estimates exclude taxes and discounts.")
+    print(
+        "Rates are retrieved from the AWS Price List API and cached locally for up to 7 days. "
+        "A missing rate is shown as unavailable, not guessed; estimates exclude taxes and discounts."
+    )
     return 0
 
 
@@ -332,11 +394,18 @@ def known_resource_inventory(session: boto3.Session, region: str) -> dict[str, d
     """Supplement Tagging API results with common EC2 resources, including untagged ones."""
     inventory = tag_inventory(session, region)
     ec2 = client(session, "ec2", region)
-    for operation, response_key, id_key in (("describe_instances", "Reservations", "InstanceId"), ("describe_volumes", "Volumes", "VolumeId")):
+    for operation, response_key, id_key in (
+        ("describe_instances", "Reservations", "InstanceId"),
+        ("describe_volumes", "Volumes", "VolumeId"),
+    ):
         try:
             for page in iter_pages(ec2, operation):
                 if response_key == "Reservations":
-                    items = [instance for reservation in page.get(response_key, []) for instance in reservation.get("Instances", [])]
+                    items = [
+                        instance
+                        for reservation in page.get(response_key, [])
+                        for instance in reservation.get("Instances", [])
+                    ]
                 else:
                     items = page.get(response_key, [])
                 for item in items:
@@ -361,25 +430,58 @@ def cli_tag_audit(args: list[Any], session: boto3.Session) -> int:
 
     missing = [(rid, sorted(required - set(tags))) for rid, tags in inventory.items() if required - set(tags)]
     print(f"TAG AUDIT (read-only) {args.region}; required: {', '.join(sorted(required))}")
-    print(f"Checked {len(inventory)} resources exposed by Resource Groups Tagging API plus EC2 instances and EBS volumes.")
+    print(
+        f"Checked {len(inventory)} resources exposed by Resource Groups Tagging API plus EC2 instances and EBS volumes."
+    )
     if not missing:
         print("No missing required tags found in the checked inventory.")
     else:
         for rid, absent in sorted(missing):
             print(f"  {rid}: missing {', '.join(absent)}")
-        print("Coverage note: this audit is not a complete account-wide inventory. " "The Tagging API does not enumerate every untagged resource; this version " "supplements it with EC2 instances and EBS volumes only.")
+        print(
+            "Coverage note: this audit is not a complete account-wide inventory. "
+            "The Tagging API does not enumerate every untagged resource; this version "
+            "supplements it with EC2 instances and EBS volumes only."
+        )
     return 0
 
 
 def print_iam_policy() -> int:
-    policy = {"Version": "2012-10-17", "Statement": [{"Sid": "CostExplainReadOnly", "Effect": "Allow", "Action": ["ce:GetCostAndUsage", "resourcegroupstaggingapi:GetResources", "ec2:DescribeAddresses", "ec2:DescribeInstances", "ec2:DescribeNatGateways", "ec2:DescribeVolumes", "elasticloadbalancing:DescribeLoadBalancers", "cloudwatch:GetMetricStatistics", "pricing:GetProducts", "rds:DescribeDBInstances"], "Resource": "*"}]}
+    policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "CostExplainReadOnly",
+                "Effect": "Allow",
+                "Action": [
+                    "ce:GetCostAndUsage",
+                    "resourcegroupstaggingapi:GetResources",
+                    "ec2:DescribeAddresses",
+                    "ec2:DescribeInstances",
+                    "ec2:DescribeNatGateways",
+                    "ec2:DescribeVolumes",
+                    "elasticloadbalancing:DescribeLoadBalancers",
+                    "cloudwatch:GetMetricStatistics",
+                    "pricing:GetProducts",
+                    "rds:DescribeDBInstances",
+                ],
+                "Resource": "*",
+            }
+        ],
+    }
     print(json.dumps(policy, indent=2))
-    print("\nThis policy contains no write actions. Add only the read permissions needed " "for the services and commands you use. Cost Explorer resource-level data and " "tag activation are configured separately in the AWS Billing console.")
+    print(
+        "\nThis policy contains no write actions. Add only the read permissions needed "
+        "for the services and commands you use. Cost Explorer resource-level data and "
+        "tag activation are configured separately in the AWS Billing console."
+    )
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cost-explain", description="Read-only AWS cost attribution, idle-resource checks, and tag audit.")
+    parser = argparse.ArgumentParser(
+        prog="cost-explain", description="Read-only AWS cost attribution, idle-resource checks, and tag audit."
+    )
     parser.add_argument("-p", "--profile", help="AWS shared-config profile")
     subparsers = parser.add_subparsers(dest="command", required=True)
 

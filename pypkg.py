@@ -8,6 +8,7 @@ import os
 import py_compile
 import re
 import shutil
+import site
 import subprocess
 import sys
 import sysconfig
@@ -16,9 +17,16 @@ from typing import Any, Iterable, Optional
 import zipfile
 
 
-# fmt: off
-
-PROTECTED: set[str] = {"pip", "setuptools", "pkg-resources", "wheel", "distutils-hack", "sitecustomize", "usercustomize", "_virtualenv"}
+PROTECTED: set[str] = {
+    "pip",
+    "setuptools",
+    "pkg-resources",
+    "wheel",
+    "distutils-hack",
+    "sitecustomize",
+    "usercustomize",
+    "_virtualenv",
+}
 SITECUSTOMIZE_START: str = "# pypkg-managed: {pylibs}"
 SITECUSTOMIZE_END: str = "# end-pypkg-managed: {pylibs}"
 SITECUSTOMIZE_TEMPLATE: str = """\
@@ -57,8 +65,6 @@ def site_dir() -> str:
     if p and os.path.isdir(p):
         return p
     try:
-        import site
-
         cands = site.getsitepackages()
     except Exception:
         cands = []
@@ -252,7 +258,13 @@ def read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, di
             continue
         c = cached.get(e)
         if c and c.get("mtime") == mt and "editable" in c:
-            out[e] = {"name": c["name"], "version": c["version"], "tops": set(c["tops"]), "editable": bool(c["editable"]), "mtime": mt}
+            out[e] = {
+                "name": c["name"],
+                "version": c["version"],
+                "tops": set(c["tops"]),
+                "editable": bool(c["editable"]),
+                "mtime": mt,
+            }
             continue
         body = e.rsplit(".", 1)[0]
         name, sep, ver = body.rpartition("-")
@@ -337,8 +349,15 @@ def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict
         except OSError:
             continue
         mine = sorted(top_index.get(norm(name), []))
-        editable = (is_symlink or norm(name) in editable_markers or any(dists[k].get("editable") for k in mine) or any(norm(dists[k]["name"]) in editable_markers for k in mine))
-        multi_top = any(len({norm(t) for t in dists[k]["tops"]}) > 1 or len(dist_top_entries.get(k, set())) > 1 for k in mine)
+        editable = (
+            is_symlink
+            or norm(name) in editable_markers
+            or any(dists[k].get("editable") for k in mine)
+            or any(norm(dists[k]["name"]) in editable_markers for k in mine)
+        )
+        multi_top = any(
+            len({norm(t) for t in dists[k]["tops"]}) > 1 or len(dist_top_entries.get(k, set())) > 1 for k in mine
+        )
         fp = [mt, [[k, dists[k]["mtime"]] for k in mine], editable, multi_top]
         total += 1
         c = old_pkgs.get(entry)
@@ -351,7 +370,23 @@ def list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict
         new_pkgs[entry] = {"fp": fp, "npy": npy, "nbin": nbin, "namespace": ns}
         if npy == 0:
             continue
-        pkgs.append({"entry": entry, "name": name, "fp": fp, "version": dists[mine[0]]["version"] if mine else "", "dist_names": {norm(dists[k]["name"]) for k in mine}, "dists": mine, "path": full, "is_module": is_module, "editable": editable, "multi_top": multi_top, "pure": nbin == 0, "namespace": ns, "failed": old_failed.get(name) == fp, "npy": npy, "nbin": nbin})
+        pkgs.append({
+            "entry": entry,
+            "name": name,
+            "fp": fp,
+            "version": dists[mine[0]]["version"] if mine else "",
+            "dist_names": {norm(dists[k]["name"]) for k in mine},
+            "dists": mine,
+            "path": full,
+            "is_module": is_module,
+            "editable": editable,
+            "multi_top": multi_top,
+            "pure": nbin == 0,
+            "namespace": ns,
+            "failed": old_failed.get(name) == fp,
+            "npy": npy,
+            "nbin": nbin,
+        })
     if cache is not None:
         cache["dists"] = {k: {**v, "tops": sorted(v["tops"])} for k, v in dists.items()}
         cache["pkgs"] = new_pkgs
@@ -407,11 +442,26 @@ def list_packed(pl: str) -> list[dict[str, Any]]:
                 inferred_name = clean
                 break
 
-        packed.append({"entry": fname, "name": inferred_name, "dist_name": name, "version": ver, "path": full, "dist_names": {norm(name), norm(inferred_name)}, "dist_dirs": sorted(dist_dirs), "top_entries": sorted(top_entries), "has_py": has_py, "has_pyc": has_pyc, "pyc_only": has_pyc and not has_py, "count": entry_count})
+        packed.append({
+            "entry": fname,
+            "name": inferred_name,
+            "dist_name": name,
+            "version": ver,
+            "path": full,
+            "dist_names": {norm(name), norm(inferred_name)},
+            "dist_dirs": sorted(dist_dirs),
+            "top_entries": sorted(top_entries),
+            "has_py": has_py,
+            "has_pyc": has_pyc,
+            "pyc_only": has_pyc and not has_py,
+            "count": entry_count,
+        })
     return packed
 
 
-def print_list_report(sd: str, pl: str, allp: list[dict[str, Any]], packed: list[dict[str, Any]], reverse: bool) -> None:
+def print_list_report(
+    sd: str, pl: str, allp: list[dict[str, Any]], packed: list[dict[str, Any]], reverse: bool
+) -> None:
     print()
     if reverse:
         print(f"Packed archives in {pl} (target site dir: {sd}):")
@@ -420,7 +470,9 @@ def print_list_report(sd: str, pl: str, allp: list[dict[str, Any]], packed: list
             return
         for i, p in enumerate(packed, 1):
             fmt = "pyc-only" if p.get("pyc_only") else ("source (.py)" if p.get("has_py") else "other")
-            print(f"  {i:2d}. {p['name']:<28} {p['version'] or '?':<12} entries: {p['count']:<4} [{fmt}] -> {p['entry']}")
+            print(
+                f"  {i:2d}. {p['name']:<28} {p['version'] or '?':<12} entries: {p['count']:<4} [{fmt}] -> {p['entry']}"
+            )
         return
 
     eligible = [p for p in allp if skip_reason(p) is None]
@@ -462,7 +514,11 @@ def select_packages(pkgs: list[dict[str, Any]], title: str, hidden_note: str = "
     print()
     print(title)
     for i, p in enumerate(pkgs, 1):
-        extra = (f"py files: {p['npy']}" if "npy" in p else (f"entries: {p['count']}" + (" [pyc-only]" if p.get("pyc_only") else "")))
+        extra = (
+            f"py files: {p['npy']}"
+            if "npy" in p
+            else (f"entries: {p['count']}" + (" [pyc-only]" if p.get("pyc_only") else ""))
+        )
         print(f"  {i:2d}. {p['name']:<30} {p['version'] or '?':<14} {extra}")
     if not pkgs:
         print("  (none found)")
@@ -600,12 +656,26 @@ def build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool,
 def test_zip_import(zip_path: str, name: str) -> Optional[str]:
 
     zip_path = os.path.abspath(zip_path)
-    code = ("import sys, importlib\n" f"sys.path.insert(0, {zip_path!r})\n" f"m = importlib.import_module({name!r})\n" f"assert {zip_path!r} in (getattr(m, '__file__', None) or ''), \\\n" f"    'resolved to ' + repr(getattr(m, '__file__', None))\n" "print('IMPORT_OK', getattr(m, '__file__', None))\n")
+    code = (
+        "import sys, importlib\n"
+        f"sys.path.insert(0, {zip_path!r})\n"
+        f"m = importlib.import_module({name!r})\n"
+        f"assert {zip_path!r} in (getattr(m, '__file__', None) or ''), \\\n"
+        f"    'resolved to ' + repr(getattr(m, '__file__', None))\n"
+        "print('IMPORT_OK', getattr(m, '__file__', None))\n"
+    )
     env = os.environ.copy()
     env["PYTHONNOUSERSITE"] = "1"
     env.pop("PYTHONPATH", None)
     try:
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, cwd=tempfile.gettempdir(), env=env)
+        r = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=tempfile.gettempdir(),
+            env=env,
+        )
     except Exception as e:
         return f"subprocess error: {e}"
     if r.returncode != 0:
@@ -670,7 +740,11 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
     with open(wheel_path, "w", encoding="utf-8") as fh:
         fh.write("Wheel-Version: 1.0\nGenerator: pypkg-revert\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
 
-    top_mods = sorted({(f.split("/", 1)[0][:-3] if f.split("/", 1)[0].endswith((".py", ".pyc")) else f.split("/", 1)[0]) for f in installed_files if not f.split("/", 1)[0].startswith("__")}) or [dist_name]
+    top_mods = sorted({
+        (f.split("/", 1)[0][:-3] if f.split("/", 1)[0].endswith((".py", ".pyc")) else f.split("/", 1)[0])
+        for f in installed_files
+        if not f.split("/", 1)[0].startswith("__")
+    }) or [dist_name]
     top_path = os.path.join(dist_dir, "top_level.txt")
     with open(top_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(top_mods) + "\n")
@@ -680,7 +754,17 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
         fh.write("pypkg\n")
 
     rec_path = os.path.join(dist_dir, "RECORD")
-    all_rel = sorted(set(installed_files + [f"{dist_dir_name}/METADATA", f"{dist_dir_name}/WHEEL", f"{dist_dir_name}/top_level.txt", f"{dist_dir_name}/INSTALLER"]))
+    all_rel = sorted(
+        set(
+            installed_files
+            + [
+                f"{dist_dir_name}/METADATA",
+                f"{dist_dir_name}/WHEEL",
+                f"{dist_dir_name}/top_level.txt",
+                f"{dist_dir_name}/INSTALLER",
+            ]
+        )
+    )
     with open(rec_path, "w", encoding="utf-8") as fh:
         for rel in all_rel:
             full = os.path.join(sd, rel)
@@ -829,7 +913,9 @@ def cleanup_sitecustomize_if_empty(sd: str, pl: str, *, dry_run: bool = False) -
         print(f"Could not clean up sitecustomize.py in {sd}: {e}")
 
 
-def process_package(sd: str, pl: str, pkg: dict[str, Any], use_pyc: bool, optimize: int, *, dry_run: bool = False) -> bool:
+def process_package(
+    sd: str, pl: str, pkg: dict[str, Any], use_pyc: bool, optimize: int, *, dry_run: bool = False
+) -> bool:
 
     name = pkg["name"]
     stem = f"{name}-{pkg['version']}" if pkg["version"] else name
@@ -872,16 +958,64 @@ def process_package(sd: str, pl: str, pkg: dict[str, Any], use_pyc: bool, optimi
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Repack pure-Python site-packages into zips, or revert them back.")
-    ap.add_argument("-f", "--file", metavar="FILE", help="read package names to process from FILE (one per line or " "comma separated, '#' comments) instead of prompting")
-    ap.add_argument("-l", "--list", action="store_true", help="list available packages (or packed archives with --reverse) and exit without modifying anything")
-    ap.add_argument("-n", "--dry-run", action="store_true", help="preview planned changes without writing, extracting, or deleting files")
-    ap.add_argument("-r", "--reverse", "-R", "--revert", "-u", "--undo", dest="reverse", action="store_true", help="unpack zipped packages from pylibs back into site-packages and remove the zips")
-    ap.add_argument("-F", "--force-pyc-revert", action="store_true", help="allow --revert to unpack .pyc-only zip archives (may break if Python version changed)")
-    ap.add_argument("-p", "--pyc", action=argparse.BooleanOptionalAction, default=False, help="write compiled .pyc into the zips instead of .py sources (default: --no-pyc, i.e. sources)")
+    ap.add_argument(
+        "-f",
+        "--file",
+        metavar="FILE",
+        help="read package names to process from FILE (one per line or "
+        "comma separated, '#' comments) instead of prompting",
+    )
+    ap.add_argument(
+        "-l",
+        "--list",
+        action="store_true",
+        help="list available packages (or packed archives with --reverse) and exit without modifying anything",
+    )
+    ap.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="preview planned changes without writing, extracting, or deleting files",
+    )
+    ap.add_argument(
+        "-r",
+        "--reverse",
+        "-R",
+        "--revert",
+        "-u",
+        "--undo",
+        dest="reverse",
+        action="store_true",
+        help="unpack zipped packages from pylibs back into site-packages and remove the zips",
+    )
+    ap.add_argument(
+        "-F",
+        "--force-pyc-revert",
+        action="store_true",
+        help="allow --revert to unpack .pyc-only zip archives (may break if Python version changed)",
+    )
+    ap.add_argument(
+        "-p",
+        "--pyc",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="write compiled .pyc into the zips instead of .py sources (default: --no-pyc, i.e. sources)",
+    )
     ap.add_argument("-N", "--no-cache", action="store_true", help="do not read or write the scan cache")
-    ap.add_argument("-e", "--rescan", action="store_true", help="discard cached scan data for this site dir and rebuild it")
-    ap.add_argument("-E", "--retry-failed", action="store_true", help="offer packages that failed in an earlier run again")
-    ap.add_argument("-o", "--optimize", type=int, choices=(0, 1, 2), default=0, help="optimization level for --pyc (default 0; 2 strips docstrings/asserts)")
+    ap.add_argument(
+        "-e", "--rescan", action="store_true", help="discard cached scan data for this site dir and rebuild it"
+    )
+    ap.add_argument(
+        "-E", "--retry-failed", action="store_true", help="offer packages that failed in an earlier run again"
+    )
+    ap.add_argument(
+        "-o",
+        "--optimize",
+        type=int,
+        choices=(0, 1, 2),
+        default=0,
+        help="optimization level for --pyc (default 0; 2 strips docstrings/asserts)",
+    )
     return ap.parse_args()
 
 
@@ -992,7 +1126,9 @@ def _main() -> int:
                 p["failed"] = False
         eligible = [p for p in allp if skip_reason(p) is None]
         skipped_count = len(allp) - len(eligible)
-        note = (f"({skipped_count} ineligible/skipped packages hidden; run with --list to see all)" if skipped_count else "")
+        note = (
+            f"({skipped_count} ineligible/skipped packages hidden; run with --list to see all)" if skipped_count else ""
+        )
         chosen = select_packages(eligible, f"Eligible pure-Python packages in {sd}:", hidden_note=note)
         if not chosen:
             if site_cache is not None:

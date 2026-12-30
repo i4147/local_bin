@@ -16,14 +16,13 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 from typing import Sequence
 
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-
-# fmt: off
 
 # ---------------------------------------------------------------------------
 # Exit codes
@@ -95,7 +94,32 @@ class AnalysisResult:
     environment_markers: dict[str, str]
 
     def to_dict(self) -> dict[str, object]:
-        return {"schema_version": 1, "query": self.requested_name, "package": {"normalized_name": self.normalized_name, "installed": self.installed, "version": self.version}, "status": self.status, "python": {"executable": self.python_executable, "version": self.python_version}, "environment_markers": self.environment_markers, "direct_declarations": [{"name": declaration.name, "requirement": declaration.requirement, "source": declaration.source, "marker_applies": declaration.marker_applies, "marker_text": declaration.marker_text, "extras": list(declaration.extras), "metadata_error": declaration.metadata_error} for declaration in self.direct_declarations], "chains": [list(chain) for chain in self.chains], "missing_parents": list(self.missing_parents), "cycles": [list(cycle) for cycle in self.cycles], "warnings": list(self.warnings), "ambiguous_matches": list(self.ambiguous_matches), "evidence": list(self.evidence)}
+        return {
+            "schema_version": 1,
+            "query": self.requested_name,
+            "package": {"normalized_name": self.normalized_name, "installed": self.installed, "version": self.version},
+            "status": self.status,
+            "python": {"executable": self.python_executable, "version": self.python_version},
+            "environment_markers": self.environment_markers,
+            "direct_declarations": [
+                {
+                    "name": declaration.name,
+                    "requirement": declaration.requirement,
+                    "source": declaration.source,
+                    "marker_applies": declaration.marker_applies,
+                    "marker_text": declaration.marker_text,
+                    "extras": list(declaration.extras),
+                    "metadata_error": declaration.metadata_error,
+                }
+                for declaration in self.direct_declarations
+            ],
+            "chains": [list(chain) for chain in self.chains],
+            "missing_parents": list(self.missing_parents),
+            "cycles": [list(cycle) for cycle in self.cycles],
+            "warnings": list(self.warnings),
+            "ambiguous_matches": list(self.ambiguous_matches),
+            "evidence": list(self.evidence),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +178,17 @@ print(json.dumps({
 """
 
     if python_executable == sys.executable:
-        markers = {"python_version": platform.python_version(), "python_full_version": platform.python_version(), "implementation_name": getattr(sys.implementation, "name", ""), "implementation_version": platform.python_version(), "platform_system": platform.system(), "platform_machine": platform.machine(), "platform_python_implementation": platform.python_implementation(), "os_name": os.name, "sys_platform": sys.platform}
+        markers = {
+            "python_version": platform.python_version(),
+            "python_full_version": platform.python_version(),
+            "implementation_name": getattr(sys.implementation, "name", ""),
+            "implementation_version": platform.python_version(),
+            "platform_system": platform.system(),
+            "platform_machine": platform.machine(),
+            "platform_python_implementation": platform.python_implementation(),
+            "os_name": os.name,
+            "sys_platform": sys.platform,
+        }
         return markers
 
     try:
@@ -266,10 +300,21 @@ print(json.dumps(records))
 
         for raw_edge in record["requirements"]:
             if raw_edge.get("name") is None:
-                errors.append(f"malformed requirement {raw_edge['requirement']!r}: " f"{raw_edge.get('parse_error', 'unknown parse error')}")
+                errors.append(
+                    f"malformed requirement {raw_edge['requirement']!r}: "
+                    f"{raw_edge.get('parse_error', 'unknown parse error')}"
+                )
                 continue
 
-            edges.append(DependencyEdge(required_name=str(raw_edge["name"]), requirement=str(raw_edge["requirement"]), marker_applies=bool(raw_edge["marker_applies"]), marker_text=raw_edge.get("marker_text"), extras_requested=tuple(raw_edge.get("extras", []))))
+            edges.append(
+                DependencyEdge(
+                    required_name=str(raw_edge["name"]),
+                    requirement=str(raw_edge["requirement"]),
+                    marker_applies=bool(raw_edge["marker_applies"]),
+                    marker_text=raw_edge.get("marker_text"),
+                    extras_requested=tuple(raw_edge.get("extras", [])),
+                )
+            )
 
         graph[name] = DistributionInfo(name=name, version=record.get("version"), edges=edges, metadata_errors=errors)
     return graph
@@ -309,7 +354,15 @@ def read_installed_distributions_current() -> dict[str, DistributionInfo]:
                 continue
 
             required_name = normalize_name(requirement.name)
-            edges.append(DependencyEdge(required_name=required_name, requirement=str(requirement), marker_applies=marker_applies, marker_text=marker_text, extras_requested=tuple(sorted(requirement.extras))))
+            edges.append(
+                DependencyEdge(
+                    required_name=required_name,
+                    requirement=str(requirement),
+                    marker_applies=marker_applies,
+                    marker_text=marker_text,
+                    extras_requested=tuple(sorted(requirement.extras)),
+                )
+            )
 
         graph[name] = DistributionInfo(name=name, version=dist.version, edges=edges, metadata_errors=errors)
 
@@ -343,9 +396,20 @@ def parse_requirement_text(text: str, source: str) -> tuple[list[DirectDeclarati
             warnings.append(f"{source}:{line_number}: malformed requirement {content!r}: {exc}")
             continue
 
-        marker_active, marker_description = is_marker_active(str(requirement.marker) if requirement.marker is not None else None)
+        marker_active, marker_description = is_marker_active(
+            str(requirement.marker) if requirement.marker is not None else None
+        )
 
-        declarations.append(DirectDeclaration(name=normalize_name(requirement.name), requirement=str(requirement), source=source, marker_applies=marker_active, marker_text=marker_description, extras=tuple(sorted(requirement.extras))))
+        declarations.append(
+            DirectDeclaration(
+                name=normalize_name(requirement.name),
+                requirement=str(requirement),
+                source=source,
+                marker_applies=marker_active,
+                marker_text=marker_description,
+                extras=tuple(sorted(requirement.extras)),
+            )
+        )
 
     return declarations, warnings
 
@@ -370,7 +434,7 @@ def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[
         return [], []
 
     try:
-        import tomllib
+        pass
     except ImportError:  # pragma: no cover - Python 3.10 lacks tomllib
         return [], ["pyproject.toml found, but TOML parsing requires Python 3.11+"]
 
@@ -422,7 +486,9 @@ def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[
             del python_constraint
             for name, constraint in dependencies.items():
                 if isinstance(constraint, str):
-                    requirement_text = (f"{name}{constraint if constraint.startswith(('>', '<', '=', '~', '!')) else ' ' + constraint}")
+                    requirement_text = (
+                        f"{name}{constraint if constraint.startswith(('>', '<', '=', '~', '!')) else ' ' + constraint}"
+                    )
                 elif isinstance(constraint, dict):
                     marker = constraint.get("markers")
                     requirement_text = name
@@ -464,7 +530,9 @@ def read_direct_dependencies(directory: Path) -> tuple[list[DirectDeclaration], 
 # ---------------------------------------------------------------------------
 
 
-def find_dependency_chains(target: str, direct_names: set[str], graph: dict[str, DistributionInfo]) -> tuple[list[list[str]], list[str], list[list[str]]]:
+def find_dependency_chains(
+    target: str, direct_names: set[str], graph: dict[str, DistributionInfo]
+) -> tuple[list[list[str]], list[str], list[list[str]]]:
     """
     Find active dependency chains from known project direct dependencies
     to the target. If no direct metadata is known, report unknown status
@@ -518,7 +586,13 @@ def find_dependency_chains(target: str, direct_names: set[str], graph: dict[str,
     return (unique_chains, sorted(missing_parents), unique_cycles)
 
 
-def analyze(requested_name: str, python_executable: str, python_version: str, environment_markers: dict[str, str], project_directory: Path) -> AnalysisResult:
+def analyze(
+    requested_name: str,
+    python_executable: str,
+    python_version: str,
+    environment_markers: dict[str, str],
+    project_directory: Path,
+) -> AnalysisResult:
     normalized_requested = normalize_name(requested_name)
     graph = read_installed_distributions(python_executable)
     direct_declarations, warnings = read_direct_dependencies(project_directory)
@@ -555,7 +629,9 @@ def analyze(requested_name: str, python_executable: str, python_version: str, en
 
     if status == "unknown":
         if not direct_names:
-            warnings.append("no active direct dependencies could be established from project metadata in the current directory")
+            warnings.append(
+                "no active direct dependencies could be established from project metadata in the current directory"
+            )
         if normalized_requested in graph:
             chains, missing_parents, cycles = find_dependency_chains(normalized_requested, direct_names, graph)
         else:
@@ -591,7 +667,23 @@ def analyze(requested_name: str, python_executable: str, python_version: str, en
     else:
         version = requested.version
 
-    return AnalysisResult(requested_name=requested_name, normalized_name=normalized_requested, installed=requested is not None, version=version, status=status, direct_declarations=direct_declarations, chains=chains, missing_parents=missing_parents, cycles=cycles, warnings=sorted(set(warnings)), ambiguous_matches=ambiguous_matches, evidence=evidence, python_executable=python_executable, python_version=python_version, environment_markers=environment_markers)
+    return AnalysisResult(
+        requested_name=requested_name,
+        normalized_name=normalized_requested,
+        installed=requested is not None,
+        version=version,
+        status=status,
+        direct_declarations=direct_declarations,
+        chains=chains,
+        missing_parents=missing_parents,
+        cycles=cycles,
+        warnings=sorted(set(warnings)),
+        ambiguous_matches=ambiguous_matches,
+        evidence=evidence,
+        python_executable=python_executable,
+        python_version=python_version,
+        environment_markers=environment_markers,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -608,11 +700,18 @@ def render_human(result: AnalysisResult, show_tree: bool) -> str:
     else:
         lines.append("Installed: no")
 
-    status_labels = {"direct": "direct dependency", "transitive": "transitive dependency", "unknown": "unknown relationship", "not-installed": "not installed"}
+    status_labels = {
+        "direct": "direct dependency",
+        "transitive": "transitive dependency",
+        "unknown": "unknown relationship",
+        "not-installed": "not installed",
+    }
     lines.append(f"Status: {status_labels[result.status]}")
 
     if result.direct_declarations:
-        matching = [declaration for declaration in result.direct_declarations if declaration.name == result.normalized_name]
+        matching = [
+            declaration for declaration in result.direct_declarations if declaration.name == result.normalized_name
+        ]
         if matching:
             lines.append("Declared direct dependency:")
             for declaration in matching:
@@ -644,7 +743,12 @@ def render_human(result: AnalysisResult, show_tree: bool) -> str:
         for warning in result.warnings:
             lines.append("  - " + warning)
 
-    lines.append(f"Evidence: installed environment {result.python_executable}; " f"project directory {result.evidence[1].split(': ', 1)[-1]}" if len(result.evidence) > 1 else "Evidence: available package metadata")
+    lines.append(
+        f"Evidence: installed environment {result.python_executable}; "
+        f"project directory {result.evidence[1].split(': ', 1)[-1]}"
+        if len(result.evidence) > 1
+        else "Evidence: available package metadata"
+    )
     lines.append(f"Environment: Python {result.python_version} ({result.python_executable})")
 
     return "\n".join(lines)
@@ -679,12 +783,25 @@ def render_tree(target: str, chains: Sequence[Sequence[str]], lines: list[str]) 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="whydep", description=("Explain why a Python package appears in an installed environment " "using distribution metadata and project declarations."))
+    parser = argparse.ArgumentParser(
+        prog="whydep",
+        description=(
+            "Explain why a Python package appears in an installed environment "
+            "using distribution metadata and project declarations."
+        ),
+    )
     parser.add_argument("package", nargs="?", help="package name to explain")
     parser.add_argument("--tree", action="store_true", help="show dependency chains as a tree")
     parser.add_argument("--json", action="store_true", help="write stable JSON to stdout")
-    parser.add_argument("--python", metavar="PATH", default=sys.executable, help="interpreter whose installed environment should be inspected")
-    parser.add_argument("--project", metavar="PATH", default=".", help="project directory containing pyproject.toml or requirements.txt")
+    parser.add_argument(
+        "--python",
+        metavar="PATH",
+        default=sys.executable,
+        help="interpreter whose installed environment should be inspected",
+    )
+    parser.add_argument(
+        "--project", metavar="PATH", default=".", help="project directory containing pyproject.toml or requirements.txt"
+    )
     return parser
 
 
@@ -723,7 +840,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         environment = get_environment_markers(python_executable)
         python_version = str(environment.get("python_full_version") or environment.get("python_version") or "unknown")
 
-        result = analyze(requested_name=args.package, python_executable=python_executable, python_version=python_version, environment_markers=environment, project_directory=Path(args.project).resolve())
+        result = analyze(
+            requested_name=args.package,
+            python_executable=python_executable,
+            python_version=python_version,
+            environment_markers=environment,
+            project_directory=Path(args.project).resolve(),
+        )
     except RuntimeError as exc:
         print(f"whydep: analysis failed: {exc}", file=sys.stderr)
         return EXIT_ANALYSIS_ERROR

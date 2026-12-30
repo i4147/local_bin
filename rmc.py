@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 
-# fmt: off
+
 
 SKIP_DIRS = frozenset({"__pycache__"})
 SUFFIXES: tuple[str, str] = (".py", ".pyi")

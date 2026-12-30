@@ -27,8 +27,6 @@ from rich.progress import (
 )
 
 
-# fmt: off
-
 if sys.version_info >= (3, 12):
     from typing import override
 else:
@@ -83,16 +81,31 @@ class StripCache:
             cached_res = rec.get("result")
             if not isinstance(cached_res, dict):
                 return None
-            return FileResult(file=str(cached_res.get("file", file_key)), status=str(cached_res.get("status", "cached")), stripped=int(cached_res.get("stripped", 0)), error=str(cached_res.get("error", "")), src_sha256=str(cached_res.get("src_sha256", src_sha256)), out_sha256=str(cached_res.get("out_sha256", "")))
+            return FileResult(
+                file=str(cached_res.get("file", file_key)),
+                status=str(cached_res.get("status", "cached")),
+                stripped=int(cached_res.get("stripped", 0)),
+                error=str(cached_res.get("error", "")),
+                src_sha256=str(cached_res.get("src_sha256", src_sha256)),
+                out_sha256=str(cached_res.get("out_sha256", "")),
+            )
 
     def put(self, file_key: str, src_sha256: str, result: FileResult) -> None:
         with self._lock:
-            self.entries[file_key] = {"src_sha256": src_sha256, "updated_at": datetime.now(timezone.utc).isoformat(), "result": asdict(result)}
+            self.entries[file_key] = {
+                "src_sha256": src_sha256,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "result": asdict(result),
+            }
 
     def save(self) -> None:
         with self._lock:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {"version": CACHE_VERSION, "saved_at": datetime.now(timezone.utc).isoformat(), "entries": self.entries}
+            payload = {
+                "version": CACHE_VERSION,
+                "saved_at": datetime.now(timezone.utc).isoformat(),
+                "entries": self.entries,
+            }
             tmp_path = self.cache_path.with_suffix(f"{self.cache_path.suffix}.tmp")
             tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
             os.replace(tmp_path, self.cache_path)
@@ -120,12 +133,18 @@ class AnnotationStripper(cst.CSTTransformer):
         return updated_node
 
     @override
-    def leave_AnnAssign(self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign) -> cst.BaseSmallStatement | cst.RemovalSentinel:
+    def leave_AnnAssign(
+        self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
+    ) -> cst.BaseSmallStatement | cst.RemovalSentinel:
         # `x: int = 1` -> `x = 1`
         # `x: int` (no value) -> remove statement to keep valid Python
         if updated_node.value is not None:
             self.stripped_count += 1
-            return cst.Assign(targets=[cst.AssignTarget(target=updated_node.target)], value=updated_node.value, semicolon=updated_node.semicolon)
+            return cst.Assign(
+                targets=[cst.AssignTarget(target=updated_node.target)],
+                value=updated_node.value,
+                semicolon=updated_node.semicolon,
+            )
         self.stripped_count += 1
         return cst.RemovalSentinel.REMOVE
 
@@ -159,13 +178,21 @@ def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | Non
 
     src_sha = _sha256_bytes(raw)
     if cached_src_sha is not None and cached_src_sha == src_sha:
-        return (file_key, src_sha, FileResult(file=file_key, status="unchanged-cached", stripped=0, src_sha256=src_sha, out_sha256=src_sha))
+        return (
+            file_key,
+            src_sha,
+            FileResult(file=file_key, status="unchanged-cached", stripped=0, src_sha256=src_sha, out_sha256=src_sha),
+        )
 
     encoding = _detect_encoding(raw)
     try:
         text = raw.decode(encoding)
     except UnicodeDecodeError as exc:
-        return (file_key, src_sha, FileResult(file=file_key, status="encoding-error", error=str(exc), src_sha256=src_sha))
+        return (
+            file_key,
+            src_sha,
+            FileResult(file=file_key, status="encoding-error", error=str(exc), src_sha256=src_sha),
+        )
 
     try:
         new_text, stripped_count = _strip_source(text)
@@ -178,7 +205,11 @@ def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | Non
     out_sha = _sha256_bytes(out_bytes)
 
     if stripped_count == 0 or out_bytes == raw:
-        return (file_key, src_sha, FileResult(file=file_key, status="unchanged", stripped=0, src_sha256=src_sha, out_sha256=out_sha))
+        return (
+            file_key,
+            src_sha,
+            FileResult(file=file_key, status="unchanged", stripped=0, src_sha256=src_sha, out_sha256=out_sha),
+        )
 
     if not dry_run:
         try:
@@ -186,9 +217,30 @@ def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | Non
             tmp_file.write_bytes(out_bytes)
             os.replace(tmp_file, path)
         except OSError as exc:
-            return (file_key, src_sha, FileResult(file=file_key, status="write-error", error=str(exc), stripped=stripped_count, src_sha256=src_sha, out_sha256=out_sha))
+            return (
+                file_key,
+                src_sha,
+                FileResult(
+                    file=file_key,
+                    status="write-error",
+                    error=str(exc),
+                    stripped=stripped_count,
+                    src_sha256=src_sha,
+                    out_sha256=out_sha,
+                ),
+            )
 
-    return (file_key, src_sha, FileResult(file=file_key, status="dry-run" if dry_run else "stripped", stripped=stripped_count, src_sha256=src_sha, out_sha256=out_sha))
+    return (
+        file_key,
+        src_sha,
+        FileResult(
+            file=file_key,
+            status="dry-run" if dry_run else "stripped",
+            stripped=stripped_count,
+            src_sha256=src_sha,
+            out_sha256=out_sha,
+        ),
+    )
 
 
 def _iter_python_files(targets: list[Path], skip_dirs: set[str]) -> list[str]:
@@ -221,12 +273,25 @@ def _iter_python_files(targets: list[Path], skip_dirs: set[str]) -> list[str]:
 
 
 def _create_progress() -> Progress:
-    return Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(), TimeRemainingColumn())
+    return Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Strip Python type annotations fast with cache & resume.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Files or directories to process (default: current directory, recursive)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[Path()],
+        help="Files or directories to process (default: current directory, recursive)",
+    )
     parser.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS, help="Worker processes")
     parser.add_argument("--cache", type=Path, default=Path(DEFAULT_CACHE_PATH), help="Cache file path")
     parser.add_argument("--no-cache", action="store_true", help="Disable reading/writing cache")
@@ -281,7 +346,13 @@ def main() -> int:
                     elif res.stripped > 0:
                         total_stripped += res.stripped
 
-                    if (cache is not None and not args.dry_run and src_sha and res.status not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}):
+                    if (
+                        cache is not None
+                        and not args.dry_run
+                        and src_sha
+                        and res.status
+                        not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}
+                    ):
                         cache.put(fkey, src_sha, res)
 
                     results.append(res)
@@ -319,7 +390,13 @@ def main() -> int:
                         elif res.stripped > 0:
                             total_stripped += res.stripped
 
-                        if (cache is not None and not args.dry_run and src_sha and res.status not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}):
+                        if (
+                            cache is not None
+                            and not args.dry_run
+                            and src_sha
+                            and res.status
+                            not in {"read-error", "encoding-error", "parse-error", "strip-error", "write-error"}
+                        ):
                             cache.put(fkey, src_sha, res)
 
                         results.append(res)
@@ -335,9 +412,27 @@ def main() -> int:
 
     elapsed = time.perf_counter() - t0
     if args.as_json:
-        print(json.dumps({"interrupted": interrupted, "elapsed_sec": round(elapsed, 3), "files_scanned": len(files), "files_processed": len(results), "files_modified": modified_files, "cached_hits": cached_hits, "annotations_stripped": total_stripped, "results": [asdict(r) for r in results]}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "interrupted": interrupted,
+                    "elapsed_sec": round(elapsed, 3),
+                    "files_scanned": len(files),
+                    "files_processed": len(results),
+                    "files_modified": modified_files,
+                    "cached_hits": cached_hits,
+                    "annotations_stripped": total_stripped,
+                    "results": [asdict(r) for r in results],
+                },
+                indent=2,
+            )
+        )
     else:
-        logger.info(f"Done in {elapsed:.2f}s | processed={len(results)}/{len(files)} | " f"modified={modified_files} | cached={cached_hits} | stripped={total_stripped} | " f"interrupted={interrupted}")
+        logger.info(
+            f"Done in {elapsed:.2f}s | processed={len(results)}/{len(files)} | "
+            f"modified={modified_files} | cached={cached_hits} | stripped={total_stripped} | "
+            f"interrupted={interrupted}"
+        )
 
     return 130 if interrupted else 0
 

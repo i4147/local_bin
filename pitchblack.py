@@ -62,7 +62,7 @@ trailing commas added, closing bracket back at statement indent;
 nested items recurse. * Blank line discipline: 2 blank lines around
 top-level def/class, 1 around methods and nested defs, max 2 blank
 lines at module level and 1 inside functions, exactly one newline at
-EOF. * # fmt: off / # fmt: on regions and `... # fmt: skip` lines are
+EOF. *  / # fmt: on regions and `... # fmt: skip` lines are
 kept verbatim.
 Lines with comments inside brackets are left as written.
 
@@ -96,20 +96,79 @@ import sys
 import tokenize
 
 
-# fmt: off
-
 __version__ = "1.0.0"
 
 DEFAULT_LINE_LENGTH = 88
 INDENT_WIDTH = 4
 
-KEYWORDS = frozenset(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"])
+KEYWORDS = frozenset([
+    "False",
+    "None",
+    "True",
+    "and",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "break",
+    "class",
+    "continue",
+    "def",
+    "del",
+    "elif",
+    "else",
+    "except",
+    "finally",
+    "for",
+    "from",
+    "global",
+    "if",
+    "import",
+    "in",
+    "is",
+    "lambda",
+    "nonlocal",
+    "not",
+    "or",
+    "pass",
+    "raise",
+    "return",
+    "try",
+    "while",
+    "with",
+    "yield",
+])
 
 OPENERS = frozenset("([{")
 CLOSERS = frozenset(")]}")
 MATCHING = {"(": ")", "[": "]", "{": "}"}
 
-UNARY_TRIGGERS = frozenset(["=", ":=", "->", "+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "@", "~", ":", "==", "!=", "<", ">", "<=", ">="])
+UNARY_TRIGGERS = frozenset([
+    "=",
+    ":=",
+    "->",
+    "+",
+    "-",
+    "*",
+    "/",
+    "//",
+    "%",
+    "**",
+    "&",
+    "|",
+    "^",
+    "<<",
+    ">>",
+    "@",
+    "~",
+    ":",
+    "==",
+    "!=",
+    "<",
+    ">",
+    "<=",
+    ">=",
+])
 
 RE_FMT_OFF = re.compile(r"#\s*fmt:\s*off\b")
 RE_FMT_ON = re.compile(r"#\s*fmt:\s*on\b")
@@ -117,10 +176,26 @@ RE_FMT_SKIP = re.compile(r"#\s*fmt:\s*skip\b")
 RE_PRAGMA_LINE_LENGTH = re.compile(r"#\s*(?:black|pitchblack)\s*:\s*line-length\s*[:=]?\s*(\d+)")
 RE_LEADING_WS = re.compile(r"[ \t]*")
 
-FSTRING_START_TYPES = frozenset(t for t in (getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "TSTRING_START", None)) if t is not None)
-FSTRING_END_TYPES = frozenset(t for t in (getattr(tokenize, "FSTRING_END", None), getattr(tokenize, "TSTRING_END", None)) if t is not None)
+FSTRING_START_TYPES = frozenset(
+    t for t in (getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "TSTRING_START", None)) if t is not None
+)
+FSTRING_END_TYPES = frozenset(
+    t for t in (getattr(tokenize, "FSTRING_END", None), getattr(tokenize, "TSTRING_END", None)) if t is not None
+)
 
-SKIP_DIRS = frozenset(["__pycache__", "node_modules", "venv", ".venv", "build", "dist", ".tox", ".mypy_cache", ".ruff_cache", ".eggs", "site-packages"])
+SKIP_DIRS = frozenset([
+    "__pycache__",
+    "node_modules",
+    "venv",
+    ".venv",
+    "build",
+    "dist",
+    ".tox",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".eggs",
+    "site-packages",
+])
 
 
 class CannotFormat(Exception):
@@ -226,7 +301,26 @@ class T:
 
 
 class Unit:
-    __slots__ = ("after_decorator", "comment", "indent", "is_cont", "is_decorator", "is_docstring", "is_from", "is_import", "is_module_docstring", "kind", "lines", "passthrough", "raw_end", "raw_start", "row", "starts_class", "starts_def", "tokens")
+    __slots__ = (
+        "after_decorator",
+        "comment",
+        "indent",
+        "is_cont",
+        "is_decorator",
+        "is_docstring",
+        "is_from",
+        "is_import",
+        "is_module_docstring",
+        "kind",
+        "lines",
+        "passthrough",
+        "raw_end",
+        "raw_start",
+        "row",
+        "starts_class",
+        "starts_def",
+        "tokens",
+    )
 
     def __init__(self, kind: str):
         self.kind = kind
@@ -414,7 +508,11 @@ def parse_nodes(tokens: list) -> list:
     for t in tokens:
         if t.type == tokenize.OP and t.text in OPENERS:
             b = Brk(t.text)
-            if prev_tok is not None and ((prev_tok.type == tokenize.NAME and prev_tok.text not in KEYWORDS) or prev_tok.type in (tokenize.NUMBER, tokenize.STRING) or (prev_tok.type == tokenize.OP and prev_tok.text in CLOSERS)):
+            if prev_tok is not None and (
+                (prev_tok.type == tokenize.NAME and prev_tok.text not in KEYWORDS)
+                or prev_tok.type in (tokenize.NUMBER, tokenize.STRING)
+                or (prev_tok.type == tokenize.OP and prev_tok.text in CLOSERS)
+            ):
                 # directly attached: `f(` is a call, `a[` is a subscript
                 b.is_call = t.text == "("
                 b.subscript = t.text == "["
@@ -483,7 +581,19 @@ def atom_kind(t: T) -> str:
 
 
 class R:
-    __slots__ = ("attach", "count", "eq_attach", "first", "in_lambda", "parts", "pk", "pp", "prev", "prev_first", "stack")
+    __slots__ = (
+        "attach",
+        "count",
+        "eq_attach",
+        "first",
+        "in_lambda",
+        "parts",
+        "pk",
+        "pp",
+        "prev",
+        "prev_first",
+        "stack",
+    )
 
     def __init__(self):
         self.parts: list = []
@@ -737,7 +847,11 @@ def split_tree(nodes: list, indent: int, width: int):
     # a tuple index, and in a grouping paren it makes a tuple. A comma
     # that already existed (a 1-tuple) is semantic and is preserved.
     one = len(brk.items) == 1
-    no_comma = (one and not brk.trailing and (nodes_is_generator(brk.items[0]) or brk.subscript or (brk.kind == "(" and not brk.is_call)))
+    no_comma = (
+        one
+        and not brk.trailing
+        and (nodes_is_generator(brk.items[0]) or brk.subscript or (brk.kind == "(" and not brk.is_call))
+    )
     for item in brk.items:
         item_lines = layout_item(item, item_indent, width)
         lines.extend(item_lines)
@@ -891,7 +1005,10 @@ def sort_import_units(units: list) -> None:
                 keys = [module_key(v) for v in group]
                 if all(k and not k.startswith(".") for k in keys):
                     blocks = [v.lines for v in group]
-                    order = sorted(range(len(group)), key=lambda idx: (keys[idx] != "__future__", group[idx].is_from, keys[idx].lower()))
+                    order = sorted(
+                        range(len(group)),
+                        key=lambda idx: (keys[idx] != "__future__", group[idx].is_from, keys[idx].lower()),
+                    )
                     for pos, src_idx in enumerate(order):
                         group[pos].lines = blocks[src_idx]
             i = j
@@ -1125,10 +1242,18 @@ def collect_targets(paths: list, pyi: bool) -> list:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="pitchblack", description="The uncompromising single-file Python formatter.")
     parser.add_argument("files", nargs="*", help="files or directories; use - for stdin")
-    parser.add_argument("-l", "--line-length", type=int, default=None, help="how many characters per line (default 88; a leading '# black: line-length N' comment overrides per file)")
+    parser.add_argument(
+        "-l",
+        "--line-length",
+        type=int,
+        default=None,
+        help="how many characters per line (default 88; a leading '# black: line-length N' comment overrides per file)",
+    )
     parser.add_argument("--check", action="store_true", help="do not write files, just report which would change")
     parser.add_argument("--diff", action="store_true", help="print a unified diff instead of rewriting files")
-    parser.add_argument("--sort-imports", action="store_true", help="sort contiguous import runs (conservative, opt-in)")
+    parser.add_argument(
+        "--sort-imports", action="store_true", help="sort contiguous import runs (conservative, opt-in)"
+    )
     parser.add_argument("--pyi", action="store_true", help="also format .pyi stub files with stub blank-line rules")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress output")
     parser.add_argument("--version", action="version", version=f"pitchblack {__version__}")
@@ -1151,7 +1276,9 @@ def main(argv=None) -> int:
                 continue
             display = path
         try:
-            out = format_source(src, line_length=args.line_length, sort_imports=args.sort_imports, pyi=args.pyi or path.endswith(".pyi"))
+            out = format_source(
+                src, line_length=args.line_length, sort_imports=args.sort_imports, pyi=args.pyi or path.endswith(".pyi")
+            )
         except CannotFormat as e:
             print(f"error: cannot format {display}: {e}", file=sys.stderr)
             failed += 1

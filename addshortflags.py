@@ -22,8 +22,6 @@ from dh import SKIP_DIRS
 import libcst as cst
 
 
-# fmt: off
-
 __version__: str = "0.3.0"
 DEFAULT_INCLUDES: tuple[str, ...] = ("*.py",)
 DEFAULT_BACKUP_SUFFIX: str = ".bak"
@@ -300,7 +298,9 @@ def _make_comma() -> cst.Comma:
 
 
 class _ShortFlagTransformer(cst.CSTTransformer):
-    def __init__(self, used_flags: set[str], strategy: str = "first-letter", require_short: bool = False, mode: str = "add") -> None:
+    def __init__(
+        self, used_flags: set[str], strategy: str = "first-letter", require_short: bool = False, mode: str = "add"
+    ) -> None:
         self._used = used_flags
         self._strategy = strategy
         self._require_short = require_short
@@ -384,7 +384,11 @@ class _ShortFlagTransformer(cst.CSTTransformer):
                 if len(q) == 1:
                     quote = q
 
-            new_arg = cst.Arg(value=cst.SimpleString(f"{quote}{short}{quote}"), comma=_make_comma(), whitespace_after_arg=orig_arg.whitespace_after_arg)
+            new_arg = cst.Arg(
+                value=cst.SimpleString(f"{quote}{short}{quote}"),
+                comma=_make_comma(),
+                whitespace_after_arg=orig_arg.whitespace_after_arg,
+            )
             insertions.append((idx, new_arg))
             self.added += 1
 
@@ -466,7 +470,9 @@ class _ShortFlagTransformer(cst.CSTTransformer):
         if pos_count > 0 and args_list[pos_count - 1].comma is None:
             args_list[pos_count - 1] = args_list[pos_count - 1].with_changes(comma=_make_comma())
         short_arg = cst.Arg(value=cst.SimpleString(f'"{short_flag}"'), comma=_make_comma())
-        long_arg = cst.Arg(value=cst.SimpleString(f'"{long_spec}"'), comma=_make_comma() if pos_count < len(args_list) else None)
+        long_arg = cst.Arg(
+            value=cst.SimpleString(f'"{long_spec}"'), comma=_make_comma() if pos_count < len(args_list) else None
+        )
         args_list[pos_count:pos_count] = [short_arg, long_arg]
         self.added += 2
         new_opt_call = opt_call.with_changes(args=args_list)
@@ -474,7 +480,14 @@ class _ShortFlagTransformer(cst.CSTTransformer):
             return updated_node.with_changes(default=new_opt_call)
         if updated_node.annotation is not None and isinstance(updated_node.annotation.annotation, cst.Subscript):
             outer_sub = updated_node.annotation.annotation
-            new_slice = [(elem.with_changes(slice=cst.Index(value=new_opt_call)) if isinstance(elem.slice, cst.Index) and elem.slice.value is opt_call else elem) for elem in outer_sub.slice]
+            new_slice = [
+                (
+                    elem.with_changes(slice=cst.Index(value=new_opt_call))
+                    if isinstance(elem.slice, cst.Index) and elem.slice.value is opt_call
+                    else elem
+                )
+                for elem in outer_sub.slice
+            ]
             new_outer_sub = outer_sub.with_changes(slice=new_slice)
             return updated_node.with_changes(annotation=updated_node.annotation.with_changes(annotation=new_outer_sub))
         return updated_node
@@ -574,7 +587,9 @@ def _verify_transform(original_src: str, transformed_src: str, mode: str = "add"
 # --------------------------------------------------------------------------- #
 
 
-def process_source(source: str, path: str, opts: ScanOptions, *, capture_output: bool = False, start: float | None = None) -> FileResult:
+def process_source(
+    source: str, path: str, opts: ScanOptions, *, capture_output: bool = False, start: float | None = None
+) -> FileResult:
     if start is None:
         start = time.monotonic()
 
@@ -590,7 +605,9 @@ def process_source(source: str, path: str, opts: ScanOptions, *, capture_output:
 
     collector = _UsedFlagCollector()
     tree.visit(collector)
-    transformer = _ShortFlagTransformer(used_flags=set(collector.flags), strategy=opts.alias_strategy, require_short=opts.require_short, mode=opts.mode)
+    transformer = _ShortFlagTransformer(
+        used_flags=set(collector.flags), strategy=opts.alias_strategy, require_short=opts.require_short, mode=opts.mode
+    )
     try:
         updated_tree = tree.visit(transformer)
     except Exception as exc:
@@ -608,10 +625,28 @@ def process_source(source: str, path: str, opts: ScanOptions, *, capture_output:
 
     diff_text = ""
     if opts.diff:
-        diff_text = "".join(difflib.unified_diff(source.splitlines(keepends=True), updated_source.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}", n=opts.diff_context))
+        diff_text = "".join(
+            difflib.unified_diff(
+                source.splitlines(keepends=True),
+                updated_source.splitlines(keepends=True),
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
+                n=opts.diff_context,
+            )
+        )
     captured = updated_source if capture_output else ""
     if not opts.write:
-        return FileResult(path=path, status="would_change", added=transformer.added, removed=transformer.removed, diff_text=diff_text, elapsed=time.monotonic() - start, new_aliases=list(transformer.new_aliases), removed_aliases=list(transformer.removed_aliases), output_source=captured)
+        return FileResult(
+            path=path,
+            status="would_change",
+            added=transformer.added,
+            removed=transformer.removed,
+            diff_text=diff_text,
+            elapsed=time.monotonic() - start,
+            new_aliases=list(transformer.new_aliases),
+            removed_aliases=list(transformer.removed_aliases),
+            output_source=captured,
+        )
     try:
         if opts.backup:
             shutil.copy2(path, path + opts.backup_suffix)
@@ -619,7 +654,17 @@ def process_source(source: str, path: str, opts: ScanOptions, *, capture_output:
             fh.write(updated_source)
     except OSError as exc:
         return FileResult(path=path, status="error", error=f"write: {exc}", elapsed=time.monotonic() - start)
-    return FileResult(path=path, status="changed", added=transformer.added, removed=transformer.removed, diff_text=diff_text, elapsed=time.monotonic() - start, new_aliases=list(transformer.new_aliases), removed_aliases=list(transformer.removed_aliases), output_source=captured)
+    return FileResult(
+        path=path,
+        status="changed",
+        added=transformer.added,
+        removed=transformer.removed,
+        diff_text=diff_text,
+        elapsed=time.monotonic() - start,
+        new_aliases=list(transformer.new_aliases),
+        removed_aliases=list(transformer.removed_aliases),
+        output_source=captured,
+    )
 
 
 def process_file(path: str, opts: ScanOptions) -> FileResult:
@@ -641,7 +686,17 @@ def _matches_any(name: str, patterns: list[str] | tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in patterns)
 
 
-def iter_python_files(root: str, includes: list[str] | tuple[str, ...], excludes: list[str] | tuple[str, ...], *, exclude_dirs: list[str] | tuple[str, ...] = (), self_path: str | None = None, use_default_excludes: bool = True, follow_symlinks: bool = False, max_depth: int | None = None) -> Iterator[str]:
+def iter_python_files(
+    root: str,
+    includes: list[str] | tuple[str, ...],
+    excludes: list[str] | tuple[str, ...],
+    *,
+    exclude_dirs: list[str] | tuple[str, ...] = (),
+    self_path: str | None = None,
+    use_default_excludes: bool = True,
+    follow_symlinks: bool = False,
+    max_depth: int | None = None,
+) -> Iterator[str]:
     abs_self = os.path.abspath(self_path) if self_path else None
     default_ex = SKIP_DIRS if use_default_excludes else ()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=follow_symlinks):
@@ -673,7 +728,18 @@ def iter_python_files(root: str, includes: list[str] | tuple[str, ...], excludes
             yield full_path
 
 
-def iter_input_paths(paths: list[str], includes: list[str] | tuple[str, ...], excludes: list[str] | tuple[str, ...], *, exclude_dirs: list[str] | tuple[str, ...] = (), self_path: str | None = None, use_default_excludes: bool = True, follow_symlinks: bool = False, max_depth: int | None = None, warn: bool = True) -> Iterator[str]:
+def iter_input_paths(
+    paths: list[str],
+    includes: list[str] | tuple[str, ...],
+    excludes: list[str] | tuple[str, ...],
+    *,
+    exclude_dirs: list[str] | tuple[str, ...] = (),
+    self_path: str | None = None,
+    use_default_excludes: bool = True,
+    follow_symlinks: bool = False,
+    max_depth: int | None = None,
+    warn: bool = True,
+) -> Iterator[str]:
     seen: set[str] = set()
     abs_self = os.path.abspath(self_path) if self_path else None
     for path in paths:
@@ -690,7 +756,16 @@ def iter_input_paths(paths: list[str], includes: list[str] | tuple[str, ...], ex
                 seen.add(abs_path)
                 yield path
         elif os.path.isdir(path):
-            for found in iter_python_files(path, includes, excludes, exclude_dirs=exclude_dirs, self_path=self_path, use_default_excludes=use_default_excludes, follow_symlinks=follow_symlinks, max_depth=max_depth):
+            for found in iter_python_files(
+                path,
+                includes,
+                excludes,
+                exclude_dirs=exclude_dirs,
+                self_path=self_path,
+                use_default_excludes=use_default_excludes,
+                follow_symlinks=follow_symlinks,
+                max_depth=max_depth,
+            ):
                 abs_f = os.path.abspath(found)
                 if abs_f not in seen:
                     seen.add(abs_f)
@@ -760,45 +835,149 @@ def report_result(result: FileResult, opts: ScanOptions) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="add_short_flags.py", description=("Add, rewrite, or strip one-letter short flag aliases for argparse, click, " "and typer CLI definitions. Accepts one or more file or directory paths; " "if none are given, the current directory is scanned."), formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("paths", nargs="*", metavar="PATH", help="files or directories to scan (default: current directory)")
-    parser.add_argument("--path", "-p", action="append", default=None, metavar="PATH", help="additional path to scan (repeatable)")
+    parser = argparse.ArgumentParser(
+        prog="add_short_flags.py",
+        description=(
+            "Add, rewrite, or strip one-letter short flag aliases for argparse, click, "
+            "and typer CLI definitions. Accepts one or more file or directory paths; "
+            "if none are given, the current directory is scanned."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "paths", nargs="*", metavar="PATH", help="files or directories to scan (default: current directory)"
+    )
+    parser.add_argument(
+        "--path", "-p", action="append", default=None, metavar="PATH", help="additional path to scan (repeatable)"
+    )
     parser.add_argument("--backup", "-b", action="store_true", help="write a backup copy before modifying each file")
-    parser.add_argument("--backup-suffix", "-S", default=DEFAULT_BACKUP_SUFFIX, metavar="SUFFIX", help=f"suffix for backups (default: {DEFAULT_BACKUP_SUFFIX})")
+    parser.add_argument(
+        "--backup-suffix",
+        "-S",
+        default=DEFAULT_BACKUP_SUFFIX,
+        metavar="SUFFIX",
+        help=f"suffix for backups (default: {DEFAULT_BACKUP_SUFFIX})",
+    )
     parser.add_argument("--diff", "-d", action="store_true", help="print a unified diff for each proposed change")
-    parser.add_argument("--diff-context", "-C", type=int, default=DEFAULT_DIFF_CONTEXT, metavar="N", help=f"lines of context in unified diffs (default: {DEFAULT_DIFF_CONTEXT})")
+    parser.add_argument(
+        "--diff-context",
+        "-C",
+        type=int,
+        default=DEFAULT_DIFF_CONTEXT,
+        metavar="N",
+        help=f"lines of context in unified diffs (default: {DEFAULT_DIFF_CONTEXT})",
+    )
     parser.add_argument("--write", "-w", action="store_true", help="alias for --write (modify files in place)")
-    parser.add_argument("--force", "-f", action="store_true", help="apply changes by force (alias for --write; cannot combine with --dry-run/--check)")
+    parser.add_argument(
+        "--force",
+        "-f",
+        action="store_true",
+        help="apply changes by force (alias for --write; cannot combine with --dry-run/--check)",
+    )
     parser.add_argument("--dry-run", "-n", action="store_true", help="never modify anything (overrides --write)")
-    parser.add_argument("--check", "-c", action="store_true", help="CI mode: exit 1 if any file would change; implies --dry-run")
-    parser.add_argument("--fresh", "-r", action="store_true", help="rewrite short flags: strip existing shorts and redesign new ones")
-    parser.add_argument("--strip", "-s", action="store_true", help="strip existing short flags (leave long flags intact)")
+    parser.add_argument(
+        "--check", "-c", action="store_true", help="CI mode: exit 1 if any file would change; implies --dry-run"
+    )
+    parser.add_argument(
+        "--fresh", "-r", action="store_true", help="rewrite short flags: strip existing shorts and redesign new ones"
+    )
+    parser.add_argument(
+        "--strip", "-s", action="store_true", help="strip existing short flags (leave long flags intact)"
+    )
     parser.add_argument("--list", "-l", action="store_true", help="print only the paths that would change")
-    parser.add_argument("--exclude", "-e", action="append", default=[], metavar="GLOB", help="exclude files/dirs matching GLOB (repeatable)")
-    parser.add_argument("--exclude-dir", action="append", default=[], metavar="GLOB", help="exclude only directories matching GLOB (repeatable)")
-    parser.add_argument("--include", "-I", action="append", default=[], metavar="GLOB", help="include only file names matching GLOB (default: *.py)")
-    parser.add_argument("--ext", "-E", action="append", default=[], metavar="EXT", help="include file extensions, comma-separated (e.g. py,pyi or .py,.pyi)")
-    parser.add_argument("--frameworks", default=",".join(sorted(SUPPORTED_FRAMEWORKS)), metavar="LIST", help=f"comma-separated frameworks to process (default: {','.join(sorted(SUPPORTED_FRAMEWORKS))})")
-    parser.add_argument("--jobs", "-j", type=int, default=0, metavar="N", help="number of parallel workers (default: CPU count)")
+    parser.add_argument(
+        "--exclude",
+        "-e",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="exclude files/dirs matching GLOB (repeatable)",
+    )
+    parser.add_argument(
+        "--exclude-dir",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="exclude only directories matching GLOB (repeatable)",
+    )
+    parser.add_argument(
+        "--include",
+        "-I",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="include only file names matching GLOB (default: *.py)",
+    )
+    parser.add_argument(
+        "--ext",
+        "-E",
+        action="append",
+        default=[],
+        metavar="EXT",
+        help="include file extensions, comma-separated (e.g. py,pyi or .py,.pyi)",
+    )
+    parser.add_argument(
+        "--frameworks",
+        default=",".join(sorted(SUPPORTED_FRAMEWORKS)),
+        metavar="LIST",
+        help=f"comma-separated frameworks to process (default: {','.join(sorted(SUPPORTED_FRAMEWORKS))})",
+    )
+    parser.add_argument(
+        "--jobs", "-j", type=int, default=0, metavar="N", help="number of parallel workers (default: CPU count)"
+    )
     parser.add_argument("--max-files", type=int, default=0, metavar="N", help="process at most N files (0 = no limit)")
-    parser.add_argument("--depth", type=int, default=None, metavar="N", help="maximum directory recursion depth (default: unlimited)")
+    parser.add_argument(
+        "--depth", type=int, default=None, metavar="N", help="maximum directory recursion depth (default: unlimited)"
+    )
     parser.add_argument("--quiet", "-q", action="store_true", help="suppress non-error output")
     parser.add_argument("--verbose", "-v", action="store_true", help="also report unchanged and skipped files")
     parser.add_argument("--ignore-errors", "-i", action="store_true", help="don't exit non-zero on per-file errors")
     parser.add_argument("--fail-fast", action="store_true", help="stop after the first per-file error")
     parser.add_argument("--stats", "-t", action="store_true", help="print aggregate statistics at the end")
-    parser.add_argument("--alias-strategy", choices=ALIAS_STRATEGIES, default="first-letter", metavar="STRATEGY", help="how to pick aliases: first-letter (default), sequential, or alphabetical")
-    parser.add_argument("--require-short", action="store_true", help="add a short flag for every long flag even if the call already has one")
+    parser.add_argument(
+        "--alias-strategy",
+        choices=ALIAS_STRATEGIES,
+        default="first-letter",
+        metavar="STRATEGY",
+        help="how to pick aliases: first-letter (default), sequential, or alphabetical",
+    )
+    parser.add_argument(
+        "--require-short",
+        action="store_true",
+        help="add a short flag for every long flag even if the call already has one",
+    )
     parser.add_argument("--no-verify", action="store_true", help="skip post-transform verification")
     parser.add_argument("--no-default-excludes", action="store_true", help="do not apply built-in exclude patterns")
     parser.add_argument("--follow-symlinks", action="store_true", help="follow symlinked directories during the scan")
-    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", metavar="WHEN", help="colorize output (auto|always|never; default: auto)")
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        metavar="WHEN",
+        help="colorize output (auto|always|never; default: auto)",
+    )
     parser.add_argument("--no-color", action="store_true", help="shortcut for --color=never")
-    parser.add_argument("--stdin", action="store_true", help="read a single source from stdin and print the transformed result to stdout")
-    parser.add_argument("--stdout", action="store_true", help="with exactly one matching input file, print the transformed result to stdout")
-    parser.add_argument("--report-json", metavar="FILE", default=None, help="write machine-readable JSON results to FILE")
+    parser.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read a single source from stdin and print the transformed result to stdout",
+    )
+    parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="with exactly one matching input file, print the transformed result to stdout",
+    )
+    parser.add_argument(
+        "--report-json", metavar="FILE", default=None, help="write machine-readable JSON results to FILE"
+    )
     parser.add_argument("--no-summary", action="store_true", help="suppress the final summary line")
-    parser.add_argument("--file-timeout", type=float, default=DEFAULT_FILE_TIMEOUT, metavar="SECONDS", help=f"per-file processing timeout hint (default: {DEFAULT_FILE_TIMEOUT})")
+    parser.add_argument(
+        "--file-timeout",
+        type=float,
+        default=DEFAULT_FILE_TIMEOUT,
+        metavar="SECONDS",
+        help=f"per-file processing timeout hint (default: {DEFAULT_FILE_TIMEOUT})",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -865,7 +1044,36 @@ def _aggregate(results: list[FileResult], elapsed: float) -> AggregateStats:
 
 
 def _write_json_report(report_path: str, results: list[FileResult], stats: AggregateStats, opts: ScanOptions) -> None:
-    payload = {"version": __version__, "mode": opts.mode, "write": opts.write, "check": opts.check, "elapsed_seconds": round(stats.elapsed, 3), "stats": {"total": stats.total, "changed": stats.changed, "would_change": stats.would_change, "unchanged": stats.unchanged, "errors": stats.errors, "skipped": stats.skipped, "aliases_added": stats.aliases, "aliases_removed": stats.removed}, "files": [{"path": r.path, "status": r.status, "added": r.added, "removed": r.removed, "new_aliases": r.new_aliases, "removed_aliases": r.removed_aliases, "error": r.error, "elapsed_seconds": round(r.elapsed, 4)} for r in results]}
+    payload = {
+        "version": __version__,
+        "mode": opts.mode,
+        "write": opts.write,
+        "check": opts.check,
+        "elapsed_seconds": round(stats.elapsed, 3),
+        "stats": {
+            "total": stats.total,
+            "changed": stats.changed,
+            "would_change": stats.would_change,
+            "unchanged": stats.unchanged,
+            "errors": stats.errors,
+            "skipped": stats.skipped,
+            "aliases_added": stats.aliases,
+            "aliases_removed": stats.removed,
+        },
+        "files": [
+            {
+                "path": r.path,
+                "status": r.status,
+                "added": r.added,
+                "removed": r.removed,
+                "new_aliases": r.new_aliases,
+                "removed_aliases": r.removed_aliases,
+                "error": r.error,
+                "elapsed_seconds": round(r.elapsed, 4),
+            }
+            for r in results
+        ],
+    }
     with open(report_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
         fh.write("\n")
@@ -948,7 +1156,26 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unknown framework(s): {', '.join(sorted(unknown))}")
 
-    opts = ScanOptions(write=effective_write, backup=args.backup, backup_suffix=args.backup_suffix, diff=args.diff, diff_context=args.diff_context, list_only=args.list, check=args.check, quiet=args.quiet, verbose=args.verbose, ignore_errors=args.ignore_errors, fail_fast=args.fail_fast, alias_strategy=args.alias_strategy, require_short=args.require_short, color=color_enabled, file_timeout=args.file_timeout, no_verify=args.no_verify, mode=mode, frameworks=requested_frameworks)
+    opts = ScanOptions(
+        write=effective_write,
+        backup=args.backup,
+        backup_suffix=args.backup_suffix,
+        diff=args.diff,
+        diff_context=args.diff_context,
+        list_only=args.list,
+        check=args.check,
+        quiet=args.quiet,
+        verbose=args.verbose,
+        ignore_errors=args.ignore_errors,
+        fail_fast=args.fail_fast,
+        alias_strategy=args.alias_strategy,
+        require_short=args.require_short,
+        color=color_enabled,
+        file_timeout=args.file_timeout,
+        no_verify=args.no_verify,
+        mode=mode,
+        frameworks=requested_frameworks,
+    )
 
     # -------------------------------------------------------------- --stdin
     if args.stdin:
@@ -999,7 +1226,18 @@ def main(argv: list[str] | None = None) -> int:
         includes = list(DEFAULT_INCLUDES)
 
     t0 = time.monotonic()
-    files = list(iter_input_paths(input_paths, includes=includes, excludes=args.exclude, exclude_dirs=args.exclude_dir, self_path=os.path.abspath(__file__), use_default_excludes=not args.no_default_excludes, follow_symlinks=args.follow_symlinks, max_depth=args.depth))
+    files = list(
+        iter_input_paths(
+            input_paths,
+            includes=includes,
+            excludes=args.exclude,
+            exclude_dirs=args.exclude_dir,
+            self_path=os.path.abspath(__file__),
+            use_default_excludes=not args.no_default_excludes,
+            follow_symlinks=args.follow_symlinks,
+            max_depth=args.depth,
+        )
+    )
 
     if args.max_files > 0 and len(files) > args.max_files:
         if not args.quiet:
@@ -1071,11 +1309,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.quiet and not args.no_summary:
         verb = "modified" if effective_write else "would modify"
-        print(f"\nDone. {verb} {modified_count} file(s); {stats.unchanged} unchanged; {error_count} error(s).", file=sys.stderr)
+        print(
+            f"\nDone. {verb} {modified_count} file(s); {stats.unchanged} unchanged; {error_count} error(s).",
+            file=sys.stderr,
+        )
     if args.stats and not args.quiet:
         noun = "added" if effective_write else "pending"
         print(f"Total aliases {noun}: {stats.aliases}  removed: {stats.removed}", file=sys.stderr)
-        print(f"Scanned {stats.total} file(s) in {elapsed:.2f}s ({stats.total / max(elapsed, 1e-6):.1f} files/s)", file=sys.stderr)
+        print(
+            f"Scanned {stats.total} file(s) in {elapsed:.2f}s ({stats.total / max(elapsed, 1e-6):.1f} files/s)",
+            file=sys.stderr,
+        )
 
     if error_count and not opts.ignore_errors:
         return 2

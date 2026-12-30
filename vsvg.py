@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any
 import xml.etree.ElementTree as ET
 import zlib
 
+import cairosvg
 from loguru import logger
 
 
@@ -57,10 +58,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 
-# fmt: off
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 
 class Renderer(StrEnum):
@@ -242,7 +245,19 @@ def parse_color(value: str | None, current: tuple[int, int, int] = (0, 0, 0)) ->
     raise ValueError(msg)
 
 
-_UNITS: dict[str, float] = {"": 1.0, "px": 1.0, "pt": 96.0 / 72.0, "pc": 16.0, "in": 96.0, "cm": 96.0 / 2.54, "mm": 96.0 / 25.4, "q": 96.0 / 25.4 / 4.0, "em": 16.0, "ex": 8.0, "rem": 16.0}
+_UNITS: dict[str, float] = {
+    "": 1.0,
+    "px": 1.0,
+    "pt": 96.0 / 72.0,
+    "pc": 16.0,
+    "in": 96.0,
+    "cm": 96.0 / 2.54,
+    "mm": 96.0 / 25.4,
+    "q": 96.0 / 25.4 / 4.0,
+    "em": 16.0,
+    "ex": 8.0,
+    "rem": 16.0,
+}
 
 
 def parse_length(value: str | None, pct_base: float | None = None, default: Any = None):
@@ -274,13 +289,22 @@ class M:
 
     __slots__ = ("a", "b", "c", "d", "e", "f")
 
-    def __init__(self, a: float = 1.0, b: float = 0.0, c: float = 0.0, d: float = 1.0, e: float = 0.0, f: float = 0.0) -> None:
+    def __init__(
+        self, a: float = 1.0, b: float = 0.0, c: float = 0.0, d: float = 1.0, e: float = 0.0, f: float = 0.0
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.a, self.b, self.c, self.d, self.e, self.f = a, b, c, d, e, f
 
     def __matmul__(self, o: Any) -> M:
         """self @ o == apply o first, then self (SVG nesting order)."""
-        return M(self.a * o.a + self.c * o.b, self.b * o.a + self.d * o.b, self.a * o.c + self.c * o.d, self.b * o.c + self.d * o.d, self.a * o.e + self.c * o.f + self.e, self.b * o.e + self.d * o.f + self.f)
+        return M(
+            self.a * o.a + self.c * o.b,
+            self.b * o.a + self.d * o.b,
+            self.a * o.c + self.c * o.d,
+            self.b * o.c + self.d * o.d,
+            self.a * o.e + self.c * o.f + self.e,
+            self.b * o.e + self.d * o.f + self.f,
+        )
 
     def apply(self, x: Any, y: Any) -> tuple:
         return (x * self.a + y * self.c + self.e, x * self.b + y * self.d + self.f)
@@ -459,7 +483,9 @@ def _quad(p0: Any, p1: Any, p2: Any, tol: Any, out: list[tuple[float, float]], d
     _quad((xm, ym), (x12, y12), p2, tol, out, depth + 1)
 
 
-def _arc(x0: Any, y0: Any, rx: float, ry: float, phi_deg: float, laf: Any, sf: Any, x1: Any, y1: Any, tol: Any) -> list[tuple[Any, Any]]:
+def _arc(
+    x0: Any, y0: Any, rx: float, ry: float, phi_deg: float, laf: Any, sf: Any, x1: Any, y1: Any, tol: Any
+) -> list[tuple[Any, Any]]:
     """Flatten an SVG elliptical arc (endpoint parameterization).
 
     Returns points excluding the start point; [] if degenerate.
@@ -804,7 +830,9 @@ def _disc(cx: Any, cy: Any, r: int, n: int = 12) -> list:
     return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
 
 
-def _dashes(pts: Sequence[Any], closed: Any, pattern: Sequence[float], offset: float) -> list[tuple[Sequence[Any], Any]]:
+def _dashes(
+    pts: Sequence[Any], closed: Any, pattern: Sequence[float], offset: float
+) -> list[tuple[Sequence[Any], Any]]:
     """Split a polyline into dash runs -> [(points, False)]."""
     segs = []
     n = len(pts)
@@ -934,10 +962,20 @@ def _stroke_run(pts: Sequence[Any], closed: Any, hw: Any, cap: str, join: str, m
         elif cap == "square":
             ux, uy = d0
             nx, ny = -uy * hw, ux * hw
-            polys.append([(p0[0] + nx, p0[1] + ny), (p0[0] + nx - ux * hw, p0[1] + ny - uy * hw), (p0[0] - nx - ux * hw, p0[1] - ny - uy * hw), (p0[0] - nx, p0[1] - ny)])
+            polys.append([
+                (p0[0] + nx, p0[1] + ny),
+                (p0[0] + nx - ux * hw, p0[1] + ny - uy * hw),
+                (p0[0] - nx - ux * hw, p0[1] - ny - uy * hw),
+                (p0[0] - nx, p0[1] - ny),
+            ])
             ux, uy = d1
             nx, ny = -uy * hw, ux * hw
-            polys.append([(p1[0] + nx, p1[1] + ny), (p1[0] + nx + ux * hw, p1[1] + ny + uy * hw), (p1[0] - nx + ux * hw, p1[1] - ny + uy * hw), (p1[0] - nx, p1[1] - ny)])
+            polys.append([
+                (p1[0] + nx, p1[1] + ny),
+                (p1[0] + nx + ux * hw, p1[1] + ny + uy * hw),
+                (p1[0] - nx + ux * hw, p1[1] - ny + uy * hw),
+                (p1[0] - nx, p1[1] - ny),
+            ])
     return polys
 
 
@@ -968,13 +1006,58 @@ def stroke_polygons(subpaths: Iterable[Any], hw: int, cap: str, join: Any, miter
 SHAPE_TAGS: set[str] = {"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"}
 GROUP_TAGS: set[str] = {"g", "a", "switch"}
 # never rendered directly; silent (library / metadata / animation elements)
-SILENT_TAGS: set[str] = {"defs", "symbol", "marker", "title", "desc", "metadata", "script", "style", "font", "font-face", "cursor", "view", "animate", "animateTransform", "animateMotion", "set", "stop", "linearGradient", "radialGradient"}
+SILENT_TAGS: set[str] = {
+    "defs",
+    "symbol",
+    "marker",
+    "title",
+    "desc",
+    "metadata",
+    "script",
+    "style",
+    "font",
+    "font-face",
+    "cursor",
+    "view",
+    "animate",
+    "animateTransform",
+    "animateMotion",
+    "set",
+    "stop",
+    "linearGradient",
+    "radialGradient",
+}
 # presentational constructs we cannot draw with the built-in engine
 UNSUPPORTED_TAGS: set[str] = {"clipPath", "mask", "pattern", "filter"}
 
-_PRESENTATION: tuple[str, ...] = ("fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "opacity", "fill-opacity", "stroke-opacity", "color", "display", "visibility")
+_PRESENTATION: tuple[str, ...] = (
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "fill-rule",
+    "opacity",
+    "fill-opacity",
+    "stroke-opacity",
+    "color",
+    "display",
+    "visibility",
+)
 
-_FRIENDLY: dict[str, str] = {"linearGradient": "gradient", "radialGradient": "gradient", "clipPath": "clipPath", "text": "text", "image": "image", "textPath": "text", "tspan": "text", "use": "use"}
+_FRIENDLY: dict[str, str] = {
+    "linearGradient": "gradient",
+    "radialGradient": "gradient",
+    "clipPath": "clipPath",
+    "text": "text",
+    "image": "image",
+    "textPath": "text",
+    "tspan": "text",
+    "use": "use",
+}
 
 
 def _local(tag: str) -> str | None:
@@ -1119,7 +1202,9 @@ class Doc:
         self._walk(self.root, root_matrix(self.root, pw, ph), st, items, warn, frozenset())
         return items, warn
 
-    def _walk(self, el: ET.Element, mat: Any, st: dict[str, Any], items: list[Any], warn: Any, use_stack: frozenset[int]) -> None:
+    def _walk(
+        self, el: ET.Element, mat: Any, st: dict[str, Any], items: list[Any], warn: Any, use_stack: frozenset[int]
+    ) -> None:
         tag = _local(el.tag)
         if tag is None:
             return
@@ -1522,7 +1607,9 @@ def rasterize(items: list[Any], pw: Any, ph: Any, ss: int = 3) -> tuple:
             else:
                 _fill_nonzero(buf, W, H, sdev, cr, cg, cb, ca)
         if stroke is not None:
-            polys = stroke_polygons(sdev, hw * ss, cap, join, miter, [d * ss for d in dash] if dash else None, dashoff * ss)
+            polys = stroke_polygons(
+                sdev, hw * ss, cap, join, miter, [d * ss for d in dash] if dash else None, dashoff * ss
+            )
             if polys:
                 mask = bytearray(W * H)
                 for p in polys:
@@ -1550,7 +1637,12 @@ def encode_png(w: int, h: int, rgba: bytes | bytearray | memoryview) -> bytes:
     for y in range(h):
         raw.append(0)  # filter: none
         raw += rgba[y * step : (y + 1) * step]
-    return (_PNG_SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+    return (
+        _PNG_SIG
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+        + chunk(b"IEND", b"")
+    )
 
 
 def _paeth(a: Any, b: int, c: int) -> int:
@@ -1679,7 +1771,9 @@ class TermInfo:
         if env_term in ("mlterm", "foot", "foot-extra", "yaft-256color"):
             self.sixel = True
         ct = (os.environ.get("COLORTERM") or "").lower()
-        self.truecolor = ("truecolor" in ct or "24bit" in ct or env_term in ("xterm-kitty", "xterm-ghostty", "wezterm", "foot"))
+        self.truecolor = (
+            "truecolor" in ct or "24bit" in ct or env_term in ("xterm-kitty", "xterm-ghostty", "wezterm", "foot")
+        )
         if self.xpix and self.cols:
             self.cell_w = max(1, self.xpix // self.cols)
             self.cell_h = max(1, self.ypix // self.rows) if self.ypix else 18
@@ -1724,7 +1818,9 @@ class TermInfo:
             attrs = m.group(1).decode("ascii", "replace").split(";")
             if "4" in attrs:
                 self.sixel = True
-        m = re.search(rb"\x1b\]11;rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})" rb"/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)", resp)
+        m = re.search(
+            rb"\x1b\]11;rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})" rb"/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)", resp
+        )
         if m:
             chan = []
             for g in (m.group(1), m.group(2), m.group(3)):
@@ -1970,8 +2066,6 @@ def paste_center(img: Any, pw: Any, ph: Any) -> tuple:
 def load_cairosvg():
     "Load cairosvg."
     try:
-        import cairosvg
-
         return cairosvg
     except Exception:
         return None
@@ -2022,7 +2116,9 @@ def _auto_ss(pw: Any, ph: Any, ss: Any) -> int:
     return max(1, min(ss, int(math.sqrt(cap)) or 1))
 
 
-def render_file(args: argparse.Namespace, term: Any, renderer: str, data: bytes, name: str, status: dict[str, Any]) -> tuple:
+def render_file(
+    args: argparse.Namespace, term: Any, renderer: str, data: bytes, name: str, status: dict[str, Any]
+) -> tuple:
     """Render one file's bytes -> (out_bytes, engine_name, warn_or_None)."""
     cols = args.width or term.cols
     if renderer == "blocks":
@@ -2112,19 +2208,52 @@ def export_png(args: argparse.Namespace, status: dict[str, Any], data: bytes, na
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="One-shot terminal SVG viewer with PNG auto-save.")
-    parser.add_argument("files", nargs="*", metavar="SVG", help="SVG file(s) or director(ies), glob patterns allowed (default: current directory, recursive)")
-    parser.add_argument("--renderer", choices=[r.value for r in Renderer], default=Renderer.auto.value, help="terminal output backend (default: auto-detect)")
-    parser.add_argument("--engine", choices=[e.value for e in Engine], default=Engine.auto.value, help="rendering engine (default: cairosvg if importable)")
-    parser.add_argument("--bg", default=None, metavar="COLOR", help="background color for transparency (name or hex); 'none' keeps alpha in saved PNGs only")
+    parser.add_argument(
+        "files",
+        nargs="*",
+        metavar="SVG",
+        help="SVG file(s) or director(ies), glob patterns allowed (default: current directory, recursive)",
+    )
+    parser.add_argument(
+        "--renderer",
+        choices=[r.value for r in Renderer],
+        default=Renderer.auto.value,
+        help="terminal output backend (default: auto-detect)",
+    )
+    parser.add_argument(
+        "--engine",
+        choices=[e.value for e in Engine],
+        default=Engine.auto.value,
+        help="rendering engine (default: cairosvg if importable)",
+    )
+    parser.add_argument(
+        "--bg",
+        default=None,
+        metavar="COLOR",
+        help="background color for transparency (name or hex); 'none' keeps alpha in saved PNGs only",
+    )
     parser.add_argument("--png", default=None, metavar="PATH", help="save PNG to exactly this path (single input only)")
-    parser.add_argument("--png-width", type=int, default=None, metavar="PX", help="width of saved PNGs (default: intrinsic, capped at 512 px on the long side)")
+    parser.add_argument(
+        "--png-width",
+        type=int,
+        default=None,
+        metavar="PX",
+        help="width of saved PNGs (default: intrinsic, capped at 512 px on the long side)",
+    )
     parser.add_argument("--no-save", action="store_true", help="do not auto-save <file>.svg.png")
     parser.add_argument("--ss", type=int, default=3, metavar="1-5", help="supersampling factor for the built-in engine")
     parser.add_argument("--width", type=int, default=None, metavar="COLS", help="maximum terminal columns to use")
-    parser.add_argument("--color", choices=[c.value for c in Color], default=Color.auto.value, help="color depth for half-block output")
+    parser.add_argument(
+        "--color", choices=[c.value for c in Color], default=Color.auto.value, help="color depth for half-block output"
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress status messages on stderr")
     parser.add_argument("--verbose", action="store_true", help="extra diagnostics on stderr")
-    parser.add_argument("--version", action="version", version=f"svgview.py {__version__}", help="show program's version number and exit")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"svgview.py {__version__}",
+        help="show program's version number and exit",
+    )
     return parser
 
 
@@ -2253,7 +2382,9 @@ def main(argv: list[str] | None = None) -> int | None:
         if warn is not None and not warn.empty:
             note(f"  skipped: {warn.text()} — install cairosvg for full fidelity")
         if args.verbose:
-            note(f"  engine={engine} renderer={renderer_name} truecolor={truecolor} bg={bg_rgb} term={term.cols}x{term.rows}")
+            note(
+                f"  engine={engine} renderer={renderer_name} truecolor={truecolor} bg={bg_rgb} term={term.cols}x{term.rows}"
+            )
 
     return 1 if failures else 0
 

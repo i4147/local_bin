@@ -9,10 +9,13 @@ CI config.
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 import difflib
+from fnmatch import translate
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shlex
@@ -22,12 +25,120 @@ import tomllib
 from typing import Any
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
 
-DEFAULT_IGNORES: set[str] = {"CI", "PATH", "HOME", "PWD", "SHELL", "VIRTUAL_ENV", "LANG", "TERM", "TMPDIR", "PYTHONPATH"}
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
+
+DEFAULT_IGNORES: set[str] = {
+    "CI",
+    "PATH",
+    "HOME",
+    "PWD",
+    "SHELL",
+    "VIRTUAL_ENV",
+    "LANG",
+    "TERM",
+    "TMPDIR",
+    "PYTHONPATH",
+}
 SECRET_PREFIXES: tuple[str, str, str, str] = ("sk_live_", "ghp_", "AKIA", "-----BEGIN")
 ENV_FILE_NAMES: set[str] = {".env", ".env.local", ".env.production", ".env.staging"}
-EXCLUDED_DIRS: set[str] = {".git", ".venv", "venv", "__pycache__", "node_modules", "site-packages", "build", "dist", "vendor"}
+EXCLUDED_DIRS: set[str] = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    "site-packages",
+    "build",
+    "dist",
+    "vendor",
+}
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_REF_RE = re.compile(r"\$\{\{\s*(?:vars|secrets|env)\.([A-Za-z_][A-Za-z0-9_]*)")
 SHELL_REF_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
@@ -146,10 +257,20 @@ class UsageVisitor(ast.NodeVisitor):
         return None
 
     def _is_environ(self, node: ast.AST) -> bool:
-        return (isinstance(node, ast.Name) and node.id in self.env_names) or (isinstance(node, ast.Attribute) and node.attr == "environ" and isinstance(node.value, ast.Name) and node.value.id in self.module_names)
+        return (isinstance(node, ast.Name) and node.id in self.env_names) or (
+            isinstance(node, ast.Attribute)
+            and node.attr == "environ"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in self.module_names
+        )
 
     def _is_getenv(self, node: ast.AST) -> bool:
-        return (isinstance(node, ast.Name) and node.id in self.getenv_names) or (isinstance(node, ast.Attribute) and node.attr == "getenv" and isinstance(node.value, ast.Name) and node.value.id in self.module_names)
+        return (isinstance(node, ast.Name) and node.id in self.getenv_names) or (
+            isinstance(node, ast.Attribute)
+            and node.attr == "getenv"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in self.module_names
+        )
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -237,7 +358,11 @@ def scan_python(source: Path) -> ScanResult:
     if source.is_file():
         files = [source] if source.suffix == ".py" else []
     else:
-        files = [p for p in source.rglob("*.py") if not any(part in EXCLUDED_DIRS for part in p.parts)]
+        files = [
+            p
+            for p in _scandir_glob(source, "*.py", recursive=True)
+            if not any(part in EXCLUDED_DIRS for part in p.parts)
+        ]
 
     for path in sorted(files):
         try:
@@ -260,8 +385,22 @@ def scan_ci(root: Path) -> dict[str, set[str]]:
     inventories: dict[str, set[str]] = {}
     candidates: set[Path] = set()
 
-    for pattern in (".github/workflows/*.yml", ".github/workflows/*.yaml", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml", "k8s/**/*.yml", "k8s/**/*.yaml", "kubernetes/**/*.yml", "kubernetes/**/*.yaml", "Dockerfile", "Dockerfile.*", "fly.toml"):
-        candidates.update(root.glob(pattern))
+    for pattern in (
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml",
+        "docker-compose*.yml",
+        "docker-compose*.yaml",
+        "compose*.yml",
+        "compose*.yaml",
+        "k8s/**/*.yml",
+        "k8s/**/*.yaml",
+        "kubernetes/**/*.yml",
+        "kubernetes/**/*.yaml",
+        "Dockerfile",
+        "Dockerfile.*",
+        "fly.toml",
+    ):
+        candidates.update(_scandir_glob(root, pattern))
 
     for path in sorted(p for p in candidates if p.is_file()):
         try:
@@ -334,7 +473,13 @@ def scan_ci(root: Path) -> dict[str, set[str]]:
 def _git_tracked(root: Path, path: Path) -> bool:
     try:
         relative = path.resolve().relative_to(root.resolve())
-        result = subprocess.run(["git", "ls-files", "--error-unmatch", "--", str(relative)], cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        result = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", str(relative)],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
         return result.returncode == 0
     except (OSError, ValueError):
         return False
@@ -362,11 +507,28 @@ def _canonical_key(key: str) -> str:
 
 
 def _severity(code: str, configured: dict[str, str]) -> str:
-    defaults = {"E001": "error", "E002": "warning", "E003": "error", "E004": "info", "E005": "warning", "E006": "error", "E007": "warning", "E008": "info"}
+    defaults = {
+        "E001": "error",
+        "E002": "warning",
+        "E003": "error",
+        "E004": "info",
+        "E005": "warning",
+        "E006": "error",
+        "E007": "warning",
+        "E008": "info",
+    }
     return configured.get(code, defaults[code])
 
 
-def reconcile(root: Path, example_path: Path, active_env_path: Path | None, source_path: Path, required: set[str], ignores: set[str], severity_overrides: dict[str, str]) -> tuple[list[Finding], ScanResult, dict[str, str], dict[str, str], dict[str, set[str]]]:
+def reconcile(
+    root: Path,
+    example_path: Path,
+    active_env_path: Path | None,
+    source_path: Path,
+    required: set[str],
+    ignores: set[str],
+    severity_overrides: dict[str, str],
+) -> tuple[list[Finding], ScanResult, dict[str, str], dict[str, str], dict[str, set[str]]]:
     scan = scan_python(source_path)
     example = parse_dotenv(example_path)
     active = parse_dotenv(active_env_path) if active_env_path else {}
@@ -384,12 +546,20 @@ def reconcile(root: Path, example_path: Path, active_env_path: Path | None, sour
 
     findings: list[Finding] = []
 
-    def add(code: str, key: str, message: str, path: str | None = None, line: int | None = None, value: str | None = None) -> None:
+    def add(
+        code: str, key: str, message: str, path: str | None = None, line: int | None = None, value: str | None = None
+    ) -> None:
         findings.append(Finding(code, key, message, _severity(code, severity_overrides), path, line, value))
 
     for key in sorted(reads - example_keys):
         use = next((u for u in scan.uses if u.key == key), None)
-        add("E001", key, "read by code but absent from the example file", use.path if use else None, use.line if use else None)
+        add(
+            "E001",
+            key,
+            "read by code but absent from the example file",
+            use.path if use else None,
+            use.line if use else None,
+        )
 
     used_example_keys = reads | {u.key for u in scan.uses if u.kind == "write"}
     for key in sorted(example_keys - used_example_keys):
@@ -400,13 +570,29 @@ def reconcile(root: Path, example_path: Path, active_env_path: Path | None, sour
         # A code default makes the read optional, but explicit config-required always wins.
         has_default = any(u.key == key and u.default is not None for u in scan.uses)
         if key in required or not has_default:
-            add("E003", key, "required read is missing from the active env file", use.path if use else None, use.line if use else None)
+            add(
+                "E003",
+                key,
+                "required read is missing from the active env file",
+                use.path if use else None,
+                use.line if use else None,
+            )
 
     for key in sorted(active_keys - example_keys):
-        add("E004", key, "present in the active env file but absent from the example", str(active_env_path) if active_env_path else None)
+        add(
+            "E004",
+            key,
+            "present in the active env file but absent from the example",
+            str(active_env_path) if active_env_path else None,
+        )
 
     for key in sorted((ci_keys - example_keys) | (example_keys - ci_keys)):
-        add("E005", key, "CI/config inventory differs from the example file", next((p for p, keys in ci_files.items() if key in keys), None))
+        add(
+            "E005",
+            key,
+            "CI/config inventory differs from the example file",
+            next((p for p, keys in ci_files.items() if key in keys), None),
+        )
 
     # Report spelling pairs across inventories; canonical matches are high-confidence.
     inventory_groups = [example_keys, active_keys, ci_keys, reads]
@@ -441,8 +627,8 @@ def reconcile(root: Path, example_path: Path, active_env_path: Path | None, sour
                     break
 
     # Only flag suspicious values in git-tracked dotenv files; never print them by default.
-    env_candidates = set(root.glob(".env*"))
-    env_candidates.update(p for p in root.glob("**/.env*") if p.is_file())
+    env_candidates = set(_scandir_glob(root, ".env*"))
+    env_candidates.update(p for p in _scandir_glob(root, "**/.env*") if p.is_file())
     for path in sorted(p for p in env_candidates if p.is_file()):
         if path.name in {".env.example", ".env.sample"} or path.name.endswith(".example"):
             continue
@@ -450,7 +636,13 @@ def reconcile(root: Path, example_path: Path, active_env_path: Path | None, sour
             continue
         for key, value in parse_dotenv(path).items():
             if _looks_secret(value):
-                add("E006", key, "tracked dotenv file contains a value that looks like a live secret", str(path), value=value)
+                add(
+                    "E006",
+                    key,
+                    "tracked dotenv file contains a value that looks like a live secret",
+                    str(path),
+                    value=value,
+                )
 
     # Inline suppression: # env-audit: ignore E001,E002. Match the finding's file/line.
     findings = [finding for finding in findings if not _is_suppressed(root, finding)]
@@ -515,7 +707,9 @@ def _show_findings(findings: list[Finding], fmt: str, show_values: bool = False)
             print("No findings.")
             return
         for finding in findings:
-            location = (f" ({finding.path}:{finding.line})" if finding.line else (f" ({finding.path})" if finding.path else ""))
+            location = (
+                f" ({finding.path}:{finding.line})" if finding.line else (f" ({finding.path})" if finding.path else "")
+            )
             suffix = f" value={finding.value!r}" if show_values and finding.value else ""
             print(f"{finding.code} [{finding.severity}] {finding.key}: {finding.message}{location}{suffix}")
 
@@ -558,7 +752,12 @@ def _scan_all(sources: list):
 def _scan_command(args: argparse.Namespace) -> int:
     result = _scan_all([Path(p) for p in getattr(args, "paths", [])] or [Path(args.source)])
     if args.format == "json":
-        print(json.dumps({"uses": [asdict(use) for use in result.uses], "dynamic": result.dynamic, "warnings": result.warnings}, indent=2))
+        print(
+            json.dumps(
+                {"uses": [asdict(use) for use in result.uses], "dynamic": result.dynamic, "warnings": result.warnings},
+                indent=2,
+            )
+        )
     else:
         for use in result.uses:
             default = f" default={use.default}" if use.default is not None else ""
@@ -607,7 +806,11 @@ def _init_command(args: argparse.Namespace) -> int:
         if use.kind in {"required", "optional"}:
             uses_by_key.setdefault(use.key, []).append(use)
 
-    lines = ["# Generated by env-audit. Review before committing.", "# Values from the active .env are intentionally not copied.", ""]
+    lines = [
+        "# Generated by env-audit. Review before committing.",
+        "# Values from the active .env are intentionally not copied.",
+        "",
+    ]
     for key in sorted(uses_by_key):
         uses = uses_by_key[key]
         first = uses[0]
@@ -627,7 +830,10 @@ def _init_command(args: argparse.Namespace) -> int:
         lines.append("")
 
     if scan.dynamic:
-        lines.extend(["# Unverifiable dynamic environment access:", *[f"# {item['path']}:{item['line']}" for item in scan.dynamic]])
+        lines.extend([
+            "# Unverifiable dynamic environment access:",
+            *[f"# {item['path']}:{item['line']}" for item in scan.dynamic],
+        ])
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")

@@ -34,8 +34,6 @@ from typing import Any, Iterable, Optional, Sequence
 import zipfile
 
 
-# fmt: off
-
 __version__: str = "1.0.0"
 
 PROG: str = "cclean"
@@ -44,7 +42,38 @@ PROG: str = "cclean"
 # Constants
 # --------------------------------------------------------------------------- #
 
-DEFAULT_EXCLUDES: tuple[str, ...] = (".git", ".hg", ".svn", ".bzr", "__pycache__", "*.pyc", "*.pyo", "*.pyd", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".hypothesis", ".tox", ".nox", ".eggs", "*.egg-info", ".venv", "venv", "env", ".env", "virtualenv", "node_modules", "build", "dist", "site-packages", ".idea", ".vscode", ".direnv", ".pixi")
+DEFAULT_EXCLUDES: tuple[str, ...] = (
+    ".git",
+    ".hg",
+    ".svn",
+    ".bzr",
+    "__pycache__",
+    "*.pyc",
+    "*.pyo",
+    "*.pyd",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".cache",
+    ".hypothesis",
+    ".tox",
+    ".nox",
+    ".eggs",
+    "*.egg-info",
+    ".venv",
+    "venv",
+    "env",
+    ".env",
+    "virtualenv",
+    "node_modules",
+    "build",
+    "dist",
+    "site-packages",
+    ".idea",
+    ".vscode",
+    ".direnv",
+    ".pixi",
+)
 
 TAR_EXTS: tuple[str, ...] = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 ZIP_EXTS: tuple[str,] = (".zip",)
@@ -388,7 +417,11 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
         if cfg.enabled("W2901"):
             for idx in redundant_idx:
                 alias = node.names[idx]
-                issues.append(Issue("W2901", node.lineno, f"redundant import alias '{alias.name} as {alias.asname}'", fixable=True))
+                issues.append(
+                    Issue(
+                        "W2901", node.lineno, f"redundant import alias '{alias.name} as {alias.asname}'", fixable=True
+                    )
+                )
 
         drop = set(unused_idx)
         keep = [a for i, a in enumerate(node.names) if i not in drop]
@@ -417,7 +450,9 @@ def analyze_source(text: str, display: str, cfg: Config) -> tuple[list[Issue], l
                 for op, comp in zip(node.ops, node.comparators):
                     if isinstance(op, (ast.Eq, ast.NotEq)) and isinstance(comp, ast.Constant) and comp.value is None:
                         symbol = "==" if isinstance(op, ast.Eq) else "!="
-                        issues.append(Issue("E711", node.lineno, f"comparison to None with '{symbol}' (use 'is' / 'is not')"))
+                        issues.append(
+                            Issue("E711", node.lineno, f"comparison to None with '{symbol}' (use 'is' / 'is not')")
+                        )
 
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and cfg.enabled("B006"):
             defaults = list(node.args.defaults)
@@ -455,7 +490,15 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
 
 
 def make_diff(old: str, new: str, display: str) -> str:
-    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=f"a/{display}", tofile=f"b/{display}", n=3))
+    return "".join(
+        difflib.unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            fromfile=f"a/{display}",
+            tofile=f"b/{display}",
+            n=3,
+        )
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -568,10 +611,14 @@ def process_archive(path: str, display: str, cfg: Config) -> list[FileReport]:
                     if info.is_dir() or not info.filename.lower().endswith(".py"):
                         continue
                     if not _safe_member_name(info.filename):
-                        reports.append(FileReport(f"{display}!{info.filename}", status="skipped", note="unsafe member path"))
+                        reports.append(
+                            FileReport(f"{display}!{info.filename}", status="skipped", note="unsafe member path")
+                        )
                         continue
                     if info.file_size > cfg.max_file_size:
-                        reports.append(FileReport(f"{display}!{info.filename}", status="skipped", note="member too large"))
+                        reports.append(
+                            FileReport(f"{display}!{info.filename}", status="skipped", note="member too large")
+                        )
                         continue
                     with zf.open(info) as fh:
                         raw = _read_limited(fh, cfg.max_file_size)
@@ -583,10 +630,14 @@ def process_archive(path: str, display: str, cfg: Config) -> list[FileReport]:
                     if not member.isfile() or not member.name.lower().endswith(".py"):
                         continue
                     if not _safe_member_name(member.name):
-                        reports.append(FileReport(f"{display}!{member.name}", status="skipped", note="unsafe member path"))
+                        reports.append(
+                            FileReport(f"{display}!{member.name}", status="skipped", note="unsafe member path")
+                        )
                         continue
                     if member.size > cfg.max_file_size:
-                        reports.append(FileReport(f"{display}!{member.name}", status="skipped", note="member too large"))
+                        reports.append(
+                            FileReport(f"{display}!{member.name}", status="skipped", note="member too large")
+                        )
                         continue
                     fh = tf.extractfile(member)
                     if fh is None:
@@ -731,7 +782,12 @@ def emit_summary(reports: Sequence[FileReport], cfg: Config) -> None:
     errored = sum(1 for r in reports if r.status == "error")
     issues = sum(len(r.issues) for r in reports)
 
-    parts = [f"{scanned} file(s) scanned", f"{issues} issue(s) found", f"{changed} file(s) {'would be ' if cfg.show_diff else ''}changed", f"{skipped} file(s) skipped"]
+    parts = [
+        f"{scanned} file(s) scanned",
+        f"{issues} issue(s) found",
+        f"{changed} file(s) {'would be ' if cfg.show_diff else ''}changed",
+        f"{skipped} file(s) skipped",
+    ]
     if errored:
         parts.append(f"{errored} file(s) failed")
     print()
@@ -767,18 +823,46 @@ exit codes:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=PROG, formatter_class=argparse.RawDescriptionHelpFormatter, description="Report, fix and gate on Python code-quality issues.", epilog=EPILOG)
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Report, fix and gate on Python code-quality issues.",
+        epilog=EPILOG,
+    )
     parser.add_argument("paths", nargs="*", default=["."], help="files or directories to process (default: '.')")
-    parser.add_argument("-m", "--mode", choices=("report", "fix", "check"), default="report", help="operating mode (default: report)")
+    parser.add_argument(
+        "-m", "--mode", choices=("report", "fix", "check"), default="report", help="operating mode (default: report)"
+    )
     parser.add_argument("-j", "--jobs", type=int, default=0, metavar="N", help="worker threads (0 = auto)")
-    parser.add_argument("-M", "--max-line-length", type=int, default=120, metavar="N", help="maximum allowed line length (default: 120)")
-    parser.add_argument("-a", "--max-file-size", type=int, default=2 * 1024 * 1024, metavar="BYTES", help="skip files larger than this (default: 2 MiB)")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="PATTERN", help="extra exclude glob (repeatable)")
-    parser.add_argument("-n", "--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venvs, etc.")
-    parser.add_argument("-A", "--archives", action="store_true", help="also inspect zip/tar/gz/bz2/xz archives found in trees")
-    parser.add_argument("-d", "--diff", action="store_true", help="fix mode: print a unified diff instead of writing files")
-    parser.add_argument("-s", "--select", action="append", default=[], metavar="CODE", help="only run these check codes (repeatable)")
-    parser.add_argument("-i", "--ignore", action="append", default=[], metavar="CODE", help="skip these check codes (repeatable)")
+    parser.add_argument(
+        "-M", "--max-line-length", type=int, default=120, metavar="N", help="maximum allowed line length (default: 120)"
+    )
+    parser.add_argument(
+        "-a",
+        "--max-file-size",
+        type=int,
+        default=2 * 1024 * 1024,
+        metavar="BYTES",
+        help="skip files larger than this (default: 2 MiB)",
+    )
+    parser.add_argument(
+        "-e", "--exclude", action="append", default=[], metavar="PATTERN", help="extra exclude glob (repeatable)"
+    )
+    parser.add_argument(
+        "-n", "--no-default-excludes", action="store_true", help="do not skip .git, __pycache__, venvs, etc."
+    )
+    parser.add_argument(
+        "-A", "--archives", action="store_true", help="also inspect zip/tar/gz/bz2/xz archives found in trees"
+    )
+    parser.add_argument(
+        "-d", "--diff", action="store_true", help="fix mode: print a unified diff instead of writing files"
+    )
+    parser.add_argument(
+        "-s", "--select", action="append", default=[], metavar="CODE", help="only run these check codes (repeatable)"
+    )
+    parser.add_argument(
+        "-i", "--ignore", action="append", default=[], metavar="CODE", help="skip these check codes (repeatable)"
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="extra detail, including skipped files")
     parser.add_argument("-q", "--quiet", action="store_true", help="only print the summary (and errors)")
     parser.add_argument("-N", "--no-color", action="store_true", help="disable ANSI colour output")
@@ -801,7 +885,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.no_default_excludes:
         excludes = list(DEFAULT_EXCLUDES) + excludes
 
-    cfg = Config(mode=args.mode, jobs=args.jobs, max_line_length=args.max_line_length, max_file_size=args.max_file_size, excludes=excludes, archives=args.archives, show_diff=args.diff, color=(sys.stdout.isatty() and not args.no_color and os.environ.get("NO_COLOR") is None and os.environ.get("TERM") != "dumb"), verbose=args.verbose, quiet=args.quiet, select=frozenset(args.select), ignore=frozenset(args.ignore))
+    cfg = Config(
+        mode=args.mode,
+        jobs=args.jobs,
+        max_line_length=args.max_line_length,
+        max_file_size=args.max_file_size,
+        excludes=excludes,
+        archives=args.archives,
+        show_diff=args.diff,
+        color=(
+            sys.stdout.isatty()
+            and not args.no_color
+            and os.environ.get("NO_COLOR") is None
+            and os.environ.get("TERM") != "dumb"
+        ),
+        verbose=args.verbose,
+        quiet=args.quiet,
+        select=frozenset(args.select),
+        ignore=frozenset(args.ignore),
+    )
 
     targets, discovery_errors = discover(args.paths, cfg)
     for path, message in discovery_errors:

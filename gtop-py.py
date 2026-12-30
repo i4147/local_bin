@@ -8,9 +8,22 @@ import sys
 from typing import Iterator
 
 
-# fmt: off
-
-SKIP_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".idea", ".vscode", ".cache"})
+SKIP_DIRS = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".idea",
+    ".vscode",
+    ".cache",
+})
 
 
 def walk_files(root: Path) -> Iterator[tuple[Path, int]]:
@@ -62,7 +75,9 @@ def split_top_level(start: Path) -> tuple[list[Path], list[tuple[Path, int]]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Print the largest file below the given path(s).")
-    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to search (default: current directory, recursive)")
+    parser.add_argument(
+        "paths", nargs="*", default=["."], help="files or directories to search (default: current directory, recursive)"
+    )
     args = parser.parse_args()
 
     subtrees: list[Path] = []

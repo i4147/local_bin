@@ -10,7 +10,9 @@ separators before writing the chosen format.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import csv
+from fnmatch import translate
 import json
 import os
 from pathlib import Path
@@ -21,10 +23,101 @@ from typing import Any
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 
 def split_unquoted(value: str, separator: str) -> list[str]:
@@ -125,7 +218,13 @@ def write_json(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path, 
     """Write json."""
 
     with output_path.open("w", encoding="utf-8", newline="") as output_file:
-        json.dump(cards, output_file, ensure_ascii=False, indent=None if compact else 2, separators=(",", ":") if compact else None)
+        json.dump(
+            cards,
+            output_file,
+            ensure_ascii=False,
+            indent=None if compact else 2,
+            separators=(",", ":") if compact else None,
+        )
         output_file.write("\n")
 
 
@@ -138,18 +237,43 @@ def write_csv(cards: list[dict[str, list[dict[str, Any]]]], output_path: Path) -
         for card_number, card in enumerate(cards, start=1):
             for property_name, entries in card.items():
                 for entry in entries:
-                    writer.writerow([card_number, property_name, json.dumps(entry["parameters"], ensure_ascii=False), entry["value"]])
+                    writer.writerow([
+                        card_number,
+                        property_name,
+                        json.dumps(entry["parameters"], ensure_ascii=False),
+                        entry["value"],
+                    ])
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build parser."""
     parser = argparse.ArgumentParser(description="Convert a vCard (.vcf) file to JSON or CSV.")
-    parser.add_argument("input", nargs="*", type=Path, help="Path(s) to the input .vcf file(s); directories are scanned recursively (default: current directory)")
+    parser.add_argument(
+        "input",
+        nargs="*",
+        type=Path,
+        help="Path(s) to the input .vcf file(s); directories are scanned recursively (default: current directory)",
+    )
     format_group = parser.add_mutually_exclusive_group()
-    format_group.add_argument("--json", dest="format", action="store_const", const="json", default="json", help="Write JSON output (the default)")
+    format_group.add_argument(
+        "--json",
+        dest="format",
+        action="store_const",
+        const="json",
+        default="json",
+        help="Write JSON output (the default)",
+    )
     format_group.add_argument("--csv", dest="format", action="store_const", const="csv", help="Write CSV output")
-    parser.add_argument("-r", "--remove", action="store_true", help="Remove the input file after a successful conversion")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="Output path (default: beside the input file with the selected extension)")
+    parser.add_argument(
+        "-r", "--remove", action="store_true", help="Remove the input file after a successful conversion"
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output path (default: beside the input file with the selected extension)",
+    )
     parser.add_argument("--encoding", default="utf-8-sig", help="Input file encoding (default: utf-8-sig)")
     parser.add_argument("--compact", action="store_true", help="Write compact JSON instead of indented JSON")
     return parser
@@ -161,7 +285,7 @@ def collect_vcf_files(paths: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     for path in paths:
         if path.is_dir():
-            candidates: list[Path] = sorted(path.rglob("*.vcf"))
+            candidates: list[Path] = sorted(_scandir_glob(path, "*.vcf", recursive=True))
         elif path.is_file():
             candidates = [path]
         else:

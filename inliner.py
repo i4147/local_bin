@@ -13,8 +13,6 @@ import time
 import zipfile
 
 
-# fmt: off
-
 __version__ = "0.3.0"
 TEMPLATE_PATTERN = "${CONTENTS}"
 
@@ -387,16 +385,56 @@ def parse_args():
             sys.stderr.write(f"\nERROR: {message}\n")
             sys.exit(2)
 
-    parser = MyParser(description=f"Pinliner - Python Inliner (Version {__version__})", argument_default="", formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("packages", nargs="*", default=["."], help="Package directory/directories to inline (default: current directory).")
+    parser = MyParser(
+        description=f"Pinliner - Python Inliner (Version {__version__})",
+        argument_default="",
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
+    parser.add_argument(
+        "packages",
+        nargs="*",
+        default=["."],
+        help="Package directory/directories to inline (default: current directory).",
+    )
     parser.add_argument("outfile", nargs="?", help="Output file (default: stdout).")
-    parser.add_argument("--set-except", default=None, dest="set_hook", action="store_true", help="Force setting handler for uncaught exceptions.")
-    parser.add_argument("--no-except", default=None, dest="set_hook", action="store_false", help="Don't set handler for uncaught exceptions.")
-    parser.add_argument("--tag", default=False, dest="tagging", action="store_true", help="Mark with <tag:file_path> each added file.")
-    parser.add_argument("--exclude", default=None, dest="exclude", action="append", metavar="PATTERN", help="Exclude files matching glob pattern (repeatable).")
-    parser.add_argument("--pyc", default=False, dest="pyc", action="store_true", help="Embed precompiled bytecode instead of source.")
-    parser.add_argument("--check", default=False, dest="check", action="store_true", help="Check if output is up-to-date; exit 1 if not.")
-    parser.add_argument("--format", default="py", dest="format", choices=["py", "zip"], help="Output format (default: py).")
+    parser.add_argument(
+        "--set-except",
+        default=None,
+        dest="set_hook",
+        action="store_true",
+        help="Force setting handler for uncaught exceptions.",
+    )
+    parser.add_argument(
+        "--no-except",
+        default=None,
+        dest="set_hook",
+        action="store_false",
+        help="Don't set handler for uncaught exceptions.",
+    )
+    parser.add_argument(
+        "--tag", default=False, dest="tagging", action="store_true", help="Mark with <tag:file_path> each added file."
+    )
+    parser.add_argument(
+        "--exclude",
+        default=None,
+        dest="exclude",
+        action="append",
+        metavar="PATTERN",
+        help="Exclude files matching glob pattern (repeatable).",
+    )
+    parser.add_argument(
+        "--pyc", default=False, dest="pyc", action="store_true", help="Embed precompiled bytecode instead of source."
+    )
+    parser.add_argument(
+        "--check",
+        default=False,
+        dest="check",
+        action="store_true",
+        help="Check if output is up-to-date; exit 1 if not.",
+    )
+    parser.add_argument(
+        "--format", default="py", dest="format", choices=["py", "zip"], help="Output format (default: py)."
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser.parse_args()
 

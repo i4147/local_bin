@@ -19,20 +19,114 @@ Examples:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import csv
 import datetime as dt
 import decimal
+from fnmatch import translate
 import importlib
 import json
+import os
 from pathlib import Path
 import random
 import re
 import sys
 from typing import Any
 from urllib.parse import unquote
+import uuid
+
+from faker import Faker
+from jsonschema import Draft202012Validator, RefResolver
+import yaml
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
 
 
 class GenerationError(RuntimeError):
@@ -43,7 +137,7 @@ def load_document(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() in {".yaml", ".yml"}:
         try:
-            import yaml  # type: ignore[import-not-found]
+            pass
         except ImportError as exc:
             msg = "YAML input requires PyYAML: pip install PyYAML"
             raise RuntimeError(msg) from exc
@@ -120,7 +214,30 @@ def semantic_value(name: str, schema: dict[str, Any], fake: Any) -> Any:
     if fake is None:
         return _MISSING
 
-    providers = {"email": fake.email, "name": fake.name, "firstname": fake.first_name, "givenname": fake.first_name, "lastname": fake.last_name, "surname": fake.last_name, "username": fake.user_name, "phone": fake.phone_number, "phonenumber": fake.phone_number, "company": fake.company, "address": lambda: fake.address().replace("\n", ", "), "street": fake.street_address, "city": fake.city, "zipcode": fake.postcode, "postalcode": fake.postcode, "url": fake.url, "uuid": fake.uuid4, "date": fake.date, "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc), "country": fake.country_code, "currency": fake.currency_code, "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-")}
+    providers = {
+        "email": fake.email,
+        "name": fake.name,
+        "firstname": fake.first_name,
+        "givenname": fake.first_name,
+        "lastname": fake.last_name,
+        "surname": fake.last_name,
+        "username": fake.user_name,
+        "phone": fake.phone_number,
+        "phonenumber": fake.phone_number,
+        "company": fake.company,
+        "address": lambda: fake.address().replace("\n", ", "),
+        "street": fake.street_address,
+        "city": fake.city,
+        "zipcode": fake.postcode,
+        "postalcode": fake.postcode,
+        "url": fake.url,
+        "uuid": fake.uuid4,
+        "date": fake.date,
+        "datetime": lambda: fake.iso8601(tzinfo=dt.timezone.utc),
+        "country": fake.country_code,
+        "currency": fake.currency_code,
+        "slug": lambda: re.sub(r"[^a-z0-9]+", "-", fake.sentence().lower()).strip("-"),
+    }
     provider = providers.get(key)
     if provider:
         try:
@@ -134,7 +251,16 @@ _MISSING = object()
 
 
 class Generator:
-    def __init__(self, document: dict[str, Any], rng: random.Random, seed: int, *, use_examples: bool = False, max_depth: int = 12, field_attempts: int = 100) -> None:
+    def __init__(
+        self,
+        document: dict[str, Any],
+        rng: random.Random,
+        seed: int,
+        *,
+        use_examples: bool = False,
+        max_depth: int = 12,
+        field_attempts: int = 100,
+    ) -> None:
         self.document = document
         self.rng = rng
         self.use_examples = use_examples
@@ -142,8 +268,6 @@ class Generator:
         self.field_attempts = field_attempts
         self.fake = None
         try:
-            from faker import Faker  # type: ignore[import-not-found]
-
             self.fake = Faker()
             self.fake.seed_instance(seed)
         except ImportError:
@@ -270,15 +394,15 @@ class Generator:
         fmt = schema.get("format")
         for _ in range(self.field_attempts):
             if fmt == "date-time":
-                value = dt.datetime(2020 + self.rng.randrange(7), 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=self.rng.randrange(365 * 24 * 3600))
+                value = dt.datetime(2020 + self.rng.randrange(7), 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(
+                    seconds=self.rng.randrange(365 * 24 * 3600)
+                )
                 candidate = value.isoformat().replace("+00:00", "Z")
             elif fmt == "date":
                 candidate = dt.date(2020 + self.rng.randrange(7), 1, 1).isoformat()
             elif fmt == "time":
                 candidate = f"{self.rng.randrange(24):02}:{self.rng.randrange(60):02}:{self.rng.randrange(60):02}Z"
             elif fmt == "uuid":
-                import uuid
-
                 candidate = str(uuid.UUID(int=self.rng.getrandbits(128), version=4))
             elif fmt == "email":
                 candidate = semantic_value("email", schema, self.fake)
@@ -306,7 +430,11 @@ class Generator:
             if len(candidate) >= min_length and matches:
                 return candidate
 
-        msg = f"Could not generate a string satisfying constraints at {field_name!r} " f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, " f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r})."
+        msg = (
+            f"Could not generate a string satisfying constraints at {field_name!r} "
+            f"after {self.field_attempts} attempts (pattern={schema.get('pattern')!r}, "
+            f"minLength={schema.get('minLength')!r}, maxLength={schema.get('maxLength')!r})."
+        )
         raise GenerationError(msg)
 
     def _plain_string(self, schema: dict[str, Any]) -> str:
@@ -332,7 +460,10 @@ class Generator:
 
         multiple = schema.get("multipleOf")
         if kind == "integer":
-            low, high = (int(minimum.to_integral_value(rounding=decimal.ROUND_CEILING)), int(maximum.to_integral_value(rounding=decimal.ROUND_FLOOR)))
+            low, high = (
+                int(minimum.to_integral_value(rounding=decimal.ROUND_CEILING)),
+                int(maximum.to_integral_value(rounding=decimal.ROUND_FLOOR)),
+            )
             if multiple is not None:
                 step = int(decimal.Decimal(str(multiple)))
                 if step <= 0:
@@ -398,9 +529,25 @@ def json_dumps(value: Any, *, indent: int | None = 2) -> str:
         if not value:
             return "{}"
         if indent is None:
-            return ("{" + ",".join(json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None) for key, item in value.items()) + "}")
+            return (
+                "{"
+                + ",".join(
+                    json.dumps(str(key), ensure_ascii=False) + ":" + json_dumps(item, indent=None)
+                    for key, item in value.items()
+                )
+                + "}"
+            )
         pad, child_pad = " " * indent, " " * (indent * 2)
-        return ("{\n" + ",\n".join(child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent) for key, item in value.items()) + "\n" + pad + "}")
+        return (
+            "{\n"
+            + ",\n".join(
+                child_pad + json.dumps(str(key), ensure_ascii=False) + ": " + json_dumps(item, indent=indent)
+                for key, item in value.items()
+            )
+            + "\n"
+            + pad
+            + "}"
+        )
     msg = f"Cannot serialize {type(value).__name__} to JSON."
     raise TypeError(msg)
 
@@ -413,7 +560,9 @@ def entity_id_property(schema: dict[str, Any], document: dict[str, Any]) -> str 
     return None
 
 
-def infer_foreign_target(field_name: str, entities: dict[str, dict[str, Any]], pools: dict[str, list[Any]]) -> str | None:
+def infer_foreign_target(
+    field_name: str, entities: dict[str, dict[str, Any]], pools: dict[str, list[Any]]
+) -> str | None:
     normalized = field_name.lower()
     if not normalized.endswith("_id"):
         return None
@@ -426,7 +575,9 @@ def infer_foreign_target(field_name: str, entities: dict[str, dict[str, Any]], p
     return None
 
 
-def apply_relations(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], rng: random.Random) -> None:
+def apply_relations(
+    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], rng: random.Random
+) -> None:
     """Fill conventional or x-faker-declared FK fields from generated ID pools."""
     pools: dict[str, list[Any]] = {}
     for entity, entity_rows in rows.items():
@@ -450,10 +601,11 @@ def apply_relations(rows: dict[str, list[Any]], entities: dict[str, dict[str, An
                     row[field] = rng.choice(pools[target])
 
 
-def validate_rows(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int) -> int:
+def validate_rows(
+    rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int
+) -> int:
     try:
-        # type: ignore[import-not-found]
-        from jsonschema import Draft202012Validator, RefResolver
+        pass
     except ImportError as exc:
         msg = "Validation requires jsonschema: pip install jsonschema"
         raise RuntimeError(msg) from exc
@@ -468,12 +620,21 @@ def validate_rows(rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]
             if errors:
                 error = errors[0]
                 location = ".".join(str(part) for part in error.path) or "<root>"
-                msg = f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}."
+                msg = (
+                    f"Validation failed for {entity}[{index}] at {location}: {error.message}. Retry limit: {attempts}."
+                )
                 raise GenerationError(msg)
     return checked
 
 
-def generate(document: dict[str, Any], entities: dict[str, dict[str, Any]], count: int, seed: int, attempts: int, use_examples: bool) -> dict[str, list[Any]]:
+def generate(
+    document: dict[str, Any],
+    entities: dict[str, dict[str, Any]],
+    count: int,
+    seed: int,
+    attempts: int,
+    use_examples: bool,
+) -> dict[str, list[Any]]:
     rng = random.Random(seed)
     generator = Generator(document, rng, seed, use_examples=use_examples)
     rows: dict[str, list[Any]] = {}
@@ -520,7 +681,14 @@ def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> N
                 writer = csv.DictWriter(stream, fieldnames=fieldnames)
                 writer.writeheader()
                 for item in documents:
-                    writer.writerow({key: (json_dumps(item.get(key), indent=None) if isinstance(item.get(key), (dict, list, decimal.Decimal)) else item.get(key)) for key in fieldnames})
+                    writer.writerow({
+                        key: (
+                            json_dumps(item.get(key), indent=None)
+                            if isinstance(item.get(key), (dict, list, decimal.Decimal))
+                            else item.get(key)
+                        )
+                        for key in fieldnames
+                    })
         elif output_format == "sql":
             path = out / f"{entity}.sql"
             with path.open("w", encoding="utf-8") as stream:
@@ -557,7 +725,9 @@ def collect_schema_paths(paths: "list[Path]") -> "list[Path]":
     seen: set[Path] = set()
     for p in paths:
         if p.is_dir():
-            candidates: list[Path] = sorted(q for ext in SCHEMA_EXTS for q in p.rglob(f"*{ext}"))
+            candidates: list[Path] = sorted(
+                q for ext in SCHEMA_EXTS for q in _scandir_glob(p, f"*{ext}", recursive=True)
+            )
         elif p.is_file():
             candidates = [p]
         else:
@@ -573,7 +743,13 @@ def collect_schema_paths(paths: "list[Path]") -> "list[Path]":
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("paths", nargs="*", type=Path, metavar="SCHEMA", help="Schema files or directories (default: collect *.json/*.yaml/*.yml recursively from '.').")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        metavar="SCHEMA",
+        help="Schema files or directories (default: collect *.json/*.yaml/*.yml recursively from '.').",
+    )
     parser.add_argument("--pydantic", help="Import model as module:ClassName")
     parser.add_argument("--out", type=Path, default=Path("fixtures"))
     parser.add_argument("--entities", type=int, default=10, help="Rows per named schema")

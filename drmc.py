@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 
-# fmt: off
+
 
 __version__ = "3.0.0"
 

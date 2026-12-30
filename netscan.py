@@ -33,9 +33,6 @@ import time
 from typing import Any
 
 
-# fmt: off
-
-
 def default_store() -> Path:
     base = os.environ.get("XDG_DATA_HOME")
     if base:
@@ -128,7 +125,11 @@ def validate_local_subnet(value: str) -> ipaddress._BaseNetwork:
         raise SystemExit(msg) from exc
 
     if requested not in local_networks():
-        msg = f"Refusing active discovery of {requested}: it must exactly match " "a subnet assigned to a local interface. This tool is intended " "for networks you own or are authorized to inventory."
+        msg = (
+            f"Refusing active discovery of {requested}: it must exactly match "
+            "a subnet assigned to a local interface. This tool is intended "
+            "for networks you own or are authorized to inventory."
+        )
         raise SystemExit(msg)
     return requested
 
@@ -243,17 +244,24 @@ def nmap_discovery(network: ipaddress._BaseNetwork) -> None:
         raise SystemExit(msg)
 
 
-def add_event(db: sqlite3.Connection, when: float, kind: str, mac: str, ip: str | None, detail: str | None = None) -> None:
-    db.execute("INSERT INTO events(observed_at, kind, mac, ip, detail) VALUES (?, ?, ?, ?, ?)", (when, kind, mac, ip, detail))
+def add_event(
+    db: sqlite3.Connection, when: float, kind: str, mac: str, ip: str | None, detail: str | None = None
+) -> None:
+    db.execute(
+        "INSERT INTO events(observed_at, kind, mac, ip, detail) VALUES (?, ?, ?, ?, ?)", (when, kind, mac, ip, detail)
+    )
 
 
 def likely_randomized_duplicate(db: sqlite3.Connection, hostname: str | None, vendor: str | None, now: float) -> bool:
     """Avoid repeated new-device alerts for a matching name/vendor seen in 24h."""
     if not hostname or not vendor:
         return False
-    row = db.execute("""SELECT 1 FROM devices
+    row = db.execute(
+        """SELECT 1 FROM devices
            WHERE first_seen >= ? AND hostname = ? AND vendor = ?
-           LIMIT 1""", (now - 24 * 60 * 60, hostname, vendor)).fetchone()
+           LIMIT 1""",
+        (now - 24 * 60 * 60, hostname, vendor),
+    ).fetchone()
     return row is not None
 
 
@@ -284,7 +292,9 @@ def scan_once(db: sqlite3.Connection, subnet: str | None, oui_path: Path | None)
     if active:
         previous_run = db.execute("SELECT id FROM runs WHERE active_discovery = 1 ORDER BY id DESC LIMIT 1").fetchone()
         if previous_run:
-            previous_macs = {row["mac"] for row in db.execute("SELECT mac FROM sightings WHERE run_id = ?", (previous_run["id"],))}
+            previous_macs = {
+                row["mac"] for row in db.execute("SELECT mac FROM sightings WHERE run_id = ?", (previous_run["id"],))
+            }
 
     cursor = db.execute("INSERT INTO runs(observed_at, active_discovery) VALUES (?, ?)", (now, int(active)))
     run_id = cursor.lastrowid
@@ -298,9 +308,12 @@ def scan_once(db: sqlite3.Connection, subnet: str | None, oui_path: Path | None)
 
         old = db.execute("SELECT * FROM devices WHERE mac = ?", (mac,)).fetchone()
         if old is None:
-            db.execute("""INSERT INTO devices
+            db.execute(
+                """INSERT INTO devices
                    (mac, first_seen, last_seen, current_ip, hostname, names_json, vendor, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'present')""", (mac, now, now, current_ip, hostname, json.dumps(names), vendor))
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'present')""",
+                (mac, now, now, current_ip, hostname, json.dumps(names), vendor),
+            )
             if not likely_randomized_duplicate(db, hostname, vendor, now):
                 add_event(db, now, "new_device", mac, current_ip, hostname)
         else:
@@ -308,12 +321,18 @@ def scan_once(db: sqlite3.Connection, subnet: str | None, oui_path: Path | None)
             new_names = set(names)
             if hostname and old["hostname"] and hostname != old["hostname"]:
                 add_event(db, now, "hostname_changed", mac, current_ip, f"{old['hostname']} -> {hostname}")
-            db.execute("""UPDATE devices
+            db.execute(
+                """UPDATE devices
                    SET last_seen = ?, current_ip = ?, hostname = ?,
                        names_json = ?, vendor = COALESCE(?, vendor), status = 'present'
-                   WHERE mac = ?""", (now, current_ip, hostname or old["hostname"], json.dumps(sorted(old_names | new_names)), vendor, mac))
+                   WHERE mac = ?""",
+                (now, current_ip, hostname or old["hostname"], json.dumps(sorted(old_names | new_names)), vendor, mac),
+            )
 
-        db.execute("INSERT INTO sightings(run_id, mac, ips_json, hostname) VALUES (?, ?, ?, ?)", (run_id, mac, json.dumps(ips), hostname))
+        db.execute(
+            "INSERT INTO sightings(run_id, mac, ips_json, hostname) VALUES (?, ?, ?, ?)",
+            (run_id, mac, json.dumps(ips), hostname),
+        )
 
     # Departures are only inferred when this and the prior comparison run used
     # active discovery. Passive neighbor tables are incomplete by nature.
@@ -322,12 +341,20 @@ def scan_once(db: sqlite3.Connection, subnet: str | None, oui_path: Path | None)
             row = db.execute("SELECT current_ip, status FROM devices WHERE mac = ?", (missing_mac,)).fetchone()
             if row and row["status"] != "departed":
                 db.execute("UPDATE devices SET status = 'departed' WHERE mac = ?", (missing_mac,))
-                add_event(db, now, "departed", missing_mac, row["current_ip"], "Not present in the latest active discovery")
+                add_event(
+                    db, now, "departed", missing_mac, row["current_ip"], "Not present in the latest active discovery"
+                )
 
     db.commit()
-    print(f"Observed {len(grouped)} device(s)" + (" using active host discovery." if active else " from the neighbor table."))
+    print(
+        f"Observed {len(grouped)} device(s)"
+        + (" using active host discovery." if active else " from the neighbor table.")
+    )
     if not active:
-        print("Note: neighbor-table observations may be incomplete; use " "--local-subnet for bounded active discovery and departure tracking.")
+        print(
+            "Note: neighbor-table observations may be incomplete; use "
+            "--local-subnet for bounded active discovery and departure tracking."
+        )
 
 
 def parse_duration(value: str) -> float:
@@ -357,7 +384,13 @@ def cmd_devices(db: sqlite3.Connection) -> None:
 
     print(f"{'STATUS':10} {'IP':39} {'MAC':17} {'HOSTNAME':25} VENDOR")
     for row in rows:
-        print(f"{row['status'][:10]:10} " f"{(row['current_ip'] or '-')[:39]:39} " f"{row['mac']:17} " f"{(row['hostname'] or '-')[:25]:25} " f"{row['vendor'] or '-'}")
+        print(
+            f"{row['status'][:10]:10} "
+            f"{(row['current_ip'] or '-')[:39]:39} "
+            f"{row['mac']:17} "
+            f"{(row['hostname'] or '-')[:25]:25} "
+            f"{row['vendor'] or '-'}"
+        )
         print(f"  first_seen={format_time(row['first_seen'])} last_seen={format_time(row['last_seen'])}")
 
 
@@ -377,7 +410,9 @@ def cmd_diff(db: sqlite3.Connection, since: float, only: str | None = None) -> N
         print("No matching events.")
         return
     for row in rows:
-        label = {"new_device": "new device", "departed": "departed", "hostname_changed": "hostname changed"}.get(row["kind"], row["kind"])
+        label = {"new_device": "new device", "departed": "departed", "hostname_changed": "hostname changed"}.get(
+            row["kind"], row["kind"]
+        )
         detail = f" — {row['detail']}" if row["detail"] else ""
         print(f"{format_time(row['observed_at'])}  {label}: {row['ip'] or '-'} {row['mac']}{detail}")
 
@@ -418,7 +453,15 @@ def cmd_watch(db: sqlite3.Connection, interval: float, subnet: str | None, oui_p
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="lan-scan", description=("Track devices observed on your LAN. Active discovery is allowed " "only when --local-subnet exactly matches a subnet assigned to a " "local interface; this avoids scanning networks you do not own " "or administer. No port scanning is performed."))
+    parser = argparse.ArgumentParser(
+        prog="lan-scan",
+        description=(
+            "Track devices observed on your LAN. Active discovery is allowed "
+            "only when --local-subnet exactly matches a subnet assigned to a "
+            "local interface; this avoids scanning networks you do not own "
+            "or administer. No port scanning is performed."
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(command: argparse.ArgumentParser) -> None:

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 
-# fmt: off
+
 
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}
 IGNORED_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", "site", "build", "dist"}

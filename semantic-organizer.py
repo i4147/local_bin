@@ -21,7 +21,9 @@ Examples:
 from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from datetime import datetime, timezone
+from fnmatch import translate
 import hashlib
 import html.parser
 import json
@@ -39,8 +41,98 @@ import unicodedata
 from xml.etree import ElementTree as ET
 import zipfile
 
+from PIL import ExifTags, Image
+from pypdf import PdfReader
 
-# fmt: off
+
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 VERSION: int = 1
 TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
@@ -146,8 +238,6 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
     if suffix == ".pdf":
         text = ""
         try:
-            from pypdf import PdfReader  # type: ignore[import-not-found]
-
             reader = PdfReader(str(path), strict=False)
             if not reader.is_encrypted and reader.pages:
                 page_text = reader.pages[0].extract_text() or ""
@@ -164,7 +254,11 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
 
         # OCR is only attempted when explicitly requested.
         try:
-            with subprocess.Popen(["pdftoppm", "-f", "1", "-l", str(max_ocr_pages), "-png", "-scale-to", "1600", str(path), "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            with subprocess.Popen(
+                ["pdftoppm", "-f", "1", "-l", str(max_ocr_pages), "-png", "-scale-to", "1600", str(path), "-"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as proc:
                 image_data, _ = proc.communicate(timeout=90)
             if proc.returncode != 0 or not image_data:
                 return ""
@@ -177,8 +271,6 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
     if suffix in {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}:
         parts: list[str] = []
         try:
-            from PIL import ExifTags, Image  # type: ignore[import-not-found]
-
             with Image.open(path) as image:
                 exif = image.getexif()
                 for key, value in exif.items():
@@ -193,7 +285,9 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
 
         if ocr:
             try:
-                result = subprocess.run(["tesseract", str(path), "stdout"], check=False, capture_output=True, text=True, timeout=60)
+                result = subprocess.run(
+                    ["tesseract", str(path), "stdout"], check=False, capture_output=True, text=True, timeout=60
+                )
                 if result.returncode == 0:
                     parts.append(result.stdout)
             except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -275,7 +369,13 @@ def walk_files(root: Path) -> list[Path]:
     result: list[Path] = []
     for current, dirs, names in os.walk(root, followlinks=False):
         current_path = Path(current)
-        dirs[:] = [name for name in dirs if name != ".git" and not (current_path / name).is_symlink() and (current_path / name).resolve() != STATE_DIR.resolve()]
+        dirs[:] = [
+            name
+            for name in dirs
+            if name != ".git"
+            and not (current_path / name).is_symlink()
+            and (current_path / name).resolve() != STATE_DIR.resolve()
+        ]
         for name in sorted(names):
             path = current_path / name
             try:
@@ -311,7 +411,9 @@ def cmd_train(args: argparse.Namespace) -> int:
     candidates: list[tuple[Path, str]] = []
     for path in all_files:
         rel = Path(safe_rel(path, root))
-        label = next((folder for folder in folders if rel.as_posix() == folder or rel.as_posix().startswith(folder + "/")), None)
+        label = next(
+            (folder for folder in folders if rel.as_posix() == folder or rel.as_posix().startswith(folder + "/")), None
+        )
         if label:
             candidates.append((path, label))
 
@@ -338,7 +440,13 @@ def cmd_train(args: argparse.Namespace) -> int:
             if not counts:
                 continue
             document_frequency.update(counts.keys())
-            records.append({"path": safe_rel(path, root), "folder": label, "hash": digest, "counts": dict(counts), "snippet": " ".join(text.split())[:220]})
+            records.append({
+                "path": safe_rel(path, root),
+                "folder": label,
+                "hash": digest,
+                "counts": dict(counts),
+                "snippet": " ".join(text.split())[:220],
+            })
         except (OSError, ValueError) as exc:
             say(f"skip {path}: {exc}")
 
@@ -354,7 +462,15 @@ def cmd_train(args: argparse.Namespace) -> int:
         record["vector"] = vectorize(counts, idf)
         exemplars.append(record)
 
-    model = {"version": VERSION, "created_at": utc_now(), "root": str(root), "folders": folders, "idf": idf, "exemplars": exemplars, "method": "local-tfidf-cosine"}
+    model = {
+        "version": VERSION,
+        "created_at": utc_now(),
+        "root": str(root),
+        "folders": folders,
+        "idf": idf,
+        "exemplars": exemplars,
+        "method": "local-tfidf-cosine",
+    }
     save_json(STATE_DIR / "model.json", model)
     totals = Counter(item["folder"] for item in exemplars)
     say(f"Trained on {len(exemplars)} text exemplars. Model: {STATE_DIR / 'model.json'}")
@@ -385,7 +501,11 @@ def classify(vector: dict[str, float], model: dict[str, Any]) -> tuple[str | Non
     best_folder, best_score = scores[0]
     second_score = scores[1][1] if len(scores) > 1 else 0.0
     best_exemplar = nearest[best_folder][1]
-    evidence = {"path": best_exemplar["path"], "similarity": round(nearest[best_folder][0], 4), "snippet": best_exemplar.get("snippet", "")}
+    evidence = {
+        "path": best_exemplar["path"],
+        "similarity": round(nearest[best_folder][0], 4),
+        "snippet": best_exemplar.get("snippet", ""),
+    }
     return best_folder, best_score, best_score - second_score, evidence
 
 
@@ -461,13 +581,32 @@ def cmd_plan(args: argparse.Namespace) -> int:
                 destination = None
                 status = "UNSURE"
                 unsure += 1
-            plans.append({"source": rel, "destination": destination, "hash": digest, "status": status, "folder": folder, "confidence": round(score, 4), "margin": round(margin, 4), "evidence": evidence, "sample": " ".join(text.split())[:220]})
+            plans.append({
+                "source": rel,
+                "destination": destination,
+                "hash": digest,
+                "status": status,
+                "folder": folder,
+                "confidence": round(score, 4),
+                "margin": round(margin, 4),
+                "evidence": evidence,
+                "sample": " ".join(text.split())[:220],
+            })
         except (OSError, ValueError) as exc:
             say(f"could not process {path}: {exc}")
 
     plan_id = datetime.now().strftime("plan-%Y%m%d-%H%M%S")
     plan_path = Path(args.output).expanduser() if args.output else STATE_DIR / "plans" / f"{plan_id}.json"
-    plan_data = {"version": VERSION, "created_at": utc_now(), "root": str(root), "operation": "copy" if not args.move else "move", "threshold": args.threshold, "margin_threshold": args.margin, "model_created_at": model["created_at"], "items": plans}
+    plan_data = {
+        "version": VERSION,
+        "created_at": utc_now(),
+        "root": str(root),
+        "operation": "copy" if not args.move else "move",
+        "threshold": args.threshold,
+        "margin_threshold": args.margin,
+        "model_created_at": model["created_at"],
+        "items": plans,
+    }
     save_json(plan_path, plan_data)
 
     assigned: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -540,7 +679,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
             else:
                 shutil.copy2(source, destination)
 
-            journal["entries"].append({"source": item["source"], "destination": item["destination"], "operation": operation, "hash": item["hash"]})
+            journal["entries"].append({
+                "source": item["source"],
+                "destination": item["destination"],
+                "operation": operation,
+                "hash": item["hash"],
+            })
             save_json(journal_path, journal)
             changed += 1
             say(f"{operation}: {item['source']} → {item['destination']}")
@@ -612,7 +756,7 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
 def cmd_review(_: argparse.Namespace) -> int:
     plans_dir = STATE_DIR / "plans"
-    paths = sorted(plans_dir.glob("plan-*.json")) if plans_dir.exists() else []
+    paths = sorted(_scandir_glob(plans_dir, "plan-*.json")) if plans_dir.exists() else []
     if not paths:
         print("No saved plans found.")
         return 0
@@ -638,13 +782,15 @@ def cmd_cache(args: argparse.Namespace) -> int:
             shutil.rmtree(cache_dir)
         print(f"Cleared extracted-text cache: {cache_dir}")
     else:
-        count = sum(1 for _ in cache_dir.glob("*.txt")) if cache_dir.exists() else 0
+        count = sum(1 for _ in _scandir_glob(cache_dir, "*.txt")) if cache_dir.exists() else 0
         print(f"{count} cached text file(s) in {cache_dir}.")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sortby-content", description="Classify files using local content and folder exemplars.")
+    parser = argparse.ArgumentParser(
+        prog="sortby-content", description="Classify files using local content and folder exemplars."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     train = sub.add_parser("train", help="learn exemplars from organized folders")

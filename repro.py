@@ -36,8 +36,6 @@ from typing import BinaryIO, Sequence
 import zipfile
 
 
-# fmt: off
-
 # Output is capped independently for stdout and stderr. The child process keeps
 # running after the cap is reached; excess bytes are drained but not retained.
 OUTPUT_LIMIT_BYTES: int = 1_048_576
@@ -46,18 +44,41 @@ ENV_VALUE_LIMIT_BYTES: int = 8_192
 MAX_ARCHIVE_REPORT_BYTES: int = 10 * 1024 * 1024
 GIT_TIMEOUT_SECONDS: float = 3.0
 
-DEPENDENCY_FILES: tuple[str, ...] = ("pyproject.toml", "requirements.txt", "requirements-dev.txt", "requirements-test.txt", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock", "pdm.lock", "setup.cfg", "setup.py", "tox.ini")
+DEPENDENCY_FILES: tuple[str, ...] = (
+    "pyproject.toml",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "requirements-test.txt",
+    "Pipfile",
+    "Pipfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "pdm.lock",
+    "setup.cfg",
+    "setup.py",
+    "tox.ini",
+)
 
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # Redact common assignment forms, bearer credentials, well-known token forms,
 # and private-key blocks. This is intentionally heuristic, not a guarantee.
-REDACTION_PATTERNS: tuple[re.Pattern[str], ...] = (re.compile(r"""(?ix)
+REDACTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""(?ix)
         (\b(?:api[_-]?key|access[_-]?key|client[_-]?secret|secret|token|
         password|passwd|pwd|credential|private[_-]?key)\b\s*[:=]\s*)
         (["']?)([^\s,;'"<>]+)
-        """), re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+"), re.compile(r"\b(AKIA)[A-Z0-9]{16}\b"), re.compile(r"\b(gh[pousr]_[A-Za-z0-9_]{20,})\b"), re.compile(r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"), re.compile(r"(?i)(https?://[^:/\s]+:)[^@/\s]+(@)"))
-SECRET_OPTION_RE = re.compile(r"(?i)(?:api[_-]?key|access[_-]?key|client[_-]?secret|secret|token|" r"password|passwd|pwd|credential|private[_-]?key)")
+        """),
+    re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"\b(AKIA)[A-Z0-9]{16}\b"),
+    re.compile(r"\b(gh[pousr]_[A-Za-z0-9_]{20,})\b"),
+    re.compile(r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"),
+    re.compile(r"(?i)(https?://[^:/\s]+:)[^@/\s]+(@)"),
+)
+SECRET_OPTION_RE = re.compile(
+    r"(?i)(?:api[_-]?key|access[_-]?key|client[_-]?secret|secret|token|"
+    r"password|passwd|pwd|credential|private[_-]?key)"
+)
 
 
 @dataclass(frozen=True)
@@ -155,19 +176,35 @@ def _capture_command(arguments: Sequence[str]) -> CommandResult:
     stderr_discarded = [0]
 
     try:
-        process = subprocess.Popen(list(arguments), stdin=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False)
+        process = subprocess.Popen(
+            list(arguments), stdin=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False
+        )
     except FileNotFoundError:
-        return CommandResult(127, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command executable was not found.", False)
+        return CommandResult(
+            127, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command executable was not found.", False
+        )
     except PermissionError:
-        return CommandResult(126, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command could not be started because permission was denied.", False)
+        return CommandResult(
+            126,
+            CapturedStream(b"", 0),
+            CapturedStream(b"", 0),
+            "Command could not be started because permission was denied.",
+            False,
+        )
     except OSError:
-        return CommandResult(126, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command could not be started.", False)
+        return CommandResult(
+            126, CapturedStream(b"", 0), CapturedStream(b"", 0), "Command could not be started.", False
+        )
 
     assert process.stdout is not None
     assert process.stderr is not None
 
-    stdout_thread = threading.Thread(target=_read_capped, args=(process.stdout, OUTPUT_LIMIT_BYTES, stdout_bytes, stdout_discarded), daemon=True)
-    stderr_thread = threading.Thread(target=_read_capped, args=(process.stderr, OUTPUT_LIMIT_BYTES, stderr_bytes, stderr_discarded), daemon=True)
+    stdout_thread = threading.Thread(
+        target=_read_capped, args=(process.stdout, OUTPUT_LIMIT_BYTES, stdout_bytes, stdout_discarded), daemon=True
+    )
+    stderr_thread = threading.Thread(
+        target=_read_capped, args=(process.stderr, OUTPUT_LIMIT_BYTES, stderr_bytes, stderr_discarded), daemon=True
+    )
     stdout_thread.start()
     stderr_thread.start()
 
@@ -197,7 +234,13 @@ def _capture_command(arguments: Sequence[str]) -> CommandResult:
     else:
         result_code = return_code
 
-    return CommandResult(result_code, CapturedStream(bytes(stdout_bytes), stdout_discarded[0]), CapturedStream(bytes(stderr_bytes), stderr_discarded[0]), None, interrupted)
+    return CommandResult(
+        result_code,
+        CapturedStream(bytes(stdout_bytes), stdout_discarded[0]),
+        CapturedStream(bytes(stderr_bytes), stderr_discarded[0]),
+        None,
+        interrupted,
+    )
 
 
 def _decode(data: bytes, redact: bool) -> str:
@@ -215,7 +258,10 @@ def _fenced(text: str) -> str:
 def _stream_section(name: str, captured: CapturedStream, redact: bool) -> str:
     text = _decode(captured.data, redact)
     if captured.discarded_bytes:
-        text += (f"\n[repro truncated {captured.discarded_bytes} additional bytes; " f"the per-stream capture limit is {OUTPUT_LIMIT_BYTES} bytes.]\n")
+        text += (
+            f"\n[repro truncated {captured.discarded_bytes} additional bytes; "
+            f"the per-stream capture limit is {OUTPUT_LIMIT_BYTES} bytes.]\n"
+        )
     return f"## {name}\n\n{_fenced(text)}\n"
 
 
@@ -226,7 +272,16 @@ def _git_context(cwd: Path) -> str:
 
     for command in commands:
         try:
-            completed = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=GIT_TIMEOUT_SECONDS, shell=False)
+            completed = subprocess.run(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=GIT_TIMEOUT_SECONDS,
+                shell=False,
+            )
         except (OSError, subprocess.TimeoutExpired):
             continue
 
@@ -236,13 +291,26 @@ def _git_context(cwd: Path) -> str:
             details.append(f"- **{label}:** `{redact_text(value)}`")
 
     try:
-        status = subprocess.run(("git", "status", "--porcelain", "--untracked-files=no"), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=GIT_TIMEOUT_SECONDS, shell=False)
+        status = subprocess.run(
+            ("git", "status", "--porcelain", "--untracked-files=no"),
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=GIT_TIMEOUT_SECONDS,
+            shell=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         status = None
 
     if status is not None and status.returncode == 0:
         dirty = bool(status.stdout.strip())
-        details.append("- **Tracked working-tree status:** changes detected" if dirty else "- **Tracked working-tree status:** clean")
+        details.append(
+            "- **Tracked working-tree status:** changes detected"
+            if dirty
+            else "- **Tracked working-tree status:** clean"
+        )
         details.append("- Untracked files are not included in this status.")
 
     return "\n".join(details) if details else "Unavailable (Git not found or not a repository)."
@@ -291,14 +359,55 @@ def _environment_context(keys: Sequence[str], redact: bool) -> str:
     return "\n".join(entries)
 
 
-def _build_report(arguments: Sequence[str], result: CommandResult, started_at: datetime, elapsed_seconds: float, include_env: Sequence[str], redact: bool) -> str:
+def _build_report(
+    arguments: Sequence[str],
+    result: CommandResult,
+    started_at: datetime,
+    elapsed_seconds: float,
+    include_env: Sequence[str],
+    redact: bool,
+) -> str:
     """Build the complete Markdown report."""
     cwd = Path.cwd()
     safe_arguments = redact_arguments(arguments, enabled=redact)
     rendered_argv = json.dumps(safe_arguments, ensure_ascii=False, indent=2)
     rendered_command = shlex.join(safe_arguments)
 
-    sections = ["# Local command reproduction report", "", "> **Review this report before sharing.** It may contain sensitive information.", "> `--no-redact` disables automatic redaction; use it only when appropriate.", "", "## Command", "", f"Argument list:\n\n{_fenced(rendered_argv)}", f"Safely rendered command:\n\n{_fenced(rendered_command)}", "", "## Run", "", f"- **Started:** {started_at.isoformat()}", f"- **Elapsed:** {elapsed_seconds:.3f} seconds", f"- **Result code:** {result.result_code}", f"- **Python:** {redact_text(sys.version.split()[0], redact)}", f"- **Platform:** {redact_text(platform.platform(), redact)}", f"- **Working directory:**\n\n{_fenced(str(cwd))}", "", "## Git", "", _git_context(cwd), "", "## Selected environment variables", "", _environment_context(include_env, redact), "", "## Dependency files", "", _dependency_context(cwd, redact), "", _stream_section("Standard output", result.stdout, redact), _stream_section("Standard error", result.stderr, redact)]
+    sections = [
+        "# Local command reproduction report",
+        "",
+        "> **Review this report before sharing.** It may contain sensitive information.",
+        "> `--no-redact` disables automatic redaction; use it only when appropriate.",
+        "",
+        "## Command",
+        "",
+        f"Argument list:\n\n{_fenced(rendered_argv)}",
+        f"Safely rendered command:\n\n{_fenced(rendered_command)}",
+        "",
+        "## Run",
+        "",
+        f"- **Started:** {started_at.isoformat()}",
+        f"- **Elapsed:** {elapsed_seconds:.3f} seconds",
+        f"- **Result code:** {result.result_code}",
+        f"- **Python:** {redact_text(sys.version.split()[0], redact)}",
+        f"- **Platform:** {redact_text(platform.platform(), redact)}",
+        f"- **Working directory:**\n\n{_fenced(str(cwd))}",
+        "",
+        "## Git",
+        "",
+        _git_context(cwd),
+        "",
+        "## Selected environment variables",
+        "",
+        _environment_context(include_env, redact),
+        "",
+        "## Dependency files",
+        "",
+        _dependency_context(cwd, redact),
+        "",
+        _stream_section("Standard output", result.stdout, redact),
+        _stream_section("Standard error", result.stderr, redact),
+    ]
 
     if result.launch_error:
         sections.extend(["## Launch note", "", redact_text(result.launch_error, redact), ""])
@@ -386,7 +495,9 @@ def run_command(args: argparse.Namespace) -> int:
         print(f"repro: {error}", file=sys.stderr)
         return 2
 
-    output = (Path(args.output) if args.output else Path("repro-report.zip" if args.format == "zip" else "repro-report.md"))
+    output = (
+        Path(args.output) if args.output else Path("repro-report.zip" if args.format == "zip" else "repro-report.md")
+    )
     started_at = datetime.now(timezone.utc)
     start_clock = time.monotonic()
     result = _capture_command(command)
@@ -446,15 +557,33 @@ def inspect_archive(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the command-line parser and document its supported options."""
-    parser = argparse.ArgumentParser(prog="repro", description="Create a redacted Markdown or ZIP report from a local command run.", epilog=("Exit codes: 0 on success; 1–125 preserve the child's code; " "126 means the command could not start; 127 means not found; " "128+N means signal N; 130 means interrupted; 2 means repro error."))
+    parser = argparse.ArgumentParser(
+        prog="repro",
+        description="Create a redacted Markdown or ZIP report from a local command run.",
+        epilog=(
+            "Exit codes: 0 on success; 1–125 preserve the child's code; "
+            "126 means the command could not start; 127 means not found; "
+            "128+N means signal N; 130 means interrupted; 2 means repro error."
+        ),
+    )
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
     run_parser = subparsers.add_parser("run", help="run a command and create a report")
     run_parser.add_argument("-o", "--output", help="report path (default: repro-report.md/.zip)")
-    run_parser.add_argument("-f", "--format", choices=("markdown", "zip"), default="markdown", help="report format (default: markdown)")
+    run_parser.add_argument(
+        "-f", "--format", choices=("markdown", "zip"), default="markdown", help="report format (default: markdown)"
+    )
     run_parser.add_argument("-F", "--force", action="store_true", help="allow overwriting the output")
-    run_parser.add_argument("-i", "--include-env", default="", metavar="KEY1,KEY2", help="include only these environment variables (values are still redacted)")
-    run_parser.add_argument("-n", "--no-redact", action="store_true", help="disable automatic secret redaction (explicit privacy opt-out)")
+    run_parser.add_argument(
+        "-i",
+        "--include-env",
+        default="",
+        metavar="KEY1,KEY2",
+        help="include only these environment variables (values are still redacted)",
+    )
+    run_parser.add_argument(
+        "-n", "--no-redact", action="store_true", help="disable automatic secret redaction (explicit privacy opt-out)"
+    )
     run_parser.add_argument("command", nargs=argparse.REMAINDER, help="command and arguments; place them after `--`")
     run_parser.set_defaults(handler=run_command)
 

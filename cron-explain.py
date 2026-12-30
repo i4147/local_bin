@@ -17,10 +17,13 @@ Examples:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import datetime as dt
+from fnmatch import translate
 import itertools
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -30,13 +33,121 @@ import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 UTC = dt.timezone.utc
 
-MONTHS: dict[str, int] = {"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
+MONTHS: dict[str, int] = {
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
+}
 WEEKDAYS: dict[str, int] = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
-MACROS: dict[str, str] = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1 * *", "@weekly": "0 0 * * 0", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@hourly": "0 * * * *"}
+MACROS: dict[str, str] = {
+    "@yearly": "0 0 1 1 *",
+    "@annually": "0 0 1 1 *",
+    "@monthly": "0 0 1 * *",
+    "@weekly": "0 0 * * 0",
+    "@daily": "0 0 * * *",
+    "@midnight": "0 0 * * *",
+    "@hourly": "0 * * * *",
+}
 
 
 @dataclass
@@ -82,7 +193,9 @@ def _number(text: str, names: dict[str, int]) -> int:
     return int(text)
 
 
-def _parse_field(text: str, low: int, high: int, names: dict[str, int] | None = None, sunday: bool = False) -> CronField:
+def _parse_field(
+    text: str, low: int, high: int, names: dict[str, int] | None = None, sunday: bool = False
+) -> CronField:
     names = names or {}
     text = text.upper()
     wildcard = text.startswith("*")
@@ -124,7 +237,15 @@ def _parse_field(text: str, low: int, high: int, names: dict[str, int] | None = 
     return CronField(values, wildcard)
 
 
-def parse_schedule(expression: str, *, source: str = "<command line>", line: int | None = None, user: str | None = None, command: str = "", timezone: str | None = None) -> CronSpec:
+def parse_schedule(
+    expression: str,
+    *,
+    source: str = "<command line>",
+    line: int | None = None,
+    user: str | None = None,
+    command: str = "",
+    timezone: str | None = None,
+) -> CronSpec:
     expression = expression.strip()
     lowered = expression.lower()
     if lowered in MACROS:
@@ -137,7 +258,13 @@ def parse_schedule(expression: str, *, source: str = "<command line>", line: int
         msg = "expected a five-field cron expression (or supported @macro)"
         raise ValueError(msg)
 
-    fields = [_parse_field(parts[0], 0, 59), _parse_field(parts[1], 0, 23), _parse_field(parts[2], 1, 31), _parse_field(parts[3], 1, 12, MONTHS), _parse_field(parts[4], 0, 7, WEEKDAYS, sunday=True)]
+    fields = [
+        _parse_field(parts[0], 0, 59),
+        _parse_field(parts[1], 0, 23),
+        _parse_field(parts[2], 1, 31),
+        _parse_field(parts[3], 1, 12, MONTHS),
+        _parse_field(parts[4], 0, 7, WEEKDAYS, sunday=True),
+    ]
     return CronSpec(expression, fields, user, command, source, line, timezone)
 
 
@@ -184,7 +311,10 @@ def _resolve_wall_time(wall: dt.datetime, zone: ZoneInfo) -> list[Run]:
     if len(instants) == 1:
         return [Run(instants[0], "normal")]
     if len(instants) == 2:
-        return [Run(instants[0], "duplicated", "Ambiguous local time; first occurrence."), Run(instants[1], "duplicated", "Ambiguous local time; second occurrence.")]
+        return [
+            Run(instants[0], "duplicated", "Ambiguous local time; first occurrence."),
+            Run(instants[1], "duplicated", "Ambiguous local time; second occurrence."),
+        ]
 
     # A nonexistent wall time in a DST gap. Find the first valid wall minute
     # after it. Cron implementations differ; the note deliberately identifies
@@ -193,11 +323,27 @@ def _resolve_wall_time(wall: dt.datetime, zone: ZoneInfo) -> list[Run]:
         shifted_wall = wall + dt.timedelta(minutes=offset)
         shifted = _valid_instants(shifted_wall, zone)
         if shifted:
-            return [Run(shifted[0], "shifted", "DST gap: this wall time does not exist. Vixie cron commonly " "runs the job once after the clock jump; systemd OnCalendar " "does not use this catch-up rule. Daemon behavior can vary.")]
+            return [
+                Run(
+                    shifted[0],
+                    "shifted",
+                    "DST gap: this wall time does not exist. Vixie cron commonly "
+                    "runs the job once after the clock jump; systemd OnCalendar "
+                    "does not use this catch-up rule. Daemon behavior can vary.",
+                )
+            ]
     return []
 
 
-def calculate_runs(spec: CronSpec, zone: ZoneInfo, *, count: int = 5, after: dt.datetime | None = None, start_date: dt.date | None = None, end_date: dt.date | None = None) -> list[Run]:
+def calculate_runs(
+    spec: CronSpec,
+    zone: ZoneInfo,
+    *,
+    count: int = 5,
+    after: dt.datetime | None = None,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+) -> list[Run]:
     if spec.is_reboot:
         return []
     if after is not None:
@@ -337,7 +483,9 @@ def _parse_cron_line(raw: str, source: str, line_number: int, env: dict[str, str
         user, rest = rest[0], rest[1:]
     command = " ".join(rest)
 
-    spec = parse_schedule(schedule, source=source, line=line_number, user=user, command=command, timezone=env.get("CRON_TZ"))
+    spec = parse_schedule(
+        schedule, source=source, line=line_number, user=user, command=command, timezone=env.get("CRON_TZ")
+    )
     if "%" in command:
         spec.unsupported.append("Command contains '%'; cron treats unescaped percent signs specially.")
     if env.get("MAILTO"):
@@ -395,14 +543,13 @@ def discover_sources() -> tuple[list[Path], list[str]]:
 
     paths: list[Path] = []
     warnings: list[str] = []
-    for candidate in [Path("/etc/crontab"), *sorted(Path("/etc/cron.d").glob("*"))]:
+    for candidate in [Path("/etc/crontab"), *sorted(_scandir_glob(Path("/etc/cron.d"), "*"))]:
         if candidate.is_file():
             paths.append(candidate)
 
     try:
         result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=5, check=False)
         if result.returncode == 0 and result.stdout.strip():
-
             handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".cron", delete=False)
             handle.write(result.stdout)
             handle.close()
@@ -414,13 +561,15 @@ def discover_sources() -> tuple[list[Path], list[str]]:
 
     workflow_dir = Path(".github/workflows")
     if workflow_dir.is_dir():
-        paths.extend(sorted(workflow_dir.glob("*.y*ml")))
+        paths.extend(sorted(_scandir_glob(workflow_dir, "*.y*ml")))
     return paths, warnings
 
 
 def _idempotency_warning(command: str) -> bool:
 
-    return bool(re.search(r">>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST", command, re.IGNORECASE))
+    return bool(
+        re.search(r">>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST", command, re.IGNORECASE)
+    )
 
 
 def _spec_result(spec: CronSpec, zone: ZoneInfo, count: int, start: dt.date | None, end: dt.date | None) -> dict:
@@ -433,17 +582,30 @@ def _spec_result(spec: CronSpec, zone: ZoneInfo, count: int, start: dt.date | No
             if message not in warnings:
                 warnings.append(message)
             if _idempotency_warning(spec.command):
-                heuristic = ("Possible non-idempotent command detected (heuristic: redirection, rm, mail, or POST-like command).")
+                heuristic = (
+                    "Possible non-idempotent command detected (heuristic: redirection, rm, mail, or POST-like command)."
+                )
                 if heuristic not in warnings:
                     warnings.append(heuristic)
         elif run.kind == "shifted":
             message = f"Scheduled wall time falls in a DST gap near {run.at.date().isoformat()}."
             if message not in warnings:
                 warnings.append(message)
-    return {"source": spec.source, "line": spec.line, "user": spec.user, "schedule": spec.schedule, "description": explain(spec), "timezone": spec.timezone or zone.key, "runs": [run.as_dict() for run in runs], "warnings": warnings}
+    return {
+        "source": spec.source,
+        "line": spec.line,
+        "user": spec.user,
+        "schedule": spec.schedule,
+        "description": explain(spec),
+        "timezone": spec.timezone or zone.key,
+        "runs": [run.as_dict() for run in runs],
+        "warnings": warnings,
+    }
 
 
-def find_overlaps(specs: list[CronSpec], zone: ZoneInfo, start: dt.date, days: int, minimum: dt.timedelta) -> list[dict]:
+def find_overlaps(
+    specs: list[CronSpec], zone: ZoneInfo, start: dt.date, days: int, minimum: dt.timedelta
+) -> list[dict]:
     """Find overlaps only where both entries declare '# duration=...'.
 
     Put a duration marker in a command, e.g.:
@@ -465,7 +627,12 @@ def find_overlaps(specs: list[CronSpec], zone: ZoneInfo, start: dt.date, days: i
                 continue
             overlap = min(left_end, right_end) - max(left_start, right_start)
             if overlap >= minimum and overlap > dt.timedelta(0):
-                results.append({"first": f"{left.source}:{left.line}", "second": f"{right.source}:{right.line}", "overlap_start": max(left_start, right_start).isoformat(), "overlap_duration_seconds": int(overlap.total_seconds())})
+                results.append({
+                    "first": f"{left.source}:{left.line}",
+                    "second": f"{right.source}:{right.line}",
+                    "overlap_start": max(left_start, right_start).isoformat(),
+                    "overlap_duration_seconds": int(overlap.total_seconds()),
+                })
     return results
 
 
@@ -480,14 +647,18 @@ def _parse_window(text: str) -> tuple[dt.date, dt.date]:
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(prog="cron-explain", description="Explain cron expressions and calculate timezone-aware runs.")
+    parser = argparse.ArgumentParser(
+        prog="cron-explain", description="Explain cron expressions and calculate timezone-aware runs."
+    )
     parser.add_argument("expression", nargs="*", help="five-field cron expression or @macro")
     parser.add_argument("-f", "--file", action="append", type=Path, help="cron file to inspect (repeatable)")
     parser.add_argument("-t", "--tz", default="UTC", help="IANA timezone (default: UTC)")
     parser.add_argument("-n", "--next", type=int, default=5, dest="count", help="number of upcoming runs")
     parser.add_argument("-a", "--after", help="calculate runs after an ISO datetime")
     parser.add_argument("-w", "--window", help="inclusive date window: YYYY-MM-DD:YYYY-MM-DD")
-    parser.add_argument("-e", "--explain-missed", action="store_true", help="include scheduled wall times that fall into DST gaps")
+    parser.add_argument(
+        "-e", "--explain-missed", action="store_true", help="include scheduled wall times that fall into DST gaps"
+    )
     parser.add_argument("-d", "--dst-warnings", action="store_true", help="include DST findings")
     parser.add_argument("-o", "--overlaps", action="store_true", help="check overlapping declared-duration jobs")
     parser.add_argument("-m", "--min-duration", default="0s", help="minimum overlap to report (default: 0s)")
@@ -557,14 +728,30 @@ def main(argv: list[str] | None = None) -> int:
     overlap_results = []
     if args.overlaps:
         overlap_start = start or dt.datetime.now(zone).date()
-        overlap_results = find_overlaps(specs, zone, overlap_start, max(1, ((end - start).days + 1) if start and end else 30), minimum)
+        overlap_results = find_overlaps(
+            specs, zone, overlap_start, max(1, ((end - start).days + 1) if start and end else 30), minimum
+        )
         if any(spec.duration is None for spec in specs):
             warnings.append("Overlap analysis skips entries without a '# duration=...'-marked command.")
 
-    all_warnings = warnings + [f"{entry['source']}{':' + str(entry['line']) if entry['line'] else ''}: {warning}" for entry in entries for warning in entry["warnings"]]
+    all_warnings = warnings + [
+        f"{entry['source']}{':' + str(entry['line']) if entry['line'] else ''}: {warning}"
+        for entry in entries
+        for warning in entry["warnings"]
+    ]
 
     if args.json:
-        print(json.dumps({"timezone": args.tz, "entries": entries, "overlaps": overlap_results if args.overlaps else None, "warnings": all_warnings}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "timezone": args.tz,
+                    "entries": entries,
+                    "overlaps": overlap_results if args.overlaps else None,
+                    "warnings": all_warnings,
+                },
+                indent=2,
+            )
+        )
     else:
         for entry in entries:
             location = entry["source"]
@@ -582,7 +769,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.overlaps:
             if overlap_results:
                 for overlap in overlap_results:
-                    print(f"overlap: {overlap['first']} + {overlap['second']} " f"for {overlap['overlap_duration_seconds']}s " f"from {overlap['overlap_start']}")
+                    print(
+                        f"overlap: {overlap['first']} + {overlap['second']} "
+                        f"for {overlap['overlap_duration_seconds']}s "
+                        f"from {overlap['overlap_start']}"
+                    )
             else:
                 print("No qualifying overlaps found.")
         for warning in warnings:

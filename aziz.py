@@ -8,6 +8,7 @@ import builtins
 import configparser
 from dataclasses import dataclass, field
 import fnmatch
+from fnmatch import translate
 import importlib.util
 import json
 import keyword
@@ -26,7 +27,94 @@ from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 __version__: str = "1.1.0"
 
@@ -103,13 +191,48 @@ class Package:
         return bool(f and f.is_package)
 
 
-SKIP_DIRS: set[str] = {"__pycache__", ".git", ".hg", ".svn", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".venv", "venv", "node_modules", ".eggs", "build", "dist", ".ipynb_checkpoints"}
+SKIP_DIRS: set[str] = {
+    "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".eggs",
+    "build",
+    "dist",
+    ".ipynb_checkpoints",
+}
 SKIP_SUFFIXES: set[str] = {".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll"}
-NON_PACKAGE_DIRS: set[str] = {"tests", "test", "docs", "doc", "examples", "example", "benchmarks", "scripts", "tools", "ci", "ci_tools"}
+NON_PACKAGE_DIRS: set[str] = {
+    "tests",
+    "test",
+    "docs",
+    "doc",
+    "examples",
+    "example",
+    "benchmarks",
+    "scripts",
+    "tools",
+    "ci",
+    "ci_tools",
+}
 PYTHON_SUFFIXES: set[str] = {".py"}
 
 
-def discover_package(target: Path, *, package_name: str | None = None, exclude_packages: Sequence[str] = (), include_data: bool = True, data_exclude: Sequence[str] = ()) -> Package:
+def discover_package(
+    target: Path,
+    *,
+    package_name: str | None = None,
+    exclude_packages: Sequence[str] = (),
+    include_data: bool = True,
+    data_exclude: Sequence[str] = (),
+) -> Package:
     target = target.resolve()
     if not target.exists():
         die(f"no such path: {target}")
@@ -130,12 +253,23 @@ def discover_package(target: Path, *, package_name: str | None = None, exclude_p
             roots.append(target / "src")
         candidates: list[Path] = []
         for base in roots:
-            candidates.extend(d for d in sorted(base.iterdir()) if d.is_dir() and (d / "__init__.py").exists() and d.name not in SKIP_DIRS and d.name not in NON_PACKAGE_DIRS)
-        modules = [f for f in sorted(target.iterdir()) if f.suffix == ".py" and f.name not in {"setup.py", "conftest.py"}]
+            candidates.extend(
+                d
+                for d in sorted(base.iterdir())
+                if d.is_dir()
+                and (d / "__init__.py").exists()
+                and d.name not in SKIP_DIRS
+                and d.name not in NON_PACKAGE_DIRS
+            )
+        modules = [
+            f for f in sorted(target.iterdir()) if f.suffix == ".py" and f.name not in {"setup.py", "conftest.py"}
+        ]
         if not candidates and len(modules) == 1 and not package_name:
             source = modules[0]
             pkg = Package(root=target, name=source.stem)
-            pkg.modules[source.stem] = SourceFile(module_name=source.stem, path=source, relpath=source.name, is_package=False, source=read_source(source))
+            pkg.modules[source.stem] = SourceFile(
+                module_name=source.stem, path=source, relpath=source.name, is_package=False, source=read_source(source)
+            )
             return pkg
         if package_name:
             match = [d for d in candidates if d.name == package_name]
@@ -147,13 +281,22 @@ def discover_package(target: Path, *, package_name: str | None = None, exclude_p
                     names = ", ".join(d.name for d in candidates) or "none"
                     die(f"{package_name!r} not found below {target} (packages found: {names})")
                 pkg = Package(root=target, name=package_name)
-                pkg.modules[package_name] = SourceFile(module_name=package_name, path=single[0], relpath=single[0].name, is_package=False, source=read_source(single[0]))
+                pkg.modules[package_name] = SourceFile(
+                    module_name=package_name,
+                    path=single[0],
+                    relpath=single[0].name,
+                    is_package=False,
+                    source=read_source(single[0]),
+                )
                 return pkg
         elif len(candidates) == 1:
             root, name = candidates[0], candidates[0].name
         elif not candidates:
             names = ", ".join(f.name for f in modules) or "nothing"
-            die(f"{target} does not contain a package (no __init__.py); " f"found: {names}. Pass --package-name to pick a module")
+            die(
+                f"{target} does not contain a package (no __init__.py); "
+                f"found: {names}. Pass --package-name to pick a module"
+            )
         else:
             names = ", ".join(str(d.relative_to(target)) for d in candidates)
             die(f"{target} contains several packages ({names}); pass --package-name or point at the package directory")
@@ -169,11 +312,24 @@ def discover_package(target: Path, *, package_name: str | None = None, exclude_p
     return pkg
 
 
-def _walk_package(pkg: Package, directory: Path, module_name: str, exclude_packages: Sequence[str], include_data: bool, data_exclude: Sequence[str]) -> None:
+def _walk_package(
+    pkg: Package,
+    directory: Path,
+    module_name: str,
+    exclude_packages: Sequence[str],
+    include_data: bool,
+    data_exclude: Sequence[str],
+) -> None:
     init = directory / "__init__.py"
     is_pkg = init.exists()
     if is_pkg:
-        pkg.modules[module_name] = SourceFile(module_name=module_name, path=init, relpath=init.relative_to(pkg.root).as_posix(), is_package=True, source=read_source(init))
+        pkg.modules[module_name] = SourceFile(
+            module_name=module_name,
+            path=init,
+            relpath=init.relative_to(pkg.root).as_posix(),
+            is_package=True,
+            source=read_source(init),
+        )
 
     files = sorted(p for p in directory.iterdir() if p.name not in SKIP_DIRS)
     for path in files:
@@ -187,10 +343,12 @@ def _walk_package(pkg: Package, directory: Path, module_name: str, exclude_packa
             if (path / "__init__.py").exists():
                 _walk_package(pkg, path, child_name, exclude_packages, include_data, data_exclude)
             else:
-                sub_files = [p for p in path.rglob("*") if p.is_file()]
+                sub_files = [p for p in _scandir_glob(path, "*", recursive=True) if p.is_file()]
                 has_py = any(p.suffix in PYTHON_SUFFIXES for p in sub_files)
                 if has_py:
-                    pkg.modules[child_name] = SourceFile(module_name=child_name, path=path, relpath=rel, is_package=True, is_data=False, source="")
+                    pkg.modules[child_name] = SourceFile(
+                        module_name=child_name, path=path, relpath=rel, is_package=True, is_data=False, source=""
+                    )
                     _walk_package(pkg, path, child_name, exclude_packages, include_data, data_exclude)
                 elif include_data and not _is_excluded(rel, data_exclude):
                     for p in sorted(sub_files):
@@ -199,14 +357,18 @@ def _walk_package(pkg: Package, directory: Path, module_name: str, exclude_packa
                         prel = p.relative_to(pkg.root).as_posix()
                         if _is_excluded(prel, data_exclude):
                             continue
-                        pkg.data[prel] = SourceFile(module_name=module_name, path=p, relpath=prel, is_package=False, is_data=True)
+                        pkg.data[prel] = SourceFile(
+                            module_name=module_name, path=p, relpath=prel, is_package=False, is_data=True
+                        )
         elif path.suffix in PYTHON_SUFFIXES:
             if path.name == "__init__.py":
                 continue
             child_name = f"{module_name}.{stem_of(path)}"
             if child_name in exclude_packages or path.stem in exclude_packages:
                 continue
-            pkg.modules[child_name] = SourceFile(module_name=child_name, path=path, relpath=rel, is_package=False, source=read_source(path))
+            pkg.modules[child_name] = SourceFile(
+                module_name=child_name, path=path, relpath=rel, is_package=False, source=read_source(path)
+            )
         elif include_data and not _is_excluded(rel, data_exclude):
             if path.suffix in SKIP_SUFFIXES:
                 continue
@@ -267,7 +429,12 @@ def has_future_annotations(tree: "cst.Module") -> bool:
     for stmt in tree.body:
         if isinstance(stmt, cst.SimpleStatementLine):
             for small in stmt.body:
-                if (isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" and isinstance(small.names, Sequence) and any(isinstance(a, cst.ImportAlias) and _dotted(a.name) == "annotations" for a in small.names)):
+                if (
+                    isinstance(small, cst.ImportFrom)
+                    and _dotted(small.module) == "__future__"
+                    and isinstance(small.names, Sequence)
+                    and any(isinstance(a, cst.ImportAlias) and _dotted(a.name) == "annotations" for a in small.names)
+                ):
                     return True
         elif isinstance(stmt, cst.EmptyLine):
             continue
@@ -615,7 +782,15 @@ def analyze_scopes(pkg: Package) -> dict[str, ModuleScopes]:
         builder = ScopeBuilder(name)
         wrapper.visit(builder)
         parents = wrapper.resolve(ParentNodeProvider)
-        result[name] = ModuleScopes(module=name, module_scope=builder.module_scope, name_scopes=builder.name_scopes, name_nodes=builder.name_nodes, id_positions=builder.id_positions, parents={id(node): parent for node, parent in parents.items()}, future_annotations=builder.future_annotations)
+        result[name] = ModuleScopes(
+            module=name,
+            module_scope=builder.module_scope,
+            name_scopes=builder.name_scopes,
+            name_nodes=builder.name_nodes,
+            id_positions=builder.id_positions,
+            parents={id(node): parent for node, parent in parents.items()},
+            future_annotations=builder.future_annotations,
+        )
     return result
 
 
@@ -675,7 +850,13 @@ class LiteralRef:
     module: str = ""
 
 
-DUNDER_VALUES: dict[str, str] = {"__name__": "__name__", "__file__": "__file__", "__package__": "__package__", "__doc__": "__doc__", "__path__": "__path__"}
+DUNDER_VALUES: dict[str, str] = {
+    "__name__": "__name__",
+    "__file__": "__file__",
+    "__package__": "__package__",
+    "__doc__": "__doc__",
+    "__path__": "__path__",
+}
 
 
 class ExternalRegistry:
@@ -835,7 +1016,11 @@ class PackageIndex:
                 for child in _walk_all(node):
                     if isinstance(child, (cst.Import, cst.ImportFrom)):
                         if isinstance(child, cst.ImportFrom) and _dotted(child.module) == "__future__":
-                            self.future_features.update(a.name.value for a in child.names if isinstance(a, cst.ImportAlias) and isinstance(a.name, cst.Name))
+                            self.future_features.update(
+                                a.name.value
+                                for a in child.names
+                                if isinstance(a, cst.ImportAlias) and isinstance(a.name, cst.Name)
+                            )
                             continue
                         found.append(child)
             self.import_nodes[name] = found
@@ -900,7 +1085,9 @@ class PackageIndex:
                     out.append((alias.name.value, _pos(scopes, alias.name)))
         return out
 
-    def resolve_import_node(self, module_name: str, node: "cst.Import | cst.ImportFrom") -> list[tuple[str, tuple[int, int], Any]]:
+    def resolve_import_node(
+        self, module_name: str, node: "cst.Import | cst.ImportFrom"
+    ) -> list[tuple[str, tuple[int, int], Any]]:
         out: list[tuple[str, tuple[int, int], Any]] = []
         bindings = self._bind_positions(module_name, node)
         if isinstance(node, cst.Import):
@@ -987,7 +1174,10 @@ class PackageIndex:
                     if target:
                         self.star_targets.setdefault(module_name, []).append(target)
                     else:
-                        warn(f"{module_name}: star import from an external module " f"is kept verbatim and may shadow merged names")
+                        warn(
+                            f"{module_name}: star import from an external module "
+                            f"is kept verbatim and may shadow merged names"
+                        )
         for _ in range(len(self.pkg.modules) + 2):
             before = {m: dict(p) for m, p in self.public.items()}
             self._resolve_alias_fixpoint()
@@ -1038,7 +1228,13 @@ class PackageIndex:
             return
         names: list[str] | None = None
         for stmt in tree.body:
-            if (isinstance(stmt, cst.SimpleStatementLine) and len(stmt.body) == 1 and isinstance(stmt.body[0], cst.Assign) and isinstance(stmt.body[0].targets[0].target, cst.Name) and stmt.body[0].targets[0].target.value == "__all__"):
+            if (
+                isinstance(stmt, cst.SimpleStatementLine)
+                and len(stmt.body) == 1
+                and isinstance(stmt.body[0], cst.Assign)
+                and isinstance(stmt.body[0].targets[0].target, cst.Name)
+                and stmt.body[0].targets[0].target.value == "__all__"
+            ):
                 try:
                     value = ast.literal_eval(_render_statement(stmt).split("=", 1)[1])
                 except Exception:
@@ -1117,7 +1313,9 @@ def call(name: str, *args: "cst.BaseExpression") -> "cst.Call":
     return cst.Call(func=cst.Name(name), args=[cst.Arg(a) for a in args])
 
 
-def getattr_(expr: "cst.BaseExpression", attr: str, fallback: "cst.BaseExpression | None" = None) -> "cst.BaseExpression":
+def getattr_(
+    expr: "cst.BaseExpression", attr: str, fallback: "cst.BaseExpression | None" = None
+) -> "cst.BaseExpression":
     if fallback is None:
         fallback = cst.Name("_PKG_MISSING")
     return call("getattr", expr, cst.SimpleString(json.dumps(attr)), fallback)
@@ -1174,7 +1372,9 @@ def name_of(ref: Any, ext: "ExternalRegistry") -> str:
     if isinstance(ref, ModRef):
         return "__pkg_module__({!r}, {!r})".format(ref.module, ref.module.rpartition(".")[2])
     if isinstance(ref, RuntimeAttrRef):
-        return "getattr(__pkg_module__({!r}, {!r}), {!r}, _PKG_MISSING)".format(ref.module, ref.module.rpartition(".")[2], ref.attr)
+        return "getattr(__pkg_module__({!r}, {!r}), {!r}, _PKG_MISSING)".format(
+            ref.module, ref.module.rpartition(".")[2], ref.attr
+        )
     if isinstance(ref, ExtRef):
         if ref.kind == "module":
             return ext.module(ref.module)
@@ -1202,13 +1402,27 @@ def public_entry(ref: Any, ext: "ExternalRegistry") -> str:
 
 
 DUNDER_STATIC: set[str] = {"__name__", "__package__", "__doc__"}
-_DUNDER_BUILDERS: dict[str, Any] = {"__name__": lambda: cst.Call(func=cst.Name("__pkg_name__"), args=[]), "__file__": lambda: cst.Call(func=cst.Name("__pkg_file__"), args=[]), "__package__": lambda: cst.Call(func=cst.Name("__pkg_package__"), args=[]), "__path__": lambda: cst.List(elements=[]), "__doc__": lambda: cst.SimpleString('""'), "__spec__": lambda: cst.Call(func=cst.Name("__pkg_spec__"), args=[]), "__loader__": lambda: cst.Call(func=cst.Name("__pkg_loader__"), args=[])}
+_DUNDER_BUILDERS: dict[str, Any] = {
+    "__name__": lambda: cst.Call(func=cst.Name("__pkg_name__"), args=[]),
+    "__file__": lambda: cst.Call(func=cst.Name("__pkg_file__"), args=[]),
+    "__package__": lambda: cst.Call(func=cst.Name("__pkg_package__"), args=[]),
+    "__path__": lambda: cst.List(elements=[]),
+    "__doc__": lambda: cst.SimpleString('""'),
+    "__spec__": lambda: cst.Call(func=cst.Name("__pkg_spec__"), args=[]),
+    "__loader__": lambda: cst.Call(func=cst.Name("__pkg_loader__"), args=[]),
+}
 
 
 class Renamer(cst.CSTTransformer):
     METADATA_DEPENDENCIES = (PositionProvider,)
 
-    def __init__(self, module_name: str, index: "PackageIndex", externals: "ExternalRegistry", body_order: dict[int, int] | None = None) -> None:
+    def __init__(
+        self,
+        module_name: str,
+        index: "PackageIndex",
+        externals: "ExternalRegistry",
+        body_order: dict[int, int] | None = None,
+    ) -> None:
         self.module_name = module_name
         self.index = index
         self.ext = externals
@@ -1492,11 +1706,19 @@ class Renamer(cst.CSTTransformer):
         return target
 
     def leave_Assign(self, original: "cst.Assign", updated: "cst.Assign") -> "cst.Assign":
-        if (self.all_values is None and self._statement_level() and len(original.targets) == 1 and isinstance(original.targets[0].target, cst.Name) and original.targets[0].target.value == "__all__"):
+        if (
+            self.all_values is None
+            and self._statement_level()
+            and len(original.targets) == 1
+            and isinstance(original.targets[0].target, cst.Name)
+            and original.targets[0].target.value == "__all__"
+        ):
             values = _literal_list(original.value)
             if values is not None:
                 self.all_values = values
-        return updated.with_changes(targets=[t.with_changes(target=self._rename_target(t.target)) for t in updated.targets])
+        return updated.with_changes(
+            targets=[t.with_changes(target=self._rename_target(t.target)) for t in updated.targets]
+        )
 
     def leave_For(self, original: "cst.For", updated: "cst.For") -> Any:
         marked = updated.with_changes(target=self._rename_target(updated.target))
@@ -1528,7 +1750,11 @@ class Renamer(cst.CSTTransformer):
                 return updated.with_changes(target=self._rename_target(target))
             return cst.Pass()
         if isinstance(target, (cst.Tuple, cst.List)):
-            elements = [element for element in target.elements if isinstance(element.value, cst.Name) and element.value.value in self.own]
+            elements = [
+                element
+                for element in target.elements
+                if isinstance(element.value, cst.Name) and element.value.value in self.own
+            ]
             if not elements:
                 return cst.Pass()
             if len(elements) != len(target.elements):
@@ -1573,7 +1799,9 @@ class Renamer(cst.CSTTransformer):
             return lines[0]
         return cst.FlattenSentinel(lines)
 
-    def leave_SimpleStatementSuite(self, original: "cst.SimpleStatementSuite", updated: "cst.SimpleStatementSuite") -> Any:
+    def leave_SimpleStatementSuite(
+        self, original: "cst.SimpleStatementSuite", updated: "cst.SimpleStatementSuite"
+    ) -> Any:
         if not any(isinstance(small, (cst.Import, cst.ImportFrom)) for small in original.body):
             return updated
         kept, extra, missing = self._split_imports(list(updated.body), list(original.body))
@@ -1581,12 +1809,20 @@ class Renamer(cst.CSTTransformer):
         body.extend(small.body[0] for small in extra)
         body.extend(kept)
         if missing:
-            body.insert(0, cst.parse_statement("raise ImportError({!r}, name={!r})".format("cannot import name %s" % missing[0], missing[0]), config=parser_config()).body[0])
+            body.insert(
+                0,
+                cst.parse_statement(
+                    "raise ImportError({!r}, name={!r})".format("cannot import name %s" % missing[0], missing[0]),
+                    config=parser_config(),
+                ).body[0],
+            )
         if not body:
             body.append(cst.Pass())
         return updated.with_changes(body=body)
 
-    def _split_imports(self, smalls: list["cst.BaseSmallStatement"], originals: list["cst.BaseSmallStatement"] | None = None) -> tuple[list["cst.BaseSmallStatement"], list[cst.SimpleStatementLine], list[str]]:
+    def _split_imports(
+        self, smalls: list["cst.BaseSmallStatement"], originals: list["cst.BaseSmallStatement"] | None = None
+    ) -> tuple[list["cst.BaseSmallStatement"], list[cst.SimpleStatementLine], list[str]]:
         kept: list[cst.BaseSmallStatement] = []
         extra: list[cst.SimpleStatementLine] = []
         originals = originals or smalls
@@ -1706,7 +1942,9 @@ def _is_prefixed(index: "PackageIndex", module_name: str, local: str) -> bool:
     return entry is not None and entry.global_name != local
 
 
-def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", index: "PackageIndex", ext: "ExternalRegistry") -> list["cst.SimpleStatementLine"]:
+def import_assignments(
+    module_name: str, node: "cst.Import | cst.ImportFrom", index: "PackageIndex", ext: "ExternalRegistry"
+) -> list["cst.SimpleStatementLine"]:
     if isinstance(node, cst.ImportFrom) and isinstance(node.names, cst.ImportStar):
         target = index.absolute_target(module_name, node)
         if target is None:
@@ -1723,14 +1961,34 @@ def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", in
     lines: list[cst.SimpleStatementLine] = []
     for local, ref in pairs:
         register_ref(ref, ext)
-        if (isinstance(ref, (ExtRef, ObjRef)) and name_of(ref, ext) == local and not _is_prefixed(index, module_name, local)):
+        if (
+            isinstance(ref, (ExtRef, ObjRef))
+            and name_of(ref, ext) == local
+            and not _is_prefixed(index, module_name, local)
+        ):
             continue
         if isinstance(ref, LiteralRef):
-            lines.append(cst.SimpleStatementLine(body=[cst.Assign(targets=[cst.AssignTarget(cst.Name(local))], value=cst.parse_expression(repr({"__name__": module_name, "__package__": module_name}.get(ref.value, ref.value)), config=parser_config()))]))
+            lines.append(
+                cst.SimpleStatementLine(
+                    body=[
+                        cst.Assign(
+                            targets=[cst.AssignTarget(cst.Name(local))],
+                            value=cst.parse_expression(
+                                repr({"__name__": module_name, "__package__": module_name}.get(ref.value, ref.value)),
+                                config=parser_config(),
+                            ),
+                        )
+                    ]
+                )
+            )
             continue
         if isinstance(ref, ObjRef) and ref.global_name == local and not _is_prefixed(index, module_name, local):
             continue
-        lines.append(cst.SimpleStatementLine(body=[cst.Assign(targets=[cst.AssignTarget(cst.Name(local))], value=expr_for_ref(ref, ext))]))
+        lines.append(
+            cst.SimpleStatementLine(
+                body=[cst.Assign(targets=[cst.AssignTarget(cst.Name(local))], value=expr_for_ref(ref, ext))]
+            )
+        )
     if not lines:
         lines.append(cst.SimpleStatementLine(body=[cst.Pass()]))
     return lines
@@ -1738,7 +1996,9 @@ def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", in
 
 def _is_future(stmt: cst.CSTNode) -> bool:
     if isinstance(stmt, cst.SimpleStatementLine):
-        return bool(stmt.body) and all(isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" for small in stmt.body)
+        return bool(stmt.body) and all(
+            isinstance(small, cst.ImportFrom) and _dotted(small.module) == "__future__" for small in stmt.body
+        )
     return False
 
 
@@ -1838,7 +2098,12 @@ OTHER_EXPR: str = "other"
 
 
 def is_docstring(stmt: "cst.CSTNode") -> bool:
-    return (isinstance(stmt, cst.SimpleStatementLine) and len(stmt.body) == 1 and isinstance(stmt.body[0], cst.Expr) and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+    return (
+        isinstance(stmt, cst.SimpleStatementLine)
+        and len(stmt.body) == 1
+        and isinstance(stmt.body[0], cst.Expr)
+        and isinstance(stmt.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+    )
 
 
 def classify_statement(stmt: "cst.CSTNode") -> str:
@@ -1849,7 +2114,9 @@ def classify_statement(stmt: "cst.CSTNode") -> str:
     if isinstance(stmt, cst.SimpleStatementLine):
         if is_docstring(stmt):
             return DOC_EXPR
-        if all(isinstance(small, (cst.Assign, cst.AnnAssign, cst.AugAssign, cst.Pass, cst.Expr)) for small in stmt.body):
+        if all(
+            isinstance(small, (cst.Assign, cst.AnnAssign, cst.AugAssign, cst.Pass, cst.Expr)) for small in stmt.body
+        ):
             return ASSIGN_EXPR
     return OTHER_EXPR
 
@@ -1951,7 +2218,10 @@ def _import_bound_names(small: "cst.BaseSmallStatement") -> set[str]:
         if isinstance(small.names, cst.ImportStar):
             return names
         for alias in small.names:
-            names.add(alias.evaluated_alias or (alias.name.value if isinstance(alias.name, cst.Name) else _dotted(alias.name).split(".")[-1]))
+            names.add(
+                alias.evaluated_alias
+                or (alias.name.value if isinstance(alias.name, cst.Name) else _dotted(alias.name).split(".")[-1])
+            )
     elif isinstance(small, cst.Import):
         for alias in small.names:
             dotted = _dotted(alias.name)
@@ -2036,7 +2306,9 @@ def load_names_of(stmt: "cst.CSTNode", own: dict[str, Any]) -> set[str]:
     return finder.names
 
 
-def topological_statements(statements: list[tuple["cst.CSTNode", set[str], set[str]]]) -> tuple[list["cst.CSTNode"], list["cst.CSTNode"]]:
+def topological_statements(
+    statements: list[tuple["cst.CSTNode", set[str], set[str]]],
+) -> tuple[list["cst.CSTNode"], list["cst.CSTNode"]]:
     parent = list(range(len(statements)))
 
     def find(index: int) -> int:
@@ -2113,7 +2385,9 @@ def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any]:
         setup_py = directory / "setup.py"
         if setup_py.exists():
             _read_setup_py(setup_py, meta)
-    meta["scripts"] = {name: target for name, target in meta["scripts"].items() if target.split(":")[0].strip() in pkg.modules}
+    meta["scripts"] = {
+        name: target for name, target in meta["scripts"].items() if target.split(":")[0].strip() in pkg.modules
+    }
     meta["requires"] = sorted(set(meta["requires"]))
     return meta
 
@@ -2823,11 +3097,19 @@ def __pkg_future(feature):
 
 
 def render_runtime(meta: dict[str, Any], pkg: Package) -> str:
-    header = "\n".join(["# " + "-" * 75, "# merged package bootstrap", "# " + "-" * 75, f"_PKG_SELF = {pkg.name!r}", f"_PKG_VERSION = {meta.get('version') or '0.0.0'!r}"])
+    header = "\n".join([
+        "# " + "-" * 75,
+        "# merged package bootstrap",
+        "# " + "-" * 75,
+        f"_PKG_SELF = {pkg.name!r}",
+        f"_PKG_VERSION = {meta.get('version') or '0.0.0'!r}",
+    ])
     return header + "\n" + RUNTIME_HELPERS.strip("\n") + "\n" + RUNTIME_EXTRA.strip("\n") + "\n"
 
 
-DIRECTIVE_COMMENT = re.compile(r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|" r"-\*-|coding[:=]|!/)")
+DIRECTIVE_COMMENT = re.compile(
+    r"#\s*(noqa\b|type:|mypy:|pyright:|pylint:|pragma\b|fmt:|isort:|nosec\b|" r"-\*-|coding[:=]|!/)"
+)
 FILE_HEADER = re.compile(r"#\s*(from|source|generated)\b", re.IGNORECASE)
 
 
@@ -2851,7 +3133,12 @@ class _StripTransformer(cst.CSTTransformer):
         return cst.RemoveFromParent()
 
     def _is_docstring(self, node: cst.CSTNode) -> bool:
-        return (isinstance(node, cst.SimpleStatementLine) and len(node.body) == 1 and isinstance(node.body[0], cst.Expr) and isinstance(node.body[0].value, (cst.SimpleString, cst.ConcatenatedString)))
+        return (
+            isinstance(node, cst.SimpleStatementLine)
+            and len(node.body) == 1
+            and isinstance(node.body[0], cst.Expr)
+            and isinstance(node.body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+        )
 
     def _strip_body(self, body: ast.Module, keep_first: bool):
         if not body:
@@ -2878,7 +3165,11 @@ class _StripTransformer(cst.CSTTransformer):
 
     def leave_SimpleStatementSuite(self, original: Any, updated: Any) -> cst.CSTNode:
         body = list(updated.body)
-        if (body and isinstance(body[0], cst.Expr) and isinstance(body[0].value, (cst.SimpleString, cst.ConcatenatedString))):
+        if (
+            body
+            and isinstance(body[0], cst.Expr)
+            and isinstance(body[0].value, (cst.SimpleString, cst.ConcatenatedString))
+        ):
             self.dropped += 1
             body = body[1:] or [cst.Pass()]
         return updated.with_changes(body=body)
@@ -2893,12 +3184,91 @@ def strip_source(text: str) -> tuple[str, int]:
     return code, transformer.dropped
 
 
-SIX_ATTR_MAP: dict[str, str] = {"text_type": "str", "binary_type": "bytes", "class_types": "type", "integer_types": "int", "string_types": "str", "unichr": "chr", "unicode": "str"}
-SIX_NAME_EXPR: dict[str, str] = {"PY2": "False", "PY3": "True", "PY34": "True", "text_type": "str", "binary_type": "bytes", "class_types": "type", "integer_types": "(int,)", "string_types": "(str,)", "unichr": "chr", "unicode": "str", "MAXSIZE": "sys.maxsize", "Iterator": "collections.abc.Iterator"}
-SIX_MOVES_PREFIX: dict[str, str] = {"urllib_parse": "urllib.parse", "urllib_request": "urllib.request", "urllib_error": "urllib.error", "urllib_response": "urllib.response", "urllib_robotparser": "urllib.robotparser", "http_client": "http.client", "http_cookiejar": "http.cookiejar", "http_cookies": "http.cookies", "html_entities": "html.entities", "html_parser": "html.parser", "xmlrpc_client": "xmlrpc.client", "xmlrpc_server": "xmlrpc.server", "socketserver": "socketserver", "configparser": "configparser", "queue": "queue", "cPickle": "pickle", "copyreg": "copyreg", "reprlib": "reprlib", "tkinter": "tkinter", "builtins": "builtins", "collections_abc": "collections.abc", "dbm_gnu": "dbm.gnu"}
-SIX_MOVES_MAP: dict[str, str] = {"six.moves.urllib.request": "urllib.request", "six.moves.urllib.error": "urllib.error", "six.moves.urllib.parse": "urllib.parse", "six.moves.urllib.response": "urllib.response", "six.moves.urllib.robotparser": "urllib.robotparser", "six.moves.urllib": "urllib", "six.moves.http_client": "http.client", "six.moves.cPickle": "pickle", "six.moves.copyreg": "copyreg", "six.moves.queue": "queue", "six.moves.reprlib": "reprlib", "six.moves.socketserver": "socketserver", "six.moves.tkinter": "tkinter", "six.moves.configparser": "configparser", "six.moves.html_parser": "html.parser", "six.moves.xmlrpc_client": "xmlrpc.client", "six.moves.range": "builtins", "six.moves.map": "builtins", "six.moves.zip": "builtins", "six.moves.filter": "builtins", "six.moves.input": "builtins", "six.moves": "builtins"}
+SIX_ATTR_MAP: dict[str, str] = {
+    "text_type": "str",
+    "binary_type": "bytes",
+    "class_types": "type",
+    "integer_types": "int",
+    "string_types": "str",
+    "unichr": "chr",
+    "unicode": "str",
+}
+SIX_NAME_EXPR: dict[str, str] = {
+    "PY2": "False",
+    "PY3": "True",
+    "PY34": "True",
+    "text_type": "str",
+    "binary_type": "bytes",
+    "class_types": "type",
+    "integer_types": "(int,)",
+    "string_types": "(str,)",
+    "unichr": "chr",
+    "unicode": "str",
+    "MAXSIZE": "sys.maxsize",
+    "Iterator": "collections.abc.Iterator",
+}
+SIX_MOVES_PREFIX: dict[str, str] = {
+    "urllib_parse": "urllib.parse",
+    "urllib_request": "urllib.request",
+    "urllib_error": "urllib.error",
+    "urllib_response": "urllib.response",
+    "urllib_robotparser": "urllib.robotparser",
+    "http_client": "http.client",
+    "http_cookiejar": "http.cookiejar",
+    "http_cookies": "http.cookies",
+    "html_entities": "html.entities",
+    "html_parser": "html.parser",
+    "xmlrpc_client": "xmlrpc.client",
+    "xmlrpc_server": "xmlrpc.server",
+    "socketserver": "socketserver",
+    "configparser": "configparser",
+    "queue": "queue",
+    "cPickle": "pickle",
+    "copyreg": "copyreg",
+    "reprlib": "reprlib",
+    "tkinter": "tkinter",
+    "builtins": "builtins",
+    "collections_abc": "collections.abc",
+    "dbm_gnu": "dbm.gnu",
+}
+SIX_MOVES_MAP: dict[str, str] = {
+    "six.moves.urllib.request": "urllib.request",
+    "six.moves.urllib.error": "urllib.error",
+    "six.moves.urllib.parse": "urllib.parse",
+    "six.moves.urllib.response": "urllib.response",
+    "six.moves.urllib.robotparser": "urllib.robotparser",
+    "six.moves.urllib": "urllib",
+    "six.moves.http_client": "http.client",
+    "six.moves.cPickle": "pickle",
+    "six.moves.copyreg": "copyreg",
+    "six.moves.queue": "queue",
+    "six.moves.reprlib": "reprlib",
+    "six.moves.socketserver": "socketserver",
+    "six.moves.tkinter": "tkinter",
+    "six.moves.configparser": "configparser",
+    "six.moves.html_parser": "html.parser",
+    "six.moves.xmlrpc_client": "xmlrpc.client",
+    "six.moves.range": "builtins",
+    "six.moves.map": "builtins",
+    "six.moves.zip": "builtins",
+    "six.moves.filter": "builtins",
+    "six.moves.input": "builtins",
+    "six.moves": "builtins",
+}
 _OSPATH_PROPERTY: dict[str, str] = {"dirname": "parent", "basename": "name"}
-_OSPATH_METHOD: dict[str, str] = {"exists": "exists", "isdir": "is_dir", "isfile": "is_file", "islink": "is_symlink", "abspath": "resolve", "realpath": "resolve", "expanduser": "expanduser", "remove": "unlink", "unlink": "unlink", "stat": "stat", "mkdir": "mkdir"}
+_OSPATH_METHOD: dict[str, str] = {
+    "exists": "exists",
+    "isdir": "is_dir",
+    "isfile": "is_file",
+    "islink": "is_symlink",
+    "abspath": "resolve",
+    "realpath": "resolve",
+    "expanduser": "expanduser",
+    "remove": "unlink",
+    "unlink": "unlink",
+    "stat": "stat",
+    "mkdir": "mkdir",
+}
 
 
 def _six_module(module: str) -> str | None:
@@ -2935,7 +3305,12 @@ class _SixTransformer(cst.CSTTransformer):
         if len(updated.body) != 1:
             return updated
         small = updated.body[0]
-        if not (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "six" and not isinstance(small.names, cst.ImportStar)):
+        if not (
+            isinstance(small, cst.ImportFrom)
+            and not small.relative
+            and _dotted(small.module) == "six"
+            and not isinstance(small.names, cst.ImportStar)
+        ):
             return updated
         lines = []
         for alias in small.names:
@@ -2981,7 +3356,14 @@ class _SixTransformer(cst.CSTTransformer):
             return updated
         method = func.attr.value
         args = list(updated.args)
-        mapping = {"iteritems": "items", "iterkeys": "keys", "itervalues": "values", "viewitems": "items", "viewkeys": "keys", "viewvalues": "values"}
+        mapping = {
+            "iteritems": "items",
+            "iterkeys": "keys",
+            "itervalues": "values",
+            "viewitems": "items",
+            "viewkeys": "keys",
+            "viewvalues": "values",
+        }
         if method in mapping and len(args) == 1:
             self.report.append(f"six.{method}() -> .{mapping[method]}()")
             return cst.Call(func=cst.Attribute(value=args[0].value, attr=cst.Name(mapping[method])))
@@ -3036,7 +3418,9 @@ class _OsPathTransformer(cst.CSTTransformer):
             base = wrap(args[0].value)
             if len(args) == 1:
                 return base
-            return cst.Call(func=cst.Attribute(base, cst.Name("joinpath")), args=[cst.Arg(arg.value) for arg in args[1:]])
+            return cst.Call(
+                func=cst.Attribute(base, cst.Name("joinpath")), args=[cst.Arg(arg.value) for arg in args[1:]]
+            )
         if method in _OSPATH_PROPERTY and len(args) == 1:
             self.report.append(f"os.path.{method} -> Path.{_OSPATH_PROPERTY[method]}")
             return cst.Attribute(wrap(args[0].value), cst.Name(_OSPATH_PROPERTY[method]))
@@ -3045,7 +3429,10 @@ class _OsPathTransformer(cst.CSTTransformer):
             return cst.Call(func=cst.Attribute(wrap(args[0].value), cst.Name(_OSPATH_METHOD[method])))
         if method == "makedirs" and len(args) == 1:
             self.report.append("os.makedirs -> Path.mkdir(parents=True)")
-            return cst.Call(func=cst.Attribute(wrap(args[0].value), cst.Name("mkdir")), args=[cst.Arg(value=cst.Name("True"), keyword=cst.Name("parents"))])
+            return cst.Call(
+                func=cst.Attribute(wrap(args[0].value), cst.Name("mkdir")),
+                args=[cst.Arg(value=cst.Name("True"), keyword=cst.Name("parents"))],
+            )
         return updated
 
 
@@ -3065,7 +3452,12 @@ class _DropUnusedOsPath(cst.CSTTransformer):
             small = statement.body[0]
             if isinstance(small, cst.Import):
                 return all(_dotted(a.name) == "os.path" for a in small.names)
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "os" and not isinstance(small.names, cst.ImportStar)):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "os"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
                 return all(a.name.value == "path" and a.asname is None for a in small.names)
         return False
 
@@ -3075,7 +3467,12 @@ def _bare_os_path(tree: "cst.Module") -> bool:
         if not isinstance(statement, cst.SimpleStatementLine):
             continue
         for small in statement.body:
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "os" and not isinstance(small.names, cst.ImportStar)):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "os"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
                 if any(isinstance(alias, cst.ImportAlias) and alias.name.value == "path" for alias in small.names):
                     return True
     return False
@@ -3088,8 +3485,16 @@ def _ensure_pathlib_import(tree: "cst.Module") -> "cst.Module":
         if not isinstance(statement, cst.SimpleStatementLine):
             continue
         for small in statement.body:
-            if (isinstance(small, cst.ImportFrom) and not small.relative and _dotted(small.module) == "pathlib" and not isinstance(small.names, cst.ImportStar)):
-                if any(isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None for alias in small.names):
+            if (
+                isinstance(small, cst.ImportFrom)
+                and not small.relative
+                and _dotted(small.module) == "pathlib"
+                and not isinstance(small.names, cst.ImportStar)
+            ):
+                if any(
+                    isinstance(alias, cst.ImportAlias) and alias.name.value == "Path" and alias.asname is None
+                    for alias in small.names
+                ):
                     return tree
     body = list(tree.body)
     index = 0
@@ -3097,7 +3502,12 @@ def _ensure_pathlib_import(tree: "cst.Module") -> "cst.Module":
         index = 1
     while index < len(body):
         statement = body[index]
-        if (isinstance(statement, cst.SimpleStatementLine) and len(statement.body) == 1 and isinstance(statement.body[0], cst.ImportFrom) and _dotted(statement.body[0].module) == "__future__"):
+        if (
+            isinstance(statement, cst.SimpleStatementLine)
+            and len(statement.body) == 1
+            and isinstance(statement.body[0], cst.ImportFrom)
+            and _dotted(statement.body[0].module) == "__future__"
+        ):
             index += 1
             continue
         break
@@ -3133,14 +3543,28 @@ def modernize(text: str, passes: Sequence[str]) -> tuple[str, list[str]]:
 
 
 class Emitter:
-    def __init__(self, pkg: Package, index: PackageIndex, scopes: dict[str, ModuleScopes], externals: ExternalRegistry, meta: dict[str, Any], options: "Options") -> None:
+    def __init__(
+        self,
+        pkg: Package,
+        index: PackageIndex,
+        scopes: dict[str, ModuleScopes],
+        externals: ExternalRegistry,
+        meta: dict[str, Any],
+        options: "Options",
+    ) -> None:
         self.pkg = pkg
         self.index = index
         self.scopes = scopes
         self.ext = externals
         self.meta = meta
         self.options = options
-        self.buckets: dict[str, list[str]] = {"constants": [], "classes": [], "functions": [], "code": [], "deferred": []}
+        self.buckets: dict[str, list[str]] = {
+            "constants": [],
+            "classes": [],
+            "functions": [],
+            "code": [],
+            "deferred": [],
+        }
         self.assigned: set[str] = set()
         self.wiring: list[str] = []
         self.early_wiring: list[str] = []
@@ -3154,7 +3578,9 @@ class Emitter:
         self.lazy_annotations: dict[str, bool] = {}
         self.module_rank: dict[str, int] = {}
         self.body_orders: dict[str, dict[int, int]] = {}
-        self._module_renders: dict[str, tuple[dict[Any, list[cst.CSTNode]], dict[int, int], set[str], dict[str, str]]] = {}
+        self._module_renders: dict[
+            str, tuple[dict[Any, list[cst.CSTNode]], dict[int, int], set[str], dict[str, str]]
+        ] = {}
         self.module_imported: dict[str, dict[str, str]] = {}
         self.future_bindings: dict[str, dict[str, str]] = {}
         self.function_names: set[str] = set()
@@ -3205,9 +3631,21 @@ class Emitter:
             else:
                 effects.append(stmt)
         ordered, deferred = topological_statements(defs)
-        late = {id(stmt) for stmt, binds, loads in defs if loads and classify_statement(stmt) != CLASS_EXPR and classify_statement(stmt) != FUNC_EXPR}
+        late = {
+            id(stmt)
+            for stmt, binds, loads in defs
+            if loads and classify_statement(stmt) != CLASS_EXPR and classify_statement(stmt) != FUNC_EXPR
+        }
         chunks: dict[str, list[str]] = {key: [] for key in self.buckets}
-        self.lazy_annotations[module_name] = any(_is_future_import(small) and any(isinstance(alias, cst.ImportAlias) and _dotted(alias.name) == "annotations" for alias in small.names) for stmt in body if _is_import_statement(stmt) for small in stmt.body)
+        self.lazy_annotations[module_name] = any(
+            _is_future_import(small)
+            and any(
+                isinstance(alias, cst.ImportAlias) and _dotted(alias.name) == "annotations" for alias in small.names
+            )
+            for stmt in body
+            if _is_import_statement(stmt)
+            for small in stmt.body
+        )
         self._render_into(chunks, module_name, ordered, "definitions", late)
         self._render_into(chunks, module_name, effects, "module level code")
         self._render_into(chunks, module_name, deferred, "deferred")
@@ -3259,7 +3697,10 @@ class Emitter:
             if previous is not None:
                 if previous != text and name not in self.legacy_conflicts:
                     self.legacy_conflicts.add(name)
-                    warn(f"{name!r} is imported by several modules and refers " f"to different objects; dynamic lookups use the first")
+                    warn(
+                        f"{name!r} is imported by several modules and refers "
+                        f"to different objects; dynamic lookups use the first"
+                    )
                 continue
             self.legacy_names[name] = text
             lines.append(text)
@@ -3316,7 +3757,14 @@ class Emitter:
                     if isinstance(expression, cst.Name) and expression.value != local:
                         mapping[local] = expression.value
 
-    def _render_into(self, chunks: dict[str, list[str]], module_name: str, nodes: list[cst.CSTNode], origin: str, late: set[int] | None = None) -> None:
+    def _render_into(
+        self,
+        chunks: dict[str, list[str]],
+        module_name: str,
+        nodes: list[cst.CSTNode],
+        origin: str,
+        late: set[int] | None = None,
+    ) -> None:
         if not nodes:
             return
         statements, assigned, identities, positions = self._rename_module(module_name, nodes)
@@ -3328,7 +3776,11 @@ class Emitter:
             if isinstance(stmt, cst.FunctionDef):
                 key = "functions"
             elif isinstance(stmt, cst.ClassDef):
-                key = ("code" if (_ast_runtime_loads(ast.parse(textwrap.dedent(code)).body[0]) & self.function_names) else "classes")
+                key = (
+                    "code"
+                    if (_ast_runtime_loads(ast.parse(textwrap.dedent(code)).body[0]) & self.function_names)
+                    else "classes"
+                )
             elif origin != "definitions" or (late and id(stmt) in late):
                 key = "code"
             elif isinstance(stmt, cst.SimpleStatementLine):
@@ -3346,7 +3798,9 @@ class Emitter:
                 code.declares = declares
             chunks[key].append(code)
 
-    def _rename_module(self, module_name: str, nodes: list[cst.CSTNode]) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int]]:
+    def _rename_module(
+        self, module_name: str, nodes: list[cst.CSTNode]
+    ) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int]]:
         source = self.pkg.modules[module_name].tree
         whole = list(source.body) if source is not None else []
         if len(nodes) == len(whole):
@@ -3386,7 +3840,9 @@ class Emitter:
         self.module_imported.setdefault(module_name, {}).update(imported)
         return keep, assigned, identities_out, positions
 
-    def _rename(self, module_name: str, nodes: list[cst.CSTNode]) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int], "Renamer"]:
+    def _rename(
+        self, module_name: str, nodes: list[cst.CSTNode]
+    ) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int], "Renamer"]:
         source = self.pkg.modules[module_name].tree
         body_order: dict[int, int] = {}
         module = cst.Module(body=nodes)
@@ -3426,7 +3882,11 @@ class Emitter:
         chunks.append("]))")
         self.early_wiring.append("\n".join(chunks))
 
-        self.early_wiring.append("_PKG_MODULE_NAMES = frozenset({\n" + "\n".join(f"    {name!r}," for name in sorted(self.pkg.modules)) + "\n})")
+        self.early_wiring.append(
+            "_PKG_MODULE_NAMES = frozenset({\n"
+            + "\n".join(f"    {name!r}," for name in sorted(self.pkg.modules))
+            + "\n})"
+        )
         packages = sorted(m for m, f in self.pkg.modules.items() if f.is_package)
         self.early_wiring.append("_PKG_PACKAGES.extend([\n" + "\n".join(f"    {name!r}," for name in packages) + "\n])")
 
@@ -3516,7 +3976,11 @@ class Emitter:
             if attr == "__all__" or attr in self.assigned:
                 continue
             if self.ext.is_import_name(attr):
-                warn(f"the package exports {attr!r}, which is also an import of " f"the merged file; it stays reachable as " f"{self.pkg.name}.{attr} but not as a bare name")
+                warn(
+                    f"the package exports {attr!r}, which is also an import of "
+                    f"the merged file; it stays reachable as "
+                    f"{self.pkg.name}.{attr} but not as a bare name"
+                )
                 continue
             reference = public[attr]
             if isinstance(reference, ModRef):
@@ -3553,13 +4017,15 @@ class Emitter:
             parent = module_name.rpartition(".")[0]
             lines.append(f"    ({module_name!r}, {parent or None!r}, {bool(mod.is_package)!r}),")
         lines.append("]")
-        lines.append(textwrap.dedent("""
+        lines.append(
+            textwrap.dedent("""
             for _pkg_mod_name, _pkg_parent, _pkg_is_package in _PKG_MODULE_META:
                 __pkg_register(_pkg_mod_name,
                                __pkg_new_module(_pkg_mod_name, _pkg_parent,
                                                 _pkg_is_package))
             del _pkg_mod_name, _pkg_parent, _pkg_is_package
-        """).strip("\n"))
+        """).strip("\n")
+        )
         return "\n".join(lines)
 
     def _assemble(self) -> str:
@@ -3580,7 +4046,10 @@ class Emitter:
                 changed = bool(moved)
             self.buckets[key] = blocks
         for blocks, name, kind in pending:
-            warn(f"the {kind} {name} is created in the module level code " f"section: it needs something that is defined there")
+            warn(
+                f"the {kind} {name} is created in the module level code "
+                f"section: it needs something that is defined there"
+            )
         parts: list[str] = [self._docstring()]
         if "annotations" in self.index.future_features:
             parts.append("from __future__ import annotations")
@@ -3588,10 +4057,17 @@ class Emitter:
         parts.append(render_runtime(self.meta, self.pkg))
         nulls = list(getattr(self.ext, "optional_roots", ()))
         if nulls:
-            parts.append("# placeholders the optional-import guard binds\n" "_PKG_OPTIONAL_NULLS_SET = frozenset(" + repr(nulls) + ")")
+            parts.append(
+                "# placeholders the optional-import guard binds\n"
+                "_PKG_OPTIONAL_NULLS_SET = frozenset(" + repr(nulls) + ")"
+            )
         if self.pkg.data:
             parts.append(_section("data files (inlined)", self._data_lines()))
-        for key, title in (("constants", "constants and assignments"), ("classes", "classes"), ("functions", "functions")):
+        for key, title in (
+            ("constants", "constants and assignments"),
+            ("classes", "classes"),
+            ("functions", "functions"),
+        ):
             if self.buckets.get(key):
                 parts.append(_section(title, self.buckets[key]))
         if self.early_wiring:
@@ -3623,7 +4099,19 @@ class Emitter:
         modules = len(self.pkg.modules)
         data = len(self.pkg.data)
         extra = f" and {data} data file(s)" if data else ""
-        return ("#!/usr/bin/env python3\n" "# -*- coding: utf-8 -*-\n" f'"""Single file build of {name} {version}.\n' "\n" f"Generated by consolidate.py from {modules} module(s){extra}.\n" "\n" f"The modules of the {self.pkg.name!r} package are registered in\n" "sys.modules, their data files are inlined and the public API is\n" "exported at module level, so this file can be dropped next to\n" "code that imports the package.\n" '"""')
+        return (
+            "#!/usr/bin/env python3\n"
+            "# -*- coding: utf-8 -*-\n"
+            f'"""Single file build of {name} {version}.\n'
+            "\n"
+            f"Generated by consolidate.py from {modules} module(s){extra}.\n"
+            "\n"
+            f"The modules of the {self.pkg.name!r} package are registered in\n"
+            "sys.modules, their data files are inlined and the public API is\n"
+            "exported at module level, so this file can be dropped next to\n"
+            "code that imports the package.\n"
+            '"""'
+        )
 
     def _import_block(self) -> str:
         statements = [line for line in self.ext.statements() if not line.startswith("from __future__ import")]
@@ -3664,7 +4152,8 @@ class Emitter:
                 expression = f"getattr({expression}, {part!r}, None)"
             lines.append(f"    {name!r}: ({expression}, {target!r}),")
         lines.append("}")
-        lines.append(textwrap.dedent("""
+        lines.append(
+            textwrap.dedent("""
             def __pkg_entry_point(name=None):
                 if name is None:
                     name = next(iter(_PKG_ENTRY_POINTS))
@@ -3687,7 +4176,8 @@ class Emitter:
 
             _PKG_SCRIPTS = {_pkg_script: __pkg_entry_point(_pkg_script)
                             for _pkg_script in _PKG_ENTRY_POINTS}
-        """).strip("\n"))
+        """).strip("\n")
+        )
         return _bar("cli entry points", lines)
 
     def _main_block(self) -> str:
@@ -3723,7 +4213,12 @@ def _statement_imports(code: str) -> set[str]:
         return set()
     needed: set[str] = set()
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "__pkg_module__" and node.args):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "__pkg_module__"
+            and node.args
+        ):
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 needed.add(first.value)
@@ -3786,7 +4281,10 @@ class _StatementPositions(cst.CSTVisitor):
         self.order[id(node)] = self.count
 
     def on_visit(self, node: "cst.CSTNode") -> bool:
-        if isinstance(node, (cst.SimpleStatementLine, cst.If, cst.Try, cst.For, cst.While, cst.With, cst.ClassDef, cst.FunctionDef)):
+        if isinstance(
+            node,
+            (cst.SimpleStatementLine, cst.If, cst.Try, cst.For, cst.While, cst.With, cst.ClassDef, cst.FunctionDef),
+        ):
             self._number(node)
         return True
 
@@ -3838,7 +4336,9 @@ def _docstring_value(stmt: cst.CSTNode) -> str:
     return ""
 
 
-def register_import(module_name: str, node: "cst.Import | cst.ImportFrom", index: PackageIndex, ext: ExternalRegistry) -> None:
+def register_import(
+    module_name: str, node: "cst.Import | cst.ImportFrom", index: PackageIndex, ext: ExternalRegistry
+) -> None:
     if isinstance(node, cst.Import):
         for alias in node.names:
             dotted = _dotted(alias.name)
@@ -3978,7 +4478,13 @@ sys.exit(main())
 """
 
 
-def verify(single_file: Path, pkg: Package, python: str = sys.executable, extra_modules: Sequence[str] = (), notes: list[str] | None = None) -> tuple[bool, str]:
+def verify(
+    single_file: Path,
+    pkg: Package,
+    python: str = sys.executable,
+    extra_modules: Sequence[str] = (),
+    notes: list[str] | None = None,
+) -> tuple[bool, str]:
     origin = pkg.root
     script = VERIFY_SOURCE.format(package=pkg.name, extra=list(extra_modules))
     with tempfile.TemporaryDirectory() as tmp:
@@ -4043,7 +4549,9 @@ def _run_script(script: Path, cwd: Path, python: str, site: Path | None = None) 
         env.pop("PYTHONPATH", None)
     env["PYTHONHASHSEED"] = "0"
     try:
-        result = subprocess.run([python, str(script)], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(
+            [python, str(script)], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=600
+        )
     except subprocess.TimeoutExpired:
         log(f"the script timed out in {cwd}")
         return None
@@ -4063,7 +4571,9 @@ def _normalise_paths(value: Any, base: Path) -> Any:
 def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -> dict[str, Any] | None:
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
-    result = subprocess.run([python, "-I", str(script), str(site or cwd or "")], cwd=str(cwd), env=env, capture_output=True, text=True)
+    result = subprocess.run(
+        [python, "-I", str(script), str(site or cwd or "")], cwd=str(cwd), env=env, capture_output=True, text=True
+    )
     if not result.stdout.strip():
         log(f"probe produced no output in {cwd}:\n{result.stderr[-2000:]}")
         return None
@@ -4074,7 +4584,15 @@ def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -
         return None
 
 
-SOFT_ERRORS: set[str] = {"FileNotFoundError", "IsADirectoryError", "NotADirectoryError", "ModuleNotFoundError", "OSError", "NotImplementedError", "TypeError"}
+SOFT_ERRORS: set[str] = {
+    "FileNotFoundError",
+    "IsADirectoryError",
+    "NotADirectoryError",
+    "ModuleNotFoundError",
+    "OSError",
+    "NotImplementedError",
+    "TypeError",
+}
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -4126,11 +4644,15 @@ def _soft(value: Any) -> bool:
 NOTE_ONLY: set[str] = {"__dir__"}
 
 
-def compare_reports(reference: dict[str, Any], merged: dict[str, Any], pkg_name: str, notes: list[str] | None = None) -> list[str]:
+def compare_reports(
+    reference: dict[str, Any], merged: dict[str, Any], pkg_name: str, notes: list[str] | None = None
+) -> list[str]:
     notes = [] if notes is None else notes
     problems: list[str] = []
     if reference.get("import_error") or merged.get("import_error"):
-        problems.append("importing the package failed:\n" + str(merged.get("import_error", reference.get("import_error"))))
+        problems.append(
+            "importing the package failed:\n" + str(merged.get("import_error", reference.get("import_error")))
+        )
         return problems
     modules = reference.get("modules", {})
     other = merged.get("modules", {})
@@ -4146,11 +4668,22 @@ def compare_reports(reference: dict[str, Any], merged: dict[str, Any], pkg_name:
             if expected.get(key) != actual.get(key):
                 problems.append(f"{name}: {key} is {actual.get(key)!r}, expected {expected.get(key)!r}")
         for attr in ("__doc__",):
-            if expected.get("attrs", {}).get(attr, {}).get("value") != actual.get("attrs", {}).get(attr, {}).get("value"):
+            if expected.get("attrs", {}).get(attr, {}).get("value") != actual.get("attrs", {}).get(attr, {}).get(
+                "value"
+            ):
                 problems.append(f"{name}.{attr}: differs")
         expected_attrs = expected.get("attrs", {})
         actual_attrs = actual.get("attrs", {})
-        ignorable = {"__file__", "__loader__", "__cached__", "__spec__", "__path__", "__builtins__", "__annotations__", "__getattr__"}
+        ignorable = {
+            "__file__",
+            "__loader__",
+            "__cached__",
+            "__spec__",
+            "__path__",
+            "__builtins__",
+            "__annotations__",
+            "__getattr__",
+        }
         for attr in sorted(set(expected_attrs) - set(actual_attrs) - ignorable):
             problems.append(f"{name}.{attr}: missing from the merged build")
         for attr in sorted(set(expected_attrs) & set(actual_attrs) - ignorable):
@@ -4158,7 +4691,9 @@ def compare_reports(reference: dict[str, Any], merged: dict[str, Any], pkg_name:
             if _same(left, right):
                 continue
             if attr in NOTE_ONLY:
-                notes.append(f"{name}.{attr}: differs (expected: it inspects the module namespace, which the merged file shares)")
+                notes.append(
+                    f"{name}.{attr}: differs (expected: it inspects the module namespace, which the merged file shares)"
+                )
                 continue
             problems.append(f"{name}.{attr}: differs\n    package: {left}\n    merged : {right}")
         if expected.get("all") and expected.get("all") != actual.get("all"):
@@ -4270,7 +4805,9 @@ def _eval_static(node: ast.expr, env: dict[str, Any]) -> Any:
         base = _eval_static(node.value, env)
         index = node.slice
         if isinstance(index, ast.Slice):
-            parts = [_eval_static(part, env) if part is not None else None for part in (index.lower, index.upper, index.step)]
+            parts = [
+                _eval_static(part, env) if part is not None else None for part in (index.lower, index.upper, index.step)
+            ]
             if any(part is _MISSING for part in parts):
                 return _MISSING
             if base is _MISSING or not isinstance(base, (tuple, str)):
@@ -4306,7 +4843,12 @@ def _eval_static(node: ast.expr, env: dict[str, Any]) -> Any:
         right = _eval_static(node.right, env)
         if left is _MISSING or right is _MISSING:
             return _MISSING
-        operations = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b, ast.Mod: lambda a, b: a % b}
+        operations = {
+            ast.Add: lambda a, b: a + b,
+            ast.Sub: lambda a, b: a - b,
+            ast.Mult: lambda a, b: a * b,
+            ast.Mod: lambda a, b: a % b,
+        }
         operation = operations.get(type(node.op))
         if operation is None:
             return _MISSING
@@ -4319,7 +4861,18 @@ def _eval_static(node: ast.expr, env: dict[str, Any]) -> Any:
         right = _eval_static(node.comparators[0], env)
         if left is _MISSING or right is _MISSING:
             return _MISSING
-        comparisons = {ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b, ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b, ast.Is: lambda a, b: a is b, ast.IsNot: lambda a, b: a is not b}
+        comparisons = {
+            ast.Lt: lambda a, b: a < b,
+            ast.LtE: lambda a, b: a <= b,
+            ast.Gt: lambda a, b: a > b,
+            ast.GtE: lambda a, b: a >= b,
+            ast.Eq: lambda a, b: a == b,
+            ast.NotEq: lambda a, b: a != b,
+            ast.In: lambda a, b: a in b,
+            ast.NotIn: lambda a, b: a not in b,
+            ast.Is: lambda a, b: a is b,
+            ast.IsNot: lambda a, b: a is not b,
+        }
         comparison = comparisons.get(type(node.ops[0]))
         if comparison is None:
             return _MISSING
@@ -4378,10 +4931,17 @@ def validate_order(text: str, origin: str = "<generated>") -> list[str]:
     bound: set[str] = set()
     conditional = module_bindings(text)
     env = constant_environment(tree)
-    annotations_lazy = any(isinstance(statement, ast.ImportFrom) and statement.module == "__future__" and any(alias.name == "annotations" for alias in statement.names) for statement in tree.body)
+    annotations_lazy = any(
+        isinstance(statement, ast.ImportFrom)
+        and statement.module == "__future__"
+        and any(alias.name == "annotations" for alias in statement.names)
+        for statement in tree.body
+    )
 
     def check(node: ast.AST, loads: set[str]) -> None:
-        missing = sorted(name for name in loads if name not in bound and name not in conditional and not _is_builtin(name))
+        missing = sorted(
+            name for name in loads if name not in bound and name not in conditional and not _is_builtin(name)
+        )
         if missing:
             problems.append(f"line {getattr(node, 'lineno', 0)}: {missing} used before definition")
 
@@ -4458,7 +5018,18 @@ def validate_order(text: str, origin: str = "<generated>") -> list[str]:
     return problems
 
 
-MODULE_DUNDERS: set[str] = {"__name__", "__file__", "__package__", "__doc__", "__spec__", "__loader__", "__path__", "__builtins__", "__annotations__", "__cached__"}
+MODULE_DUNDERS: set[str] = {
+    "__name__",
+    "__file__",
+    "__package__",
+    "__doc__",
+    "__spec__",
+    "__loader__",
+    "__path__",
+    "__builtins__",
+    "__annotations__",
+    "__cached__",
+}
 
 
 def _is_builtin(name: str) -> bool:
@@ -4587,7 +5158,9 @@ def _chunk_declares(block: str) -> set[str]:
 
 def _order_blocks(blocks: list[str]) -> list[str]:
     infos = [block_info(block) for block in blocks]
-    needs_here = [needs - declared for (_names, needs), declared in zip(infos, (_chunk_declares(block) for block in blocks))]
+    needs_here = [
+        needs - declared for (_names, needs), declared in zip(infos, (_chunk_declares(block) for block in blocks))
+    ]
     keys: list[tuple[int, int, int]] = []
     last_real = (-1, 0)
     synthetic = 0
@@ -4601,7 +5174,11 @@ def _order_blocks(blocks: list[str]) -> list[str]:
             keys.append((last_real[0], last_real[1], synthetic))
 
     provider: dict[str, int] = {}
-    for position, (block, _names, _needs) in (enumerate(zip(blocks, *[infos] * 0)) if False else enumerate((block, infos[i][0], infos[i][1]) for i, block in enumerate(blocks))):
+    for position, (block, _names, _needs) in (
+        enumerate(zip(blocks, *[infos] * 0))
+        if False
+        else enumerate((block, infos[i][0], infos[i][1]) for i, block in enumerate(blocks))
+    ):
         if _block_only_deletes(str(block)) is not None:
             continue
         for name in info_declares(infos[position], block):
@@ -4615,7 +5192,9 @@ def _order_blocks(blocks: list[str]) -> list[str]:
         for position in order:
             if position in placed:
                 continue
-            needed = {provider[name] for name in needs_here[position] if name in provider and provider[name] != position}
+            needed = {
+                provider[name] for name in needs_here[position] if name in provider and provider[name] != position
+            }
             if needed <= placed:
                 chosen = position
                 break
@@ -4826,7 +5405,13 @@ DEFAULT_DATA_EXCLUDE: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.d
 
 
 def consolidate(options: "Options") -> Path:
-    pkg = discover_package(options.target, package_name=options.package_name, exclude_packages=options.exclude, include_data=options.include_data, data_exclude=options.data_exclude)
+    pkg = discover_package(
+        options.target,
+        package_name=options.package_name,
+        exclude_packages=options.exclude,
+        include_data=options.include_data,
+        data_exclude=options.data_exclude,
+    )
     if not options.quiet:
         log(f"package: {pkg.name} ({len(pkg.modules)} modules, {len(pkg.data)} data files) from {pkg.root}")
     parse_module(pkg)
@@ -4864,7 +5449,10 @@ def consolidate(options: "Options") -> Path:
     options.output.parent.mkdir(parents=True, exist_ok=True)
     options.output.write_text(text, encoding="utf-8")
     if options.output.name != pkg.name + ".py":
-        warn(f"the file is named {options.output.name!r}: `import {pkg.name}` " f"only works if it is named {pkg.name + '.py'!r}")
+        warn(
+            f"the file is named {options.output.name!r}: `import {pkg.name}` "
+            f"only works if it is named {pkg.name + '.py'!r}"
+        )
     if not options.quiet:
         log(f"wrote {options.output} ({len(text.splitlines())} lines, {len(text) / 1024:.1f} KiB)")
     if options.check:
@@ -4904,7 +5492,11 @@ def _check_output(path: Path) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="consolidate.py", description="Collapse a small or medium Python package into one file.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=textwrap.dedent("""
+    parser = argparse.ArgumentParser(
+        prog="consolidate.py",
+        description="Collapse a small or medium Python package into one file.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=textwrap.dedent("""
             examples:
               python3 consolidate.py ./mypkg -o mypkg.py --verify
               python3 consolidate.py ./project -o build/mypkg.py --verify \\
@@ -4912,21 +5504,66 @@ def build_parser() -> argparse.ArgumentParser:
               python3 consolidate.py ./mypkg -o mypkg.py \\
                   --verify-script tests/smoke.py
               python3 consolidate.py ./mypkg -o mypkg.py --strip --modernize six
-            """))
+            """),
+    )
     parser.add_argument("target", type=Path, help="package directory, module file or project root")
-    parser.add_argument("-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)")
-    parser.add_argument("-p", "--package-name", default=None, help="import name of the package when it differs from the directory name")
-    parser.add_argument("-x", "--exclude", action="append", default=[], metavar="NAME", help="submodule or subpackage to leave out (repeatable)")
-    parser.add_argument("-d", "--data-exclude", action="append", default=None, metavar="GLOB", help="glob of data paths to skip (repeatable)")
+    parser.add_argument(
+        "-o", "--output", type=Path, required=True, help="path of the generated file (name it <pkg>.py)"
+    )
+    parser.add_argument(
+        "-p", "--package-name", default=None, help="import name of the package when it differs from the directory name"
+    )
+    parser.add_argument(
+        "-x",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="submodule or subpackage to leave out (repeatable)",
+    )
+    parser.add_argument(
+        "-d",
+        "--data-exclude",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="glob of data paths to skip (repeatable)",
+    )
     parser.add_argument("-n", "--no-data", action="store_true", help="do not inline data files")
     parser.add_argument("-v", "--verify", action="store_true", help="compare the merged file with the real package")
-    parser.add_argument("-m", "--module", action="append", default=[], metavar="NAME", help="extra submodule to exercise during --verify")
+    parser.add_argument(
+        "-m",
+        "--module",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="extra submodule to exercise during --verify",
+    )
     parser.add_argument("-c", "--check", action="store_true", help="compile the generated file and self-check order")
     parser.add_argument("-N", "--no-main", action="store_true", help="do not emit the __main__ block")
     parser.add_argument("-O", "--no-headers", action="store_true", help="omit the per-module banner comments")
-    parser.add_argument("-s", "--strip", action="store_true", help="drop comments and docstrings (keeps the directive ones: noqa, type:, pylint:, coding)")
-    parser.add_argument("-V", "--verify-script", type=Path, default=None, metavar="PATH", help="run this script against the package and against the merged file; both runs must agree")
-    parser.add_argument("-M", "--modernize", action="append", default=[], metavar="PASS", help="rewrite the generated file: 'six' (six -> plain Python 3) or 'ospath' (os.path -> pathlib)")
+    parser.add_argument(
+        "-s",
+        "--strip",
+        action="store_true",
+        help="drop comments and docstrings (keeps the directive ones: noqa, type:, pylint:, coding)",
+    )
+    parser.add_argument(
+        "-V",
+        "--verify-script",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="run this script against the package and against the merged file; both runs must agree",
+    )
+    parser.add_argument(
+        "-M",
+        "--modernize",
+        action="append",
+        default=[],
+        metavar="PASS",
+        help="rewrite the generated file: 'six' (six -> plain Python 3) or 'ospath' (os.path -> pathlib)",
+    )
     parser.add_argument("-q", "--quiet", action="store_true")
     parser.add_argument("-e", "--version", action="version", version=f"consolidate.py {__version__}")
     return parser
@@ -4934,7 +5571,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    options = Options(target=args.target, output=args.output, package_name=args.package_name, exclude=args.exclude, data_exclude=(args.data_exclude if args.data_exclude is not None else list(DEFAULT_DATA_EXCLUDE)), include_data=not args.no_data, verify=args.verify, check=args.check, no_main=args.no_main, no_headers=args.no_headers, quiet=args.quiet, modules=args.module, strip=args.strip, modernize=args.modernize, verify_script=args.verify_script)
+    options = Options(
+        target=args.target,
+        output=args.output,
+        package_name=args.package_name,
+        exclude=args.exclude,
+        data_exclude=(args.data_exclude if args.data_exclude is not None else list(DEFAULT_DATA_EXCLUDE)),
+        include_data=not args.no_data,
+        verify=args.verify,
+        check=args.check,
+        no_main=args.no_main,
+        no_headers=args.no_headers,
+        quiet=args.quiet,
+        modules=args.module,
+        strip=args.strip,
+        modernize=args.modernize,
+        verify_script=args.verify_script,
+    )
     output = consolidate(options)
     if options.verify or options.verify_script is not None:
         return 0 if options.verified else 1

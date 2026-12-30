@@ -3,7 +3,10 @@
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
+import os
 from pathlib import Path
 import re
 import sys
@@ -19,7 +22,94 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 LOGURU_LOGFORMAT: str = "{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file.name}:{line} {message}"
 MERGED_FILE_HEADER_RE: re.Pattern[str] = re.compile(r"^#\s*File:\s*(.+?)\s*$", re.MULTILINE)
@@ -31,11 +121,52 @@ FUNC_NODES: tuple[Any, ...] = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFINITION_NODES: tuple[Any, ...] = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _DEF_NODES: tuple[Any, ...] = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _EXECUTOR_NAMES: set[str] = {"ProcessPoolExecutor", "ThreadPoolExecutor"}
-_STANDARD_HEADER: list[str] = ["import sys", "import multiprocessing as mp", "from pathlib import Path", "from loguru import logger"]
-SIX_ATTR_MAP: dict[str, str] = {"text_type": "str", "binary_type": "bytes", "class_types": "type", "integer_types": "int", "string_types": "str"}
-SIX_MOVES_MAP: dict[str, str] = {"six.moves.urllib.request": "urllib.request", "six.moves.urllib.error": "urllib.error", "six.moves.urllib.parse": "urllib.parse", "six.moves.urllib.response": "urllib.response", "six.moves.urllib": "urllib", "six.moves.http_client": "http.client", "six.moves.cPickle": "pickle", "six.moves.copyreg": "copyreg", "six.moves.queue": "queue", "six.moves.range": "builtins", "six.moves.map": "builtins", "six.moves.zip": "builtins", "six.moves.input": "builtins", "six.moves": "builtins"}
-OSPATH_PROPERTY_MAP: dict[str, str] = {"exists": "exists", "isdir": "is_dir", "isfile": "is_file", "islink": "is_symlink", "dirname": "parent", "basename": "name"}
-OSPATH_METHOD_MAP: dict[str, str] = {"abspath": "resolve", "realpath": "resolve", "expanduser": "expanduser", "remove": "unlink", "unlink": "unlink", "stat": "stat", "mkdir": "mkdir"}
+_STANDARD_HEADER: list[str] = [
+    "import sys",
+    "import multiprocessing as mp",
+    "from pathlib import Path",
+    "from loguru import logger",
+]
+SIX_ATTR_MAP: dict[str, str] = {
+    "text_type": "str",
+    "binary_type": "bytes",
+    "class_types": "type",
+    "integer_types": "int",
+    "string_types": "str",
+}
+SIX_MOVES_MAP: dict[str, str] = {
+    "six.moves.urllib.request": "urllib.request",
+    "six.moves.urllib.error": "urllib.error",
+    "six.moves.urllib.parse": "urllib.parse",
+    "six.moves.urllib.response": "urllib.response",
+    "six.moves.urllib": "urllib",
+    "six.moves.http_client": "http.client",
+    "six.moves.cPickle": "pickle",
+    "six.moves.copyreg": "copyreg",
+    "six.moves.queue": "queue",
+    "six.moves.range": "builtins",
+    "six.moves.map": "builtins",
+    "six.moves.zip": "builtins",
+    "six.moves.input": "builtins",
+    "six.moves": "builtins",
+}
+OSPATH_PROPERTY_MAP: dict[str, str] = {
+    "exists": "exists",
+    "isdir": "is_dir",
+    "isfile": "is_file",
+    "islink": "is_symlink",
+    "dirname": "parent",
+    "basename": "name",
+}
+OSPATH_METHOD_MAP: dict[str, str] = {
+    "abspath": "resolve",
+    "realpath": "resolve",
+    "expanduser": "expanduser",
+    "remove": "unlink",
+    "unlink": "unlink",
+    "stat": "stat",
+    "mkdir": "mkdir",
+}
 OSPATH_MAKEDIRS: str = "makedirs"
 OSPATH_GETSIZE: str = "getsize"
 
@@ -146,7 +277,9 @@ class LocalImportResolver(ast.NodeTransformer):
 
 
 class NameRewriter(ast.NodeTransformer):
-    def __init__(self, info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames, rewrite: dict[str, str]) -> None:
+    def __init__(
+        self, info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames, rewrite: dict[str, str]
+    ) -> None:
         super().__init__()
         self.info = info
         self.infos = infos
@@ -245,15 +378,27 @@ class OsPathTransformer(ast.NodeTransformer):
             base = _wrap_path(args[0])
             if len(args) == 1:
                 return base
-            return ast.Call(func=ast.Attribute(value=base, attr="joinpath", ctx=ast.Load()), args=list(args[1:]), keywords=[])
+            return ast.Call(
+                func=ast.Attribute(value=base, attr="joinpath", ctx=ast.Load()), args=list(args[1:]), keywords=[]
+            )
         if method in OSPATH_PROPERTY_MAP and len(args) == 1:
             return ast.Attribute(value=_wrap_path(args[0]), attr=OSPATH_PROPERTY_MAP[method], ctx=ast.Load())
         if method in OSPATH_METHOD_MAP and len(args) == 1:
-            return ast.Call(func=ast.Attribute(value=_wrap_path(args[0]), attr=OSPATH_METHOD_MAP[method], ctx=ast.Load()), args=[], keywords=[])
+            return ast.Call(
+                func=ast.Attribute(value=_wrap_path(args[0]), attr=OSPATH_METHOD_MAP[method], ctx=ast.Load()),
+                args=[],
+                keywords=[],
+            )
         if method == OSPATH_MAKEDIRS and len(args) == 1:
-            return ast.Call(func=ast.Attribute(value=_wrap_path(args[0]), attr="mkdir", ctx=ast.Load()), args=[], keywords=[ast.keyword(arg="parents", value=ast.Constant(value=True))])
+            return ast.Call(
+                func=ast.Attribute(value=_wrap_path(args[0]), attr="mkdir", ctx=ast.Load()),
+                args=[],
+                keywords=[ast.keyword(arg="parents", value=ast.Constant(value=True))],
+            )
         if method == OSPATH_GETSIZE and len(args) == 1:
-            stat_call = ast.Call(func=ast.Attribute(value=_wrap_path(args[0]), attr="stat", ctx=ast.Load()), args=[], keywords=[])
+            stat_call = ast.Call(
+                func=ast.Attribute(value=_wrap_path(args[0]), attr="stat", ctx=ast.Load()), args=[], keywords=[]
+            )
             return ast.Attribute(value=stat_call, attr="st_size", ctx=ast.Load())
         return node
 
@@ -265,7 +410,9 @@ class OsPathTransformer(ast.NodeTransformer):
         call = node.value
         if not (isinstance(call, ast.Call) and len(call.args) == 1):
             return node
-        if not (isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and self._is_ospath(call.func.value)):
+        if not (
+            isinstance(call.func, ast.Attribute) and call.func.attr == "splitext" and self._is_ospath(call.func.value)
+        ):
             return node
         return ast.Attribute(value=_wrap_path(call.args[0]), attr="suffix", ctx=ast.Load())
 
@@ -278,7 +425,12 @@ class _ExecutorMethodRenamer(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         f = node.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == self.var and f.attr == "map"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == self.var
+            and f.attr == "map"
+        ):
             f.attr = "imap_unordered"
             f.value = ast.Name(id="_pool", ctx=ast.Load())
         return node
@@ -296,10 +448,32 @@ class ExecutorTransformer(ast.NodeTransformer):
         var = item.optional_vars
         if not isinstance(var, ast.Name):
             return node
-        pool_assign = ast.Assign(targets=[ast.Name(id="_pool", ctx=ast.Store())], value=ast.Call(func=ast.Attribute(value=ast.Name(id="mp", ctx=ast.Load()), attr="Pool", ctx=ast.Load()), args=[ast.Name(id="MAX_WORKERS", ctx=ast.Load())], keywords=[]))
+        pool_assign = ast.Assign(
+            targets=[ast.Name(id="_pool", ctx=ast.Store())],
+            value=ast.Call(
+                func=ast.Attribute(value=ast.Name(id="mp", ctx=ast.Load()), attr="Pool", ctx=ast.Load()),
+                args=[ast.Name(id="MAX_WORKERS", ctx=ast.Load())],
+                keywords=[],
+            ),
+        )
         renamer = _ExecutorMethodRenamer(var.id)
         new_body = [renamer.visit(stmt) for stmt in node.body]
-        cleanup: list[ast.stmt] = [ast.Expr(ast.Call(func=ast.Attribute(value=ast.Name(id="_pool", ctx=ast.Load()), attr="close", ctx=ast.Load()), args=[], keywords=[])), ast.Expr(ast.Call(func=ast.Attribute(value=ast.Name(id="_pool", ctx=ast.Load()), attr="join", ctx=ast.Load()), args=[], keywords=[]))]
+        cleanup: list[ast.stmt] = [
+            ast.Expr(
+                ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="_pool", ctx=ast.Load()), attr="close", ctx=ast.Load()),
+                    args=[],
+                    keywords=[],
+                )
+            ),
+            ast.Expr(
+                ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="_pool", ctx=ast.Load()), attr="join", ctx=ast.Load()),
+                    args=[],
+                    keywords=[],
+                )
+            ),
+        ]
         try_node = ast.Try(body=new_body, handlers=[], orelse=[], finalbody=cleanup)
         return [pool_assign, try_node]
 
@@ -308,7 +482,13 @@ class LoggingTransformer(ast.NodeTransformer):
     def visit_Assign(self, node: ast.Assign) -> ast.AST | None:
         self.generic_visit(node)
         v = node.value
-        if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and isinstance(v.func.value, ast.Name) and v.func.value.id == "logging" and v.func.attr == "getLogger"):
+        if (
+            isinstance(v, ast.Call)
+            and isinstance(v.func, ast.Attribute)
+            and isinstance(v.func.value, ast.Name)
+            and v.func.value.id == "logging"
+            and v.func.attr == "getLogger"
+        ):
             return None
         return node
 
@@ -324,15 +504,47 @@ class LoggingTransformer(ast.NodeTransformer):
         if not isinstance(call, ast.Call):
             return node
         f = call.func
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logging" and f.attr == "basicConfig"):
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logging"
+            and f.attr == "basicConfig"
+        ):
             fmt: ast.expr = ast.Constant(value=LOGURU_LOGFORMAT)
             for kw in call.keywords:
                 if kw.arg == "format":
                     fmt = kw.value
                     break
-            return [ast.Expr(ast.Call(func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="remove", ctx=ast.Load()), args=[], keywords=[])), ast.Expr(ast.Call(func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="add", ctx=ast.Load()), args=[ast.Attribute(value=ast.Name(id="sys", ctx=ast.Load()), attr="stderr", ctx=ast.Load())], keywords=[ast.keyword(arg="format", value=fmt)]))]
-        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "logger" and f.attr == "setLevel" and call.args):
-            return ast.Expr(ast.Call(func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="add", ctx=ast.Load()), args=[ast.Attribute(value=ast.Name(id="sys", ctx=ast.Load()), attr="stderr", ctx=ast.Load())], keywords=[ast.keyword(arg="level", value=call.args[0])]))
+            return [
+                ast.Expr(
+                    ast.Call(
+                        func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="remove", ctx=ast.Load()),
+                        args=[],
+                        keywords=[],
+                    )
+                ),
+                ast.Expr(
+                    ast.Call(
+                        func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="add", ctx=ast.Load()),
+                        args=[ast.Attribute(value=ast.Name(id="sys", ctx=ast.Load()), attr="stderr", ctx=ast.Load())],
+                        keywords=[ast.keyword(arg="format", value=fmt)],
+                    )
+                ),
+            ]
+        if (
+            isinstance(f, ast.Attribute)
+            and isinstance(f.value, ast.Name)
+            and f.value.id == "logger"
+            and f.attr == "setLevel"
+            and call.args
+        ):
+            return ast.Expr(
+                ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="logger", ctx=ast.Load()), attr="add", ctx=ast.Load()),
+                    args=[ast.Attribute(value=ast.Name(id="sys", ctx=ast.Load()), attr="stderr", ctx=ast.Load())],
+                    keywords=[ast.keyword(arg="level", value=call.args[0])],
+                )
+            )
         return node
 
 
@@ -377,7 +589,11 @@ def collect_python_files(root: Path) -> list[Path]:
         if root.suffix != ".py":
             fail(f"{root} is not a .py file")
         return [root]
-    files = [p for p in root.rglob("*.py") if "__pycache__" not in p.parts and not any(part.startswith(".") for part in p.relative_to(root).parts)]
+    files = [
+        p
+        for p in _scandir_glob(root, "*.py", recursive=True)
+        if "__pycache__" not in p.parts and not any(part.startswith(".") for part in p.relative_to(root).parts)
+    ]
     if not files:
         fail(f"No .py files found under {root}")
     return sorted(files)
@@ -437,7 +653,12 @@ def is_string_expr(node: ast.AST) -> bool:
 
 
 def _is_named_assign(node: ast.AST, name: str) -> bool:
-    return (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name)
+    return (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == name
+    )
 
 
 def _make_assign(name: str, value: ast.expr) -> ast.Assign:
@@ -561,7 +782,13 @@ def plan_renames(modules: list[ModuleInfo]) -> Renames:
     return final
 
 
-def resolve_name(infos: dict[ModuleKey, ModuleInfo], key: ModuleKey, name: str, final: Renames, seen: set[tuple[ModuleKey, str]] | None = None) -> str | None:
+def resolve_name(
+    infos: dict[ModuleKey, ModuleInfo],
+    key: ModuleKey,
+    name: str,
+    final: Renames,
+    seen: set[tuple[ModuleKey, str]] | None = None,
+) -> str | None:
     info = infos.get(key)
     if info is None:
         return None
@@ -609,7 +836,13 @@ def merge_modules(modules: list[ModuleInfo]) -> list[ast.stmt]:
     merged: list[ast.stmt] = []
     for info in modules:
         for node in info.tree.body:
-            if (is_string_expr(node) or is_future_import(node) or is_six_import(node) or is_logging_import(node) or _is_named_assign(node, "__all__")):
+            if (
+                is_string_expr(node)
+                or is_future_import(node)
+                or is_six_import(node)
+                or is_logging_import(node)
+                or _is_named_assign(node, "__all__")
+            ):
                 continue
             merged.append(node)
     return merged
@@ -622,7 +855,11 @@ def dependencies(node: ast.stmt) -> set[str]:
 
 
 def constant_name(node: ast.stmt) -> str | None:
-    if (isinstance(node, ast.Assign) and node.targets and all(isinstance(t, ast.Name) and t.id.isupper() for t in node.targets)):
+    if (
+        isinstance(node, ast.Assign)
+        and node.targets
+        and all(isinstance(t, ast.Name) and t.id.isupper() for t in node.targets)
+    ):
         first = node.targets[0]
         if isinstance(first, ast.Name):
             return first.id
@@ -632,14 +869,29 @@ def constant_name(node: ast.stmt) -> str | None:
 
 
 def is_main_guard(node: ast.stmt) -> bool:
-    return (isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__" and len(node.test.ops) == 1 and isinstance(node.test.ops[0], ast.Eq) and len(node.test.comparators) == 1 and isinstance(node.test.comparators[0], ast.Constant) and node.test.comparators[0].value == "__main__")
+    return (
+        isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == "__name__"
+        and len(node.test.ops) == 1
+        and isinstance(node.test.ops[0], ast.Eq)
+        and len(node.test.comparators) == 1
+        and isinstance(node.test.comparators[0], ast.Constant)
+        and node.test.comparators[0].value == "__main__"
+    )
 
 
 def is_import_block(node: ast.stmt) -> bool:
     if isinstance(node, ast.Try):
         return bool(node.body) and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body)
     if isinstance(node, ast.If):
-        return (bool(node.body) and not node.orelse and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body) and "TYPE_CHECKING" in ast.dump(node.test))
+        return (
+            bool(node.body)
+            and not node.orelse
+            and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in node.body)
+            and "TYPE_CHECKING" in ast.dump(node.test)
+        )
     return False
 
 
@@ -681,7 +933,10 @@ def merge_imports(nodes: Sequence[ast.stmt]) -> list[list[ast.stmt]]:
                 if any(entry_name == "*" for entry_name, _ in entries):
                     aliases = [ast.alias(name="*")]
                 else:
-                    aliases = [ast.alias(name=entry_name, asname=entry_as) for entry_name, entry_as in sorted(entries, key=lambda item : (item[0], item[1] or ""))]
+                    aliases = [
+                        ast.alias(name=entry_name, asname=entry_as)
+                        for entry_name, entry_as in sorted(entries, key=lambda item: (item[0], item[1] or ""))
+                    ]
                 group.append(ast.ImportFrom(module=module, names=aliases, level=0))
         if group:
             groups.append(group)
@@ -799,10 +1054,30 @@ def refactor(modules: list[ModuleInfo], output: Path, root_name: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Consolidate a multi-file Python package into one module.")
-    parser.add_argument("input", nargs="?", type=Path, default=None, help="package directory or .py file (default: current directory)")
-    parser.add_argument("-f", "--merged-file", type=Path, default=None, help="read source from a single merged file containing '# File: <path>' section headers")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="output file (default: <current folder name>.py in cwd; never overwrites, adds _1, _2, ...)")
-    parser.add_argument("-l", "--log-file", type=Path, default=Path("/data/data/com.termux/files/home/tmp/apps/consolidate.log"), help="loguru log file (default: next to the output file with .log suffix)")
+    parser.add_argument(
+        "input", nargs="?", type=Path, default=None, help="package directory or .py file (default: current directory)"
+    )
+    parser.add_argument(
+        "-f",
+        "--merged-file",
+        type=Path,
+        default=None,
+        help="read source from a single merged file containing '# File: <path>' section headers",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="output file (default: <current folder name>.py in cwd; never overwrites, adds _1, _2, ...)",
+    )
+    parser.add_argument(
+        "-l",
+        "--log-file",
+        type=Path,
+        default=Path("/data/data/com.termux/files/home/tmp/apps/consolidate.log"),
+        help="loguru log file (default: next to the output file with .log suffix)",
+    )
     return parser
 
 

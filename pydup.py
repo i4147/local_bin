@@ -37,14 +37,23 @@ import tokenize
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from dh import MAX_WORKERS, atomic_write
+from joblib import Parallel, delayed
 from loguru import logger
+from pathspec.gitignore import GitIgnoreSpec
+from rich.console import (
+    Console,
+    Console as RichConsole,
+)
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+from rich.table import Table
+from send2trash import send2trash
+from watchdog.events import FileSystemEvent, FileSystemEventHandler
+from watchdog.observers import Observer
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-
-# fmt: off
 
 try:
     from xxhash import xxh64_hexdigest as _xxh64_hexdigest
@@ -83,7 +92,15 @@ except ImportError:
         _tomllib = None
 __version__: str = "1.0.0"
 LOGGER = logger
-DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset({".venv", ".git", "__pycache__", "node_modules", ".tox", ".mypy_cache", ".pytest_cache"})
+DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset({
+    ".venv",
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+})
 PYTHON_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi"})
 NOTEBOOK_SUFFIX: str = ".ipynb"
 CACHE_FILENAME: str = ".cache.json"
@@ -98,7 +115,14 @@ _MINHASH_A: tuple[int, ...] = tuple(_MINHASH_SEED.getrandbits(64) | 1 for _ in r
 _MINHASH_B: tuple[int, ...] = tuple(_MINHASH_SEED.getrandbits(64) for _ in range(MINHASH_SIG_BITS))
 CACHE_VERSION: int = 1
 NGRAM_SIZE: int = 3
-SKIP_TOKEN_TYPES: frozenset[int] = frozenset({tokenize.ENCODING, tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT})
+SKIP_TOKEN_TYPES: frozenset[int] = frozenset({
+    tokenize.ENCODING,
+    tokenize.NL,
+    tokenize.NEWLINE,
+    tokenize.COMMENT,
+    tokenize.INDENT,
+    tokenize.DEDENT,
+})
 ScanIssue: TypeAlias = tuple[str, str]
 Failure: TypeAlias = tuple[str, str]
 
@@ -155,7 +179,21 @@ class WorkerResult:
     from_cache: bool = False
 
     def __getstate__(self) -> dict[str, object]:
-        return {"path": self.path, "digest": self.digest, "error": self.error, "skipped": self.skipped, "ast_hash": self.ast_hash, "token_hash": self.token_hash, "ngrams": self.ngrams, "definitions": self.definitions, "fuzzy": self.fuzzy, "tlsh_hash": self.tlsh_hash, "minhash_sig": self.minhash_sig, "simhash_hash": self.simhash_hash, "from_cache": self.from_cache}
+        return {
+            "path": self.path,
+            "digest": self.digest,
+            "error": self.error,
+            "skipped": self.skipped,
+            "ast_hash": self.ast_hash,
+            "token_hash": self.token_hash,
+            "ngrams": self.ngrams,
+            "definitions": self.definitions,
+            "fuzzy": self.fuzzy,
+            "tlsh_hash": self.tlsh_hash,
+            "minhash_sig": self.minhash_sig,
+            "simhash_hash": self.simhash_hash,
+            "from_cache": self.from_cache,
+        }
 
     def __setstate__(self, state: dict[str, object]) -> None:
         for name, value in state.items():
@@ -256,7 +294,18 @@ class WorkerConfig:
     need_simhash: bool = False
 
     def __getstate__(self) -> dict[str, object]:
-        return {"mode": self.mode, "ignore_imports": self.ignore_imports, "skip_empty": self.skip_empty, "min_lines": self.min_lines, "need_ngrams": self.need_ngrams, "need_definitions": self.need_definitions, "need_ssdeep": self.need_ssdeep, "need_tlsh": self.need_tlsh, "need_minhash": self.need_minhash, "need_simhash": self.need_simhash}
+        return {
+            "mode": self.mode,
+            "ignore_imports": self.ignore_imports,
+            "skip_empty": self.skip_empty,
+            "min_lines": self.min_lines,
+            "need_ngrams": self.need_ngrams,
+            "need_definitions": self.need_definitions,
+            "need_ssdeep": self.need_ssdeep,
+            "need_tlsh": self.need_tlsh,
+            "need_minhash": self.need_minhash,
+            "need_simhash": self.need_simhash,
+        }
 
     def __setstate__(self, state: dict[str, object]) -> None:
         for name, value in state.items():
@@ -281,7 +330,12 @@ class SourceNormalizer(ast.NodeTransformer):
 
     @staticmethod
     def _without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str)):
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
             return body[1:]
         return body
 
@@ -461,8 +515,6 @@ class _PathMatcher:
             self._simple = _SimpleGitignore(cleaned)
             return
         if gitignore_style:
-            from pathspec.gitignore import GitIgnoreSpec
-
             self._spec = GitIgnoreSpec.from_lines(cleaned)
         else:
             self._spec = _pathspec.PathSpec.from_lines("gitignore", cleaned)
@@ -526,7 +578,11 @@ class _RootFilter:
 
 
 def _build_root_filter(root: Path, cfg: ScanConfig) -> _RootFilter:
-    return _RootFilter(exclude=_PathMatcher(cfg.exclude_patterns, gitignore_style=False), vcs=_PathMatcher(_load_gitignore_patterns(root), gitignore_style=True), local=_PathMatcher(_load_ignore_patterns(root), gitignore_style=True))
+    return _RootFilter(
+        exclude=_PathMatcher(cfg.exclude_patterns, gitignore_style=False),
+        vcs=_PathMatcher(_load_gitignore_patterns(root), gitignore_style=True),
+        local=_PathMatcher(_load_ignore_patterns(root), gitignore_style=True),
+    )
 
 
 def _is_candidate_file(name: str, include_notebooks: bool) -> bool:
@@ -641,7 +697,11 @@ def _filter_imports(tree: ast.Module) -> ast.Module:
             used.add(node.id)
     exported: set[str] = set()
     for node in tree.body:
-        if (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets) and isinstance(node.value, (ast.List, ast.Tuple))):
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+            and isinstance(node.value, (ast.List, ast.Tuple))
+        ):
             for element in node.value.elts:
                 if isinstance(element, ast.Constant) and isinstance(element.value, str):
                     exported.add(element.value)
@@ -682,7 +742,11 @@ def _normalize_tree(tree: ast.Module, mode: str, ignore_imports: bool) -> ast.Mo
 
 def significant_tokens(source: str) -> list[str]:
     try:
-        return [token.string for token in tokenize.generate_tokens(io.StringIO(source).readline) if token.type not in SKIP_TOKEN_TYPES]
+        return [
+            token.string
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type not in SKIP_TOKEN_TYPES
+        ]
     except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
         return []
 
@@ -717,7 +781,12 @@ def _definition_refs(tree: ast.Module, mode: str, path_text: str) -> list[Defini
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         body_stmts = list(node.body)
-        if (body_stmts and isinstance(body_stmts[0], ast.Expr) and isinstance(body_stmts[0].value, ast.Constant) and isinstance(body_stmts[0].value.value, str)):
+        if (
+            body_stmts
+            and isinstance(body_stmts[0], ast.Expr)
+            and isinstance(body_stmts[0].value, ast.Constant)
+            and isinstance(body_stmts[0].value.value, str)
+        ):
             body_stmts = body_stmts[1:]
         if not body_stmts:
             continue
@@ -729,7 +798,11 @@ def _definition_refs(tree: ast.Module, mode: str, path_text: str) -> list[Defini
             continue
         dumped = ast.dump(normalized, annotate_fields=True, include_attributes=False)
         kind = "class" if isinstance(node, ast.ClassDef) else "function"
-        refs.append(DefinitionRef(digest=_digest(dumped.encode("utf-8")), path=path_text, lineno=node.lineno, name=node.name, kind=kind))
+        refs.append(
+            DefinitionRef(
+                digest=_digest(dumped.encode("utf-8")), path=path_text, lineno=node.lineno, name=node.name, kind=kind
+            )
+        )
     return refs
 
 
@@ -764,14 +837,20 @@ def _shingle_values(tokens: Sequence[str]) -> set[int]:
             shingle_strings.append("\x1f".join(tokens[index : index + 2]))
     else:
         shingle_strings.extend(tokens)
-    values = {int.from_bytes(hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).digest(), "big") for text in shingle_strings}
+    values = {
+        int.from_bytes(hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).digest(), "big")
+        for text in shingle_strings
+    }
     return values
 
 
 def _minhash_signature(shingles: set[int]) -> list[int] | None:
     if not shingles:
         return None
-    return [min((coeff_a * value + coeff_b) & MASK64 for value in shingles) for coeff_a, coeff_b in zip(_MINHASH_A, _MINHASH_B)]
+    return [
+        min((coeff_a * value + coeff_b) & MASK64 for value in shingles)
+        for coeff_a, coeff_b in zip(_MINHASH_A, _MINHASH_B)
+    ]
 
 
 def _simhash64(shingles: set[int]) -> int | None:
@@ -851,7 +930,9 @@ def _process_source(path_text: str, raw: bytes, cfg: WorkerConfig) -> WorkerResu
         digest = _digest(raw)
     else:
         digest = ast_hash
-    return WorkerResult(path=path_text, digest=digest, ast_hash=ast_hash, token_hash=token_hash, ngrams=ngrams, definitions=definitions)
+    return WorkerResult(
+        path=path_text, digest=digest, ast_hash=ast_hash, token_hash=token_hash, ngrams=ngrams, definitions=definitions
+    )
 
 
 def _print_progress_line(message: str, previous_width: int) -> int:
@@ -889,7 +970,9 @@ def _executor_class(method: str) -> type:
     return ProcessPoolExecutor
 
 
-def _run_executor(executor_cls: type, paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None) -> list[WorkerResult]:
+def _run_executor(
+    executor_cls: type, paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
+) -> list[WorkerResult]:
     results: list[WorkerResult] = []
     executor = executor_cls(max_workers=workers)
     try:
@@ -905,7 +988,9 @@ def _run_executor(executor_cls: type, paths: Sequence[str], cfg: WorkerConfig, w
     return results
 
 
-def _run_mp_pool(paths: Sequence[str], cfg: WorkerConfig, workers: int, operation: str, on_complete: Callable[[], None] | None) -> list[WorkerResult]:
+def _run_mp_pool(
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, operation: str, on_complete: Callable[[], None] | None
+) -> list[WorkerResult]:
 
     results: list[WorkerResult] = []
     pool = multiprocessing.Pool(processes=workers)
@@ -953,21 +1038,29 @@ def _run_mp_pool(paths: Sequence[str], cfg: WorkerConfig, workers: int, operatio
     return results
 
 
-def _run_joblib(paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None) -> list[WorkerResult]:
+def _run_joblib(
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
+) -> list[WorkerResult]:
     try:
-        from joblib import Parallel, delayed
+        pass
     except ImportError as error:
         msg = "--mp-method joblib requires the joblib package (pip install joblib)"
         raise RuntimeError(msg) from error
     absolute_paths = [Path(path_text).absolute() for path_text in paths]
-    results = list(Parallel(n_jobs=workers, prefer="processes")(delayed(process_file)(abs_path, cfg) for abs_path in absolute_paths))
+    results = list(
+        Parallel(n_jobs=workers, prefer="processes")(
+            delayed(process_file)(abs_path, cfg) for abs_path in absolute_paths
+        )
+    )
     for original_path, result in zip(paths, results):
         result.path = original_path
     _notify(on_complete, len(results))
     return results
 
 
-def _run_jobs(paths: Sequence[str], cfg: WorkerConfig, workers: int, method: str, on_complete: Callable[[], None] | None = None) -> list[WorkerResult]:
+def _run_jobs(
+    paths: Sequence[str], cfg: WorkerConfig, workers: int, method: str, on_complete: Callable[[], None] | None = None
+) -> list[WorkerResult]:
     if workers <= 1 and method == "cf.ProcessPoolExecutor":
         return _run_serial(paths, cfg, on_complete)
     if method.startswith("mp.pool."):
@@ -977,7 +1070,15 @@ def _run_jobs(paths: Sequence[str], cfg: WorkerConfig, workers: int, method: str
     return _run_executor(_executor_class(method), paths, cfg, workers, on_complete)
 
 
-def process_files(entries: Sequence[FileEntry], cfg: WorkerConfig, cache: dict[str, CacheEntry], use_cache: bool, workers: int, show_progress: bool, method: str = "cf.ProcessPoolExecutor") -> tuple[list[WorkerResult], int]:
+def process_files(
+    entries: Sequence[FileEntry],
+    cfg: WorkerConfig,
+    cache: dict[str, CacheEntry],
+    use_cache: bool,
+    workers: int,
+    show_progress: bool,
+    method: str = "cf.ProcessPoolExecutor",
+) -> tuple[list[WorkerResult], int]:
     "Process files."
     pending: list[FileEntry] = []
     results: list[WorkerResult] = []
@@ -985,8 +1086,29 @@ def process_files(entries: Sequence[FileEntry], cfg: WorkerConfig, cache: dict[s
     for entry in entries:
         key = str(Path(str(entry.path)).absolute())
         cached = cache.get(key) if use_cache else None
-        if (cached is not None and cached.mtime_ns == entry.mtime_ns and cached.size == entry.size and cached.digest and (not cfg.need_ssdeep or cached.fuzzy is not None) and (not cfg.need_tlsh or cached.tlsh_hash is not None) and (not cfg.need_minhash or cached.minhash_sig is not None) and (not cfg.need_simhash or cached.simhash_hash is not None)):
-            results.append(WorkerResult(path=str(entry.path), digest=cached.digest, ast_hash=cached.ast_hash, token_hash=cached.token_hash, fuzzy=cached.fuzzy, tlsh_hash=cached.tlsh_hash, minhash_sig=cached.minhash_sig, simhash_hash=cached.simhash_hash, from_cache=True))
+        if (
+            cached is not None
+            and cached.mtime_ns == entry.mtime_ns
+            and cached.size == entry.size
+            and cached.digest
+            and (not cfg.need_ssdeep or cached.fuzzy is not None)
+            and (not cfg.need_tlsh or cached.tlsh_hash is not None)
+            and (not cfg.need_minhash or cached.minhash_sig is not None)
+            and (not cfg.need_simhash or cached.simhash_hash is not None)
+        ):
+            results.append(
+                WorkerResult(
+                    path=str(entry.path),
+                    digest=cached.digest,
+                    ast_hash=cached.ast_hash,
+                    token_hash=cached.token_hash,
+                    fuzzy=cached.fuzzy,
+                    tlsh_hash=cached.tlsh_hash,
+                    minhash_sig=cached.minhash_sig,
+                    simhash_hash=cached.simhash_hash,
+                    from_cache=True,
+                )
+            )
             cache_hits += 1
         else:
             pending.append(entry)
@@ -1000,7 +1122,7 @@ def process_files(entries: Sequence[FileEntry], cfg: WorkerConfig, cache: dict[s
         results.extend(_run_jobs(path_texts, cfg, worker_count, method))
         return results, cache_hits
     try:
-        from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+        pass
     except ImportError:
         LOGGER.warning("rich is unavailable; falling back to basic progress output")
         if not sys.stderr.isatty():
@@ -1021,9 +1143,16 @@ def process_files(entries: Sequence[FileEntry], cfg: WorkerConfig, cache: dict[s
             sys.stderr.write("\n")
             sys.stderr.flush()
         return results, cache_hits
-    from rich.console import Console as RichConsole
 
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), TextColumn("{task.completed}/{task.total}"), TimeElapsedColumn(), TimeRemainingColumn(), console=RichConsole(stderr=True)) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+        console=RichConsole(stderr=True),
+    ) as progress:
         task_id = progress.add_task("Processing Python files", total=total)
         results.extend(_run_jobs(path_texts, cfg, worker_count, method, lambda: progress.update(task_id, advance=1)))
     return results, cache_hits
@@ -1055,7 +1184,12 @@ def _union(parent: list[int], left: int, right: int) -> None:
         parent[root_right] = root_left
 
 
-def _verify_candidates(candidate_paths: set[str], results_by_path: dict[str, WorkerResult], entries: dict[str, FileEntry], cfg: WorkerConfig) -> tuple[dict[str, WorkerResult], list[Failure]]:
+def _verify_candidates(
+    candidate_paths: set[str],
+    results_by_path: dict[str, WorkerResult],
+    entries: dict[str, FileEntry],
+    cfg: WorkerConfig,
+) -> tuple[dict[str, WorkerResult], list[Failure]]:
     verified: dict[str, WorkerResult] = {}
     failures: list[Failure] = []
     for path_text in sorted(candidate_paths):
@@ -1069,7 +1203,11 @@ def _verify_candidates(candidate_paths: set[str], results_by_path: dict[str, Wor
         except OSError as error:
             failures.append((path_text, f"changed during run: {type(error).__name__}: {error}"))
             continue
-        if (stat_result.st_size != entry.size or stat_result.st_mtime_ns != entry.mtime_ns or stat_result.st_ino != entry.ino):
+        if (
+            stat_result.st_size != entry.size
+            or stat_result.st_mtime_ns != entry.mtime_ns
+            or stat_result.st_ino != entry.ino
+        ):
             failures.append((path_text, "changed during run: file modified after scan"))
             continue
         fresh = process_file(path_text, cfg)
@@ -1086,8 +1224,14 @@ def _verify_candidates(candidate_paths: set[str], results_by_path: dict[str, Wor
     return verified, failures
 
 
-def _build_groups(results: list[WorkerResult], entries: dict[str, FileEntry], mode: str, cfg: WorkerConfig) -> tuple[list[DuplicateGroup], list[Failure]]:
-    usable = [result for result in results if result.error is None and result.skipped is None and _fingerprint_key(result, mode) is not None]
+def _build_groups(
+    results: list[WorkerResult], entries: dict[str, FileEntry], mode: str, cfg: WorkerConfig
+) -> tuple[list[DuplicateGroup], list[Failure]]:
+    usable = [
+        result
+        for result in results
+        if result.error is None and result.skipped is None and _fingerprint_key(result, mode) is not None
+    ]
     results_by_path = {result.path: result for result in usable}
     buckets: dict[str, list[str]] = defaultdict(list)
     for result in usable:
@@ -1115,7 +1259,11 @@ def _build_groups(results: list[WorkerResult], entries: dict[str, FileEntry], mo
     failures: list[Failure] = []
     if candidate_paths:
         verified, failures = _verify_candidates(candidate_paths, results_by_path, entries, cfg)
-    kept_results = [verified.get(result.path, result) for result in usable if result.path in verified or result.path not in candidate_paths]
+    kept_results = [
+        verified.get(result.path, result)
+        for result in usable
+        if result.path in verified or result.path not in candidate_paths
+    ]
     groups: list[DuplicateGroup] = []
     if mode == "structural":
         index_by_path = {result.path: index for index, result in enumerate(kept_results)}
@@ -1141,7 +1289,11 @@ def _build_groups(results: list[WorkerResult], entries: dict[str, FileEntry], mo
             if len(members) < 2:
                 continue
             sorted_paths = sorted(members)
-            group_digest = _digest("|".join(sorted(f"{verified[path].ast_hash}:{verified[path].token_hash}" for path in sorted_paths)).encode("utf-8"))
+            group_digest = _digest(
+                "|".join(
+                    sorted(f"{verified[path].ast_hash}:{verified[path].token_hash}" for path in sorted_paths)
+                ).encode("utf-8")
+            )
             groups.append(_make_group(group_digest, sorted_paths, entries))
     else:
         fresh_buckets: dict[str, list[str]] = defaultdict(list)
@@ -1180,7 +1332,9 @@ def _build_definition_groups(results: Sequence[WorkerResult]) -> list[Definition
     return groups
 
 
-def _build_near_pairs(results: Sequence[WorkerResult], threshold: float, exact_pairs: set[frozenset[str]]) -> list[NearPair]:
+def _build_near_pairs(
+    results: Sequence[WorkerResult], threshold: float, exact_pairs: set[frozenset[str]]
+) -> list[NearPair]:
     items: list[tuple[str, set[int]]] = []
     for result in results:
         if result.ngrams is not None and len(result.ngrams) >= NGRAM_SIZE:
@@ -1206,7 +1360,9 @@ def _build_near_pairs(results: Sequence[WorkerResult], threshold: float, exact_p
     return pairs
 
 
-def _sized_results(results: Sequence[WorkerResult], entries: dict[str, FileEntry]) -> list[tuple[str, WorkerResult, int]]:
+def _sized_results(
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry]
+) -> list[tuple[str, WorkerResult, int]]:
     items: list[tuple[str, WorkerResult, int]] = []
     for result in results:
         entry = entries.get(result.path)
@@ -1246,7 +1402,9 @@ def _ssdeep_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry]
     return pairs
 
 
-def _sweep_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry], max_ratio: float) -> list[tuple[WorkerResult, WorkerResult]]:
+def _sweep_pairs(
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry], max_ratio: float
+) -> list[tuple[WorkerResult, WorkerResult]]:
     items = _sized_results(results, entries)
     pairs: list[tuple[WorkerResult, WorkerResult]] = []
     for left_index in range(len(items)):
@@ -1319,7 +1477,9 @@ def _minhash_pairs(results: Sequence[WorkerResult], threshold: int) -> list[Simi
     return pairs
 
 
-def _build_similar_pairs(results: Sequence[WorkerResult], entries: dict[str, FileEntry], methods: Sequence[str], threshold: int) -> list[SimilarPair]:
+def _build_similar_pairs(
+    results: Sequence[WorkerResult], entries: dict[str, FileEntry], methods: Sequence[str], threshold: int
+) -> list[SimilarPair]:
     pairs: list[SimilarPair] = []
     if "ssdeep" in methods:
         pairs.extend(_ssdeep_pairs(results, entries, threshold))
@@ -1334,7 +1494,13 @@ def _build_similar_pairs(results: Sequence[WorkerResult], entries: dict[str, Fil
 
 
 def _write_simz(path: Path, pairs: Sequence[SimilarPair], methods: Sequence[str]) -> None:
-    payload = {"version": 2, "threshold": SIMILARITY_THRESHOLD, "generated": datetime.now(UTC).isoformat(), "methods": list(methods), "pairs": [{"method": pair.method, "paths": list(pair.paths), "score": pair.score} for pair in pairs]}
+    payload = {
+        "version": 2,
+        "threshold": SIMILARITY_THRESHOLD,
+        "generated": datetime.now(UTC).isoformat(),
+        "methods": list(methods),
+        "pairs": [{"method": pair.method, "paths": list(pair.paths), "score": pair.score} for pair in pairs],
+    }
     atomic_write(path, json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -1354,23 +1520,66 @@ def _load_cache(cache_path: Path, mode_key: str) -> dict[str, CacheEntry]:
     if isinstance(raw_entries, dict):
         for key, value in raw_entries.items():
             try:
-                entries[str(key)] = CacheEntry(mtime_ns=int(value["mtime_ns"]), size=int(value["size"]), digest=str(value["digest"]), ast_hash=value.get("ast_hash"), token_hash=value.get("token_hash"), fuzzy=value.get("fuzzy"), tlsh_hash=value.get("tlsh_hash"), minhash_sig=value.get("minhash_sig"), simhash_hash=value.get("simhash_hash"))
+                entries[str(key)] = CacheEntry(
+                    mtime_ns=int(value["mtime_ns"]),
+                    size=int(value["size"]),
+                    digest=str(value["digest"]),
+                    ast_hash=value.get("ast_hash"),
+                    token_hash=value.get("token_hash"),
+                    fuzzy=value.get("fuzzy"),
+                    tlsh_hash=value.get("tlsh_hash"),
+                    minhash_sig=value.get("minhash_sig"),
+                    simhash_hash=value.get("simhash_hash"),
+                )
             except (KeyError, TypeError, ValueError):
                 continue
     return entries
 
 
-def _save_cache(cache_path: Path, mode_key: str, cache: dict[str, CacheEntry], entries: dict[str, FileEntry], results: Sequence[WorkerResult]) -> None:
+def _save_cache(
+    cache_path: Path,
+    mode_key: str,
+    cache: dict[str, CacheEntry],
+    entries: dict[str, FileEntry],
+    results: Sequence[WorkerResult],
+) -> None:
     for result in results:
         if result.digest is None or result.from_cache:
             continue
         entry = entries.get(result.path)
         if entry is None:
             continue
-        cache[str(Path(result.path).absolute())] = CacheEntry(mtime_ns=entry.mtime_ns, size=entry.size, digest=result.digest, ast_hash=result.ast_hash, token_hash=result.token_hash, fuzzy=result.fuzzy, tlsh_hash=result.tlsh_hash, minhash_sig=result.minhash_sig, simhash_hash=result.simhash_hash)
+        cache[str(Path(result.path).absolute())] = CacheEntry(
+            mtime_ns=entry.mtime_ns,
+            size=entry.size,
+            digest=result.digest,
+            ast_hash=result.ast_hash,
+            token_hash=result.token_hash,
+            fuzzy=result.fuzzy,
+            tlsh_hash=result.tlsh_hash,
+            minhash_sig=result.minhash_sig,
+            simhash_hash=result.simhash_hash,
+        )
     for key in [key for key in cache if not Path(key).exists()]:
         del cache[key]
-    payload = {"version": CACHE_VERSION, "mode": mode_key, "entries": {key: {"mtime_ns": value.mtime_ns, "size": value.size, "digest": value.digest, "ast_hash": value.ast_hash, "token_hash": value.token_hash, "fuzzy": value.fuzzy, "tlsh_hash": value.tlsh_hash, "minhash_sig": value.minhash_sig, "simhash_hash": value.simhash_hash} for key, value in cache.items()}}
+    payload = {
+        "version": CACHE_VERSION,
+        "mode": mode_key,
+        "entries": {
+            key: {
+                "mtime_ns": value.mtime_ns,
+                "size": value.size,
+                "digest": value.digest,
+                "ast_hash": value.ast_hash,
+                "token_hash": value.token_hash,
+                "fuzzy": value.fuzzy,
+                "tlsh_hash": value.tlsh_hash,
+                "minhash_sig": value.minhash_sig,
+                "simhash_hash": value.simhash_hash,
+            }
+            for key, value in cache.items()
+        },
+    }
     try:
         temp_path = cache_path.with_suffix(cache_path.suffix + ".tmp")
         atomic_write(temp_path, json.dumps(payload), encoding="utf-8")
@@ -1391,12 +1600,36 @@ def _nonneg_int(value: str) -> int:
     return number
 
 
-MP_METHOD_CANONICAL: tuple[str, ...] = ("cf.ProcessPoolExecutor", "cf.ThreadPoolExecutor", "cf.InterpreterPoolExecutor", "mp.pool.map", "mp.pool.imap", "mp.pool.imap_unordered", "mp.pool.apply", "mp.pool.apply_async", "mp.pool.map_async", "mp.pool.starmap", "mp.pool.starmap_async", "joblib")
+MP_METHOD_CANONICAL: tuple[str, ...] = (
+    "cf.ProcessPoolExecutor",
+    "cf.ThreadPoolExecutor",
+    "cf.InterpreterPoolExecutor",
+    "mp.pool.map",
+    "mp.pool.imap",
+    "mp.pool.imap_unordered",
+    "mp.pool.apply",
+    "mp.pool.apply_async",
+    "mp.pool.map_async",
+    "mp.pool.starmap",
+    "mp.pool.starmap_async",
+    "joblib",
+)
 _MP_METHOD_ALIASES: dict[str, str] = {canonical.lower(): canonical for canonical in MP_METHOD_CANONICAL}
 for _mp_name in MP_METHOD_CANONICAL:
     if _mp_name.startswith("mp.pool."):
         _MP_METHOD_ALIASES["mp." + _mp_name.split("mp.pool.")[1]] = _mp_name
-_MP_METHOD_ALIASES.update({"cf.process": "cf.ProcessPoolExecutor", "cf.thread": "cf.ThreadPoolExecutor", "cf.interpreter": "cf.InterpreterPoolExecutor", "cf.proceszpoolexecutor": "cf.ProcessPoolExecutor", "processpoolexecutor": "cf.ProcessPoolExecutor", "threadpoolexecutor": "cf.ThreadPoolExecutor", "interpreterpoolexecutor": "cf.InterpreterPoolExecutor", "mp.pool.starmao_async": "mp.pool.starmap_async", "mp.pool.imap_async": "mp.pool.imap_unordered", "joblib.parallel": "joblib"})
+_MP_METHOD_ALIASES.update({
+    "cf.process": "cf.ProcessPoolExecutor",
+    "cf.thread": "cf.ThreadPoolExecutor",
+    "cf.interpreter": "cf.InterpreterPoolExecutor",
+    "cf.proceszpoolexecutor": "cf.ProcessPoolExecutor",
+    "processpoolexecutor": "cf.ProcessPoolExecutor",
+    "threadpoolexecutor": "cf.ThreadPoolExecutor",
+    "interpreterpoolexecutor": "cf.InterpreterPoolExecutor",
+    "mp.pool.starmao_async": "mp.pool.starmap_async",
+    "mp.pool.imap_async": "mp.pool.imap_unordered",
+    "joblib.parallel": "joblib",
+})
 
 
 def _mp_method_value(value: str) -> str:
@@ -1419,47 +1652,216 @@ def _similarity_value(value: str) -> float:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints.")
-    parser.add_argument("paths", nargs="*", metavar="PATH", help="files or directories to scan; '-' reads newline-separated paths from stdin")
-    parser.add_argument("-R", "--root", action="append", type=Path, default=None, metavar="DIR", help="directory root to scan (repeatable, enables cross-project comparison)")
-    parser.add_argument("-r", "--remove", action="store_true", default=False, help="remove duplicate files (requires confirmation unless -y)")
+    parser = argparse.ArgumentParser(
+        description="Find duplicate Python files, definitions, and near-duplicates using normalized AST fingerprints."
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="files or directories to scan; '-' reads newline-separated paths from stdin",
+    )
+    parser.add_argument(
+        "-R",
+        "--root",
+        action="append",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="directory root to scan (repeatable, enables cross-project comparison)",
+    )
+    parser.add_argument(
+        "-r",
+        "--remove",
+        action="store_true",
+        default=False,
+        help="remove duplicate files (requires confirmation unless -y)",
+    )
     parser.add_argument("-y", "--yes", action="store_true", default=False, help="skip interactive confirmation prompts")
-    parser.add_argument("-d", "--dry-run", action="store_true", default=False, help="print a verbose deletion plan (keepers, removals, sizes, totals) without removing anything")
-    parser.add_argument("-s", "--save-similar", action="store_true", default=False, help="compare ssdeep fuzzy hashes of all scanned files and save pairs scoring above 70 to simz.json")
-    parser.add_argument("-t", "--tlsh", action="store_true", default=False, help="also compare TLSH fuzzy hashes and include pairs scoring above 70 in simz.json")
-    parser.add_argument("-m", "--minhash", action="store_true", default=False, help="also compare 128-bit MinHash signatures (LSH-banded token shingles) and include pairs scoring above 70 in simz.json")
-    parser.add_argument("-S", "--simhash", action="store_true", default=False, help="also compare 64-bit SimHash fingerprints (token shingles) and include pairs scoring above 70 in simz.json")
-    parser.add_argument("-M", "--mp-method", type=_mp_method_value, default="cf.ProcessPoolExecutor", metavar="NAME", help="parallel engine: cf.{Process,Thread,Interpreter}PoolExecutor (default), mp.pool.{map,imap,imap_unordered,apply,apply_async,map_async,starmap,starmap_async}, joblib")
-    parser.add_argument("-T", "--to-trash", action="store_true", default=False, help="send duplicates to the system trash via send2trash instead of unlinking")
-    parser.add_argument("-Q", "--quarantine", type=Path, default=None, metavar="DIR", help="move duplicates into DIR instead of unlinking them")
-    parser.add_argument("-k", "--keep", choices=["first", "oldest", "newest", "shortest", "longest", "pattern", "prefer"], default="first", help="keeper selection policy for each duplicate group (default: first)")
+    parser.add_argument(
+        "-d",
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="print a verbose deletion plan (keepers, removals, sizes, totals) without removing anything",
+    )
+    parser.add_argument(
+        "-s",
+        "--save-similar",
+        action="store_true",
+        default=False,
+        help="compare ssdeep fuzzy hashes of all scanned files and save pairs scoring above 70 to simz.json",
+    )
+    parser.add_argument(
+        "-t",
+        "--tlsh",
+        action="store_true",
+        default=False,
+        help="also compare TLSH fuzzy hashes and include pairs scoring above 70 in simz.json",
+    )
+    parser.add_argument(
+        "-m",
+        "--minhash",
+        action="store_true",
+        default=False,
+        help="also compare 128-bit MinHash signatures (LSH-banded token shingles) and include pairs scoring above 70 in simz.json",
+    )
+    parser.add_argument(
+        "-S",
+        "--simhash",
+        action="store_true",
+        default=False,
+        help="also compare 64-bit SimHash fingerprints (token shingles) and include pairs scoring above 70 in simz.json",
+    )
+    parser.add_argument(
+        "-M",
+        "--mp-method",
+        type=_mp_method_value,
+        default="cf.ProcessPoolExecutor",
+        metavar="NAME",
+        help="parallel engine: cf.{Process,Thread,Interpreter}PoolExecutor (default), mp.pool.{map,imap,imap_unordered,apply,apply_async,map_async,starmap,starmap_async}, joblib",
+    )
+    parser.add_argument(
+        "-T",
+        "--to-trash",
+        action="store_true",
+        default=False,
+        help="send duplicates to the system trash via send2trash instead of unlinking",
+    )
+    parser.add_argument(
+        "-Q",
+        "--quarantine",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="move duplicates into DIR instead of unlinking them",
+    )
+    parser.add_argument(
+        "-k",
+        "--keep",
+        choices=["first", "oldest", "newest", "shortest", "longest", "pattern", "prefer"],
+        default="first",
+        help="keeper selection policy for each duplicate group (default: first)",
+    )
     parser.add_argument("-p", "--pattern", default=None, metavar="GLOB", help="keeper glob for --keep pattern")
     parser.add_argument("-P", "--prefer", default=None, metavar="PREFIX", help="keeper path prefix for --keep prefer")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude paths matching GLOB (repeatable)")
-    parser.add_argument("-o", "--mode", choices=["strict", "default", "loose", "structural"], default="loose", help="normalization level: strict (raw bytes), default (docstrings stripped), loose (also annotations/types), structural (AST + token stream)")
-    parser.add_argument("-i", "--similarity", type=_similarity_value, default=None, metavar="FLOAT", help="report near-duplicate pairs with token n-gram Jaccard >= FLOAT, e.g. 0.9")
-    parser.add_argument("-f", "--functions", action="store_true", default=False, help="report duplicate functions and classes within and across files")
-    parser.add_argument("-I", "--ignore-imports", action="store_true", default=False, help="treat files differing only by import order or unused imports as duplicates")
-    parser.add_argument("-c", "--changed-since", default=None, metavar="REF", help="only scan files changed since the given git ref")
-    parser.add_argument("-n", "--notebooks", action="store_true", default=False, help="include .ipynb notebooks (code cells are extracted)")
-    parser.add_argument("-N", "--min-lines", type=_nonneg_int, default=0, metavar="N", help="skip files with fewer than N non-blank lines")
-    parser.add_argument("-b", "--min-bytes", type=_nonneg_int, default=0, metavar="N", help="skip files smaller than N bytes")
-    parser.add_argument("-K", "--skip-empty", action="store_true", default=False, help="skip files that normalize to an empty module")
-    parser.add_argument("-F", "--fail-on-dupes", "-E", "--exit-code", action="store_true", default=False, help="exit with code 1 when duplicate groups are found")
-    parser.add_argument("-a", "--fail-on-error", action="store_true", default=False, help="exit with code 1 when files fail to parse")
-    parser.add_argument("-O", "--format", dest="output_format", choices=["text", "json", "ndjson", "csv"], default="text", help="report format (default: text)")
+    parser.add_argument(
+        "-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude paths matching GLOB (repeatable)"
+    )
+    parser.add_argument(
+        "-o",
+        "--mode",
+        choices=["strict", "default", "loose", "structural"],
+        default="loose",
+        help="normalization level: strict (raw bytes), default (docstrings stripped), loose (also annotations/types), structural (AST + token stream)",
+    )
+    parser.add_argument(
+        "-i",
+        "--similarity",
+        type=_similarity_value,
+        default=None,
+        metavar="FLOAT",
+        help="report near-duplicate pairs with token n-gram Jaccard >= FLOAT, e.g. 0.9",
+    )
+    parser.add_argument(
+        "-f",
+        "--functions",
+        action="store_true",
+        default=False,
+        help="report duplicate functions and classes within and across files",
+    )
+    parser.add_argument(
+        "-I",
+        "--ignore-imports",
+        action="store_true",
+        default=False,
+        help="treat files differing only by import order or unused imports as duplicates",
+    )
+    parser.add_argument(
+        "-c", "--changed-since", default=None, metavar="REF", help="only scan files changed since the given git ref"
+    )
+    parser.add_argument(
+        "-n",
+        "--notebooks",
+        action="store_true",
+        default=False,
+        help="include .ipynb notebooks (code cells are extracted)",
+    )
+    parser.add_argument(
+        "-N",
+        "--min-lines",
+        type=_nonneg_int,
+        default=0,
+        metavar="N",
+        help="skip files with fewer than N non-blank lines",
+    )
+    parser.add_argument(
+        "-b", "--min-bytes", type=_nonneg_int, default=0, metavar="N", help="skip files smaller than N bytes"
+    )
+    parser.add_argument(
+        "-K", "--skip-empty", action="store_true", default=False, help="skip files that normalize to an empty module"
+    )
+    parser.add_argument(
+        "-F",
+        "--fail-on-dupes",
+        "-E",
+        "--exit-code",
+        action="store_true",
+        default=False,
+        help="exit with code 1 when duplicate groups are found",
+    )
+    parser.add_argument(
+        "-a", "--fail-on-error", action="store_true", default=False, help="exit with code 1 when files fail to parse"
+    )
+    parser.add_argument(
+        "-O",
+        "--format",
+        dest="output_format",
+        choices=["text", "json", "ndjson", "csv"],
+        default="text",
+        help="report format (default: text)",
+    )
     parser.add_argument("-C", "--rich", action="store_true", default=False, help="show rich progress while processing")
-    parser.add_argument("-A", "--no-cache", action="store_true", default=False, help="disable the .pydup-cache.json fingerprint cache")
-    parser.add_argument("-B", "--baseline", type=Path, default=None, metavar="FILE", help="only report duplicate groups not present in FILE")
-    parser.add_argument("--print-keep", action="store_true", default=False, help="print only keeper paths, one per line")
-    parser.add_argument("--manifest", type=Path, default=None, metavar="FILE", help="write a machine-readable deletion manifest to FILE")
-    parser.add_argument("-D", "--diff", nargs=2, type=Path, default=None, help="print a unified diff of two normalized files and exit")
+    parser.add_argument(
+        "-A", "--no-cache", action="store_true", default=False, help="disable the .pydup-cache.json fingerprint cache"
+    )
+    parser.add_argument(
+        "-B",
+        "--baseline",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="only report duplicate groups not present in FILE",
+    )
+    parser.add_argument(
+        "--print-keep", action="store_true", default=False, help="print only keeper paths, one per line"
+    )
+    parser.add_argument(
+        "--manifest", type=Path, default=None, metavar="FILE", help="write a machine-readable deletion manifest to FILE"
+    )
+    parser.add_argument(
+        "-D", "--diff", nargs=2, type=Path, default=None, help="print a unified diff of two normalized files and exit"
+    )
     parser.add_argument("--stats", action="store_true", default=False, help="print a run summary at the end")
-    parser.add_argument("-w", "--watch", action="store_true", default=False, help="watch for changes and rescan continuously (report-only)")
+    parser.add_argument(
+        "-w",
+        "--watch",
+        action="store_true",
+        default=False,
+        help="watch for changes and rescan continuously (report-only)",
+    )
     parser.add_argument("-v", "--verbose", action="count", default=0, help="increase log verbosity (repeatable)")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="only log errors")
-    parser.add_argument("-l", "--log-format", choices=["text", "json"], default="text", help="log line format on stderr")
-    parser.add_argument("-V", "--version", action="version", version=f"pydup {__version__}", help="show program's version number and exit")
+    parser.add_argument(
+        "-l", "--log-format", choices=["text", "json"], default="text", help="log line format on stderr"
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"pydup {__version__}",
+        help="show program's version number and exit",
+    )
     return parser
 
 
@@ -1498,7 +1900,9 @@ def _group_wasted(group: DuplicateGroup) -> int:
     return max(0, sum(group.sizes.values()) - keeper_size)
 
 
-def _choose_keeper(group: DuplicateGroup, entries: dict[str, FileEntry], policy: str, pattern: str | None, prefer: str | None) -> Path:
+def _choose_keeper(
+    group: DuplicateGroup, entries: dict[str, FileEntry], policy: str, pattern: str | None, prefer: str | None
+) -> Path:
     paths = list(group.paths)
 
     def path_key(path: Path) -> tuple[int, str]:
@@ -1538,7 +1942,13 @@ def _choose_keeper(group: DuplicateGroup, entries: dict[str, FileEntry], policy:
     return min(paths, key=str)
 
 
-def _assign_keepers(groups: Sequence[DuplicateGroup], entries: dict[str, FileEntry], policy: str, pattern: str | None, prefer: str | None) -> None:
+def _assign_keepers(
+    groups: Sequence[DuplicateGroup],
+    entries: dict[str, FileEntry],
+    policy: str,
+    pattern: str | None,
+    prefer: str | None,
+) -> None:
     for group in groups:
         group.keeper = _choose_keeper(group, entries, policy, pattern, prefer)
         group.paths.sort(key=lambda path: (str(path) != str(group.keeper), str(path)))
@@ -1574,7 +1984,10 @@ def _filter_baseline(groups: list[DuplicateGroup], baseline: set[tuple[str, ...]
 def _changed_since_paths(roots: Sequence[Path], ref: str) -> set[str] | None:
     changed: set[str] = set()
     repositories = 0
-    commands = (["git", "diff", "--name-only", "--diff-filter=d", "-z", ref, "--", "."], ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "."])
+    commands = (
+        ["git", "diff", "--name-only", "--diff-filter=d", "-z", ref, "--", "."],
+        ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "."],
+    )
     for root in roots:
         if not root.is_dir():
             continue
@@ -1609,10 +2022,25 @@ def _stat_entry(path: Path) -> tuple[FileEntry | None, str | None]:
         return None, "missing file"
     except OSError as error:
         return None, f"{type(error).__name__}: {error}"
-    return (FileEntry(path=path, size=stat_result.st_size, mtime_ns=stat_result.st_mtime_ns, ino=stat_result.st_ino, dev=stat_result.st_dev), None)
+    return (
+        FileEntry(
+            path=path,
+            size=stat_result.st_size,
+            mtime_ns=stat_result.st_mtime_ns,
+            ino=stat_result.st_ino,
+            dev=stat_result.st_dev,
+        ),
+        None,
+    )
 
 
-def _finalize_entries(candidates: Iterable[Path], cfg: ScanConfig, seen_inodes: dict[tuple[int, int], str], issues: list[ScanIssue], enforce_suffix: bool) -> tuple[list[FileEntry], int]:
+def _finalize_entries(
+    candidates: Iterable[Path],
+    cfg: ScanConfig,
+    seen_inodes: dict[tuple[int, int], str],
+    issues: list[ScanIssue],
+    enforce_suffix: bool,
+) -> tuple[list[FileEntry], int]:
     entries: list[FileEntry] = []
     skipped = 0
     for path in candidates:
@@ -1634,7 +2062,9 @@ def _finalize_entries(candidates: Iterable[Path], cfg: ScanConfig, seen_inodes: 
     return entries, skipped
 
 
-def _split_paths(path_args: Sequence[str], root_args: Sequence[Path] | None, issues: list[ScanIssue]) -> tuple[list[Path], list[Path]]:
+def _split_paths(
+    path_args: Sequence[str], root_args: Sequence[Path] | None, issues: list[ScanIssue]
+) -> tuple[list[Path], list[Path]]:
     roots: list[Path] = list(root_args or [])
     files: list[Path] = []
     stdin_paths: list[str] = []
@@ -1698,7 +2128,10 @@ def _collect_entries(args: argparse.Namespace, cfg: ScanConfig, issues: list[Sca
 def _print_groups_plain(groups: Sequence[DuplicateGroup]) -> None:
     for index, group in enumerate(groups, start=1):
         wasted = _group_wasted(group)
-        print(f"Duplicate group {index} (normalized hash: {group.digest[:16]}, " f"{len(group.paths)} files, {_human_bytes(wasted)} wasted):")
+        print(
+            f"Duplicate group {index} (normalized hash: {group.digest[:16]}, "
+            f"{len(group.paths)} files, {_human_bytes(wasted)} wasted):"
+        )
         for path in group.paths:
             marker = "keeper" if path == group.keeper else "dup   "
             size = group.sizes.get(str(path), 0)
@@ -1707,8 +2140,7 @@ def _print_groups_plain(groups: Sequence[DuplicateGroup]) -> None:
 
 def _print_groups_rich(groups: Sequence[DuplicateGroup]) -> bool:
     try:
-        from rich.console import Console
-        from rich.table import Table
+        pass
     except ImportError:
         return False
     table = Table(title="Duplicate groups")
@@ -1723,7 +2155,9 @@ def _print_groups_rich(groups: Sequence[DuplicateGroup]) -> bool:
             marker = "* " if path == group.keeper else "  "
             size = group.sizes.get(str(path), 0)
             lines.append(f"{marker}{path} ({_human_bytes(size)})")
-        table.add_row(str(index), group.digest[:12], str(len(group.paths)), _human_bytes(_group_wasted(group)), "\n".join(lines))
+        table.add_row(
+            str(index), group.digest[:12], str(len(group.paths)), _human_bytes(_group_wasted(group)), "\n".join(lines)
+        )
     Console().print(table)
     return True
 
@@ -1739,7 +2173,12 @@ def _iter_group_pairs(groups: Sequence[DuplicateGroup]) -> set[frozenset[str]]:
 
 
 def _group_payload(group: DuplicateGroup) -> dict[str, Any]:
-    return {"digest": group.digest, "paths": [str(path) for path in group.paths], "keeper": str(group.keeper) if group.keeper is not None else None, "bytes_wasted": _group_wasted(group)}
+    return {
+        "digest": group.digest,
+        "paths": [str(path) for path in group.paths],
+        "keeper": str(group.keeper) if group.keeper is not None else None,
+        "bytes_wasted": _group_wasted(group),
+    }
 
 
 def _report_text(outcome: ScanOutcome, args: argparse.Namespace) -> None:
@@ -1768,7 +2207,10 @@ def _report_text(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     fuzzy_enabled = args.save_similar or args.tlsh or args.minhash or args.simhash
     if fuzzy_enabled:
         enabled_methods = ", ".join(getattr(args, "fuzzy_methods", []) or ["ssdeep"])
-        print(f"\nMost similar (score > {SIMILARITY_THRESHOLD}, via {enabled_methods}): " f"{len(outcome.similar_pairs)} pair(s) -> {SIMILAR_FILENAME}")
+        print(
+            f"\nMost similar (score > {SIMILARITY_THRESHOLD}, via {enabled_methods}): "
+            f"{len(outcome.similar_pairs)} pair(s) -> {SIMILAR_FILENAME}"
+        )
         for pair in outcome.similar_pairs:
             print(f"  {pair.score:>3}  {pair.method:<8} {pair.paths[0]} ~ {pair.paths[1]}")
     total_files = sum(len(group.paths) for group in groups)
@@ -1838,7 +2280,10 @@ def _print_verbose_dry_run(groups: Sequence[DuplicateGroup], args: argparse.Name
             removed_here += 1
         total_removed += removed_here
         total_reclaimed += wasted
-    print(f"  totals: {len(groups)} group(s), {total_removed} file(s) would be " f"removed, {_human_bytes(total_reclaimed)} reclaimed")
+    print(
+        f"  totals: {len(groups)} group(s), {total_removed} file(s) would be "
+        f"removed, {_human_bytes(total_reclaimed)} reclaimed"
+    )
     if args.remove:
         print("  re-run without --dry-run to perform deletion")
     else:
@@ -1846,11 +2291,26 @@ def _print_verbose_dry_run(groups: Sequence[DuplicateGroup], args: argparse.Name
 
 
 def _report_json(outcome: ScanOutcome, args: argparse.Namespace) -> None:
-    payload: dict[str, Any] = {"version": 1, "groups": [_group_payload(group) for group in outcome.groups], "failures": [{"path": path, "error": error} for path, error in outcome.failures]}
+    payload: dict[str, Any] = {
+        "version": 1,
+        "groups": [_group_payload(group) for group in outcome.groups],
+        "failures": [{"path": path, "error": error} for path, error in outcome.failures],
+    }
     if args.similarity is not None:
-        payload["near_duplicates"] = [{"paths": list(pair.paths), "similarity": pair.similarity} for pair in outcome.near_pairs]
+        payload["near_duplicates"] = [
+            {"paths": list(pair.paths), "similarity": pair.similarity} for pair in outcome.near_pairs
+        ]
     if args.functions:
-        payload["definitions"] = [{"digest": group.digest, "members": [{"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind} for member in group.members]} for group in outcome.definition_groups]
+        payload["definitions"] = [
+            {
+                "digest": group.digest,
+                "members": [
+                    {"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind}
+                    for member in group.members
+                ],
+            }
+            for group in outcome.definition_groups
+        ]
     if args.stats:
         payload["stats"] = _stats_payload(outcome.stats)
     json.dump(payload, sys.stdout, indent=2)
@@ -1872,7 +2332,14 @@ def _report_ndjson(outcome: ScanOutcome, args: argparse.Namespace) -> None:
             emit({"type": "near_duplicate", "paths": list(pair.paths), "similarity": pair.similarity})
     if args.functions:
         for group in outcome.definition_groups:
-            emit({"type": "definition_group", "digest": group.digest, "members": [{"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind} for member in group.members]})
+            emit({
+                "type": "definition_group",
+                "digest": group.digest,
+                "members": [
+                    {"path": member.path, "lineno": member.lineno, "name": member.name, "kind": member.kind}
+                    for member in group.members
+                ],
+            })
     if args.stats:
         emit({"type": "stats", **_stats_payload(outcome.stats)})
 
@@ -1883,11 +2350,28 @@ def _report_csv(outcome: ScanOutcome, args: argparse.Namespace) -> None:
     for index, group in enumerate(outcome.groups, start=1):
         wasted = _group_wasted(group)
         for path in group.paths:
-            writer.writerow([index, group.digest, str(path), 1 if path == group.keeper else 0, group.sizes.get(str(path), 0), wasted])
+            writer.writerow([
+                index,
+                group.digest,
+                str(path),
+                1 if path == group.keeper else 0,
+                group.sizes.get(str(path), 0),
+                wasted,
+            ])
 
 
 def _stats_payload(stats: RunStats) -> dict[str, Any]:
-    return {"files_scanned": stats.scanned, "files_parsed": stats.parsed, "cache_hits": stats.cache_hits, "skipped": stats.skipped, "failures": stats.failures, "duplicate_groups": stats.duplicate_groups, "duplicate_files": stats.duplicate_files, "wasted_bytes": stats.wasted_bytes, "elapsed_seconds": round(stats.elapsed_seconds, 3)}
+    return {
+        "files_scanned": stats.scanned,
+        "files_parsed": stats.parsed,
+        "cache_hits": stats.cache_hits,
+        "skipped": stats.skipped,
+        "failures": stats.failures,
+        "duplicate_groups": stats.duplicate_groups,
+        "duplicate_files": stats.duplicate_files,
+        "wasted_bytes": stats.wasted_bytes,
+        "elapsed_seconds": round(stats.elapsed_seconds, 3),
+    }
 
 
 def _report(outcome: ScanOutcome, args: argparse.Namespace) -> None:
@@ -1924,7 +2408,11 @@ def _guard_unchanged(path: Path, entry: FileEntry | None) -> str | None:
         stat_result = os.stat(path)
     except OSError as error:
         return f"{type(error).__name__}: {error}"
-    if (stat_result.st_size != entry.size or stat_result.st_mtime_ns != entry.mtime_ns or stat_result.st_ino != entry.ino):
+    if (
+        stat_result.st_size != entry.size
+        or stat_result.st_mtime_ns != entry.mtime_ns
+        or stat_result.st_ino != entry.ino
+    ):
         return "file changed since scan"
     return None
 
@@ -1952,8 +2440,6 @@ def _delete_one(path: Path, entry: FileEntry | None, args: argparse.Namespace, r
             record["target"] = str(target)
             record["action"] = "quarantine"
         elif args.to_trash:
-            from send2trash import send2trash
-
             send2trash(str(path))
             record["action"] = "trash"
         else:
@@ -1980,7 +2466,16 @@ def _manifest_record(group: DuplicateGroup, path: Path, args: argparse.Namespace
         action = "trash"
     else:
         action = "unlink"
-    return {"path": str(path), "digest": group.digest, "keeper": str(group.keeper), "size": group.sizes.get(str(path), 0), "action": action, "removed": False, "error": None, "target": None}
+    return {
+        "path": str(path),
+        "digest": group.digest,
+        "keeper": str(group.keeper),
+        "size": group.sizes.get(str(path), 0),
+        "action": action,
+        "removed": False,
+        "error": None,
+        "target": None,
+    }
 
 
 def _apply_removals(outcome: ScanOutcome, args: argparse.Namespace) -> int:
@@ -2098,7 +2593,12 @@ def _run_diff(args: argparse.Namespace) -> int:
         except Exception as error:
             LOGGER.error("cannot unparse {}: {}", path, error)
             return 2
-    diff = difflib.unified_diff(texts[0].splitlines(keepends=True), texts[1].splitlines(keepends=True), fromfile=str(left_path), tofile=str(right_path))
+    diff = difflib.unified_diff(
+        texts[0].splitlines(keepends=True),
+        texts[1].splitlines(keepends=True),
+        fromfile=str(left_path),
+        tofile=str(right_path),
+    )
     written = False
     for line in diff:
         sys.stdout.write(line)
@@ -2135,11 +2635,27 @@ def _scan(args: argparse.Namespace) -> ScanOutcome | None:
     started = time.monotonic()
     issues: list[ScanIssue] = []
     stats = RunStats()
-    cfg = ScanConfig(follow_symlinks=args.follow_symlinks, include_notebooks=args.notebooks, min_bytes=args.min_bytes, exclude_patterns=list(args.exclude))
+    cfg = ScanConfig(
+        follow_symlinks=args.follow_symlinks,
+        include_notebooks=args.notebooks,
+        min_bytes=args.min_bytes,
+        exclude_patterns=list(args.exclude),
+    )
     fuzzy_methods = getattr(args, "fuzzy_methods", None)
     if fuzzy_methods is None:
         fuzzy_methods, _resolve_error = _resolve_fuzzy_methods(args)
-    worker_cfg = WorkerConfig(mode=args.mode, ignore_imports=args.ignore_imports, skip_empty=args.skip_empty, min_lines=args.min_lines, need_ngrams=args.similarity is not None, need_definitions=args.functions, need_ssdeep="ssdeep" in fuzzy_methods, need_tlsh="tlsh" in fuzzy_methods, need_minhash="minhash" in fuzzy_methods, need_simhash="simhash" in fuzzy_methods)
+    worker_cfg = WorkerConfig(
+        mode=args.mode,
+        ignore_imports=args.ignore_imports,
+        skip_empty=args.skip_empty,
+        min_lines=args.min_lines,
+        need_ngrams=args.similarity is not None,
+        need_definitions=args.functions,
+        need_ssdeep="ssdeep" in fuzzy_methods,
+        need_tlsh="tlsh" in fuzzy_methods,
+        need_minhash="minhash" in fuzzy_methods,
+        need_simhash="simhash" in fuzzy_methods,
+    )
     try:
         entries, scan_skipped = _collect_entries(args, cfg, issues)
     except RuntimeError as error:
@@ -2149,14 +2665,25 @@ def _scan(args: argparse.Namespace) -> ScanOutcome | None:
     stats.skipped += scan_skipped
     entries.sort(key=lambda entry: str(entry.path))
     LOGGER.info("scanned {} candidate files", len(entries))
-    mode_key = json.dumps({"mode": args.mode, "ignore_imports": args.ignore_imports, "skip_empty": args.skip_empty, "min_lines": args.min_lines, "version": CACHE_VERSION}, sort_keys=True)
+    mode_key = json.dumps(
+        {
+            "mode": args.mode,
+            "ignore_imports": args.ignore_imports,
+            "skip_empty": args.skip_empty,
+            "min_lines": args.min_lines,
+            "version": CACHE_VERSION,
+        },
+        sort_keys=True,
+    )
     cache_path = Path.cwd() / CACHE_FILENAME
     cache: dict[str, CacheEntry] = {}
     use_cache = not args.no_cache and args.similarity is None and not args.functions
     if not args.no_cache:
         cache = _load_cache(cache_path, mode_key)
     try:
-        results, cache_hits = process_files(entries, worker_cfg, cache, use_cache, MAX_WORKERS, args.rich, args.mp_method)
+        results, cache_hits = process_files(
+            entries, worker_cfg, cache, use_cache, MAX_WORKERS, args.rich, args.mp_method
+        )
     except Exception as error:
         LOGGER.error("processing failed: {}", error)
         return None
@@ -2197,7 +2724,15 @@ def _scan(args: argparse.Namespace) -> ScanOutcome | None:
     stats.elapsed_seconds = time.monotonic() - started
     for path_text, error in failures:
         LOGGER.debug("failure for {}: {}", path_text, error)
-    return ScanOutcome(entries=entries_map, groups=groups, near_pairs=near_pairs, definition_groups=definition_groups, similar_pairs=similar_pairs, failures=failures, stats=stats)
+    return ScanOutcome(
+        entries=entries_map,
+        groups=groups,
+        near_pairs=near_pairs,
+        definition_groups=definition_groups,
+        similar_pairs=similar_pairs,
+        failures=failures,
+        stats=stats,
+    )
 
 
 def _validate_args(args: argparse.Namespace) -> str | None:
@@ -2250,8 +2785,7 @@ def _emit_outcome(outcome: ScanOutcome, args: argparse.Namespace) -> None:
 
 def _watch(args: argparse.Namespace) -> int:
     try:
-        from watchdog.events import FileSystemEvent, FileSystemEventHandler
-        from watchdog.observers import Observer
+        pass
     except ImportError:
         LOGGER.error("--watch requires the watchdog package")
         return 2

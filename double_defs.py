@@ -18,9 +18,13 @@ Examples:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
 import json
+import os
 from pathlib import Path
+import re
 import sys
 from typing import Iterable
 
@@ -28,12 +32,114 @@ import libcst as cst
 from libcst.metadata import PositionProvider
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 __version__ = "1.0.0"
 
 # Default directories/patterns to skip when walking a directory tree.
-DEFAULT_EXCLUDES: frozenset[str] = frozenset({".venv", "venv", "pycache", "__pycache__", ".git", "node_modules", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist", ".eggs"})
+DEFAULT_EXCLUDES: frozenset[str] = frozenset({
+    ".venv",
+    "venv",
+    "pycache",
+    "__pycache__",
+    ".git",
+    "node_modules",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    ".eggs",
+})
 
 
 # ---------------------------------------------------------------------------
@@ -57,11 +163,24 @@ class Issue:
         if color:
             code = "\033[32m" if self.fixed else "\033[33m"
             reset = "\033[0m"
-            return (f"{self.file}:{self.line}: {code}'{self.name}' redefined{reset}" f" (originally defined as {self.kind} on line {self.orig_line}){status}")
-        return (f"{self.file}:{self.line}: '{self.name}' redefined " f"(originally defined as {self.kind} on line {self.orig_line}){status}")
+            return (
+                f"{self.file}:{self.line}: {code}'{self.name}' redefined{reset}"
+                f" (originally defined as {self.kind} on line {self.orig_line}){status}"
+            )
+        return (
+            f"{self.file}:{self.line}: '{self.name}' redefined "
+            f"(originally defined as {self.kind} on line {self.orig_line}){status}"
+        )
 
     def to_dict(self) -> dict:
-        return {"file": str(self.file), "line": self.line, "name": self.name, "original_line": self.orig_line, "original_kind": self.kind, "fixed": self.fixed}
+        return {
+            "file": str(self.file),
+            "line": self.line,
+            "name": self.name,
+            "original_line": self.orig_line,
+            "original_kind": self.kind,
+            "fixed": self.fixed,
+        }
 
 
 @dataclass
@@ -185,7 +304,9 @@ class RedefinitionTransformer(cst.CSTTransformer):
             self._record(param.name.value, self._get_line(param), "parameter", fixable=False)
         return True
 
-    def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef | cst.RemovalSentinel:
+    def leave_FunctionDef(
+        self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
+    ) -> cst.FunctionDef | cst.RemovalSentinel:
         is_dup = self._removal_stack.pop()
         if is_dup:
             return cst.RemoveFromParent()
@@ -201,7 +322,9 @@ class RedefinitionTransformer(cst.CSTTransformer):
         self.scopes.append({})
         return True
 
-    def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef | cst.RemovalSentinel:
+    def leave_ClassDef(
+        self, original_node: cst.ClassDef, updated_node: cst.ClassDef
+    ) -> cst.ClassDef | cst.RemovalSentinel:
         is_dup = self._removal_stack.pop()
         if is_dup:
             return cst.RemoveFromParent()
@@ -228,7 +351,9 @@ class RedefinitionTransformer(cst.CSTTransformer):
             return cst.RemoveFromParent()
         return updated_node
 
-    def leave_AnnAssign(self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign) -> cst.AnnAssign | cst.RemovalSentinel:
+    def leave_AnnAssign(
+        self, original_node: cst.AnnAssign, updated_node: cst.AnnAssign
+    ) -> cst.AnnAssign | cst.RemovalSentinel:
         if original_node.value is not None:
             lineno = self._get_line(original_node)
             names = self._extract_target_names(original_node.target)
@@ -259,7 +384,9 @@ class RedefinitionTransformer(cst.CSTTransformer):
             return updated_node.with_changes(names=kept_aliases)
         return updated_node
 
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom | cst.RemovalSentinel:
+    def leave_ImportFrom(
+        self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom
+    ) -> cst.ImportFrom | cst.RemovalSentinel:
         if isinstance(original_node.names, cst.ImportStar):
             return updated_node
 
@@ -380,7 +507,7 @@ def iter_python_files(target: Path, excludes: frozenset[str], include: str) -> I
         yield target
         return
 
-    for path in sorted(target.rglob(include)):
+    for path in sorted(_scandir_glob(target, include, recursive=True)):
         if any(part in excludes for part in path.parts):
             continue
         yield path
@@ -392,18 +519,54 @@ def iter_python_files(target: Path, excludes: frozenset[str], include: str) -> I
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Detect and optionally fix duplicate definitions in Python files.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("paths", nargs="*", default=["."], type=Path, metavar="PATH", help="File(s) and/or director(ies) to scan (default: current directory)")
+    parser = argparse.ArgumentParser(
+        description="Detect and optionally fix duplicate definitions in Python files.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        type=Path,
+        metavar="PATH",
+        help="File(s) and/or director(ies) to scan (default: current directory)",
+    )
     parser.add_argument("-f", "--fix", action="store_true", help="Remove duplicate definitions in-place")
-    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress individual issue lines; print a one-line summary instead")
-    parser.add_argument("--json", action="store_true", dest="json_output", help="Emit machine-readable JSON (implies --quiet)")
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="Suppress individual issue lines; print a one-line summary instead"
+    )
+    parser.add_argument(
+        "--json", action="store_true", dest="json_output", help="Emit machine-readable JSON (implies --quiet)"
+    )
     parser.add_argument("--stats", action="store_true", help="Print a statistics block after the normal output")
-    parser.add_argument("--exclude", action="append", default=[], metavar="NAME", help=("Additional directory/file name to exclude when walking directories (repeatable)"))
-    parser.add_argument("--include", default="*.py", metavar="GLOB", help="Glob pattern for files to scan when PATH is a directory")
-    parser.add_argument("--ignore-names", default="", metavar="NAMES", help=("Comma-separated extra names to ignore (in addition to '_')"))
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=("Additional directory/file name to exclude when walking directories (repeatable)"),
+    )
+    parser.add_argument(
+        "--include", default="*.py", metavar="GLOB", help="Glob pattern for files to scan when PATH is a directory"
+    )
+    parser.add_argument(
+        "--ignore-names",
+        default="",
+        metavar="NAMES",
+        help=("Comma-separated extra names to ignore (in addition to '_')"),
+    )
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="Colorize text output")
-    parser.add_argument("--exit-code", action="store_true", help=("Return a non-zero exit code when issues or errors are found " "(default: always return 0, preserving original behavior)"))
-    parser.add_argument("--max-issues", type=int, default=0, metavar="N", help="Stop after reporting N issues (0 = unlimited)")
+    parser.add_argument(
+        "--exit-code",
+        action="store_true",
+        help=(
+            "Return a non-zero exit code when issues or errors are found "
+            "(default: always return 0, preserving original behavior)"
+        ),
+    )
+    parser.add_argument(
+        "--max-issues", type=int, default=0, metavar="N", help="Stop after reporting N issues (0 = unlimited)"
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -465,7 +628,17 @@ def main(argv: list[str] | None = None) -> int:
     # -- Output ------------------------------------------------------------
 
     if args.json_output:
-        payload = {"summary": {"files_scanned": files_scanned, "files_with_issues": files_with_issues, "files_with_errors": files_with_errors, "total_issues": total_issues, "total_fixed": total_fixed, "max_issues_hit": max_hit}, "files": [r.to_dict() for r in reports]}
+        payload = {
+            "summary": {
+                "files_scanned": files_scanned,
+                "files_with_issues": files_with_issues,
+                "files_with_errors": files_with_errors,
+                "total_issues": total_issues,
+                "total_fixed": total_fixed,
+                "max_issues_hit": max_hit,
+            },
+            "files": [r.to_dict() for r in reports],
+        }
         print(json.dumps(payload, indent=2))
     else:
         if not quiet:

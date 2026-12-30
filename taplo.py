@@ -49,10 +49,12 @@ Usage:
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 import dataclasses
 import difflib
 import fnmatch
+from fnmatch import translate
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -62,7 +64,94 @@ import textwrap
 from typing import Any, List, Optional, Tuple
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 __version__: str = "1.0.0"
 
@@ -190,7 +279,9 @@ WS: str = " \t"
 DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?$")
 LOCAL_TIME_RE = re.compile(r"^\d{2}:\d{2}:\d{2}(\.\d+)?$")
 INT_RE = re.compile(r"^[+-]?(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d(_?\d)*)$")
-FLOAT_RE = re.compile(r"^[+-]?(" r"\d(_?\d)*(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?" r"|\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?" r"|inf|nan" r")$")
+FLOAT_RE = re.compile(
+    r"^[+-]?(" r"\d(_?\d)*(\.\d(_?\d)*)?([eE][+-]?\d(_?\d)*)?" r"|\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?" r"|inf|nan" r")$"
+)
 
 
 # --------------------------------------------------------------------------
@@ -746,7 +837,15 @@ def flush_run(run: list[tuple[str, Any]], indent_str: str, opts: Options, out: l
             parts.append({"t": "c", "text": fmt_comment(obj.text)})
             continue
         keys_str, first, middle, closing = render_entry_parts(obj, indent_str, opts)
-        parts.append({"t": "e", "keys": keys_str, "first": first, "mid": middle, "tail": closing, "comment": obj.comment, "sort": [k.content for k in obj.keys]})
+        parts.append({
+            "t": "e",
+            "keys": keys_str,
+            "first": first,
+            "mid": middle,
+            "tail": closing,
+            "comment": obj.comment,
+            "sort": [k.content for k in obj.keys],
+        })
     if opts.reorder_keys:
         parts = reorder_parts(parts)
     entries = [p for p in parts if p["t"] == "e"]
@@ -935,7 +1034,32 @@ def format_and_validate(source: str, opts: Optional[Options] = None) -> str:
 # File discovery (v2/v3 + v1 explicit-file behaviour)
 # --------------------------------------------------------------------------
 
-SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".bzr", "node_modules", "bower_components", ".venv", "venv", "env", ".env", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".nox", "dist", "build", "target", ".idea", ".vscode", ".eggs", "_build", "site-packages"}
+SKIP_DIRS: set[str] = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".bzr",
+    "node_modules",
+    "bower_components",
+    ".venv",
+    "venv",
+    "env",
+    ".env",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".nox",
+    "dist",
+    "build",
+    "target",
+    ".idea",
+    ".vscode",
+    ".eggs",
+    "_build",
+    "site-packages",
+}
 
 
 def collect_files(roots: list[str], extra_excludes: list[str]) -> list[Path]:
@@ -947,7 +1071,7 @@ def collect_files(roots: list[str], extra_excludes: list[str]) -> list[Path]:
         if explicit_file:
             candidates = [path]
         elif path.is_dir():
-            candidates = [p for p in path.rglob("*") if p.is_file()]
+            candidates = [p for p in _scandir_glob(path, "*", recursive=True) if p.is_file()]
         else:
             raise FormatError("no such file or directory: %s" % path)
         for candidate in candidates:
@@ -1007,7 +1131,11 @@ class Report:
 
 
 def make_diff(before: str, after: str, name: str) -> str:
-    return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile="a/" + name, tofile="b/" + name))
+    return "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile="a/" + name, tofile="b/" + name
+        )
+    )
 
 
 def process_file(task: tuple[str, Options, str]) -> Report:
@@ -1071,7 +1199,14 @@ def paint(text: str, code: str) -> str:
 
 
 def describe(report: Report) -> str:
-    label, colour = {"formatted": ("formatted ", "32"), "unchanged": ("unchanged ", "36"), "clean": ("clean     ", "36"), "needs-format": ("would fix ", "33"), "diff": ("diff      ", "33"), "error": ("error     ", "31")}.get(report.status, (report.status.ljust(10), "0"))
+    label, colour = {
+        "formatted": ("formatted ", "32"),
+        "unchanged": ("unchanged ", "36"),
+        "clean": ("clean     ", "36"),
+        "needs-format": ("would fix ", "33"),
+        "diff": ("diff      ", "33"),
+        "error": ("error     ", "31"),
+    }.get(report.status, (report.status.ljust(10), "0"))
     line = "%s %s" % (paint(label, colour), report.path)
     if report.message:
         line += " -- " + report.message
@@ -1112,7 +1247,27 @@ def self_test(opts: Options) -> int:
     # Consolidation extras:
     # Blank-line counting (1 and 2 blank lines must survive).
     # Multi-line string: no extra blank line before the delimiter.
-    cases = [("a = 1", "a = 1\n"), ("a = [1, 2, 3]\n", "a = [1, 2, 3]\n"), ("[a]\nb=1\n\n\n\n[a.c]\nd = 2", "[a]\nb = 1\n\n\n[a.c]\nd = 2\n"), ('x = "y"  # c\n', 'x = "y"  # c\n'), ("a = [\n  1,\n  2,\n]\n", "a = [1, 2]\n"), ("[t]\nbb = 1\na = 2\n", "[t]\nbb = 1\na  = 2\n"), ("k = { b = 1, a = 2 }\n", "k = { b = 1, a = 2 }\n"), ("d = 1979-05-27 07:32:00Z\n", "d = 1979-05-27 07:32:00Z\n"), ('"left-pad" = "1.3.0"\n', 'left-pad = "1.3.0"\n'), ("a = [ ]\n", "a = []\n"), ("a = {}\n", "a = { }\n"), ("a = [\n  1, # one\n  2,\n]\n", "a = [\n  1,  # one\n  2,\n]\n"), ("", ""), ("a = 1\r\n", "a = 1\r\n"), ("a = 1\n\n[b]\nc = 2\n", "a = 1\n\n[b]\nc = 2\n"), ("a = 1\n\n\n[b]\nc = 2\n", "a = 1\n\n\n[b]\nc = 2\n"), ("# hi\n\n[a]\nb = 1\n", "# hi\n\n[a]\nb = 1\n"), ("m = '''\nhello\n'''\n", "m = '''\nhello\n'''\n"), ("m = '''hello\nworld'''\n", "m = '''hello\nworld'''\n")]
+    cases = [
+        ("a = 1", "a = 1\n"),
+        ("a = [1, 2, 3]\n", "a = [1, 2, 3]\n"),
+        ("[a]\nb=1\n\n\n\n[a.c]\nd = 2", "[a]\nb = 1\n\n\n[a.c]\nd = 2\n"),
+        ('x = "y"  # c\n', 'x = "y"  # c\n'),
+        ("a = [\n  1,\n  2,\n]\n", "a = [1, 2]\n"),
+        ("[t]\nbb = 1\na = 2\n", "[t]\nbb = 1\na  = 2\n"),
+        ("k = { b = 1, a = 2 }\n", "k = { b = 1, a = 2 }\n"),
+        ("d = 1979-05-27 07:32:00Z\n", "d = 1979-05-27 07:32:00Z\n"),
+        ('"left-pad" = "1.3.0"\n', 'left-pad = "1.3.0"\n'),
+        ("a = [ ]\n", "a = []\n"),
+        ("a = {}\n", "a = { }\n"),
+        ("a = [\n  1, # one\n  2,\n]\n", "a = [\n  1,  # one\n  2,\n]\n"),
+        ("", ""),
+        ("a = 1\r\n", "a = 1\r\n"),
+        ("a = 1\n\n[b]\nc = 2\n", "a = 1\n\n[b]\nc = 2\n"),
+        ("a = 1\n\n\n[b]\nc = 2\n", "a = 1\n\n\n[b]\nc = 2\n"),
+        ("# hi\n\n[a]\nb = 1\n", "# hi\n\n[a]\nb = 1\n"),
+        ("m = '''\nhello\n'''\n", "m = '''\nhello\n'''\n"),
+        ("m = '''hello\nworld'''\n", "m = '''hello\nworld'''\n"),
+    ]
     failures = 0
 
     def check(source: str, expected: str, o: Options, label: str = "") -> None:
@@ -1120,11 +1275,16 @@ def self_test(opts: Options) -> int:
         got = format_toml(source, o)
         if got != expected:
             failures += 1
-            print(textwrap.dedent("""\
+            print(
+                textwrap.dedent(
+                    """\
                     FAIL %s
                       in : %r
                       out: %r
-                      exp: %r""" % (label, source, got, expected)))
+                      exp: %r"""
+                    % (label, source, got, expected)
+                )
+            )
 
     for source, expected in cases:
         check(source, expected, opts)
@@ -1132,7 +1292,12 @@ def self_test(opts: Options) -> int:
     # Option-specific behaviour (v1 trailing_newline, reorder, indent-tables).
     check("a = 1\n", "a = 1", dataclasses.replace(opts, trailing_newline=False), "no-trailing-newline")
     check("[t]\nbb = 1\na = 2\n", "[t]\na  = 2\nbb = 1\n", dataclasses.replace(opts, reorder_keys=True), "reorder-keys")
-    check("[a]\nx = 1\n[a.b]\ny = 2\n", "[a]\nx = 1\n  [a.b]\n  y = 2\n", dataclasses.replace(opts, indent_tables=True), "indent-tables")
+    check(
+        "[a]\nx = 1\n[a.b]\ny = 2\n",
+        "[a]\nx = 1\n  [a.b]\n  y = 2\n",
+        dataclasses.replace(opts, indent_tables=True),
+        "indent-tables",
+    )
     check("[a]\nx = 1\n", "[a]\n  x = 1\n", dataclasses.replace(opts, indent_entries=True), "indent-entries")
 
     formatted = format_toml(SAMPLE, opts)
@@ -1151,25 +1316,59 @@ def self_test(opts: Options) -> int:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="taplo_format.py", description="Format TOML files (a single-file Taplo formatter clone).", epilog="With no PATH given, every *.toml file below the current directory is formatted in place.")
+    parser = argparse.ArgumentParser(
+        prog="taplo_format.py",
+        description="Format TOML files (a single-file Taplo formatter clone).",
+        epilog="With no PATH given, every *.toml file below the current directory is formatted in place.",
+    )
     parser.add_argument("paths", nargs="*", default=[], help="files or directories (default: .; '-' reads stdin)")
     parser.add_argument("--check", action="store_true", help="do not write, exit 2 when a file would change")
     parser.add_argument("--diff", action="store_true", help="print a unified diff instead of writing")
     parser.add_argument("--stdin", action="store_true", help="read from stdin, write the result to stdout")
-    parser.add_argument("-j", "--workers", "--jobs", dest="workers", type=int, default=0, help="parallel workers (default: cpu count)")
-    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip files matching GLOB or directory name (repeatable)")
-    parser.add_argument("--indent", "--indent-width", dest="indent", type=int, default=2, metavar="N", help="indent width (default: 2, use 0 for tabs)")
+    parser.add_argument(
+        "-j", "--workers", "--jobs", dest="workers", type=int, default=0, help="parallel workers (default: cpu count)"
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="skip files matching GLOB or directory name (repeatable)",
+    )
+    parser.add_argument(
+        "--indent",
+        "--indent-width",
+        dest="indent",
+        type=int,
+        default=2,
+        metavar="N",
+        help="indent width (default: 2, use 0 for tabs)",
+    )
     parser.add_argument("--indent-tabs", action="store_true", help="indent with tabs instead of spaces")
     parser.add_argument("--no-align-entries", action="store_true", help="do not align '=' inside a block")
     parser.add_argument("--no-align-comments", action="store_true", help="do not align trailing comments")
-    parser.add_argument("--allowed-blank-lines", type=int, default=2, metavar="N", help="maximum consecutive blank lines (default: 2)")
-    parser.add_argument("--column-width", type=int, default=80, metavar="N", help="max line width for collapsing arrays (default: 80)")
-    parser.add_argument("--inline-width", type=int, default=80, metavar="N", help="width above which single-line arrays expand (default: 80)")
-    parser.add_argument("--no-array-trailing-comma", action="store_true", help="drop the trailing comma of multi-line arrays")
+    parser.add_argument(
+        "--allowed-blank-lines", type=int, default=2, metavar="N", help="maximum consecutive blank lines (default: 2)"
+    )
+    parser.add_argument(
+        "--column-width", type=int, default=80, metavar="N", help="max line width for collapsing arrays (default: 80)"
+    )
+    parser.add_argument(
+        "--inline-width",
+        type=int,
+        default=80,
+        metavar="N",
+        help="width above which single-line arrays expand (default: 80)",
+    )
+    parser.add_argument(
+        "--no-array-trailing-comma", action="store_true", help="drop the trailing comma of multi-line arrays"
+    )
     parser.add_argument("--no-array-auto-expand", action="store_true", help="never break a single-line array")
     parser.add_argument("--no-array-auto-collapse", action="store_true", help="never join a multi-line array")
     parser.add_argument("--no-compact-arrays", action="store_true", help="render empty arrays as [ ] instead of []")
-    parser.add_argument("--compact-inline-tables", action="store_true", help="render inline tables as {a = 1} instead of { a = 1 }")
+    parser.add_argument(
+        "--compact-inline-tables", action="store_true", help="render inline tables as {a = 1} instead of { a = 1 }"
+    )
     parser.add_argument("--indent-tables", action="store_true", help="indent nested tables and their entries")
     parser.add_argument("--indent-entries", action="store_true", help="indent entries inside tables")
     parser.add_argument("--reorder-keys", action="store_true", help="alphabetically sort the keys of every table")
@@ -1186,7 +1385,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def build_options(args: argparse.Namespace) -> Options:
     indent = "\t" if (args.indent_tabs or args.indent <= 0) else " " * args.indent
-    return Options(indent=indent, align_entries=not args.no_align_entries, align_comments=not args.no_align_comments, allowed_blank_lines=args.allowed_blank_lines, column_width=args.column_width, inline_width=args.inline_width, array_trailing_comma=not args.no_array_trailing_comma, array_auto_expand=not args.no_array_auto_expand, array_auto_collapse=not args.no_array_auto_collapse, compact_arrays=not args.no_compact_arrays, compact_inline_tables=args.compact_inline_tables, indent_tables=args.indent_tables, indent_entries=args.indent_entries, reorder_keys=args.reorder_keys, trailing_newline=not args.no_trailing_newline, crlf=args.crlf, no_semantic_check=args.no_semantic_check, validate=not args.no_validate)
+    return Options(
+        indent=indent,
+        align_entries=not args.no_align_entries,
+        align_comments=not args.no_align_comments,
+        allowed_blank_lines=args.allowed_blank_lines,
+        column_width=args.column_width,
+        inline_width=args.inline_width,
+        array_trailing_comma=not args.no_array_trailing_comma,
+        array_auto_expand=not args.no_array_auto_expand,
+        array_auto_collapse=not args.no_array_auto_collapse,
+        compact_arrays=not args.no_compact_arrays,
+        compact_inline_tables=args.compact_inline_tables,
+        indent_tables=args.indent_tables,
+        indent_entries=args.indent_entries,
+        reorder_keys=args.reorder_keys,
+        trailing_newline=not args.no_trailing_newline,
+        crlf=args.crlf,
+        no_semantic_check=args.no_semantic_check,
+        validate=not args.no_validate,
+    )
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1248,7 +1466,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         for task in tasks:
             handle(process_file(task))
     if not args.quiet:
-        summary = "%d file(s): %d changed, %d clean, %d error(s)" % (len(reports), changes, len(reports) - changes - errors, errors)
+        summary = "%d file(s): %d changed, %d clean, %d error(s)" % (
+            len(reports),
+            changes,
+            len(reports) - changes - errors,
+            errors,
+        )
         print(paint(summary, "1"))
     if errors:
         return 1

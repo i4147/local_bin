@@ -7,8 +7,10 @@ Audit and safely apply a plain dotfiles repository.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 import difflib
+from fnmatch import translate
 import hashlib
 import json
 import math
@@ -24,7 +26,94 @@ import tomllib
 from typing import Any, Iterable
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 MANIFEST_NAME: str = ".dotsync.toml"
 MAX_FILE_SIZE: int = 5 * 1024 * 1024
@@ -100,7 +189,11 @@ def render_template(path: Path) -> bytes:
         msg = f"Cannot render template {path}: {exc}"
         raise DotSyncError(msg) from exc
 
-    values = {"hostname": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""), "home": str(Path.home()), "user": os.environ.get("USER", os.environ.get("USERNAME", ""))}
+    values = {
+        "hostname": os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", ""),
+        "home": str(Path.home()),
+        "user": os.environ.get("USER", os.environ.get("USERNAME", "")),
+    }
 
     def replace(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -128,7 +221,7 @@ def same_content(source: Path, target: Path, mode: str) -> bool:
     if source.is_dir():
         if not target.is_dir() or target.is_symlink():
             return False
-        for item in source.rglob("*"):
+        for item in _scandir_glob(source, "*", recursive=True):
             rel = item.relative_to(source)
             other = target / rel
             if item.is_symlink():
@@ -148,8 +241,8 @@ def same_content(source: Path, target: Path, mode: str) -> bool:
                 elif file_digest(item) != file_digest(other):
                     return False
         # Also notice extra files at the destination.
-        expected = {p.relative_to(source) for p in source.rglob("*")}
-        actual = {p.relative_to(target) for p in target.rglob("*")}
+        expected = {p.relative_to(source) for p in _scandir_glob(source, "*", recursive=True)}
+        actual = {p.relative_to(target) for p in _scandir_glob(target, "*", recursive=True)}
         return expected == actual
 
     if not target.is_file() or target.is_symlink():
@@ -179,16 +272,31 @@ def classify(repo: Path, home: Path, source: str, config: dict[str, str]) -> dic
         try:
             actual.relative_to(repo.resolve())
         except ValueError:
-            return {"source": source, "target": str(target), "state": "conflict", "detail": "symlink points outside the repo"}
+            return {
+                "source": source,
+                "target": str(target),
+                "state": "conflict",
+                "detail": "symlink points outside the repo",
+            }
         if mode == "symlink" and actual == source_file:
             return {"source": source, "target": str(target), "state": "linked", "detail": "healthy"}
-        return {"source": source, "target": str(target), "state": "conflict", "detail": "symlink does not point to the expected repo source"}
+        return {
+            "source": source,
+            "target": str(target),
+            "state": "conflict",
+            "detail": "symlink does not point to the expected repo source",
+        }
 
     if not target.exists():
         return {"source": source, "target": str(target), "state": "conflict", "detail": "target is missing"}
 
     if mode == "symlink":
-        return {"source": source, "target": str(target), "state": "conflict", "detail": "expected a symlink, found a real file or directory"}
+        return {
+            "source": source,
+            "target": str(target),
+            "state": "conflict",
+            "detail": "expected a symlink, found a real file or directory",
+        }
 
     try:
         identical = same_content(source_file, target, mode)
@@ -225,7 +333,9 @@ def find_untracked_candidates(home: Path, managed: set[Path], limit: int = 10000
 
     for root, dirs, files in os.walk(home, followlinks=False):
         root_path = Path(root)
-        dirs[:] = [name for name in dirs if not is_skipped(root_path / name, home) and not (root_path / name).is_symlink()]
+        dirs[:] = [
+            name for name in dirs if not is_skipped(root_path / name, home) and not (root_path / name).is_symlink()
+        ]
         for name in files:
             path = root_path / name
             if is_skipped(path, home) or path in managed:
@@ -378,7 +488,7 @@ def atomic_write_file(target: Path, data: bytes) -> None:
 def copy_tree_to_stage(source: Path, stage: Path, mode: str) -> None:
     shutil.copytree(source, stage, symlinks=True, copy_function=shutil.copy2)
     if mode == "template":
-        for path in list(stage.rglob("*.tmpl")):
+        for path in list(_scandir_glob(stage, "*.tmpl", recursive=True)):
             rendered = render_template(path)
             destination = path.with_suffix("")
             atomic_write_file(destination, rendered)
@@ -495,7 +605,9 @@ def command_apply(args: argparse.Namespace, repo: Path, home: Path, manifest: di
         raise DotSyncError(msg)
 
     requested = expand_target(selected, home)
-    matches = [(source, config) for source, config in manifest.items() if expand_target(config["target"], home) == requested]
+    matches = [
+        (source, config) for source, config in manifest.items() if expand_target(config["target"], home) == requested
+    ]
     if not matches:
         msg = f"No manifest entry targets {requested}"
         raise DotSyncError(msg)
@@ -544,7 +656,7 @@ def command_secrets(args: argparse.Namespace, repo: Path, manifest: dict[str, di
     findings = 0
     for source in manifest:
         path = source_path(repo, source)
-        candidates: Iterable[Path] = path.rglob("*") if path.is_dir() else [path]
+        candidates: Iterable[Path] = _scandir_glob(path, "*", recursive=True) if path.is_dir() else [path]
         for file in candidates:
             if not file.is_file() or file.is_symlink():
                 continue
@@ -581,7 +693,9 @@ def discover_repo(value: str | None) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="dotsync", description="Audit dotfiles for drift, then apply one selected target safely.")
+    parser = argparse.ArgumentParser(
+        prog="dotsync", description="Audit dotfiles for drift, then apply one selected target safely."
+    )
     parser.add_argument("-r", "--repo", help="dotfiles repo root (defaults to current/ancestor)")
     parser.add_argument("--home", default=str(Path.home()), help="home directory (default: %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -597,7 +711,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     adopt = sub.add_parser("adopt", help="copy an existing file into the repo and manage it")
     adopt.add_argument("path", help="existing path under HOME")
-    adopt.add_argument("-a", "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)")
+    adopt.add_argument(
+        "-a", "--as", dest="mode", choices=("copied",), default="copied", help="adoption mode (currently: copied)"
+    )
 
     sub.add_parser("secrets", help="report likely secrets in managed repo files")
     return parser

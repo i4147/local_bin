@@ -29,8 +29,6 @@ import tomllib
 from typing import Any, Iterable
 
 
-# fmt: off
-
 try:
     from pathspec import PathSpec
 except ImportError:
@@ -184,7 +182,9 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
                 except ValueError as exc:
                     msg = f"invalid until date for {allowed_path!r}"
                     raise BudgetError(msg) from exc
-            allows[allowed_path] = Allowance(limit=parse_size(details["limit"]), until=until, why=str(details.get("why", "")))
+            allows[allowed_path] = Allowance(
+                limit=parse_size(details["limit"]), until=until, why=str(details.get("why", ""))
+            )
 
         budget = Budget(pattern=pattern, limit=limit, why=str(item.get("why", "")), allows=allows)
         budget.spec = pathspec_for([pattern], case_insensitive)
@@ -198,12 +198,21 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
     def optional_size(key: str) -> int | None:
         return parse_size(history[key]) if key in history else None
 
-    return Config(fail=fail, excludes=excludes, budgets=budgets, max_commit_bytes=optional_size("max_commit_bytes"), max_repo_bytes=optional_size("max_repo_bytes"), case_insensitive=case_insensitive)
+    return Config(
+        fail=fail,
+        excludes=excludes,
+        budgets=budgets,
+        max_commit_bytes=optional_size("max_commit_bytes"),
+        max_repo_bytes=optional_size("max_repo_bytes"),
+        case_insensitive=case_insensitive,
+    )
 
 
 def run_git(args: list[str], *, cwd: str = ".", input_data: bytes | None = None, check: bool = True) -> bytes:
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        result = subprocess.run(
+            ["git", *args], cwd=cwd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
+        )
     except FileNotFoundError as exc:
         msg = "git executable not found"
         raise BudgetError(msg) from exc
@@ -256,7 +265,11 @@ def working_tree(root: Path, config: Config) -> dict[str, FileInfo]:
     gitignore = root / ".gitignore"
     if gitignore.is_file():
         with contextlib.suppress(OSError):
-            exclude_patterns.extend(line.rstrip("\n") for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+            exclude_patterns.extend(
+                line.rstrip("\n")
+                for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
+                if line.strip()
+            )
 
     exclude_spec = pathspec_for(exclude_patterns, config.case_insensitive)
     lfs_spec = pathspec_for(lfs_patterns(root), config.case_insensitive)
@@ -290,7 +303,9 @@ def working_tree(root: Path, config: Config) -> dict[str, FileInfo]:
                 except OSError:
                     continue
 
-                lfs = bool(lfs_spec.match_file(rel.lower() if config.case_insensitive else rel)) or is_lfs_pointer(Path(entry.path))
+                lfs = bool(lfs_spec.match_file(rel.lower() if config.case_insensitive else rel)) or is_lfs_pointer(
+                    Path(entry.path)
+                )
                 allocated = getattr(stat, "st_blocks", 0) * 512 or stat.st_size
                 result[rel] = FileInfo(rel, stat.st_size, allocated, lfs)
 
@@ -307,7 +322,14 @@ def active_allowance(budget: Budget, path: str) -> tuple[Allowance | None, bool]
     return allowance, False
 
 
-def budget_findings(files: dict[str, FileInfo], config: Config, *, base_files: dict[str, int] | None = None, changed_paths: set[str] | None = None, strict: bool = False) -> list[dict[str, Any]]:
+def budget_findings(
+    files: dict[str, FileInfo],
+    config: Config,
+    *,
+    base_files: dict[str, int] | None = None,
+    changed_paths: set[str] | None = None,
+    strict: bool = False,
+) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
 
     for budget in config.budgets:
@@ -340,12 +362,28 @@ def budget_findings(files: dict[str, FileInfo], config: Config, *, base_files: d
             baseline_total += old_size
 
         for path, allowance in expired:
-            findings.append({"severity": "warning", "path": path, "message": (f"allowance expired {allowance.until.isoformat()}; remove or renew the exception"), "budget": budget.pattern})
+            findings.append({
+                "severity": "warning",
+                "path": path,
+                "message": (f"allowance expired {allowance.until.isoformat()}; remove or renew the exception"),
+                "budget": budget.pattern,
+            })
 
         if current_total > budget.limit:
             is_regression = base_files is None or current_total > baseline_total or strict
             if is_regression:
-                findings.append({"severity": "budget", "path": None, "message": (f"{budget.pattern} totals {human_size(current_total)} (limit {human_size(budget.limit)})"), "budget": budget.pattern, "total": current_total, "limit": budget.limit, "baseline": baseline_total if base_files is not None else None, "why": budget.why})
+                findings.append({
+                    "severity": "budget",
+                    "path": None,
+                    "message": (
+                        f"{budget.pattern} totals {human_size(current_total)} (limit {human_size(budget.limit)})"
+                    ),
+                    "budget": budget.pattern,
+                    "total": current_total,
+                    "limit": budget.limit,
+                    "baseline": baseline_total if base_files is not None else None,
+                    "why": budget.why,
+                })
 
         for path, size, limit in per_file_violations:
             old_size = (base_files or {}).get(path, 0)
@@ -353,7 +391,16 @@ def budget_findings(files: dict[str, FileInfo], config: Config, *, base_files: d
                 continue
             if changed_paths is not None and path not in changed_paths:
                 continue
-            findings.append({"severity": "budget", "path": path, "message": (f"{path} is {human_size(size)} (allowance {human_size(limit)})"), "budget": budget.pattern, "total": size, "limit": limit, "baseline": old_size if base_files is not None else None, "why": budget.allows[path].why})
+            findings.append({
+                "severity": "budget",
+                "path": path,
+                "message": (f"{path} is {human_size(size)} (allowance {human_size(limit)})"),
+                "budget": budget.pattern,
+                "total": size,
+                "limit": limit,
+                "baseline": old_size if base_files is not None else None,
+                "why": budget.allows[path].why,
+            })
 
     return findings
 
@@ -414,9 +461,17 @@ def pr_check(base: str, head: str, config: Config, strict: bool) -> list[dict[st
 
 def history_objects() -> list[dict[str, Any]]:
     """Enumerate reachable objects and their uncompressed object sizes."""
-    rev_list = subprocess.Popen(["git", "rev-list", "--objects", "--all"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    rev_list = subprocess.Popen(
+        ["git", "rev-list", "--objects", "--all"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     assert rev_list.stdout is not None
-    cat = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)"], stdin=rev_list.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    cat = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)"],
+        stdin=rev_list.stdout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
     rev_list.stdout.close()
     rev_stderr = rev_list.stderr.read() if rev_list.stderr else b""
     return_code = rev_list.wait()
@@ -456,7 +511,11 @@ def git_dir_size() -> int:
 
 
 def latest_commit(path: str) -> tuple[str, str, int]:
-    raw = (run_git(["log", "--all", "-1", "--format=%h%x00%an%x00%ct", "--", path], check=False).decode("utf-8", "replace").strip())
+    raw = (
+        run_git(["log", "--all", "-1", "--format=%h%x00%an%x00%ct", "--", path], check=False)
+        .decode("utf-8", "replace")
+        .strip()
+    )
     parts = raw.split("\0")
     if len(parts) != 3:
         return "", "", 0
@@ -490,12 +549,30 @@ def check_history(config: Config, top: int = 10) -> tuple[list[dict[str, Any]], 
     findings: list[dict[str, Any]] = []
     if config.max_commit_bytes is not None and largest_commit_blob > config.max_commit_bytes:
         largest = max(objects, key=lambda obj: obj["size"])
-        findings.append({"severity": "budget", "path": largest["path"], "message": (f"reachable blob is {human_size(largest_commit_blob)} " f"(max_commit_bytes {human_size(config.max_commit_bytes)}); " "blob sizes are uncompressed content sizes"), "total": largest_commit_blob, "limit": config.max_commit_bytes})
+        findings.append({
+            "severity": "budget",
+            "path": largest["path"],
+            "message": (
+                f"reachable blob is {human_size(largest_commit_blob)} "
+                f"(max_commit_bytes {human_size(config.max_commit_bytes)}); "
+                "blob sizes are uncompressed content sizes"
+            ),
+            "total": largest_commit_blob,
+            "limit": config.max_commit_bytes,
+        })
 
     if config.max_repo_bytes is not None:
         actual = git_dir_size()
         if actual > config.max_repo_bytes:
-            findings.append({"severity": "budget", "path": None, "message": (f".git directory is {human_size(actual)} (max_repo_bytes {human_size(config.max_repo_bytes)})"), "total": actual, "limit": config.max_repo_bytes})
+            findings.append({
+                "severity": "budget",
+                "path": None,
+                "message": (
+                    f".git directory is {human_size(actual)} (max_repo_bytes {human_size(config.max_repo_bytes)})"
+                ),
+                "total": actual,
+                "limit": config.max_repo_bytes,
+            })
     return findings, enriched
 
 
@@ -609,15 +686,29 @@ def command_explain(args: argparse.Namespace, config: Config) -> int:
         print(f"{'COMMIT DATE':<20} {'SIZE':>12} {'COMMIT':<10} {'AUTHOR':<24} PATH")
         print("-" * 40)
         for item in rows:
-            date = (dt.datetime.fromtimestamp(item["timestamp"], dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if item["timestamp"] else "unknown")
-            print(f"{date:<20} {human_size(item['size']):>12} " f"{item['commit']:<10} {item['author'][:24]:<24} {item['path']}")
+            date = (
+                dt.datetime.fromtimestamp(item["timestamp"], dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                if item["timestamp"]
+                else "unknown"
+            )
+            print(
+                f"{date:<20} {human_size(item['size']):>12} "
+                f"{item['commit']:<10} {item['author'][:24]:<24} {item['path']}"
+            )
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="repo-budget", description=("Enforce repository size budgets. MB means 1,000,000 bytes; MiB means 1,048,576 bytes."))
-    parser.add_argument("-c", "--config", default=".repo-budget.toml", help="configuration file (default: .repo-budget.toml)")
-    parser.add_argument("-C", "--case-insensitive", action="store_true", help="case-fold paths before matching budget patterns")
+    parser = argparse.ArgumentParser(
+        prog="repo-budget",
+        description=("Enforce repository size budgets. MB means 1,000,000 bytes; MiB means 1,048,576 bytes."),
+    )
+    parser.add_argument(
+        "-c", "--config", default=".repo-budget.toml", help="configuration file (default: .repo-budget.toml)"
+    )
+    parser.add_argument(
+        "-C", "--case-insensitive", action="store_true", help="case-fold paths before matching budget patterns"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="check the working tree or a base/head diff")

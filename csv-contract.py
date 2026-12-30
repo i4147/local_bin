@@ -18,16 +18,106 @@ import csv
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from fnmatch import translate
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Iterator, Sequence, TextIO
 
 import charset_normalizer
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -44,7 +134,26 @@ MIN_ROWS_FOR_STATS: int = 1
 # 13-Oct-2026
 # DMY
 # MDY
-DATE_FORMATS: list[str] = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d-%b-%Y", "%d/%b/%Y", "%d %b %Y", "%b %d, %Y", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%m-%d-%Y", "%m/%d/%Y", "%m.%d.%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S%z", "%Y-%m-%dT%H:%M:%SZ"]
+DATE_FORMATS: list[str] = [
+    "%Y-%m-%d",
+    "%Y/%m/%d",
+    "%Y.%m.%d",
+    "%d-%b-%Y",
+    "%d/%b/%Y",
+    "%d %b %Y",
+    "%b %d, %Y",
+    "%d-%m-%Y",
+    "%d/%m/%Y",
+    "%d.%m.%Y",
+    "%m-%d-%Y",
+    "%m/%d/%Y",
+    "%m.%d.%Y",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%Y-%m-%d %H:%M:%S%z",
+    "%Y-%m-%dT%H:%M:%SZ",
+]
 
 BOOLEAN_TRUE: set[str] = {"true", "1", "yes", "y", "t"}
 BOOLEAN_FALSE: set[str] = {"false", "0", "no", "n", "f"}
@@ -59,7 +168,6 @@ SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "breaking": 2}
 
 def detect_encoding(raw: bytes) -> str:
     try:
-
         result = charset_normalizer.from_bytes(raw).best()
         if result is not None:
             enc = result.encoding
@@ -414,12 +522,32 @@ class Contract:
     created: str = ""
 
     def to_dict(self) -> dict:
-        return {"version": self.version, "source_file": self.source_file, "encoding": self.encoding, "delimiter": self.delimiter, "has_header": self.has_header, "row_count": self.row_count, "file_hash": self.file_hash, "created": self.created, "columns": [asdict(c) for c in self.columns]}
+        return {
+            "version": self.version,
+            "source_file": self.source_file,
+            "encoding": self.encoding,
+            "delimiter": self.delimiter,
+            "has_header": self.has_header,
+            "row_count": self.row_count,
+            "file_hash": self.file_hash,
+            "created": self.created,
+            "columns": [asdict(c) for c in self.columns],
+        }
 
     @classmethod
     def from_dict(cls, d: dict) -> "Contract":
         cols = [ColumnContract(**c) for c in d["columns"]]
-        return cls(version=d.get("version", VERSION), source_file=d.get("source_file", ""), encoding=d.get("encoding", "utf-8"), delimiter=d.get("delimiter", ","), has_header=d.get("has_header", True), row_count=d.get("row_count", 0), file_hash=d.get("file_hash", ""), columns=cols, created=d.get("created", ""))
+        return cls(
+            version=d.get("version", VERSION),
+            source_file=d.get("source_file", ""),
+            encoding=d.get("encoding", "utf-8"),
+            delimiter=d.get("delimiter", ","),
+            has_header=d.get("has_header", True),
+            row_count=d.get("row_count", 0),
+            file_hash=d.get("file_hash", ""),
+            columns=cols,
+            created=d.get("created", ""),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +566,9 @@ def file_sha256(path: Path, limit: int | None = None) -> str:
     return h.hexdigest()
 
 
-def open_csv(path: Path, encoding: str | None = None, dialect: csv.Dialect | None = None) -> tuple[TextIO, csv.Dialect, str, bool]:
+def open_csv(
+    path: Path, encoding: str | None = None, dialect: csv.Dialect | None = None
+) -> tuple[TextIO, csv.Dialect, str, bool]:
     """Open and return (text_io, dialect, encoding, has_header)."""
     raw_head = path.read_bytes()[:HEADER_PROBE_BYTES]
     enc = encoding or detect_encoding(raw_head)
@@ -451,7 +581,9 @@ def open_csv(path: Path, encoding: str | None = None, dialect: csv.Dialect | Non
     return fh, dia, enc, header
 
 
-def iter_rows(path: Path, sample: int | None = None, encoding: str | None = None, dialect: csv.Dialect | None = None) -> tuple[list[str], Iterator[list[str]], str, csv.Dialect, bool, int]:
+def iter_rows(
+    path: Path, sample: int | None = None, encoding: str | None = None, dialect: csv.Dialect | None = None
+) -> tuple[list[str], Iterator[list[str]], str, csv.Dialect, bool, int]:
     """
     Returns (headers, row_iterator, encoding, dialect, has_header, total_rows_approx).
     If sample is set, only that many data rows are yielded (still counts all if possible).
@@ -494,7 +626,9 @@ def iter_rows(path: Path, sample: int | None = None, encoding: str | None = None
     return headers, limited(), enc, dia, header_present, 0  # count filled by consumer
 
 
-def collect_column_values(path: Path, sample: int | None = DEFAULT_SAMPLE) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
+def collect_column_values(
+    path: Path, sample: int | None = DEFAULT_SAMPLE
+) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
     """
     Read up to `sample` rows and return:
       headers, columns_as_lists, encoding, delimiter, has_header, total_row_count, file_hash
@@ -525,7 +659,9 @@ def collect_column_values(path: Path, sample: int | None = DEFAULT_SAMPLE) -> tu
     return headers, col_values, enc, dia.delimiter, has_hdr, total, file_sha256(path)
 
 
-def collect_column_values_streaming(path: Path, sample: int | None = DEFAULT_SAMPLE) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
+def collect_column_values_streaming(
+    path: Path, sample: int | None = DEFAULT_SAMPLE
+) -> tuple[list[str], list[list[str]], str, str, bool, int, str]:
     """Single-pass: store at most `sample` values per column, count all rows."""
     raw_head = path.read_bytes()[:HEADER_PROBE_BYTES]
     enc = detect_encoding(raw_head)
@@ -593,9 +729,34 @@ def build_contract(path: Path, sample: int = DEFAULT_SAMPLE) -> Contract:
         # canonical name: lower, strip
         canon = header.strip().lower() if header.strip() else f"column_{pos}"
 
-        columns.append(ColumnContract(column=canon, position=pos, type=col_type, nullable=null_rate > 0.0, null_rate=round(null_rate, 6), format=fmt, range=rng, distinct_sample=round(dist, 4), date_format=date_fmt, header_seen=header, max_length=max_len, sample_values=non_null[:5]))
+        columns.append(
+            ColumnContract(
+                column=canon,
+                position=pos,
+                type=col_type,
+                nullable=null_rate > 0.0,
+                null_rate=round(null_rate, 6),
+                format=fmt,
+                range=rng,
+                distinct_sample=round(dist, 4),
+                date_format=date_fmt,
+                header_seen=header,
+                max_length=max_len,
+                sample_values=non_null[:5],
+            )
+        )
 
-    return Contract(version=VERSION, source_file=str(path), encoding=enc, delimiter=delim, has_header=has_hdr, row_count=row_count, file_hash=fhash, columns=columns, created=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return Contract(
+        version=VERSION,
+        source_file=str(path),
+        encoding=enc,
+        delimiter=delim,
+        has_header=has_hdr,
+        row_count=row_count,
+        file_hash=fhash,
+        columns=columns,
+        created=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -641,7 +802,11 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
             if c.position < len(headers):
                 new_name = headers[c.position].strip().lower() or f"column_{c.position}"
                 if new_name not in contract_names:
-                    findings.append(Finding("breaking", f'column "{c.header_seen}" renamed to "{headers[c.position]}"', column=c.column))
+                    findings.append(
+                        Finding(
+                            "breaking", f'column "{c.header_seen}" renamed to "{headers[c.position]}"', column=c.column
+                        )
+                    )
                     continue
             findings.append(Finding("breaking", f'column "{c.header_seen}" removed', column=c.column))
 
@@ -673,11 +838,23 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
 
         # Nullability / null rate
         if not c.nullable and null_rate > 0.0:
-            findings.append(Finding("breaking", f'column "{c.header_seen}" was non-nullable, now null_rate={null_rate:.2%}', column=c.column))
+            findings.append(
+                Finding(
+                    "breaking",
+                    f'column "{c.header_seen}" was non-nullable, now null_rate={null_rate:.2%}',
+                    column=c.column,
+                )
+            )
         else:
             delta_pp = (null_rate - c.null_rate) * 100
             if delta_pp > 10:
-                findings.append(Finding("warning", f'column "{c.header_seen}" null_rate {c.null_rate:.2%} → {null_rate:.2%}', column=c.column))
+                findings.append(
+                    Finding(
+                        "warning",
+                        f'column "{c.header_seen}" null_rate {c.null_rate:.2%} → {null_rate:.2%}',
+                        column=c.column,
+                    )
+                )
 
         # Type inference on current data
         new_type, extra = infer_column_type(values)
@@ -687,25 +864,53 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
         if new_type != c.type and not (c.type in ("integer", "decimal") and new_type in ("integer", "decimal")):
             # integer↔decimal is softer
             if {c.type, new_type} <= {"integer", "decimal"}:
-                findings.append(Finding("warning", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column))
+                findings.append(
+                    Finding("warning", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column)
+                )
             else:
-                findings.append(Finding("breaking", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column))
+                findings.append(
+                    Finding("breaking", f'column "{c.header_seen}" type {c.type} → {new_type}', column=c.column)
+                )
 
         # Date format change
         if c.date_format and new_date_fmt and c.date_format != new_date_fmt:
-            findings.append(Finding("breaking", f'column "{c.header_seen}" format changed ' f"{_example_date(c.date_format)} ({_fmt_label(c.date_format)}) → " f"{_example_date(new_date_fmt)} ({_fmt_label(new_date_fmt)})", column=c.column))
+            findings.append(
+                Finding(
+                    "breaking",
+                    f'column "{c.header_seen}" format changed '
+                    f"{_example_date(c.date_format)} ({_fmt_label(c.date_format)}) → "
+                    f"{_example_date(new_date_fmt)} ({_fmt_label(new_date_fmt)})",
+                    column=c.column,
+                )
+            )
         elif c.date_format and not new_date_fmt and new_type not in ("date", "datetime"):
-            findings.append(Finding("breaking", f'column "{c.header_seen}" lost date format {c.date_format}', column=c.column))
+            findings.append(
+                Finding("breaking", f'column "{c.header_seen}" lost date format {c.date_format}', column=c.column)
+            )
 
         # Decimal separator / sign convention
         old_fmt = c.format or {}
         new_fmt = new_fmt or {}
         if old_fmt.get("decimal_sep") and new_fmt.get("decimal_sep"):
             if old_fmt["decimal_sep"] != new_fmt["decimal_sep"]:
-                findings.append(Finding("breaking", f'column "{c.header_seen}" decimal separator ' f"{old_fmt['decimal_sep']!r} → {new_fmt['decimal_sep']!r}", column=c.column))
+                findings.append(
+                    Finding(
+                        "breaking",
+                        f'column "{c.header_seen}" decimal separator '
+                        f"{old_fmt['decimal_sep']!r} → {new_fmt['decimal_sep']!r}",
+                        column=c.column,
+                    )
+                )
         if old_fmt.get("sign_position") and new_fmt.get("sign_position"):
             if old_fmt["sign_position"] != new_fmt["sign_position"] and new_fmt["sign_position"] != "mixed":
-                findings.append(Finding("breaking", f'column "{c.header_seen}" sign convention ' f"{old_fmt['sign_position']} → {new_fmt['sign_position']}", column=c.column))
+                findings.append(
+                    Finding(
+                        "breaking",
+                        f'column "{c.header_seen}" sign convention '
+                        f"{old_fmt['sign_position']} → {new_fmt['sign_position']}",
+                        column=c.column,
+                    )
+                )
 
         # Range violations
         if c.range and new_type in ("integer", "decimal"):
@@ -724,12 +929,21 @@ def check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> 
                     except Exception:
                         pass
                 if non_null and violations / len(non_null) > 0.001:
-                    findings.append(Finding("warning", f'column "{c.header_seen}" range [{lo}, {hi}] violated on ' f"{violations / len(non_null):.1%} of sampled rows", column=c.column))
+                    findings.append(
+                        Finding(
+                            "warning",
+                            f'column "{c.header_seen}" range [{lo}, {hi}] violated on '
+                            f"{violations / len(non_null):.1%} of sampled rows",
+                            column=c.column,
+                        )
+                    )
 
         # Max length
         new_max = max_string_length(values)
         if c.max_length and new_max > c.max_length * 1.5 and new_max > c.max_length + 20:
-            findings.append(Finding("info", f'column "{c.header_seen}" max length {c.max_length} → {new_max}', column=c.column))
+            findings.append(
+                Finding("info", f'column "{c.header_seen}" max length {c.max_length} → {new_max}', column=c.column)
+            )
 
     return findings
 
@@ -780,13 +994,19 @@ def cmd_init(args: argparse.Namespace) -> int:
         return 0
 
     if contract_path.exists() and not args.force:
-        print(f"error: {contract_path} already exists. Use --update to revise deliberately, or --force to overwrite.", file=sys.stderr)
+        print(
+            f"error: {contract_path} already exists. Use --update to revise deliberately, or --force to overwrite.",
+            file=sys.stderr,
+        )
         return 2
 
     contract = build_contract(path, sample=args.sample)
     contract_path.parent.mkdir(parents=True, exist_ok=True)
     contract_path.write_text(json.dumps(contract.to_dict(), indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {contract_path}  ({contract.row_count:,} rows, {len(contract.columns)} columns, " f"encoding={contract.encoding}, delimiter={contract.delimiter!r})")
+    print(
+        f"Wrote {contract_path}  ({contract.row_count:,} rows, {len(contract.columns)} columns, "
+        f"encoding={contract.encoding}, delimiter={contract.delimiter!r})"
+    )
     return 0
 
 
@@ -804,10 +1024,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         if p.is_file():
             candidates = [p]
         elif p.is_dir():
-            candidates = sorted(p.rglob("*.csv"))
+            candidates = sorted(_scandir_glob(p, "*.csv", recursive=True))
         else:
             # glob
-            candidates = sorted(Path().glob(pattern))
+            candidates = sorted(_scandir_glob(Path(), pattern))
         for cand in candidates:
             key = cand.resolve()
             if key not in seen_paths:
@@ -854,7 +1074,10 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="csv-contract", description="Catch silent changes in recurring CSV exports by learning a contract from a known-good file.")
+    parser = argparse.ArgumentParser(
+        prog="csv-contract",
+        description="Catch silent changes in recurring CSV exports by learning a contract from a known-good file.",
+    )
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -862,7 +1085,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_init = sub.add_parser("init", help="Learn a contract from a known-good CSV")
     p_init.add_argument("file", help="Path to the reference CSV")
     p_init.add_argument("--contract", "-c", required=True, help="Output contract JSON path")
-    p_init.add_argument("-s", "--sample", type=int, default=DEFAULT_SAMPLE, help=f"Max rows to sample for stats (default {DEFAULT_SAMPLE})")
+    p_init.add_argument(
+        "-s",
+        "--sample",
+        type=int,
+        default=DEFAULT_SAMPLE,
+        help=f"Max rows to sample for stats (default {DEFAULT_SAMPLE})",
+    )
     p_init.add_argument("-u", "--update", action="store_true", help="Deliberately update an existing contract")
     p_init.add_argument("-a", "--accept", nargs="*", default=[], help="Column names accepted as intentional changes")
     p_init.add_argument("-f", "--force", action="store_true", help="Overwrite existing contract without --update")
@@ -870,11 +1099,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # check
     p_check = sub.add_parser("check", help="Check CSV(s) against a contract")
-    p_check.add_argument("files", nargs="*", default=["."], help="CSV file(s), glob patterns or directories (default: current directory, recursive)")
+    p_check.add_argument(
+        "files",
+        nargs="*",
+        default=["."],
+        help="CSV file(s), glob patterns or directories (default: current directory, recursive)",
+    )
     p_check.add_argument("--contract", "-c", required=True, help="Contract JSON path")
     p_check.add_argument("-S", "--sample", type=int, default=DEFAULT_SAMPLE, help="Max rows to sample")
     p_check.add_argument("-j", "--json", action="store_true", help="Machine-readable JSON output")
-    p_check.add_argument("-F", "--fail-on", choices=("breaking", "warning", "never"), default="breaking", help="Exit non-zero on this severity or higher (default: breaking)")
+    p_check.add_argument(
+        "-F",
+        "--fail-on",
+        choices=("breaking", "warning", "never"),
+        default="breaking",
+        help="Exit non-zero on this severity or higher (default: breaking)",
+    )
     p_check.set_defaults(func=cmd_check)
 
     args = parser.parse_args(argv)

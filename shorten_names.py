@@ -81,10 +81,12 @@ import builtins
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
+from fnmatch import translate
 from itertools import count, product
 import keyword
 import os
 from pathlib import Path
+import re
 import string
 import sys
 from typing import TYPE_CHECKING, TypeVar
@@ -94,10 +96,12 @@ import libcst as cst
 from loguru import logger
 
 
-# fmt: off
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 _DeclT = TypeVar("_DeclT", cst.Global, cst.Nonlocal)
 from libcst.helpers import get_full_name_for_node
@@ -106,6 +110,95 @@ from libcst.metadata import ClassScope, MetadataWrapper, ScopeProvider
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
 
 
 __all__: list[str] = ["shorten_names"]
@@ -136,7 +229,7 @@ def _discover(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
     found = []
-    for path in sorted(root.rglob("*.py")):
+    for path in sorted(_scandir_glob(root, "*.py", recursive=True)):
         rel = path.relative_to(root)
         if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
             continue
@@ -460,7 +553,15 @@ class _Analyzer(cst.CSTVisitor):
                 self.f.import_qnames.add(dotted.split(".")[0])
             if not bound:
                 continue
-            record = _AliasRecord(node_id=id(node), index=index, binding=bound, asname=asname, source_name=dotted, target=None, module_ref=True)
+            record = _AliasRecord(
+                node_id=id(node),
+                index=index,
+                binding=bound,
+                asname=asname,
+                source_name=dotted,
+                target=None,
+                module_ref=True,
+            )
             self.f.aliases.append(record)
             self.f.bindings_by_name.setdefault(bound, []).append(record)
             self.f.module_slot_names.add(bound)
@@ -492,7 +593,9 @@ class _Analyzer(cst.CSTVisitor):
             if isinstance(alias, cst.ImportStar):
                 self.f.has_star_import = True
                 continue
-            source_name = (alias.name.value if isinstance(alias.name, cst.Name) else (get_full_name_for_node(alias.name) or ""))
+            source_name = (
+                alias.name.value if isinstance(alias.name, cst.Name) else (get_full_name_for_node(alias.name) or "")
+            )
             asname = alias.asname.name.value if alias.asname and isinstance(alias.asname.name, cst.Name) else None
             binding = asname or source_name
             self.f.identifiers.update(n for n in (source_name, asname) if n)
@@ -502,7 +605,16 @@ class _Analyzer(cst.CSTVisitor):
             if scope is not None and isinstance(alias.name, cst.Name):
                 with contextlib.suppress(KeyError):
                     binding_qnames = {q.name for q in scope.get_qualified_names_for(alias.name)}
-            record = _AliasRecord(node_id=id(node), index=index, binding=binding, asname=asname, source_name=source_name, target=target_primary, module_ref=module_ref, binding_qnames=binding_qnames)
+            record = _AliasRecord(
+                node_id=id(node),
+                index=index,
+                binding=binding,
+                asname=asname,
+                source_name=source_name,
+                target=target_primary,
+                module_ref=module_ref,
+                binding_qnames=binding_qnames,
+            )
             self.f.aliases.append(record)
             self.f.bindings_by_name.setdefault(binding, []).append(record)
             self.f.module_slot_names.add(binding)
@@ -691,7 +803,18 @@ class _Plan:
         facts = self.facts.get(module_name)
         if facts is None:
             return name  # target module was skipped (e.g. parse failure)
-        if (_protected(name) or name in RESERVED or name in facts.import_qnames or name in facts.empty_names or name in facts.keep_names or name in facts.ambiguous_qnames or facts.reflects or facts.has_star_import or name in self.frozen_module or (module_name, name) in self.force_keep):
+        if (
+            _protected(name)
+            or name in RESERVED
+            or name in facts.import_qnames
+            or name in facts.empty_names
+            or name in facts.keep_names
+            or name in facts.ambiguous_qnames
+            or facts.reflects
+            or facts.has_star_import
+            or name in self.frozen_module
+            or (module_name, name) in self.force_keep
+        ):
             return name
         record = _follow_binding(facts, name)
         if record is not None and record.target is not None:
@@ -751,7 +874,14 @@ class _Plan:
         local_gen = _short_names(local_taken)
         for qname in sorted(facts.local_qnames, key=lambda q: (-facts.qname_counts[q], q)):
             name = qname.rsplit(".", 1)[-1]
-            if (qname in facts.ambiguous_qnames or name in facts.empty_names or name in facts.keep_names or name in self.frozen_kwargs or _protected(name) or name in RESERVED):
+            if (
+                qname in facts.ambiguous_qnames
+                or name in facts.empty_names
+                or name in facts.keep_names
+                or name in self.frozen_kwargs
+                or _protected(name)
+                or name in RESERVED
+            ):
                 continue
             new_name = next(local_gen)
             local_taken.add(new_name)
@@ -945,7 +1075,13 @@ def shorten_names(path: str | Path, backup: bool = True, *, dry_run: bool = Fals
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Shorten identifier names in a Python file or package.")
-    parser.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="a .py file or a package directory (default: current directory, recursive)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        metavar="PATH",
+        help="a .py file or a package directory (default: current directory, recursive)",
+    )
     parser.add_argument("--no-backup", action="store_true", help="do not write .bak files")
     parser.add_argument("--dry-run", action="store_true", help="analyze only, write nothing")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress per-file output")

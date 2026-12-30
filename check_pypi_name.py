@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 
-# fmt: off
+
 
 try:
     import msgpack  # type: ignore[import-not-found]

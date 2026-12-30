@@ -100,18 +100,21 @@ from email import policy
 from email.header import decode_header
 from email.parser import BytesParser
 from enum import Enum
+from fnmatch import translate
 import glob as glob_module
 import hashlib
 import html as html_stdlib
 import ipaddress
 import json
 import mimetypes
+import os
 from pathlib import Path
 import quopri
 import re
 import socket
 import sys
 import threading
+import traceback
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Self, cast
 import urllib.error
 import urllib.parse
@@ -133,7 +136,94 @@ if TYPE_CHECKING:
     from http.client import HTTPMessage
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 # ---------------------------------------------------------------------------
 # Version, shared CLI plumbing, exceptions and shared constants
@@ -155,7 +245,12 @@ class ConversionError(MhtmlError):
 
 
 # Content-Security-Policy injected into converted pages (from mhtml-to-html).
-DEFAULT_CSP: str = ("default-src 'none'; connect-src 'self' data:; " "font-src 'self' data:; img-src 'self' data:; " "style-src 'self' 'unsafe-inline' data:; frame-src 'self' data:; " "media-src 'self' data:; object-src 'self' data:; ")
+DEFAULT_CSP: str = (
+    "default-src 'none'; connect-src 'self' data:; "
+    "font-src 'self' data:; img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline' data:; frame-src 'self' data:; "
+    "media-src 'self' data:; object-src 'self' data:; "
+)
 JS_ENABLED_CSP: str = "script-src 'self' 'unsafe-inline' data:;"
 JS_DISABLED_CSP: str = "script-src 'none';"
 
@@ -177,7 +272,59 @@ CHARSET_REGEXP = re.compile(r"charset=([^;]+)", re.IGNORECASE)
 QUOTED_PARAMETER_REGEXP = re.compile(r'^([^=]+)=\s*"([^"]*)"\s*$')
 
 # WHATWG/IANA label -> Python codec
-_CHARSET_ALIASES: dict[str, str] = {"utf8": "utf-8", "unicode-1-1-utf-8": "utf-8", "utf-8": "utf-8", "utf16": "utf-16", "utf-16": "utf-16", "utf-16le": "utf-16-le", "utf-16be": "utf-16-be", "us-ascii": "ascii", "ascii": "ascii", "iso-8859-1": "iso-8859-1", "latin1": "latin-1", "windows-1252": "cp1252", "cp1252": "cp1252", "iso-8859-15": "iso-8859-15", "macintosh": "mac-roman", "mac-roman": "mac-roman", "windows-1250": "cp1250", "windows-1251": "cp1251", "cp1251": "cp1251", "koi8-r": "koi8-r", "koi8-u": "koi8-u", "windows-1253": "cp1253", "windows-1254": "cp1254", "windows-1255": "cp1255", "windows-1256": "cp1256", "windows-1257": "cp1257", "windows-1258": "cp1258", "iso-8859-2": "iso-8859-2", "iso-8859-3": "iso-8859-3", "iso-8859-4": "iso-8859-4", "iso-8859-5": "iso-8859-5", "iso-8859-6": "iso-8859-6", "iso-8859-7": "iso-8859-7", "iso-8859-8": "iso-8859-8", "iso-8859-8-i": "iso-8859-8", "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "csshiftjis": "shift_jis", "euc-jp": "euc_jp", "iso-2022-jp": "iso2022_jp", "gb2312": "gb2312", "gbk": "gbk", "gb18030": "gb18030", "big5": "big5", "big5-hkscs": "big5hkscs", "euc-kr": "euc_kr", "windows-874": "cp874", "tis-620": "cp874", "ksc5601": "euc_kr", "ks_c_5601-1987": "euc_kr"}
+_CHARSET_ALIASES: dict[str, str] = {
+    "utf8": "utf-8",
+    "unicode-1-1-utf-8": "utf-8",
+    "utf-8": "utf-8",
+    "utf16": "utf-16",
+    "utf-16": "utf-16",
+    "utf-16le": "utf-16-le",
+    "utf-16be": "utf-16-be",
+    "us-ascii": "ascii",
+    "ascii": "ascii",
+    "iso-8859-1": "iso-8859-1",
+    "latin1": "latin-1",
+    "windows-1252": "cp1252",
+    "cp1252": "cp1252",
+    "iso-8859-15": "iso-8859-15",
+    "macintosh": "mac-roman",
+    "mac-roman": "mac-roman",
+    "windows-1250": "cp1250",
+    "windows-1251": "cp1251",
+    "cp1251": "cp1251",
+    "koi8-r": "koi8-r",
+    "koi8-u": "koi8-u",
+    "windows-1253": "cp1253",
+    "windows-1254": "cp1254",
+    "windows-1255": "cp1255",
+    "windows-1256": "cp1256",
+    "windows-1257": "cp1257",
+    "windows-1258": "cp1258",
+    "iso-8859-2": "iso-8859-2",
+    "iso-8859-3": "iso-8859-3",
+    "iso-8859-4": "iso-8859-4",
+    "iso-8859-5": "iso-8859-5",
+    "iso-8859-6": "iso-8859-6",
+    "iso-8859-7": "iso-8859-7",
+    "iso-8859-8": "iso-8859-8",
+    "iso-8859-8-i": "iso-8859-8",
+    "shift_jis": "shift_jis",
+    "shift-jis": "shift_jis",
+    "sjis": "shift_jis",
+    "csshiftjis": "shift_jis",
+    "euc-jp": "euc_jp",
+    "iso-2022-jp": "iso2022_jp",
+    "gb2312": "gb2312",
+    "gbk": "gbk",
+    "gb18030": "gb18030",
+    "big5": "big5",
+    "big5-hkscs": "big5hkscs",
+    "euc-kr": "euc_kr",
+    "windows-874": "cp874",
+    "tis-620": "cp874",
+    "ksc5601": "euc_kr",
+    "ks_c_5601-1987": "euc_kr",
+}
 
 
 def _lookup_codec(charset: str | None) -> str | None:
@@ -191,8 +338,6 @@ def _lookup_codec(charset: str | None) -> str | None:
     if codec is not None:
         return codec
     try:  # codecs.lookup normalizes many labels itself
-        import codecs
-
         return codecs.lookup(label).name
     except (LookupError, ValueError, TypeError):
         return None
@@ -672,7 +817,12 @@ def is_plain_text(content_type: str | None) -> bool:
 
 def is_media(content_type: str | None) -> bool:
     "Return whether media."
-    return (_test_content_type(content_type, "image/") or _test_content_type(content_type, "audio/") or _test_content_type(content_type, "video/") or _test_content_type(content_type, "font/"))
+    return (
+        _test_content_type(content_type, "image/")
+        or _test_content_type(content_type, "audio/")
+        or _test_content_type(content_type, "video/")
+        or _test_content_type(content_type, "font/")
+    )
 
 
 def is_multipart(content_type: str | None) -> bool:
@@ -957,8 +1107,70 @@ class ConverterConfig:
             profile = ConversionProfile(profile.lower())
         self.profile = profile
 
-        shared = {"remove_scripts": False, "include_scripts": True, "include_styles": True, "sanitize_html": True, "resource_handling": "inline", "parallel_processing": True, "debug_mode": False}
-        presets: dict[ConversionProfile, dict[str, Any]] = {ConversionProfile.MINIMAL: {**shared, "minify_html": True, "minify_css": True, "compress_output": True, "fetch_external": False, "include_scripts": False, "include_styles": False, "max_workers": 1, "log_level": "WARNING"}, ConversionProfile.STANDARD: {**shared, "minify_html": False, "minify_css": False, "compress_output": False, "fetch_external": False, "max_workers": 4, "log_level": "INFO"}, ConversionProfile.FULL: {**shared, "minify_html": False, "minify_css": False, "compress_output": False, "fetch_external": True, "resource_handling": "mixed", "max_workers": 8, "debug_mode": True, "log_level": "DEBUG"}, ConversionProfile.SECURE: {**shared, "minify_html": True, "minify_css": True, "compress_output": True, "fetch_external": False, "remove_scripts": True, "include_scripts": False, "include_styles": False, "parallel_processing": False, "max_workers": 1, "log_level": "WARNING"}, ConversionProfile.OPTIMIZED: {**shared, "minify_html": True, "minify_css": True, "compress_output": True, "fetch_external": False, "max_workers": 8, "log_level": "INFO"}}
+        shared = {
+            "remove_scripts": False,
+            "include_scripts": True,
+            "include_styles": True,
+            "sanitize_html": True,
+            "resource_handling": "inline",
+            "parallel_processing": True,
+            "debug_mode": False,
+        }
+        presets: dict[ConversionProfile, dict[str, Any]] = {
+            ConversionProfile.MINIMAL: {
+                **shared,
+                "minify_html": True,
+                "minify_css": True,
+                "compress_output": True,
+                "fetch_external": False,
+                "include_scripts": False,
+                "include_styles": False,
+                "max_workers": 1,
+                "log_level": "WARNING",
+            },
+            ConversionProfile.STANDARD: {
+                **shared,
+                "minify_html": False,
+                "minify_css": False,
+                "compress_output": False,
+                "fetch_external": False,
+                "max_workers": 4,
+                "log_level": "INFO",
+            },
+            ConversionProfile.FULL: {
+                **shared,
+                "minify_html": False,
+                "minify_css": False,
+                "compress_output": False,
+                "fetch_external": True,
+                "resource_handling": "mixed",
+                "max_workers": 8,
+                "debug_mode": True,
+                "log_level": "DEBUG",
+            },
+            ConversionProfile.SECURE: {
+                **shared,
+                "minify_html": True,
+                "minify_css": True,
+                "compress_output": True,
+                "fetch_external": False,
+                "remove_scripts": True,
+                "include_scripts": False,
+                "include_styles": False,
+                "parallel_processing": False,
+                "max_workers": 1,
+                "log_level": "WARNING",
+            },
+            ConversionProfile.OPTIMIZED: {
+                **shared,
+                "minify_html": True,
+                "minify_css": True,
+                "compress_output": True,
+                "fetch_external": False,
+                "max_workers": 8,
+                "log_level": "INFO",
+            },
+        }
         for name, value in presets[profile].items():
             setattr(self, name, value)
 
@@ -1029,7 +1241,14 @@ class ConverterLogger:
         self._file_sink: int | None = None
         if self.config.log_file is not None:
             self.config.log_file.parent.mkdir(parents=True, exist_ok=True)
-            self._file_sink = logger.add(self.config.log_file, level=self.config.log_level.upper(), rotation="10 MB", retention=3, enqueue=True, format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}")
+            self._file_sink = logger.add(
+                self.config.log_file,
+                level=self.config.log_level.upper(),
+                rotation="10 MB",
+                retention=3,
+                enqueue=True,
+                format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
+            )
 
     def set_progress_callback(self, callback: Callable[[str, float], None] | None) -> None:
         """Set or clear the callback invoked at progress milestones."""
@@ -1103,11 +1322,21 @@ def classify_resource_type(content_type: str) -> ResourceType:
         return ResourceType.HTML
     if media_type == "text/css":
         return ResourceType.CSS
-    if media_type in {"application/javascript", "application/x-javascript", "text/javascript", "text/ecmascript", "application/ecmascript"}:
+    if media_type in {
+        "application/javascript",
+        "application/x-javascript",
+        "text/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
+    }:
         return ResourceType.SCRIPT
     if media_type.startswith("image/"):
         return ResourceType.IMAGE
-    if media_type.startswith("font/") or media_type in {"application/font-woff", "application/font-woff2", "application/vnd.ms-fontobject"}:
+    if media_type.startswith("font/") or media_type in {
+        "application/font-woff",
+        "application/font-woff2",
+        "application/vnd.ms-fontobject",
+    }:
         return ResourceType.FONT
     return ResourceType.OTHER
 
@@ -1153,7 +1382,12 @@ def resolve_resource_url(url: str, base_url: str, resource_map: dict[str, Resour
         return value
     normalized = urllib.parse.urldefrag(urllib.parse.urljoin(base_url, value))[0]
     resource = resource_map.get(normalized) or resource_map.get(value)
-    if (resource is not None and not resource.decode_failed and config.resource_handling in {"inline", "mixed"} and resource.size <= config.max_resource_size):
+    if (
+        resource is not None
+        and not resource.decode_failed
+        and config.resource_handling in {"inline", "mixed"}
+        and resource.size <= config.max_resource_size
+    ):
         return resource_to_data_uri(resource)
     return normalized
 
@@ -1163,8 +1397,13 @@ class MHTMLParser:
 
     BOUNDARY_RE = re.compile(r"boundary\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;]+))", re.IGNORECASE)
     CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([^\s;'\"]+)", re.IGNORECASE)
-    HTML_URL_RE = re.compile(r"\b(?:src|href|poster|background|action|data|xlink:href)\s*=\s*" r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)", re.IGNORECASE | re.DOTALL)
-    CSS_URL_RE = re.compile(r"url\(\s*(?:(?P<quote>[\"'])(?P<quoted>.*?)(?P=quote)|(?P<plain>[^)]*?))\s*\)", re.IGNORECASE | re.DOTALL)
+    HTML_URL_RE = re.compile(
+        r"\b(?:src|href|poster|background|action|data|xlink:href)\s*=\s*" r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    CSS_URL_RE = re.compile(
+        r"url\(\s*(?:(?P<quote>[\"'])(?P<quoted>.*?)(?P=quote)|(?P<plain>[^)]*?))\s*\)", re.IGNORECASE | re.DOTALL
+    )
     CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?(?:\"([^\"]*)\"|'([^']*)'|([^\s)]+))", re.IGNORECASE)
     SRCSET_RE = re.compile(r"(?:^|,)\s*([^\s,]+)(?:\s+[^,]+)?")
 
@@ -1275,7 +1514,9 @@ class MHTMLParser:
             raw_content = b""
 
         transfer_encoding = str(part.get("Content-Transfer-Encoding", "7bit"))
-        content = self._decode_content(raw_content, str(part.get("Content-Type", part.get_content_type())), transfer_encoding)
+        content = self._decode_content(
+            raw_content, str(part.get("Content-Type", part.get_content_type())), transfer_encoding
+        )
         decode_failed = self._last_decode_failed
         if decode_failed:
             location = part.get("Content-Location")
@@ -1284,7 +1525,16 @@ class MHTMLParser:
         if url.startswith("<") and url.endswith(">"):
             url = url[1:-1]
 
-        return Resource(url=url, content_type=part.get_content_type(), content=content, resource_type=self._get_resource_type(part.get_content_type()), encoding=transfer_encoding, headers={str(key): str(value) for key, value in part.items()}, original_url=url, decode_failed=decode_failed)
+        return Resource(
+            url=url,
+            content_type=part.get_content_type(),
+            content=content,
+            resource_type=self._get_resource_type(part.get_content_type()),
+            encoding=transfer_encoding,
+            headers={str(key): str(value) for key, value in part.items()},
+            original_url=url,
+            decode_failed=decode_failed,
+        )
 
     def _extract_resources(self, message: Message, main_part: Message) -> dict[str, Resource]:
         """Extract all non-main MIME parts and index Content-ID aliases."""
@@ -1306,11 +1556,35 @@ class MHTMLParser:
                 resources[f"cid:{content_id}"] = resource
         return resources
 
-    def _extract_metadata(self, message: Message, main_resource: Resource, resources: dict[str, Resource]) -> dict[str, Any]:
+    def _extract_metadata(
+        self, message: Message, main_resource: Resource, resources: dict[str, Resource]
+    ) -> dict[str, Any]:
         """Extract MIME headers, structural details, and lightweight asset metadata."""
-        metadata: dict[str, Any] = {"content_type": message.get_content_type(), "boundary": self._extract_boundary(message), "part_count": sum(1 for part in message.walk() if not part.is_multipart()), "main_resource_type": main_resource.resource_type.value, "resource_count": len({id(resource) for resource in resources.values()}), "anomalies": [anomaly.to_dict() for anomaly in self._anomalies]}
+        metadata: dict[str, Any] = {
+            "content_type": message.get_content_type(),
+            "boundary": self._extract_boundary(message),
+            "part_count": sum(1 for part in message.walk() if not part.is_multipart()),
+            "main_resource_type": main_resource.resource_type.value,
+            "resource_count": len({id(resource) for resource in resources.values()}),
+            "anomalies": [anomaly.to_dict() for anomaly in self._anomalies],
+        }
         if self.config.metadata_extraction:
-            metadata.update({"subject": self._decode_header_value(message.get("Subject", "")), "from": self._decode_header_value(message.get("From", "")), "to": self._decode_header_value(message.get("To", "")), "date": self._decode_header_value(message.get("Date", "")), "content_location": main_resource.url, "resources": [{"url": resource.url, "content_type": resource.content_type, "resource_type": resource.resource_type.value, "size": resource.size} for resource in self._unique_resources(resources.values())]})
+            metadata.update({
+                "subject": self._decode_header_value(message.get("Subject", "")),
+                "from": self._decode_header_value(message.get("From", "")),
+                "to": self._decode_header_value(message.get("To", "")),
+                "date": self._decode_header_value(message.get("Date", "")),
+                "content_location": main_resource.url,
+                "resources": [
+                    {
+                        "url": resource.url,
+                        "content_type": resource.content_type,
+                        "resource_type": resource.resource_type.value,
+                        "size": resource.size,
+                    }
+                    for resource in self._unique_resources(resources.values())
+                ],
+            })
         return metadata
 
     @staticmethod
@@ -1352,9 +1626,13 @@ class MHTMLParser:
         urls: set[str] = set()
         media_type = content_type.split(";", maxsplit=1)[0].lower()
         if "html" in media_type or media_type.endswith("xhtml+xml"):
-            urls.update(match.group("url").strip() for match in self.HTML_URL_RE.finditer(text) if match.group("url").strip())
+            urls.update(
+                match.group("url").strip() for match in self.HTML_URL_RE.finditer(text) if match.group("url").strip()
+            )
             for match in re.finditer(r"\bsrcset\s*=\s*([\"'])(.*?)\1", text, re.IGNORECASE | re.DOTALL):
-                urls.update(item.group(1).strip() for item in self.SRCSET_RE.finditer(match.group(2)) if item.group(1).strip())
+                urls.update(
+                    item.group(1).strip() for item in self.SRCSET_RE.finditer(match.group(2)) if item.group(1).strip()
+                )
         if "css" in media_type or "html" in media_type:
             for match in self.CSS_URL_RE.finditer(text):
                 url = (match.group("quoted") or match.group("plain") or "").strip().strip("\"'")
@@ -1530,10 +1808,20 @@ def _create_document(document: Mhtml) -> MhtmlResource | None:
     for mres in document.resources.values():
         content_type = mres.content_type
         if is_image(content_type):
-            return MhtmlResource(id=mres.id, content_type="text/html", transfer_encoding=None, data=f'<html><body><img src="{_escape_text(mres.id)}"></body></html>')
+            return MhtmlResource(
+                id=mres.id,
+                content_type="text/html",
+                transfer_encoding=None,
+                data=f'<html><body><img src="{_escape_text(mres.id)}"></body></html>',
+            )
         if is_plain_text(content_type):
             text = mres.data if isinstance(mres.data, str) else decode_string(mres.data)
-            return MhtmlResource(id=mres.id, content_type="text/html", transfer_encoding=None, data=f"<html><body><pre>{_escape_text(text)}</pre></body></html>")
+            return MhtmlResource(
+                id=mres.id,
+                content_type="text/html",
+                transfer_encoding=None,
+                data=f"<html><body><pre>{_escape_text(text)}</pre></body></html>",
+            )
     return None
 
 
@@ -1578,9 +1866,31 @@ class RobustMHTMLParser:
             anomalies.append(Anomaly(SYNTHESIZED_INDEX_ANOMALY, main_resource.url))
 
         unique_parts = {id(mres): mres for mres in document.resources.values()}
-        metadata: dict[str, Any] = {"content_type": document.headers.get("content-type", "multipart/related"), "boundary": get_boundary(document.headers.get("content-type", "")), "part_count": len(unique_parts), "main_resource_type": main_resource.resource_type.value, "resource_count": len(unique_parts), "anomalies": [anomaly.to_dict() for anomaly in anomalies]}
+        metadata: dict[str, Any] = {
+            "content_type": document.headers.get("content-type", "multipart/related"),
+            "boundary": get_boundary(document.headers.get("content-type", "")),
+            "part_count": len(unique_parts),
+            "main_resource_type": main_resource.resource_type.value,
+            "resource_count": len(unique_parts),
+            "anomalies": [anomaly.to_dict() for anomaly in anomalies],
+        }
         if self.config.metadata_extraction:
-            metadata.update({"subject": decode_mime_header(document.headers.get("subject", "")), "from": decode_mime_header(document.headers.get("from", "")), "to": decode_mime_header(document.headers.get("to", "")), "date": decode_mime_header(document.headers.get("date", "")), "content_location": main_resource.url, "resources": [{"url": mres.id, "content_type": mres.content_type, "resource_type": classify_resource_type(mres.content_type or "").value, "size": len(mres.data) if isinstance(mres.data, (str, bytes)) else 0} for mres in unique_parts.values()]})
+            metadata.update({
+                "subject": decode_mime_header(document.headers.get("subject", "")),
+                "from": decode_mime_header(document.headers.get("from", "")),
+                "to": decode_mime_header(document.headers.get("to", "")),
+                "date": decode_mime_header(document.headers.get("date", "")),
+                "content_location": main_resource.url,
+                "resources": [
+                    {
+                        "url": mres.id,
+                        "content_type": mres.content_type,
+                        "resource_type": classify_resource_type(mres.content_type or "").value,
+                        "size": len(mres.data) if isinstance(mres.data, (str, bytes)) else 0,
+                    }
+                    for mres in unique_parts.values()
+                ],
+            })
         return main_resource, resource_map, metadata
 
     def _as_resource(self, mres: MhtmlResource) -> Resource:
@@ -1589,7 +1899,16 @@ class RobustMHTMLParser:
         if isinstance(content, bytearray):
             content = bytes(content)
         content_type = mres.content_type or "application/octet-stream"
-        return Resource(url=mres.id or "", content_type=content_type, content=content, resource_type=classify_resource_type(content_type), encoding=mres.transfer_encoding, headers={"Content-Type": mres.content_type} if mres.content_type else {}, original_url=mres.id, decode_failed=mres.decode_failed)
+        return Resource(
+            url=mres.id or "",
+            content_type=content_type,
+            content=content,
+            resource_type=classify_resource_type(content_type),
+            encoding=mres.transfer_encoding,
+            headers={"Content-Type": mres.content_type} if mres.content_type else {},
+            original_url=mres.id,
+            decode_failed=mres.decode_failed,
+        )
 
     def parse_to_mhtml(self, mhtml: str | bytes | bytearray) -> Mhtml:
         """Parse MHTML data into the structured :class:`Mhtml` representation."""
@@ -1678,7 +1997,9 @@ class RobustMHTMLParser:
 
         def _is_header_line(line: bytes, count_headers: int) -> bool:
             value = decode_string(line)
-            return bool(HEADER_NAME_REGEXP.match(value)) or (count_headers > 0 and bool(HEADER_CONTINUATION_REGEXP.match(value)))
+            return bool(HEADER_NAME_REGEXP.match(value)) or (
+                count_headers > 0 and bool(HEADER_CONTINUATION_REGEXP.match(value))
+            )
 
         def init_resource(resource_data: dict[str, str]) -> None:
             "Initialize resource."
@@ -1692,7 +2013,9 @@ class RobustMHTMLParser:
                 transfer_encoding = transfer_encoding.lower()
             data_chunks.clear()
             data_length = 0
-            resource = MhtmlResource(id=id_value or "", content_type=content_type, transfer_encoding=transfer_encoding, data="")
+            resource = MhtmlResource(
+                id=id_value or "", content_type=content_type, transfer_encoding=transfer_encoding, data=""
+            )
             if id_value is None:
                 if content_id is not None:
                     id_value = content_id
@@ -1828,7 +2151,11 @@ class RobustMHTMLParser:
                     resource.transfer_encoding = None
             bom_charset = get_bom_charset(raw)
             charset = bom_charset or declared_charset
-            textual = bool(resource.content_type) and (is_text(resource.content_type) or is_document(resource.content_type) or is_stylesheet(resource.content_type))
+            textual = bool(resource.content_type) and (
+                is_text(resource.content_type)
+                or is_document(resource.content_type)
+                or is_stylesheet(resource.content_type)
+            )
             if textual:
                 resource.data = decode_string(raw, charset)
                 resource.content_type = replace_charset(resource.content_type, UTF8_CHARSET)
@@ -1895,7 +2222,9 @@ class RobustMHTMLParser:
             append_data(mhtml)
             resource.data = flatten_data()
             process_resource()
-            return Mhtml(headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies)
+            return Mhtml(
+                headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies
+            )
 
         # -- the main state machine ------------------------------------------------
         while state != MHTML_END and (index_mhtml < n or state == MHTML_DATA):
@@ -1959,7 +2288,9 @@ class RobustMHTMLParser:
                     process_resource()
                 state = MHTML_END if index_mhtml >= n - 1 else MHTML_CONTENT
 
-        return Mhtml(headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies)
+        return Mhtml(
+            headers=headers, frames=frames, resources=resources, index=context.get("index"), anomalies=anomalies
+        )
 
 
 # ===== Consolidated from converter/resource_manager.py =====
@@ -2006,7 +2337,7 @@ class ResourceCache:
         with self._lock:
             self._entries.clear()
         if clear_disk and self.cache_dir is not None and self.cache_dir.exists():
-            for cache_file in self.cache_dir.glob("*.json"):
+            for cache_file in _scandir_glob(self.cache_dir, "*.json"):
                 cache_file.unlink(missing_ok=True)
                 cache_file.with_suffix(".bin").unlink(missing_ok=True)
 
@@ -2027,7 +2358,15 @@ class ResourceCache:
             cache_dir.mkdir(parents=True, exist_ok=True)
             is_text = isinstance(resource.content, str)
             content = resource.content.encode("utf-8") if isinstance(resource.content, str) else resource.content
-            metadata = {"url": resource.url, "content_type": resource.content_type, "resource_type": resource.resource_type.value, "encoding": resource.encoding, "headers": resource.headers, "original_url": resource.original_url, "is_text": is_text}
+            metadata = {
+                "url": resource.url,
+                "content_type": resource.content_type,
+                "resource_type": resource.resource_type.value,
+                "encoding": resource.encoding,
+                "headers": resource.headers,
+                "original_url": resource.original_url,
+                "is_text": is_text,
+            }
             content_tmp = content_path.with_suffix(".tmp")
             metadata_tmp = metadata_path.with_suffix(".tmp")
             content_tmp.write_bytes(content)
@@ -2049,7 +2388,15 @@ class ResourceCache:
             content: bytes | str = raw_content
             if metadata.get("is_text"):
                 content = raw_content.decode("utf-8", errors="replace")
-            return Resource(url=metadata["url"], content_type=metadata["content_type"], content=content, resource_type=ResourceType(metadata["resource_type"]), encoding=metadata.get("encoding"), headers=metadata.get("headers", {}), original_url=metadata.get("original_url"))
+            return Resource(
+                url=metadata["url"],
+                content_type=metadata["content_type"],
+                content=content,
+                resource_type=ResourceType(metadata["resource_type"]),
+                encoding=metadata.get("encoding"),
+                headers=metadata.get("headers", {}),
+                original_url=metadata.get("original_url"),
+            )
         except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
             return None
 
@@ -2064,9 +2411,13 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     # Signature is fixed by urllib.request.HTTPRedirectHandler.
     # pylint: disable=too-many-arguments,too-many-positional-arguments
-    def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str) -> urllib.request.Request | None:
+    def redirect_request(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str
+    ) -> urllib.request.Request | None:
         if not self._is_allowed(newurl):
-            raise urllib.error.HTTPError(newurl, code, "Redirect target rejected by resource security policy", headers, fp)
+            raise urllib.error.HTTPError(
+                newurl, code, "Redirect target rejected by resource security policy", headers, fp
+            )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -2186,7 +2537,15 @@ class ResourceManager:
                         logger.warning("Resource exceeds configured size limit: {}", final_url)
                         return None
                     content_type = response.headers.get_content_type()
-                    resource = Resource(url=final_url, content_type=content_type or self._guess_content_type(final_url, content), content=content, resource_type=self._get_resource_type(content_type), encoding=response.headers.get("Content-Transfer-Encoding"), headers=dict(response.headers.items()), original_url=url)
+                    resource = Resource(
+                        url=final_url,
+                        content_type=content_type or self._guess_content_type(final_url, content),
+                        content=content,
+                        resource_type=self._get_resource_type(content_type),
+                        encoding=response.headers.get("Content-Transfer-Encoding"),
+                        headers=dict(response.headers.items()),
+                        original_url=url,
+                    )
                     transformed = self.transform_resource(resource)
                     self.cache.put(normalized_url, transformed)
                     return transformed
@@ -2206,7 +2565,9 @@ class ResourceManager:
         if parts.username is not None or parts.password is not None:
             return False
         host = parts.hostname.rstrip(".").lower()
-        if not self.config.allow_private_hosts and (host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal"))):
+        if not self.config.allow_private_hosts and (
+            host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal"))
+        ):
             return False
         if self._domain_matches(host, self.config.blocked_domains):
             return False
@@ -2217,7 +2578,10 @@ class ResourceManager:
             addresses = [ipaddress.ip_address(host)]
         except ValueError:
             try:
-                addresses = [ipaddress.ip_address(result[4][0]) for result in socket.getaddrinfo(host, parts.port or 80, type=socket.SOCK_STREAM)]
+                addresses = [
+                    ipaddress.ip_address(result[4][0])
+                    for result in socket.getaddrinfo(host, parts.port or 80, type=socket.SOCK_STREAM)
+                ]
             except (OSError, ValueError):
                 return False
         if self.config.allow_private_hosts:
@@ -2250,7 +2614,14 @@ class ResourceManager:
             return None
         if len(content) > self.config.max_resource_size:
             return None
-        resource = Resource(url=data_uri, content_type=content_type, content=content, resource_type=self._get_resource_type(content_type), encoding="base64" if is_base64 else "7bit", original_url=data_uri)
+        resource = Resource(
+            url=data_uri,
+            content_type=content_type,
+            content=content,
+            resource_type=self._get_resource_type(content_type),
+            encoding="base64" if is_base64 else "7bit",
+            original_url=data_uri,
+        )
         return self.transform_resource(resource)
 
     @staticmethod
@@ -2261,7 +2632,14 @@ class ResourceManager:
     def transform_resource(self, resource: Resource) -> Resource:
         """Apply the first matching user handler to a resource."""
         media_type = resource.content_type.split(";", maxsplit=1)[0].lower()
-        handler = next((candidate for key, candidate in self.config.custom_handlers.items() if key.lower() in {media_type, resource.resource_type.value, f"{media_type.split('/')[0]}/*"}), None)
+        handler = next(
+            (
+                candidate
+                for key, candidate in self.config.custom_handlers.items()
+                if key.lower() in {media_type, resource.resource_type.value, f"{media_type.split('/')[0]}/*"}
+            ),
+            None,
+        )
         if handler is None:
             return resource
         transformed = handler(resource)
@@ -2269,7 +2647,15 @@ class ResourceManager:
             return resource
         if isinstance(transformed, Resource):
             return transformed
-        return Resource(url=resource.url, content_type=resource.content_type, content=transformed, resource_type=resource.resource_type, encoding=resource.encoding, headers=resource.headers.copy(), original_url=resource.original_url)
+        return Resource(
+            url=resource.url,
+            content_type=resource.content_type,
+            content=transformed,
+            resource_type=resource.resource_type,
+            encoding=resource.encoding,
+            headers=resource.headers.copy(),
+            original_url=resource.original_url,
+        )
 
 
 # ===== Consolidated from converter/css_processor.py =====
@@ -2320,7 +2706,11 @@ class CSSProcessor:
             elif token_type == "function" and token.name.lower() == "url":
                 url = self._function_url_value(token)
                 rewritten = self._rewrite_url(url, base_url, resource_map)
-                token.arguments = [StringToken(token.source_line, token.source_column, rewritten, self._string_representation(rewritten))]
+                token.arguments = [
+                    StringToken(
+                        token.source_line, token.source_column, rewritten, self._string_representation(rewritten)
+                    )
+                ]
             elif token_type == "at-rule":
                 if token.lower_at_keyword == "import":
                     self._rewrite_import(token, base_url, resource_map, depth)
@@ -2356,7 +2746,9 @@ class CSSProcessor:
             elif item.type == "function" and item.name.lower() == "url":
                 url = self._function_url_value(item)
                 rewritten = self._rewrite_url(url, base_url, resource_map)
-                item.arguments = [StringToken(item.source_line, item.source_column, rewritten, self._string_representation(rewritten))]
+                item.arguments = [
+                    StringToken(item.source_line, item.source_column, rewritten, self._string_representation(rewritten))
+                ]
             break
 
     def _rewrite_url(self, url: str, base_url: str, resource_map: dict[str, Resource]) -> str:
@@ -2446,8 +2838,67 @@ class CSSProcessor:
 
 # ===== Consolidated from converter/html_processor.py =====
 
-_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
-_SAFE_EXTRA_ATTRIBUTES = frozenset({"style", "srcset", "sizes", "loading", "decoding", "fetchpriority", "crossorigin", "integrity", "referrerpolicy", "download", "poster", "background", "data", "form", "formaction", "formenctype", "formmethod", "formnovalidate", "formtarget", "placeholder", "pattern", "minlength", "maxlength", "autocomplete", "autofocus", "required", "multiple", "novalidate", "step", "min", "max", "controls", "loop", "muted", "autoplay", "preload", "sandbox", "allowfullscreen", "frameborder", "scrolling", "marginwidth", "marginheight", "xlink:href"})
+_VOID_TAGS = frozenset({
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+})
+_SAFE_EXTRA_ATTRIBUTES = frozenset({
+    "style",
+    "srcset",
+    "sizes",
+    "loading",
+    "decoding",
+    "fetchpriority",
+    "crossorigin",
+    "integrity",
+    "referrerpolicy",
+    "download",
+    "poster",
+    "background",
+    "data",
+    "form",
+    "formaction",
+    "formenctype",
+    "formmethod",
+    "formnovalidate",
+    "formtarget",
+    "placeholder",
+    "pattern",
+    "minlength",
+    "maxlength",
+    "autocomplete",
+    "autofocus",
+    "required",
+    "multiple",
+    "novalidate",
+    "step",
+    "min",
+    "max",
+    "controls",
+    "loop",
+    "muted",
+    "autoplay",
+    "preload",
+    "sandbox",
+    "allowfullscreen",
+    "frameborder",
+    "scrolling",
+    "marginwidth",
+    "marginheight",
+    "xlink:href",
+})
 
 
 # This compatibility model mirrors the legacy public node constructor.
@@ -2455,7 +2906,16 @@ _SAFE_EXTRA_ATTRIBUTES = frozenset({"style", "srcset", "sizes", "loading", "deco
 class HTMLNode:
     """Small mutable HTML node model retained for the legacy tree API."""
 
-    def __init__(self, tag: str = "", is_text: bool = False, text: str = "", is_comment: bool = False, comment: str = "", is_doctype: bool = False, attributes: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        tag: str = "",
+        is_text: bool = False,
+        text: str = "",
+        is_comment: bool = False,
+        comment: str = "",
+        is_doctype: bool = False,
+        attributes: dict[str, str] | None = None,
+    ) -> None:
         """Initialize a node and its relationship fields."""
         self.tag = tag
         self.is_text = is_text
@@ -2484,7 +2944,9 @@ class HTMLNode:
         if not self.tag:
             return "".join(child.to_string() for child in self.children)
 
-        attributes = "".join(f' {name}="{html_stdlib.escape(value, quote=True)}"' for name, value in self.attributes.items())
+        attributes = "".join(
+            f' {name}="{html_stdlib.escape(value, quote=True)}"' for name, value in self.attributes.items()
+        )
         children = "".join(child.to_string() for child in self.children)
         if self.tag.lower() in _VOID_TAGS:
             return f"<{self.tag}{attributes} />"
@@ -2541,7 +3003,9 @@ class _MHTMLCleaner(Cleaner):
     safe_attrs: frozenset[str]
     allow_frame_documents: bool = False
 
-    def __init__(self, allow_inline_scripts: bool, allow_inline_styles: bool, allow_external_stylesheets: bool, **options: Any) -> None:
+    def __init__(
+        self, allow_inline_scripts: bool, allow_inline_styles: bool, allow_external_stylesheets: bool, **options: Any
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.allow_inline_scripts = allow_inline_scripts
         self.allow_inline_styles = allow_inline_styles
@@ -2560,7 +3024,16 @@ class _MHTMLCleaner(Cleaner):
         compact = re.sub(r"[\s\x00-\x20]+", "", urllib.parse.unquote(link).strip()).lower()
         media_type = self._data_uri_media_type(compact)
         if compact.startswith("data:"):
-            allowed_media_type = ((self.allow_inline_scripts and media_type in {"application/javascript", "application/x-javascript", "text/javascript"}) or (self.allow_inline_styles and media_type == "text/css") or (media_type.startswith("image/") and media_type != "image/svg+xml") or media_type in {"font/woff", "font/woff2", "application/font-woff"} or (self.allow_frame_documents and media_type in {"text/html", "application/xhtml+xml"}))
+            allowed_media_type = (
+                (
+                    self.allow_inline_scripts
+                    and media_type in {"application/javascript", "application/x-javascript", "text/javascript"}
+                )
+                or (self.allow_inline_styles and media_type == "text/css")
+                or (media_type.startswith("image/") and media_type != "image/svg+xml")
+                or media_type in {"font/woff", "font/woff2", "application/font-woff"}
+                or (self.allow_frame_documents and media_type in {"text/html", "application/xhtml+xml"})
+            )
             return link if allowed_media_type else ""
         scheme = urllib.parse.urlsplit(compact).scheme
         return "" if scheme in {"javascript", "vbscript", "file", "filesystem", "blob"} else link
@@ -2597,14 +3070,55 @@ class _MHTMLCleaner(Cleaner):
 class HTMLProcessor:
     """Parse, validate, rewrite, and sanitize HTML content."""
 
-    URL_ATTRIBUTES: ClassVar[tuple[str, ...]] = ("src", "href", "poster", "background", "action", "formaction", "data", "xlink:href")
-    RESOURCE_TAGS: ClassVar[dict[str, frozenset[str]]] = {"img": frozenset({"src", "srcset"}), "script": frozenset({"src"}), "link": frozenset({"href"}), "source": frozenset({"src", "srcset"}), "video": frozenset({"src", "poster"}), "audio": frozenset({"src"}), "track": frozenset({"src"}), "iframe": frozenset({"src"}), "embed": frozenset({"src"}), "object": frozenset({"data"}), "body": frozenset({"background"}), "table": frozenset({"background"}), "td": frozenset({"background"}), "th": frozenset({"background"}), "input": frozenset({"src"})}
+    URL_ATTRIBUTES: ClassVar[tuple[str, ...]] = (
+        "src",
+        "href",
+        "poster",
+        "background",
+        "action",
+        "formaction",
+        "data",
+        "xlink:href",
+    )
+    RESOURCE_TAGS: ClassVar[dict[str, frozenset[str]]] = {
+        "img": frozenset({"src", "srcset"}),
+        "script": frozenset({"src"}),
+        "link": frozenset({"href"}),
+        "source": frozenset({"src", "srcset"}),
+        "video": frozenset({"src", "poster"}),
+        "audio": frozenset({"src"}),
+        "track": frozenset({"src"}),
+        "iframe": frozenset({"src"}),
+        "embed": frozenset({"src"}),
+        "object": frozenset({"data"}),
+        "body": frozenset({"background"}),
+        "table": frozenset({"background"}),
+        "td": frozenset({"background"}),
+        "th": frozenset({"background"}),
+        "input": frozenset({"src"}),
+    }
 
     def __init__(self, config: ConverterConfig | None = None) -> None:
         """Create an HTML processor and its CSS rewriter."""
         self.config = config or ConverterConfig()
         self.css_processor = CSSProcessor(self.config)
-        self.cleaner = _MHTMLCleaner(allow_inline_scripts=self.config.include_scripts and not self.config.remove_scripts, allow_inline_styles=self.config.include_styles, allow_external_stylesheets=(self.config.resource_handling in {"external", "mixed"}), safe_attrs_only=True, safe_attrs=frozenset(getattr(Cleaner, "safe_attrs", frozenset())) | _SAFE_EXTRA_ATTRIBUTES, scripts=not self.config.include_scripts or self.config.remove_scripts, style=not self.config.include_styles, links=False, meta=False, page_structure=False, forms=False, frames=False, embedded=False, kill_tags=("base",), remove_unknown_tags=False)
+        self.cleaner = _MHTMLCleaner(
+            allow_inline_scripts=self.config.include_scripts and not self.config.remove_scripts,
+            allow_inline_styles=self.config.include_styles,
+            allow_external_stylesheets=(self.config.resource_handling in {"external", "mixed"}),
+            safe_attrs_only=True,
+            safe_attrs=frozenset(getattr(Cleaner, "safe_attrs", frozenset())) | _SAFE_EXTRA_ATTRIBUTES,
+            scripts=not self.config.include_scripts or self.config.remove_scripts,
+            style=not self.config.include_styles,
+            links=False,
+            meta=False,
+            page_structure=False,
+            forms=False,
+            frames=False,
+            embedded=False,
+            kill_tags=("base",),
+            remove_unknown_tags=False,
+        )
 
     def parse_basic_html(self, content: str) -> Any:
         """Parse an HTML fragment or document with error recovery enabled."""
@@ -2800,8 +3314,19 @@ class HTMLProcessor:
 
     def _rewrite_with_regex(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Regex-only URL rewrite retained for compatibility and parse recovery."""
-        pattern = re.compile(r"(?P<prefix>\b(?:src|href|poster|background|action|data)\s*=\s*)" r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)", re.IGNORECASE | re.DOTALL)
-        return pattern.sub(lambda match: (f"{match.group('prefix')}{match.group('quote')}" f"{self._rewrite_url(match.group('url'), base_url, resource_map)}" f"{match.group('quote')}"), content)
+        pattern = re.compile(
+            r"(?P<prefix>\b(?:src|href|poster|background|action|data)\s*=\s*)"
+            r"(?P<quote>[\"'])(?P<url>.*?)(?P=quote)",
+            re.IGNORECASE | re.DOTALL,
+        )
+        return pattern.sub(
+            lambda match: (
+                f"{match.group('prefix')}{match.group('quote')}"
+                f"{self._rewrite_url(match.group('url'), base_url, resource_map)}"
+                f"{match.group('quote')}"
+            ),
+            content,
+        )
 
     def _rewrite_with_regex_fallback(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Alias kept for backwards compatibility with the original scripts."""
@@ -2809,7 +3334,12 @@ class HTMLProcessor:
         if not self.config.sanitize_html:
             return rewritten
         rewritten = re.sub(r"\s+on[a-z]+\s*=\s*([\"']).*?\1", "", rewritten, flags=re.IGNORECASE | re.DOTALL)
-        return re.sub(r"\b(href|src|action)\s*=\s*([\"'])\s*(?:javascript|vbscript):.*?\2", r'\1=""', rewritten, flags=re.IGNORECASE | re.DOTALL)
+        return re.sub(
+            r"\b(href|src|action)\s*=\s*([\"'])\s*(?:javascript|vbscript):.*?\2",
+            r'\1=""',
+            rewritten,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
 
 
 # ===== Consolidated from converter/plugins.py =====
@@ -2884,7 +3414,9 @@ class MHTMLConverter:
         """Close this converter's optional logging sink."""
         self.logger.close()
 
-    def convert(self, mhtml_data: bytes | str, base_url: str | None = None, progress_callback: ProgressCallback | None = None) -> tuple[bytes, dict[str, Any]]:
+    def convert(
+        self, mhtml_data: bytes | str, base_url: str | None = None, progress_callback: ProgressCallback | None = None
+    ) -> tuple[bytes, dict[str, Any]]:
         """Convert in-memory MHTML data to HTML bytes and a metadata dictionary.
 
         The parser retains MIME part payloads in memory. ``max_input_size`` and
@@ -2936,12 +3468,16 @@ class MHTMLConverter:
         if main_resource is None:
             if not self.config.error_recovery:
                 raise (parse_error if parse_error is not None else ValueError("Invalid MHTML data"))
-            return self._fallback_conversion(raw_data, parse_error if parse_error is not None else ValueError("Invalid MHTML data"))
+            return self._fallback_conversion(
+                raw_data, parse_error if parse_error is not None else ValueError("Invalid MHTML data")
+            )
 
         parsed = _ParsedDocument(main_resource, resources, metadata)
         return self._convert_parsed(len(raw_data), parsed, base_url)
 
-    def _convert_parsed(self, input_size: int, parsed: _ParsedDocument, base_url: str | None) -> tuple[bytes, dict[str, Any]]:
+    def _convert_parsed(
+        self, input_size: int, parsed: _ParsedDocument, base_url: str | None
+    ) -> tuple[bytes, dict[str, Any]]:
         main_resource = parsed.main_resource
         resolved_base = self._resolve_base_url(base_url, main_resource.url)
         resource_map = self._normalize_resource_map(parsed.resources, resolved_base)
@@ -2966,7 +3502,22 @@ class MHTMLConverter:
         page_title, page_favicons = self._extract_page_details(output, main_resource.resource_type)
         self.logger.log_progress("Validating and finalizing output", 0.9)
 
-        metadata: dict[str, Any] = {"original_size": input_size, "output_size": len(output), "resource_count": len(self._unique_resources(resource_map.values())), "main_resource_type": main_resource.resource_type.value, "content_type": main_resource.content_type, "profile": self.config.profile.value, "metadata": parsed.metadata, "anomalies": conversion_anomalies, "unfound_resources": unfound_resources, "title": page_title, "favicons": page_favicons, "config": self.config.to_dict(), "validation": validation, "output_format": self.config.output_format}
+        metadata: dict[str, Any] = {
+            "original_size": input_size,
+            "output_size": len(output),
+            "resource_count": len(self._unique_resources(resource_map.values())),
+            "main_resource_type": main_resource.resource_type.value,
+            "content_type": main_resource.content_type,
+            "profile": self.config.profile.value,
+            "metadata": parsed.metadata,
+            "anomalies": conversion_anomalies,
+            "unfound_resources": unfound_resources,
+            "title": page_title,
+            "favicons": page_favicons,
+            "config": self.config.to_dict(),
+            "validation": validation,
+            "output_format": self.config.output_format,
+        }
         self.logger.log_progress("Conversion complete", 1.0)
         self.logger.info("MHTML conversion completed successfully")
         return output, metadata
@@ -2979,7 +3530,9 @@ class MHTMLConverter:
             return resource_url
         return "http://localhost/"
 
-    def _render_main_resource(self, main_resource: Resource, content: str, base_url: str, resource_map: dict[str, Resource]) -> bytes:
+    def _render_main_resource(
+        self, main_resource: Resource, content: str, base_url: str, resource_map: dict[str, Resource]
+    ) -> bytes:
         """Rewrite a main HTML/CSS part and encode its output."""
         if main_resource.resource_type == ResourceType.HTML:
             rewritten = self.html_processor.rewrite_html(content, base_url, resource_map)
@@ -2993,7 +3546,13 @@ class MHTMLConverter:
             return main_resource.content
         return main_resource.content.encode(self.config.encoding, errors="replace")
 
-    def convert_file(self, input_path: str | Path, output_path: str | Path | None = None, base_url: str | None = None, progress_callback: ProgressCallback | None = None) -> tuple[Path, dict[str, Any]]:
+    def convert_file(
+        self,
+        input_path: str | Path,
+        output_path: str | Path | None = None,
+        base_url: str | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> tuple[Path, dict[str, Any]]:
         """Convert a file, writing ``<input-stem>.html`` beside it by default."""
         source = Path(input_path)
         if not source.is_file():
@@ -3008,7 +3567,9 @@ class MHTMLConverter:
             raise ValueError(msg)
 
         with source.open("rb") as input_file:
-            result, metadata = self.convert(input_file.read(self.config.max_input_size + 1), base_url=base_url, progress_callback=progress_callback)
+            result, metadata = self.convert(
+                input_file.read(self.config.max_input_size + 1), base_url=base_url, progress_callback=progress_callback
+            )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("wb") as output_file:
             for chunk in self._chunks(result):
@@ -3016,7 +3577,13 @@ class MHTMLConverter:
         metadata["output_path"] = str(destination)
         return destination, metadata
 
-    def convert_stream(self, source: BinaryIO, destination: BinaryIO, base_url: str | None = None, progress_callback: ProgressCallback | None = None) -> dict[str, Any]:
+    def convert_stream(
+        self,
+        source: BinaryIO,
+        destination: BinaryIO,
+        base_url: str | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
         """Read an input stream within limits and write output in bounded chunks.
 
         The MIME parser needs a complete message for reliable related-part
@@ -3041,7 +3608,14 @@ class MHTMLConverter:
         output, _metadata = self.convert(mhtml_data, base_url=base_url)
         yield from self._chunks(output)
 
-    def convert_parts(self, main_resource: Resource, resources: dict[str, Resource], base_url: str | None = None, metadata: dict[str, Any] | None = None, progress_callback: ProgressCallback | None = None) -> tuple[bytes, dict[str, Any]]:
+    def convert_parts(
+        self,
+        main_resource: Resource,
+        resources: dict[str, Resource],
+        base_url: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> tuple[bytes, dict[str, Any]]:
         """Convert already-parsed parts (see :func:`parse`) to HTML bytes."""
         callback = progress_callback if progress_callback is not None else self.config.progress_callback
         previous_callback = self.logger.progress_callback
@@ -3052,14 +3626,26 @@ class MHTMLConverter:
         finally:
             self.logger.set_progress_callback(previous_callback)
 
-    def _collect_unfound_resources(self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource]) -> list[str]:
+    def _collect_unfound_resources(
+        self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource]
+    ) -> list[str]:
         """Report referenced assets neither the archive nor fetches provided."""
-        unfound = sorted(url for url in (self.resource_manager.normalize_url(asset, base_url) for asset in assets if not asset.lower().startswith(("data:", "cid:"))) if url not in resource_map)
+        unfound = sorted(
+            url
+            for url in (
+                self.resource_manager.normalize_url(asset, base_url)
+                for asset in assets
+                if not asset.lower().startswith(("data:", "cid:"))
+            )
+            if url not in resource_map
+        )
         if unfound:
             self.logger.warning("References not found in the archive (left as-is): {}", ", ".join(unfound))
         return unfound
 
-    def _rewrite_frame_resources(self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource], seen: set[int]) -> None:
+    def _rewrite_frame_resources(
+        self, assets: Iterable[str], base_url: str, resource_map: dict[str, Resource], seen: set[int]
+    ) -> None:
         """Recursively rewrite embedded HTML documents (iframes, objects).
 
         Each frame resource is rewritten as a full sub-document — its own
@@ -3072,7 +3658,12 @@ class MHTMLConverter:
         for asset in assets:
             normalized = self.resource_manager.normalize_url(asset, base_url)
             resource = resource_map.get(normalized)
-            if (resource is None or resource.resource_type != ResourceType.HTML or id(resource) in seen or resource.decode_failed):
+            if (
+                resource is None
+                or resource.resource_type != ResourceType.HTML
+                or id(resource) in seen
+                or resource.decode_failed
+            ):
                 continue
             seen.add(id(resource))
             frame_base = resource.url or base_url
@@ -3083,7 +3674,9 @@ class MHTMLConverter:
             resource.content = rewritten.encode(self.config.encoding, errors="replace")
             resource.size = len(resource.content)
 
-    def _extract_page_details(self, output: bytes, resource_type: ResourceType) -> tuple[str | None, list[dict[str, Any]]]:
+    def _extract_page_details(
+        self, output: bytes, resource_type: ResourceType
+    ) -> tuple[str | None, list[dict[str, Any]]]:
         """Extract the document title and favicon links from rendered output."""
         if resource_type != ResourceType.HTML or not self.config.metadata_extraction:
             return None, []
@@ -3098,7 +3691,12 @@ class MHTMLConverter:
             rel_tokens = (element.get("rel") or "").lower().split()
             if "icon" not in rel_tokens:
                 continue
-            favicons.append({"href": element.get("href", ""), "rel": " ".join(rel_tokens), "type": element.get("type"), "sizes": element.get("sizes")})
+            favicons.append({
+                "href": element.get("href", ""),
+                "rel": " ".join(rel_tokens),
+                "type": element.get("type"),
+                "sizes": element.get("sizes"),
+            })
         return title, favicons
 
     def _chunks(self, content: bytes) -> Iterator[bytes]:
@@ -3153,13 +3751,23 @@ class MHTMLConverter:
 
     def _fetch_missing_resources(self, urls: set[str], base_url: str, resource_map: dict[str, Resource]) -> None:
         """Fetch external assets only when not already present in the MIME map."""
-        missing = [self.resource_manager.normalize_url(url, base_url) for url in urls if self.resource_manager.normalize_url(url, base_url) not in resource_map]
+        missing = [
+            self.resource_manager.normalize_url(url, base_url)
+            for url in urls
+            if self.resource_manager.normalize_url(url, base_url) not in resource_map
+        ]
         fetched = self.resource_manager.process_resources_parallel(missing, base_url)
         resource_map.update((url, resource) for url, resource in fetched.items() if resource is not None)
 
-    def _fetch_nested_css_resources(self, main_resource: Resource, resource_map: dict[str, Resource], base_url: str) -> None:
+    def _fetch_nested_css_resources(
+        self, main_resource: Resource, resource_map: dict[str, Resource], base_url: str
+    ) -> None:
         """Resolve nested CSS URLs/imports iteratively up to the configured depth."""
-        css_resources = [resource for resource in self._unique_resources(resource_map.values()) if resource.resource_type == ResourceType.CSS]
+        css_resources = [
+            resource
+            for resource in self._unique_resources(resource_map.values())
+            if resource.resource_type == ResourceType.CSS
+        ]
         if main_resource.resource_type == ResourceType.CSS:
             css_resources.append(main_resource)
 
@@ -3172,7 +3780,9 @@ class MHTMLConverter:
                 return
             css_resources.extend(resource for resource in added if resource.resource_type == ResourceType.CSS)
 
-    def _find_missing_css_urls(self, css_resources: Iterable[Resource], resource_map: dict[str, Resource], fallback_base: str) -> set[str]:
+    def _find_missing_css_urls(
+        self, css_resources: Iterable[Resource], resource_map: dict[str, Resource], fallback_base: str
+    ) -> set[str]:
         """Collect uncached CSS URLs with each stylesheet's own base URL."""
         pending: set[str] = set()
         for resource in css_resources:
@@ -3269,9 +3879,23 @@ class MHTMLConverter:
             output = safe_html.encode(self.config.encoding, errors="replace")
         else:
             safe_text = html_stdlib.escape(text, quote=False)
-            output = (f'<!doctype html><html><head><meta charset="utf-8"></head><body><pre>{safe_text}</pre></body></html>').encode()
+            output = (
+                f'<!doctype html><html><head><meta charset="utf-8"></head><body><pre>{safe_text}</pre></body></html>'
+            ).encode()
         validation = self._validate_output(output, ResourceType.HTML)
-        metadata = {"original_size": len(data), "output_size": len(output), "resource_count": 0, "main_resource_type": "other", "content_type": "text/html", "profile": self.config.profile.value, "metadata": {}, "config": self.config.to_dict(), "validation": validation, "output_format": self.config.output_format, "error": str(error)}
+        metadata = {
+            "original_size": len(data),
+            "output_size": len(output),
+            "resource_count": 0,
+            "main_resource_type": "other",
+            "content_type": "text/html",
+            "profile": self.config.profile.value,
+            "metadata": {},
+            "config": self.config.to_dict(),
+            "validation": validation,
+            "output_format": self.config.output_format,
+            "error": str(error),
+        }
         self.logger.warning(f"Returning recovered HTML after parse error: {error}")
         self.logger.log_progress("Conversion recovered", 1.0)
         return output, metadata
@@ -3346,10 +3970,27 @@ def convert(mhtml: str | bytes | bytearray | Path | Mhtml, config: ConverterConf
             elif isinstance(mhtml, bytearray):
                 mhtml = bytes(mhtml)
             output, metadata = converter.convert(mhtml)
-    return PageData(data=decode_string(output, config.encoding), title=metadata.get("title"), unfound_resources=list(metadata.get("unfound_resources", [])), anomalies=[Anomaly(**item) for item in metadata.get("anomalies", [])], favicons=[Favicon(href=item.get("href", ""), rel=item.get("rel"), media=item.get("media"), type=item.get("type"), sizes=item.get("sizes")) for item in metadata.get("favicons", [])])
+    return PageData(
+        data=decode_string(output, config.encoding),
+        title=metadata.get("title"),
+        unfound_resources=list(metadata.get("unfound_resources", [])),
+        anomalies=[Anomaly(**item) for item in metadata.get("anomalies", [])],
+        favicons=[
+            Favicon(
+                href=item.get("href", ""),
+                rel=item.get("rel"),
+                media=item.get("media"),
+                type=item.get("type"),
+                sizes=item.get("sizes"),
+            )
+            for item in metadata.get("favicons", [])
+        ],
+    )
 
 
-def convert_file(input_path: str | Path, output_path: str | Path | None = None, config: ConverterConfig | None = None) -> Path:
+def convert_file(
+    input_path: str | Path, output_path: str | Path | None = None, config: ConverterConfig | None = None
+) -> Path:
     """Convert one archive and return the path of the written HTML file."""
     config = config or ConverterConfig()
     with MHTMLConverter(config) as converter:
@@ -3378,7 +4019,7 @@ def _discover_inputs(paths: Sequence[str]) -> list[Path]:
         path = Path(raw)
         if path.is_dir():
             for pattern in ("**/*.mht", "**/*.mhtml", "**/*.MHT", "**/*.MHTML"):
-                for found in sorted(path.glob(pattern)):
+                for found in sorted(_scandir_glob(path, pattern)):
                     add(found.resolve())
             continue
         if path.exists():
@@ -3423,28 +4064,124 @@ def _resolve_log_level(arguments: argparse.Namespace) -> str:
 
 def _build_argument_parser() -> argparse.ArgumentParser:
     """Create the standalone script's command-line argument parser."""
-    parser = argparse.ArgumentParser(description="Convert MHTML/MHT archives into single self-contained HTML files (consolidation of mhtml.py and mhtml_to_html.py).")
-    parser.add_argument("inputs", nargs="*", metavar="INPUT", help="input .mht/.mhtml files, directories (searched recursively) or glob patterns; defaults to a recursive search of the current directory")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="Output HTML path (single input only; default: beside the input with a .html suffix)")
-    parser.add_argument("-p", "--profile", default=ConversionProfile.STANDARD.value, help="Conversion preset (minimal/standard/full/secure/optimized)")
-    parser.add_argument("-f", "--fetch-external", action=argparse.BooleanOptionalAction, default=False, help="Fetch referenced public HTTP(S) assets missing from the archive (SSRF-guarded)")
-    parser.add_argument("-e", "--enable-scripts", dest="enable_scripts", action="store_true", default=True, help="Keep scripts and event handlers (--no-scripts strips them)")
+    parser = argparse.ArgumentParser(
+        description="Convert MHTML/MHT archives into single self-contained HTML files (consolidation of mhtml.py and mhtml_to_html.py)."
+    )
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        metavar="INPUT",
+        help="input .mht/.mhtml files, directories (searched recursively) or glob patterns; defaults to a recursive search of the current directory",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output HTML path (single input only; default: beside the input with a .html suffix)",
+    )
+    parser.add_argument(
+        "-p",
+        "--profile",
+        default=ConversionProfile.STANDARD.value,
+        help="Conversion preset (minimal/standard/full/secure/optimized)",
+    )
+    parser.add_argument(
+        "-f",
+        "--fetch-external",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Fetch referenced public HTTP(S) assets missing from the archive (SSRF-guarded)",
+    )
+    parser.add_argument(
+        "-e",
+        "--enable-scripts",
+        dest="enable_scripts",
+        action="store_true",
+        default=True,
+        help="Keep scripts and event handlers (--no-scripts strips them)",
+    )
     parser.add_argument("-n", "--no-scripts", dest="enable_scripts", action="store_false")
-    parser.add_argument("-c", "--csp", action=argparse.BooleanOptionalAction, default=True, dest="inject_csp", help="Inject a Content-Security-Policy meta tag into the output")
-    parser.add_argument("-a", "--allow-domain", action="append", default=[], metavar="DOMAIN", help="Restrict external fetches to this domain; may be repeated")
-    parser.add_argument("-b", "--block-domain", action="append", default=[], metavar="DOMAIN", help="Block external fetches to this domain; may be repeated")
-    parser.add_argument("-A", "--allow-private-network", action="store_true", default=False, help="Allow external fetches from loopback/private addresses (blocked by default)")
-    parser.add_argument("-r", "--resource-handling", choices=["inline", "external", "mixed"], default=None, help="Override the profile's resource handling strategy")
+    parser.add_argument(
+        "-c",
+        "--csp",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        dest="inject_csp",
+        help="Inject a Content-Security-Policy meta tag into the output",
+    )
+    parser.add_argument(
+        "-a",
+        "--allow-domain",
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help="Restrict external fetches to this domain; may be repeated",
+    )
+    parser.add_argument(
+        "-b",
+        "--block-domain",
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help="Block external fetches to this domain; may be repeated",
+    )
+    parser.add_argument(
+        "-A",
+        "--allow-private-network",
+        action="store_true",
+        default=False,
+        help="Allow external fetches from loopback/private addresses (blocked by default)",
+    )
+    parser.add_argument(
+        "-r",
+        "--resource-handling",
+        choices=["inline", "external", "mixed"],
+        default=None,
+        help="Override the profile's resource handling strategy",
+    )
     parser.add_argument("-m", "--minify", action="store_true", default=False, help="Minify HTML and CSS output")
-    parser.add_argument("-t", "--timeout", type=float, default=None, metavar="SECONDS", help="Connect/read timeout for external fetches (seconds)")
-    parser.add_argument("-M", "--max-size", type=int, default=None, metavar="BYTES", help="Maximum size of externally fetched resources (bytes)")
-    parser.add_argument("-N", "--no-clobber", action="store_true", default=False, help="Never overwrite an existing output file")
-    parser.add_argument("-F", "--fail-fast", action="store_true", default=False, help="Abort the batch on the first conversion failure")
-    parser.add_argument("-P", "--progress", action="store_true", default=False, help="Print conversion progress to standard error")
-    parser.add_argument("-l", "--log-level", choices=["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"], default=None, help="Set the minimum log level (overrides -v/-q)")
+    parser.add_argument(
+        "-t",
+        "--timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="Connect/read timeout for external fetches (seconds)",
+    )
+    parser.add_argument(
+        "-M",
+        "--max-size",
+        type=int,
+        default=None,
+        metavar="BYTES",
+        help="Maximum size of externally fetched resources (bytes)",
+    )
+    parser.add_argument(
+        "-N", "--no-clobber", action="store_true", default=False, help="Never overwrite an existing output file"
+    )
+    parser.add_argument(
+        "-F", "--fail-fast", action="store_true", default=False, help="Abort the batch on the first conversion failure"
+    )
+    parser.add_argument(
+        "-P", "--progress", action="store_true", default=False, help="Print conversion progress to standard error"
+    )
+    parser.add_argument(
+        "-l",
+        "--log-level",
+        choices=["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"],
+        default=None,
+        help="Set the minimum log level (overrides -v/-q)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="Verbose (DEBUG) logging")
     parser.add_argument("-q", "--quiet", action="store_true", default=False, help="Suppress per-file logs")
-    parser.add_argument("-V", "--version", action="version", version=f"mhtml_converter {__version__}", help="Show the version number and exit")
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"mhtml_converter {__version__}",
+        help="Show the version number and exit",
+    )
     return parser
 
 
@@ -3458,7 +4195,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     logger.add(sys.stderr, level=log_level, format="<level>{level}</level>: {message}")
 
     try:
-        config = ConverterConfig(profile=ConversionProfile(arguments.profile or ConversionProfile.STANDARD.value), allowed_domains=list(arguments.allow_domain or []), blocked_domains=list(arguments.block_domain or []), log_level=log_level)
+        config = ConverterConfig(
+            profile=ConversionProfile(arguments.profile or ConversionProfile.STANDARD.value),
+            allowed_domains=list(arguments.allow_domain or []),
+            blocked_domains=list(arguments.block_domain or []),
+            log_level=log_level,
+        )
     except ValueError as error:
         logger.error("invalid configuration: {}", error)
         return USAGE_EXIT
@@ -3520,8 +4262,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 failures += 1
                 logger.error("error processing {}: {}", input_path, error)
                 if arguments.verbose:
-                    import traceback
-
                     traceback.print_exc()
                 if arguments.fail_fast:
                     break

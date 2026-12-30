@@ -81,7 +81,9 @@ from __future__ import annotations
 import argparse
 import ast
 import builtins
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
 import io
 import os
 from pathlib import Path
@@ -98,10 +100,101 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "1.0.0"
 
@@ -592,7 +685,13 @@ class Indenter:
         return False
 
     # -- main ------------------------------------------------------------
-    def run(self, nested: set[int] | None = None, clause_of: dict[int, int] | None = None, sibling: set[int] | None = None, escaped: set[int] | None = None) -> list[int]:
+    def run(
+        self,
+        nested: set[int] | None = None,
+        clause_of: dict[int, int] | None = None,
+        sibling: set[int] | None = None,
+        escaped: set[int] | None = None,
+    ) -> list[int]:
         """Compute the indentation levels.
 
         *nested* contains the indices of the block headers that have to open
@@ -716,7 +815,13 @@ class Indenter:
                     #
                     # A definition whose suite was left by a ``return`` or
                     # a ``raise`` *is* closed though.
-                    if ((top.keyword not in DEFINITION_KEYWORDS or top.terminated) and not (top.from_clause and not top.chain_closed) and top.keyword != "try" and top.opened_at not in sticky and (top.filled or top.terminated)):
+                    if (
+                        (top.keyword not in DEFINITION_KEYWORDS or top.terminated)
+                        and not (top.from_clause and not top.chain_closed)
+                        and top.keyword != "try"
+                        and top.opened_at not in sticky
+                        and (top.filled or top.terminated)
+                    ):
                         # The suite looks finished, so the header starts a
                         # new suite next to it -- unless the caller decided
                         # that it nests after all.
@@ -724,7 +829,11 @@ class Indenter:
                         # An ``if``/``elif`` construct whose chain is
                         # continued by another clause keeps its suite
                         # open: the header belongs *inside* that suite.
-                        if (top.chain in ("if", "elif") and not top.chain_closed and self._chain_is_continued(top.opened_at)):
+                        if (
+                            top.chain in ("if", "elif")
+                            and not top.chain_closed
+                            and self._chain_is_continued(top.opened_at)
+                        ):
                             # The header is nested inside the construct
                             # whose chain continues; that is not a decision
                             # the caller may overrule.
@@ -839,7 +948,14 @@ class Indenter:
         return i + 1
 
     # -- clause handling -------------------------------------------------
-    def _handle_clause(self, lines: list[LogicalLine], i: int, frames: list[Frame], clause_of: dict[int, int], sticky: set[int] | None = None) -> int:
+    def _handle_clause(
+        self,
+        lines: list[LogicalLine],
+        i: int,
+        frames: list[Frame],
+        clause_of: dict[int, int],
+        sticky: set[int] | None = None,
+    ) -> int:
         """Handle a clause keyword such as ``else`` or ``except``."""
         ll = lines[i]
 
@@ -875,7 +991,15 @@ class Indenter:
         # A closing clause (``else``, ``finally``) ends the chain: no
         # further clause can continue it.
         chain_closed = ll.head in ("else", "finally")
-        frames[target_idx] = Frame(level=clause_level + 1, keyword=ll.head, header_level=clause_level, opened_at=target.opened_at, from_clause=True, chain=target.chain, chain_closed=chain_closed)
+        frames[target_idx] = Frame(
+            level=clause_level + 1,
+            keyword=ll.head,
+            header_level=clause_level,
+            opened_at=target.opened_at,
+            from_clause=True,
+            chain=target.chain,
+            chain_closed=chain_closed,
+        )
         # Remember which construct the clause continues.
         self.clause_targets[i] = target.opened_at
         # The construct that encloses the one the clause continues.  A
@@ -1844,11 +1968,21 @@ def reformat(source: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Restore indentation to a flattened Python source file.")
-    parser.add_argument("paths", nargs="*", type=Path, default=[], help="Python file(s) or directories to process (default: current directory, recursive)")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="Python file(s) or directories to process (default: current directory, recursive)",
+    )
+    parser.add_argument(
+        "-o", "--output", type=Path, default=None, help="write the result to this file instead of stdout"
+    )
     parser.add_argument("-i", "--in-place", action="store_true", help="overwrite the input file with the result")
     parser.add_argument("-n", "--no-validate", action="store_true", help="skip the final ast.parse() check")
-    parser.add_argument("-v", "--version", action="version", version=__version__, help="show program's version number and exit")
+    parser.add_argument(
+        "-v", "--version", action="version", version=__version__, help="show program's version number and exit"
+    )
     return parser
 
 
@@ -1859,7 +1993,7 @@ def collect_files(paths: list[Path]) -> list[Path]:
     for raw in paths:
         path = Path(raw)
         if path.is_dir():
-            candidates = sorted(p for p in path.rglob("*.py") if p.is_file())
+            candidates = sorted(p for p in _scandir_glob(path, "*.py", recursive=True) if p.is_file())
         elif path.is_file():
             candidates = [path]
         else:

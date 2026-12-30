@@ -17,26 +17,134 @@ Usage:
 from __future__ import annotations
 import argparse
 import bz2
+from collections.abc import Iterator
+from fnmatch import translate
 import gzip
 import importlib
 import io
 import lzma
 import os
 from pathlib import Path
+import re
 import sys
 import tarfile
 from typing import Any
 import zipfile
 
+from compression import zstd as stdzstd
 
-# fmt: off
+
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 # Compression wrappers recognised by extension (used when there is no magic).
-CODEC_EXT: dict[str, str] = {".gz": "gzip", ".bz2": "bz2", ".xz": "xz", ".zst": "zstd", ".zstd": "zstd", ".lz4": "lz4", ".br": "brotli", ".sz": "snappy"}
+CODEC_EXT: dict[str, str] = {
+    ".gz": "gzip",
+    ".bz2": "bz2",
+    ".xz": "xz",
+    ".zst": "zstd",
+    ".zstd": "zstd",
+    ".lz4": "lz4",
+    ".br": "brotli",
+    ".sz": "snappy",
+}
 
 # Magic bytes for codecs that have a reliable signature.
 # snappy framing format
-MAGIC: list[tuple[bytes, str]] = [(b"\x1f\x8b", "gzip"), (b"BZh", "bz2"), (b"\xfd7zXZ\x00", "xz"), (b"\x28\xb5\x2f\xfd", "zstd"), (b"\x04\x22\x4d\x18", "lz4"), (b"\xff\x06\x00\x00sNaPpY", "snappy")]
+MAGIC: list[tuple[bytes, str]] = [
+    (b"\x1f\x8b", "gzip"),
+    (b"BZh", "bz2"),
+    (b"\xfd7zXZ\x00", "xz"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"\x04\x22\x4d\x18", "lz4"),
+    (b"\xff\x06\x00\x00sNaPpY", "snappy"),
+]
 
 SEVENZIP_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"
 ZIP_MAGICS: tuple[bytes, bytes] = (b"PK\x03\x04", b"PK\x05\x06")
@@ -71,9 +179,6 @@ def _dec_xz(data: Any):
 
 def _dec_zstd(data: Any):
     try:
-        # Python 3.14+ ships zstd in the standard library.
-        from compression import zstd as stdzstd
-
         return stdzstd.decompress(data)
     except ImportError:
         zstandard = _need("zstandard", "zstandard")
@@ -101,7 +206,15 @@ def _dec_snappy(data: Any) -> bytes:
         return bytes(cramjam.snappy.decompress_raw(data))
 
 
-DECODERS: dict[str, Any] = {"gzip": _dec_gzip, "bz2": _dec_bz2, "xz": _dec_xz, "zstd": _dec_zstd, "lz4": _dec_lz4, "brotli": _dec_brotli, "snappy": _dec_snappy}
+DECODERS: dict[str, Any] = {
+    "gzip": _dec_gzip,
+    "bz2": _dec_bz2,
+    "xz": _dec_xz,
+    "zstd": _dec_zstd,
+    "lz4": _dec_lz4,
+    "brotli": _dec_brotli,
+    "snappy": _dec_snappy,
+}
 
 
 def decompress(codec: str, data: Any):
@@ -241,7 +354,9 @@ def human(n: int) -> str | None:
     return None
 
 
-def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1) -> None:
+def print_tree(
+    node: dict[str, Any], prefix: str = "", sizes: bool = False, max_depth: int | None = None, depth: int = 1
+) -> None:
     if max_depth is not None and depth > max_depth:
         return
     # Directories first, then files, each alphabetically.
@@ -258,7 +373,21 @@ def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool = False, max_
 
 
 # Extensions treated as archives when collecting directories recursively.
-ARCHIVE_EXTS: frozenset[str] = frozenset({".tar", ".tgz", ".zip", ".whl", ".7z", ".gz", ".bz2", ".xz", ".zst", ".zstd", ".lz4", ".br", ".sz"})
+ARCHIVE_EXTS: frozenset[str] = frozenset({
+    ".tar",
+    ".tgz",
+    ".zip",
+    ".whl",
+    ".7z",
+    ".gz",
+    ".bz2",
+    ".xz",
+    ".zst",
+    ".zstd",
+    ".lz4",
+    ".br",
+    ".sz",
+})
 
 
 def collect_archives(paths: list[str]) -> list[str]:
@@ -268,7 +397,9 @@ def collect_archives(paths: list[str]) -> list[str]:
     for raw in paths:
         path = Path(raw)
         if path.is_dir():
-            candidates = [p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS]
+            candidates = [
+                p for p in _scandir_glob(path, "*", recursive=True) if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS
+            ]
         elif path.is_file():
             candidates = [path]
         else:
@@ -284,7 +415,9 @@ def collect_archives(paths: list[str]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Show the folder tree inside an archive.")
-    parser.add_argument("archives", nargs="*", help="archive path(s); directories are scanned recursively (default: current directory)")
+    parser.add_argument(
+        "archives", nargs="*", help="archive path(s); directories are scanned recursively (default: current directory)"
+    )
     parser.add_argument("-s", "--sizes", action="store_true", help="show file sizes")
     parser.add_argument("-L", "--max-depth", type=int, default=None, help="limit tree depth")
     args = parser.parse_args()

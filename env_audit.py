@@ -9,7 +9,9 @@ static AST analysis.
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fnmatch import translate
 import os
 import pathlib
 import re
@@ -21,12 +23,115 @@ from dh import atomic_write
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: pathlib.Path, pattern: str, *, recursive: bool = False) -> Iterator[pathlib.Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: pathlib.Path) -> Iterator[pathlib.Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: pathlib.Path, remaining: list[str]) -> Iterator[pathlib.Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[pathlib.Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
-DEFAULT_IGNORE: set[str] = {"PATH", "HOME", "PWD", "SHELL", "VIRTUAL_ENV", "LANG", "TERM", "TMPDIR", "TZ", "USER", "LOGNAME"}
+DEFAULT_IGNORE: set[str] = {
+    "PATH",
+    "HOME",
+    "PWD",
+    "SHELL",
+    "VIRTUAL_ENV",
+    "LANG",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "USER",
+    "LOGNAME",
+}
 SECRET_PREFIXES: tuple[str, ...] = ("sk_live_", "ghp_", "AKIA", "-----BEGIN", "xoxb-", "ghs_")
 HIGH_ENTROPY_MIN_LEN: int = 20
 
@@ -112,9 +217,17 @@ class UsageVisitor(ast.NodeVisitor):
         """Visit Call nodes."""
         func_name = ""
         if isinstance(node.func, ast.Attribute):
-            if (isinstance(node.func.value, ast.Name) and node.func.value.id == "os" and node.func.attr in ("getenv", "environ")):
+            if (
+                isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "os"
+                and node.func.attr in ("getenv", "environ")
+            ):
                 func_name = node.func.attr
-            elif (node.func.attr == "get" and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "environ"):
+            elif (
+                node.func.attr == "get"
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "environ"
+            ):
                 func_name = "environ_get"
         elif isinstance(node.func, ast.Name) and node.func.id == "getenv":
             func_name = "getenv"
@@ -127,7 +240,16 @@ class UsageVisitor(ast.NodeVisitor):
         key, is_dynamic = self._extract_key(slice_node)
         is_write = isinstance(node.ctx, ast.Store)
         is_read = isinstance(node.ctx, (ast.Load, ast.Del)) or not is_write
-        self.usages.append(UsageRecord(key=key or "<dynamic>", source_file=self.filepath, line=getattr(node, "lineno", 0), is_read=is_read, is_write=is_write, is_dynamic=is_dynamic))
+        self.usages.append(
+            UsageRecord(
+                key=key or "<dynamic>",
+                source_file=self.filepath,
+                line=getattr(node, "lineno", 0),
+                is_read=is_read,
+                is_write=is_write,
+                is_dynamic=is_dynamic,
+            )
+        )
 
     def _handle_call_access(self, node: ast.Call) -> None:
         if not node.args:
@@ -139,7 +261,17 @@ class UsageVisitor(ast.NodeVisitor):
                 default = str(ast.literal_eval(node.args[1]))
             except Exception:
                 default = "<expression>"
-        self.usages.append(UsageRecord(key=key or "<dynamic>", source_file=self.filepath, line=getattr(node, "lineno", 0), is_read=True, is_write=False, default=default, is_dynamic=is_dynamic))
+        self.usages.append(
+            UsageRecord(
+                key=key or "<dynamic>",
+                source_file=self.filepath,
+                line=getattr(node, "lineno", 0),
+                is_read=True,
+                is_write=False,
+                default=default,
+                is_dynamic=is_dynamic,
+            )
+        )
 
     def _extract_key(self, node: ast.AST) -> tuple[str | None, bool]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -176,11 +308,13 @@ def scan_ci_files(root: pathlib.Path) -> set[str]:
     keys: set[str] = set()
     wf_dir = root / ".github" / "workflows"
     if wf_dir.exists():
-        for yml in list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml")):
+        for yml in list(_scandir_glob(wf_dir, "*.yml")) + list(_scandir_glob(wf_dir, "*.yaml")):
             keys.update(_extract_keys_from_text(yml.read_text(errors="ignore")))
-    for compose_file in list(root.glob("docker-compose*.yml")) + list(root.glob("docker-compose*.yaml")):
+    for compose_file in list(_scandir_glob(root, "docker-compose*.yml")) + list(
+        _scandir_glob(root, "docker-compose*.yaml")
+    ):
         keys.update(_extract_keys_from_text(compose_file.read_text(errors="ignore")))
-    for dockerfile in root.glob("Dockerfile*"):
+    for dockerfile in _scandir_glob(root, "Dockerfile*"):
         keys.update(_extract_keys_from_dockerfile(dockerfile.read_text(errors="ignore")))
     return keys
 
@@ -222,7 +356,12 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
         return findings
     is_tracked = False
     try:
-        res = subprocess.run(["git", "ls-files", "--error-unmatch", str(env_path.relative_to(root))], cwd=root, capture_output=True, text=True)
+        res = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", str(env_path.relative_to(root))],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
         if res.returncode == 0:
             is_tracked = True
     except Exception:
@@ -238,11 +377,27 @@ def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
             has_prefix = any(v.startswith(p) for p in SECRET_PREFIXES)
             is_entropy = len(v) >= HIGH_ENTROPY_MIN_LEN and not v.startswith("http") and " " not in v
             if is_tracked and (has_prefix or is_entropy):
-                findings.append(Finding(code="E006", message=f"Value for '{k.strip()}' looks like a live secret and the .env file is git-tracked!", severity="error", key=k.strip(), file=str(env_path), line=line_no))
+                findings.append(
+                    Finding(
+                        code="E006",
+                        message=f"Value for '{k.strip()}' looks like a live secret and the .env file is git-tracked!",
+                        severity="error",
+                        key=k.strip(),
+                        file=str(env_path),
+                        line=line_no,
+                    )
+                )
     return findings
 
 
-def reconcile(code_usages: list[UsageRecord], example_env: dict[str, str], active_env: dict[str, str], ci_keys: set[str], ignore_keys: set[str], severity_map: dict[str, str]) -> list[Finding]:
+def reconcile(
+    code_usages: list[UsageRecord],
+    example_env: dict[str, str],
+    active_env: dict[str, str],
+    ci_keys: set[str],
+    ignore_keys: set[str],
+    severity_map: dict[str, str],
+) -> list[Finding]:
     findings: list[Finding] = []
     read_keys = {u.key for u in code_usages if u.is_read and not u.is_dynamic}
     all_code_keys = {u.key for u in code_usages if not u.is_dynamic}
@@ -253,31 +408,65 @@ def reconcile(code_usages: list[UsageRecord], example_env: dict[str, str], activ
             suppressed = any("E001" in u.suppressions for u in code_usages if u.key == k)
             if not suppressed:
                 sev = severity_map.get("E001", "error")
-                findings.append(Finding(code="E001", message=f"Key '{k}' is read by code but absent from .env.example", severity=sev, key=k))
+                findings.append(
+                    Finding(
+                        code="E001",
+                        message=f"Key '{k}' is read by code but absent from .env.example",
+                        severity=sev,
+                        key=k,
+                    )
+                )
     for k in example_env:
         if k in ignore_keys:
             continue
         if k not in all_code_keys:
             sev = severity_map.get("E002", "warning")
-            findings.append(Finding(code="E002", message=f"Key '{k}' is in .env.example but never read in code", severity=sev, key=k))
+            findings.append(
+                Finding(
+                    code="E002", message=f"Key '{k}' is in .env.example but never read in code", severity=sev, key=k
+                )
+            )
     for u in code_usages:
         if u.is_read and not u.is_dynamic and u.key not in ignore_keys:
             if u.default is None and u.key not in active_env and u.key not in os.environ:
                 if not any("E003" in u.suppressions for u in code_usages if u.key == u.key):
                     sev = severity_map.get("E003", "error")
-                    findings.append(Finding(code="E003", message=f"Key '{u.key}' is read with no default and missing from active .env", severity=sev, key=u.key, file=u.source_file, line=u.line))
+                    findings.append(
+                        Finding(
+                            code="E003",
+                            message=f"Key '{u.key}' is read with no default and missing from active .env",
+                            severity=sev,
+                            key=u.key,
+                            file=u.source_file,
+                            line=u.line,
+                        )
+                    )
     for k in active_env:
         if k in ignore_keys:
             continue
         if k not in example_env:
             sev = severity_map.get("E004", "info")
-            findings.append(Finding(code="E004", message=f"Key '{k}' is present in .env but not in .env.example (likely local-only)", severity=sev, key=k))
+            findings.append(
+                Finding(
+                    code="E004",
+                    message=f"Key '{k}' is present in .env but not in .env.example (likely local-only)",
+                    severity=sev,
+                    key=k,
+                )
+            )
     for k in ci_keys:
         if k in ignore_keys:
             continue
         if k not in example_env:
             sev = severity_map.get("E005", "warning")
-            findings.append(Finding(code="E005", message=f"Key '{k}' is present in CI config but absent from .env.example", severity=sev, key=k))
+            findings.append(
+                Finding(
+                    code="E005",
+                    message=f"Key '{k}' is present in CI config but absent from .env.example",
+                    severity=sev,
+                    key=k,
+                )
+            )
     all_known = list(example_env.keys()) + list(active_env.keys()) + list(read_keys)
     seen: set[tuple[str, str]] = set()
     for k1 in all_known:
@@ -287,7 +476,14 @@ def reconcile(code_usages: list[UsageRecord], example_env: dict[str, str], activ
                 if pair not in seen:
                     seen.add(pair)
                     sev = severity_map.get("E007", "warning")
-                    findings.append(Finding(code="E007", message=f"Potential fuzzy spelling conflict between '{k1}' and '{k2}'", severity=sev, key=f"{k1}/{k2}"))
+                    findings.append(
+                        Finding(
+                            code="E007",
+                            message=f"Potential fuzzy spelling conflict between '{k1}' and '{k2}'",
+                            severity=sev,
+                            key=f"{k1}/{k2}",
+                        )
+                    )
     return findings
 
 
@@ -316,7 +512,7 @@ def main() -> None:
         scan_dirs = [pathlib.Path(p) for p in getattr(args, "paths", [])] or [root / args.source]
         usages = []
         for source_dir in scan_dirs:
-            for py_file in source_dir.rglob("*.py"):
+            for py_file in _scandir_glob(source_dir, "*.py", recursive=True):
                 if ".venv" in py_file.parts or "venv" in py_file.parts:
                     continue
                 usages.extend(scan_python_file(py_file))
@@ -328,7 +524,7 @@ def main() -> None:
     if args.command == "init":
         source_dir = root
         usages = []
-        for py_file in source_dir.rglob("*.py"):
+        for py_file in _scandir_glob(source_dir, "*.py", recursive=True):
             if ".venv" in py_file.parts or "venv" in py_file.parts:
                 continue
             usages.extend(scan_python_file(py_file))
@@ -353,13 +549,20 @@ def main() -> None:
         example_env = parse_dotenv(example_path.read_text()) if example_path.exists() else {}
         active_env = parse_dotenv(env_path.read_text()) if env_path.exists() else {}
         usages = []
-        for py_file in root.rglob("*.py"):
+        for py_file in _scandir_glob(root, "*.py", recursive=True):
             if ".venv" in py_file.parts or "venv" in py_file.parts or "tests" in py_file.parts:
                 continue
             usages.extend(scan_python_file(py_file))
         ci_keys = scan_ci_files(root)
         secret_findings = check_secrets(root, env_path)
-        findings = reconcile(code_usages=usages, example_env=example_env, active_env=active_env, ci_keys=ci_keys, ignore_keys=DEFAULT_IGNORE, severity_map={"E002": "warning", "E007": "warning"})
+        findings = reconcile(
+            code_usages=usages,
+            example_env=example_env,
+            active_env=active_env,
+            ci_keys=ci_keys,
+            ignore_keys=DEFAULT_IGNORE,
+            severity_map={"E002": "warning", "E007": "warning"},
+        )
         findings.extend(secret_findings)
         print("=== env-audit check results ===")
         print(f"Files scanned: Python files, CI workflows, {args.example}, {args.env}")

@@ -16,17 +16,46 @@ import subprocess
 import sys
 import tempfile
 
+from tree_sitter_language_pack import get_parser
+from tree_sitter_languages import get_parser
+import tspack
 
-# fmt: off
 
 PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))
 HOME = Path.home()
 ARCHIVE_DIR = HOME / "isaac" / "may" / "scripts"
 
-SHEBANGS = {".py": "#!/data/data/com.termux/files/usr/bin/env python", ".sh": f"#!{PREFIX}/bin/bash", ".zsh": f"#!{PREFIX}/bin/zsh", ".rs": f"#!{HOME}/.cargo/bin/rust-script"}
+SHEBANGS = {
+    ".py": "#!/data/data/com.termux/files/usr/bin/env python",
+    ".sh": f"#!{PREFIX}/bin/bash",
+    ".zsh": f"#!{PREFIX}/bin/zsh",
+    ".rs": f"#!{HOME}/.cargo/bin/rust-script",
+}
 
 # Extension -> Tree-sitter language name
-LANGUAGES = {".sh": "bash", ".zsh": "bash", ".rs": "rust", ".js": "javascript", ".jsx": "javascript", ".ts": "typescript", ".tsx": "tsx", ".json": "json", ".toml": "toml", ".yaml": "yaml", ".yml": "yaml", ".go": "go", ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".java": "java", ".rb": "ruby", ".lua": "lua", ".html": "html", ".css": "css"}
+LANGUAGES = {
+    ".sh": "bash",
+    ".zsh": "bash",
+    ".rs": "rust",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".json": "json",
+    ".toml": "toml",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".go": "go",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".java": "java",
+    ".rb": "ruby",
+    ".lua": "lua",
+    ".html": "html",
+    ".css": "css",
+}
 
 
 def get_clipboard():
@@ -63,14 +92,12 @@ def verify_treesitter(content, extension):
 
     try:
         try:
-            import tspack
-
             parser = tspack.get_parser(language)
         except (ImportError, LookupError):
             try:
-                from tree_sitter_language_pack import get_parser
+                pass
             except ImportError:
-                from tree_sitter_languages import get_parser
+                pass
 
             parser = get_parser(language)
         tree = parser.parse(content.encode("utf-8"))
@@ -136,7 +163,15 @@ def save_atomically(path, content):
     temp_path = None
 
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as temp:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temp:
             temp.write(content)
             temp.flush()
             os.fsync(temp.fileno())

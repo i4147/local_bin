@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
 
-# fmt: off
+
 
 __all__: list[str] = ["EXIT_ERROR", "EXIT_OK", "EXIT_REFUSED", "EXIT_USAGE", "Consequence", "ExecutionReport", "GitError", "Plan", "Policy", "RemovedBlob", "RewriteRefused", "TagInfo", "Target", "blob_paths", "blob_sizes", "build_consequences", "build_plan", "check_authorization", "classify_secret", "collect_authors", "collect_forge_pull_refs", "collect_tags", "count_commits", "count_objects", "create_mirror_backup", "discover_forge_pull_requests", "execute_plan", "fetch_pull_refs", "first_touch_by_path", "forge_url_from_spec", "git_dir_digest", "is_secret_blob", "is_secret_path", "main", "parse_duration", "parse_i_know", "parse_rename_spec", "parse_signature_status", "parse_size", "prune_old_backups", "render_plan", "resolve_target", "run_git", "scan_removed_blobs", "set_forge_remote", "validate_ref", "verify_fresh_mirror", "write_junit_report"]
 

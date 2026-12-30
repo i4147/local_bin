@@ -33,8 +33,6 @@ import tokenize
 from typing import Literal, Sequence
 
 
-# fmt: off
-
 try:
     from dh import SKIP_DIRS
 except ImportError:
@@ -128,11 +126,91 @@ def _colorize_diff_line(line: str, use_color: bool) -> str:
 
 # ---- Token-level spacing logic ----
 
-_KEYWORDS = frozenset({"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"})
+_KEYWORDS = frozenset({
+    "False",
+    "None",
+    "True",
+    "and",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "break",
+    "class",
+    "continue",
+    "def",
+    "del",
+    "elif",
+    "else",
+    "except",
+    "finally",
+    "for",
+    "from",
+    "global",
+    "if",
+    "import",
+    "in",
+    "is",
+    "lambda",
+    "nonlocal",
+    "not",
+    "or",
+    "pass",
+    "raise",
+    "return",
+    "try",
+    "while",
+    "with",
+    "yield",
+})
 
-_SPACED_OPS = frozenset({"+", "-", "*", "/", "//", "%", "**", "==", "!=", "<", ">", "<=", ">=", "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&", "|", "^", "<<", ">>", "->", ":="})
+_SPACED_OPS = frozenset({
+    "+",
+    "-",
+    "*",
+    "/",
+    "//",
+    "%",
+    "**",
+    "==",
+    "!=",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "=",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "//=",
+    "%=",
+    "**=",
+    "&",
+    "|",
+    "^",
+    "<<",
+    ">>",
+    "->",
+    ":=",
+})
 
-_SPECIAL_STRING_TYPES = frozenset(t for t in (getattr(token, n, None) for n in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END", "FSTRING_MIDDLE_RAW", "TSTRING_START", "TSTRING_MIDDLE", "TSTRING_END")) if t is not None)
+_SPECIAL_STRING_TYPES = frozenset(
+    t
+    for t in (
+        getattr(token, n, None)
+        for n in (
+            "FSTRING_START",
+            "FSTRING_MIDDLE",
+            "FSTRING_END",
+            "FSTRING_MIDDLE_RAW",
+            "TSTRING_START",
+            "TSTRING_MIDDLE",
+            "TSTRING_END",
+        )
+    )
+    if t is not None
+)
 
 
 def _is_unary_context(prev_prev, prev) -> bool:
@@ -206,7 +284,11 @@ def _token_gap(prev_tok, prev_prev, curr_tok) -> str:
         return " "
 
     # Between two adjacent names/literals
-    if pt in (tokenize.NAME, tokenize.NUMBER, tokenize.STRING) and ct in (tokenize.NAME, tokenize.NUMBER, tokenize.STRING):
+    if pt in (tokenize.NAME, tokenize.NUMBER, tokenize.STRING) and ct in (
+        tokenize.NAME,
+        tokenize.NUMBER,
+        tokenize.STRING,
+    ):
         return " "
 
     return " "
@@ -377,14 +459,25 @@ def _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult:
         if changed and config.show_diff:
             orig_lines = raw_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
             new_lines = formatted_bytes.decode(encoding, errors="replace").splitlines(keepends=True)
-            diff_lines = difflib.unified_diff(orig_lines, new_lines, fromfile=f"a/{file_path_str}", tofile=f"b/{file_path_str}")
+            diff_lines = difflib.unified_diff(
+                orig_lines, new_lines, fromfile=f"a/{file_path_str}", tofile=f"b/{file_path_str}"
+            )
             diff_text = "".join(_colorize_diff_line(line, config.use_color) for line in diff_lines)
-        long_lines = (_find_long_lines(formatted_bytes, encoding, config.max_line_length) if config.warn_line_length else ())
+        long_lines = (
+            _find_long_lines(formatted_bytes, encoding, config.max_line_length) if config.warn_line_length else ()
+        )
         backup_path: str | None = None
         if changed and config.write_inplace and not config.check_only and not config.show_diff:
             backup_path = _write_output(file_path, formatted_bytes, config)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
-        return FileResult(path=file_path_str, changed=changed, elapsed_ms=elapsed_ms, diff_text=diff_text, long_line_numbers=long_lines, backup_path=backup_path)
+        return FileResult(
+            path=file_path_str,
+            changed=changed,
+            elapsed_ms=elapsed_ms,
+            diff_text=diff_text,
+            long_line_numbers=long_lines,
+            backup_path=backup_path,
+        )
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return FileResult(path=file_path_str, changed=False, elapsed_ms=elapsed_ms, error=str(exc))
@@ -398,7 +491,9 @@ def _is_excluded(path: Path, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatch(text, pat) or fnmatch.fnmatch(name, pat) for pat in patterns)
 
 
-def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = DEFAULT_EXTENSIONS, exclude: Sequence[str] = ()) -> list[Path]:
+def discover_python_files(
+    inputs: Sequence[str], *, extensions: Sequence[str] = DEFAULT_EXTENSIONS, exclude: Sequence[str] = ()
+) -> list[Path]:
     exts = tuple(e if e.startswith(".") else f".{e}" for e in extensions)
     targets = [Path(p) for p in inputs] if inputs else [Path()]
     seen: set[Path] = set()
@@ -416,7 +511,11 @@ def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = 
                 files.append(target)
         elif target.is_dir():
             for root, dirnames, filenames in os.walk(target):
-                dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".dist-info") and not _is_excluded(Path(root) / d, exclude))
+                dirnames[:] = sorted(
+                    d
+                    for d in dirnames
+                    if d not in SKIP_DIRS and not d.endswith(".dist-info") and not _is_excluded(Path(root) / d, exclude)
+                )
                 for filename in sorted(filenames):
                     if not filename.endswith(exts):
                         continue
@@ -431,27 +530,88 @@ def discover_python_files(inputs: Sequence[str], *, extensions: Sequence[str] = 
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ifmt", description=("Format Python files by flattening multi-line constructs onto single lines, " "using a tokenize/AST based approach that preserves the original structure " "(comments, blank lines, indentation levels). " "Result is AST-verified before writing."))
-    parser.add_argument("paths", nargs="*", default=[], help="Files or directories to format (defaults to '.' recursively).")
-    parser.add_argument("--indent-width", type=int, default=DEFAULT_INDENT_WIDTH, help=f"Indentation width in spaces (default: {DEFAULT_INDENT_WIDTH}).")
-    parser.add_argument("--max-line-length", type=int, default=DEFAULT_MAX_LINE_LENGTH, help=f"Maximum line length threshold (default: {DEFAULT_MAX_LINE_LENGTH}).")
-    parser.add_argument("-w", "--write", action="store_true", default=True, help="Edit files in-place (enabled by default).")
-    parser.add_argument("-c", "--check", action="store_true", help="Check if files are formatted without modifying them.")
-    parser.add_argument("--diff", action="store_true", help="Print unified diffs for files that would change without modifying them.")
-    parser.add_argument("--color", nargs="?", choices=("auto", "always", "never"), const="always", default="auto", help="Colorize diff and status output: auto, always, or never (default: auto).")
-    parser.add_argument("--no-color", action="store_const", const="never", dest="color", help="Disable colored output (equivalent to --color=never).")
+    parser = argparse.ArgumentParser(
+        prog="ifmt",
+        description=(
+            "Format Python files by flattening multi-line constructs onto single lines, "
+            "using a tokenize/AST based approach that preserves the original structure "
+            "(comments, blank lines, indentation levels). "
+            "Result is AST-verified before writing."
+        ),
+    )
+    parser.add_argument(
+        "paths", nargs="*", default=[], help="Files or directories to format (defaults to '.' recursively)."
+    )
+    parser.add_argument(
+        "--indent-width",
+        type=int,
+        default=DEFAULT_INDENT_WIDTH,
+        help=f"Indentation width in spaces (default: {DEFAULT_INDENT_WIDTH}).",
+    )
+    parser.add_argument(
+        "--max-line-length",
+        type=int,
+        default=DEFAULT_MAX_LINE_LENGTH,
+        help=f"Maximum line length threshold (default: {DEFAULT_MAX_LINE_LENGTH}).",
+    )
+    parser.add_argument(
+        "-w", "--write", action="store_true", default=True, help="Edit files in-place (enabled by default)."
+    )
+    parser.add_argument(
+        "-c", "--check", action="store_true", help="Check if files are formatted without modifying them."
+    )
+    parser.add_argument(
+        "--diff", action="store_true", help="Print unified diffs for files that would change without modifying them."
+    )
+    parser.add_argument(
+        "--color",
+        nargs="?",
+        choices=("auto", "always", "never"),
+        const="always",
+        default="auto",
+        help="Colorize diff and status output: auto, always, or never (default: auto).",
+    )
+    parser.add_argument(
+        "--no-color",
+        action="store_const",
+        const="never",
+        dest="color",
+        help="Disable colored output (equivalent to --color=never).",
+    )
     parser.add_argument("--warn-line-length", action="store_true", help="Warn about lines exceeding --max-line-length.")
-    parser.add_argument("-j", "--jobs", "--max-workers", dest="jobs", type=int, default=0, help="Number of parallel worker processes (default: CPU count).")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        "--max-workers",
+        dest="jobs",
+        type=int,
+        default=0,
+        help="Number of parallel worker processes (default: CPU count).",
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress non-error status output.")
-    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Skip files/dirs matching this glob (repeatable).")
-    parser.add_argument("--extensions", default=",".join(DEFAULT_EXTENSIONS), help="Comma-separated file extensions to consider (default: .py).")
-    parser.add_argument("--stdin", action="store_true", help="Read source from stdin and write formatted result to stdout.")
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Skip files/dirs matching this glob (repeatable).",
+    )
+    parser.add_argument(
+        "--extensions",
+        default=",".join(DEFAULT_EXTENSIONS),
+        help="Comma-separated file extensions to consider (default: .py).",
+    )
+    parser.add_argument(
+        "--stdin", action="store_true", help="Read source from stdin and write formatted result to stdout."
+    )
     parser.add_argument("--backup", action="store_true", help="Write <file>.bak before overwriting in place.")
     parser.add_argument("--atomic", action="store_true", help="Write in-place atomically (temp file + rename).")
     parser.add_argument("--fail-fast", action="store_true", help="Stop on the first verification error.")
     parser.add_argument("--json", action="store_true", help="Emit a machine-readable JSON summary on stdout.")
     parser.add_argument("--no-verify", action="store_true", help="Skip AST/CST verification (faster, less safe).")
-    parser.add_argument("--time", dest="collect_timing", action="store_true", help="Report per-file timings in the summary.")
+    parser.add_argument(
+        "--time", dest="collect_timing", action="store_true", help="Report per-file timings in the summary."
+    )
     parser.add_argument("--list-files", action="store_true", help="Print the resolved file list and exit.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
@@ -489,7 +649,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             tag = _style("[error]", _ANSI_RED, stderr_color)
             print(f"{tag} --stdin cannot be combined with positional paths", file=sys.stderr)
             return 2
-        stdin_config = FormatterConfig(indent_width=args.indent_width, max_line_length=args.max_line_length, write_inplace=False, check_only=False, show_diff=False, warn_line_length=False, color_mode=args.color, use_color=False, quiet=True, verify=not args.no_verify, backup=False, atomic=False, exclude=tuple(args.exclude), extensions=extensions)
+        stdin_config = FormatterConfig(
+            indent_width=args.indent_width,
+            max_line_length=args.max_line_length,
+            write_inplace=False,
+            check_only=False,
+            show_diff=False,
+            warn_line_length=False,
+            color_mode=args.color,
+            use_color=False,
+            quiet=True,
+            verify=not args.no_verify,
+            backup=False,
+            atomic=False,
+            exclude=tuple(args.exclude),
+            extensions=extensions,
+        )
         return _run_stdin_mode(stdin_config, stdout_color, stderr_color)
     try:
         files = discover_python_files(args.paths, extensions=extensions, exclude=tuple(args.exclude))
@@ -506,7 +681,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("No Python files found.")
         return 0
     write_inplace = args.write and not args.check and not args.diff
-    config = FormatterConfig(indent_width=args.indent_width, max_line_length=args.max_line_length, write_inplace=write_inplace, check_only=args.check, show_diff=args.diff, warn_line_length=args.warn_line_length, color_mode=args.color, use_color=stdout_color, quiet=args.quiet or args.json, verify=not args.no_verify, backup=args.backup, atomic=args.atomic, exclude=tuple(args.exclude), extensions=extensions, fail_fast=args.fail_fast, collect_timing=args.collect_timing)
+    config = FormatterConfig(
+        indent_width=args.indent_width,
+        max_line_length=args.max_line_length,
+        write_inplace=write_inplace,
+        check_only=args.check,
+        show_diff=args.diff,
+        warn_line_length=args.warn_line_length,
+        color_mode=args.color,
+        use_color=stdout_color,
+        quiet=args.quiet or args.json,
+        verify=not args.no_verify,
+        backup=args.backup,
+        atomic=args.atomic,
+        exclude=tuple(args.exclude),
+        extensions=extensions,
+        fail_fast=args.fail_fast,
+        collect_timing=args.collect_timing,
+    )
     if config.check_only and not config.quiet:
         print("Checking formatting...")
     work_items = [(str(path), config) for path in files]
@@ -570,7 +762,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif error_count == 0:
             print("All matched files use ifmt code style.")
     if args.json:
-        summary = {"version": __version__, "files": [{"path": r.path, "changed": r.changed, "error": r.error, "elapsed_ms": round(r.elapsed_ms, 3), "long_lines": list(r.long_line_numbers), "backup_path": r.backup_path} for r in results], "changed_count": len(changed_paths), "error_count": error_count, "total_ms": round(total_ms, 3)}
+        summary = {
+            "version": __version__,
+            "files": [
+                {
+                    "path": r.path,
+                    "changed": r.changed,
+                    "error": r.error,
+                    "elapsed_ms": round(r.elapsed_ms, 3),
+                    "long_lines": list(r.long_line_numbers),
+                    "backup_path": r.backup_path,
+                }
+                for r in results
+            ],
+            "changed_count": len(changed_paths),
+            "error_count": error_count,
+            "total_ms": round(total_ms, 3),
+        }
         print(json.dumps(summary, indent=2))
     elif args.collect_timing and not config.quiet:
         print(f"Total: {round(total_ms)}ms across {len(results)} file(s).")

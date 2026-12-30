@@ -8,8 +8,10 @@ Utilities for scraper.
 from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
+from collections.abc import Iterator
 import contextlib
 from datetime import UTC, datetime, timedelta
+from fnmatch import translate
 import hashlib
 import importlib.metadata as md
 import importlib.util
@@ -32,7 +34,12 @@ from urllib.robotparser import RobotFileParser
 
 from bs4 import BeautifulSoup, Tag
 from dh import MAX_WORKERS, atomic_write
+from dotenv import load_dotenv
+from googleapiclient.discovery import build
+from googlesearch import search as gsearch
 from loguru import logger
+from packaging.version import Version
+from PIL import Image
 import requests
 
 
@@ -40,10 +47,104 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 DEFAULT_UA: str = "Mozilla/5.0 (compatible; MergedTools/1.0)"
-_COLORS: dict[str, str] = {"red": "\033[31m", "green": "\033[32m", "yellow": "\033[33m", "blue": "\033[34m", "magenta": "\033[35m", "white": "\033[37m"}
+_COLORS: dict[str, str] = {
+    "red": "\033[31m",
+    "green": "\033[32m",
+    "yellow": "\033[33m",
+    "blue": "\033[34m",
+    "magenta": "\033[35m",
+    "white": "\033[37m",
+}
 
 
 def cprint(msg: str, color: str | None = None) -> None:
@@ -135,7 +236,6 @@ def build_robots(session: requests.Session, base_url: str) -> RobotFileParser | 
 
 
 def _latest_from_mirror(pkg: str, mirror: str, timeout: float) -> str | None:
-    from packaging.version import Version
 
     url = urljoin(mirror, pkg)
     try:
@@ -156,7 +256,6 @@ def _latest_from_mirror(pkg: str, mirror: str, timeout: float) -> str | None:
 
 def cmd_pkg_updates(args: argparse.Namespace) -> int:
     """Run the pkg updates subcommand."""
-    from packaging.version import Version
 
     start = time.time()
     installed = get_installed_packages()
@@ -183,7 +282,11 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
     updatable: list[tuple[str, str, str]] = []
     for i, (name, ver) in enumerate(to_check, 1):
         latest = _latest_from_mirror(name, args.mirror, args.timeout)
-        results[name] = {"installed_version": ver, "latest_version": latest, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        results[name] = {
+            "installed_version": ver,
+            "latest_version": latest,
+            "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
         if latest:
             try:
                 if Version(ver) < Version(latest):
@@ -202,7 +305,10 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
     if updatable:
         for name, old, new in updatable:
             cprint(f"{name}: {old} -> {new}", color="magenta")
-        cprint(f"\nTo update these packages, you can use: pip install --upgrade {' '.join(p[0] for p in updatable)}", color="yellow")
+        cprint(
+            f"\nTo update these packages, you can use: pip install --upgrade {' '.join(p[0] for p in updatable)}",
+            color="yellow",
+        )
     else:
         cprint("All installed packages are up to date or could not be checked.", color="green")
     cprint(f"\nFinished in {time.time() - start:.2f} seconds.", color="blue")
@@ -213,7 +319,14 @@ def cmd_import_check(args: argparse.Namespace) -> int:
     """Run the import check subcommand."""
 
     logger.remove()
-    logger.add(args.log, level="DEBUG", format="{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {message}", encoding="utf-8", backtrace=True, diagnose=True)
+    logger.add(
+        args.log,
+        level="DEBUG",
+        format="{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {message}",
+        encoding="utf-8",
+        backtrace=True,
+        diagnose=True,
+    )
     logger.add(sys.stderr, level="INFO", format="<level>{level:<8}</level> | {message}")
 
     def _site_roots() -> list[Path]:
@@ -233,7 +346,7 @@ def cmd_import_check(args: argparse.Namespace) -> int:
     def _iter_py(roots: list[Path]):
         for r in roots:
             logger.debug(f"Scanning {r}")
-            yield from r.rglob("*.py")
+            yield from _scandir_glob(r, "*.py", recursive=True)
 
     def _try_load(path: Path) -> bool:
         name = "".join(random.choice(string.ascii_letters) for _ in range(20))
@@ -323,7 +436,9 @@ _COC_HTML_HEAD: str = """<!DOCTYPE html>
 def _scrape_th18_from_site(url: str, timeout: float, keywords: list[str]) -> list[dict]:
     found: list[dict] = []
     try:
-        r = http_get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        r = http_get(
+            url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        )
         soup = BeautifulSoup(r.content, "html.parser")
         for a in soup.find_all("a", href=True):
             href = a["href"]
@@ -401,21 +516,31 @@ def cmd_coc_links(args: argparse.Namespace) -> int:
     return 0
 
 
-_DEFAULT_CHANNELS: dict[str, str] = {"Blueprint_CoC": "UCQJJGSWnPUCb8uKV_MoJeOA", "iTzu": "UCLKKvlo0yK8OgWvjCiZQ3sA", "Clash_Champs": "UC_mD8S6pWpSstY3mXJ9nEqw"}
+_DEFAULT_CHANNELS: dict[str, str] = {
+    "Blueprint_CoC": "UCQJJGSWnPUCb8uKV_MoJeOA",
+    "iTzu": "UCLKKvlo0yK8OgWvjCiZQ3sA",
+    "Clash_Champs": "UC_mD8S6pWpSstY3mXJ9nEqw",
+}
 _LINK_RE = re.compile(r"(https?://link\.clashofclans\.com/[^\s]+)")
 
 
 def _yt_recent_videos(yt: Any, channel_id: str, days: int = 30, max_videos: int = 100) -> list[dict]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
     out: list[dict] = []
-    req = yt.search().list(part="snippet", channelId=channel_id, publishedAfter=cutoff, maxResults=50, order="date", type="video")
+    req = yt.search().list(
+        part="snippet", channelId=channel_id, publishedAfter=cutoff, maxResults=50, order="date", type="video"
+    )
     while req:
         resp = req.execute()
         for item in resp.get("items", []):
             vid = item["id"]["videoId"]
             info = yt.videos().list(part="snippet", id=vid).execute()
             snip = info["items"][0]["snippet"]
-            out.append({"title": snip["title"], "description": snip["description"], "url": f"https://www.youtube.com/watch?v={vid}"})
+            out.append({
+                "title": snip["title"],
+                "description": snip["description"],
+                "url": f"https://www.youtube.com/watch?v={vid}",
+            })
         req = yt.search().list_next(req, resp)
         if len(out) > max_videos:
             break
@@ -464,11 +589,8 @@ def _write_coc_youtube_report(channel_name: str, videos: list[dict], out_dir: Pa
 
 def cmd_coc_youtube(args: argparse.Namespace) -> int:
     """Run the coc youtube subcommand."""
-    from googleapiclient.discovery import build
 
     with contextlib.suppress(Exception):
-        from dotenv import load_dotenv
-
         load_dotenv()
     api_key = args.api_key or os.getenv("YOUTUBE_API_KEY")
     if not api_key:
@@ -526,7 +648,9 @@ def _quality_of(name: str) -> str | None:
     return None
 
 
-def _wanted_movie(name: str, size_mb: float | None, max_mb: float, extensions: tuple[str, ...], qualities: tuple[str, ...]) -> bool:
+def _wanted_movie(
+    name: str, size_mb: float | None, max_mb: float, extensions: tuple[str, ...], qualities: tuple[str, ...]
+) -> bool:
     low = name.lower()
     if not any(low.endswith(e) for e in extensions):
         return False
@@ -558,7 +682,9 @@ def _movie_basic(args: argparse.Namespace) -> int:
 
     def save_state() -> None:
         "Save state."
-        atomic_write(state_file, json.dumps({"visited": list(visited), "found_movies": found}, indent=2), encoding="utf-8")
+        atomic_write(
+            state_file, json.dumps({"visited": list(visited), "found_movies": found}, indent=2), encoding="utf-8"
+        )
 
     def add_movie(url: str) -> None:
         "Add movie."
@@ -849,7 +975,6 @@ def _same_host_links(soup: BeautifulSoup, base: str, host: str) -> set[str]:
 
 
 def _check_image_size(url: str, min_w: int, min_h: int) -> tuple[str, int, int] | None:
-    from PIL import Image
 
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/*"})
@@ -884,7 +1009,9 @@ def _download_image(item: Any) -> str | None:
         return None
 
 
-def _hunt_images(start_url: str, max_pages: int, min_w: int, min_h: int, print_urls: bool, download: bool, urls_file: Path) -> None:
+def _hunt_images(
+    start_url: str, max_pages: int, min_w: int, min_h: int, print_urls: bool, download: bool, urls_file: Path
+) -> None:
     start_url = strip_fragment(start_url)
     host = urlparse(start_url).netloc
     session = make_session()
@@ -927,7 +1054,9 @@ def _hunt_images(start_url: str, max_pages: int, min_w: int, min_h: int, print_u
             results = pool.map(_download_image, matches)
             count = sum(1 for r in results if r is not None)
             print(f"Downloaded {count} image(s) to images/")
-    print(f"Scanned {len(seen_pages)} page(s), checked {len(seen_imgs)} image(s), found {len(matches)} matching image(s).")
+    print(
+        f"Scanned {len(seen_pages)} page(s), checked {len(seen_imgs)} image(s), found {len(matches)} matching image(s)."
+    )
 
 
 def cmd_image_hunt(args: argparse.Namespace) -> int:
@@ -935,7 +1064,9 @@ def cmd_image_hunt(args: argparse.Namespace) -> int:
     if not args.print_urls and not args.download:
         print("Error: use -p and/or -d to select an action.")
         return 2
-    _hunt_images(args.url, args.max_pages, args.min_width, args.min_height, args.print_urls, args.download, Path(args.urls_file))
+    _hunt_images(
+        args.url, args.max_pages, args.min_width, args.min_height, args.print_urls, args.download, Path(args.urls_file)
+    )
     return 0
 
 
@@ -966,7 +1097,9 @@ def cmd_image_save(args: argparse.Namespace) -> int:
     return 0
 
 
-def _crawl_site(start_url: str, *, mode: str, ext: str, keyword: str, max_pages: int, delay: float, timeout: float) -> list[str]:
+def _crawl_site(
+    start_url: str, *, mode: str, ext: str, keyword: str, max_pages: int, delay: float, timeout: float
+) -> list[str]:
     if not start_url.startswith(("http://", "https://")):
         start_url = "https://" + start_url
     host = urlparse(start_url).netloc.lower().split(":")[0]
@@ -1053,7 +1186,15 @@ def cmd_link_crawl(args: argparse.Namespace) -> int:
     if args.mode == "keyword" and not args.keyword:
         print("Error: --keyword is required with --mode keyword.")
         return 2
-    out = _crawl_site(args.url, mode=args.mode, ext=args.ext or "", keyword=(args.keyword or "").lower(), max_pages=args.max_pages, delay=args.delay, timeout=args.timeout)
+    out = _crawl_site(
+        args.url,
+        mode=args.mode,
+        ext=args.ext or "",
+        keyword=(args.keyword or "").lower(),
+        max_pages=args.max_pages,
+        delay=args.delay,
+        timeout=args.timeout,
+    )
     write_lines(args.output, out)
     print(f"\n✅ Saved {len(out)} URLs to '{args.output}'")
     return 0
@@ -1064,7 +1205,9 @@ _ZZZ_ID_RE = re.compile(r"zzztube\.com/(\d+)")
 
 def _inspect_video_page(url: str, timeout: float) -> dict:
     try:
-        r = http_get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        r = http_get(
+            url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        )
     except requests.RequestException as e:
         return {"error": f"Failed to fetch URL: {e}"}
     soup = BeautifulSoup(r.content, "html.parser")
@@ -1085,7 +1228,13 @@ def _inspect_video_page(url: str, timeout: float) -> dict:
         title = og_title.get("content")
     iframe = soup.find("iframe", {"src": re.compile("zzztube")})
     iframe_src = iframe.get("src") if isinstance(iframe, Tag) else None
-    return {"video_id": video_id, "title": title, "playable_url": f"https://zzztube.com/{video_id}" if video_id else None, "iframe_src": iframe_src, "direct_url": (f"https://player.zzztube.com/video/{video_id}" if video_id else None)}
+    return {
+        "video_id": video_id,
+        "title": title,
+        "playable_url": f"https://zzztube.com/{video_id}" if video_id else None,
+        "iframe_src": iframe_src,
+        "direct_url": (f"https://player.zzztube.com/video/{video_id}" if video_id else None),
+    }
 
 
 def cmd_video_info(args: argparse.Namespace) -> int:
@@ -1110,14 +1259,23 @@ def cmd_video_info(args: argparse.Namespace) -> int:
 
 def cmd_google_search(args: argparse.Namespace) -> int:
     """Run the google search subcommand."""
-    from googlesearch import search as gsearch
 
     for result in gsearch(args.query, num_results=args.num_results):
         print(result)
     return 0
 
 
-_WEBSIZE_TAGS: dict[str, list[str]] = {"link": ["href"], "script": ["src"], "img": ["src", "srcset"], "source": ["src", "srcset"], "video": ["src", "poster"], "audio": ["src"], "iframe": ["src"], "embed": ["src"], "object": ["data"]}
+_WEBSIZE_TAGS: dict[str, list[str]] = {
+    "link": ["href"],
+    "script": ["src"],
+    "img": ["src", "srcset"],
+    "source": ["src", "srcset"],
+    "video": ["src", "poster"],
+    "audio": ["src"],
+    "iframe": ["src"],
+    "embed": ["src"],
+    "object": ["data"],
+}
 
 
 def _expand_srcset(base: str, value: str) -> list[str]:

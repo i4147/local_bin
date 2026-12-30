@@ -22,10 +22,17 @@ from typing import BinaryIO
 import zipfile
 
 
-# fmt: off
-
 BUFFER_SIZE: int = 1024 * 1024
-DEFAULT_IGNORES: list[str] = ["*.pyc", "**/*.pyc", ".DS_Store", "**/.DS_Store", "__pycache__", "**/__pycache__/**", "*.dist-info/RECORD", "**/*.dist-info/RECORD"]
+DEFAULT_IGNORES: list[str] = [
+    "*.pyc",
+    "**/*.pyc",
+    ".DS_Store",
+    "**/.DS_Store",
+    "__pycache__",
+    "**/__pycache__/**",
+    "*.dist-info/RECORD",
+    "**/*.dist-info/RECORD",
+]
 
 
 class ArchdiffError(Exception):
@@ -166,7 +173,16 @@ def collect_tar(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[st
             for name, member in selected.items():
                 if member.issym():
                     target = member.linkname.encode("utf-8", errors="surrogateescape")
-                    entry = Entry(name, "symlink", len(target), hashlib.blake2b(target).hexdigest(), member.mode, member.mtime, member.uid, member.gid)
+                    entry = Entry(
+                        name,
+                        "symlink",
+                        len(target),
+                        hashlib.blake2b(target).hexdigest(),
+                        member.mode,
+                        member.mtime,
+                        member.uid,
+                        member.gid,
+                    )
                 elif member.isfile():
                     stream = archive.extractfile(member)
                     if stream is None:
@@ -253,7 +269,9 @@ def strip_prefix(entries: dict[str, Entry], prefix: str) -> dict[str, Entry]:
     result: dict[str, Entry] = {}
     for name, entry in entries.items():
         new_name = name[len(prefix) + 1 :]
-        result[new_name] = Entry(new_name, entry.kind, entry.size, entry.digest, entry.mode, entry.mtime, entry.uid, entry.gid)
+        result[new_name] = Entry(
+            new_name, entry.kind, entry.size, entry.digest, entry.mode, entry.mtime, entry.uid, entry.gid
+        )
     return result
 
 
@@ -263,7 +281,17 @@ def display_time(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def compare(a: dict[str, Entry], b: dict[str, Entry], *, size_only: bool, no_hash: bool, modes: bool, times: bool, owners: bool, zip_tolerance: bool) -> dict:
+def compare(
+    a: dict[str, Entry],
+    b: dict[str, Entry],
+    *,
+    size_only: bool,
+    no_hash: bool,
+    modes: bool,
+    times: bool,
+    owners: bool,
+    zip_tolerance: bool,
+) -> dict:
     only_a = sorted(a.keys() - b.keys())
     only_b = sorted(b.keys() - a.keys())
     changed: list[dict] = []
@@ -302,10 +330,28 @@ def compare(a: dict[str, Entry], b: dict[str, Entry], *, size_only: bool, no_has
             if delta > tolerance:
                 time_diffs.append({"name": name, "a": display_time(left.mtime), "b": display_time(right.mtime)})
 
-        if (owners and left.uid is not None and right.uid is not None and (left.uid != right.uid or left.gid != right.gid)):
-            owner_diffs.append({"name": name, "a": {"uid": left.uid, "gid": left.gid}, "b": {"uid": right.uid, "gid": right.gid}})
+        if (
+            owners
+            and left.uid is not None
+            and right.uid is not None
+            and (left.uid != right.uid or left.gid != right.gid)
+        ):
+            owner_diffs.append({
+                "name": name,
+                "a": {"uid": left.uid, "gid": left.gid},
+                "b": {"uid": right.uid, "gid": right.gid},
+            })
 
-    return {"only_in_a": only_a, "only_in_b": only_b, "changed": changed, "mode_differences": mode_diffs, "time_differences": time_diffs, "owner_differences": owner_diffs, "identical": identical, "same_size_unverified": same_size_unverified}
+    return {
+        "only_in_a": only_a,
+        "only_in_b": only_b,
+        "changed": changed,
+        "mode_differences": mode_diffs,
+        "time_differences": time_diffs,
+        "owner_differences": owner_diffs,
+        "identical": identical,
+        "same_size_unverified": same_size_unverified,
+    }
 
 
 def short_list(names: list[str], limit: int = 10) -> str:
@@ -315,8 +361,22 @@ def short_list(names: list[str], limit: int = 10) -> str:
     return shown
 
 
-def text_report(result: dict, label_a: str, label_b: str, fmt_a: str, fmt_b: str, dup_a: list[str], dup_b: list[str], normalized: dict[str, str], size_only: bool, no_hash: bool) -> None:
-    print(f"FORMAT   {fmt_a} ({len(result['only_in_a']) + result['identical'] + len(result['changed'])} entries)" f"  vs  {fmt_b} ({len(result['only_in_b']) + result['identical'] + len(result['changed'])} entries)")
+def text_report(
+    result: dict,
+    label_a: str,
+    label_b: str,
+    fmt_a: str,
+    fmt_b: str,
+    dup_a: list[str],
+    dup_b: list[str],
+    normalized: dict[str, str],
+    size_only: bool,
+    no_hash: bool,
+) -> None:
+    print(
+        f"FORMAT   {fmt_a} ({len(result['only_in_a']) + result['identical'] + len(result['changed'])} entries)"
+        f"  vs  {fmt_b} ({len(result['only_in_b']) + result['identical'] + len(result['changed'])} entries)"
+    )
     if normalized:
         print("NORMALIZE " + ", ".join(f"{key}: stripped {value!r}" for key, value in normalized.items()))
     if result["identical"]:
@@ -351,7 +411,9 @@ def text_report(result: dict, label_a: str, label_b: str, fmt_a: str, fmt_b: str
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="archdiff", description="Compare files and selected metadata in two archives or directories.")
+    parser = argparse.ArgumentParser(
+        prog="archdiff", description="Compare files and selected metadata in two archives or directories."
+    )
     parser.add_argument("a", help="first tar, zip, or directory")
     parser.add_argument("b", help="second tar, zip, or directory")
     output = parser.add_mutually_exclusive_group()
@@ -362,10 +424,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--modes", action="store_true", help="compare permission modes")
     parser.add_argument("--times", action="store_true", help="compare modification times")
     parser.add_argument("--owners", action="store_true", help="compare uid/gid where available")
-    parser.add_argument("--only", action="append", default=[], metavar="GLOB", help="include matching paths; may be repeated")
-    parser.add_argument("--ignore", action="append", default=[], metavar="GLOB", help="ignore matching paths; may be repeated")
+    parser.add_argument(
+        "--only", action="append", default=[], metavar="GLOB", help="include matching paths; may be repeated"
+    )
+    parser.add_argument(
+        "--ignore", action="append", default=[], metavar="GLOB", help="ignore matching paths; may be repeated"
+    )
     parser.add_argument("--no-normalize-prefix", action="store_true", help="do not strip a shared top-level directory")
-    parser.add_argument("--exit-zero", action="store_true", help="return 0 for differences (input errors still return 2)")
+    parser.add_argument(
+        "--exit-zero", action="store_true", help="return 0 for differences (input errors still return 2)"
+    )
     parser.add_argument("--external", action="store_true", help="delegate unsupported input formats to diffoscope")
     return parser.parse_args()
 
@@ -415,14 +483,66 @@ def main() -> int:
             b = strip_prefix(b, prefix_b)
             normalized["b"] = prefix_b
 
-    result = compare(a, b, size_only=args.size_only, no_hash=args.no_hash, modes=args.modes, times=args.times, owners=args.owners, zip_tolerance=(fmt_a == "zip" or fmt_b == "zip"))
-    different = any((result["only_in_a"], result["only_in_b"], result["changed"], result["mode_differences"], result["time_differences"], result["owner_differences"], duplicates_a, duplicates_b, result["same_size_unverified"]))
+    result = compare(
+        a,
+        b,
+        size_only=args.size_only,
+        no_hash=args.no_hash,
+        modes=args.modes,
+        times=args.times,
+        owners=args.owners,
+        zip_tolerance=(fmt_a == "zip" or fmt_b == "zip"),
+    )
+    different = any((
+        result["only_in_a"],
+        result["only_in_b"],
+        result["changed"],
+        result["mode_differences"],
+        result["time_differences"],
+        result["owner_differences"],
+        duplicates_a,
+        duplicates_b,
+        result["same_size_unverified"],
+    ))
 
     output_format = "json" if args.json else (args.format or "text")
     if output_format == "json":
-        print(json.dumps({"a": str(path_a), "b": str(path_b), "format_a": fmt_a, "format_b": fmt_b, "normalized_prefixes": normalized, "options": {"size_only": args.size_only, "no_hash": args.no_hash, "modes": args.modes, "times": args.times, "owners": args.owners}, **result, "duplicates_in_a": sorted(duplicates_a), "duplicates_in_b": sorted(duplicates_b), "different": different}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "a": str(path_a),
+                    "b": str(path_b),
+                    "format_a": fmt_a,
+                    "format_b": fmt_b,
+                    "normalized_prefixes": normalized,
+                    "options": {
+                        "size_only": args.size_only,
+                        "no_hash": args.no_hash,
+                        "modes": args.modes,
+                        "times": args.times,
+                        "owners": args.owners,
+                    },
+                    **result,
+                    "duplicates_in_a": sorted(duplicates_a),
+                    "duplicates_in_b": sorted(duplicates_b),
+                    "different": different,
+                },
+                indent=2,
+            )
+        )
     else:
-        text_report(result, str(path_a), str(path_b), fmt_a, fmt_b, duplicates_a, duplicates_b, normalized, args.size_only, args.no_hash)
+        text_report(
+            result,
+            str(path_a),
+            str(path_b),
+            fmt_a,
+            fmt_b,
+            duplicates_a,
+            duplicates_b,
+            normalized,
+            args.size_only,
+            args.no_hash,
+        )
 
     if args.exit_zero:
         return 0

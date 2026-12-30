@@ -10,10 +10,12 @@ plus a driver for server databases.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import csv
 from dataclasses import dataclass, field
 import datetime as dt
 import decimal
+from fnmatch import translate
 from io import StringIO
 import json
 import os
@@ -32,7 +34,94 @@ import duckdb
 from sqlalchemy import create_engine, text
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     import sqlglot
@@ -99,7 +188,7 @@ def discover_queries(directory: Path) -> dict[str, QuerySpec]:
     queries: dict[str, QuerySpec] = {}
     if not directory.exists():
         return queries
-    for path in sorted(directory.rglob("*.sql")):
+    for path in sorted(_scandir_glob(directory, "*.sql", recursive=True)):
         query = parse_query_file(path)
         if query.name in queries:
             msg = f"Duplicate query name {query.name!r}: {path}"
@@ -155,7 +244,11 @@ def evaluate_default(default: str, type_name: str) -> Any:
         return None
 
     # Support the example: date_trunc('month', current_date - interval '1 month')
-    month_expr = re.fullmatch(r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*" r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)", raw, re.IGNORECASE)
+    month_expr = re.fullmatch(
+        r"date_trunc\s*\(\s*'month'\s*,\s*current_date\s*" r"(?:-\s*interval\s*'(\d+)\s+months?')?\s*\)",
+        raw,
+        re.IGNORECASE,
+    )
     if month_expr and type_name.lower() == "date":
         months_back = int(month_expr.group(1) or 0)
         today = dt.date.today()
@@ -165,7 +258,10 @@ def evaluate_default(default: str, type_name: str) -> Any:
     try:
         return coerce_value(raw, type_name)
     except (ValueError, decimal.InvalidOperation):
-        msg = f"Unsupported default {default!r} for type {type_name!r}; " "use a literal or provide the parameter explicitly."
+        msg = (
+            f"Unsupported default {default!r} for type {type_name!r}; "
+            "use a literal or provide the parameter explicitly."
+        )
         raise ValueError(msg) from None
 
 
@@ -344,7 +440,19 @@ def translate_named_binds(sql: str, prefix: str = "$") -> str:
 
 # ---------- SQL safety and row limits ----------
 
-WRITE_NODE_NAMES: set[str] = {"Insert", "Update", "Delete", "Drop", "Create", "Alter", "TruncateTable", "Grant", "Revoke", "Merge", "Command"}
+WRITE_NODE_NAMES: set[str] = {
+    "Insert",
+    "Update",
+    "Delete",
+    "Drop",
+    "Create",
+    "Alter",
+    "TruncateTable",
+    "Grant",
+    "Revoke",
+    "Merge",
+    "Command",
+}
 
 
 @dataclass
@@ -367,7 +475,11 @@ def guard_sql(sql: str, dialect: str, write: bool, force: bool, limit: int) -> G
             raise ValueError(msg)
         tree = trees[0]
     except Exception as exc:
-        print(f"Warning: SQL could not be parsed; safety checks and limit injection " f"were skipped ({exc}). Use --force to explicitly acknowledge this.", file=sys.stderr)
+        print(
+            f"Warning: SQL could not be parsed; safety checks and limit injection "
+            f"were skipped ({exc}). Use --force to explicitly acknowledge this.",
+            file=sys.stderr,
+        )
         return GuardResult(sql, False, False)
 
     if not write:
@@ -433,7 +545,10 @@ class Database:
             try:
                 pass
             except ImportError:
-                msg = "DuckDB is required for file queries. Install it with: " "pip install 'db-query[files]' (or pip install duckdb)"
+                msg = (
+                    "DuckDB is required for file queries. Install it with: "
+                    "pip install 'db-query[files]' (or pip install duckdb)"
+                )
                 raise RuntimeError(msg) from None
             path = duckdb_path(self.url) if self.url else ":memory:"
             self.connection = duckdb.connect(path)
@@ -445,7 +560,10 @@ class Database:
             try:
                 pass
             except ImportError:
-                msg = "SQLAlchemy is required for server databases. Install it with: " "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)"
+                msg = (
+                    "SQLAlchemy is required for server databases. Install it with: "
+                    "pip install 'db-query[pg]' (or pip install sqlalchemy and a driver)"
+                )
                 raise RuntimeError(msg) from None
             self.engine = create_engine(self.url, pool_pre_ping=True)
             self.connection = self.engine.connect().execution_options(stream_results=True)
@@ -539,7 +657,9 @@ def json_value(value: Any, tz: dt.tzinfo | None = None) -> Any:
 
 def char_width(text: str) -> int:
 
-    return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text)
+    return sum(
+        0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text
+    )
 
 
 def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None) -> str:
@@ -555,7 +675,10 @@ def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpe
     numeric = []
     for i, col in enumerate(columns):
         fmt = spec.columns.get(col, {}).get("fmt", "").lower()
-        numeric.append(fmt in {"integer", "number", "numeric", "decimal"} or any(isinstance(row[i], (int, float, decimal.Decimal)) and not isinstance(row[i], bool) for row in rows))
+        numeric.append(
+            fmt in {"integer", "number", "numeric", "decimal"}
+            or any(isinstance(row[i], (int, float, decimal.Decimal)) and not isinstance(row[i], bool) for row in rows)
+        )
 
     lines = []
     lines.append(" | ".join(cell(labels[i], widths[i]) for i in range(len(columns))))
@@ -569,12 +692,17 @@ def render_table(columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpe
     return "\n".join(lines)
 
 
-def render_result(output_format: str, columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None) -> str:
+def render_result(
+    output_format: str, columns: list[str], rows: list[tuple[Any, ...]], spec: QuerySpec, tz: dt.tzinfo | None = None
+) -> str:
 
     if output_format == "json":
-        return json.dumps([{columns[i]: json_value(row[i], tz) for i in range(len(columns))} for row in rows], ensure_ascii=False, indent=2)
+        return json.dumps(
+            [{columns[i]: json_value(row[i], tz) for i in range(len(columns))} for row in rows],
+            ensure_ascii=False,
+            indent=2,
+        )
     if output_format == "csv":
-
         stream = StringIO()
         writer = csv.writer(stream)
         writer.writerow(columns)
@@ -615,7 +743,13 @@ def init_project() -> None:
     if config.exists() or sample.exists():
         msg = "db-query.toml or queries/monthly-churn.sql already exists."
         raise FileExistsError(msg)
-    config.write_text('[queries]\ndirectory = "queries"\n\n' "# Set a server URL using an environment variable, for example:\n" "# [database]\n" '# url = "${DATABASE_URL}"\n', encoding="utf-8")
+    config.write_text(
+        '[queries]\ndirectory = "queries"\n\n'
+        "# Set a server URL using an environment variable, for example:\n"
+        "# [database]\n"
+        '# url = "${DATABASE_URL}"\n',
+        encoding="utf-8",
+    )
     sample.write_text(SAMPLE_QUERY, encoding="utf-8")
     print("Created db-query.toml and queries/monthly-churn.sql")
 
@@ -679,7 +813,9 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("-F", "--force", action="store_true", help="Acknowledge that parse failures skip SQL checks")
     parser.add_argument("-t", "--timeout", type=float, help="Query timeout in seconds")
     parser.add_argument("-T", "--tz", help="Display timezone: UTC or an offset such as +02:00")
-    parser.add_argument("-S", "--show-url", action="store_true", help="Print the configured URL with its password masked")
+    parser.add_argument(
+        "-S", "--show-url", action="store_true", help="Print the configured URL with its password masked"
+    )
     return parser
 
 
@@ -710,7 +846,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if command == "list":
             for query in queries.values():
-                params = ", ".join(f"{p.name}:{p.type}" + (f"={p.default}" if p.default else "") for p in query.params.values())
+                params = ", ".join(
+                    f"{p.name}:{p.type}" + (f"={p.default}" if p.default else "") for p in query.params.values()
+                )
                 suffix = f" ({params})" if params else ""
                 desc = f" — {query.description}" if query.description else ""
                 print(f"{query.name}{desc}{suffix}")
@@ -744,7 +882,17 @@ def main(argv: list[str] | None = None) -> int:
             values = parse_assignments(args.arguments + args.sets)
 
         sql = spec.sql
-        dialect = args.dialect or ("postgres" if url and url.startswith("postgres") else ("mysql" if url and url.startswith("mysql") else "sqlite" if url and url.startswith("sqlite") else "duckdb"))
+        dialect = args.dialect or (
+            "postgres"
+            if url and url.startswith("postgres")
+            else (
+                "mysql"
+                if url and url.startswith("mysql")
+                else "sqlite"
+                if url and url.startswith("sqlite")
+                else "duckdb"
+            )
+        )
         guarded = guard_sql(sql, dialect, args.write, args.force, args.limit)
         params = resolve_params(spec, values, sql)
         tz = parse_timezone(args.tz)

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from pygments.lexer import Lexer
 
 
-# fmt: off
+
 
 __version__: str = "2.1.0"
 

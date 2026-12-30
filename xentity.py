@@ -9,7 +9,11 @@ import textwrap
 import time
 from typing import TYPE_CHECKING
 
+from dh import SKIP_DIRS, atomic_write
 import libcst as cst
+from libcst.metadata import MetadataWrapper, PositionProvider
+from rich.console import Console
+from rich.text import Text
 
 
 if TYPE_CHECKING:
@@ -18,22 +22,28 @@ if TYPE_CHECKING:
     from rich.console import Console
 
 
-# fmt: off
-
 OUT_DIR: Path = Path("output")
 OUT_DIR.mkdir(exist_ok=True)
 
 ALL_KINDS: set[str] = {"class", "function", "const", "import"}
 ORDER: tuple[str, str, str, str] = ("const", "class", "function", "import")
 
-_FILENAME_MAP: dict[frozenset[str], str] = {frozenset({"const"}): "const.py", frozenset({"class"}): "classes.py", frozenset({"function"}): "funcs.py", frozenset({"import"}): "imports.py"}
+_FILENAME_MAP: dict[frozenset[str], str] = {
+    frozenset({"const"}): "const.py",
+    frozenset({"class"}): "classes.py",
+    frozenset({"function"}): "funcs.py",
+    frozenset({"import"}): "imports.py",
+}
 
 
 def _is_const_name(name: str) -> bool:
     return bool(name) and name.isupper() and name.replace("_", "").isalnum()
 
 
-def _filter_trys_and_imports(import_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]], try_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]]) -> list[cst.CSTNode]:
+def _filter_trys_and_imports(
+    import_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]],
+    try_nodes: list[tuple[cst.CSTNode, tuple[cst.CSTNode, ...]]],
+) -> list[cst.CSTNode]:
     try_ids_with_imports: set[int] = set()
     for _imp, anc in import_nodes:
         for a in anc:
@@ -83,8 +93,6 @@ class _ImportTryVisitor(cst.CSTVisitor):
 
 def _extract_libcst(src: str, want: set[str]) -> list[tuple[str, str]]:
 
-    from libcst.metadata import MetadataWrapper, PositionProvider
-
     module = cst.parse_module(src)
     out: list[tuple[str, str]] = []
 
@@ -127,8 +135,6 @@ def _is_python_file(path: Path) -> bool:
 
 
 def _walk_dir(root: Path) -> Iterator[Path]:
-
-    from dh import SKIP_DIRS
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
@@ -210,7 +216,6 @@ def _truncate(s: str, w: int) -> str:
 
 
 def _display(i: int, n: int, path_str: str, counts: dict[str, int], want: set[str], console: Console) -> None:
-    from rich.text import Text
 
     ordered = [k for k in ORDER if k in want]
     pairs: list[tuple[int, str]] = []
@@ -244,9 +249,6 @@ def _rel_folder(py: Path) -> Path:
 
 
 def main() -> None:
-
-    from dh import atomic_write
-    from rich.console import Console
 
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="*", type=Path)

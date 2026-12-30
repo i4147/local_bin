@@ -26,9 +26,12 @@ Usage:
 from __future__ import annotations
 import argparse
 import base64
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from fnmatch import translate
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -39,10 +42,101 @@ from typing import Any
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 try:
     import libcst as cst
@@ -75,7 +169,6 @@ def process_module(task: Any) -> tuple[dict[str, str],]:
     path = Path(path_string)
     package = name if is_package else name.rpartition(".")[0]
     try:
-
         with tokenize.open(path) as f:
             text = f.read()
         tree = cst.parse_module(text)
@@ -103,7 +196,7 @@ def collect(root: Path, output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     excluded_dirs = {root / "output"}
     if output.parent != root and output.parent.is_relative_to(root):
         excluded_dirs.add(output.parent)
-    for path in sorted(root.rglob("*")):
+    for path in sorted(_scandir_glob(root, "*", recursive=True)):
         if path == output or any(path.is_relative_to(d) for d in excluded_dirs):
             continue
         if path.is_symlink():
@@ -240,7 +333,12 @@ def render(name: str, modules: dict[str, Any], data: str) -> str:
     # Independent module dictionaries prevent collisions even for private names.
     root_tree = cst.parse_module(modules[name]["source"])
     doc = root_tree.get_docstring()
-    lines = [(repr(doc) if doc else '"""Single-file package bundle."""'), "# Generated by consolidate.py; do not edit embedded sources.", f"_bundle_name = {name!r}", "_bundle_modules = {}"]
+    lines = [
+        (repr(doc) if doc else '"""Single-file package bundle."""'),
+        "# Generated by consolidate.py; do not edit embedded sources.",
+        f"_bundle_name = {name!r}",
+        "_bundle_modules = {}",
+    ]
     for mod, entry in modules.items():
         lines.extend(["", f"# ===== {mod} =====", f"_bundle_modules[{mod!r}] = {entry!r}"])
     lines += ["", "# ===== package data (base64) =====", f"_bundle_data = {data!r}", RUNTIME]
@@ -254,14 +352,15 @@ def verify(root: Path, output: Path) -> None:
 m=importlib.import_module(sys.argv[1])
 print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in dir(m) if not x.startswith('_')), 'all':getattr(m,'__all__',None)}, sort_keys=True, default=repr))"""
     with tempfile.TemporaryDirectory(prefix="bundle-check-") as td:
-
         target = Path(td) / (root.name + ".py")
         shutil.copy2(output, target)
         results = []
         for location in (root.parent, Path(td)):
             env = os.environ.copy()
             env["PYTHONPATH"] = str(location)
-            p = subprocess.run([sys.executable, "-c", probe, root.name], cwd=td, env=env, capture_output=True, text=True, timeout=60)
+            p = subprocess.run(
+                [sys.executable, "-c", probe, root.name], cwd=td, env=env, capture_output=True, text=True, timeout=60
+            )
             if p.returncode:
                 msg = f"Verification import failed for {location}:\n{p.stderr}"
                 raise RuntimeError(msg)
@@ -275,10 +374,25 @@ print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in d
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, epilog="Limitations: no native extensions/shared libraries; distribution metadata, entry-point registration, namespace root packages, external files and dynamic relative imports are not bundled. Import timing is preserved rather than hoisted. LibCST preserves source comments and formatting when rewriting imports. Uses four worker processes. Resource files are extracted to a temporary directory. Verification is a smoke test only.")
-    parser.add_argument("package", type=Path, nargs="*", default=[Path()], metavar="PACKAGE", help="path(s) to the regular package director(y/ies) (default: current directory)")
-    parser.add_argument("-o", "--output", type=Path, help="output file, named <package>.py (default: ./output/<package>.py)")
-    parser.add_argument("-v", "--verify", action="store_true", help="compare root import and public names in subprocesses")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Limitations: no native extensions/shared libraries; distribution metadata, entry-point registration, namespace root packages, external files and dynamic relative imports are not bundled. Import timing is preserved rather than hoisted. LibCST preserves source comments and formatting when rewriting imports. Uses four worker processes. Resource files are extracted to a temporary directory. Verification is a smoke test only.",
+    )
+    parser.add_argument(
+        "package",
+        type=Path,
+        nargs="*",
+        default=[Path()],
+        metavar="PACKAGE",
+        help="path(s) to the regular package director(y/ies) (default: current directory)",
+    )
+    parser.add_argument(
+        "-o", "--output", type=Path, help="output file, named <package>.py (default: ./output/<package>.py)"
+    )
+    parser.add_argument(
+        "-v", "--verify", action="store_true", help="compare root import and public names in subprocesses"
+    )
     args = parser.parse_args(argv)
     packages = args.package or [Path()]
     if args.output is not None and len(packages) > 1:

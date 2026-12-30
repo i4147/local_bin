@@ -7,15 +7,18 @@ Unified compression / decompression CLI.
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime
+from fnmatch import translate
 import importlib
 import io
 import lzma
 from multiprocessing import Pool
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tarfile
@@ -30,10 +33,101 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 try:
     lzma_mt: Any = importlib.import_module("lzma_mt")
@@ -82,7 +176,74 @@ except ImportError:
             pass
 
     logger = _FallbackLogger()
-DEFAULT_SKIP_EXTS: set[str] = {".zip", ".br", ".xz", ".gz", ".bz2", ".bz3", ".zst", ".7z", ".lz4", ".rar", ".tar", ".tgz", ".tbz", ".tbz2", ".z", ".lz", ".lzma", ".xza", ".mkv", ".mp4", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v", ".mpg", ".mpeg", ".mp3", ".aac", ".flac", ".wav", ".m4a", ".opus", ".ogg", ".wma", ".alac", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff", ".ico", ".heic", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".exe", ".dll", ".so", ".dylib", ".bin", ".iso", ".img", ".pyc", ".pyo", ".class", ".o", ".obj"}
+DEFAULT_SKIP_EXTS: set[str] = {
+    ".zip",
+    ".br",
+    ".xz",
+    ".gz",
+    ".bz2",
+    ".bz3",
+    ".zst",
+    ".7z",
+    ".lz4",
+    ".rar",
+    ".tar",
+    ".tgz",
+    ".tbz",
+    ".tbz2",
+    ".z",
+    ".lz",
+    ".lzma",
+    ".xza",
+    ".mkv",
+    ".mp4",
+    ".webm",
+    ".avi",
+    ".mov",
+    ".flv",
+    ".wmv",
+    ".m4v",
+    ".mpg",
+    ".mpeg",
+    ".mp3",
+    ".aac",
+    ".flac",
+    ".wav",
+    ".m4a",
+    ".opus",
+    ".ogg",
+    ".wma",
+    ".alac",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".bmp",
+    ".webp",
+    ".svg",
+    ".tiff",
+    ".ico",
+    ".heic",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".bin",
+    ".iso",
+    ".img",
+    ".pyc",
+    ".pyo",
+    ".class",
+    ".o",
+    ".obj",
+}
 DEFAULT_THREADS: int = 4
 DEFAULT_PRESET: int = 9
 DEFAULT_CHUNK_SIZE: int = 1024 * 1024
@@ -95,7 +256,9 @@ TAR_SUFFIX: str = ".tar"
 TAR_XZ_SUFFIX: str = ".tar.xz"
 LZMA_SUFFIX: str = ".lzma"
 if _HAS_PYLZMA and pylzma is not None:
-    _PYLZMA_FILTERS = [{"id": pylzma.FILTER_LZMA1, "preset": 9 | pylzma.PRESET_EXTREME, "dict_size": DEFAULT_PYLZMA_DICT}]
+    _PYLZMA_FILTERS = [
+        {"id": pylzma.FILTER_LZMA1, "preset": 9 | pylzma.PRESET_EXTREME, "dict_size": DEFAULT_PYLZMA_DICT}
+    ]
 else:
     _PYLZMA_FILTERS = []
 
@@ -112,7 +275,7 @@ def format_size(n: float) -> str:
 
 def dir_size(path: Path) -> int:
     total = 0
-    for p in path.rglob("*"):
+    for p in _scandir_glob(path, "*", recursive=True):
         try:
             if p.is_file():
                 total += p.stat().st_size
@@ -132,7 +295,17 @@ def _matches_exclude(path: Path, patterns: Sequence[str]) -> bool:
     return any(p in s for p in patterns)
 
 
-def discover_files(root: Path, *, mode: str = "compress", extensions: Sequence[str] | None = None, skip_extensions: set[str] | None = None, exclude_patterns: Sequence[str] | None = None, skip_dirs: set[str] | frozenset[str] | None = None, recursive: bool = True, skip_symlinks: bool = True) -> list[Path]:
+def discover_files(
+    root: Path,
+    *,
+    mode: str = "compress",
+    extensions: Sequence[str] | None = None,
+    skip_extensions: set[str] | None = None,
+    exclude_patterns: Sequence[str] | None = None,
+    skip_dirs: set[str] | frozenset[str] | None = None,
+    recursive: bool = True,
+    skip_symlinks: bool = True,
+) -> list[Path]:
     "Discover files."
     effective_skip_dirs: set[str] | frozenset[str] = skip_dirs or SKIP_DIRS
     exclude_patterns = list(exclude_patterns or [])
@@ -140,7 +313,7 @@ def discover_files(root: Path, *, mode: str = "compress", extensions: Sequence[s
     if extensions:
         for e in extensions:
             ext_filter.add((e if e.startswith(".") else "." + e).lower())
-    iterator = root.rglob("*") if recursive else root.glob("*")
+    iterator = _scandir_glob(root, "*", recursive=True) if recursive else _scandir_glob(root, "*")
     out: list[Path] = []
     for p in iterator:
         if skip_symlinks and p.is_symlink():
@@ -164,7 +337,9 @@ def discover_files(root: Path, *, mode: str = "compress", extensions: Sequence[s
     return sorted(out)
 
 
-def compress_bytes(data: bytes, *, preset: int = DEFAULT_PRESET, threads: int = DEFAULT_THREADS, backend: str = "auto") -> bytes:
+def compress_bytes(
+    data: bytes, *, preset: int = DEFAULT_PRESET, threads: int = DEFAULT_THREADS, backend: str = "auto"
+) -> bytes:
     """Compress bytes."""
     if backend in ("auto", "lzma_mt", "lzmamt") and _HAS_LZMA_MT and lzma_mt is not None:
         return lzma_mt.compress(data, preset=preset, threads=threads)
@@ -212,7 +387,14 @@ def _worker_compress_xz(args: tuple[str, int, int, str, bool, bool]) -> FileResu
         atomic_write(dst, cdata)
         if remove_orig:
             src.unlink()
-        return FileResult(path=src, success=True, message=f"→ {dst.name}", original_size=len(data), processed_size=len(cdata), duration=time.monotonic() - t0)
+        return FileResult(
+            path=src,
+            success=True,
+            message=f"→ {dst.name}",
+            original_size=len(data),
+            processed_size=len(cdata),
+            duration=time.monotonic() - t0,
+        )
     except Exception as exc:
         with contextlib.suppress(OSError):
             if dst.exists():
@@ -235,14 +417,28 @@ def _worker_decompress_xz(args: tuple[str, bool, bool]) -> FileResult:
             if remove_orig:
                 src.unlink()
             size = dir_size(out_dir)
-            return FileResult(src, True, f"extracted → {out_dir.name}/", original_size=src.stat().st_size if src.exists() else 0, processed_size=size, duration=time.monotonic() - t0)
+            return FileResult(
+                src,
+                True,
+                f"extracted → {out_dir.name}/",
+                original_size=src.stat().st_size if src.exists() else 0,
+                processed_size=size,
+                duration=time.monotonic() - t0,
+            )
         data = src.read_bytes()
         out = decompress_bytes(data)
         dst = src.with_suffix("")
         atomic_write(dst, out)
         if remove_orig:
             src.unlink()
-        return FileResult(path=src, success=True, message=f"→ {dst.name}", original_size=len(data), processed_size=len(out), duration=time.monotonic() - t0)
+        return FileResult(
+            path=src,
+            success=True,
+            message=f"→ {dst.name}",
+            original_size=len(data),
+            processed_size=len(out),
+            duration=time.monotonic() - t0,
+        )
     except Exception as exc:
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
@@ -262,7 +458,10 @@ def _worker_tar_dir(args: tuple[str, int, bool, bool]) -> dict[str, Any]:
             msg = f"archive exists: {dst.name}"
             raise FileExistsError(msg)
         orig_size = dir_size(src)
-        with (lzma.open(dst, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz_f, tarfile.open(fileobj=xz_f, mode="w", dereference=False) as tar):
+        with (
+            lzma.open(dst, "wb", preset=preset, check=lzma.CHECK_CRC64) as xz_f,
+            tarfile.open(fileobj=xz_f, mode="w", dereference=False) as tar,
+        ):
             tar.add(src, arcname=src.name, recursive=True)
         if verify:
             with tarfile.open(dst, "r:xz") as tar:
@@ -278,12 +477,30 @@ def _worker_tar_dir(args: tuple[str, int, bool, bool]) -> dict[str, Any]:
             raise OSError(msg)
         if remove_orig:
             shutil.rmtree(src)
-        return {"subdir": src.name, "success": True, "message": f"OK   {src.name}", "start": start, "end": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "elapsed": time.monotonic() - t0, "original_size": orig_size, "compressed_size": comp_size}
+        return {
+            "subdir": src.name,
+            "success": True,
+            "message": f"OK   {src.name}",
+            "start": start,
+            "end": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "elapsed": time.monotonic() - t0,
+            "original_size": orig_size,
+            "compressed_size": comp_size,
+        }
     except Exception as exc:
         with contextlib.suppress(OSError):
             if dst.exists():
                 dst.unlink()
-        return {"subdir": src.name, "success": False, "message": f"FAIL {src.name}: {exc}", "start": start, "end": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "elapsed": time.monotonic() - t0, "original_size": orig_size, "compressed_size": 0}
+        return {
+            "subdir": src.name,
+            "success": False,
+            "message": f"FAIL {src.name}: {exc}",
+            "start": start,
+            "end": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "elapsed": time.monotonic() - t0,
+            "original_size": orig_size,
+            "compressed_size": 0,
+        }
 
 
 def _read_file_bytes(args: tuple[str]) -> tuple[str, bytes]:
@@ -316,11 +533,23 @@ def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
             with tarfile.open(fileobj=buf, mode="w") as tar:
                 tar.add(src, arcname=src.name)
             cdata = _pylzma_compress_blob(buf.getvalue())
-            dst = ((out_dir / f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}") if out_dir else src.with_name(f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}"))
+            dst = (
+                (out_dir / f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}")
+                if out_dir
+                else src.with_name(f"{src.name}{TAR_SUFFIX}{SEVENZ_SUFFIX}")
+            )
             atomic_write(dst, cdata)
             if not keep:
                 shutil.rmtree(src)
-            return FileResult(src, True, f"→ {dst}", original_size=dir_size(src) if src.exists() else 0, processed_size=len(cdata), duration=time.monotonic() - t0, was_tarred=True)
+            return FileResult(
+                src,
+                True,
+                f"→ {dst}",
+                original_size=dir_size(src) if src.exists() else 0,
+                processed_size=len(cdata),
+                duration=time.monotonic() - t0,
+                was_tarred=True,
+            )
         else:
             data = src.read_bytes()
             cdata = _pylzma_compress_blob(data)
@@ -328,7 +557,14 @@ def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
             atomic_write(dst, cdata)
             if not keep:
                 src.unlink()
-            return FileResult(src, True, f"→ {dst}", original_size=len(data), processed_size=len(cdata), duration=time.monotonic() - t0)
+            return FileResult(
+                src,
+                True,
+                f"→ {dst}",
+                original_size=len(data),
+                processed_size=len(cdata),
+                duration=time.monotonic() - t0,
+            )
     except Exception as exc:
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
 
@@ -351,14 +587,24 @@ def _worker_pylzma_un7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
                 tar.extractall(path=target_dir, filter="data")
             if not keep:
                 src.unlink()
-            return FileResult(src, True, f"→ {target_dir}/", original_size=len(data), processed_size=dir_size(target_dir), duration=time.monotonic() - t0, was_tarred=True)
+            return FileResult(
+                src,
+                True,
+                f"→ {target_dir}/",
+                original_size=len(data),
+                processed_size=dir_size(target_dir),
+                duration=time.monotonic() - t0,
+                was_tarred=True,
+            )
         if src.name.endswith(SEVENZ_SUFFIX):
             stem = src.name[: -len(SEVENZ_SUFFIX)]
             dst = (out_dir / stem) if out_dir else src.with_name(stem)
             atomic_write(dst, raw)
             if not keep:
                 src.unlink()
-            return FileResult(src, True, f"→ {dst}", original_size=len(data), processed_size=len(raw), duration=time.monotonic() - t0)
+            return FileResult(
+                src, True, f"→ {dst}", original_size=len(data), processed_size=len(raw), duration=time.monotonic() - t0
+            )
         return FileResult(src, False, "not a .7z / .tar.7z file")
     except Exception as exc:
         return FileResult(src, False, f"Error: {exc}", duration=time.monotonic() - t0)
@@ -427,7 +673,9 @@ def _worker_lzma_chunk_compress(args: tuple[str, int, int, bool]) -> FileResult:
             return FileResult(src, False, "no space saved — discarded")
         if remove_orig:
             src.unlink()
-        return FileResult(src, True, f"→ {dst.name}", original_size=size, processed_size=csize, duration=time.monotonic() - t0)
+        return FileResult(
+            src, True, f"→ {dst.name}", original_size=size, processed_size=csize, duration=time.monotonic() - t0
+        )
     except Exception as exc:
         with contextlib.suppress(OSError):
             if dst.exists():
@@ -456,7 +704,14 @@ def _worker_lzma_chunk_decompress(args: tuple[str, bool]) -> FileResult:
             atomic_write(dst, _pylzma_decompress_blob(src.read_bytes()))
         if remove_orig:
             src.unlink()
-        return FileResult(src, True, f"→ {dst.name}", original_size=src.stat().st_size if src.exists() else 0, processed_size=dst.stat().st_size, duration=time.monotonic() - t0)
+        return FileResult(
+            src,
+            True,
+            f"→ {dst.name}",
+            original_size=src.stat().st_size if src.exists() else 0,
+            processed_size=dst.stat().st_size,
+            duration=time.monotonic() - t0,
+        )
     except Exception as exc:
         with contextlib.suppress(OSError):
             if dst.exists():
@@ -500,7 +755,11 @@ def _print_summary(results: Sequence[FileResult]) -> None:
 
 
 def _tar_top_level_dirs(root: Path, preset: int, workers: int) -> list[dict[str, Any]]:
-    subdirs = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".") and p.name not in SKIP_DIRS]
+    subdirs = [
+        p
+        for p in root.iterdir()
+        if p.is_dir() and not p.is_symlink() and not p.name.startswith(".") and p.name not in SKIP_DIRS
+    ]
     if not subdirs:
         return []
     print(f"Taring {len(subdirs)} top-level subdirectories...")
@@ -547,7 +806,14 @@ def _compress_one(root: Path, args: argparse.Namespace) -> int:
         skip_exts: set[str] = {XZ_SUFFIX}
     else:
         skip_exts = DEFAULT_SKIP_EXTS
-    files = discover_files(root, mode="compress", extensions=args.extensions, skip_extensions=skip_exts, exclude_patterns=args.exclude, recursive=not args.auto_tar_dirs)
+    files = discover_files(
+        root,
+        mode="compress",
+        extensions=args.extensions,
+        skip_extensions=skip_exts,
+        exclude_patterns=args.exclude,
+        recursive=not args.auto_tar_dirs,
+    )
     if not files:
         print("No files found to compress")
         return 0
@@ -634,7 +900,10 @@ def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
     if not root.is_dir():
         logger.error(f"Not a directory: {root}")
         return 1
-    subdirs = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")), key=lambda p : p.name.lower())
+    subdirs = sorted(
+        (p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")),
+        key=lambda p: p.name.lower(),
+    )
     if not subdirs:
         print(f"No non-hidden top-level subdirectories found in: {root}")
         return 0
@@ -651,7 +920,11 @@ def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
             mark = "✅" if r["success"] else "❌"
             if r["success"]:
                 ratio = r["compressed_size"] / r["original_size"] * 100 if r["original_size"] else 0.0
-                print(f"{mark} {r['message']:<45} took={r['elapsed']:.1f}s " f"{format_size(r['original_size'])} → " f"{format_size(r['compressed_size'])} ({ratio:.1f}%)")
+                print(
+                    f"{mark} {r['message']:<45} took={r['elapsed']:.1f}s "
+                    f"{format_size(r['original_size'])} → "
+                    f"{format_size(r['compressed_size'])} ({ratio:.1f}%)"
+                )
                 ok += 1
             else:
                 print(f"{mark} {r['message']}  took={r['elapsed']:.1f}s")
@@ -674,7 +947,7 @@ def cmd_archive_cwd(args: argparse.Namespace) -> int:
         logger.error(f"Archive already exists: {archive}")
         return 1
     files: list[Path] = []
-    for p in cwd.rglob("*"):
+    for p in _scandir_glob(cwd, "*", recursive=True):
         if p.is_file() and not p.is_symlink():
             files.append(p)
         elif p.is_symlink() and not p.exists():
@@ -734,13 +1007,13 @@ def _collect_7z_targets(paths: Sequence[str], mode: str, cwd: Path, output_dir: 
 
     def add_compress_tree(base: Path) -> None:
         "Add compress tree."
-        for p in base.rglob("*"):
+        for p in _scandir_glob(base, "*", recursive=True):
             if p.is_file() and not p.name.endswith(SEVENZ_SUFFIX):
                 targets.append(p.resolve())
 
     def add_decompress_tree(base: Path) -> None:
         "Add decompress tree."
-        for p in base.rglob(f"*{SEVENZ_SUFFIX}"):
+        for p in _scandir_glob(base, f"*{SEVENZ_SUFFIX}", recursive=True):
             if p.is_file():
                 targets.append(p.resolve())
 
@@ -818,7 +1091,7 @@ def _collect_lzma_chunk_files(paths: list[str], decompress: bool) -> list[Path]:
     for raw in paths:
         path = Path(raw)
         if path.is_dir():
-            candidates: list[Path] = sorted(path.rglob("*"))
+            candidates: list[Path] = sorted(_scandir_glob(path, "*", recursive=True))
         elif path.is_file():
             candidates = [path]
         else:
@@ -830,7 +1103,10 @@ def _collect_lzma_chunk_files(paths: list[str], decompress: bool) -> list[Path]:
             if decompress:
                 if candidate.suffix != LZMA_SUFFIX:
                     continue
-            elif any(candidate.name.endswith(s) for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip")) or candidate.stat().st_size < 1024:
+            elif (
+                any(candidate.name.endswith(s) for s in (LZMA_SUFFIX, XZ_SUFFIX, SEVENZ_SUFFIX, ".gz", ".bz2", ".zip"))
+                or candidate.stat().st_size < 1024
+            ):
                 continue
             resolved = str(candidate.resolve())
             if resolved not in seen:
@@ -890,10 +1166,17 @@ def cmd_lzma_chunk(args: argparse.Namespace) -> int:
 
 
 def _add_common_xz_opts(p: argparse.ArgumentParser) -> None:
-    p.add_argument("paths", nargs="*", default=["."], help="File(s) and/or director(y/ies) to process (default: current directory, recursive)")
+    p.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="File(s) and/or director(y/ies) to process (default: current directory, recursive)",
+    )
     p.add_argument("--sequential", action="store_true", help="Disable multiprocessing (run in-process)")
     p.add_argument("--keep-orig", action="store_true", help="Keep original files after processing")
-    p.add_argument("--exclude", nargs="+", default=[], metavar="PAT", help="Skip paths containing any of these substrings")
+    p.add_argument(
+        "--exclude", nargs="+", default=[], metavar="PAT", help="Skip paths containing any of these substrings"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -901,28 +1184,72 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Unified compression / decompression CLI.")
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("compress", help="Recursively compress files to .xz")
-    sub_0.add_argument("--preset", type=int, choices=range(10), default=DEFAULT_PRESET, help=f"xz preset 0-9 (default: {DEFAULT_PRESET})")
-    sub_0.add_argument("--threads", type=int, default=DEFAULT_THREADS, help=f"Threads per compression job (default: {DEFAULT_THREADS})")
-    sub_0.add_argument("--backend", choices=["auto", "lzma_mt", "lzmamt", "lzma"], default="auto", help="Compression backend (default: auto)")
-    sub_0.add_argument("-e", "--extensions", action="append", default=None, help="Only compress files with these extensions")
-    sub_0.add_argument("--no-skip-compressed", action="store_true", default=False, help="Do not skip already-compressed extensions")
-    sub_0.add_argument("--tar-subdirs", action="store_true", default=False, help="Tar top-level subdirs first, then compress")
-    sub_0.add_argument("--auto-tar-dirs", action="store_true", default=False, help="(xzer.py) Same as --tar-subdirs but only top-level files are subsequently compressed")
+    sub_0.add_argument(
+        "--preset",
+        type=int,
+        choices=range(10),
+        default=DEFAULT_PRESET,
+        help=f"xz preset 0-9 (default: {DEFAULT_PRESET})",
+    )
+    sub_0.add_argument(
+        "--threads", type=int, default=DEFAULT_THREADS, help=f"Threads per compression job (default: {DEFAULT_THREADS})"
+    )
+    sub_0.add_argument(
+        "--backend",
+        choices=["auto", "lzma_mt", "lzmamt", "lzma"],
+        default="auto",
+        help="Compression backend (default: auto)",
+    )
+    sub_0.add_argument(
+        "-e", "--extensions", action="append", default=None, help="Only compress files with these extensions"
+    )
+    sub_0.add_argument(
+        "--no-skip-compressed", action="store_true", default=False, help="Do not skip already-compressed extensions"
+    )
+    sub_0.add_argument(
+        "--tar-subdirs", action="store_true", default=False, help="Tar top-level subdirs first, then compress"
+    )
+    sub_0.add_argument(
+        "--auto-tar-dirs",
+        action="store_true",
+        default=False,
+        help="(xzer.py) Same as --tar-subdirs but only top-level files are subsequently compressed",
+    )
     sub_0.add_argument("--dry-run", action="store_true", default=False, help="Show what would be done; modify nothing")
     sub_0.add_argument("--verbose", action="store_true", default=False, help="Print per-file results")
     sub_0.add_argument("--no-size-stats", action="store_true", default=False, help="Skip the size summary at the end")
-    sub_0.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE, help=f"Chunk size for large files (default: {DEFAULT_CHUNK_SIZE})")
+    sub_0.add_argument(
+        "--chunk-size",
+        type=int,
+        default=DEFAULT_CHUNK_SIZE,
+        help=f"Chunk size for large files (default: {DEFAULT_CHUNK_SIZE})",
+    )
     _add_common_xz_opts(sub_0)
     sub_0.set_defaults(func=cmd_compress)
     sub_1 = subparsers.add_parser("decompress", help="Recursively decompress .xz files")
-    sub_1.add_argument("--handle-tar-xz", action="store_true", default=False, help="Extract `*.tar.xz` files into directories")
+    sub_1.add_argument(
+        "--handle-tar-xz", action="store_true", default=False, help="Extract `*.tar.xz` files into directories"
+    )
     _add_common_xz_opts(sub_1)
     sub_1.set_defaults(func=cmd_decompress)
     sub_2 = subparsers.add_parser("tar-dirs", help="Pack each top-level subdirectory into .tar.xz")
-    sub_2.add_argument("paths", nargs="*", default=["."], help="Director(y/ies) containing the subdirectories (default: current directory)")
-    sub_2.add_argument("--preset", type=int, choices=range(10), default=DEFAULT_PRESET, help=f"xz preset 0-9 (default: {DEFAULT_PRESET})")
+    sub_2.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="Director(y/ies) containing the subdirectories (default: current directory)",
+    )
+    sub_2.add_argument(
+        "--preset",
+        type=int,
+        choices=range(10),
+        default=DEFAULT_PRESET,
+        help=f"xz preset 0-9 (default: {DEFAULT_PRESET})",
+    )
     sub_2.add_argument("--keep-orig", action="store_true", default=False, help="Keep the source subdirectory")
-    sub_2.add_argument("--no-verify", action="store_true", default=False, help="Skip archive verification (faster, riskier)")
+    sub_2.add_argument(
+        "--no-verify", action="store_true", default=False, help="Skip archive verification (faster, riskier)"
+    )
     sub_2.set_defaults(func=cmd_tar_dirs)
     sub_3 = subparsers.add_parser("archive-cwd", help="Archive cwd to ../<cwd>.tar.xz and delete it")
     sub_3.set_defaults(func=cmd_archive_cwd)
@@ -930,14 +1257,27 @@ def build_parser() -> argparse.ArgumentParser:
     sub_4.add_argument("paths", nargs="*", help="Files / directories (default: cwd recursively)")
     sub_4.add_argument("-d", "--decompress", action="store_true", default=False, help="Decompress mode")
     sub_4.add_argument("-k", "--keep", action="store_true", default=False, help="Keep originals after processing")
-    sub_4.add_argument("--output-dir", default=None, help="Write outputs into this directory (compress_pylzma.py behaviour)")
-    sub_4.add_argument("--tar-subdirs", action="store_true", default=False, help="(Accepted for parity; directories are always tarred)")
+    sub_4.add_argument(
+        "--output-dir", default=None, help="Write outputs into this directory (compress_pylzma.py behaviour)"
+    )
+    sub_4.add_argument(
+        "--tar-subdirs", action="store_true", default=False, help="(Accepted for parity; directories are always tarred)"
+    )
     sub_4.set_defaults(func=cmd_7z)
     sub_5 = subparsers.add_parser("lzma-chunk", help="pylzma chunked .lzma codec (max compression)")
-    sub_5.add_argument("paths", nargs="*", default=["."], help="File(s) and/or director(y/ies) (default: current directory, recursive)")
-    sub_5.add_argument("-c", "--compress", action=argparse.BooleanOptionalAction, default=True, help="Compress (default)")
+    sub_5.add_argument(
+        "paths", nargs="*", default=["."], help="File(s) and/or director(y/ies) (default: current directory, recursive)"
+    )
+    sub_5.add_argument(
+        "-c", "--compress", action=argparse.BooleanOptionalAction, default=True, help="Compress (default)"
+    )
     sub_5.add_argument("-d", "--decompress", action="store_true", default=False, help="Decompress .lzma files")
-    sub_5.add_argument("--chunk-size", type=int, default=DEFAULT_PYLZMA_CHUNK, help=f"Chunk size in bytes (default: {DEFAULT_PYLZMA_CHUNK})")
+    sub_5.add_argument(
+        "--chunk-size",
+        type=int,
+        default=DEFAULT_PYLZMA_CHUNK,
+        help=f"Chunk size in bytes (default: {DEFAULT_PYLZMA_CHUNK})",
+    )
     sub_5.add_argument("--keep-orig", action="store_true", default=False, help="Keep original files after processing")
     sub_5.set_defaults(func=cmd_lzma_chunk)
     return parser

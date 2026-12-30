@@ -7,8 +7,10 @@ OCR CLI
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 import contextlib
 import ctypes
+from fnmatch import translate
 from html.parser import HTMLParser
 from io import BytesIO
 import locale
@@ -24,16 +26,108 @@ from typing import TYPE_CHECKING, Any, TextIO
 import xml.dom.minidom
 
 from loguru import logger
+from PIL import Image
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 VERSION: tuple[int, int, int] = (0, 8, 5)
 __version__: str = "0.8.5"
@@ -92,7 +186,11 @@ class Box:
 
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocrx_word")
-        span_tag.setAttribute("title", "bbox %d %d %d %d; x_wconf %d" % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1], self.confidence))
+        span_tag.setAttribute(
+            "title",
+            "bbox %d %d %d %d; x_wconf %d"
+            % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1], self.confidence),
+        )
         txt = xml.dom.minidom.Text()
         txt.data = self.content
         span_tag.appendChild(txt)
@@ -106,7 +204,12 @@ class Box:
         other_pos = getattr(other, "position", None)
         if other is None or other_pos is None:
             return -1
-        for x, y in ((self.position[0][1], other_pos[0][1]), (self.position[1][1], other_pos[1][1]), (self.position[0][0], other_pos[0][0]), (self.position[1][0], other_pos[1][0])):
+        for x, y in (
+            (self.position[0][1], other_pos[0][1]),
+            (self.position[1][1], other_pos[1][1]),
+            (self.position[0][0], other_pos[0][0]),
+            (self.position[1][0], other_pos[1][0]),
+        ):
             if x < y:
                 return -1
             elif x > y:
@@ -165,7 +268,10 @@ class LineBox:
 
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocr_line")
-        span_tag.setAttribute("title", "bbox %d %d %d %d" % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1]))
+        span_tag.setAttribute(
+            "title",
+            "bbox %d %d %d %d" % (self.position[0][0], self.position[0][1], self.position[1][0], self.position[1][1]),
+        )
         for box_idx, box in enumerate(self.word_boxes):
             if box_idx:
                 space = xml.dom.minidom.Text()
@@ -178,7 +284,9 @@ class LineBox:
         "Return the object's display string."
         txt = "[\n"
         for box in self.word_boxes:
-            txt += (f"  {box.content} {box.position[0][0]} {box.position[0][1]} {box.position[1][0]} {box.position[1][1]}\n")
+            txt += (
+                f"  {box.content} {box.position[0][0]} {box.position[0][1]} {box.position[1][0]} {box.position[1][1]}\n"
+            )
         return f"{txt}] {self.position[0][0]} {self.position[0][1]} {self.position[1][0]} {self.position[1][1]}"
 
     def __repr__(self) -> str:
@@ -193,7 +301,12 @@ class LineBox:
         other_pos = getattr(other, "position", None)
         if other is None or other_pos is None:
             return -1
-        for x, y in ((self.position[0][1], other_pos[0][1]), (self.position[1][1], other_pos[1][1]), (self.position[0][0], other_pos[0][0]), (self.position[1][0], other_pos[1][0])):
+        for x, y in (
+            (self.position[0][1], other_pos[0][1]),
+            (self.position[1][1], other_pos[1][1]),
+            (self.position[0][0], other_pos[0][0]),
+            (self.position[1][0], other_pos[1][0]),
+        ):
             if x < y:
                 return -1
             elif x > y:
@@ -273,12 +386,22 @@ class BaseBuilder:
 
 
 class TextBuilder(BaseBuilder):
-    def __init__(self, tesseract_layout: int = 3, cuneiform_dotmatrix: bool = False, cuneiform_fax: bool = False, cuneiform_singlecolumn: bool = False) -> None:
+    def __init__(
+        self,
+        tesseract_layout: int = 3,
+        cuneiform_dotmatrix: bool = False,
+        cuneiform_fax: bool = False,
+        cuneiform_singlecolumn: bool = False,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         tess_flags = [psm_parameter(), str(tesseract_layout)]
         file_ext = ["txt"]
         cun_args = ["-f", "text"]
-        for par, arg in [(cuneiform_dotmatrix, "--dotmatrix"), (cuneiform_fax, "--fax"), (cuneiform_singlecolumn, "--singlecolumn")]:
+        for par, arg in [
+            (cuneiform_dotmatrix, "--dotmatrix"),
+            (cuneiform_fax, "--fax"),
+            (cuneiform_singlecolumn, "--singlecolumn"),
+        ]:
             if par:
                 cun_args.append(arg)
         super().__init__(file_ext, tess_flags, [], cun_args)
@@ -551,7 +674,10 @@ class LineBoxBuilder(BaseBuilder):
 
     def read_file(self, file_descriptor: TextIO):
         "Read file."
-        parsers = [(_WordHTMLParser(), lambda parser : parser.lines), (_LineHTMLParser(), lambda parser : [LineBox([box], box.position) for box in parser.boxes])]
+        parsers = [
+            (_WordHTMLParser(), lambda parser: parser.lines),
+            (_LineHTMLParser(), lambda parser: [LineBox([box], box.position) for box in parser.boxes]),
+        ]
         html_str = file_descriptor.read()
         for parser, convertion in parsers:
             parser.feed(html_str)
@@ -678,7 +804,9 @@ def psm_parameter() -> str:
         version = tess_get_version()
         return "--psm" if version[0] > 3 else "-psm"
     except Exception as exc:
-        logger.opt(exception=exc).warning("psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'")
+        logger.opt(exception=exc).warning(
+            "psm_parameter(): failed to get Tesseract version. Assuming Tesseract >= 4 --> using option '--psm'"
+        )
         return "--psm"
 
 
@@ -703,7 +831,16 @@ def tess_detect_orientation(image: Any, lang: str | None = None) -> dict:
         if image.mode != "RGB":
             image = image.convert("RGB")
         image.save(Path(tmpdir).joinpath("input.bmp"))
-        proc = subprocess.Popen(command, stdin=subprocess.PIPE, shell=False, startupinfo=g_subprocess_startup_info, creationflags=g_creation_flags, cwd=tmpdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            shell=False,
+            startupinfo=g_subprocess_startup_info,
+            creationflags=g_creation_flags,
+            cwd=tmpdir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
         with proc:
             assert proc.stdin is not None
             assert proc.stdout is not None
@@ -732,7 +869,14 @@ def tess_get_available_builders() -> list:
     return [LineBoxBuilder, TextBuilder, WordBoxBuilder, CharBoxBuilder, DigitBuilder, DigitLineBoxBuilder]
 
 
-def tess_run_tesseract(input_filename: Any, output_filename_base: Any, cwd: str | Path | None = None, lang: str | None = None, flags: list[str] | None = None, configs: list[str] | None = None) -> tuple:
+def tess_run_tesseract(
+    input_filename: Any,
+    output_filename_base: Any,
+    cwd: str | Path | None = None,
+    lang: str | None = None,
+    flags: list[str] | None = None,
+    configs: list[str] | None = None,
+) -> tuple:
 
     _set_environment()
     command = [TESSERACT_CMD, input_filename, output_filename_base]
@@ -742,7 +886,14 @@ def tess_run_tesseract(input_filename: Any, output_filename_base: Any, cwd: str 
         command += flags
     if configs is not None:
         command += configs
-    proc = subprocess.Popen(command, cwd=cwd, startupinfo=g_subprocess_startup_info, creationflags=g_creation_flags, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(
+        command,
+        cwd=cwd,
+        startupinfo=g_subprocess_startup_info,
+        creationflags=g_creation_flags,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
     with proc:
         assert proc.stdout is not None
         errors = proc.stdout.read()
@@ -786,7 +937,14 @@ def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuild
         if image.mode != "RGB":
             image = image.convert("RGB")
         image.save(Path(tmpdir).joinpath("input.bmp"))
-        status, errors = tess_run_tesseract("input.bmp", "output", cwd=tmpdir, lang=lang, flags=builder.tesseract_flags, configs=builder.tesseract_configs)
+        status, errors = tess_run_tesseract(
+            "input.bmp",
+            "output",
+            cwd=tmpdir,
+            lang=lang,
+            flags=builder.tesseract_flags,
+            configs=builder.tesseract_configs,
+        )
         if status:
             raise TesseractError(status, errors)
         tested_files = []
@@ -813,7 +971,13 @@ def tess_is_available() -> bool:
 def tess_get_available_languages() -> list:
 
     _set_environment()
-    proc = subprocess.Popen([TESSERACT_CMD, "--list-langs"], startupinfo=g_subprocess_startup_info, creationflags=g_creation_flags, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(
+        [TESSERACT_CMD, "--list-langs"],
+        startupinfo=g_subprocess_startup_info,
+        creationflags=g_creation_flags,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
     with proc:
         assert proc.stdout is not None
         langs = proc.stdout.read().decode("utf-8").splitlines(False)
@@ -830,7 +994,12 @@ def tess_get_version(set_env: bool = True) -> tuple[int, int, int]:
         return g_version
     if set_env:
         _set_environment()
-    proc = subprocess.Popen([TESSERACT_CMD, "-v"], startupinfo=g_subprocess_startup_info, creationflags=g_creation_flags, stdout=subprocess.PIPE)
+    proc = subprocess.Popen(
+        [TESSERACT_CMD, "-v"],
+        startupinfo=g_subprocess_startup_info,
+        creationflags=g_creation_flags,
+        stdout=subprocess.PIPE,
+    )
     with proc:
         assert proc.stdout is not None
         ver_string = proc.stdout.read().decode("utf-8")
@@ -866,9 +1035,25 @@ if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     else:
         TESSDATA_PREFIX = Path(tessdata).joinpath("tessdata")
 if sys.platform[:3] == "win":
-    libnames += ["../vs2010/DLL_Release/libtesseract302.dll", "libtesseract305.dll", "libtesseract304.dll", "libtesseract303.dll", "libtesseract302.dll", "libtesseract400.dll", "libtesseract.dll", "C:\\Program Files (x86)\\Tesseract-OCR\\libtesseract-4.dll", "C:\\Program Files (x86)\\Tesseract-OCR\\libtesseract-3.dll"]
+    libnames += [
+        "../vs2010/DLL_Release/libtesseract302.dll",
+        "libtesseract305.dll",
+        "libtesseract304.dll",
+        "libtesseract303.dll",
+        "libtesseract302.dll",
+        "libtesseract400.dll",
+        "libtesseract.dll",
+        "C:\\Program Files (x86)\\Tesseract-OCR\\libtesseract-4.dll",
+        "C:\\Program Files (x86)\\Tesseract-OCR\\libtesseract-3.dll",
+    ]
 else:
-    libnames += ["libtesseract.so.5", "libtesseract.so.4", "libtesseract.so.3", "libtesseract.5.dylib", "libtesseract.4.dylib"]
+    libnames += [
+        "libtesseract.so.5",
+        "libtesseract.so.4",
+        "libtesseract.so.3",
+        "libtesseract.5.dylib",
+        "libtesseract.4.dylib",
+    ]
 g_libtesseract = None
 lib_load_errors: list[Any] = []
 for libname in libnames:
@@ -934,7 +1119,16 @@ class PolyBlockType:
 
 
 class OSResults(ctypes.Structure):
-    _fields_ = [("orientations", ctypes.c_float * 4), ("scripts_na", ctypes.c_float * 4 * (116 + 1 + 2 + 1)), ("unicharset", ctypes.c_void_p), ("best_orientation_id", ctypes.c_int), ("best_script_id", ctypes.c_int), ("best_sconfidence", ctypes.c_float), ("best_oconfidence", ctypes.c_float), ("padding", ctypes.c_char * 512)]
+    _fields_ = [
+        ("orientations", ctypes.c_float * 4),
+        ("scripts_na", ctypes.c_float * 4 * (116 + 1 + 2 + 1)),
+        ("unicharset", ctypes.c_void_p),
+        ("best_orientation_id", ctypes.c_int),
+        ("best_script_id", ctypes.c_int),
+        ("best_sconfidence", ctypes.c_float),
+        ("best_oconfidence", ctypes.c_float),
+        ("padding", ctypes.c_char * 512),
+    ]
 
 
 if g_libtesseract:
@@ -946,7 +1140,14 @@ if g_libtesseract:
     g_libtesseract.TessBaseAPIDelete.restype = None
     g_libtesseract.TessBaseAPIGetDatapath.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessBaseAPIGetDatapath.restype = ctypes.POINTER(ctypes.c_char)
-    g_libtesseract.TessBaseAPIInit1.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_char_p), ctypes.c_int]
+    g_libtesseract.TessBaseAPIInit1.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_char_p),
+        ctypes.c_int,
+    ]
     g_libtesseract.TessBaseAPIInit1.restype = ctypes.c_int
     g_libtesseract.TessBaseAPIInit3.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
     g_libtesseract.TessBaseAPIInit3.restype = ctypes.c_int
@@ -960,7 +1161,14 @@ if g_libtesseract:
     g_libtesseract.TessBaseAPISetPageSegMode.restype = None
     g_libtesseract.TessBaseAPIInitForAnalysePage.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessBaseAPIInitForAnalysePage.restype = None
-    g_libtesseract.TessBaseAPISetImage.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_char), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    g_libtesseract.TessBaseAPISetImage.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_char),
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+    ]
     g_libtesseract.TessBaseAPISetImage.restype = None
     g_libtesseract.TessResultRendererAddImage.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     g_libtesseract.TessResultRendererAddImage.restype = ctypes.c_bool
@@ -982,7 +1190,13 @@ if g_libtesseract:
     g_libtesseract.TessBaseAPIGetUTF8Text.restype = ctypes.c_void_p
     g_libtesseract.TessPageIteratorDelete.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessPageIteratorDelete.restype = None
-    g_libtesseract.TessPageIteratorOrientation.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_float)]
+    g_libtesseract.TessPageIteratorOrientation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_float),
+    ]
     g_libtesseract.TessPageIteratorOrientation.restype = None
     g_libtesseract.TessPageIteratorNext.argtypes = [ctypes.c_void_p, ctypes.c_int]
     g_libtesseract.TessPageIteratorNext.restype = ctypes.c_bool
@@ -992,7 +1206,14 @@ if g_libtesseract:
     g_libtesseract.TessPageIteratorIsAtFinalElement.restype = ctypes.c_bool
     g_libtesseract.TessPageIteratorBlockType.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessPageIteratorBlockType.restype = ctypes.c_int
-    g_libtesseract.TessPageIteratorBoundingBox.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+    g_libtesseract.TessPageIteratorBoundingBox.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+    ]
     g_libtesseract.TessPageIteratorBoundingBox.restype = ctypes.c_bool
     g_libtesseract.TessResultIteratorGetPageIterator.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessResultIteratorGetPageIterator.restype = ctypes.c_void_p
@@ -1003,7 +1224,13 @@ if g_libtesseract:
     g_libtesseract.TessDeleteText.argtypes = [ctypes.c_void_p]
     g_libtesseract.TessDeleteText.restype = None
     if hasattr(g_libtesseract, "TessBaseAPIDetectOrientationScript"):
-        g_libtesseract.TessBaseAPIDetectOrientationScript.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_float)]
+        g_libtesseract.TessBaseAPIDetectOrientationScript.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(ctypes.c_char_p),
+            ctypes.POINTER(ctypes.c_float),
+        ]
         g_libtesseract.TessBaseAPIDetectOrientationScript.restype = ctypes.c_bool
     else:
         g_libtesseract.TessBaseAPIDetectOS.argtypes = [ctypes.c_void_p, ctypes.POINTER(OSResults)]
@@ -1080,7 +1307,14 @@ def raw_set_image(handle: Any, image: Any) -> None:
     image = image.convert("RGB")
     image.load()
     imgdata = image.tobytes("raw", "RGB")
-    g_libtesseract.TessBaseAPISetImage(ctypes.c_void_p(handle), imgdata, ctypes.c_int(image.width), ctypes.c_int(image.height), ctypes.c_int(3), ctypes.c_int(image.width * 3))
+    g_libtesseract.TessBaseAPISetImage(
+        ctypes.c_void_p(handle),
+        imgdata,
+        ctypes.c_int(image.width),
+        ctypes.c_int(image.height),
+        ctypes.c_int(3),
+        ctypes.c_int(image.width * 3),
+    )
     dpi = image.info.get("dpi", [DPI_DEFAULT])[0]
     g_libtesseract.TessBaseAPISetSourceResolution(ctypes.c_void_p(handle), dpi)
 
@@ -1135,7 +1369,14 @@ def raw_page_iterator_bounding_box(iterator: Any, level: int) -> tuple:
     top = ctypes.c_int(0)
     right = ctypes.c_int(0)
     bottom = ctypes.c_int(0)
-    r = g_libtesseract.TessPageIteratorBoundingBox(ctypes.c_void_p(iterator), level, ctypes.pointer(left), ctypes.pointer(top), ctypes.pointer(right), ctypes.pointer(bottom))
+    r = g_libtesseract.TessPageIteratorBoundingBox(
+        ctypes.c_void_p(iterator),
+        level,
+        ctypes.pointer(left),
+        ctypes.pointer(top),
+        ctypes.pointer(right),
+        ctypes.pointer(bottom),
+    )
     if not r:
         return (False, (0, 0, 0, 0))
     return (True, (left.value, top.value, right.value, bottom.value))
@@ -1147,8 +1388,19 @@ def raw_page_iterator_orientation(iterator: Any) -> dict:
     writing_direction = ctypes.c_int(0)
     textline_order = ctypes.c_int(0)
     deskew_angle = ctypes.c_float(0.0)
-    g_libtesseract.TessPageIteratorOrientation(ctypes.c_void_p(iterator), ctypes.pointer(orientation), ctypes.pointer(writing_direction), ctypes.pointer(textline_order), ctypes.pointer(deskew_angle))
-    return {"orientation": orientation.value, "writing_direction": writing_direction.value, "textline_order": textline_order.value, "deskew_angle": deskew_angle.value}
+    g_libtesseract.TessPageIteratorOrientation(
+        ctypes.c_void_p(iterator),
+        ctypes.pointer(orientation),
+        ctypes.pointer(writing_direction),
+        ctypes.pointer(textline_order),
+        ctypes.pointer(deskew_angle),
+    )
+    return {
+        "orientation": orientation.value,
+        "writing_direction": writing_direction.value,
+        "textline_order": textline_order.value,
+        "deskew_angle": deskew_angle.value,
+    }
 
 
 def raw_get_iterator(handle: Any):
@@ -1185,7 +1437,9 @@ def raw_detect_os(handle: Any) -> dict:
     if hasattr(g_libtesseract, "TessBaseAPIDetectOrientationScript"):
         orientation_deg = ctypes.c_int(0)
         orientation_confidence = ctypes.c_float(0.0)
-        r = g_libtesseract.TessBaseAPIDetectOrientationScript(ctypes.c_void_p(handle), ctypes.byref(orientation_deg), ctypes.byref(orientation_confidence), None, None)
+        r = g_libtesseract.TessBaseAPIDetectOrientationScript(
+            ctypes.c_void_p(handle), ctypes.byref(orientation_deg), ctypes.byref(orientation_confidence), None, None
+        )
         if not r:
             msg = "detect_orientation failed"
             raise TesseractError(msg, "TessBaseAPIDetectOrientationScript() failed")
@@ -1239,7 +1493,12 @@ def libtess_detect_orientation(image: Any, lang: str | None = None) -> dict:
         if os_result["confidence"] <= 0:
             msg = "no script"
             raise TesseractError(msg, "no script detected")
-        orientation = {Orientation.PAGE_UP: 0, Orientation.PAGE_RIGHT: 90, Orientation.PAGE_DOWN: 180, Orientation.PAGE_LEFT: 270}[os_result["orientation"]]
+        orientation = {
+            Orientation.PAGE_UP: 0,
+            Orientation.PAGE_RIGHT: 90,
+            Orientation.PAGE_DOWN: 180,
+            Orientation.PAGE_LEFT: 270,
+        }[os_result["orientation"]]
         return {"angle": orientation, "confidence": os_result["confidence"]}
     finally:
         raw_cleanup(handle)
@@ -1301,8 +1560,12 @@ def libtess_image_to_string(image: Any, lang: str | None = None, builder: BaseBu
     return builder.get_output()
 
 
-def libtess_image_to_pdf(image: Any, output_file: Path, lang: str | None = None, input_file: str = "stdin", textonly: bool = False) -> None:
-    LibtesseractPdfBuilder().set_lang(lang).set_output_file(output_file).set_text_only(textonly).add_image(image).build()
+def libtess_image_to_pdf(
+    image: Any, output_file: Path, lang: str | None = None, input_file: str = "stdin", textonly: bool = False
+) -> None:
+    LibtesseractPdfBuilder().set_lang(lang).set_output_file(output_file).set_text_only(textonly).add_image(
+        image
+    ).build()
 
 
 class LibtesseractPdfBuilder:
@@ -1489,9 +1752,39 @@ def cun_get_version() -> tuple[int, int, int] | None:
     return None
 
 
-tesseract_ns = SimpleNamespace(can_detect_orientation=tess_can_detect_orientation, detect_orientation=tess_detect_orientation, get_available_builders=tess_get_available_builders, get_available_languages=tess_get_available_languages, get_name=tess_get_name, get_version=tess_get_version, image_to_string=tess_image_to_string, is_available=tess_is_available, TesseractError=TesseractError)
-libtesseract_ns = SimpleNamespace(can_detect_orientation=libtess_can_detect_orientation, detect_orientation=libtess_detect_orientation, get_available_builders=libtess_get_available_builders, get_available_languages=libtess_get_available_languages, get_name=libtess_get_name, get_version=libtess_get_version, image_to_string=libtess_image_to_string, image_to_pdf=libtess_image_to_pdf, is_available=libtess_is_available, TesseractError=TesseractError)
-cuneiform_ns = SimpleNamespace(can_detect_orientation=cun_can_detect_orientation, get_available_builders=cun_get_available_builders, get_available_languages=cun_get_available_languages, get_name=cun_get_name, get_version=cun_get_version, image_to_string=cun_image_to_string, is_available=cun_is_available, CuneiformError=CuneiformError)
+tesseract_ns = SimpleNamespace(
+    can_detect_orientation=tess_can_detect_orientation,
+    detect_orientation=tess_detect_orientation,
+    get_available_builders=tess_get_available_builders,
+    get_available_languages=tess_get_available_languages,
+    get_name=tess_get_name,
+    get_version=tess_get_version,
+    image_to_string=tess_image_to_string,
+    is_available=tess_is_available,
+    TesseractError=TesseractError,
+)
+libtesseract_ns = SimpleNamespace(
+    can_detect_orientation=libtess_can_detect_orientation,
+    detect_orientation=libtess_detect_orientation,
+    get_available_builders=libtess_get_available_builders,
+    get_available_languages=libtess_get_available_languages,
+    get_name=libtess_get_name,
+    get_version=libtess_get_version,
+    image_to_string=libtess_image_to_string,
+    image_to_pdf=libtess_image_to_pdf,
+    is_available=libtess_is_available,
+    TesseractError=TesseractError,
+)
+cuneiform_ns = SimpleNamespace(
+    can_detect_orientation=cun_can_detect_orientation,
+    get_available_builders=cun_get_available_builders,
+    get_available_languages=cun_get_available_languages,
+    get_name=cun_get_name,
+    get_version=cun_get_version,
+    image_to_string=cun_image_to_string,
+    is_available=cun_is_available,
+    CuneiformError=CuneiformError,
+)
 TOOLS: list[Any] = [tesseract_ns, libtesseract_ns, cuneiform_ns]
 
 
@@ -1500,11 +1793,32 @@ def get_available_tools() -> list:
     return [tool for tool in TOOLS if tool.is_available()]
 
 
-_BUILDERS: dict[str, Any] = {"text": TextBuilder, "digit": DigitBuilder, "word": WordBoxBuilder, "line": LineBoxBuilder, "digit_line": DigitLineBoxBuilder, "char": CharBoxBuilder}
+_BUILDERS: dict[str, Any] = {
+    "text": TextBuilder,
+    "digit": DigitBuilder,
+    "word": WordBoxBuilder,
+    "line": LineBoxBuilder,
+    "digit_line": DigitLineBoxBuilder,
+    "char": CharBoxBuilder,
+}
 _TOOLS_BY_NAME: dict[str, Any] = {"tesseract": tesseract_ns, "libtesseract": libtesseract_ns, "cuneiform": cuneiform_ns}
 
 
-_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".jpe", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".pnm", ".ppm", ".pgm", ".pbm"}
+_IMAGE_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".jpe",
+    ".bmp",
+    ".gif",
+    ".tif",
+    ".tiff",
+    ".webp",
+    ".pnm",
+    ".ppm",
+    ".pgm",
+    ".pbm",
+}
 
 
 def _collect_images(paths: list[str]) -> list[Path]:
@@ -1514,7 +1828,11 @@ def _collect_images(paths: list[str]) -> list[Path]:
     for raw in paths:
         path = Path(raw)
         if path.is_dir():
-            candidates: list[Path] = [p for p in sorted(path.rglob("*")) if p.is_file() and p.suffix.lower() in _IMAGE_EXTS]
+            candidates: list[Path] = [
+                p
+                for p in sorted(_scandir_glob(path, "*", recursive=True))
+                if p.is_file() and p.suffix.lower() in _IMAGE_EXTS
+            ]
         elif path.is_file():
             candidates = [path]
         else:
@@ -1530,7 +1848,7 @@ def _collect_images(paths: list[str]) -> list[Path]:
 
 def _load_image(path: str | Path) -> Any:
     try:
-        from PIL import Image
+        pass
     except ImportError:
         msg = "Pillow is required: pip install Pillow"
         raise SystemExit(msg)
@@ -1607,7 +1925,13 @@ def _cmd_ocr(args: argparse.Namespace) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="OCR CLI")
-    parser.add_argument("-v", "--version", action="version", version="pyocr " + __version__, help="show program's version number and exit")
+    parser.add_argument(
+        "-v",
+        "--version",
+        action="version",
+        version="pyocr " + __version__,
+        help="show program's version number and exit",
+    )
     subparsers = parser.add_subparsers(dest="command")
     sub_0 = subparsers.add_parser("tools", help="list OCR tools")
     sub_0.set_defaults(func=_cmd_tools)
@@ -1615,15 +1939,25 @@ def _build_parser() -> argparse.ArgumentParser:
     sub_1.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_1.set_defaults(func=_cmd_langs)
     sub_2 = subparsers.add_parser("orientation", help="detect image orientation")
-    sub_2.add_argument("paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)")
+    sub_2.add_argument(
+        "paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)"
+    )
     sub_2.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_2.add_argument("-l", "--lang", default=None)
     sub_2.set_defaults(func=_cmd_orientation)
     sub_3 = subparsers.add_parser("ocr", help="run OCR on image file(s)")
-    sub_3.add_argument("paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)")
+    sub_3.add_argument(
+        "paths", nargs="*", metavar="PATH", help="image files or directories (default: current directory, recursive)"
+    )
     sub_3.add_argument("-t", "--tool", choices=list(_TOOLS_BY_NAME), default="tesseract")
     sub_3.add_argument("-l", "--lang", default=None)
-    sub_3.add_argument("-b", "--builder", choices=list(_BUILDERS), default="text", help="output builder: text, digit, word, line, digit_line, char")
+    sub_3.add_argument(
+        "-b",
+        "--builder",
+        choices=list(_BUILDERS),
+        default="text",
+        help="output builder: text, digit, word, line, digit_line, char",
+    )
     sub_3.set_defaults(func=_cmd_ocr)
     return parser
 

@@ -32,8 +32,10 @@ import argparse
 import ast
 import base64
 import builtins
+from collections.abc import Iterator
 import configparser
 from dataclasses import dataclass, field
+from fnmatch import translate
 import json
 import os
 from pathlib import Path
@@ -45,7 +47,94 @@ import tokenize
 from typing import Any, Callable, Iterable, Sequence
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     import tomllib
@@ -55,7 +144,24 @@ except ImportError:  # pragma: no cover
 __version__: str = "1.0.0"
 STDLIB = frozenset(getattr(sys, "stdlib_module_names", ()))
 BUILTINS = frozenset(dir(builtins))
-SKIP_DIRS: set[str] = {"__pycache__", ".git", ".hg", ".svn", ".tox", ".nox", ".venv", "venv", "env", "build", "dist", "node_modules", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".eggs"}
+SKIP_DIRS: set[str] = {
+    "__pycache__",
+    ".git",
+    ".hg",
+    ".svn",
+    ".tox",
+    ".nox",
+    ".venv",
+    "venv",
+    "env",
+    "build",
+    "dist",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".eggs",
+}
 TEST_DIRS: set[str] = {"tests", "test"}
 
 
@@ -84,13 +190,15 @@ def discover(root: Path, exclude_tests: bool, warn: Any) -> tuple[dict[str, Mod]
     pkg = root.name
     mods: dict[str, Mod] = {}
     data: dict[str, bytes] = {}
-    for p in sorted(root.rglob("*")):
+    for p in sorted(_scandir_glob(root, "*", recursive=True)):
         if not p.is_file() or p.is_symlink():
             continue
         parts = p.relative_to(root).parts
         if any(d in SKIP_DIRS or d.endswith((".egg-info", ".dist-info")) or d.startswith(".") for d in parts[:-1]):
             continue
-        if exclude_tests and (any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or p.name == "conftest.py"):
+        if exclude_tests and (
+            any(d in TEST_DIRS for d in parts[:-1]) or p.name.startswith("test_") or p.name == "conftest.py"
+        ):
             continue
         if p.suffix in (".pyc", ".pyo", ".pyi") or p.name.startswith(".") or p.name == "py.typed":
             continue
@@ -390,7 +498,9 @@ class Rewriter(ast.NodeTransformer):
             return ast.copy_location(ast.Constant(self.mk), node)
         if n == "__file__":
             if C.data:
-                return ast.copy_location(ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []), node)
+                return ast.copy_location(
+                    ast.Call(name_node("_module_file"), [ast.Constant(C.mods[self.mk].rel)], []), node
+                )
             C.warn_once(f"{self.mk}: uses __file__, which now points at the consolidated file (try --bundle)")
             return node
         res = C.resolve(self.mk, n)
@@ -658,7 +768,21 @@ class Flattener:
     def allocate(self) -> None:
         order = [self.root] + [k for k in sorted(self.mods) if k != self.root]
         self.owner = {"sys": ("mod", "sys"), "types": ("mod", "types")}
-        self.used = set(self.owner) | {"_LazyModule", "get_resource", "list_resources", "resource_path", "_module_file", "_materialize", "_RES_TEXT", "_RES_BIN", "_ROOT_CHILDREN", "_NS_ALL", "_res_dir", "_b64", "_os"}
+        self.used = set(self.owner) | {
+            "_LazyModule",
+            "get_resource",
+            "list_resources",
+            "resource_path",
+            "_module_file",
+            "_materialize",
+            "_RES_TEXT",
+            "_RES_BIN",
+            "_ROOT_CHILDREN",
+            "_NS_ALL",
+            "_res_dir",
+            "_b64",
+            "_os",
+        }
         alias_for: dict[tuple, str] = {}
         for mk in order:
             for it in self.info[mk].hoist:
@@ -916,7 +1040,28 @@ def resource_path(name):
 '''
 
     def ns_code(self) -> str:
-        lines = ["class _LazyModule(types.ModuleType):", "    def __init__(self, name, names, children, is_pkg):", "        super().__init__(name)", "        self.__dict__['_n'] = names", "        self.__dict__['_c'] = children", "        if is_pkg:", "            self.__dict__['__path__'] = []", "", "    def __getattr__(self, attr):", "        d = self.__dict__", "        if attr in d['_n']:", "            return globals()[d['_n'][attr]]", "        if attr in d['_c']:", "            return globals()[d['_c'][attr]]", "        raise AttributeError(f'module {self.__name__!r} has no attribute {attr!r}')", "", "    def __dir__(self):", "        return sorted(set(self.__dict__['_n']) | set(self.__dict__['_c']))", "", ""]
+        lines = [
+            "class _LazyModule(types.ModuleType):",
+            "    def __init__(self, name, names, children, is_pkg):",
+            "        super().__init__(name)",
+            "        self.__dict__['_n'] = names",
+            "        self.__dict__['_c'] = children",
+            "        if is_pkg:",
+            "            self.__dict__['__path__'] = []",
+            "",
+            "    def __getattr__(self, attr):",
+            "        d = self.__dict__",
+            "        if attr in d['_n']:",
+            "            return globals()[d['_n'][attr]]",
+            "        if attr in d['_c']:",
+            "            return globals()[d['_c'][attr]]",
+            "        raise AttributeError(f'module {self.__name__!r} has no attribute {attr!r}')",
+            "",
+            "    def __dir__(self):",
+            "        return sorted(set(self.__dict__['_n']) | set(self.__dict__['_c']))",
+            "",
+            "",
+        ]
         for k in sorted(self.mods):
             info = self.info[k]
             names, children = {}, {}
@@ -936,7 +1081,10 @@ def resource_path(name):
             for ck in self.mods:
                 if ck.rpartition(".")[0] == k:
                     children.setdefault(ck.rpartition(".")[2], self.ns_var[ck])
-            lines.append(f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, " f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})")
+            lines.append(
+                f"{self.ns_var[k]} = _LazyModule({k!r}, {dict(sorted(names.items()))!r}, "
+                f"{dict(sorted(children.items()))!r}, {self.mods[k].is_pkg})"
+            )
         return "\n".join(lines)
 
     def tail_code(self) -> str:
@@ -977,7 +1125,20 @@ def resource_path(name):
             out.append("\n".join(lines))
         out.append("__all__ = " + repr(exports))
         children = {ck.split(".")[1]: self.ns_var[ck] for ck in self.mods if ck.count(".") == 1}
-        out.append(f"_ROOT_CHILDREN = {children!r}\n\n\n" "def __getattr__(name):\n" "    v = _ROOT_CHILDREN.get(name)\n" "    if v is None:\n" "        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')\n" "    return globals()[v]\n\n\n" "def __dir__():\n" "    return sorted(set(globals()) | set(_ROOT_CHILDREN))\n\n\n" f"if __name__ == {self.pkg!r}:\n" "    __path__ = []\n" f"    for _k, _v in ((k, globals()[v]) for k, v in {self._ns_pairs()!r}.items() if k != {self.pkg!r}):\n" "        sys.modules.setdefault(_k, _v)")
+        out.append(
+            f"_ROOT_CHILDREN = {children!r}\n\n\n"
+            "def __getattr__(name):\n"
+            "    v = _ROOT_CHILDREN.get(name)\n"
+            "    if v is None:\n"
+            "        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')\n"
+            "    return globals()[v]\n\n\n"
+            "def __dir__():\n"
+            "    return sorted(set(globals()) | set(_ROOT_CHILDREN))\n\n\n"
+            f"if __name__ == {self.pkg!r}:\n"
+            "    __path__ = []\n"
+            f"    for _k, _v in ((k, globals()[v]) for k, v in {self._ns_pairs()!r}.items() if k != {self.pkg!r}):\n"
+            "        sys.modules.setdefault(_k, _v)"
+        )
         return "\n\n\n".join(out)
 
     def _ns_pairs(self):
@@ -1069,10 +1230,43 @@ def strip_docstrings(tree: ast.AST) -> None:
 
 # --------------------------------------------------------------------------- modernize (six, os.path)
 
-SIX_ATTR: dict[str, str] = {"text_type": "str", "binary_type": "bytes", "class_types": "type", "integer_types": "int", "string_types": "str"}
-SIX_MOVES: dict[str, str] = {"six.moves.urllib.request": "urllib.request", "six.moves.urllib.error": "urllib.error", "six.moves.urllib.parse": "urllib.parse", "six.moves.urllib.response": "urllib.response", "six.moves.urllib": "urllib", "six.moves.http_client": "http.client", "six.moves.cPickle": "pickle", "six.moves.copyreg": "copyreg", "six.moves.queue": "queue", "six.moves.range": "builtins", "six.moves.map": "builtins", "six.moves.zip": "builtins", "six.moves.input": "builtins", "six.moves": "builtins"}
+SIX_ATTR: dict[str, str] = {
+    "text_type": "str",
+    "binary_type": "bytes",
+    "class_types": "type",
+    "integer_types": "int",
+    "string_types": "str",
+}
+SIX_MOVES: dict[str, str] = {
+    "six.moves.urllib.request": "urllib.request",
+    "six.moves.urllib.error": "urllib.error",
+    "six.moves.urllib.parse": "urllib.parse",
+    "six.moves.urllib.response": "urllib.response",
+    "six.moves.urllib": "urllib",
+    "six.moves.http_client": "http.client",
+    "six.moves.cPickle": "pickle",
+    "six.moves.copyreg": "copyreg",
+    "six.moves.queue": "queue",
+    "six.moves.range": "builtins",
+    "six.moves.map": "builtins",
+    "six.moves.zip": "builtins",
+    "six.moves.input": "builtins",
+    "six.moves": "builtins",
+}
 OSP_PROP: dict[str, str] = {"dirname": "parent", "basename": "name"}
-OSP_METH: dict[str, str] = {"exists": "exists", "isdir": "is_dir", "isfile": "is_file", "islink": "is_symlink", "abspath": "resolve", "realpath": "resolve", "expanduser": "expanduser", "remove": "unlink", "unlink": "unlink", "stat": "stat", "mkdir": "mkdir"}
+OSP_METH: dict[str, str] = {
+    "exists": "exists",
+    "isdir": "is_dir",
+    "isfile": "is_file",
+    "islink": "is_symlink",
+    "abspath": "resolve",
+    "realpath": "resolve",
+    "expanduser": "expanduser",
+    "remove": "unlink",
+    "unlink": "unlink",
+    "stat": "stat",
+    "mkdir": "mkdir",
+}
 
 
 class SixImports(ast.NodeTransformer):
@@ -1120,7 +1314,9 @@ class SixUse(ast.NodeTransformer):
 class OsPath(ast.NodeTransformer):
     @staticmethod
     def _isp(n: int) -> bool:
-        return (isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "os")
+        return (
+            isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "os"
+        )
 
     @staticmethod
     def _p(a: Any):
@@ -1143,9 +1339,13 @@ class OsPath(ast.NodeTransformer):
             if m in OSP_METH:
                 return ast.Call(ast.Attribute(self._p(a[0]), OSP_METH[m], ast.Load()), [], [])
             if m == "makedirs":
-                return ast.Call(ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [], [ast.keyword("parents", ast.Constant(True))])
+                return ast.Call(
+                    ast.Attribute(self._p(a[0]), "mkdir", ast.Load()), [], [ast.keyword("parents", ast.Constant(True))]
+                )
             if m == "getsize":
-                return ast.Attribute(ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size", ast.Load())
+                return ast.Attribute(
+                    ast.Call(ast.Attribute(self._p(a[0]), "stat", ast.Load()), [], []), "st_size", ast.Load()
+                )
         return node
 
 
@@ -1311,7 +1511,9 @@ def verify(root: Path, out: Path) -> bool:
 
         def run(path: Path, *args: Any):
             env = dict(os.environ, PYTHONPATH=str(path))
-            p = subprocess.run([sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120)
+            p = subprocess.run(
+                [sys.executable, "-c", PROBE, pkg, *args], cwd=td, env=env, capture_output=True, text=True, timeout=120
+            )
             if p.returncode:
                 msg = f"import of {pkg} failed from {path}:\n{p.stderr.strip()[-1500:]}"
                 raise Error(msg)
@@ -1343,7 +1545,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-m", "--modernize", metavar="PASSES", help="comma list: six,ospath")
     ap.add_argument("-e", "--exclude-tests", action="store_true")
     ap.add_argument("-N", "--no-data", action="store_true", help="do not embed non-.py files")
-    ap.add_argument("-v", "--verify", action="store_true", help="import original and result in fresh processes and compare")
+    ap.add_argument(
+        "-v", "--verify", action="store_true", help="import original and result in fresh processes and compare"
+    )
     ap.add_argument("-F", "--force", action="store_true", help="overwrite an existing output file")
     ap.add_argument("-S", "--stdout", action="store_true")
     ap.add_argument("-q", "--quiet", action="store_true")
@@ -1365,7 +1569,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             ap.error("give a PACKAGE directory or -f MERGED_FILE")
         if not (root / "__init__.py").is_file():
-            cands = ([c for c in root.iterdir() if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")] if root.is_dir() else [])
+            cands = (
+                [
+                    c
+                    for c in root.iterdir()
+                    if (c / "__init__.py").is_file() and c.name not in SKIP_DIRS and not c.name.startswith(".")
+                ]
+                if root.is_dir()
+                else []
+            )
             if len(cands) == 1:
                 root = cands[0]
             else:
@@ -1402,7 +1614,10 @@ def main(argv: list[str] | None = None) -> int:
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, out)
-    print(f"wrote {out} ({len(text):,} bytes, {len(mods)} modules, {len(data)} data files, {len(warnings)} warnings)", file=sys.stderr)
+    print(
+        f"wrote {out} ({len(text):,} bytes, {len(mods)} modules, {len(data)} data files, {len(warnings)} warnings)",
+        file=sys.stderr,
+    )
     if args.verify:
         try:
             if not verify(root, out):

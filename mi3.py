@@ -5,10 +5,12 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import difflib
+from fnmatch import translate
 from functools import lru_cache
 import io
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -30,7 +32,94 @@ from libcst.metadata.scope_provider import (
 from loguru import logger
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 OwnerNode = cst.FunctionDef | cst.ClassDef
 OwnerScope = FunctionScope | ClassScope
@@ -39,7 +128,23 @@ ColorMode = Literal["auto", "always", "never"]
 
 DEFAULT_WORKERS: int = 8
 DISCOVER_SUFFIXES: frozenset[str] = frozenset({".py", ".pyw"})
-SKIP_DIRS: frozenset[str] = frozenset({".cache", ".git", ".hg", ".mypy_cache", ".nox", ".pytest_cache", ".ruff_cache", ".tox", ".venv", "__pycache__", "build", "dist", "env", "node_modules", "venv"})
+SKIP_DIRS: frozenset[str] = frozenset({
+    ".cache",
+    ".git",
+    ".hg",
+    ".mypy_cache",
+    ".nox",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "env",
+    "node_modules",
+    "venv",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +203,12 @@ def is_import(node: cst.CSTNode) -> TypeGuard[SmallImport]:
 
 
 def is_future_import(node: cst.CSTNode) -> bool:
-    return (isinstance(node, cst.ImportFrom) and isinstance(node.module, cst.Name) and node.module.value == "__future__" and not node.relative)
+    return (
+        isinstance(node, cst.ImportFrom)
+        and isinstance(node.module, cst.Name)
+        and node.module.value == "__future__"
+        and not node.relative
+    )
 
 
 def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None:
@@ -109,7 +219,9 @@ def owner_for_access(scope: Scope | None) -> tuple[OwnerNode, OwnerScope] | None
         if isinstance(current, FunctionScope) and isinstance(node, cst.FunctionDef):
             return node, current
         if isinstance(current, ClassScope) and isinstance(node, cst.ClassDef):
-            if current is access_scope or (isinstance(access_scope, AnnotationScope) and access_scope.parent is current):
+            if current is access_scope or (
+                isinstance(access_scope, AnnotationScope) and access_scope.parent is current
+            ):
                 return node, current
         parent = getattr(current, "parent", None)
         if parent is current:
@@ -157,7 +269,9 @@ def subset_import(original: SmallImport, aliases: Iterable[cst.ImportAlias], *, 
         raise ValueError(msg)
     if isinstance(original, cst.Import):
         names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
-        return original.with_changes(names=names, semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon)
+        return original.with_changes(
+            names=names, semicolon=cst.MaybeSentinel.DEFAULT if inserted else original.semicolon
+        )
     if isinstance(original.names, cst.ImportStar):
         msg = "Cannot subset wildcard import"
         raise ValueError(msg)
@@ -176,7 +290,7 @@ def _modules_in(directory: Path) -> frozenset[str]:
         for entry in directory.iterdir():
             if entry.suffix in DISCOVER_SUFFIXES and entry.is_file():
                 names.add(entry.stem)
-            elif entry.name not in SKIP_DIRS and entry.is_dir() and any(entry.glob("*.py")):
+            elif entry.name not in SKIP_DIRS and entry.is_dir() and any(_scandir_glob(entry, "*.py")):
                 names.add(entry.name)
     except OSError as exc:
         logger.warning("Cannot list {} for local module detection: {}", directory, exc)
@@ -216,7 +330,9 @@ def is_docstring(stmt: cst.BaseStatement) -> bool:
 
 def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -> cst.IndentedBlock:
     if isinstance(body, cst.SimpleStatementSuite):
-        indented = cst.IndentedBlock(body=[cst.SimpleStatementLine(body=list(body.body), trailing_whitespace=body.trailing_whitespace)])
+        indented = cst.IndentedBlock(
+            body=[cst.SimpleStatementLine(body=list(body.body), trailing_whitespace=body.trailing_whitespace)]
+        )
     elif isinstance(body, cst.IndentedBlock):
         indented = body
     else:
@@ -228,7 +344,10 @@ def block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) -
         first = statements[0]
         if is_docstring(first) and len(first.body) > 1:
             doc = first.body[0].with_changes(semicolon=cst.MaybeSentinel.DEFAULT)
-            statements[:1] = [cst.SimpleStatementLine(body=[doc], leading_lines=first.leading_lines), first.with_changes(body=first.body[1:], leading_lines=())]
+            statements[:1] = [
+                cst.SimpleStatementLine(body=[doc], leading_lines=first.leading_lines),
+                first.with_changes(body=first.body[1:], leading_lines=()),
+            ]
     index = 1 if statements and is_docstring(statements[0]) else 0
     statements[index:index] = imports
     return indented.with_changes(body=statements)
@@ -247,7 +366,9 @@ class GlobalDeclarations(cst.CSTVisitor):
         return False
 
 
-def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: bool = False, local: frozenset[str] = frozenset()) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
+def analyze(
+    module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: bool = False, local: frozenset[str] = frozenset()
+) -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]]:
     scopes = cast("dict[cst.CSTNode, Scope]", wrapper.resolve(ScopeProvider))
     global_scope = scopes.get(module)
     if not isinstance(global_scope, GlobalScope):
@@ -266,7 +387,17 @@ def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: b
     plan: dict[tuple[int, int], SmallImport | None] = {}
     inserts: dict[int, list[cst.BaseStatement]] = defaultdict(list)
 
-    future_annotations = any(isinstance(stmt, cst.SimpleStatementLine) and any(isinstance(small, cst.ImportFrom) and is_future_import(small) and not isinstance(small.names, cst.ImportStar) and any(isinstance(alias.name, cst.Name) and alias.name.value == "annotations" for alias in small.names) for small in stmt.body) for stmt in module.body)
+    future_annotations = any(
+        isinstance(stmt, cst.SimpleStatementLine)
+        and any(
+            isinstance(small, cst.ImportFrom)
+            and is_future_import(small)
+            and not isinstance(small.names, cst.ImportStar)
+            and any(isinstance(alias.name, cst.Name) and alias.name.value == "annotations" for alias in small.names)
+            for small in stmt.body
+        )
+        for stmt in module.body
+    )
 
     for i, statement in enumerate(module.body):
         if not isinstance(statement, cst.SimpleStatementLine):
@@ -301,7 +432,9 @@ def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: b
                 destinations: dict[int, tuple[OwnerNode, OwnerScope]] = {}
                 unsafe = not references
                 for ref in references:
-                    if ref.is_annotation and (future_annotations or isinstance(ref.node, (cst.SimpleString, cst.ConcatenatedString))):
+                    if ref.is_annotation and (
+                        future_annotations or isinstance(ref.node, (cst.SimpleString, cst.ConcatenatedString))
+                    ):
                         unsafe = True
                         break
                     result = owner_for_access(ref.scope)
@@ -333,11 +466,23 @@ def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: b
             all_to_one = not kept and len(groups) == 1
             if all_to_one and len(statement.body) == 1:
                 owner_id = next(iter(groups))
-                leading = (statement.leading_lines if any(line.comment is not None for line in statement.leading_lines) else ())
-                moved_line: cst.SimpleStatementLine = statement.with_changes(body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)], leading_lines=leading)
-                if (isinstance(small.semicolon, cst.Semicolon) and isinstance(small.semicolon.whitespace_after, cst.SimpleWhitespace) and statement.trailing_whitespace.comment is not None):
+                leading = (
+                    statement.leading_lines if any(line.comment is not None for line in statement.leading_lines) else ()
+                )
+                moved_line: cst.SimpleStatementLine = statement.with_changes(
+                    body=[small.with_changes(semicolon=cst.MaybeSentinel.DEFAULT)], leading_lines=leading
+                )
+                if (
+                    isinstance(small.semicolon, cst.Semicolon)
+                    and isinstance(small.semicolon.whitespace_after, cst.SimpleWhitespace)
+                    and statement.trailing_whitespace.comment is not None
+                ):
                     spacing = small.semicolon.whitespace_after.value + statement.trailing_whitespace.whitespace.value
-                    moved_line = moved_line.with_changes(trailing_whitespace=statement.trailing_whitespace.with_changes(whitespace=cst.SimpleWhitespace(value=spacing)))
+                    moved_line = moved_line.with_changes(
+                        trailing_whitespace=statement.trailing_whitespace.with_changes(
+                            whitespace=cst.SimpleWhitespace(value=spacing)
+                        )
+                    )
                 inserts[owner_id].append(moved_line)
             else:
                 for owner_id, aliases in groups.items():
@@ -354,7 +499,9 @@ def analyze(module: cst.Module, wrapper: MetadataWrapper, *, third_party_only: b
 
 
 class ImportMover(cst.CSTTransformer):
-    def __init__(self, plan: dict[tuple[int, int], SmallImport | None], inserts: dict[int, list[cst.BaseStatement]]) -> None:
+    def __init__(
+        self, plan: dict[tuple[int, int], SmallImport | None], inserts: dict[int, list[cst.BaseStatement]]
+    ) -> None:
         super().__init__()
         self.plan = plan
         self.inserts = inserts
@@ -413,7 +560,14 @@ def validate_python_code(source: str, *, filename: str = "<string>", encoding: s
         raise InvalidPythonError(msg) from exc
 
 
-def move_imports(source: str, *, filename: str = "<string>", encoding: str = "utf-8", third_party_only: bool = False, local: frozenset[str] = frozenset()) -> str:
+def move_imports(
+    source: str,
+    *,
+    filename: str = "<string>",
+    encoding: str = "utf-8",
+    third_party_only: bool = False,
+    local: frozenset[str] = frozenset(),
+) -> str:
     bom = "\ufeff" if source.startswith("\ufeff") else ""
     wrapper = MetadataWrapper(cst.parse_module(source[len(bom) :]))
     plan, inserts = analyze(wrapper.module, wrapper, third_party_only=third_party_only, local=local)
@@ -425,7 +579,12 @@ def move_imports(source: str, *, filename: str = "<string>", encoding: str = "ut
 
 
 def _make_diff(path: Path, before: str, after: str) -> str:
-    return "".join(line + "\n" for line in difflib.unified_diff(before.splitlines(), after.splitlines(), fromfile=str(path), tofile=str(path), lineterm=""))
+    return "".join(
+        line + "\n"
+        for line in difflib.unified_diff(
+            before.splitlines(), after.splitlines(), fromfile=str(path), tofile=str(path), lineterm=""
+        )
+    )
 
 
 def _color_enabled(mode: ColorMode, stream: Any) -> bool:
@@ -470,7 +629,9 @@ def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
         raise RuntimeError(msg)
     temporary: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(mode="wb", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False
+        ) as stream:
             temporary = Path(stream.name)
             stream.write(data)
             stream.flush()
@@ -495,7 +656,13 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool, third_party_o
         encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
         source = raw.decode(encoding)
         del raw
-        updated = move_imports(source, filename=str(path), encoding=encoding, third_party_only=third_party_only, local=local_modules(path) if third_party_only else frozenset())
+        updated = move_imports(
+            source,
+            filename=str(path),
+            encoding=encoding,
+            third_party_only=third_party_only,
+            local=local_modules(path) if third_party_only else frozenset(),
+        )
         if updated == source:
             return FileResult(path=path, changed=False)
         if original.st_nlink > 1:
@@ -522,7 +689,9 @@ def process_file(path: Path, *, third_party_only: bool = False) -> FileResult:
     return result
 
 
-def discover_files(paths: list[Path], state: DiscoveryState, extra_excludes: frozenset[str] = frozenset()) -> Iterator[Path]:
+def discover_files(
+    paths: list[Path], state: DiscoveryState, extra_excludes: frozenset[str] = frozenset()
+) -> Iterator[Path]:
     excluded = SKIP_DIRS | extra_excludes
 
     def unique(path: Path) -> Iterator[Path]:
@@ -548,7 +717,9 @@ def discover_files(paths: list[Path], state: DiscoveryState, extra_excludes: fro
             if raw_path.is_file():
                 yield from unique(raw_path)
             elif raw_path.is_dir():
-                for root, directories, names in os.walk(raw_path, topdown=True, followlinks=False, onerror=on_walk_error):
+                for root, directories, names in os.walk(
+                    raw_path, topdown=True, followlinks=False, onerror=on_walk_error
+                ):
                     directories[:] = sorted(name for name in directories if name not in excluded)
                     root_path = Path(root)
                     for name in sorted(names):
@@ -567,7 +738,13 @@ def discover_files(paths: list[Path], state: DiscoveryState, extra_excludes: fro
 
 def _configure_logging(mode: ColorMode) -> None:
     logger.remove()
-    logger.add(sys.stderr, format="<level>{level}</level>: {message}", colorize=_color_enabled(mode, sys.stderr), backtrace=False, diagnose=False)
+    logger.add(
+        sys.stderr,
+        format="<level>{level}</level>: {message}",
+        colorize=_color_enabled(mode, sys.stderr),
+        backtrace=False,
+        diagnose=False,
+    )
 
 
 class LoggingArgumentParser(argparse.ArgumentParser):
@@ -578,15 +755,68 @@ class LoggingArgumentParser(argparse.ArgumentParser):
 
 
 def build_parser() -> LoggingArgumentParser:
-    parser = LoggingArgumentParser(description=("Move module imports into every function/class that uses them. " "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."), formatter_class=argparse.RawDescriptionHelpFormatter, epilog=("Examples:\n" "  python move_imports.py                          # recurse through .\n" "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n" "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n" "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n" "  python move_imports.py --diff --color always .  # colored patch only\n" "  python move_imports.py -3 --diff .              # third-party imports only\n" "\n--check, --diff, and --dry-run never write files.\n" "LibCST parses each source file in memory; paths/results stream, file text does not."))
-    parser.add_argument("paths", nargs="*", type=Path, default=[Path()], metavar="PATH", help="Python file(s) and/or recursive directories (default: .)")
-    parser.add_argument("-c", "--check", action="store_true", help="exit with status 1 if any files would be modified without writing changes")
-    parser.add_argument("-d", "--diff", action="store_true", help="show a colored unified diff without changing any files")
-    parser.add_argument("-D", "--dry-run", action="store_true", help="report files that would change without changing them")
-    parser.add_argument("--third-party-only", "-3", action="store_true", help="move only third-party imports; stdlib, relative and local imports stay at top level")
-    parser.add_argument("--jobs", "-j", default="auto", metavar="N|auto", help="worker count or 'auto' (default: auto; Termux-aware)")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="NAME", help="additional directory or file name to skip (repeatable)")
-    parser.add_argument("-C", "--color", choices=("auto", "always", "never"), default="auto", help="when to color diffs and status output (default: auto)")
+    parser = LoggingArgumentParser(
+        description=(
+            "Move module imports into every function/class that uses them. "
+            "Validate generated Python before atomic writes; tuned for Termux and multi-core runs."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python move_imports.py                          # recurse through .\n"
+            "  python move_imports.py src/a.py src/b.py pkg/   # write multiple inputs\n"
+            "  python move_imports.py --check pkg/             # CI check (exit 1 if changes)\n"
+            "  python move_imports.py --dry-run -j 2 pkg/      # preview with 2 workers\n"
+            "  python move_imports.py --diff --color always .  # colored patch only\n"
+            "  python move_imports.py -3 --diff .              # third-party imports only\n"
+            "\n--check, --diff, and --dry-run never write files.\n"
+            "LibCST parses each source file in memory; paths/results stream, file text does not."
+        ),
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[Path()],
+        metavar="PATH",
+        help="Python file(s) and/or recursive directories (default: .)",
+    )
+    parser.add_argument(
+        "-c",
+        "--check",
+        action="store_true",
+        help="exit with status 1 if any files would be modified without writing changes",
+    )
+    parser.add_argument(
+        "-d", "--diff", action="store_true", help="show a colored unified diff without changing any files"
+    )
+    parser.add_argument(
+        "-D", "--dry-run", action="store_true", help="report files that would change without changing them"
+    )
+    parser.add_argument(
+        "--third-party-only",
+        "-3",
+        action="store_true",
+        help="move only third-party imports; stdlib, relative and local imports stay at top level",
+    )
+    parser.add_argument(
+        "--jobs", "-j", default="auto", metavar="N|auto", help="worker count or 'auto' (default: auto; Termux-aware)"
+    )
+    parser.add_argument(
+        "-e",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional directory or file name to skip (repeatable)",
+    )
+    parser.add_argument(
+        "-C",
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="when to color diffs and status output (default: auto)",
+    )
     return parser
 
 
@@ -626,9 +856,21 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = [executor.submit(_process_one, first, dry_run=dry_run, include_diff=diff_requested, third_party_only=third_party_only)]
+            futures = [
+                executor.submit(
+                    _process_one, first, dry_run=dry_run, include_diff=diff_requested, third_party_only=third_party_only
+                )
+            ]
             for path in files_iter:
-                futures.append(executor.submit(_process_one, path, dry_run=dry_run, include_diff=diff_requested, third_party_only=third_party_only))
+                futures.append(
+                    executor.submit(
+                        _process_one,
+                        path,
+                        dry_run=dry_run,
+                        include_diff=diff_requested,
+                        third_party_only=third_party_only,
+                    )
+                )
 
             for fut in as_completed(futures):
                 result = fut.result()

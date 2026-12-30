@@ -13,7 +13,9 @@ development services.
 from __future__ import annotations
 import argparse
 import ast
+from collections.abc import Iterator
 import contextlib
+from fnmatch import translate
 import importlib.machinery
 import json
 import os
@@ -26,13 +28,121 @@ import tomllib
 from typing import Any
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
 
-SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__", "node_modules", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build"}
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
+
+SKIP_DIRS: set[str] = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    "node_modules",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
+}
 MAX_READ_BYTES: int = 1_000_000
 MAX_SCAN_FILES: int = 5_000
 
-LOCKFILES: dict[str, str] = {"uv.lock": "uv", "poetry.lock": "poetry", "Pipfile.lock": "pipenv", "pdm.lock": "pdm", "conda-lock.yml": "conda-lock", "environment.yml": "conda"}
+LOCKFILES: dict[str, str] = {
+    "uv.lock": "uv",
+    "poetry.lock": "poetry",
+    "Pipfile.lock": "pipenv",
+    "pdm.lock": "pdm",
+    "conda-lock.yml": "conda-lock",
+    "environment.yml": "conda",
+}
 
 
 def read_text(path: Path) -> str:
@@ -115,7 +225,9 @@ def dependency_names(data: dict[str, Any], root: Path) -> set[str]:
         for section in ("dependencies", "dev-dependencies"):
             deps = poetry.get(section, {})
             if isinstance(deps, dict):
-                names.update(str(name).lower().replace("-", "_").replace(".", "_") for name in deps if name.lower() != "python")
+                names.update(
+                    str(name).lower().replace("-", "_").replace(".", "_") for name in deps if name.lower() != "python"
+                )
     return names | requirement_names(root)
 
 
@@ -131,7 +243,10 @@ def env_var_names(root: Path) -> tuple[set[str], set[str]]:
                 if match:
                     example_names.add(match.group(1))
 
-    env_pattern = re.compile(r"""(?:os\.)?environ\s*(?:\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])""" r"""|(?:os\.)?environ\.get\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
+    env_pattern = re.compile(
+        r"""(?:os\.)?environ\s*(?:\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\])"""
+        r"""|(?:os\.)?environ\.get\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]"""
+    )
     for path in walk_files(root, suffixes={".py"}):
         source = read_text(path)
         # AST parsing is used only to validate Python syntax; no code is executed.
@@ -144,7 +259,16 @@ def env_var_names(root: Path) -> tuple[set[str], set[str]]:
 
 def parse_compose(root: Path) -> list[dict[str, Any]]:
     """Extract a conservative service/image/port summary without a YAML dependency."""
-    compose_files = [p for p in (root / "compose.yaml", root / "compose.yml", root / "docker-compose.yaml", root / "docker-compose.yml") if p.is_file()]
+    compose_files = [
+        p
+        for p in (
+            root / "compose.yaml",
+            root / "compose.yml",
+            root / "docker-compose.yaml",
+            root / "docker-compose.yml",
+        )
+        if p.is_file()
+    ]
     services: list[dict[str, Any]] = []
     for path in compose_files:
         text = read_text(path)
@@ -203,13 +327,13 @@ def service_checks(services: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def migration_info(root: Path) -> tuple[str | None, int]:
     if (root / "alembic.ini").is_file():
         versions = root / "alembic" / "versions"
-        count = sum(1 for p in versions.glob("*.py")) if versions.is_dir() else 0
+        count = sum(1 for p in _scandir_glob(versions, "*.py")) if versions.is_dir() else 0
         return "alembic upgrade head", count
     for name in ("manage.py",):
         if (root / name).is_file() and "django" in read_text(root / name).lower():
             return "python manage.py migrate", 0
     if (root / "migrations").is_dir():
-        return None, sum(1 for p in (root / "migrations").rglob("*") if p.is_file())
+        return None, sum(1 for p in _scandir_glob(root / "migrations", "*", recursive=True) if p.is_file())
     return None, 0
 
 
@@ -231,7 +355,7 @@ def main_data(root: Path) -> dict[str, Any]:
 
     requires_python = project_meta.get("requires-python") if isinstance(project_meta, dict) else None
     lockfiles = [name for name in LOCKFILES if (root / name).is_file()]
-    requirements = sorted(p.name for p in root.glob("requirements*.txt") if p.is_file())
+    requirements = sorted(p.name for p in _scandir_glob(root, "requirements*.txt") if p.is_file())
     manager = LOCKFILES[lockfiles[0]] if lockfiles else ("pip" if requirements else None)
 
     tools = data.get("tool", {}) if isinstance(data, dict) else {}
@@ -243,7 +367,11 @@ def main_data(root: Path) -> dict[str, Any]:
     if (root / "pytest.ini").is_file():
         markers += re.findall(r"^\s*([A-Za-z0-9_-]+)\s*:", read_text(root / "pytest.ini"), re.MULTILINE)
     tests_exist = any(p.is_dir() and p.name in {"test", "tests"} for p in root.iterdir())
-    test_framework = ("pytest" if pytest_config or tests_exist else ("unidentified" if any(p.name.startswith("test_") for p in root.iterdir()) else "no tests found"))
+    test_framework = (
+        "pytest"
+        if pytest_config or tests_exist
+        else ("unidentified" if any(p.name.startswith("test_") for p in root.iterdir()) else "no tests found")
+    )
 
     lint_tools = []
     if isinstance(tools, dict):
@@ -284,14 +412,54 @@ def main_data(root: Path) -> dict[str, Any]:
     venv_path = root / ".venv"
     venv_packages = 0
     if venv_path.is_dir():
-        for site in venv_path.glob("lib/python*/site-packages"):
+        for site in _scandir_glob(venv_path, "lib/python*/site-packages"):
             venv_packages = sum(1 for p in site.iterdir() if p.name.endswith((".dist-info", ".egg-info")))
             break
 
-    binaries = sorted(set(re.findall(r"\b(?:docker|uv|poetry|pdm|pipenv|pytest|pre-commit|ruff|mypy|alembic)\b", " ".join(lint_tools) + " " + str(manager or "") + " " + ("docker" if services else "") + (" pytest" if test_framework == "pytest" else "") + (" pre-commit" if precommit.is_file() else "") + (" alembic" if migration else ""))))
+    binaries = sorted(
+        set(
+            re.findall(
+                r"\b(?:docker|uv|poetry|pdm|pipenv|pytest|pre-commit|ruff|mypy|alembic)\b",
+                " ".join(lint_tools)
+                + " "
+                + str(manager or "")
+                + " "
+                + ("docker" if services else "")
+                + (" pytest" if test_framework == "pytest" else "")
+                + (" pre-commit" if precommit.is_file() else "")
+                + (" alembic" if migration else ""),
+            )
+        )
+    )
     missing_bins = [binary for binary in binaries if shutil.which(binary) is None]
 
-    return {"root": str(root), "name": name or root.name, "projects": [rel(p, root) for p in projects], "python": python_version, "requires_python": requires_python, "runtime_python": ".".join(map(str, sys.version_info[:3])), "manager": manager, "lockfiles": lockfiles, "requirements": requirements, "env": sorted(env_names), "env_example": sorted(example_names), "services": services, "migration": migration, "migration_count": migration_count, "test_framework": test_framework, "markers": sorted(set(markers)), "lint": lint_tools, "precommit": precommit.is_file(), "hook_count": hook_count, "venv": venv_path.is_dir(), "venv_packages": venv_packages, "dependencies": deps, "available_dependencies": available, "missing_dependencies": missing, "missing_binaries": missing_bins}
+    return {
+        "root": str(root),
+        "name": name or root.name,
+        "projects": [rel(p, root) for p in projects],
+        "python": python_version,
+        "requires_python": requires_python,
+        "runtime_python": ".".join(map(str, sys.version_info[:3])),
+        "manager": manager,
+        "lockfiles": lockfiles,
+        "requirements": requirements,
+        "env": sorted(env_names),
+        "env_example": sorted(example_names),
+        "services": services,
+        "migration": migration,
+        "migration_count": migration_count,
+        "test_framework": test_framework,
+        "markers": sorted(set(markers)),
+        "lint": lint_tools,
+        "precommit": precommit.is_file(),
+        "hook_count": hook_count,
+        "venv": venv_path.is_dir(),
+        "venv_packages": venv_packages,
+        "dependencies": deps,
+        "available_dependencies": available,
+        "missing_dependencies": missing,
+        "missing_binaries": missing_bins,
+    }
 
 
 def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
@@ -300,7 +468,14 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
     lockfiles = data["lockfiles"]
     requirements = data["requirements"]
 
-    install_commands = {"uv": ("uv sync", "uv.lock"), "poetry": ("poetry install", "poetry.lock"), "pdm": ("pdm install", "pdm.lock"), "pipenv": ("pipenv sync", "Pipfile.lock"), "conda": ("conda env create -f environment.yml", "environment.yml"), "conda-lock": ("conda-lock install", "conda-lock.yml")}
+    install_commands = {
+        "uv": ("uv sync", "uv.lock"),
+        "poetry": ("poetry install", "poetry.lock"),
+        "pdm": ("pdm install", "pdm.lock"),
+        "pipenv": ("pipenv sync", "Pipfile.lock"),
+        "conda": ("conda env create -f environment.yml", "environment.yml"),
+        "conda-lock": ("conda-lock install", "conda-lock.yml"),
+    }
     if manager in install_commands:
         command, source = install_commands[manager]
         steps.append({"command": command, "source": source})
@@ -324,7 +499,11 @@ def setup_steps(data: dict[str, Any]) -> list[dict[str, str]]:
         command = "pytest -q"
         if data["markers"]:
             command += ' -m "not slow"' if "slow" in data["markers"] else ""
-        source = ("pyproject.toml" if data["markers"] else ("pytest.ini" if Path(data["root"], "pytest.ini").is_file() else "tests/"))
+        source = (
+            "pyproject.toml"
+            if data["markers"]
+            else ("pytest.ini" if Path(data["root"], "pytest.ini").is_file() else "tests/")
+        )
         if manager == "uv":
             command = "uv run " + command
         steps.append({"command": command, "source": source})
@@ -337,7 +516,9 @@ def report(data: dict[str, Any]) -> str:
     if data["missing_binaries"]:
         blockers.append("✗ missing tools: " + ", ".join(data["missing_binaries"]))
     if data["missing_dependencies"]:
-        blockers.append("✗ dependencies not found in current interpreter: " + ", ".join(data["missing_dependencies"][:8]))
+        blockers.append(
+            "✗ dependencies not found in current interpreter: " + ", ".join(data["missing_dependencies"][:8])
+        )
     if data["python"]:
         expected = data["python"]["version"]
         current = ".".join(data["runtime_python"].split(".")[:2])
@@ -404,7 +585,9 @@ def report(data: dict[str, Any]) -> str:
             ports = ",".join(service["ports"]) or "no mapped ports"
             descriptions.append(f"{service['name']} ({image}; {ports})")
         states = [f"{c['port']} {'open' if c['open'] else 'closed'}" for s in data["services"] for c in s["checks"]]
-        lines.append("  services      " + "; ".join(descriptions) + (f" — localhost: {', '.join(states)}" if states else ""))
+        lines.append(
+            "  services      " + "; ".join(descriptions) + (f" — localhost: {', '.join(states)}" if states else "")
+        )
     else:
         lines.append("  services      no supported Compose file found")
 
@@ -438,7 +621,10 @@ def report(data: dict[str, Any]) -> str:
 
 
 def script_output(data: dict[str, Any]) -> str:
-    lines = ["# Generated by project-first-run; not verified.", "# Review every command before running it. This tool did not run these commands."]
+    lines = [
+        "# Generated by project-first-run; not verified.",
+        "# Review every command before running it. This tool did not run these commands.",
+    ]
     steps = setup_steps(data)
     if not steps:
         lines.append("# Insufficient evidence to generate setup commands.")
@@ -449,7 +635,9 @@ def script_output(data: dict[str, Any]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="project-first-run", description="Read-only setup diagnosis; never runs repository commands or code.")
+    parser = argparse.ArgumentParser(
+        prog="project-first-run", description="Read-only setup diagnosis; never runs repository commands or code."
+    )
     parser.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
     parser.add_argument("-j", "--json", action="store_true", help="emit the report as JSON")
     parser.add_argument("-s", "--script", action="store_true", help="print suggested commands only; never execute them")

@@ -1,9 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
+from fnmatch import translate
 from multiprocessing import Pool
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Iterator
 
@@ -14,10 +16,101 @@ import tree_sitter_cpp
 import tspack
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 CPP_EXTS = frozenset({".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h++", ".inl"})
 C_EXTS = frozenset({".c", ".h"})
@@ -33,10 +126,8 @@ def get_parser(ext: str):
             msg = f"Unsupported extension: {ext}"
             raise ValueError(msg)
         try:
-
             lang = tspack.get_language("cpp" if ext in CPP_EXTS else "c")
         except (ImportError, LookupError):
-
             lang = Language(tree_sitter_cpp.language() if ext in CPP_EXTS else tree_sitter_c.language())
         parser = Parser()
         parser.language = lang
@@ -78,7 +169,14 @@ def get_comment_info(content: str, ext: str):
             if next_newline != -1:
                 context_end = next_newline + 1
         context = content[context_start:context_end].decode("utf-8", errors="replace")
-        comment_info.append({"start": start, "end": end, "start_line": start_line, "end_line": end_line, "text": comment_text, "context": context})
+        comment_info.append({
+            "start": start,
+            "end": end,
+            "start_line": start_line,
+            "end_line": end_line,
+            "text": comment_text,
+            "context": context,
+        })
     return comment_info
 
 
@@ -181,7 +279,7 @@ def iter_cc_files(paths: list[Path]) -> Iterator[Path]:
                 seen.add(rp)
                 yield p
         elif p.is_dir():
-            for f in sorted(p.rglob("*")):
+            for f in sorted(_scandir_glob(p, "*", recursive=True)):
                 if f.is_file() and f.suffix.lower() in ALL_EXTS:
                     rp = f.resolve()
                     if rp not in seen:
@@ -232,8 +330,15 @@ def _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]:
 def main() -> int:
 
     ap = argparse.ArgumentParser(description="Remove comments from C/C++ files in place (tree-sitter powered).")
-    ap.add_argument("paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively.")
-    ap.add_argument("-i", "--interactive", action="store_true", help="Interactive mode: show each comment and ask for confirmation before removal.")
+    ap.add_argument(
+        "paths", nargs="*", type=Path, help="Files or directories. Defaults to current directory recursively."
+    )
+    ap.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="Interactive mode: show each comment and ask for confirmation before removal.",
+    )
     args = ap.parse_args()
     inputs = list(args.paths) if args.paths else [Path()]
     files = list(iter_cc_files(inputs))
@@ -245,7 +350,10 @@ def main() -> int:
         total_comments, files_changed, errors = _run_interactive(files, base)
     else:
         total_comments, files_changed, errors = _run_batch(files, base)
-    print(f"\nSummary: {files_changed}/{len(files)} file(s) changed, " f"{total_comments} comment(s) removed, {errors} error(s).")
+    print(
+        f"\nSummary: {files_changed}/{len(files)} file(s) changed, "
+        f"{total_comments} comment(s) removed, {errors} error(s)."
+    )
     return 1 if errors else 0
 
 

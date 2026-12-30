@@ -10,9 +10,12 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 import datetime as dt
+from fnmatch import translate
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -22,11 +25,143 @@ import tokenize
 from typing import Iterable
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
 
-SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", "build", "dist", ".tox", ".mypy_cache"}
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
+
+SKIP_DIRS: set[str] = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "build",
+    "dist",
+    ".tox",
+    ".mypy_cache",
+}
 SCRIPT_SUFFIXES: set[str] = {".py", ".sh", ".bash", ".zsh", ".fish", ".pl", ".rb", ".js"}
-TEXT_SUFFIXES: set[str] = {".py", ".pyi", ".sh", ".bash", ".zsh", ".fish", ".pl", ".rb", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".scala", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".md", ".rst", ".txt", ".json", ".xml", ".properties", ".service", ".timer", ".dockerfile"}
+TEXT_SUFFIXES: set[str] = {
+    ".py",
+    ".pyi",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".fish",
+    ".pl",
+    ".rb",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".scala",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".md",
+    ".rst",
+    ".txt",
+    ".json",
+    ".xml",
+    ".properties",
+    ".service",
+    ".timer",
+    ".dockerfile",
+}
 IGNORE_NAMES: set[str] = {".env", ".env.example", ".env.sample"}
 OLD_DATE_YEARS: int = 2
 SIMILARITY_THRESHOLD: float = 0.80
@@ -118,7 +253,11 @@ def discover_scripts(repo: Path, roots: Iterable[Path]) -> list[Script]:
         if directory.is_file():
             candidates = [directory] if looks_like_script(directory) else []
         elif directory.exists():
-            candidates = (p for p in directory.rglob("*") if p.is_file() and not should_skip(p) and looks_like_script(p))
+            candidates = (
+                p
+                for p in _scandir_glob(directory, "*", recursive=True)
+                if p.is_file() and not should_skip(p) and looks_like_script(p)
+            )
         else:
             candidates = []
         for path in candidates:
@@ -132,7 +271,13 @@ def discover_scripts(repo: Path, roots: Iterable[Path]) -> list[Script]:
 
 
 def is_text_file(path: Path) -> bool:
-    return (path.name in IGNORE_NAMES or path.suffix.lower() in TEXT_SUFFIXES or path.name.lower() in {"makefile", "dockerfile", "justfile", "crontab"} or path.name.lower().startswith(("dockerfile.", "crontab")) or path.name.endswith((".timer", ".service")))
+    return (
+        path.name in IGNORE_NAMES
+        or path.suffix.lower() in TEXT_SUFFIXES
+        or path.name.lower() in {"makefile", "dockerfile", "justfile", "crontab"}
+        or path.name.lower().startswith(("dockerfile.", "crontab"))
+        or path.name.endswith((".timer", ".service"))
+    )
 
 
 def line_matches(text: str, patterns: list[re.Pattern[str]]) -> Iterable[tuple[int, str]]:
@@ -147,7 +292,11 @@ def reference_patterns(script: Script) -> list[re.Pattern[str]]:
     name = re.escape(Path(script.rel).name)
     stem = re.escape(Path(script.rel).stem)
     path = re.escape(script.rel)
-    return [re.compile(path, re.IGNORECASE), re.compile(rf"(?<![\w./-]){name}(?![\w.-])", re.IGNORECASE), re.compile(rf"(?<![\w./-]){stem}(?![\w.-])", re.IGNORECASE)]
+    return [
+        re.compile(path, re.IGNORECASE),
+        re.compile(rf"(?<![\w./-]){name}(?![\w.-])", re.IGNORECASE),
+        re.compile(rf"(?<![\w./-]){stem}(?![\w.-])", re.IGNORECASE),
+    ]
 
 
 def reference_category(path: Path) -> str:
@@ -169,7 +318,7 @@ def reference_category(path: Path) -> str:
 def index_references(repo: Path, scripts: list[Script]) -> None:
     script_paths = {s.path.resolve() for s in scripts}
     patterns = {s.rel: reference_patterns(s) for s in scripts}
-    for path in repo.rglob("*"):
+    for path in _scandir_glob(repo, "*", recursive=True):
         if not path.is_file() or should_skip(path) or path.resolve() in script_paths:
             continue
         if not is_text_file(path):
@@ -192,7 +341,7 @@ def index_runtime(repo: Path, scripts: list[Script], history_files: list[Path]) 
     home_history = Path.home() / ".bash_history"
     if home_history.exists():
         files.append(home_history)
-    files.extend(p for p in repo.rglob("*.log") if p.is_file() and not should_skip(p))
+    files.extend(p for p in _scandir_glob(repo, "*.log", recursive=True) if p.is_file() and not should_skip(p))
 
     # Deduplicate paths and limit matching to readable, likely-text sources.
     seen: set[str] = set()
@@ -246,7 +395,9 @@ def python_imports(script: Script, repo: Path) -> list[Evidence]:
         top = module.split(".", 1)[0]
         # Only assert a removed dependency when it appears to be a project-local
         # module: a same-named top-level package exists elsewhere in the repo.
-        has_local_top = any((base / top).exists() or (base / f"{top}.py").exists() for base in (repo, repo / "src", repo / "lib"))
+        has_local_top = any(
+            (base / top).exists() or (base / f"{top}.py").exists() for base in (repo, repo / "src", repo / "lib")
+        )
         if has_local_top and not local_module_exists(module, repo):
             broken.append(Evidence("broken-import", f"imports missing project module `{module}`", script.rel, line))
     return broken
@@ -264,12 +415,17 @@ def env_signals(script: Script, repo: Path) -> list[Evidence]:
 
     used = set(re.findall(r"\b(?:os\.environ(?:\.get)?|getenv)\s*(?:\[\s*|\(\s*)['\"]([A-Z][A-Z0-9_]*)", script.text))
     missing = used - declared
-    return [Evidence("environment", f"uses `{name}` absent from .env.example/.env.sample", script.rel, line) for name in sorted(missing) for line, text in enumerate(script.text.splitlines(), 1) if name in text]
+    return [
+        Evidence("environment", f"uses `{name}` absent from .env.example/.env.sample", script.rel, line)
+        for name in sorted(missing)
+        for line, text in enumerate(script.text.splitlines(), 1)
+        if name in text
+    ]
 
 
 def binary_signals(script: Script, repo: Path) -> list[Evidence]:
     known_binaries: set[str] = set()
-    for path in repo.rglob("*"):
+    for path in _scandir_glob(repo, "*", recursive=True):
         if not path.is_file() or should_skip(path):
             continue
         name = path.name.lower()
@@ -294,7 +450,11 @@ def binary_signals(script: Script, repo: Path) -> list[Evidence]:
         for command in re.findall(r"(?:subprocess\.(?:run|call|Popen)|os\.system)\s*\(\s*['\"]([^'\"]+)", line):
             binary = Path(command.split()[0]).name
             if binary and binary not in known_binaries:
-                signals.append(Evidence("binary", f"calls `{binary}`, not found in Dockerfiles or CI command lines", script.rel, number))
+                signals.append(
+                    Evidence(
+                        "binary", f"calls `{binary}`, not found in Dockerfiles or CI command lines", script.rel, number
+                    )
+                )
     return signals
 
 
@@ -309,7 +469,11 @@ def date_signals(script: Script) -> list[Evidence]:
             except ValueError:
                 continue
             if value < cutoff:
-                result.append(Evidence("old-date", f"hard-coded date `{match.group(0)}` is older than two years", script.rel, number))
+                result.append(
+                    Evidence(
+                        "old-date", f"hard-coded date `{match.group(0)}` is older than two years", script.rel, number
+                    )
+                )
     return result
 
 
@@ -317,19 +481,31 @@ def self_declared_signals(script: Script) -> list[Evidence]:
     result: list[Evidence] = []
     for number, line in enumerate(script.text.splitlines()[:10], 1):
         if re.search(r"\b(?:TODO|FIXME)\b|sys\.exit\s*\(", line, re.IGNORECASE):
-            result.append(Evidence("self-declared", f"one-off marker in first 10 lines: {line.strip()[:200]}", script.rel, number))
+            result.append(
+                Evidence("self-declared", f"one-off marker in first 10 lines: {line.strip()[:200]}", script.rel, number)
+            )
     return result
 
 
 def maintained_tool_guard(script: Script) -> bool:
     first = script.text[:5000]
-    return (script.language == "Python" and "#!/usr/bin/env" in first and "argparse" in first and bool(re.search(r"\b(?:usage|examples?|options?)\b", first, re.IGNORECASE)))
+    return (
+        script.language == "Python"
+        and "#!/usr/bin/env" in first
+        and "argparse" in first
+        and bool(re.search(r"\b(?:usage|examples?|options?)\b", first, re.IGNORECASE))
+    )
 
 
 def significant_tokens(script: Script) -> tuple[list[str], int]:
     if script.language == "Python":
         try:
-            tokens = [t.string for t in tokenize.generate_tokens(iter(script.text.splitlines(keepends=True)).__next__) if t.type in {tokenize.NAME, tokenize.STRING, tokenize.NUMBER, tokenize.OP} and t.string not in {"(", ")", "[", "]", "{", "}", ",", ":", ".", "="}]
+            tokens = [
+                t.string
+                for t in tokenize.generate_tokens(iter(script.text.splitlines(keepends=True)).__next__)
+                if t.type in {tokenize.NAME, tokenize.STRING, tokenize.NUMBER, tokenize.OP}
+                and t.string not in {"(", ")", "[", "]", "{", "}", ",", ":", ".", "="}
+            ]
         except (tokenize.TokenError, IndentationError, StopIteration):
             tokens = re.findall(r"[A-Za-z_]\w*|['\"][^'\"]*['\"]|\d+", script.text)
     else:
@@ -354,7 +530,7 @@ def similarity(a: set[tuple[str, ...]], b: set[tuple[str, ...]]) -> float:
 def modern_files(repo: Path, scripts: list[Script]) -> list[tuple[Path, str, set[tuple[str, ...]], int]]:
     excluded = {s.path.resolve() for s in scripts}
     results = []
-    for path in repo.rglob("*.py"):
+    for path in _scandir_glob(repo, "*.py", recursive=True):
         if should_skip(path) or path.resolve() in excluded:
             continue
         text = read_text(path)
@@ -400,7 +576,23 @@ def git_history(repo: Path, scripts: list[Script]) -> dict[str, list[dict[str, s
     if not paths:
         return {}
     try:
-        proc = subprocess.run(["git", "-C", str(repo), "log", "--follow", "--format=@@%H%x09%aI%x09%an%x09%s", "--name-only", "--", *paths], capture_output=True, text=True, check=False, timeout=15)
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "log",
+                "--follow",
+                "--format=@@%H%x09%aI%x09%an%x09%s",
+                "--name-only",
+                "--",
+                *paths,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return {}
     if proc.returncode != 0:
@@ -430,7 +622,14 @@ def apply_git_evidence(scripts: list[Script], history: dict[str, list[dict[str, 
             continue
         latest = commits[0]
         first = commits[-1]
-        script.evidence.append(Evidence("git", f"last modified {latest['date'][:10]}; last commit: {latest['message']!r} " f"by {latest['author']}; touched in {len(commits)} commit(s); " f"first recorded commit {first['date'][:10]}"))
+        script.evidence.append(
+            Evidence(
+                "git",
+                f"last modified {latest['date'][:10]}; last commit: {latest['message']!r} "
+                f"by {latest['author']}; touched in {len(commits)} commit(s); "
+                f"first recorded commit {first['date'][:10]}",
+            )
+        )
 
 
 def analyze(repo: Path, scripts: list[Script], history_files: list[Path]) -> list[tuple[str, str, float]]:
@@ -451,7 +650,14 @@ def analyze(repo: Path, scripts: list[Script], history_files: list[Path]) -> lis
         script.evidence.extend(script.references)
         script.evidence.extend(script.runtime_uses)
 
-        protected = any(e.kind == "reference" and any(category in e.message for category in ("cron/systemd", "CI", "documentation", "Makefile/justfile", "Dockerfile")) for e in script.references)
+        protected = any(
+            e.kind == "reference"
+            and any(
+                category in e.message
+                for category in ("cron/systemd", "CI", "documentation", "Makefile/justfile", "Dockerfile")
+            )
+            for e in script.references
+        )
         broken = bool(script.imports_broken)
 
         if protected and broken:
@@ -473,7 +679,10 @@ def script_counts(scripts: list[Script]) -> str:
 
 def format_report(scripts: list[Script], duplicates: list[tuple[str, str, float]]) -> str:
     lines = [f"INVENTORY {script_counts(scripts)}"]
-    groups = [("HIGH CONFIDENCE DEAD", [s for s in scripts if s.classification == "HIGH CONFIDENCE DEAD"]), ("LIVE BUT FRAGILE", [s for s in scripts if s.classification == "LIVE BUT FRAGILE"])]
+    groups = [
+        ("HIGH CONFIDENCE DEAD", [s for s in scripts if s.classification == "HIGH CONFIDENCE DEAD"]),
+        ("LIVE BUT FRAGILE", [s for s in scripts if s.classification == "LIVE BUT FRAGILE"]),
+    ]
     for title, items in groups:
         lines.append(f"{title} ({len(items)})")
         for script in items:
@@ -519,7 +728,12 @@ def explain(script: Script) -> str:
 
 
 def markdown_candidates(scripts: list[Script]) -> str:
-    lines = ["# Script cleanup candidates", "", "> Review every item before acting. This tool never deletes files or runs `git rm`.", ""]
+    lines = [
+        "# Script cleanup candidates",
+        "",
+        "> Review every item before acting. This tool never deletes files or runs `git rm`.",
+        "",
+    ]
     candidates = [s for s in scripts if s.classification == "HIGH CONFIDENCE DEAD"]
     if not candidates:
         lines.append("- [ ] No high-confidence candidates found.")
@@ -530,13 +744,39 @@ def markdown_candidates(scripts: list[Script]) -> str:
 
 
 def json_report(scripts: list[Script], duplicates: list[tuple[str, str, float]]) -> str:
-    payload = {"summary": {"total": len(scripts), "languages": dict(Counter(s.language for s in scripts)), "classifications": dict(Counter(s.classification for s in scripts))}, "scripts": [{"path": s.rel, "language": s.language, "classification": s.classification, "maintained_tool_guard": s.maintained_tool, "replacement": ({"path": s.replacement[0], "line": s.replacement[1], "similarity": s.replacement[2]} if s.replacement else None), "evidence": [asdict(e) for e in s.evidence]} for s in scripts], "duplicate_candidates": [{"script": a, "similar_script": b, "similarity": score} for a, b, score in duplicates]}
+    payload = {
+        "summary": {
+            "total": len(scripts),
+            "languages": dict(Counter(s.language for s in scripts)),
+            "classifications": dict(Counter(s.classification for s in scripts)),
+        },
+        "scripts": [
+            {
+                "path": s.rel,
+                "language": s.language,
+                "classification": s.classification,
+                "maintained_tool_guard": s.maintained_tool,
+                "replacement": (
+                    {"path": s.replacement[0], "line": s.replacement[1], "similarity": s.replacement[2]}
+                    if s.replacement
+                    else None
+                ),
+                "evidence": [asdict(e) for e in s.evidence],
+            }
+            for s in scripts
+        ],
+        "duplicate_candidates": [{"script": a, "similar_script": b, "similarity": score} for a, b, score in duplicates],
+    }
     return json.dumps(payload, indent=2)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="script-inventory", description="Read-only evidence report for scripts that may be obsolete.")
-    parser.add_argument("paths", nargs="*", help="script directories/files to scan (default: current directory, recursive)")
+    parser = argparse.ArgumentParser(
+        prog="script-inventory", description="Read-only evidence report for scripts that may be obsolete."
+    )
+    parser.add_argument(
+        "paths", nargs="*", help="script directories/files to scan (default: current directory, recursive)"
+    )
     parser.add_argument("-r", "--repo", default=".", help="repository root (default: .)")
     parser.add_argument("-R", "--root", action="append", default=[], help="additional script root; repeatable")
     parser.add_argument("--history", action="append", default=[], help="runtime history/log file; repeatable")

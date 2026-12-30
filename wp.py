@@ -13,13 +13,20 @@ import time
 from typing import TYPE_CHECKING, Optional
 import zipfile
 
-from dh import fsz, runcmd
+from dh import fsz, gsz, runcmd
 
 
-# fmt: off
-
-
-_SIZE_SUFFIXES: dict[str, int] = {"tb": 1024 ** 4, "gb": 1024 ** 3, "mb": 1024 ** 2, "kb": 1024, "t": 1024 ** 4, "g": 1024 ** 3, "m": 1024 ** 2, "k": 1024, "b": 1}
+_SIZE_SUFFIXES: dict[str, int] = {
+    "tb": 1024**4,
+    "gb": 1024**3,
+    "mb": 1024**2,
+    "kb": 1024,
+    "t": 1024**4,
+    "g": 1024**3,
+    "m": 1024**2,
+    "k": 1024,
+    "b": 1,
+}
 
 
 def parse_size(text: str) -> int:
@@ -96,8 +103,6 @@ def build_pack_cmd(directory: str, args: argparse.Namespace) -> list[str]:
     return cmd
 
 
-
-
 def load_state(path: str) -> set[str]:
 
     try:
@@ -116,8 +121,6 @@ def save_state(path: str, completed: set[str]) -> None:
         print(f"warning: cannot write state file {path}: {exc}", file=sys.stderr)
 
 
-
-
 @dataclass
 class DirResult:
     directory: str
@@ -130,8 +133,6 @@ class DirResult:
     removed: bool = False
 
 
-
-
 def process_dir(directory: str, size: int, args: argparse.Namespace, state: set[str]) -> DirResult:
     """Build a wheel for *directory*. Does NOT remove the directory.
 
@@ -140,7 +141,6 @@ def process_dir(directory: str, size: int, args: argparse.Namespace, state: set[
     that built successfully get removed at the end.  Directories that fail
     to build are left untouched and simply skipped.
     """
-
 
     t0 = time.monotonic()
     res = DirResult(directory=directory, size=size, success=False)
@@ -217,36 +217,85 @@ def process_dir(directory: str, size: int, args: argparse.Namespace, state: set[
 
 def main() -> int:
 
-    from dh import fsz, gsz
-
-    parser = argparse.ArgumentParser(description="Pack and remove directories with `wheel pack`.", formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description="Pack and remove directories with `wheel pack`.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
 
     # ---- selection ----
     parser.add_argument("-a", "--all", action="store_true", help="process every top-level directory in '.' one by one")
     parser.add_argument("dirs", nargs="*", metavar="DIR", help="directories to pack (relative to '.')")
     parser.add_argument("-s", "--skip-hidden", action="store_true", help="in -a mode, skip dotfiles/dot-dirs")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude dirs matching GLOB (repeatable; -a mode)")
-    parser.add_argument("-i", "--include", action="append", default=[], metavar="GLOB", help="only include dirs matching GLOB (repeatable; -a mode)")
-    parser.add_argument("-m", "--min-size", type=parse_size, default=None, metavar="SIZE", help="skip dirs smaller than SIZE (e.g. 100M; -a mode)")
-    parser.add_argument("-M", "--max-size", type=parse_size, default=None, metavar="SIZE", help="skip dirs larger than SIZE (-a mode)")
+    parser.add_argument(
+        "-e",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="exclude dirs matching GLOB (repeatable; -a mode)",
+    )
+    parser.add_argument(
+        "-i",
+        "--include",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="only include dirs matching GLOB (repeatable; -a mode)",
+    )
+    parser.add_argument(
+        "-m",
+        "--min-size",
+        type=parse_size,
+        default=None,
+        metavar="SIZE",
+        help="skip dirs smaller than SIZE (e.g. 100M; -a mode)",
+    )
+    parser.add_argument(
+        "-M", "--max-size", type=parse_size, default=None, metavar="SIZE", help="skip dirs larger than SIZE (-a mode)"
+    )
     parser.add_argument("-S", "--skip-symlinks", action="store_true", help="skip top-level symlinks (-a mode)")
 
     # ---- sorting ----
-    parser.add_argument("-o", "--sort", choices=["size", "name", "mtime"], default="name", help="sort key for -a mode (default: size)")
-    parser.add_argument("-r", "--reverse", action="store_true", help="reverse default order (default: size desc, name asc, mtime desc)")
+    parser.add_argument(
+        "-o", "--sort", choices=["size", "name", "mtime"], default="name", help="sort key for -a mode (default: size)"
+    )
+    parser.add_argument(
+        "-r", "--reverse", action="store_true", help="reverse default order (default: size desc, name asc, mtime desc)"
+    )
 
     # ---- behavior ----
     parser.add_argument("-n", "--dry-run", action="store_true", help="show what would happen; do nothing")
     parser.add_argument("-k", "--keep", action="store_true", help="pack but do not remove directories")
     parser.add_argument("-N", "--no-verify", action="store_true", help="skip verifying the produced wheel")
-    parser.add_argument("-t", "--trash", nargs="?", const=os.path.expanduser("~/.local/share/Trash/files"), default=None, metavar="DIR", help="move dirs to DIR instead of deleting (default: XDG trash)")
+    parser.add_argument(
+        "-t",
+        "--trash",
+        nargs="?",
+        const=os.path.expanduser("~/.local/share/Trash/files"),
+        default=None,
+        metavar="DIR",
+        help="move dirs to DIR instead of deleting (default: XDG trash)",
+    )
     parser.add_argument("-f", "--fail-fast", action="store_true", help="stop at first failure")
-    parser.add_argument("-A", "--max-delete", type=int, default=None, metavar="N", help="refuse to remove more than N dirs in one run")
-    parser.add_argument("-K", "--skip-existing", action="store_true", help="skip dirs whose wheel already exists in dest")
+    parser.add_argument(
+        "-A", "--max-delete", type=int, default=None, metavar="N", help="refuse to remove more than N dirs in one run"
+    )
+    parser.add_argument(
+        "-K", "--skip-existing", action="store_true", help="skip dirs whose wheel already exists in dest"
+    )
     parser.add_argument("-T", "--state-file", default=None, metavar="FILE", help="resume-able state file (JSON)")
     parser.add_argument("-d", "--dest", default=None, metavar="DIR", help="pass -d DIR to `wheel pack`")
-    parser.add_argument("-b", "--build-number", type=int, default=None, metavar="N", help="pass --build-number N to `wheel pack`")
-    parser.add_argument("-w", "--wheel-arg", action="append", default=[], metavar="ARG", help="extra arg passed to `wheel pack` (repeatable)")
+    parser.add_argument(
+        "-b", "--build-number", type=int, default=None, metavar="N", help="pass --build-number N to `wheel pack`"
+    )
+    parser.add_argument(
+        "-w",
+        "--wheel-arg",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help="extra arg passed to `wheel pack` (repeatable)",
+    )
 
     # ---- output ----
     parser.add_argument("-v", "--verbose", action="store_true", help="show wheel pack stdout")
@@ -364,7 +413,9 @@ def main() -> int:
 
             if log_fh is not None:
                 status = "skip" if res.skipped else ("ok" if res.success else "fail")
-                log_fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{status}\t{directory}\t{res.size or 0}\t{res.reason}\n")
+                log_fh.write(
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{status}\t{directory}\t{res.size or 0}\t{res.reason}\n"
+                )
                 log_fh.flush()
 
             if not res.success and args.fail_fast:
@@ -403,7 +454,10 @@ def main() -> int:
 
                 if log_fh is not None:
                     status = "ok" if res.success else "fail"
-                    log_fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{status}\t" f"{res.directory}\t{res.size or 0}\t{res.reason}\n")
+                    log_fh.write(
+                        f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{status}\t"
+                        f"{res.directory}\t{res.size or 0}\t{res.reason}\n"
+                    )
                     log_fh.flush()
 
                 if res.success and args.state_file:
@@ -434,13 +488,32 @@ def main() -> int:
     bytes_freed = sum(r.size or 0 for r in results if r.removed)
 
     if not args.quiet:
-        print(f"summary: {total} processed, {succeeded} ok, {skipped} skipped, " f"{failures} failed, {removed} removed ({fsz(bytes_freed)} freed)", file=sys.stderr)
+        print(
+            f"summary: {total} processed, {succeeded} ok, {skipped} skipped, "
+            f"{failures} failed, {removed} removed ({fsz(bytes_freed)} freed)",
+            file=sys.stderr,
+        )
 
     # ---- report ----
     if args.report:
         try:
             with open(args.report, "w", encoding="utf-8") as f:
-                json.dump({"summary": {"total": total, "succeeded": succeeded, "skipped": skipped, "failed": failures, "removed": removed, "bytes_freed": bytes_freed, "interrupted": interrupted}, "results": [asdict(r) for r in results]}, f, indent=2)
+                json.dump(
+                    {
+                        "summary": {
+                            "total": total,
+                            "succeeded": succeeded,
+                            "skipped": skipped,
+                            "failed": failures,
+                            "removed": removed,
+                            "bytes_freed": bytes_freed,
+                            "interrupted": interrupted,
+                        },
+                        "results": [asdict(r) for r in results],
+                    },
+                    f,
+                    indent=2,
+                )
         except OSError as exc:
             print(f"warning: cannot write report {args.report}: {exc}", file=sys.stderr)
 

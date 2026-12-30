@@ -19,8 +19,10 @@ import argparse
 import contextlib
 from dataclasses import dataclass, field
 import difflib
+from fnmatch import translate
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -29,7 +31,94 @@ import tomllib
 from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 try:
     import black
@@ -64,11 +153,22 @@ class PlusConfig:
                 self.target_versions = {py311}
 
     def black_mode(self) -> Mode:
-        return Mode(line_length=self.line_length, target_versions=self.target_versions, string_normalization=self.string_normalization, preview=self.preview)
+        return Mode(
+            line_length=self.line_length,
+            target_versions=self.target_versions,
+            string_normalization=self.string_normalization,
+            preview=self.preview,
+        )
 
     def mode_hash(self) -> str:
         """Stable hash of everything that affects Black's output."""
-        payload = {"black_version": black.__version__, "line_length": self.line_length, "target_versions": sorted(v.name for v in self.target_versions), "string_normalization": self.string_normalization, "preview": self.preview}
+        payload = {
+            "black_version": black.__version__,
+            "line_length": self.line_length,
+            "target_versions": sorted(v.name for v in self.target_versions),
+            "string_normalization": self.string_normalization,
+            "preview": self.preview,
+        }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -118,7 +218,13 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]:
     """Return 0-indexed, half-open [start, end) ranges of lines *added* in
     `file` relative to `git_ref`. Returns None if git fails."""
     try:
-        result = subprocess.run(["git", "diff", "--unified=0", git_ref, "--", str(file)], capture_output=True, text=True, timeout=10, check=False)
+        result = subprocess.run(
+            ["git", "diff", "--unified=0", git_ref, "--", str(file)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
     if result.returncode != 0:
@@ -175,7 +281,14 @@ def apply_ratchet(original: str, formatted: str, ranges: list[tuple[int, int]]) 
 
 
 def unified_diff(original: str, formatted: str, filename: str) -> str:
-    return "".join(difflib.unified_diff(original.splitlines(keepends=True), formatted.splitlines(keepends=True), fromfile=f"a/{filename}", tofile=f"b/{filename}"))
+    return "".join(
+        difflib.unified_diff(
+            original.splitlines(keepends=True),
+            formatted.splitlines(keepends=True),
+            fromfile=f"a/{filename}",
+            tofile=f"b/{filename}",
+        )
+    )
 
 
 def _classify(orig_slice: list[str], fmt_slice: list[str]) -> list[str]:
@@ -230,7 +343,33 @@ def explain_diff(original: str, formatted: str) -> str:
 # =============================================================================
 
 # Keys Black accepts in [tool.black] (from black.parse_pyproject_toml)
-BLACK_CONFIG_KEYS: set[str] = {"line-length", "target-version", "skip-string-normalization", "skip-magic-trailing-comma", "preview", "unstable", "enable-unstable-feature", "exclude", "extend-exclude", "force-exclude", "include", "extend-include", "required-version", "workers", "color", "diff", "check", "quiet", "verbose", "fast", "safe", "jupyter", "python-cell-magics", "pyi", "ipynb"}
+BLACK_CONFIG_KEYS: set[str] = {
+    "line-length",
+    "target-version",
+    "skip-string-normalization",
+    "skip-magic-trailing-comma",
+    "preview",
+    "unstable",
+    "enable-unstable-feature",
+    "exclude",
+    "extend-exclude",
+    "force-exclude",
+    "include",
+    "extend-include",
+    "required-version",
+    "workers",
+    "color",
+    "diff",
+    "check",
+    "quiet",
+    "verbose",
+    "fast",
+    "safe",
+    "jupyter",
+    "python-cell-magics",
+    "pyi",
+    "ipynb",
+}
 
 
 def validate_config(path: Path) -> None:
@@ -238,7 +377,6 @@ def validate_config(path: Path) -> None:
     if not path.exists():
         return
     try:
-
         with path.open("rb") as fh:
             data = tomllib.load(fh)
     except Exception as e:  # pragma: no cover
@@ -266,7 +404,9 @@ class FileResult:
     error_message: str = ""
 
 
-def format_file(path: Path, config: PlusConfig, cache: Optional[FormatCache], *, check_only: bool, diff_only: bool) -> FileResult:
+def format_file(
+    path: Path, config: PlusConfig, cache: Optional[FormatCache], *, check_only: bool, diff_only: bool
+) -> FileResult:
     res = FileResult(path=path)
 
     try:
@@ -340,7 +480,7 @@ def iter_files(paths: Sequence[Path]) -> Iterator[Path]:
         if p.is_file() and p.suffix == ".py":
             yield p
         elif p.is_dir():
-            for f in sorted(p.rglob("*.py")):
+            for f in sorted(_scandir_glob(p, "*.py", recursive=True)):
                 if set(f.parts) & skip_dirs:
                     continue
                 yield f
@@ -357,7 +497,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true", help="Exit 1 if changes are needed; do not write")
     p.add_argument("--diff", action="store_true", help="Print unified diff to stdout; do not write")
     p.add_argument("--interactive", "-i", action="store_true", help="Show diff and prompt before writing each file")
-    p.add_argument("--ratchet", metavar="GIT_REF", default=None, help="Only format lines changed since GIT_REF (e.g. main)")
+    p.add_argument(
+        "--ratchet", metavar="GIT_REF", default=None, help="Only format lines changed since GIT_REF (e.g. main)"
+    )
     p.add_argument("--explain", action="store_true", help="Print heuristic per-hunk reasons to stderr")
     p.add_argument("--no-cache", action="store_true", help="Disable .black-plus-cache.json")
     p.add_argument("--config", type=Path, default=Path("pyproject.toml"), help="pyproject.toml to validate")
@@ -415,7 +557,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache.save()
 
     if args.verbose:
-        print(f"summary: {len(files)} files, {cached_clean} cached clean, {'changes' if any_changed else 'no changes'}", file=sys.stderr)
+        print(
+            f"summary: {len(files)} files, {cached_clean} cached clean, {'changes' if any_changed else 'no changes'}",
+            file=sys.stderr,
+        )
 
     if any_errored:
         return 123

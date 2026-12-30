@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
 
 
-# fmt: off
+
 
 __version__: str = "1.4.7"
 __all__: list[str] = ["BundledModule", "ConsolidationPlan", "ConsolidatorError", "PlanWarning", "analyze", "build_parser", "consolidate", "main", "render"]

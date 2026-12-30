@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass
+from fnmatch import translate
 import importlib
 import os
 from pathlib import Path
@@ -17,26 +19,188 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 from tree_sitter import Language, Node, Parser
+import tspack
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
-_EXTENSION_TO_LANGUAGE: Final[dict[str, str]] = {".rs": "rust", ".sh": "bash", ".bash": "bash", ".zsh": "zsh", ".c": "c", ".h": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx", ".css": "css", ".html": "html", ".htm": "html", ".toml": "toml", ".lua": "lua", ".vim": "vim"}
-_GRAMMAR_FACTORIES: Final[dict[str, tuple[str, str]]] = {"bash": ("tree_sitter_bash", "language"), "c": ("tree_sitter_c", "language"), "cpp": ("tree_sitter_cpp", "language"), "css": ("tree_sitter_css", "language"), "html": ("tree_sitter_html", "language"), "javascript": ("tree_sitter_javascript", "language"), "lua": ("tree_sitter_lua", "language"), "rust": ("tree_sitter_rust", "language"), "toml": ("tree_sitter_toml", "language"), "typescript": ("tree_sitter_typescript", "language_typescript"), "tsx": ("tree_sitter_typescript", "language_tsx"), "vim": ("tree_sitter_vim", "language"), "zsh": ("tree_sitter_zsh", "language")}
-_SHEBANG_PATTERNS: Final[tuple[tuple[re.Pattern[bytes], str], ...]] = ((re.compile(rb"(?:^|[/ ])(?:ba|da|k|mk|pdk|a)?sh(?:[\s-]|$)", re.IGNORECASE), "bash"), (re.compile(rb"(?:^|[/ ])zsh(?:[\s-]|$)", re.IGNORECASE), "zsh"))
+_EXTENSION_TO_LANGUAGE: Final[dict[str, str]] = {
+    ".rs": "rust",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "zsh",
+    ".c": "c",
+    ".h": "cpp",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".hh": "cpp",
+    ".hpp": "cpp",
+    ".hxx": "cpp",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "tsx",
+    ".css": "css",
+    ".html": "html",
+    ".htm": "html",
+    ".toml": "toml",
+    ".lua": "lua",
+    ".vim": "vim",
+}
+_GRAMMAR_FACTORIES: Final[dict[str, tuple[str, str]]] = {
+    "bash": ("tree_sitter_bash", "language"),
+    "c": ("tree_sitter_c", "language"),
+    "cpp": ("tree_sitter_cpp", "language"),
+    "css": ("tree_sitter_css", "language"),
+    "html": ("tree_sitter_html", "language"),
+    "javascript": ("tree_sitter_javascript", "language"),
+    "lua": ("tree_sitter_lua", "language"),
+    "rust": ("tree_sitter_rust", "language"),
+    "toml": ("tree_sitter_toml", "language"),
+    "typescript": ("tree_sitter_typescript", "language_typescript"),
+    "tsx": ("tree_sitter_typescript", "language_tsx"),
+    "vim": ("tree_sitter_vim", "language"),
+    "zsh": ("tree_sitter_zsh", "language"),
+}
+_SHEBANG_PATTERNS: Final[tuple[tuple[re.Pattern[bytes], str], ...]] = (
+    (re.compile(rb"(?:^|[/ ])(?:ba|da|k|mk|pdk|a)?sh(?:[\s-]|$)", re.IGNORECASE), "bash"),
+    (re.compile(rb"(?:^|[/ ])zsh(?:[\s-]|$)", re.IGNORECASE), "zsh"),
+)
 # ``js_comment`` is what tree-sitter-css calls a ``//`` comment; without it,
 # line comments inside <style> were silently never removed.
 _COMMENT_NODE_TYPES: Final[frozenset[str]] = frozenset({"comment", "line_comment", "block_comment", "js_comment"})
 # Script Parser: ``<script type="...">`` values that hold real code we may clean.
 # Anything else (application/ld+json, importmap, speculationrules, text/x-template,
 # text/html, ...) is data or markup, not JavaScript, and is left untouched.
-_SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "javascript", "module": "javascript", "text/javascript": "javascript", "application/javascript": "javascript", "text/ecmascript": "javascript", "application/ecmascript": "javascript", "application/x-javascript": "javascript", "text/x-javascript": "javascript", "text/jscript": "javascript", "text/livescript": "javascript", "text/babel": "javascript", "text/jsx": "javascript", "text/typescript": "typescript", "application/typescript": "typescript", "text/tsx": "tsx", "text/ts": "typescript"}
+_SCRIPT_TYPE_LANGUAGES: Final[dict[str, str]] = {
+    "": "javascript",
+    "module": "javascript",
+    "text/javascript": "javascript",
+    "application/javascript": "javascript",
+    "text/ecmascript": "javascript",
+    "application/ecmascript": "javascript",
+    "application/x-javascript": "javascript",
+    "text/x-javascript": "javascript",
+    "text/jscript": "javascript",
+    "text/livescript": "javascript",
+    "text/babel": "javascript",
+    "text/jsx": "javascript",
+    "text/typescript": "typescript",
+    "application/typescript": "typescript",
+    "text/tsx": "tsx",
+    "text/ts": "typescript",
+}
 _STYLE_TYPE_LANGUAGES: Final[dict[str, str]] = {"": "css", "text/css": "css"}
 # Node types whose bytes are literal data: blank-line stripping must not touch them.
-_PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({"template_string", "heredoc_body", "raw_string_literal", "string_literal", "concatenated_string", "verbatim_string_literal", "string", "block_string"})
+_PROTECTED_NODE_TYPES: Final[frozenset[str]] = frozenset({
+    "template_string",
+    "heredoc_body",
+    "raw_string_literal",
+    "string_literal",
+    "concatenated_string",
+    "verbatim_string_literal",
+    "string",
+    "block_string",
+})
 _HTML_PREFORMATTED_TAGS: Final[frozenset[bytes]] = frozenset({b"pre", b"textarea"})
 _PARSERS: dict[str, Parser] = {}
 
@@ -64,8 +228,6 @@ class _EmbeddedBlock:
 def _make_parser(language_key: str) -> Parser:
     """Create a parser for a supported grammar across tree-sitter API versions."""
     try:
-        import tspack
-
         return tspack.get_parser(language_key)
     except (ImportError, LookupError):
         pass
@@ -258,7 +420,9 @@ def _legacy_html_comment_ranges(embedded: bytes, root: Node) -> list[tuple[int, 
     return ranges
 
 
-def _html_embedded_comments(root: Node, source: bytes) -> tuple[list[tuple[int, int]], list[tuple[int, str, bytes, bool]]]:
+def _html_embedded_comments(
+    root: Node, source: bytes
+) -> tuple[list[tuple[int, int]], list[tuple[int, str, bytes, bool]]]:
     """Collect JavaScript/CSS comments in HTML raw-text blocks for safe cleanup."""
     ranges: list[tuple[int, int]] = []
     blocks_to_validate: list[tuple[int, str, bytes, bool]] = []
@@ -346,7 +510,10 @@ def _protected_regions(root: Node, source: bytes, language_key: str) -> list[tup
             continue
         embedded = source[block.start : block.end]
         embedded_root = get_parser(block.language).parse(embedded).root_node
-        spans.extend((block.start + left, block.start + right) for left, right in _protected_spans(embedded_root, embedded, block.language))
+        spans.extend(
+            (block.start + left, block.start + right)
+            for left, right in _protected_spans(embedded_root, embedded, block.language)
+        )
     return spans
 
 
@@ -400,7 +567,9 @@ def process_file(path: Path, *, check_only: bool = False) -> ProcessResult:
             comments.extend(embedded_ranges)
         comment_free = remove_comment_ranges(source, comments)
         stripped_tree = parser.parse(comment_free)
-        cleaned = remove_blank_lines(comment_free, _protected_regions(stripped_tree.root_node, comment_free, language_key))
+        cleaned = remove_blank_lines(
+            comment_free, _protected_regions(stripped_tree.root_node, comment_free, language_key)
+        )
         if _significant_bytes(cleaned) != _significant_bytes(comment_free):
             return ProcessResult(path, len(source), 0, "invalid", "cleanup would have dropped non-whitespace bytes")
         cleaned_tree = parser.parse(cleaned)
@@ -418,7 +587,9 @@ def process_file(path: Path, *, check_only: bool = False) -> ProcessResult:
                 if block.language != embedded_language:
                     return ProcessResult(path, len(source), 0, "invalid", "HTML embedded block changed during cleanup")
                 if was_valid and not is_valid(get_parser(embedded_language), cleaned[block.start : block.end]):
-                    return ProcessResult(path, len(source), 0, "invalid", "cleaned embedded code failed tree-sitter validation")
+                    return ProcessResult(
+                        path, len(source), 0, "invalid", "cleaned embedded code failed tree-sitter validation"
+                    )
         reduced = max(0, len(source) - len(cleaned))
         changed = cleaned != source
         if changed and not check_only:
@@ -447,9 +618,14 @@ def find_files(inputs: list[Path]) -> list[Path]:
         if item.is_file() and not item.is_symlink() and _is_candidate(item):
             found.setdefault(item.resolve(), item)
         elif item.is_dir():
-            for candidate in item.rglob("*"):
+            for candidate in _scandir_glob(item, "*", recursive=True):
                 hidden_parent = any(part.startswith(".") for part in candidate.relative_to(item).parts[:-1])
-                if (candidate.is_file() and not candidate.is_symlink() and not hidden_parent and _is_candidate(candidate)):
+                if (
+                    candidate.is_file()
+                    and not candidate.is_symlink()
+                    and not hidden_parent
+                    and _is_candidate(candidate)
+                ):
                     found.setdefault(candidate.resolve(), candidate)
     return sorted(found.values(), key=lambda candidate: str(candidate).lower())
 

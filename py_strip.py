@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from multiprocessing.pool import AsyncResult, Pool
 
 
-# fmt: off
+
 
 # --------------------------------------------------------------------------- #
 # Constants

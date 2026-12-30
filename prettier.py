@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 import fnmatch
+from fnmatch import translate
 import json as _json
 from pathlib import Path
 import re
@@ -16,11 +18,123 @@ if TYPE_CHECKING:
     import os
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 __version__: str = "1.1.0"
 
-EXT_PARSERS: dict[str, str] = {".js": "babel", ".jsx": "babel", ".mjs": "babel", ".cjs": "babel", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescript", ".json": "json", ".jsonc": "json", ".json5": "json", ".css": "css", ".scss": "scss", ".less": "less", ".html": "html", ".htm": "html", ".vue": "vue", ".md": "markdown", ".markdown": "markdown", ".mdx": "mdx", ".graphql": "graphql", ".gql": "graphql", ".yml": "yaml", ".yaml": "yaml"}
+EXT_PARSERS: dict[str, str] = {
+    ".js": "babel",
+    ".jsx": "babel",
+    ".mjs": "babel",
+    ".cjs": "babel",
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "typescript",
+    ".json": "json",
+    ".jsonc": "json",
+    ".json5": "json",
+    ".css": "css",
+    ".scss": "scss",
+    ".less": "less",
+    ".html": "html",
+    ".htm": "html",
+    ".vue": "vue",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".mdx": "mdx",
+    ".graphql": "graphql",
+    ".gql": "graphql",
+    ".yml": "yaml",
+    ".yaml": "yaml",
+}
 
 DEFAULT_IGNORE_FILE: str = ".prettierignore"
 ALWAYS_IGNORED_DIRS: set[str] = {"node_modules", ".git", ".hg", ".svn", "dist", ".tox", ".venv", "__pycache__"}
@@ -108,7 +222,13 @@ def _css_tokenize(text: str):
             i += 1
             continue
         j = i
-        while (j < n and not text[j].isspace() and text[j] not in _STRUCT and not text.startswith("/*", j) and not text.startswith("//", j)):
+        while (
+            j < n
+            and not text[j].isspace()
+            and text[j] not in _STRUCT
+            and not text.startswith("/*", j)
+            and not text.startswith("//", j)
+        ):
             j += 1
         tokens.append(("word", text[i:j]))
         i = j
@@ -449,8 +569,63 @@ def format_graphql(text: str, options: Options) -> str:
 # ---------------------------------------------------------------------------
 # HTML / Vue
 # ---------------------------------------------------------------------------
-VOID: set[str] = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-INLINE: set[str] = {"a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "dfn", "em", "i", "kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "img", "input", "label", "button", "select", "option", "textarea", "output", "progress", "meter"}
+VOID: set[str] = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+INLINE: set[str] = {
+    "a",
+    "abbr",
+    "b",
+    "bdi",
+    "bdo",
+    "br",
+    "cite",
+    "code",
+    "data",
+    "dfn",
+    "em",
+    "i",
+    "kbd",
+    "mark",
+    "q",
+    "rp",
+    "rt",
+    "ruby",
+    "s",
+    "samp",
+    "small",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "time",
+    "u",
+    "var",
+    "wbr",
+    "img",
+    "input",
+    "label",
+    "button",
+    "select",
+    "option",
+    "textarea",
+    "output",
+    "progress",
+    "meter",
+}
 RAW_BLOCKS: set[str] = {"script", "style", "pre", "textarea"}
 WHITESPACE_SENSITIVE: set[str] = {"pre", "textarea"}
 
@@ -556,7 +731,14 @@ def _html_tokenize(text: str):
             close = re.compile(r"</\s*" + re.escape(name) + r"\s*>", re.IGNORECASE)
             m = close.search(text, end)
             if m:
-                events.append({"type": "raw", "name": name, "raw": raw, "selfclosing": selfclosing, "body": text[end:m.start()], "end": m.group(0)})
+                events.append({
+                    "type": "raw",
+                    "name": name,
+                    "raw": raw,
+                    "selfclosing": selfclosing,
+                    "body": text[end : m.start()],
+                    "end": m.group(0),
+                })
                 i = m.end()
                 continue
         events.append({"type": "start", "name": name, "raw": raw, "attrs": parsed["attrs"], "selfclosing": selfclosing})
@@ -696,8 +878,104 @@ def _split_sfc(text: str):
 # ---------------------------------------------------------------------------
 # JavaScript / TypeScript tokenizer
 # ---------------------------------------------------------------------------
-KEYWORDS: set[str] = {"as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "from", "function", "get", "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "of", "return", "set", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield", "type", "namespace", "declare", "readonly", "abstract", "public", "private", "protected", "keyof", "infer", "is", "satisfies"}
-OPERATORS: list[str] = [">>>=", "===", "!==", "**=", "<<=", ">>=", "&&=", "||=", "??=", "...", ">>>", "<=", ">=", "=>", "==", "!=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "?.", "??"]
+KEYWORDS: set[str] = {
+    "as",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "from",
+    "function",
+    "get",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "of",
+    "return",
+    "set",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+    "type",
+    "namespace",
+    "declare",
+    "readonly",
+    "abstract",
+    "public",
+    "private",
+    "protected",
+    "keyof",
+    "infer",
+    "is",
+    "satisfies",
+}
+OPERATORS: list[str] = [
+    ">>>=",
+    "===",
+    "!==",
+    "**=",
+    "<<=",
+    ">>=",
+    "&&=",
+    "||=",
+    "??=",
+    "...",
+    ">>>",
+    "<=",
+    ">=",
+    "=>",
+    "==",
+    "!=",
+    "&&",
+    "||",
+    "++",
+    "--",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "&=",
+    "|=",
+    "^=",
+    "**",
+    "<<",
+    ">>",
+    "?.",
+    "??",
+]
 _PUNCT_STR: str = "(){}[];,:.><=+-*/%&|^!~?@"
 
 
@@ -831,10 +1109,85 @@ def _is_regex_start(tokens: list[tuple[str, str]]) -> bool:
 # JavaScript / TypeScript formatter
 # ---------------------------------------------------------------------------
 _OBJECT_TRIGGERS: set[str] = {"=", "(", "[", ",", ":", "return", "import", "export", "const", "let", "var", "=>"}
-_SPACE_AFTER: set[str] = {"if", "for", "while", "switch", "catch", "with", "return", "throw", "case", "typeof", "void", "do", "else", "try", "finally", "class", "function", "new", "export", "import", "extends", "delete", "in", "of", "instanceof", "as", "from", "yield", "await", "const", "let", "var", "infer", "async", "get", "set", "this", "true", "false", "null"}
+_SPACE_AFTER: set[str] = {
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "with",
+    "return",
+    "throw",
+    "case",
+    "typeof",
+    "void",
+    "do",
+    "else",
+    "try",
+    "finally",
+    "class",
+    "function",
+    "new",
+    "export",
+    "import",
+    "extends",
+    "delete",
+    "in",
+    "of",
+    "instanceof",
+    "as",
+    "from",
+    "yield",
+    "await",
+    "const",
+    "let",
+    "var",
+    "infer",
+    "async",
+    "get",
+    "set",
+    "this",
+    "true",
+    "false",
+    "null",
+}
 _GLUE: set[str] = {"else", "catch", "finally", "while"}
 _OPERATOR_CHARS = set("=+-*/%&|^!~<>?")
-_STMT_START: set[str] = {"function", "const", "let", "var", "class", "if", "for", "while", "switch", "try", "do", "else", "finally", "throw", "return", "break", "continue", "debugger", "import", "export", "case", "default", "async", "interface", "type", "namespace", "enum", "static", "abstract", "public", "private", "protected", "readonly"}
+_STMT_START: set[str] = {
+    "function",
+    "const",
+    "let",
+    "var",
+    "class",
+    "if",
+    "for",
+    "while",
+    "switch",
+    "try",
+    "do",
+    "else",
+    "finally",
+    "throw",
+    "return",
+    "break",
+    "continue",
+    "debugger",
+    "import",
+    "export",
+    "case",
+    "default",
+    "async",
+    "interface",
+    "type",
+    "namespace",
+    "enum",
+    "static",
+    "abstract",
+    "public",
+    "private",
+    "protected",
+    "readonly",
+}
 
 
 def _prev_is_value(prev: str) -> bool:
@@ -874,7 +1227,29 @@ def _is_operator(v: str) -> bool:
         return False
     if v in ("++", "--"):
         return False
-    if v in ("=>", "==", "===", "!=", "!==", "&&", "||", "<=", ">=", "...", "??", "?.", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**"):
+    if v in (
+        "=>",
+        "==",
+        "===",
+        "!=",
+        "!==",
+        "&&",
+        "||",
+        "<=",
+        ">=",
+        "...",
+        "??",
+        "?.",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "%=",
+        "&=",
+        "|=",
+        "^=",
+        "**",
+    ):
         return True
     return len(v) == 1 and v[0] in _OPERATOR_CHARS
 
@@ -1412,7 +1787,24 @@ def _normalize_yaml_line(line: str) -> str:
 # ---------------------------------------------------------------------------
 # Parser registry & public API
 # ---------------------------------------------------------------------------
-_PARSERS: dict[str, Any] = {"json": format_json, "jsonc": format_json, "json5": format_json, "babel": format_js, "babel-flow": format_js, "flow": format_js, "typescript": format_js, "css": format_css, "scss": format_css, "less": format_css, "html": format_html, "vue": format_vue, "markdown": format_markdown, "mdx": format_markdown, "graphql": format_graphql, "yaml": format_yaml}
+_PARSERS: dict[str, Any] = {
+    "json": format_json,
+    "jsonc": format_json,
+    "json5": format_json,
+    "babel": format_js,
+    "babel-flow": format_js,
+    "flow": format_js,
+    "typescript": format_js,
+    "css": format_css,
+    "scss": format_css,
+    "less": format_css,
+    "html": format_html,
+    "vue": format_vue,
+    "markdown": format_markdown,
+    "mdx": format_markdown,
+    "graphql": format_graphql,
+    "yaml": format_yaml,
+}
 
 
 def format_for_parser(parser: str, text: str, options: Options) -> str:
@@ -1493,9 +1885,26 @@ def _normalize_newlines(text: str, options: Options) -> str:
 # ---------------------------------------------------------------------------
 # Config file support (.prettierrc / prettier.config.json)
 # ---------------------------------------------------------------------------
-_CONFIG_NAMES: tuple[str, str, str, str] = (".prettierrc", ".prettierrc.json", "prettier.config.json", ".prettierrc.json5")
+_CONFIG_NAMES: tuple[str, str, str, str] = (
+    ".prettierrc",
+    ".prettierrc.json",
+    "prettier.config.json",
+    ".prettierrc.json5",
+)
 
-_CONFIG_KEY_MAP: dict[str, str] = {"printWidth": "print_width", "tabWidth": "tab_width", "useTabs": "use_tabs", "singleQuote": "single_quote", "trailingComma": "trailing_comma", "semi": "semi", "bracketSpacing": "bracket_spacing", "bracketSameLine": "bracket_same_line", "endOfLine": "end_of_line", "insertPragma": "insert_pragma", "parser": "parser"}
+_CONFIG_KEY_MAP: dict[str, str] = {
+    "printWidth": "print_width",
+    "tabWidth": "tab_width",
+    "useTabs": "use_tabs",
+    "singleQuote": "single_quote",
+    "trailingComma": "trailing_comma",
+    "semi": "semi",
+    "bracketSpacing": "bracket_spacing",
+    "bracketSameLine": "bracket_same_line",
+    "endOfLine": "end_of_line",
+    "insertPragma": "insert_pragma",
+    "parser": "parser",
+}
 
 
 def load_config(config_path: str | None) -> Options:
@@ -1561,7 +1970,7 @@ def _expand_magic(pattern: str):
     slash = pattern.rfind("/", 0, first) if first >= 0 else -1
     base = Path(pattern[:slash]) if slash > 0 else Path()
     rel = pattern[slash + 1 :] if slash >= 0 else pattern
-    matches = base.glob(rel)
+    matches = _scandir_glob(base, rel)
     return sorted((f for f in matches if f.is_file()), key=str)
 
 
@@ -1582,7 +1991,7 @@ def resolve_paths(args: list[str], patterns: list[str]) -> list[Path]:
         else:
             p = Path(arg).expanduser()
             if p.is_dir():
-                for f in sorted(p.rglob("*"), key=str):
+                for f in sorted(_scandir_glob(p, "*", recursive=True), key=str):
                     if f.is_file():
                         if any(part in ALWAYS_IGNORED_DIRS for part in f.parts):
                             continue
@@ -1640,7 +2049,11 @@ class _Color:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="prettier", description="A pure-Python, single-file reimplementation of the Prettier code formatter.", add_help=True)
+    p = argparse.ArgumentParser(
+        prog="prettier",
+        description="A pure-Python, single-file reimplementation of the Prettier code formatter.",
+        add_help=True,
+    )
     p.add_argument("files", nargs="*", help="Files, glob patterns or directories to format.")
     p.add_argument("-w", "--write", action="store_true", help="Edit files in-place.")
     p.add_argument("-c", "--check", action="store_true", help="Check if files are formatted (exit 1 if not).")
@@ -1648,7 +2061,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--parser", help="Parser to use (babel, typescript, json, css, html, markdown, graphql, yaml, ...).")
     p.add_argument("--config", metavar="PATH", help="Path to a JSON config file (e.g. .prettierrc).")
     p.add_argument("--no-config", action="store_true", help="Do not look for a config file.")
-    p.add_argument("--ignore-path", metavar="PATH", default=None, help="Path to a .prettierignore-style file (default: .prettierignore).")
+    p.add_argument(
+        "--ignore-path",
+        metavar="PATH",
+        default=None,
+        help="Path to a .prettierignore-style file (default: .prettierignore).",
+    )
     p.add_argument("--no-ignore", action="store_true", help="Do not use .prettierignore.")
     p.add_argument("--print-width", type=int, default=None, metavar="WIDTH", help="Line width (default: 80).")
     p.add_argument("--tab-width", type=int, default=None, metavar="WIDTH", help="Tab width (default: 2).")
@@ -1658,13 +2076,33 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--semi", dest="semi", action="store_true", help="Print semicolons (default).")
     p.set_defaults(semi=None)
     p.add_argument("--trailing-comma", choices=["none", "es5", "all"], default=None, help="Trailing comma style.")
-    p.add_argument("--no-bracket-spacing", dest="bracket_spacing", action="store_false", help="Do not print spaces between brackets.")
-    p.add_argument("--bracket-spacing", dest="bracket_spacing", action="store_true", help="Print spaces between brackets (default).")
+    p.add_argument(
+        "--no-bracket-spacing",
+        dest="bracket_spacing",
+        action="store_false",
+        help="Do not print spaces between brackets.",
+    )
+    p.add_argument(
+        "--bracket-spacing",
+        dest="bracket_spacing",
+        action="store_true",
+        help="Print spaces between brackets (default).",
+    )
     p.set_defaults(bracket_spacing=None)
-    p.add_argument("--bracket-same-line", action="store_true", help="Put the > of a multi-line tag at the end of the previous line.")
-    p.add_argument("--end-of-line", choices=["lf", "crlf", "cr", "auto"], default=None, help="Line ending (default: lf).")
-    p.add_argument("--color", choices=["always", "never", "auto"], default="auto", help="Colorize output (default: auto).")
-    p.add_argument("--no-error-on-unmatched-pattern", action="store_true", help="Do not error when a glob matches no files.")
+    p.add_argument(
+        "--bracket-same-line",
+        action="store_true",
+        help="Put the > of a multi-line tag at the end of the previous line.",
+    )
+    p.add_argument(
+        "--end-of-line", choices=["lf", "crlf", "cr", "auto"], default=None, help="Line ending (default: lf)."
+    )
+    p.add_argument(
+        "--color", choices=["always", "never", "auto"], default="auto", help="Colorize output (default: auto)."
+    )
+    p.add_argument(
+        "--no-error-on-unmatched-pattern", action="store_true", help="Do not error when a glob matches no files."
+    )
     p.add_argument("--stdin-filepath", metavar="PATH", help="Path to use for parser inference on stdin.")
     p.add_argument("--version", action="version", version=f"prettier {__version__}")
     return p
@@ -1764,7 +2202,10 @@ def main(argv: list[str] | None = None) -> int:
             if different:
                 n = len(different)
                 unit = "file" if n == 1 else "files"
-                print(f"{color.red}[warn]{color.reset} Code style issues found in {n} {unit}. " "Run Prettier with --write to fix.")
+                print(
+                    f"{color.red}[warn]{color.reset} Code style issues found in {n} {unit}. "
+                    "Run Prettier with --write to fix."
+                )
             else:
                 print("All matched files use Prettier code style!")
         return 1 if different else 0

@@ -13,9 +13,11 @@ alongside bz2/xz.
 from __future__ import annotations
 import argparse
 import bz2
+from collections.abc import Iterator
 from concurrent.futures import Future, ProcessPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
+from fnmatch import translate
 import hashlib
 import importlib.util
 import json
@@ -24,6 +26,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import struct
 import sys
@@ -60,10 +63,101 @@ if TYPE_CHECKING:
     from multiprocessing.queues import Queue as MPQueue
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 CHUNK: Final[int] = 1 << 20
 REPORT_INTERVAL: Final[float] = 0.1
@@ -72,9 +166,27 @@ EXTREME: Final[int] = lzma.PRESET_EXTREME
 PPMD_MAGIC: Final[bytes] = b"PPMD"
 PPMD_HEADER: Final[struct.Struct] = struct.Struct(">4sBIQ")
 ORDER: Final[list[str]] = ["brotli", "pyppmd", "zstd", "xz", "py7zr", "bz2"]
-SUFFIX: Final[dict[str, str]] = {"zstd": ".zst", "brotli": ".br", "py7zr": ".7z", "bz2": ".bz2", "xz": ".xz", "pyppmd": ".ppmd"}
-MODULE: Final[dict[str, str]] = {"zstd": "zstandard", "brotli": "brotli", "py7zr": "py7zr", "bz2": "bz2", "xz": "lzma", "pyppmd": "pyppmd"}
-LEVELS: Final[dict[str, dict[str, int]]] = {"max": {"zstd": 20, "brotli": 11, "xz": 9 | EXTREME, "bz2": 9, "py7zr": 9 | EXTREME, "pyppmd": 16}, "balanced": {"zstd": 19, "brotli": 9, "xz": 6, "bz2": 9, "py7zr": 6, "pyppmd": 8}, "fast": {"zstd": 3, "brotli": 5, "xz": 3, "bz2": 6, "py7zr": 3, "pyppmd": 6}}
+SUFFIX: Final[dict[str, str]] = {
+    "zstd": ".zst",
+    "brotli": ".br",
+    "py7zr": ".7z",
+    "bz2": ".bz2",
+    "xz": ".xz",
+    "pyppmd": ".ppmd",
+}
+MODULE: Final[dict[str, str]] = {
+    "zstd": "zstandard",
+    "brotli": "brotli",
+    "py7zr": "py7zr",
+    "bz2": "bz2",
+    "xz": "lzma",
+    "pyppmd": "pyppmd",
+}
+LEVELS: Final[dict[str, dict[str, int]]] = {
+    "max": {"zstd": 20, "brotli": 11, "xz": 9 | EXTREME, "bz2": 9, "py7zr": 9 | EXTREME, "pyppmd": 16},
+    "balanced": {"zstd": 19, "brotli": 9, "xz": 6, "bz2": 9, "py7zr": 6, "pyppmd": 8},
+    "fast": {"zstd": 3, "brotli": 5, "xz": 3, "bz2": 6, "py7zr": 3, "pyppmd": 6},
+}
 Message: TypeAlias = tuple[str, int, int | None, str]
 _queue: MPQueue[Message] | None = None
 
@@ -221,8 +333,20 @@ def ppmd_decoder(path: Path) -> Codec:
     return Codec(lambda chunk: dec.decode(chunk, -1), lambda: b"", skip=PPMD_HEADER.size)
 
 
-ENCODERS: Final[dict[str, Callable[[int, int], Codec]]] = {"zstd": zstd_encoder, "brotli": brotli_encoder, "bz2": bz2_encoder, "xz": xz_encoder, "pyppmd": ppmd_encoder}
-DECODERS: Final[dict[str, Callable[[Path], Codec]]] = {"zstd": zstd_decoder, "brotli": brotli_decoder, "bz2": bz2_decoder, "xz": xz_decoder, "pyppmd": ppmd_decoder}
+ENCODERS: Final[dict[str, Callable[[int, int], Codec]]] = {
+    "zstd": zstd_encoder,
+    "brotli": brotli_encoder,
+    "bz2": bz2_encoder,
+    "xz": xz_encoder,
+    "pyppmd": ppmd_encoder,
+}
+DECODERS: Final[dict[str, Callable[[Path], Codec]]] = {
+    "zstd": zstd_decoder,
+    "brotli": brotli_decoder,
+    "bz2": bz2_decoder,
+    "xz": xz_decoder,
+    "pyppmd": ppmd_decoder,
+}
 
 
 def stream_compress(src: Path, dst: Path, codec: Codec, total: int, report: Reporter) -> None:
@@ -253,7 +377,6 @@ def verify_output(job: Job, path: Path, report: Reporter) -> bool:
         msg = "no digest available for verification"
         raise ValueError(msg)
     if job.name == "py7zr":
-
         report(0, job.size, "verifying", force=True)
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             with py7zr.SevenZipFile(path) as z:
@@ -298,10 +421,14 @@ def run_job(job: Job) -> Result:
         return Result(job.name, str(job.dst), job.dst.stat().st_size, elapsed, verified, None)
     except Exception:
         part.unlink(missing_ok=True)
-        return Result(job.name, str(job.dst), 0, elapsed or time.perf_counter() - start, verified, traceback.format_exc())
+        return Result(
+            job.name, str(job.dst), 0, elapsed or time.perf_counter() - start, verified, traceback.format_exc()
+        )
 
 
-def drain(q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID], started: set[str], finished: set[str]) -> None:
+def drain(
+    q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID], started: set[str], finished: set[str]
+) -> None:
     while True:
         try:
             name, done, total, status = q.get_nowait()
@@ -323,7 +450,12 @@ def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
     "Run jobs."
     ctx = mp.get_context("spawn")
     q: MPQueue[Message] = ctx.Queue()
-    tasks: dict[str, TaskID] = {j.name: progress.add_task(j.name, total=None if j.name == "py7zr" else j.size, start=False, status="[dim]queued[/]") for j in jobs}
+    tasks: dict[str, TaskID] = {
+        j.name: progress.add_task(
+            j.name, total=None if j.name == "py7zr" else j.size, start=False, status="[dim]queued[/]"
+        )
+        for j in jobs
+    }
     started: set[str] = set()
     finished: set[str] = set()
     results: dict[str, Result] = {}
@@ -371,7 +503,7 @@ def ensure_space(directory: Path, needed: int) -> None:
 
 def build_tar(folder: Path, dest: Path, root_name: str, console: Console) -> list[str]:
     "Build tar."
-    entries = sorted(folder.rglob("*"))
+    entries = sorted(_scandir_glob(folder, "*", recursive=True))
     total = 0
     for p in entries:
         try:
@@ -381,7 +513,14 @@ def build_tar(folder: Path, dest: Path, root_name: str, console: Console) -> lis
             continue
     ensure_space(dest.parent, total)
     skipped: list[str] = []
-    columns = (TextColumn("[bold]tar[/]"), BarColumn(), TaskProgressColumn(), DownloadColumn(), TransferSpeedColumn(), TimeElapsedColumn())
+    columns = (
+        TextColumn("[bold]tar[/]"),
+        BarColumn(),
+        TaskProgressColumn(),
+        DownloadColumn(),
+        TransferSpeedColumn(),
+        TimeElapsedColumn(),
+    )
     with Progress(*columns, console=console) as progress:
         task = progress.add_task("tar", total=total)
         with tarfile.open(dest, "w") as tar:
@@ -440,7 +579,9 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
         if r.name == fastest:
             time_cell = f"[bold green]{time_cell}[/]"
         mark = "-" if r.verified is None else ("[green]yes[/]" if r.verified else "[red]no[/]")
-        table.add_row(str(rank), r.name, size_cell, f"{ratio:.2f}x", f"{saved:.1f}%", time_cell, f"{speed:.1f} MB/s", mark, r.path)
+        table.add_row(
+            str(rank), r.name, size_cell, f"{ratio:.2f}x", f"{saved:.1f}%", time_cell, f"{speed:.1f} MB/s", mark, r.path
+        )
     for r in bad:
         table.add_row("-", r.name, "[red]ERROR[/]", "", "", f"{r.seconds:.1f}s", "", "", "")
     console.print(table)
@@ -451,14 +592,22 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("paths", nargs="*", default=[Path()], metavar="PATH", help="file(s) or director(y/ies) to compress (default: current directory)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=[Path()],
+        metavar="PATH",
+        help="file(s) or director(y/ies) to compress (default: current directory)",
+    )
     parser.add_argument("-o", "--out-dir", type=Path, default=Path("output"))
     parser.add_argument("-p", "--preset", choices=list(LEVELS), default="max")
     parser.add_argument("-a", "--algos", action="append", default=ORDER, metavar="ALGO")
     parser.add_argument("-v", "--verify", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("-f", "--force", action="store_true", default=False)
     parser.add_argument("-k", "--keep-tar", action="store_true", default=False)
-    parser.add_argument("-t", "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None)
+    parser.add_argument(
+        "-t", "--tmp-dir", type=Path, default=Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None
+    )
     parser.add_argument("-j", "--json", dest="json_path", type=Path, default=None)
     return parser
 
@@ -504,14 +653,24 @@ def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
         orig = input_path.stat().st_size
         console.print(f"Input   : {input_path}")
         console.print(f"Size    : {orig:,} bytes")
-        console.print(f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}")
+        console.print(
+            f"Preset  : {args.preset}   Algorithms: {', '.join(names)}   Workers: {min(MAX_WORKERS, len(names))}"
+        )
         digest: str | None = None
         if args.verify:
             with console.status("Hashing source for verification..."):
                 digest = sha256_file(input_path)
         levels = LEVELS[args.preset]
         jobs = [Job(n, input_path, outputs[n], orig, levels[n], digest) for n in names]
-        columns = (TextColumn("[bold]{task.description:<8}"), BarColumn(), TaskProgressColumn(), DownloadColumn(), TransferSpeedColumn(), TimeElapsedColumn(), TextColumn("{task.fields[status]}"))
+        columns = (
+            TextColumn("[bold]{task.description:<8}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeElapsedColumn(),
+            TextColumn("{task.fields[status]}"),
+        )
         t0 = time.perf_counter()
         with Progress(*columns, console=console, refresh_per_second=10) as progress:
             results = run_jobs(jobs, min(MAX_WORKERS, len(jobs)), progress)
@@ -519,7 +678,13 @@ def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
     console.print()
     print_report(console, results, orig, wall)
     if args.json_path:
-        payload = {"input": str(src), "size": orig, "preset": args.preset, "wall_seconds": wall, "results": [asdict(r) for r in results]}
+        payload = {
+            "input": str(src),
+            "size": orig,
+            "preset": args.preset,
+            "wall_seconds": wall,
+            "results": [asdict(r) for r in results],
+        }
         atomic_write(args.json_path, json.dumps(payload, indent=2))
     return 0 if all(r.error is None for r in results) else 2
 

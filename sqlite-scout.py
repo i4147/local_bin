@@ -24,8 +24,6 @@ from typing import Any
 from urllib.parse import quote
 
 
-# fmt: off
-
 SQLITE_MAGIC: bytes = b"SQLite format 3\x00"
 COUNT_LIMIT: int = 5_000_000
 SAMPLE_LIMIT: int = 50_000
@@ -74,7 +72,9 @@ def is_database_candidate(path: Path) -> bool:
     if suffix in DB_SUFFIXES:
         return True
 
-    return any(name.endswith(db_suffix + backup_suffix) for db_suffix in DB_SUFFIXES for backup_suffix in BACKUP_SUFFIXES)
+    return any(
+        name.endswith(db_suffix + backup_suffix) for db_suffix in DB_SUFFIXES for backup_suffix in BACKUP_SUFFIXES
+    )
 
 
 def is_sidecar(path: Path) -> bool:
@@ -210,9 +210,21 @@ def get_timestamps(conn: sqlite3.Connection, table: str, columns: list[str]) -> 
     return result
 
 
-def inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = False, copy_wal: bool = False) -> dict[str, Any]:
+def inspect_database(
+    path: Path, *, fast: bool = False, integrity_check: bool = False, copy_wal: bool = False
+) -> dict[str, Any]:
     stat = path.stat()
-    result: dict[str, Any] = {"path": str(path), "size": stat.st_size, "modified": stat.st_mtime, "format": sniff_format(path), "status": "unknown", "notes": [], "tables": [], "schema_hash": None, "row_counts": {}}
+    result: dict[str, Any] = {
+        "path": str(path),
+        "size": stat.st_size,
+        "modified": stat.st_mtime,
+        "format": sniff_format(path),
+        "status": "unknown",
+        "notes": [],
+        "tables": [],
+        "schema_hash": None,
+        "row_counts": {},
+    }
 
     if stat.st_size == 0:
         result.update(status="empty", notes=["empty"])
@@ -225,7 +237,9 @@ def inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = 
     wal_path = sibling_sidecar(path, "-wal")
     live_wal = wal_path.exists() and file_size(wal_path) > 0
     if live_wal and not copy_wal:
-        result.update(status="sqlite_wal", notes=["SQLite header valid; WAL present; skipped (use --copy-wal to inspect a copy)"])
+        result.update(
+            status="sqlite_wal", notes=["SQLite header valid; WAL present; skipped (use --copy-wal to inspect a copy)"]
+        )
         return result
 
     temp_context: tempfile.TemporaryDirectory[str] | None = None
@@ -276,9 +290,14 @@ def inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = 
             WHERE name NOT LIKE 'sqlite_%'
             ORDER BY type, name
             """).fetchall()
-        canonical = "\n".join(f"{row['type']}|{row['name']}|{row['tbl_name']}|{normalize_schema(row['sql'])}" for row in schema_rows)
+        canonical = "\n".join(
+            f"{row['type']}|{row['name']}|{row['tbl_name']}|{normalize_schema(row['sql'])}" for row in schema_rows
+        )
         result["schema_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        result["schema"] = [{"type": row["type"], "name": row["name"], "table": row["tbl_name"], "sql": row["sql"]} for row in schema_rows]
+        result["schema"] = [
+            {"type": row["type"], "name": row["name"], "table": row["tbl_name"], "sql": row["sql"]}
+            for row in schema_rows
+        ]
 
         estimates = dbstat_row_estimates(conn)
         result["dbstat_available"] = estimates is not None
@@ -294,7 +313,13 @@ def inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = 
             name = str(row["name"])
             create_sql = row["sql"] or ""
             is_virtual = create_sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE")
-            table_result: dict[str, Any] = {"name": name, "virtual": is_virtual, "rows": None, "row_count_kind": None, "timestamps": {}}
+            table_result: dict[str, Any] = {
+                "name": name,
+                "virtual": is_virtual,
+                "rows": None,
+                "row_count_kind": None,
+                "timestamps": {},
+            }
 
             estimate = estimates.get(name) if estimates is not None else None
             if is_virtual:
@@ -306,7 +331,9 @@ def inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = 
                 result["row_counts"][name] = count
 
             try:
-                columns = [str(info[1]) for info in conn.execute(f"PRAGMA table_info({quote_identifier(name)})").fetchall()]
+                columns = [
+                    str(info[1]) for info in conn.execute(f"PRAGMA table_info({quote_identifier(name)})").fetchall()
+                ]
                 timestamp_columns = [column for column in columns if column.lower() in {"created_at", "updated_at"}]
                 if timestamp_columns and not is_virtual:
                     table_result["timestamps"] = get_timestamps(conn, name, timestamp_columns)
@@ -346,7 +373,15 @@ def find_databases(root: Path, since_seconds: float | None = None) -> list[Path]
     seen: set[tuple[int, int]] = set()
     cutoff = time.time() - since_seconds if since_seconds is not None else None
 
-    paths = ([root] if root.is_file() else (Path(directory) / filename for directory, _, filenames in os.walk(root, followlinks=False) for filename in filenames))
+    paths = (
+        [root]
+        if root.is_file()
+        else (
+            Path(directory) / filename
+            for directory, _, filenames in os.walk(root, followlinks=False)
+            for filename in filenames
+        )
+    )
 
     for path in paths:
         try:
@@ -384,7 +419,17 @@ def find_databases(root: Path, since_seconds: float | None = None) -> list[Path]
 
 def wal_only_result(path: Path) -> dict[str, Any]:
     stat = path.stat()
-    return {"path": str(path), "size": stat.st_size, "modified": stat.st_mtime, "format": "WAL", "status": "wal_only", "notes": ["WAL file without a matching database"], "tables": [], "row_counts": {}, "schema_hash": None}
+    return {
+        "path": str(path),
+        "size": stat.st_size,
+        "modified": stat.st_mtime,
+        "format": "WAL",
+        "status": "wal_only",
+        "notes": ["WAL file without a matching database"],
+        "tables": [],
+        "row_counts": {},
+        "schema_hash": None,
+    }
 
 
 def display_path(path: str, root: Path) -> str:
@@ -422,7 +467,17 @@ def notes_for(item: dict[str, Any]) -> str:
 
 def render_table(items: list[dict[str, Any]], root: Path) -> str:
     headings = ["path", "size", "table", "rows", "modified", "notes"]
-    rows = [[display_path(item["path"], root), human_size(item["size"]), table_count(item), row_summary(item), modified_ago(item["modified"]), notes_for(item)] for item in items]
+    rows = [
+        [
+            display_path(item["path"], root),
+            human_size(item["size"]),
+            table_count(item),
+            row_summary(item),
+            modified_ago(item["modified"]),
+            notes_for(item),
+        ]
+        for item in items
+    ]
 
     widths = [max(len(headings[i]), *(len(row[i]) for row in rows)) for i in range(len(headings))]
 
@@ -450,10 +505,35 @@ def duplicate_groups(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 def write_csv(items: list[dict[str, Any]], root: Path, destination: str) -> None:
     stream = sys.stdout if destination == "-" else open(destination, "w", newline="", encoding="utf-8")
     try:
-        writer = csv.DictWriter(stream, fieldnames=["path", "size", "modified", "status", "format", "table_count", "row_total", "notes", "pragmas", "schema_hash"])
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=[
+                "path",
+                "size",
+                "modified",
+                "status",
+                "format",
+                "table_count",
+                "row_total",
+                "notes",
+                "pragmas",
+                "schema_hash",
+            ],
+        )
         writer.writeheader()
         for item in items:
-            writer.writerow({"path": display_path(item["path"], root), "size": item["size"], "modified": modified_ago(item["modified"]), "status": item["status"], "format": item.get("format"), "table_count": len(item.get("tables", [])), "row_total": row_summary(item), "notes": "; ".join(item.get("notes", [])), "pragmas": json.dumps(item.get("pragmas", {}), sort_keys=True), "schema_hash": item.get("schema_hash")})
+            writer.writerow({
+                "path": display_path(item["path"], root),
+                "size": item["size"],
+                "modified": modified_ago(item["modified"]),
+                "status": item["status"],
+                "format": item.get("format"),
+                "table_count": len(item.get("tables", [])),
+                "row_total": row_summary(item),
+                "notes": "; ".join(item.get("notes", [])),
+                "pragmas": json.dumps(item.get("pragmas", {}), sort_keys=True),
+                "schema_hash": item.get("schema_hash"),
+            })
     finally:
         if stream is not sys.stdout:
             stream.close()
@@ -470,14 +550,31 @@ def explain_database(path: Path, *, fast: bool, integrity_check: bool, copy_wal:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="sqlite-scout", description="Find and triage stray SQLite databases without modifying them.")
-    parser.add_argument("paths", nargs="*", default=None, metavar="PATH", help="file(s) or director(y/ies) to scan (default: .)")
-    parser.add_argument("--since", type=duration_seconds, metavar="DURATION", help="only include files modified within a duration, e.g. 30d")
+    parser = argparse.ArgumentParser(
+        prog="sqlite-scout", description="Find and triage stray SQLite databases without modifying them."
+    )
+    parser.add_argument(
+        "paths", nargs="*", default=None, metavar="PATH", help="file(s) or director(y/ies) to scan (default: .)"
+    )
+    parser.add_argument(
+        "--since",
+        type=duration_seconds,
+        metavar="DURATION",
+        help="only include files modified within a duration, e.g. 30d",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument("--csv", metavar="FILE", help="write CSV to FILE, or - for stdout")
     parser.add_argument("--dupes-only", action="store_true", help="show only duplicate groups")
-    parser.add_argument("--explain", nargs="?", const="", metavar="DB", help="show full database details as JSON; optionally provide a database path")
-    parser.add_argument("--find-tables", metavar="NAMES", help="only show databases containing any comma-separated table names")
+    parser.add_argument(
+        "--explain",
+        nargs="?",
+        const="",
+        metavar="DB",
+        help="show full database details as JSON; optionally provide a database path",
+    )
+    parser.add_argument(
+        "--find-tables", metavar="NAMES", help="only show databases containing any comma-separated table names"
+    )
     parser.add_argument("--copy-wal", action="store_true", help="inspect a temporary copy when a WAL exists")
     parser.add_argument("--fast", action="store_true", help="use dbstat estimates instead of full row counts")
     parser.add_argument("--integrity-check", action="store_true", help="run PRAGMA integrity_check(1)")
@@ -490,7 +587,9 @@ def main(argv: list[str] | None = None) -> int:
             explain_path = Path(args.paths[0]).expanduser()
         else:
             parser.error("--explain needs a database path")
-        return explain_database(explain_path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal)
+        return explain_database(
+            explain_path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal
+        )
 
     roots = [Path(p).expanduser() for p in (args.paths or ["."])]
     for p in roots:
@@ -514,10 +613,21 @@ def main(argv: list[str] | None = None) -> int:
             if path.name.lower().endswith("-wal"):
                 item = wal_only_result(path)
             else:
-                item = inspect_database(path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal)
+                item = inspect_database(
+                    path, fast=args.fast, integrity_check=args.integrity_check, copy_wal=args.copy_wal
+                )
             items.append(item)
         except OSError as exc:
-            items.append({"path": str(path), "size": file_size(path), "modified": time.time(), "format": "unknown", "status": "error", "notes": [str(exc)], "tables": [], "row_counts": {}})
+            items.append({
+                "path": str(path),
+                "size": file_size(path),
+                "modified": time.time(),
+                "format": "unknown",
+                "status": "error",
+                "notes": [str(exc)],
+                "tables": [],
+                "row_counts": {},
+            })
 
     if args.find_tables:
         wanted = {name.strip().casefold() for name in args.find_tables.split(",") if name.strip()}
@@ -542,7 +652,9 @@ def main(argv: list[str] | None = None) -> int:
     wal_only = sum(item["status"] == "wal_only" for item in items)
     empty = sum(item["status"] == "empty" for item in items)
     not_sqlite = sum(item["status"] in {"not_sqlite", "unreadable", "corrupt"} for item in items)
-    print(f"FOUND {len(items)} files ({valid} valid SQLite, {wal_only} WAL-only, {empty} empty, {not_sqlite} not-SQLite)")
+    print(
+        f"FOUND {len(items)} files ({valid} valid SQLite, {wal_only} WAL-only, {empty} empty, {not_sqlite} not-SQLite)"
+    )
 
     if items:
         print(render_table(items, root))

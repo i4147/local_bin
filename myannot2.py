@@ -9,9 +9,6 @@ from codeutils import Annotator
 from dh import atomic_write, get_pyfiles, gsz, mpf, rrs
 
 
-# fmt: off
-
-
 def process_file(path: Path) -> bool:
     code = path.read_text(encoding="utf-8")
     before = gsz(path)
@@ -46,7 +43,12 @@ def collect_files(paths: list[str]) -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Annotate Python files in place.")
-    parser.add_argument("paths", nargs="*", default=["."], help="files or directories to process (default: current directory, recursive)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        default=["."],
+        help="files or directories to process (default: current directory, recursive)",
+    )
     args = parser.parse_args(argv)
     mpf(process_file, collect_files(args.paths))
     return 0

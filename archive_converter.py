@@ -16,9 +16,11 @@ Typer remains the CLI framework.
 from __future__ import annotations
 import argparse
 import bz2
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
+from fnmatch import translate
 import gzip
 import hashlib
 import importlib
@@ -27,6 +29,7 @@ import io
 import lzma
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
 import shutil
 import stat
 import sys
@@ -44,7 +47,94 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 
-# fmt: off
+def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield existing paths below *root* matching the glob *pattern*.
+
+    Drop-in replacement for ``Path.glob()``/``Path.rglob()`` with the same
+    pattern semantics (``*``, ``?``, ``[...]`` and whole-component ``**``
+    wildcards; dotfiles are matched; ``**`` does not descend into symlinked
+    directories), but the tree is walked with ``os.scandir()`` so entries
+    are classified from directory data without extra stat() calls.
+    ``_scandir_glob(root, pat)`` mirrors ``root.glob(pat)`` and
+    ``_scandir_glob(root, pat, recursive=True)`` mirrors ``root.rglob(pat)``.
+    """
+    if pattern.startswith("/"):
+        raise NotImplementedError("Non-relative patterns are unsupported")
+    parts = [part for part in pattern.split("/") if part and part != "."]
+    if pattern and pattern.endswith("/"):
+        parts.append("")
+    if recursive:
+        parts.insert(0, "**")
+    elif not pattern:
+        raise ValueError(f"Unacceptable pattern: {pattern!r}")
+    for part in parts:
+        if part not in ("", "**") and "**" in part:
+            raise ValueError("Invalid pattern: '**' can only be an entire path component")
+    matchers = {part: re.compile(translate(part)).match for part in set(parts) if part not in ("", "**", "..")}
+
+    def iter_dirs(directory: Path) -> Iterator[Path]:
+        # Directories at and below *directory*, in the order Path.glob()
+        # visits them for a '**' component: *directory* itself, then each
+        # directory's children as the tree is walked depth-first.
+        yield directory
+        pending = [directory]
+        while pending:
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    children = []
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                children.append(entry.name)
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+            for name in children:
+                yield current / name
+            pending.extend(current / name for name in reversed(children))
+
+    def select(directory: Path, remaining: list[str]) -> Iterator[Path]:
+        if not remaining or not remaining[0]:
+            yield directory
+            return
+        part, rest = remaining[0], remaining[1:]
+        if part == "**":
+            if "**" in rest:
+                seen: set[Path] = set()
+                for start in iter_dirs(directory):
+                    for path in select(start, rest):
+                        if path not in seen:
+                            seen.add(path)
+                            yield path
+            else:
+                for start in iter_dirs(directory):
+                    yield from select(start, rest)
+        elif part == "..":
+            yield from select(directory / "..", rest)
+        else:
+            match = matchers[part]
+            try:
+                # Snapshot so the scandir handle is closed before recursing.
+                with os.scandir(directory) as entries:
+                    collected = list(entries)
+            except OSError:
+                return
+            for entry in collected:
+                if rest:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                if match(entry.name):
+                    yield from select(directory / entry.name, rest)
+
+    if not root.is_dir():
+        return
+    yield from select(root, parts)
+
 
 CHUNK: int = 1 << 20
 """Read/write chunk size in bytes."""
@@ -141,10 +231,42 @@ class Result:
     message: str = ""
 
 
-CODEC_ALIASES: dict[str, Codec] = {"gz": Codec.GZ, "gzip": Codec.GZ, "bz2": Codec.BZ2, "bzip2": Codec.BZ2, "xz": Codec.XZ, "zst": Codec.ZST, "zstd": Codec.ZST, "br": Codec.BR, "brotli": Codec.BR, "lz4": Codec.LZ4}
-TAR_SHORT: dict[str, Codec] = {"tgz": Codec.GZ, "tbz": Codec.BZ2, "tbz2": Codec.BZ2, "txz": Codec.XZ, "tzst": Codec.ZST, "tzstd": Codec.ZST, "tlz4": Codec.LZ4, "tbr": Codec.BR}
-CODEC_LEVELS: dict[Codec, tuple[int, int, int]] = {Codec.GZ: (0, 9, 6), Codec.BZ2: (1, 9, 9), Codec.XZ: (0, 9, 6), Codec.ZST: (1, 22, 3), Codec.BR: (0, 11, 6), Codec.LZ4: (0, 16, 0)}
-MAGIC: tuple[tuple[bytes, Codec], ...] = ((b"\x1f\x8b", Codec.GZ), (b"\xfd7zXZ\x00", Codec.XZ), (b"\x28\xb5\x2f\xfd", Codec.ZST), (b"\x04\x22\x4d\x18", Codec.LZ4))
+CODEC_ALIASES: dict[str, Codec] = {
+    "gz": Codec.GZ,
+    "gzip": Codec.GZ,
+    "bz2": Codec.BZ2,
+    "bzip2": Codec.BZ2,
+    "xz": Codec.XZ,
+    "zst": Codec.ZST,
+    "zstd": Codec.ZST,
+    "br": Codec.BR,
+    "brotli": Codec.BR,
+    "lz4": Codec.LZ4,
+}
+TAR_SHORT: dict[str, Codec] = {
+    "tgz": Codec.GZ,
+    "tbz": Codec.BZ2,
+    "tbz2": Codec.BZ2,
+    "txz": Codec.XZ,
+    "tzst": Codec.ZST,
+    "tzstd": Codec.ZST,
+    "tlz4": Codec.LZ4,
+    "tbr": Codec.BR,
+}
+CODEC_LEVELS: dict[Codec, tuple[int, int, int]] = {
+    Codec.GZ: (0, 9, 6),
+    Codec.BZ2: (1, 9, 9),
+    Codec.XZ: (0, 9, 6),
+    Codec.ZST: (1, 22, 3),
+    Codec.BR: (0, 11, 6),
+    Codec.LZ4: (0, 16, 0),
+}
+MAGIC: tuple[tuple[bytes, Codec], ...] = (
+    (b"\x1f\x8b", Codec.GZ),
+    (b"\xfd7zXZ\x00", Codec.XZ),
+    (b"\x28\xb5\x2f\xfd", Codec.ZST),
+    (b"\x04\x22\x4d\x18", Codec.LZ4),
+)
 ZIP_MAGICS: tuple[bytes, ...] = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 SEVENZ_MAGIC: bytes = b"7z\xbc\xaf\x27\x1c"
 
@@ -290,7 +412,9 @@ def open_writer(path: Path, codec: Codec | None, level: int) -> IO[bytes]:
             if ZSTD_NATIVE:
                 stream = zstd.open(path, "wb", level=level, options={zstd.CompressionParameter.checksum_flag: 1})
             else:
-                stream = zstd.ZstdCompressor(level=level, write_checksum=True).stream_writer(path.open("wb"), closefd=True)
+                stream = zstd.ZstdCompressor(level=level, write_checksum=True).stream_writer(
+                    path.open("wb"), closefd=True
+                )
         case Codec.LZ4:
             stream = require("lz4.frame", "lz4").open(path, "wb", compression_level=level, content_checksum=True)
         case Codec.BR:
@@ -346,7 +470,12 @@ def codec_from_magic(head: bytes) -> Codec | None:
 def fmt_from_name(name: str) -> tuple[Fmt, str] | None:
     """Infer a format and output stem from a filename."""
     low = name.lower()
-    for suffix, container, wheel in ((".zip", Container.ZIP, False), (".whl", Container.ZIP, True), (".7z", Container.SEVENZ, False), (".tar", Container.TAR, False)):
+    for suffix, container, wheel in (
+        (".zip", Container.ZIP, False),
+        (".whl", Container.ZIP, True),
+        (".7z", Container.SEVENZ, False),
+        (".tar", Container.TAR, False),
+    ):
         if low.endswith(suffix):
             return Fmt(container, None, wheel), name[: -len(suffix)]
     dot = low.rfind(".")
@@ -417,7 +546,12 @@ def detect(path: Path, strict: bool) -> tuple[Fmt, str]:
 def parse_target(token: str, src: Fmt) -> Fmt:
     """Parse a user-supplied target format token."""
     value = token.strip().lower().lstrip(".")
-    fixed: dict[str, Fmt] = {"zip": Fmt(Container.ZIP), "whl": Fmt(Container.ZIP, None, True), "7z": Fmt(Container.SEVENZ), "tar": Fmt(Container.TAR)}
+    fixed: dict[str, Fmt] = {
+        "zip": Fmt(Container.ZIP),
+        "whl": Fmt(Container.ZIP, None, True),
+        "7z": Fmt(Container.SEVENZ),
+        "tar": Fmt(Container.TAR),
+    }
     if value in fixed:
         return fixed[value]
     if value in TAR_SHORT:
@@ -564,7 +698,10 @@ def zip_time(stamp: float) -> tuple[int, int, int, int, int, int]:
 
 def pack_tar(root: Path, items: list[Path], part: Path, codec: Codec | None, level: int) -> None:
     """Pack *items* into a tar stream, optionally compressed by *codec*."""
-    with (open_writer(part, codec, level) as stream, tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive):
+    with (
+        open_writer(part, codec, level) as stream,
+        tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive,
+    ):
         for item in items:
             archive.add(item, arcname=item.relative_to(root).as_posix(), recursive=False, filter=scrub)
 
@@ -572,7 +709,9 @@ def pack_tar(root: Path, items: list[Path], part: Path, codec: Codec | None, lev
 def pack_zip(root: Path, items: list[Path], part: Path, level: int) -> None:
     """Pack *items* into a ZIP archive, preserving symlinks."""
     method = zipfile.ZIP_DEFLATED if level > 0 else zipfile.ZIP_STORED
-    with zipfile.ZipFile(part, "w", compression=method, compresslevel=level, allowZip64=True, strict_timestamps=False) as archive:
+    with zipfile.ZipFile(
+        part, "w", compression=method, compresslevel=level, allowZip64=True, strict_timestamps=False
+    ) as archive:
         for item in items:
             arcname = item.relative_to(root).as_posix()
             if item.is_symlink():
@@ -742,7 +881,18 @@ def module_available(name: str) -> bool:
 
 def print_formats() -> None:
     """Print supported target formats and dependency availability."""
-    rows: list[tuple[str, str | None]] = [("zip", None), ("whl", None), ("tar", None), ("gz", None), ("bz2", None), ("xz", None), ("zst", "compression.zstd" if ZSTD_NATIVE else "zstandard"), ("br", "brotli"), ("lz4", "lz4.frame"), ("7z", "py7zr")]
+    rows: list[tuple[str, str | None]] = [
+        ("zip", None),
+        ("whl", None),
+        ("tar", None),
+        ("gz", None),
+        ("bz2", None),
+        ("xz", None),
+        ("zst", "compression.zstd" if ZSTD_NATIVE else "zstandard"),
+        ("br", "brotli"),
+        ("lz4", "lz4.frame"),
+        ("7z", "py7zr"),
+    ]
     for name, module in rows:
         ok = module is None or module_available(module)
         note = "" if module is None else f"  ({module})"
@@ -750,7 +900,23 @@ def print_formats() -> None:
     print("tar variants: tar.<codec>, tgz, tbz2, txz, tzst, tlz4, tbr")
 
 
-def main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir: Path | None = None, force: bool = False, level: int | None = None, dry_run: bool = False, jobs: int = 1, verify: bool = False, strict: bool = False, tmpdir: Path | None = None, list_formats: bool = False, verbose: bool = False, quiet: bool = False) -> int:
+def main(
+    *,
+    inputs: list[Path],
+    to: str | None,
+    remove: bool = False,
+    output_dir: Path | None = None,
+    force: bool = False,
+    level: int | None = None,
+    dry_run: bool = False,
+    jobs: int = 1,
+    verify: bool = False,
+    strict: bool = False,
+    tmpdir: Path | None = None,
+    list_formats: bool = False,
+    verbose: bool = False,
+    quiet: bool = False,
+) -> int:
     """Run conversions and return a process exit code."""
     if list_formats:
         print_formats()
@@ -764,7 +930,17 @@ def main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir
     logger.remove()
     log_level = "ERROR" if quiet else ("DEBUG" if verbose else "INFO")
     logger.add(sys.stderr, level=log_level, format="{message}")
-    opts = Options(to=to, remove=remove, output_dir=output_dir, force=force, level=level, dry_run=dry_run, verify=verify, strict=strict, tmpdir=tmpdir)
+    opts = Options(
+        to=to,
+        remove=remove,
+        output_dir=output_dir,
+        force=force,
+        level=level,
+        dry_run=dry_run,
+        verify=verify,
+        strict=strict,
+        tmpdir=tmpdir,
+    )
     seen: set[Path] = set()
     sources: list[Path] = []
     for path in inputs:
@@ -785,7 +961,13 @@ def main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir
     states: tuple[Status, ...] = ("ok", "skipped", "dry-run", "failed")
     counts: dict[Status, int] = {state: sum(1 for item in results if item.status == state) for state in states}
     if len(results) > 1:
-        log.info("done: %d converted, %d skipped, %d planned, %d failed", counts["ok"], counts["skipped"], counts["dry-run"], counts["failed"])
+        log.info(
+            "done: %d converted, %d skipped, %d planned, %d failed",
+            counts["ok"],
+            counts["skipped"],
+            counts["dry-run"],
+            counts["failed"],
+        )
     return 1 if counts["failed"] else 0
 
 
@@ -796,7 +978,7 @@ def collect_inputs(paths: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     for path in raw:
         if path.is_dir():
-            cands = sorted(p for p in path.rglob("*") if p.is_file() and fmt_from_name(p.name))
+            cands = sorted(p for p in _scandir_glob(path, "*", recursive=True) if p.is_file() and fmt_from_name(p.name))
         elif path.is_file():
             cands = [path]
         else:
@@ -812,8 +994,15 @@ def collect_inputs(paths: list[Path]) -> list[Path]:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(description="Convert archives and compressed files between formats with auto-detected input.")
-    parser.add_argument("inputs", nargs="*", type=Path, help="Input archive or compressed files, or directories to scan recursively (default: current directory).")
+    parser = argparse.ArgumentParser(
+        description="Convert archives and compressed files between formats with auto-detected input."
+    )
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        type=Path,
+        help="Input archive or compressed files, or directories to scan recursively (default: current directory).",
+    )
     parser.add_argument("-t", "--to", default=None, help="Target format, e.g. zip, tar.gz, zst.")
     parser.add_argument("-r", "--remove", action="store_true", help="Remove source after successful conversion.")
     parser.add_argument("-o", "--output-dir", type=Path, default=None, help="Directory for outputs.")
@@ -836,7 +1025,22 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.verbose and args.quiet:
         parser.error("-v and -q are mutually exclusive")
-    return main(inputs=collect_inputs(list(args.inputs or [])), to=args.to, remove=args.remove, output_dir=args.output_dir, force=args.force, level=args.level, dry_run=args.dry_run, jobs=args.jobs, verify=args.verify, strict=args.strict, tmpdir=args.tmpdir, list_formats=args.list_formats, verbose=args.verbose, quiet=args.quiet)
+    return main(
+        inputs=collect_inputs(list(args.inputs or [])),
+        to=args.to,
+        remove=args.remove,
+        output_dir=args.output_dir,
+        force=args.force,
+        level=args.level,
+        dry_run=args.dry_run,
+        jobs=args.jobs,
+        verify=args.verify,
+        strict=args.strict,
+        tmpdir=args.tmpdir,
+        list_formats=args.list_formats,
+        verbose=args.verbose,
+        quiet=args.quiet,
+    )
 
 
 if __name__ == "__main__":
