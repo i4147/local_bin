@@ -298,6 +298,7 @@ def size_value(value: str | float) -> int:
 def load_config(path: str | Path | None) -> dict[str, Any]:
     """Load and validate the supported TOML settings and ordered rules."""
     import tomllib
+
     config: dict[str, Any] = {"general": {}, "rule": []}
     if path:
         with open(path, "rb") as f:
@@ -338,6 +339,7 @@ def load_config(path: str | Path | None) -> dict[str, Any]:
 def sniff(path: Path) -> str:
     """Return a best-effort MIME type from magic bytes; optional libmagic fallback."""
     import magic
+
     with path.open("rb") as f:
         data = f.read(4096)
     if data.startswith(b"%PDF-"):
@@ -392,6 +394,7 @@ def _metadata_worker(path: str, conn: Any) -> None:
     import zipfile
     from PIL import Image
     from pypdf import PdfReader
+
     result: dict[str, str] = {}
     p = Path(path)
     try:
@@ -466,6 +469,7 @@ def metadata(path: Path, budget_ms: int) -> tuple[dict[str, str], str]:
     guarantee a strict end-to-end deadline on a stalled filesystem.
     """
     import multiprocessing as mp
+
     if budget_ms <= 0 or path.suffix.lower() not in (
         ".pdf",
         ".jpg",
@@ -691,6 +695,7 @@ def scan(root: Path, recursive: bool, follow_symlinks: bool, state: Path) -> Ite
 
 def _atomic_json(path: Path, obj: Any) -> None:
     import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".plan-", dir=path.parent)
     try:
@@ -1228,6 +1233,7 @@ def make_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; return zero on success and nonzero for partial failures."""
     import tomllib
+
     args = make_parser().parse_args(argv)
     try:
         if args.command in ("plan", "dedupe"):

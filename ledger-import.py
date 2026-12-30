@@ -28,7 +28,6 @@ import sys
 from typing import Any, Iterable
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -311,6 +310,7 @@ def fingerprint(path: Path) -> tuple[Fingerprint, list[dict[str, str]]]:
 def load_rules(path: Path | None) -> list[tuple[re.Pattern[str], str]]:
 
     import tomllib
+
     if path is None:
         return []
     with path.open("rb") as f:
@@ -413,6 +413,7 @@ def journal_transactions(path: Path) -> list[Transaction]:
 
     from beancount import loader
     from beancount.core.data import Transaction as BeancountTransaction
+
     try:
         entries, errors, _ = loader.load_file(str(path))
         if errors:
@@ -494,6 +495,7 @@ def escape_beancount_string(value: str) -> str:
 
 def validate_beancount(path: Path) -> None:
     from beancount import loader
+
     try:
         pass
     except ImportError:
@@ -696,6 +698,7 @@ def learn(args: argparse.Namespace) -> int:
 
     from beancount import loader
     from beancount.core.data import Transaction as BeancountTransaction
+
     transactions = journal_transactions(Path(args.journal))
     source = Path(args.from_path)
     source_paths = {

@@ -84,6 +84,7 @@ def atomic_write(path: Path, data: bytes, *, force: bool = False, mode: int | No
     """Write bytes atomically; refuse to replace an existing path unless forced."""
 
     import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not force:
         msg = f"Refusing to overwrite existing file: {path}"
@@ -145,6 +146,7 @@ def make_share_payload(secret: bytes, threshold: int, index: int) -> bytes:
     """Evaluate an independently sampled degree-(threshold-1) polynomial per byte."""
 
     import secrets
+
     coefficients = secrets.token_bytes(len(secret) * (threshold - 1))
     output = bytearray(len(secret))
     offset = 0
@@ -174,6 +176,7 @@ def encode_share(header: dict[str, Any], payload: bytes) -> bytes:
 def decode_share(path: Path) -> tuple[dict[str, Any], bytes]:
 
     import secrets
+
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -346,6 +349,7 @@ def command_secret_recover(args: argparse.Namespace) -> None:
 def age_run(age_bin: str, arguments: list[str]) -> None:
 
     import subprocess
+
     try:
         result = subprocess.run(
             [age_bin, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
@@ -400,6 +404,7 @@ def _age_rotate_root(root: Path, args: argparse.Namespace, explicit_files: list[
 
     import secrets
     import tempfile
+
     age_path = shutil.which(args.age_bin)
     if age_path is None:
         msg = f"Cannot find age executable: {args.age_bin}"

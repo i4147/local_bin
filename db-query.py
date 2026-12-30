@@ -534,6 +534,7 @@ class Database:
     def __enter__(self) -> Self:
 
         import duckdb
+
         if self.kind == "sqlite":
             self.connection = sqlite3.connect(sqlite_path(self.url or ""), timeout=self.timeout or 5)
             if self.timeout:
@@ -755,6 +756,7 @@ def init_project() -> None:
 def load_config(path: Path) -> dict[str, Any]:
 
     import tomllib
+
     if not path.exists():
         return {}
     with path.open("rb") as stream:
@@ -777,6 +779,7 @@ def expand_env(value: str) -> str:
 def mask_url(url: str) -> str:
 
     from urllib.parse import urlsplit, urlunsplit
+
     parts = urlsplit(url)
     if parts.password is None:
         return url

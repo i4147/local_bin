@@ -1686,6 +1686,7 @@ def _find_pil_font(px: int, bold: bool = False) -> Any:
     """Locate a truetype font, falling back to Pillow's default font."""
 
     from PIL import Image, ImageDraw, ImageFont
+
     seen: set[str] = set()
     for cand in _font_candidates(bold):
         if not cand or cand in seen:
@@ -1748,6 +1749,7 @@ def canvas_to_png(
     """Rasterize a :class:`Canvas` to PNG bytes using Pillow."""
 
     from PIL import Image, ImageDraw, ImageFont
+
     try:
         pass
     except ImportError as exc:  # pragma: no cover - depends on environment

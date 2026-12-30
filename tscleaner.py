@@ -507,6 +507,7 @@ def detect_language(path: Path, source: bytes | None = None) -> str | None:
 def _scan_dir(root: Path, excludes: frozenset[str]) -> Iterator[Path]:
 
     from loguru import logger
+
     stack: list[Path] = [root]
     while stack:
         current: Path = stack.pop()
@@ -542,6 +543,7 @@ def _scan_dir(root: Path, excludes: frozenset[str]) -> Iterator[Path]:
 def collect_supported_files(inputs: Sequence[Path], excludes: frozenset[str]) -> list[Path]:
 
     from loguru import logger
+
     targets: Sequence[Path] = inputs or (Path.cwd(),)
     seen: set[Path] = set()
     unique_files: list[Path] = []
@@ -1130,6 +1132,7 @@ def process_file(task: Task) -> ProcessResult:
 def _build_table(results: Sequence[ProcessResult], total: int, width: int) -> Table:
 
     from rich.text import Text
+
     table = Table(show_header=False, box=None, padding=(0, 1), expand=True, width=width)
     index_width: int = len(f"[{max(total, 1)}/{max(total, 1)}]")
     table.add_column("index", justify="right", no_wrap=True, width=index_width)
@@ -1144,6 +1147,7 @@ def _build_table(results: Sequence[ProcessResult], total: int, width: int) -> Ta
 def _configure_logging(verbose: bool, log_file: Path | None) -> None:
 
     from loguru import logger
+
     logger.remove()
     logger.add(sys.stderr, level="DEBUG" if verbose else "ERROR", format="{time:HH:mm:ss} | {level: <8} | {message}")
     if log_file is not None:
@@ -1230,6 +1234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from loguru import logger
     from rich.console import Console
     from rich.live import Live
+
     args: CliArgs = _parse_args(argv)
     _configure_logging(args.verbose, args.log_file)
     console = Console()

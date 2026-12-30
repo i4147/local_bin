@@ -24,7 +24,6 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -510,6 +509,7 @@ def _rank_templates(reduction: Reduction):
 
 def _token_count(text: str) -> tuple[int, str]:
     import tiktoken
+
     try:
         encoder = tiktoken.get_encoding("cl100k_base")
         return len(encoder.encode(text)), "tiktoken cl100k_base"

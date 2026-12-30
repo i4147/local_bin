@@ -162,6 +162,7 @@ def _owner_for_access(scope: Any) -> cst.FunctionDef | cst.ClassDef | None:
         GlobalScope,
         ImportAssignment,
     )
+
     original = scope
     while scope is not None and not isinstance(scope, GlobalScope):
         node = getattr(scope, "node", None)
@@ -184,6 +185,7 @@ def _is_shadowed(name: str, scope: Any) -> bool:
         GlobalScope,
         ImportAssignment,
     )
+
     while scope is not None and not isinstance(scope, GlobalScope):
         assignments = getattr(scope, "assignments", {})
         if assignments.get(name):
@@ -271,6 +273,7 @@ def _analyze(
         GlobalScope,
         ImportAssignment,
     )
+
     scopes = wrapper.resolve(ScopeProvider)
     global_scope = scopes.get(module)
     if not isinstance(global_scope, GlobalScope):
@@ -499,6 +502,7 @@ def _encode_source(source: str, encoding: str, had_bom: bool) -> bytes:
 
 def _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, original_hash: str) -> None:
     import tempfile
+
     current = path.stat(follow_symlinks=False)
     if current.st_nlink > 1:
         msg = f"refusing to replace hard-linked file ({current.st_nlink} links)"
@@ -686,6 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     args = build_parser().parse_args(argv)
     try:
         workers = _worker_count(args.jobs)

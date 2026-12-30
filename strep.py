@@ -138,6 +138,7 @@ def strip_one(path_str: str):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
 
     import subprocess
+
     p = Path(path_str)
     try:
         orig = p.stat().st_size
@@ -196,6 +197,7 @@ def main() -> None:
     import multiprocessing as mp
     from rich.console import Console
     from rich.text import Text
+
     parser = argparse.ArgumentParser(description="Recursively strip all shared libraries (.so*) in the given paths.")
     parser.add_argument(
         "paths", nargs="*", default=["."], help="files or directories to strip (default: current directory, recursive)"

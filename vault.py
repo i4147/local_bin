@@ -20,7 +20,6 @@ import time
 from typing import Any, Iterator
 
 
-
 try:
     import pyperclip
 except ImportError:
@@ -85,6 +84,7 @@ def derive_key_argon2id(
 ) -> bytearray:
     """Derive a 32-byte key using Argon2id into a mutable bytearray."""
     from argon2.low_level import Type, hash_secret_raw
+
     if not (1 <= time_cost <= MAX_TIME_COST):
         msg = f"Unacceptable Argon2 time_cost: {time_cost}"
         raise VaultCorruptError(msg)
@@ -188,6 +188,7 @@ def seal_vault(
 ) -> bytes:
     """Serialize and encrypt entries with full header bound as AEAD AAD."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     header = VaultHeader(time_cost=time_cost, memory_cost=memory_cost, parallelism=parallelism)
     aad = header.pack()
     plaintext = bytearray(json.dumps({"v": 1, "entries": entries}, separators=(",", ":")).encode("utf-8"))
@@ -213,6 +214,7 @@ def open_vault(blob: bytes, password: bytearray) -> tuple[VaultHeader, dict[str,
     """Verify header AAD, authenticate GCM tag, and return header + entries."""
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     header = VaultHeader.unpack(blob)
     aad = blob[:HEADER_SIZE]
     ciphertext = blob[HEADER_SIZE:]

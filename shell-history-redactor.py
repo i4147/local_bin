@@ -594,6 +594,7 @@ def is_symlink_into_git(path: Path) -> bool:
 
 def atomic_write(path: Path, data: bytes, mode: Optional[int] = None) -> None:
     import tempfile
+
     path = path.expanduser()
     dir_ = path.parent
     dir_.mkdir(parents=True, exist_ok=True)

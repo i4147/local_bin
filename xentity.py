@@ -91,6 +91,7 @@ class _ImportTryVisitor(cst.CSTVisitor):
 def _extract_libcst(src: str, want: set[str]) -> list[tuple[str, str]]:
 
     from libcst.metadata import MetadataWrapper, PositionProvider
+
     module = cst.parse_module(src)
     out: list[tuple[str, str]] = []
 
@@ -216,6 +217,7 @@ def _truncate(s: str, w: int) -> str:
 def _display(i: int, n: int, path_str: str, counts: dict[str, int], want: set[str], console: Console) -> None:
 
     from rich.text import Text
+
     ordered = [k for k in ORDER if k in want]
     pairs: list[tuple[int, str]] = []
     for k in ordered:
@@ -250,6 +252,7 @@ def _rel_folder(py: Path) -> Path:
 def main() -> None:
 
     import multiprocessing as mp
+
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="*", type=Path)
     ap.add_argument("--const", action="store_true")

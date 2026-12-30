@@ -205,6 +205,7 @@ def sha256(path: Path, chunk: int = 1 << 20) -> str:
 def get_installed_packages() -> list[str]:
     """Return installed packages."""
     import subprocess
+
     try:
         result = subprocess.run(["dpkg", "--get-selections"], capture_output=True, text=True, check=True)
         pkgs = []
@@ -220,6 +221,7 @@ def get_installed_packages() -> list[str]:
 def install_packages(pkg_list: list[str], console: Console) -> None:
     """Install packages."""
     import subprocess
+
     if not pkg_list:
         console.print("  [yellow]No packages to install.[/yellow]")
         return
@@ -474,6 +476,7 @@ class GDriveStorage:
 
     def upload(self, backup_dir: Path, backup_name: str, progress: Progress) -> str:
         import subprocess
+
         task = progress.add_task("[cyan]Uploading to Google Drive…", total=None)
         remote = self._remote_path(backup_name)
         subprocess.run(["rclone", "copy", str(backup_dir), remote, "--progress"], check=True, capture_output=True)
@@ -482,6 +485,7 @@ class GDriveStorage:
 
     def list_backups(self) -> list[dict]:
         import subprocess
+
         try:
             result = subprocess.run(
                 ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
@@ -505,6 +509,7 @@ class GDriveStorage:
 
     def download(self, backup_name: str, dest: Path, progress: Progress) -> None:
         import subprocess
+
         task = progress.add_task("[cyan]Downloading from Google Drive…", total=None)
         dest.mkdir(parents=True, exist_ok=True)
         subprocess.run(["rclone", "copy", self._remote_path(backup_name), str(dest)], check=True, capture_output=True)
@@ -513,6 +518,7 @@ class GDriveStorage:
     def delete_old(self, max_keep: int) -> None:
         """Delete old."""
         import subprocess
+
         try:
             result = subprocess.run(
                 ["rclone", "lsjson", self._remote_path(), "--dirs-only"], capture_output=True, text=True, check=True
@@ -528,6 +534,7 @@ class GDriveStorage:
     def delete_backup(self, backup_name: str) -> None:
         """Delete backup."""
         import subprocess
+
         try:
             subprocess.run(["rclone", "purge", self._remote_path(backup_name)], check=True, capture_output=True)
         except subprocess.CalledProcessError as e:
@@ -1806,6 +1813,7 @@ def cmd_import_config(input_path: str = "") -> None:
 def ensure_dependencies() -> None:
     """Ensure dependencies."""
     import subprocess
+
     try:
         pass
     except ImportError:

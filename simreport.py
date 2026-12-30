@@ -25,7 +25,6 @@ import shutil
 import sys
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -193,6 +192,7 @@ class RapidFuzzBackend:
 
     def __init__(self):
         from rapidfuzz import fuzz
+
         try:
             pass
         except ImportError:
@@ -253,6 +253,7 @@ def _score_pair(pair: tuple[int, int]) -> float:
 # --------------------------------------------------------------------------- #
 def compute_similarity(files: list[Path], args, progress=None):
     from concurrent.futures import ProcessPoolExecutor
+
     n = len(files)
     paths = [str(p) for p in files]
 

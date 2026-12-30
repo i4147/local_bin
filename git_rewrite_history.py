@@ -18,9 +18,56 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
 
-
-
-__all__: list[str] = ["EXIT_ERROR", "EXIT_OK", "EXIT_REFUSED", "EXIT_USAGE", "Consequence", "ExecutionReport", "GitError", "Plan", "Policy", "RemovedBlob", "RewriteRefused", "TagInfo", "Target", "blob_paths", "blob_sizes", "build_consequences", "build_plan", "check_authorization", "classify_secret", "collect_authors", "collect_forge_pull_refs", "collect_tags", "count_commits", "count_objects", "create_mirror_backup", "discover_forge_pull_requests", "execute_plan", "fetch_pull_refs", "first_touch_by_path", "forge_url_from_spec", "git_dir_digest", "is_secret_blob", "is_secret_path", "main", "parse_duration", "parse_i_know", "parse_rename_spec", "parse_signature_status", "parse_size", "prune_old_backups", "render_plan", "resolve_target", "run_git", "scan_removed_blobs", "set_forge_remote", "validate_ref", "verify_fresh_mirror", "write_junit_report"]
+__all__: list[str] = [
+    "EXIT_ERROR",
+    "EXIT_OK",
+    "EXIT_REFUSED",
+    "EXIT_USAGE",
+    "Consequence",
+    "ExecutionReport",
+    "GitError",
+    "Plan",
+    "Policy",
+    "RemovedBlob",
+    "RewriteRefused",
+    "TagInfo",
+    "Target",
+    "blob_paths",
+    "blob_sizes",
+    "build_consequences",
+    "build_plan",
+    "check_authorization",
+    "classify_secret",
+    "collect_authors",
+    "collect_forge_pull_refs",
+    "collect_tags",
+    "count_commits",
+    "count_objects",
+    "create_mirror_backup",
+    "discover_forge_pull_requests",
+    "execute_plan",
+    "fetch_pull_refs",
+    "first_touch_by_path",
+    "forge_url_from_spec",
+    "git_dir_digest",
+    "is_secret_blob",
+    "is_secret_path",
+    "main",
+    "parse_duration",
+    "parse_i_know",
+    "parse_rename_spec",
+    "parse_signature_status",
+    "parse_size",
+    "prune_old_backups",
+    "render_plan",
+    "resolve_target",
+    "run_git",
+    "scan_removed_blobs",
+    "set_forge_remote",
+    "validate_ref",
+    "verify_fresh_mirror",
+    "write_junit_report",
+]
 
 __version__: str = "2.0.0"
 
@@ -31,9 +78,26 @@ EXIT_REFUSED: int = 3
 
 DEFAULT_KEEP_BACKUP: str = "30d"
 
-_SECRET_PATH_RE: re.Pattern[str] = re.compile(r"(?:^|/)(?:\.env(?:rc)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_dsa|id_ecdsa|" r"id_ed25519|secrets?|credentials?|\.aws|\.ssh|private)(?:\.\w+)?(?:$|/)", re.IGNORECASE)
+_SECRET_PATH_RE: re.Pattern[str] = re.compile(
+    r"(?:^|/)(?:\.env(?:rc)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_dsa|id_ecdsa|"
+    r"id_ed25519|secrets?|credentials?|\.aws|\.ssh|private)(?:\.\w+)?(?:$|/)",
+    re.IGNORECASE,
+)
 
-_SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (("aws-access-key", re.compile(rb"(?:AKIA|ASIA)[0-9A-Z]{16}")), ("private-key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")), ("github-token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")), ("slack-token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}")), ("google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_\-]{35}")), ("generic-assignment", re.compile(rb"(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|" rb"client[_-]?secret)\b\s*[:=]\s*['\"]?[^\s'\"#]{6,}")))
+_SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
+    ("aws-access-key", re.compile(rb"(?:AKIA|ASIA)[0-9A-Z]{16}")),
+    ("private-key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("github-token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("slack-token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("google-api-key", re.compile(rb"\bAIza[0-9A-Za-z_\-]{35}")),
+    (
+        "generic-assignment",
+        re.compile(
+            rb"(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|"
+            rb"client[_-]?secret)\b\s*[:=]\s*['\"]?[^\s'\"#]{6,}"
+        ),
+    ),
+)
 
 _OBJECT_KINDS: tuple[str, ...] = ("commit", "tree", "blob", "tag")
 
@@ -45,7 +109,9 @@ _SHA_RE: re.Pattern[str] = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 
 
 class GitError(RuntimeError):
-    def __init__(self, message: str, args: Sequence[str] | None = None, returncode: int | None = None, stderr: str = "") -> None:
+    def __init__(
+        self, message: str, args: Sequence[str] | None = None, returncode: int | None = None, stderr: str = ""
+    ) -> None:
         super().__init__(message)
         self.args_run: tuple[str, ...] = tuple(args or ())
         self.returncode: int | None = returncode
@@ -206,10 +272,26 @@ def _git_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def run_git(args: Sequence[str], cwd: Path | None = None, *, check: bool = True, input_bytes: bytes | None = None, env: Mapping[str, str] | None = None, timeout: float = 300.0) -> subprocess.CompletedProcess[bytes]:
+def run_git(
+    args: Sequence[str],
+    cwd: Path | None = None,
+    *,
+    check: bool = True,
+    input_bytes: bytes | None = None,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 300.0,
+) -> subprocess.CompletedProcess[bytes]:
     argv = ["git", *args]
     try:
-        proc = subprocess.run(argv, cwd=str(cwd) if cwd is not None else None, input=input_bytes, capture_output=True, env=_git_env(env), timeout=timeout, check=False)
+        proc = subprocess.run(
+            argv,
+            cwd=str(cwd) if cwd is not None else None,
+            input=input_bytes,
+            capture_output=True,
+            env=_git_env(env),
+            timeout=timeout,
+            check=False,
+        )
     except FileNotFoundError as exc:
         msg = "git executable not found on PATH"
         raise GitError(msg) from exc
@@ -266,13 +348,24 @@ def resolve_target(path: Path, *, allow_worktree: bool = False) -> Target:
         warnings: list[str] = []
         shallow = _git_text(["rev-parse", "--is-shallow-repository"], path, check=False)
         if shallow == "true":
-            warnings.append("SHALLOW mirror: history before the shallow boundary is invisible; " "the rewrite may silently truncate history. Re-clone with --mirror.")
+            warnings.append(
+                "SHALLOW mirror: history before the shallow boundary is invisible; "
+                "the rewrite may silently truncate history. Re-clone with --mirror."
+            )
         remote = run_git(["config", "--get", "remote.forge.url"], path, check=False)
         forge_url = remote.stdout.decode("utf-8", "replace").strip() or None
         return Target(repo=path, kind="bare", mode="in-place", forge_url=forge_url, warnings=tuple(warnings))
     if _is_git_repo(path):
         if not allow_worktree:
-            msg = f"refusing to rewrite a working tree: {path}\n" "  History rewriting is only safe inside a fresh bare mirror clone.\n" "  Do this instead:\n" f"    git clone --mirror <forge-url> {path.name}.git\n" f"    rewrite-plan {path.name}.git --analyze <options>\n" f"  (--backup-only {path.name}.git creates a backup but never rewrites; " "--bare overrides detection.)"
+            msg = (
+                f"refusing to rewrite a working tree: {path}\n"
+                "  History rewriting is only safe inside a fresh bare mirror clone.\n"
+                "  Do this instead:\n"
+                f"    git clone --mirror <forge-url> {path.name}.git\n"
+                f"    rewrite-plan {path.name}.git --analyze <options>\n"
+                f"  (--backup-only {path.name}.git creates a backup but never rewrites; "
+                "--bare overrides detection.)"
+            )
             raise RewriteRefused(msg)
         remote = run_git(["config", "--get", "remote.forge.url"], path, check=False)
         forge_url = remote.stdout.decode("utf-8", "replace").strip() or None
@@ -325,7 +418,9 @@ _FORGE_PR_RE: re.Pattern[str] = re.compile(r"^refs/(?:pull/(\d+)/head|merge-requ
 
 
 def collect_forge_pull_refs(repo: Path, *, limit: int | None = 1000) -> list[dict[str, str]]:
-    names = _git_text(["for-each-ref", "--format=%(refname)", "refs/pull/", "refs/merge-requests/"], repo, check=False).splitlines()
+    names = _git_text(
+        ["for-each-ref", "--format=%(refname)", "refs/pull/", "refs/merge-requests/"], repo, check=False
+    ).splitlines()
     found: list[dict[str, str]] = []
     for name in names:
         match = _FORGE_PR_RE.match(name.strip())
@@ -336,11 +431,19 @@ def collect_forge_pull_refs(repo: Path, *, limit: int | None = 1000) -> list[dic
     return found
 
 
-def discover_forge_pull_requests(repo: Path, *, remote: str = "origin", runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None) -> tuple[list[dict[str, str]], str]:
+def discover_forge_pull_requests(
+    repo: Path, *, remote: str = "origin", runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None
+) -> tuple[list[dict[str, str]], str]:
     if runner is None:
         if shutil.which("gh") is None:
             return [], "unavailable: gh CLI not installed"
-        proc = subprocess.run(["gh", "pr", "list", "--state=open", "--json", "number,author,title", "--limit", "200"], cwd=str(repo), capture_output=True, env=_git_env(), check=False)
+        proc = subprocess.run(
+            ["gh", "pr", "list", "--state=open", "--json", "number,author,title", "--limit", "200"],
+            cwd=str(repo),
+            capture_output=True,
+            env=_git_env(),
+            check=False,
+        )
     else:
         proc = runner(repo)
     if proc.returncode != 0:
@@ -352,7 +455,13 @@ def discover_forge_pull_requests(repo: Path, *, remote: str = "origin", runner: 
     prs: list[dict[str, str]] = []
     for item in payload:
         author = item.get("author") or {}
-        prs.append({"number": str(item.get("number", "?")), "author": str(author.get("login", "?")) if isinstance(author, dict) else str(author), "title": str(item.get("title", ""))[:120], "ref": f"refs/pull/{item.get('number', '?')}/head", "source": "gh"})
+        prs.append({
+            "number": str(item.get("number", "?")),
+            "author": str(author.get("login", "?")) if isinstance(author, dict) else str(author),
+            "title": str(item.get("title", ""))[:120],
+            "ref": f"refs/pull/{item.get('number', '?')}/head",
+            "source": "gh",
+        })
     return prs, "gh"
 
 
@@ -431,7 +540,11 @@ class TagInfo:
 
 
 def collect_tags(repo: Path) -> list[TagInfo]:
-    out = _git_text(["for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(*objectname)", "refs/tags/"], repo, check=False)
+    out = _git_text(
+        ["for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(*objectname)", "refs/tags/"],
+        repo,
+        check=False,
+    )
     tags: list[TagInfo] = []
     for line in out.splitlines():
         parts = line.split()
@@ -468,7 +581,11 @@ class RemovedBlob:
 
 def blob_sizes(repo: Path) -> dict[str, int]:
     sizes: dict[str, int] = {}
-    proc = run_git(["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], repo, check=False)
+    proc = run_git(
+        ["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+        repo,
+        check=False,
+    )
     for line in proc.stdout.decode("ascii", "replace").splitlines():
         parts = line.split()
         if len(parts) == 3 and parts[1] == "blob":
@@ -494,7 +611,9 @@ def first_touch_by_path(repo: Path, paths: Iterable[str], revs: Sequence[str]) -
     tracked = sorted(set(paths))
     earliest: dict[str, tuple[int, str]] = {}
     for path in tracked:
-        out = run_git(["log", *revs, "--format=%H%x1f%ct", "--", path], repo, check=False).stdout.decode("utf-8", "replace")
+        out = run_git(["log", *revs, "--format=%H%x1f%ct", "--", path], repo, check=False).stdout.decode(
+            "utf-8", "replace"
+        )
         lines = [line for line in out.splitlines() if line.strip()]
         if not lines:
             continue
@@ -541,7 +660,19 @@ def scan_removed_blobs(repo: Path, policy: Policy, *, revs: Sequence[str] | None
             if blob_proc.returncode == 0:
                 secret_kind = classify_secret(blob_proc.stdout)
         _committed_at, commit = earliest.get(ordered[0], (0, ""))
-        removed.append(RemovedBlob(oid=oid, size=size, path=ordered[0], first_commit=commit or None, introducing_tags=tuple(sorted(tag_map.get(commit, ()))) if commit else (), secret_kind=secret_kind, secret_path=any(is_secret_path(p) for p in ordered), oversized=oversized, path_removed=path_removed))
+        removed.append(
+            RemovedBlob(
+                oid=oid,
+                size=size,
+                path=ordered[0],
+                first_commit=commit or None,
+                introducing_tags=tuple(sorted(tag_map.get(commit, ()))) if commit else (),
+                secret_kind=secret_kind,
+                secret_path=any(is_secret_path(p) for p in ordered),
+                oversized=oversized,
+                path_removed=path_removed,
+            )
+        )
     severity_rank = {"SECRET": 0, "SECRET-PATH": 1, "LARGE": 2, "BLOB": 3}
     removed.sort(key=lambda rb: (severity_rank[rb.severity], -rb.size, rb.path))
     return removed
@@ -572,7 +703,9 @@ class Policy:
 
     @property
     def is_empty(self) -> bool:
-        return not (self.remove or self.bigger_than is not None or self.rename or self.subdirectory_filter or self.replace_text)
+        return not (
+            self.remove or self.bigger_than is not None or self.rename or self.subdirectory_filter or self.replace_text
+        )
 
     def removes_path(self, path: str) -> bool:
         if self.subdirectory_filter is not None:
@@ -642,15 +775,35 @@ class Consequence:
         return lines
 
 
-def _consequences_pull_requests(local: Sequence[dict[str, str]], forge_prs: Sequence[dict[str, str]], gh_status: str) -> Consequence:
+def _consequences_pull_requests(
+    local: Sequence[dict[str, str]], forge_prs: Sequence[dict[str, str]], gh_status: str
+) -> Consequence:
     rows = list(local) or list(forge_prs)
-    details = [f"#{pr['number']}" + (f" @{pr['author']}" if pr.get("author") else "") + (f" — {pr['title']}" if pr.get("title") else "") for pr in rows[:20]]
+    details = [
+        f"#{pr['number']}"
+        + (f" @{pr['author']}" if pr.get("author") else "")
+        + (f" — {pr['title']}" if pr.get("title") else "")
+        for pr in rows[:20]
+    ]
     if len(rows) > 20:
         details.append(f"... and {len(rows) - 20} more")
     if rows:
-        return Consequence(code="pull-requests", severity="warning", title=f"{len(rows)} open PR/MR head ref(s) will need rebasing onto the rewritten history", details=tuple(f"PR {d}" for d in details), remedy="comment on each PR and have the authors run `git rebase --onto <new-base> <old-base>`; " "otherwise the PR shows duplicated commits and phantom diffs")
+        return Consequence(
+            code="pull-requests",
+            severity="warning",
+            title=f"{len(rows)} open PR/MR head ref(s) will need rebasing onto the rewritten history",
+            details=tuple(f"PR {d}" for d in details),
+            remedy="comment on each PR and have the authors run `git rebase --onto <new-base> <old-base>`; "
+            "otherwise the PR shows duplicated commits and phantom diffs",
+        )
     if gh_status.startswith("unavailable"):
-        return Consequence(code="pull-requests", severity="info", title="open PRs: unknown (no refs/pull/* in the mirror; gh unavailable)", details=(gh_status,), remedy="run `gh pr list --state=open` yourself before pushing — the count belongs in the announcement")
+        return Consequence(
+            code="pull-requests",
+            severity="info",
+            title="open PRs: unknown (no refs/pull/* in the mirror; gh unavailable)",
+            details=(gh_status,),
+            remedy="run `gh pr list --state=open` yourself before pushing — the count belongs in the announcement",
+        )
     return Consequence(code="pull-requests", severity="info", title="no open PR/MR heads found")
 
 
@@ -659,25 +812,56 @@ def _consequences_tags(tags: Sequence[TagInfo], rewritten: set[str]) -> Conseque
     published = [t for t in affected if t.published]
     if not affected:
         return Consequence(code="tags", severity="info", title="no tags point into the rewritten range")
-    details = [f"{t.name} ({'annotated' if t.object_type == 'tag' else 'lightweight'}) -> {t.commit[:12]}" for t in affected[:25]]
+    details = [
+        f"{t.name} ({'annotated' if t.object_type == 'tag' else 'lightweight'}) -> {t.commit[:12]}"
+        for t in affected[:25]
+    ]
     if len(affected) > 25:
         details.append(f"... and {len(affected) - 25} more")
-    return Consequence(code="tags", severity="blocking" if published else "warning", title=f"{len(affected)} tag(s) point into rewritten history" + (f" ({len(published)} release-like: immutable artifacts)" if published else ""), details=tuple(details), remedy="re-create each tag at its *rewritten* commit and delete the old refs on the server; " "published artifacts keep old checksums forever — cut new versions instead of re-uploading")
+    return Consequence(
+        code="tags",
+        severity="blocking" if published else "warning",
+        title=f"{len(affected)} tag(s) point into rewritten history"
+        + (f" ({len(published)} release-like: immutable artifacts)" if published else ""),
+        details=tuple(details),
+        remedy="re-create each tag at its *rewritten* commit and delete the old refs on the server; "
+        "published artifacts keep old checksums forever — cut new versions instead of re-uploading",
+    )
 
 
 def _consequences_signatures(signed: int, total: int, policy: Policy) -> Consequence:
     if signed == 0:
         return Consequence(code="signed-commits", severity="info", title="no signed commits in the rewritten range")
     action = "signatures will become INVALID (git-filter-repo rebuilds commits; signatures cannot survive)"
-    return Consequence(code="signed-commits", severity="blocking", title=f"{signed} of {total} commit(s) are signed — {action}", details=("signing identity is per-commit; a rewrite can never preserve the originals", "some projects (kernel-style DCO/signature policies) treat this as a hard no"), remedy="acknowledge explicitly with --i-know --i-know (twice, interactively): no supported tool " "re-signs third-party commits, so the honest options are accept, or do not rewrite")
+    return Consequence(
+        code="signed-commits",
+        severity="blocking",
+        title=f"{signed} of {total} commit(s) are signed — {action}",
+        details=(
+            "signing identity is per-commit; a rewrite can never preserve the originals",
+            "some projects (kernel-style DCO/signature policies) treat this as a hard no",
+        ),
+        remedy="acknowledge explicitly with --i-know --i-know (twice, interactively): no supported tool "
+        "re-signs third-party commits, so the honest options are accept, or do not rewrite",
+    )
 
 
 def _consequences_storage(tags: Sequence[TagInfo], *, commits_before: int) -> Consequence:
     pushed = [t for t in tags if t.published]
-    details = [f"{commits_before} commit SHA(s) become unreachable; CI caches keyed by SHA are invalidated", "GitHub auto-generated release archives (zip/tar) are immutable and keep the old tree"]
+    details = [
+        f"{commits_before} commit SHA(s) become unreachable; CI caches keyed by SHA are invalidated",
+        "GitHub auto-generated release archives (zip/tar) are immutable and keep the old tree",
+    ]
     if pushed:
         details.append(f"{len(pushed)} release-like tag(s) will keep serving old archive hashes")
-    return Consequence(code="storage", severity="warning", title="force-push consequences for CI caches and release archives", details=tuple(details), remedy="after the push run `gh cache delete --all` (or your CI's cache purge) and note in the " "release announcement that archives are pinned to old hashes")
+    return Consequence(
+        code="storage",
+        severity="warning",
+        title="force-push consequences for CI caches and release archives",
+        details=tuple(details),
+        remedy="after the push run `gh cache delete --all` (or your CI's cache purge) and note in the "
+        "release announcement that archives are pinned to old hashes",
+    )
 
 
 def _consequences_links(policy: Policy, removed: Sequence[RemovedBlob]) -> Consequence:
@@ -685,7 +869,13 @@ def _consequences_links(policy: Policy, removed: Sequence[RemovedBlob]) -> Conse
     details = [f"{dropped_paths} removed blob path(s) will stop resolving in permalinks"]
     if policy.rename:
         details.append(f"{len(policy.rename)} rename rule(s) will change file URLs in old links")
-    return Consequence(code="links", severity="info", title="absolute commit permalinks on the forge will point at dropped paths or 404", details=tuple(details), remedy="prefer tag-based links in docs; grep issue templates and README for 40-hex SHAs")
+    return Consequence(
+        code="links",
+        severity="info",
+        title="absolute commit permalinks on the forge will point at dropped paths or 404",
+        details=tuple(details),
+        remedy="prefer tag-based links in docs; grep issue templates and README for 40-hex SHAs",
+    )
 
 
 def _consequences_contributors(authors: Sequence[tuple[str, str, int]]) -> Consequence:
@@ -695,7 +885,14 @@ def _consequences_contributors(authors: Sequence[tuple[str, str, int]]) -> Conse
     details = [f"{name} <{email}> ({count} commits)" for name, email, count in authors[:15]]
     if len(authors) > 15:
         details.append(f"... and {len(authors) - 15} more identities")
-    return Consequence(code="contributors", severity="warning", title=f"{len(authors)} author identit(y/ies) / {len(emails)} email(s) must be notified before the push", details=tuple(details), remedy="announce first: every existing clone diverges silently after the force-push; " "if identity history should be normalised, add a --mailmap rewrite to the same pass")
+    return Consequence(
+        code="contributors",
+        severity="warning",
+        title=f"{len(authors)} author identit(y/ies) / {len(emails)} email(s) must be notified before the push",
+        details=tuple(details),
+        remedy="announce first: every existing clone diverges silently after the force-push; "
+        "if identity history should be normalised, add a --mailmap rewrite to the same pass",
+    )
 
 
 def _consequences_secrets(removed: Sequence[RemovedBlob]) -> Consequence:
@@ -703,39 +900,103 @@ def _consequences_secrets(removed: Sequence[RemovedBlob]) -> Consequence:
     if not removed:
         return Consequence(code="rot-secret", severity="info", title="nothing is being removed — nothing to rotate")
     if not secretish:
-        return Consequence(code="rot-secret", severity="info", title="no credential-looking content detected in the removed blobs")
+        return Consequence(
+            code="rot-secret", severity="info", title="no credential-looking content detected in the removed blobs"
+        )
     kinds: dict[str, int] = {}
     for item in secretish:
         key = item.secret_kind if item.secret_kind and item.secret_kind != "large-blob" else "secret-looking-path"
         kinds[key] = kinds.get(key, 0) + 1
-    return Consequence(code="rot-secret", severity="blocking", title=f"{len(secretish)} removed blob(s) look like credentials — ROTATE THEM, a rewrite does not un-leak", details=tuple(f"{kind}: {count} blob(s)" for kind, count in sorted(kinds.items())), remedy="revoke/rotate every secret that ever lived in those blobs at the provider; " "assume every clone, fork and CI log already has a copy (GitHub keeps unreferenced objects " "reachable for a while after a force-push)")
+    return Consequence(
+        code="rot-secret",
+        severity="blocking",
+        title=f"{len(secretish)} removed blob(s) look like credentials — ROTATE THEM, a rewrite does not un-leak",
+        details=tuple(f"{kind}: {count} blob(s)" for kind, count in sorted(kinds.items())),
+        remedy="revoke/rotate every secret that ever lived in those blobs at the provider; "
+        "assume every clone, fork and CI log already has a copy (GitHub keeps unreferenced objects "
+        "reachable for a while after a force-push)",
+    )
 
 
 def _consequences_shallow(target: Target) -> Consequence:
     if any("SHALLOW" in w for w in target.warnings):
-        return Consequence(code="shallow", severity="blocking", title="target is a SHALLOW mirror — history before the boundary is invisible", remedy="re-clone with `git clone --mirror <forge-url> dir.git`")
+        return Consequence(
+            code="shallow",
+            severity="blocking",
+            title="target is a SHALLOW mirror — history before the boundary is invisible",
+            remedy="re-clone with `git clone --mirror <forge-url> dir.git`",
+        )
     return Consequence(code="shallow", severity="info", title="history is complete (not shallow)")
 
 
 def _consequences_freshness(target: Target, fresh_result: tuple[bool, list[str]] | None) -> Consequence:
     if fresh_result is None:
-        return Consequence(code="freshness", severity="info", title="freshness NOT verified (no `forge` remote, or no --fresh) — run this before executing", remedy="run with `--fresh github:OWNER/REPO` (or set remote.forge.url) so the plan can compare " "every ref with the server; a stale mirror undoes others' deletions")
+        return Consequence(
+            code="freshness",
+            severity="info",
+            title="freshness NOT verified (no `forge` remote, or no --fresh) — run this before executing",
+            remedy="run with `--fresh github:OWNER/REPO` (or set remote.forge.url) so the plan can compare "
+            "every ref with the server; a stale mirror undoes others' deletions",
+        )
     fresh, problems = fresh_result
     if fresh:
         return Consequence(code="freshness", severity="info", title="mirror refs match the forge")
-    return Consequence(code="freshness", severity="blocking", title=f"mirror is STALE relative to {target.forge_url}", details=tuple(problems[:20]) + (("...",) if len(problems) > 20 else ()), remedy="re-clone the mirror from the forge; pushing a stale rewrite resurrects deleted commits")
+    return Consequence(
+        code="freshness",
+        severity="blocking",
+        title=f"mirror is STALE relative to {target.forge_url}",
+        details=tuple(problems[:20]) + (("...",) if len(problems) > 20 else ()),
+        remedy="re-clone the mirror from the forge; pushing a stale rewrite resurrects deleted commits",
+    )
 
 
 def _consequences_shas(*, commits_before: int) -> Consequence:
-    return Consequence(code="shas", severity="info", title=f"all {commits_before} commit hash(es) will change, including untouched commits", details=("any SHA pinned in issues, CI configs, submodules or vendored manifests goes dangling",), remedy="grep the tree for 40-hex SHAs and migrate pinned references in the same announcement")
+    return Consequence(
+        code="shas",
+        severity="info",
+        title=f"all {commits_before} commit hash(es) will change, including untouched commits",
+        details=("any SHA pinned in issues, CI configs, submodules or vendored manifests goes dangling",),
+        remedy="grep the tree for 40-hex SHAs and migrate pinned references in the same announcement",
+    )
 
 
 def _consequences_forks() -> Consequence:
-    return Consequence(code="forks", severity="info", title="forks: not derivable from a local mirror — they diverge silently", remedy="list forks on the forge (GitHub: /network/members or the API) and include them in the announcement")
+    return Consequence(
+        code="forks",
+        severity="info",
+        title="forks: not derivable from a local mirror — they diverge silently",
+        remedy="list forks on the forge (GitHub: /network/members or the API) and include them in the announcement",
+    )
 
 
-def build_consequences(target: Target, policy: Policy, *, commits_before: int, rewritten_commits: set[str], tags: Sequence[TagInfo], authors: Sequence[tuple[str, str, int]], removed: Sequence[RemovedBlob], signed_count: int, fresh_result: tuple[bool, list[str]] | None = None, pull_refs: Sequence[dict[str, str]] = (), gh_prs: Sequence[dict[str, str]] = (), gh_status: str = "not queried (local mirror has PR refs)") -> tuple[Consequence, ...]:
-    return (_consequences_secrets(removed), _consequences_signatures(signed_count, commits_before, policy), _consequences_tags(tags, rewritten_commits), _consequences_pull_requests(pull_refs, gh_prs, gh_status), _consequences_storage(tags, commits_before=commits_before), _consequences_contributors(authors), _consequences_forks(), _consequences_shas(commits_before=commits_before), _consequences_links(policy, removed), _consequences_freshness(target, fresh_result), _consequences_shallow(target))
+def build_consequences(
+    target: Target,
+    policy: Policy,
+    *,
+    commits_before: int,
+    rewritten_commits: set[str],
+    tags: Sequence[TagInfo],
+    authors: Sequence[tuple[str, str, int]],
+    removed: Sequence[RemovedBlob],
+    signed_count: int,
+    fresh_result: tuple[bool, list[str]] | None = None,
+    pull_refs: Sequence[dict[str, str]] = (),
+    gh_prs: Sequence[dict[str, str]] = (),
+    gh_status: str = "not queried (local mirror has PR refs)",
+) -> tuple[Consequence, ...]:
+    return (
+        _consequences_secrets(removed),
+        _consequences_signatures(signed_count, commits_before, policy),
+        _consequences_tags(tags, rewritten_commits),
+        _consequences_pull_requests(pull_refs, gh_prs, gh_status),
+        _consequences_storage(tags, commits_before=commits_before),
+        _consequences_contributors(authors),
+        _consequences_forks(),
+        _consequences_shas(commits_before=commits_before),
+        _consequences_links(policy, removed),
+        _consequences_freshness(target, fresh_result),
+        _consequences_shallow(target),
+    )
 
 
 def _stamp(now: dt.datetime | None = None) -> str:
@@ -798,7 +1059,9 @@ def forge_url_from_spec(spec: str, *, host_override: str | None = None) -> str:
     if not path or host not in ("github", "gitlab", "bitbucket"):
         msg = f"invalid --fresh spec {spec!r}: use FORGE:OWNER/REPO (github|gitlab|bitbucket) or a full URL"
         raise ValueError(msg)
-    base = {"github": "https://github.com", "gitlab": "https://gitlab.com", "bitbucket": "https://bitbucket.org"}[host if host_override is None else host_override]
+    base = {"github": "https://github.com", "gitlab": "https://gitlab.com", "bitbucket": "https://bitbucket.org"}[
+        host if host_override is None else host_override
+    ]
     url = f"{base}/{path.strip('/')}"
     return url if url.endswith(".git") else url + ".git"
 
@@ -807,7 +1070,14 @@ def _signed_count(repo: Path, revs: Sequence[str]) -> int:
     shas = _git_text(["rev-list", *revs], repo, check=False).split()
     if not shas:
         return 0
-    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=str(repo), input=("\n".join(shas) + "\n").encode("ascii"), capture_output=True, env=_git_env(), check=False)
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=str(repo),
+        input=("\n".join(shas) + "\n").encode("ascii"),
+        capture_output=True,
+        env=_git_env(),
+        check=False,
+    )
     data = proc.stdout
     signed = 0
     pos = 0
@@ -835,8 +1105,19 @@ def _rel(path: Path) -> str:
         return str(path)
 
 
-def build_plan(target_path: Path, policy: Policy, *, allow_worktree: bool = False, fresh_check: bool = False, fresh_url: str | None = None, gh_runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None, gh_remote: str = "origin", verify_fresh: Callable[[Path, str], tuple[bool, list[str]]] | None = None) -> Plan:
+def build_plan(
+    target_path: Path,
+    policy: Policy,
+    *,
+    allow_worktree: bool = False,
+    fresh_check: bool = False,
+    fresh_url: str | None = None,
+    gh_runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None,
+    gh_remote: str = "origin",
+    verify_fresh: Callable[[Path, str], tuple[bool, list[str]]] | None = None,
+) -> Plan:
     import dataclasses
+
     target = resolve_target(target_path, allow_worktree=allow_worktree)
     checker = verify_fresh or verify_fresh_mirror
     repo = target.repo
@@ -850,7 +1131,11 @@ def build_plan(target_path: Path, policy: Policy, *, allow_worktree: bool = Fals
     objects_before = count_objects(repo)
     tags = tuple(collect_tags(repo))
     authors = tuple(collect_authors(repo, revs))
-    rewritten = frozenset(_git_text(["rev-list", *revs], repo, check=False).split() if policy.refs else (_git_text(["rev-list", "--all"], repo, check=False).split()))
+    rewritten = frozenset(
+        _git_text(["rev-list", *revs], repo, check=False).split()
+        if policy.refs
+        else (_git_text(["rev-list", "--all"], repo, check=False).split())
+    )
     signed = _signed_count(repo, revs)
     removed = tuple(scan_removed_blobs(repo, policy, revs=None if policy.refs is None else [policy.refs]))
     pull_refs = tuple(collect_forge_pull_refs(repo)) if target.kind == "bare" else ()
@@ -865,9 +1150,37 @@ def build_plan(target_path: Path, policy: Policy, *, allow_worktree: bool = Fals
     if fresh_check and url:
         fresh_result = checker(repo, url)
         target = dataclasses.replace(target, forge_url=url)
-    effective_target = dataclasses.replace(target, warnings=target.warnings + (tuple(fresh_result[1]) if fresh_result and fresh_result[1] else ()))
-    consequences = build_consequences(effective_target, policy, commits_before=commits_before, rewritten_commits=set(rewritten), tags=tags, authors=authors, removed=removed, signed_count=signed, fresh_result=fresh_result, pull_refs=pull_refs, gh_prs=gh_prs, gh_status=gh_status)
-    return Plan(target=effective_target, policy=policy, commits_before=commits_before, objects_before=objects_before, tags=tags, rewritten_commits=rewritten, authors=authors, removed=removed, signed_count=signed, consequences=consequences, head_sha=_rev_parse(repo, "HEAD"), fresh_url=url)
+    effective_target = dataclasses.replace(
+        target, warnings=target.warnings + (tuple(fresh_result[1]) if fresh_result and fresh_result[1] else ())
+    )
+    consequences = build_consequences(
+        effective_target,
+        policy,
+        commits_before=commits_before,
+        rewritten_commits=set(rewritten),
+        tags=tags,
+        authors=authors,
+        removed=removed,
+        signed_count=signed,
+        fresh_result=fresh_result,
+        pull_refs=pull_refs,
+        gh_prs=gh_prs,
+        gh_status=gh_status,
+    )
+    return Plan(
+        target=effective_target,
+        policy=policy,
+        commits_before=commits_before,
+        objects_before=objects_before,
+        tags=tags,
+        rewritten_commits=rewritten,
+        authors=authors,
+        removed=removed,
+        signed_count=signed,
+        consequences=consequences,
+        head_sha=_rev_parse(repo, "HEAD"),
+        fresh_url=url,
+    )
 
 
 _BAR = "-" * 100
@@ -894,11 +1207,33 @@ def _tag_map(plan: Plan) -> list[tuple[str, str, str | None]]:
 def _safe_procedure(plan: Plan, backup: Path) -> list[str]:
     args = plan.planned_args[1:]
     command = "git filter-repo " + " ".join(_shell_quote(a) for a in args)
-    steps = [f"git clone --mirror {_shell_quote(str(plan.target.repo))} {_shell_quote(_rel(backup))}" + ("   # or: rewrite-plan ran this for you (auto-backup)" if backup.exists() else "   # never rewrite in place"), f"cp -r {_shell_quote(_rel(backup))} {_shell_quote(_rel(plan.scratch_path))}", f"(cd {_shell_quote(_rel(plan.scratch_path))} && {command})"]
+    steps = [
+        f"git clone --mirror {_shell_quote(str(plan.target.repo))} {_shell_quote(_rel(backup))}"
+        + (
+            "   # or: rewrite-plan ran this for you (auto-backup)" if backup.exists() else "   # never rewrite in place"
+        ),
+        f"cp -r {_shell_quote(_rel(backup))} {_shell_quote(_rel(plan.scratch_path))}",
+        f"(cd {_shell_quote(_rel(plan.scratch_path))} && {command})",
+    ]
     if any(r.severity in ("SECRET", "SECRET-PATH") for r in plan.removed):
-        kinds = sorted({r.secret_kind or "secret-path" for r in plan.removed if r.severity in ("SECRET", "SECRET-PATH")})
-        steps.append(f"ROTATE NOW: revoke and re-issue every credential that lived in the removed blobs ({', '.join(kinds)}) " "— the rewrite does not un-leak them")
-    steps.extend([f"(cd {_shell_quote(_rel(plan.scratch_path))} && git fsck --full --no-dangling)   # expect no errors", (f"git -C {_shell_quote(_rel(plan.scratch_path))} log --oneline --all | wc -l   " f"# expect {plan.commits_before} or fewer (prune-empty={plan.policy.prune_empty})"), "re-create tags at their new SHAs (see TAG MAP below); delete old tag refs on the server", "announce to the authors listed above **before** pushing", f"git -C {_shell_quote(_rel(plan.scratch_path))} push --mirror --force-with-lease <forge-url>", "invalidate CI caches keyed by old SHAs; close/rebase every open PR listed above"])
+        kinds = sorted({
+            r.secret_kind or "secret-path" for r in plan.removed if r.severity in ("SECRET", "SECRET-PATH")
+        })
+        steps.append(
+            f"ROTATE NOW: revoke and re-issue every credential that lived in the removed blobs ({', '.join(kinds)}) "
+            "— the rewrite does not un-leak them"
+        )
+    steps.extend([
+        f"(cd {_shell_quote(_rel(plan.scratch_path))} && git fsck --full --no-dangling)   # expect no errors",
+        (
+            f"git -C {_shell_quote(_rel(plan.scratch_path))} log --oneline --all | wc -l   "
+            f"# expect {plan.commits_before} or fewer (prune-empty={plan.policy.prune_empty})"
+        ),
+        "re-create tags at their new SHAs (see TAG MAP below); delete old tag refs on the server",
+        "announce to the authors listed above **before** pushing",
+        f"git -C {_shell_quote(_rel(plan.scratch_path))} push --mirror --force-with-lease <forge-url>",
+        "invalidate CI caches keyed by old SHAs; close/rebase every open PR listed above",
+    ])
     return steps
 
 
@@ -917,9 +1252,15 @@ def render_plan(plan: Plan, *, command: str = "rewrite-plan") -> str:
     lines.append(f"      {policy.describe()}")
     lines.append(f"      objects before: {', '.join(f'{v} {k}' for k, v in plan.objects_before.items())}")
     if plan.removed:
-        lines.append(f"      removed content: {len(plan.removed)} blob(s), " f"{_human_bytes(sum(r.size for r in plan.removed))} total")
+        lines.append(
+            f"      removed content: {len(plan.removed)} blob(s), "
+            f"{_human_bytes(sum(r.size for r in plan.removed))} total"
+        )
         for item in plan.removed[:12]:
-            lines.append(f"        {item.severity:<11} {item.path}  ({_human_bytes(item.size)})" + (f"  tags: {', '.join(item.introducing_tags)}" if item.introducing_tags else ""))
+            lines.append(
+                f"        {item.severity:<11} {item.path}  ({_human_bytes(item.size)})"
+                + (f"  tags: {', '.join(item.introducing_tags)}" if item.introducing_tags else "")
+            )
         if len(plan.removed) > 12:
             lines.append(f"        ... and {len(plan.removed) - 12} more blob(s)")
     lines.append(f"      tags: {len(plan.tags)}   authors: {len(plan.authors)}   HEAD: {(plan.head_sha or '?')[:12]}")
@@ -935,22 +1276,40 @@ def render_plan(plan: Plan, *, command: str = "rewrite-plan") -> str:
         lines.append(f"  {number}. {step}")
     lines.append(_BAR)
     lines.append("ROLLBACK")
-    restore = (f"mv {_shell_quote(_rel(backup))} {_shell_quote(_rel(target.repo))}.restored   " f"# then re-point the forge at it, or: git -C {_shell_quote(_rel(backup))} push --mirror <forge-url>")
+    restore = (
+        f"mv {_shell_quote(_rel(backup))} {_shell_quote(_rel(target.repo))}.restored   "
+        f"# then re-point the forge at it, or: git -C {_shell_quote(_rel(backup))} push --mirror <forge-url>"
+    )
     lines.append(f"  original mirror preserved at {_rel(backup)}")
     lines.append(f"  restore: {restore}")
     if not backup.exists():
         lines.append("  (backup does not exist yet — execute_plan creates it before touching anything)")
     if plan.blocking:
         lines.append(_BAR)
-        lines.append(f"REFUSED: {len(plan.blocking)} blocking consequence(s) — acknowledge with " "--i-know --i-know (twice) to proceed")
+        lines.append(
+            f"REFUSED: {len(plan.blocking)} blocking consequence(s) — acknowledge with "
+            "--i-know --i-know (twice) to proceed"
+        )
     return "\n".join(lines)
 
 
 def write_junit_report(plan: Plan, path: Path) -> Path:
     import xml.etree.ElementTree as ET
-    suite = ET.Element("testsuite", {"name": "git-rewrite-history", "tests": str(len(plan.consequences)), "failures": str(len(plan.blocking)), "skipped": str(len(plan.warnings)), "timestamp": plan.created_at})
+
+    suite = ET.Element(
+        "testsuite",
+        {
+            "name": "git-rewrite-history",
+            "tests": str(len(plan.consequences)),
+            "failures": str(len(plan.blocking)),
+            "skipped": str(len(plan.warnings)),
+            "timestamp": plan.created_at,
+        },
+    )
     for consequence in plan.consequences:
-        case = ET.SubElement(suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title})
+        case = ET.SubElement(
+            suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title}
+        )
         text = "\n".join(consequence.details + ((consequence.remedy,) if consequence.remedy else ()))
         if consequence.severity == "blocking":
             failure = ET.SubElement(case, "failure", {"message": consequence.title})
@@ -959,7 +1318,9 @@ def write_junit_report(plan: Plan, path: Path) -> Path:
             skipped = ET.SubElement(case, "skipped", {"message": consequence.title})
             skipped.text = text
     if plan.removed:
-        case = ET.SubElement(suite, "testcase", {"classname": "plan.removed", "name": f"{len(plan.removed)} blob(s) will be removed"})
+        case = ET.SubElement(
+            suite, "testcase", {"classname": "plan.removed", "name": f"{len(plan.removed)} blob(s) will be removed"}
+        )
     tree = ET.ElementTree(suite)
     path.parent.mkdir(parents=True, exist_ok=True)
     ET.indent(tree, space="  ")
@@ -967,7 +1328,13 @@ def write_junit_report(plan: Plan, path: Path) -> Path:
     return path
 
 
-FILTER_REPO_INSTALL_HINT: str = ("git-filter-repo is required to execute rewrites (the planning commands work without it).\n" "  install: python3 -m pip install git-filter-repo\n" "  or:      brew install git-filter-repo / apt install git-filter-repo\n" "This tool never re-implements history rewriting: writing a correct fast-export/import " "stream filter is a multi-week project, and a subtly wrong one is a data-loss incident.")
+FILTER_REPO_INSTALL_HINT: str = (
+    "git-filter-repo is required to execute rewrites (the planning commands work without it).\n"
+    "  install: python3 -m pip install git-filter-repo\n"
+    "  or:      brew install git-filter-repo / apt install git-filter-repo\n"
+    "This tool never re-implements history rewriting: writing a correct fast-export/import "
+    "stream filter is a multi-week project, and a subtly wrong one is a data-loss incident."
+)
 
 
 def check_authorization(plan: Plan, *, acknowledged: int, interactive: bool) -> None:
@@ -976,10 +1343,18 @@ def check_authorization(plan: Plan, *, acknowledged: int, interactive: bool) -> 
         return
     listing = "\n".join(line for c in blocking for line in c.render())
     if acknowledged <= 0:
-        msg = "refusing: the plan has blocking consequences that must be acknowledged:\n" f"{listing}\n" "Re-run with --i-know --i-know (twice) if you accept them."
+        msg = (
+            "refusing: the plan has blocking consequences that must be acknowledged:\n"
+            f"{listing}\n"
+            "Re-run with --i-know --i-know (twice) if you accept them."
+        )
         raise RewriteRefused(msg, plan=plan)
     if not interactive:
-        msg = "refusing: --i-know cannot be given in a non-interactive session — " "a human must read and accept these consequences:\n" f"{listing}\nRun this command from an interactive terminal."
+        msg = (
+            "refusing: --i-know cannot be given in a non-interactive session — "
+            "a human must read and accept these consequences:\n"
+            f"{listing}\nRun this command from an interactive terminal."
+        )
         raise RewriteRefused(msg, plan=plan)
     if acknowledged < 2:
         msg = f"refusing: --i-know given once; this acknowledgement requires it twice:\n{listing}"
@@ -997,8 +1372,12 @@ def create_mirror_backup(plan: Plan) -> Path:
     backup_refs = _local_refs(backup)
     if source_refs != backup_refs:
         shutil.rmtree(backup, ignore_errors=True)
-        differing = sorted(name for name in set(source_refs) | set(backup_refs) if source_refs.get(name) != backup_refs.get(name))
-        raise GitError("backup verification failed — refs differ between source and backup: " + ", ".join(differing[:10]))
+        differing = sorted(
+            name for name in set(source_refs) | set(backup_refs) if source_refs.get(name) != backup_refs.get(name)
+        )
+        raise GitError(
+            "backup verification failed — refs differ between source and backup: " + ", ".join(differing[:10])
+        )
     return backup
 
 
@@ -1047,16 +1426,35 @@ class ExecutionReport:
     def render(self) -> str:
         lines: list[str] = [f"EXECUTED  rewrite in {_rel(self.scratch)}", ""]
         lines.append("COMMAND   " + self.command[0] + " " + " ".join(_shell_quote(t) for t in self.command[1:]))
-        lines.append(f"BEFORE    {self.commits_before} commit(s)   " + ", ".join(f"{v} {k}" for k, v in self.objects_before.items()))
-        lines.append(f"AFTER     {self.commits_after} commit(s)   " + ", ".join(f"{v} {k}" for k, v in self.objects_after.items()))
+        lines.append(
+            f"BEFORE    {self.commits_before} commit(s)   "
+            + ", ".join(f"{v} {k}" for k, v in self.objects_before.items())
+        )
+        lines.append(
+            f"AFTER     {self.commits_after} commit(s)   "
+            + ", ".join(f"{v} {k}" for k, v in self.objects_after.items())
+        )
         lines.append("")
         lines.append("POST-CHECKS")
-        lines.append(f"  [{'ok' if self.fsck_ok else 'FAIL'}] git fsck --full" + ("" if self.fsck_ok else ":\n" + self.fsck_output))
+        lines.append(
+            f"  [{'ok' if self.fsck_ok else 'FAIL'}] git fsck --full"
+            + ("" if self.fsck_ok else ":\n" + self.fsck_output)
+        )
         bounded = 0 <= self.commits_after <= self.commits_before
-        lines.append(f"  [{'ok' if bounded else 'FAIL'}] commit count {self.commits_after} " f"{'within' if bounded else 'ABOVE'} the pre-rewrite count {self.commits_before}")
+        lines.append(
+            f"  [{'ok' if bounded else 'FAIL'}] commit count {self.commits_after} "
+            f"{'within' if bounded else 'ABOVE'} the pre-rewrite count {self.commits_before}"
+        )
         gone = [name for name, _old, new in self.tag_map if new is None]
-        lines.append(f"  [{'ok' if not gone else 'warn'}] tags resolved: " f"{len(self.tag_map) - len(gone)}/{len(self.tag_map)}" + (f" (unresolved: {', '.join(gone)})" if gone else ""))
-        lines.append(f"  [{'ok' if self.authors_lost == 0 else 'warn'}] authors preserved: " f"{len({e for _, e, _ in self.authors_after})} e-mail(s), {self.authors_lost} lost")
+        lines.append(
+            f"  [{'ok' if not gone else 'warn'}] tags resolved: "
+            f"{len(self.tag_map) - len(gone)}/{len(self.tag_map)}"
+            + (f" (unresolved: {', '.join(gone)})" if gone else "")
+        )
+        lines.append(
+            f"  [{'ok' if self.authors_lost == 0 else 'warn'}] authors preserved: "
+            f"{len({e for _, e, _ in self.authors_after})} e-mail(s), {self.authors_lost} lost"
+        )
         for warning in self.warnings:
             lines.append(f"  [warn] {warning}")
         if self.tag_map:
@@ -1068,15 +1466,31 @@ class ExecutionReport:
             lines.append("")
             lines.append("PRUNED BACKUPS  " + ", ".join(_rel(p) for p in self.pruned_backups))
         lines.append("")
-        lines.append(f"BACKUP    {_rel(self.backup)}   (restore: git -C {_shell_quote(_rel(self.backup))} " f"push --mirror <forge-url>)")
-        lines.append("NEXT      this tool never pushes. After review: announce to the authors, then " f"`git -C {_shell_quote(_rel(self.scratch))} push --mirror --force-with-lease <forge-url>`")
+        lines.append(
+            f"BACKUP    {_rel(self.backup)}   (restore: git -C {_shell_quote(_rel(self.backup))} "
+            f"push --mirror <forge-url>)"
+        )
+        lines.append(
+            "NEXT      this tool never pushes. After review: announce to the authors, then "
+            f"`git -C {_shell_quote(_rel(self.scratch))} push --mirror --force-with-lease <forge-url>`"
+        )
         if any(r.severity in ("SECRET", "SECRET-PATH") for r in self.plan.removed):
             lines.append("          and ROTATE the leaked credentials — a rewrite does not un-leak them")
         return "\n".join(lines)
 
 
-def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None = None, filter_repo: str = "git-filter-repo", keep_backup: dt.timedelta | None = None, prune_backups: bool = False, timeout: float = 1800.0) -> ExecutionReport:
+def execute_plan(
+    plan: Plan,
+    *,
+    acknowledged: int = 0,
+    interactive: bool | None = None,
+    filter_repo: str = "git-filter-repo",
+    keep_backup: dt.timedelta | None = None,
+    prune_backups: bool = False,
+    timeout: float = 1800.0,
+) -> ExecutionReport:
     import dataclasses
+
     if interactive is None:
         interactive = sys.stdin.isatty()
     check_authorization(plan, acknowledged=acknowledged, interactive=interactive)
@@ -1092,7 +1506,9 @@ def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None 
     args = plan.policy.filter_repo_args(target_dir=scratch)
     command = ("git filter-repo", *args[1:])
     try:
-        proc = subprocess.run([executable, *args[1:]], cwd=str(scratch), capture_output=True, env=_git_env(), timeout=timeout, check=False)
+        proc = subprocess.run(
+            [executable, *args[1:]], cwd=str(scratch), capture_output=True, env=_git_env(), timeout=timeout, check=False
+        )
     except OSError as exc:
         msg = f"could not execute {executable!r}: {exc}\n{FILTER_REPO_INSTALL_HINT}"
         raise GitError(msg, args=command) from exc
@@ -1100,7 +1516,10 @@ def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None 
         msg = f"git-filter-repo timed out after {timeout}s; backup preserved at {backup}"
         raise GitError(msg, args=command) from exc
     if proc.returncode != 0:
-        msg = f"git-filter-repo failed ({proc.returncode}); the source mirror is untouched, " f"backup at {backup}\n{proc.stderr.decode('utf-8', 'replace').strip()[:4000]}"
+        msg = (
+            f"git-filter-repo failed ({proc.returncode}); the source mirror is untouched, "
+            f"backup at {backup}\n{proc.stderr.decode('utf-8', 'replace').strip()[:4000]}"
+        )
         raise GitError(msg, args=command, returncode=proc.returncode, stderr=proc.stderr.decode("utf-8", "replace"))
     fsck = run_git(["fsck", "--full", "--no-dangling"], scratch, check=False)
     fsck_output = (fsck.stdout + fsck.stderr).decode("utf-8", "replace").strip()
@@ -1108,10 +1527,29 @@ def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None 
     if not plan.policy.is_empty and plan.commits_before and count_commits(scratch, ["--all"]) > plan.commits_before:
         warnings.append("commit count grew — this should be impossible; do NOT push this scratch clone")
     if plan.signed_count:
-        warnings.append(f"{plan.signed_count} commit signature(s) were dropped — re-sign only if your policy requires it")
-    report = ExecutionReport(plan=plan, backup=backup, scratch=scratch, command=command, commits_before=plan.commits_before, commits_after=count_commits(scratch, ["--all"]), objects_before=plan.objects_before, objects_after=count_objects(scratch), fsck_ok=fsck.returncode == 0, fsck_output=fsck_output, tag_map=tuple(_tag_map(plan)), authors_after=tuple(collect_authors(scratch)), warnings=tuple(warnings))
+        warnings.append(
+            f"{plan.signed_count} commit signature(s) were dropped — re-sign only if your policy requires it"
+        )
+    report = ExecutionReport(
+        plan=plan,
+        backup=backup,
+        scratch=scratch,
+        command=command,
+        commits_before=plan.commits_before,
+        commits_after=count_commits(scratch, ["--all"]),
+        objects_before=plan.objects_before,
+        objects_after=count_objects(scratch),
+        fsck_ok=fsck.returncode == 0,
+        fsck_output=fsck_output,
+        tag_map=tuple(_tag_map(plan)),
+        authors_after=tuple(collect_authors(scratch)),
+        warnings=tuple(warnings),
+    )
     if fsck.returncode != 0:
-        msg = f"post-rewrite `git fsck --full` failed; do not use this scratch clone " f"(backup preserved at {backup})\n{fsck_output[:4000]}"
+        msg = (
+            f"post-rewrite `git fsck --full` failed; do not use this scratch clone "
+            f"(backup preserved at {backup})\n{fsck_output[:4000]}"
+        )
         raise GitError(msg)
     pruned: tuple[Path, ...] = ()
     if keep_backup is not None:
@@ -1142,27 +1580,88 @@ Exit codes: 0 ok, 1 error, 2 usage error, 3 refused.
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="rewrite-plan", description="Safe bulk Git history rewriting: plan, analyse, then execute via git-filter-repo.", epilog="Exit codes: 0 ok, 1 error, 2 usage error, 3 refused. See --docs-only.", formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("target", nargs="?", help="bare mirror clone (dir.git) or working tree (refused unless --backup-only)")
+    parser = argparse.ArgumentParser(
+        prog="rewrite-plan",
+        description="Safe bulk Git history rewriting: plan, analyse, then execute via git-filter-repo.",
+        epilog="Exit codes: 0 ok, 1 error, 2 usage error, 3 refused. See --docs-only.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "target", nargs="?", help="bare mirror clone (dir.git) or working tree (refused unless --backup-only)"
+    )
     parser.add_argument("-a", "--analyze", action="store_true", help="print the plan and consequences only")
     parser.add_argument("-d", "--dry-run", action="store_true", help="print the plan; guarantees zero writes")
-    parser.add_argument("-b", "--backup-only", action="store_true", help="create the mirror backup and stop (never rewrites)")
-    parser.add_argument("-r", "--remove", action="append", default=[], metavar="PATH", help="drop this path/prefix from all history (repeatable)")
+    parser.add_argument(
+        "-b", "--backup-only", action="store_true", help="create the mirror backup and stop (never rewrites)"
+    )
+    parser.add_argument(
+        "-r",
+        "--remove",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="drop this path/prefix from all history (repeatable)",
+    )
     parser.add_argument("-B", "--bigger-than", metavar="SIZE", help="strip blobs larger than SIZE (e.g. 5M, 1.5G)")
-    parser.add_argument("-R", "--rename", action="append", default=[], metavar="OLD:NEW", help="rename a path prefix in history (repeatable)")
+    parser.add_argument(
+        "-R",
+        "--rename",
+        action="append",
+        default=[],
+        metavar="OLD:NEW",
+        help="rename a path prefix in history (repeatable)",
+    )
     parser.add_argument("-s", "--subdirectory-filter", metavar="DIR", help="keep only DIR/ in history")
     parser.add_argument("-e", "--replace-text", metavar="FILE", help="git-filter-repo replacement expressions file")
-    parser.add_argument("-p", "--prune-empty", default="never", choices=("always", "auto", "never"), help="empty-commit policy (default: never)")
+    parser.add_argument(
+        "-p",
+        "--prune-empty",
+        default="never",
+        choices=("always", "auto", "never"),
+        help="empty-commit policy (default: never)",
+    )
     parser.add_argument("-E", "--refs", metavar="RANGE", help="restrict to a rev range, e.g. 'main~50..main'")
-    parser.add_argument("-A", "--acknowledge-signatures", action="store_true", help="state that losing GPG signatures is accepted (still needs --i-know twice when they exist)")
-    parser.add_argument("-i", "--i-know", action="count", default=0, help="acknowledge blocking consequences; must be given TWICE")
-    parser.add_argument("-j", "--junit-xml", "-P", "--report", dest="junit_xml", metavar="FILE", help="write consequences as JUnit XML")
-    parser.add_argument("-f", "--fresh", metavar="FORGE:OWNER/REPO", help="verify the mirror is a fresh copy (github:, gitlab:, or URL)")
-    parser.add_argument("-k", "--keep-backup", default=DEFAULT_KEEP_BACKUP, metavar="DURATION", help="backup retention hint, e.g. 30d (default: %(default)s)")
-    parser.add_argument("-u", "--prune-backups", action="store_true", help="actually delete expired backups (default: keep and print the rm line)")
-    parser.add_argument("-S", "--strict", action="store_true", help="exit 3 when any blocking or warning consequence exists")
-    parser.add_argument("-F", "--filter-repo", default="git-filter-repo", metavar="BIN", help="git-filter-repo executable (default: %(default)s)")
-    parser.add_argument("-g", "--gh-remote", default="origin", metavar="NAME", help="remote for `gh pr list` (default: %(default)s)")
+    parser.add_argument(
+        "-A",
+        "--acknowledge-signatures",
+        action="store_true",
+        help="state that losing GPG signatures is accepted (still needs --i-know twice when they exist)",
+    )
+    parser.add_argument(
+        "-i", "--i-know", action="count", default=0, help="acknowledge blocking consequences; must be given TWICE"
+    )
+    parser.add_argument(
+        "-j", "--junit-xml", "-P", "--report", dest="junit_xml", metavar="FILE", help="write consequences as JUnit XML"
+    )
+    parser.add_argument(
+        "-f", "--fresh", metavar="FORGE:OWNER/REPO", help="verify the mirror is a fresh copy (github:, gitlab:, or URL)"
+    )
+    parser.add_argument(
+        "-k",
+        "--keep-backup",
+        default=DEFAULT_KEEP_BACKUP,
+        metavar="DURATION",
+        help="backup retention hint, e.g. 30d (default: %(default)s)",
+    )
+    parser.add_argument(
+        "-u",
+        "--prune-backups",
+        action="store_true",
+        help="actually delete expired backups (default: keep and print the rm line)",
+    )
+    parser.add_argument(
+        "-S", "--strict", action="store_true", help="exit 3 when any blocking or warning consequence exists"
+    )
+    parser.add_argument(
+        "-F",
+        "--filter-repo",
+        default="git-filter-repo",
+        metavar="BIN",
+        help="git-filter-repo executable (default: %(default)s)",
+    )
+    parser.add_argument(
+        "-g", "--gh-remote", default="origin", metavar="NAME", help="remote for `gh pr list` (default: %(default)s)"
+    )
     parser.add_argument("--bare", action="store_true", help="force bare-repo treatment of TARGET")
     parser.add_argument("-D", "--docs-only", action="store_true", help="print the safety model and exit 0")
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -1177,7 +1676,16 @@ def _policy_from_args(args: argparse.Namespace) -> Policy:
         msg = f"--replace-text file not found: {replace_text}"
         raise ValueError(msg)
     refs = validate_ref(args.refs) if args.refs else None
-    return Policy(remove=tuple(args.remove), bigger_than=bigger, rename=renames, subdirectory_filter=args.subdirectory_filter, replace_text=replace_text, prune_empty=args.prune_empty, refs=refs, acknowledge_signatures=args.acknowledge_signatures)
+    return Policy(
+        remove=tuple(args.remove),
+        bigger_than=bigger,
+        rename=renames,
+        subdirectory_filter=args.subdirectory_filter,
+        replace_text=replace_text,
+        prune_empty=args.prune_empty,
+        refs=refs,
+        acknowledge_signatures=args.acknowledge_signatures,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1213,11 +1721,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
 
     if not analyze_only and not args.backup_only and policy.is_empty:
-        sys.stderr.write("rewrite-plan: error: nothing to do — pass --analyze, --dry-run or at least one of " "--remove/--bigger-than/--rename/--subdirectory-filter/--replace-text\n")
+        sys.stderr.write(
+            "rewrite-plan: error: nothing to do — pass --analyze, --dry-run or at least one of "
+            "--remove/--bigger-than/--rename/--subdirectory-filter/--replace-text\n"
+        )
         return EXIT_USAGE
 
     try:
-        plan = build_plan(target_path, policy, allow_worktree=bool(args.backup_only or args.bare), fresh_check=args.fresh is not None, fresh_url=fresh_url)
+        plan = build_plan(
+            target_path,
+            policy,
+            allow_worktree=bool(args.backup_only or args.bare),
+            fresh_check=args.fresh is not None,
+            fresh_url=fresh_url,
+        )
 
         if args.i_know > 0 and not sys.stdin.isatty():
             msg = "--i-know refuses to run without a terminal: a human must see the consequences first."
@@ -1231,16 +1748,31 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if analyze_only:
             if args.strict and (plan.blocking or plan.warnings):
-                sys.stdout.write(f"\nSTRICT: {len(plan.blocking)} blocking / {len(plan.warnings)} warning consequence(s)\n")
+                sys.stdout.write(
+                    f"\nSTRICT: {len(plan.blocking)} blocking / {len(plan.warnings)} warning consequence(s)\n"
+                )
                 return EXIT_REFUSED
             return EXIT_OK
 
         if args.backup_only:
             backup = create_mirror_backup(plan)
-            sys.stdout.write(f"\nBACKUP CREATED  {_rel(backup)}\n" f"  restore: git -C {_shell_quote(_rel(backup))} push --mirror <forge-url>\n" f"  keep for: {args.keep_backup}" + ("" if args.prune_backups else " (pruning is opt-in: --prune-backups)") + "\n")
+            sys.stdout.write(
+                f"\nBACKUP CREATED  {_rel(backup)}\n"
+                f"  restore: git -C {_shell_quote(_rel(backup))} push --mirror <forge-url>\n"
+                f"  keep for: {args.keep_backup}"
+                + ("" if args.prune_backups else " (pruning is opt-in: --prune-backups)")
+                + "\n"
+            )
             return EXIT_OK
 
-        report = execute_plan(plan, acknowledged=args.i_know, interactive=sys.stdin.isatty(), filter_repo=args.filter_repo, keep_backup=keep_backup if args.prune_backups else None, prune_backups=args.prune_backups)
+        report = execute_plan(
+            plan,
+            acknowledged=args.i_know,
+            interactive=sys.stdin.isatty(),
+            filter_repo=args.filter_repo,
+            keep_backup=keep_backup if args.prune_backups else None,
+            prune_backups=args.prune_backups,
+        )
         sys.stdout.write("\n" + report.render() + "\n")
         return EXIT_OK if report.fsck_ok else EXIT_ERROR
 

@@ -4084,6 +4084,7 @@ _REG_REFERENCES_BEGIN = re.compile(r"(\w+)\.[a-zA-Z]")
 def _decode_uri(value: str) -> str:
 
     import urllib.parse
+
     try:
         return urllib.parse.unquote(value, errors="surrogateescape", safe="#$&+,;:=?@/'!*()-~")
     except Exception:
@@ -4093,6 +4094,7 @@ def _decode_uri(value: str) -> str:
 def encode_svg_datauri(data: str, kind: str | None) -> str:
 
     import urllib.parse
+
     prefix = "data:image/svg+xml"
     if not kind or kind == "base64":
         return prefix + ";base64," + base64.b64encode(data.encode("utf-8")).decode("ascii")
@@ -4104,6 +4106,7 @@ def encode_svg_datauri(data: str, kind: str | None) -> str:
 def decode_svg_datauri(data: str) -> str:
 
     import urllib.parse
+
     match = re.match(r"data:image/svg\+xml(;charset=[^;,]*)?(;base64)?,(.*)", data, re.DOTALL)
     if match is None:
         return data

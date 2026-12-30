@@ -120,6 +120,7 @@ def pathspec_for(patterns: Iterable[str], case_insensitive: bool = False) -> Pat
 
 def load_config(filename: str, case_insensitive: bool = False) -> Config:
     import tomllib
+
     path = Path(filename)
     if not path.exists():
         return Config(case_insensitive=case_insensitive)
@@ -209,6 +210,7 @@ def load_config(filename: str, case_insensitive: bool = False) -> Config:
 
 def run_git(args: list[str], *, cwd: str = ".", input_data: bytes | None = None, check: bool = True) -> bytes:
     import subprocess
+
     try:
         result = subprocess.run(
             ["git", *args], cwd=cwd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
@@ -462,6 +464,7 @@ def pr_check(base: str, head: str, config: Config, strict: bool) -> list[dict[st
 def history_objects() -> list[dict[str, Any]]:
     """Enumerate reachable objects and their uncompressed object sizes."""
     import subprocess
+
     rev_list = subprocess.Popen(
         ["git", "rev-list", "--objects", "--all"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )

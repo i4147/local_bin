@@ -40,10 +40,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 
-
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 VERSION: str = "1.0.0"
 
@@ -69,7 +71,18 @@ def esc_sql(s: str) -> str:
 
 
 def esc_tex(s: str) -> str:
-    specials = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+    specials = {
+        "\\": r"\textbackslash{}",
+        "&": r"\&",
+        "%": r"\%",
+        "$": r"\$",
+        "#": r"\#",
+        "_": r"\_",
+        "{": r"\{",
+        "}": r"\}",
+        "~": r"\textasciitilde{}",
+        "^": r"\textasciicircum{}",
+    }
     return "".join(specials.get(c, c) for c in s)
 
 
@@ -747,7 +760,48 @@ indent_size = 2
 LICENSE_TPL: str = r"""@@LICENSE_TEXT@@
 """
 
-LICENSE_TEXTS: dict[str, str] = {"MIT": ("MIT License\n\n" "Copyright (c) @@YEAR@@ @@AUTHOR@@\n\n" "Permission is hereby granted, free of charge, to any person obtaining a copy\n" 'of this software and associated documentation files (the "Software"), to deal\n' "in the Software without restriction, including without limitation the rights\n" "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n" "copies of the Software, and to permit persons to whom the Software is\n" "furnished to do so, subject to the following conditions:\n\n" "The above copyright notice and this permission notice shall be included in all\n" "copies or substantial portions of the Software.\n\n" 'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n' "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n" "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n" "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n" "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n" "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n" "SOFTWARE.\n"), "ISC": ("ISC License\n\n" "Copyright (c) @@YEAR@@ @@AUTHOR@@\n\n" "Permission to use, copy, modify, and/or distribute this software for any\n" "purpose with or without fee is hereby granted, provided that the above\n" "copyright notice and this permission notice appear in all copies.\n\n" 'THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\n' "WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\n" "MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\n" "ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\n" "WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\n" "ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\n" "OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n"), "Unlicense": ("This is free and unencumbered software released into the public domain.\n\n" "Anyone is free to copy, modify, publish, use, compile, sell, or distribute\n" "this software, either in source code form or as a compiled binary, for any\n" "purpose, commercial or non-commercial, and by any means.\n\n" "For more information, please refer to <https://unlicense.org>\n")}
+LICENSE_TEXTS: dict[str, str] = {
+    "MIT": (
+        "MIT License\n\n"
+        "Copyright (c) @@YEAR@@ @@AUTHOR@@\n\n"
+        "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
+        'of this software and associated documentation files (the "Software"), to deal\n'
+        "in the Software without restriction, including without limitation the rights\n"
+        "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
+        "copies of the Software, and to permit persons to whom the Software is\n"
+        "furnished to do so, subject to the following conditions:\n\n"
+        "The above copyright notice and this permission notice shall be included in all\n"
+        "copies or substantial portions of the Software.\n\n"
+        'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n'
+        "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n"
+        "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n"
+        "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n"
+        "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n"
+        "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n"
+        "SOFTWARE.\n"
+    ),
+    "ISC": (
+        "ISC License\n\n"
+        "Copyright (c) @@YEAR@@ @@AUTHOR@@\n\n"
+        "Permission to use, copy, modify, and/or distribute this software for any\n"
+        "purpose with or without fee is hereby granted, provided that the above\n"
+        "copyright notice and this permission notice appear in all copies.\n\n"
+        'THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\n'
+        "WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\n"
+        "MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\n"
+        "ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\n"
+        "WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\n"
+        "ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\n"
+        "OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n"
+    ),
+    "Unlicense": (
+        "This is free and unencumbered software released into the public domain.\n\n"
+        "Anyone is free to copy, modify, publish, use, compile, sell, or distribute\n"
+        "this software, either in source code form or as a compiled binary, for any\n"
+        "purpose, commercial or non-commercial, and by any means.\n\n"
+        "For more information, please refer to <https://unlicense.org>\n"
+    ),
+}
 DEFAULT_LICENSE: str = "MIT"
 
 
@@ -770,9 +824,359 @@ class TemplateSpec:
     formatter: tuple[str, ...] = ()
 
 
-TEMPLATES: dict[str, TemplateSpec] = {"python": TemplateSpec(name="python", label="Python CLI (argparse)  [default for .py]", ext=".py", body=PYTHON_GENERIC, default_desc="A brief description of what this script does.", flag=("-g", "--generic"), executable=True, comment="#", check=("python3", "-m", "py_compile", "__PATH__"), formatter=("black",)), "typer": TemplateSpec(name="typer", label="Typer + Loguru + Rich parallel CLI", ext=".py", body=PYTHON_TYPER, default_desc="A parallel file-processing CLI built with Typer, Loguru, and Rich.", flag=("-t", "--typer"), executable=True, comment="#", check=("python3", "-m", "py_compile", "__PATH__"), formatter=("black",)), "sh": TemplateSpec(name="sh", label="POSIX shell script", ext=".sh", body=SHELL_SH, default_desc="A POSIX shell script.", flag=("-s", "--sh"), escape=esc_shell, executable=True, comment="#", check=("sh", "-n", "__PATH__"), formatter=("shfmt", "-w")), "zsh": TemplateSpec(name="zsh", label="Zsh script", ext=".zsh", body=SHELL_ZSH, default_desc="A zsh script.", flag=("-z", "--zsh"), escape=esc_shell, executable=True, comment="#", check=("zsh", "-n", "__PATH__"), formatter=("shfmt", "-w", "-ln", "zsh")), "rust": TemplateSpec(name="rust", label="Rust single-file (rustc)", ext=".rs", body=RUST, default_desc="A Rust single-file utility.", flag=("-r", "--rust"), comment="//", check=("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "__PATH__"), formatter=("rustfmt",)), "js": TemplateSpec(name="js", label="Node.js ESM (.mjs)", ext=".mjs", body=JS_MJS, default_desc="A Node.js ESM script.", flag=("-j", "--js"), comment="//", check=("node", "--check", "__PATH__"), formatter=("prettier", "--write")), "cjs": TemplateSpec(name="cjs", label="Node.js CommonJS (.cjs)", ext=".cjs", body=JS_CJS, default_desc="A Node.js CommonJS script.", flag=("--cjs",), comment="//", check=("node", "--check", "__PATH__"), formatter=("prettier", "--write")), "ts": TemplateSpec(name="ts", label="TypeScript", ext=".ts", body=TS, default_desc="A TypeScript script.", flag=("-T", "--ts"), comment="//", formatter=("prettier", "--write")), "html": TemplateSpec(name="html", label="HTML5 page", ext=".html", body=HTML, default_desc="A minimal HTML5 page.", flag=("-w", "--html"), escape=esc_html, comment="<!--", formatter=("prettier", "--write")), "css": TemplateSpec(name="css", label="Modern CSS", ext=".css", body=CSS, default_desc="A modern CSS stylesheet.", flag=("-y", "--css"), comment="/*", formatter=("prettier", "--write")), "c": TemplateSpec(name="c", label="C program", ext=".c", body=C_LANG, default_desc="A C program.", flag=("-C", "--c-lang"), comment="/*", check=("gcc", "-fsyntax-only", "__PATH__"), formatter=("clang-format", "-i")), "cpp": TemplateSpec(name="cpp", label="C++17 program", ext=".cpp", body=CPP, default_desc="A modern C++ command-line utility.", flag=("-c", "--cpp"), comment="//", check=("g++", "-std=c++17", "-fsyntax-only", "__PATH__"), formatter=("clang-format", "-i")), "go": TemplateSpec(name="go", label="Go program", ext=".go", body=GO, default_desc="A Go command-line utility.", flag=("-G", "--go"), comment="//", check=("gofmt", "-e", "__PATH__"), formatter=("gofmt", "-w")), "kotlin": TemplateSpec(name="kotlin", label="Kotlin program", ext=".kt", body=KOTLIN, default_desc="A Kotlin program.", flag=("-k", "--kotlin"), comment="//"), "lua": TemplateSpec(name="lua", label="Lua script", ext=".lua", body=LUA, default_desc="A Lua script.", flag=("-L", "--lua"), executable=True, comment="--", check=("luac", "-p", "__PATH__")), "ruby": TemplateSpec(name="ruby", label="Ruby script", ext=".rb", body=RUBY, default_desc="A Ruby script.", flag=("-b", "--ruby"), executable=True, comment="#", check=("ruby", "-c", "__PATH__")), "java": TemplateSpec(name="java", label="Java program", ext=".java", body=JAVA, default_desc="A Java program.", flag=("-J", "--java"), comment="//"), "sql": TemplateSpec(name="sql", label="SQL script", ext=".sql", body=SQL, default_desc="A SQL script.", flag=("--sql",), escape=esc_sql, comment="--"), "tex": TemplateSpec(name="tex", label="LaTeX document", ext=".tex", body=TEX, default_desc="A LaTeX document.", flag=("-x", "--tex"), escape=esc_tex, comment="%"), "markdown": TemplateSpec(name="markdown", label="Markdown document", ext=".md", body=MARKDOWN, default_desc="A Markdown document.", flag=("-m", "--md"), comment="<!--"), "nix": TemplateSpec(name="nix", label="Nix shell expression", ext=".nix", body=NIX, default_desc="A Nix shell expression.", flag=("--nix",), comment="#"), "json": TemplateSpec(name="json", label="JSON document", ext=".json", body=JSON_TPL, default_desc="A JSON document.", flag=("--json",), escape=esc_json, check=("python3", "-m", "json.tool", "__PATH__")), "yaml": TemplateSpec(name="yaml", label="YAML document", ext=".yaml", body=YAML, default_desc="A YAML document.", flag=("--yaml",), comment="#", check=("python3", "-c", "import sys,yaml;yaml.safe_load(open(sys.argv[1]))", "__PATH__")), "toml": TemplateSpec(name="toml", label="TOML document", ext=".toml", body=TOML, default_desc="A TOML document.", flag=("--toml",), comment="#", check=("python3", "-c", "import sys,tomllib;tomllib.load(open(sys.argv[1],'rb'))", "__PATH__")), "ini": TemplateSpec(name="ini", label="INI config", ext=".ini", body=INI, default_desc="An INI configuration file.", flag=("--ini",), comment=";"), "makefile": TemplateSpec(name="makefile", label="Makefile", ext="", body=MAKEFILE, default_desc="A Makefile.", flag=("--makefile",), exact_names=("Makefile", "makefile", "GNUmakefile"), comment="#"), "dockerfile": TemplateSpec(name="dockerfile", label="Dockerfile", ext="", body=DOCKERFILE, default_desc="A Dockerfile.", flag=("--dockerfile",), exact_names=("Dockerfile", "Containerfile"), comment="#"), "gitignore": TemplateSpec(name="gitignore", label=".gitignore", ext="", body=GITIGNORE, default_desc="A .gitignore file.", flag=("--gitignore",), exact_names=(".gitignore", ".gitignore.template"), comment="#"), "editorconfig": TemplateSpec(name="editorconfig", label=".editorconfig", ext="", body=EDITORCONFIG, default_desc="An .editorconfig file.", flag=("--editorconfig",), exact_names=(".editorconfig",), comment="#"), "license": TemplateSpec(name="license", label="LICENSE file", ext="", body=LICENSE_TPL, default_desc="A LICENSE file.", flag=("--license-file",), exact_names=("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING"), comment="#")}
+TEMPLATES: dict[str, TemplateSpec] = {
+    "python": TemplateSpec(
+        name="python",
+        label="Python CLI (argparse)  [default for .py]",
+        ext=".py",
+        body=PYTHON_GENERIC,
+        default_desc="A brief description of what this script does.",
+        flag=("-g", "--generic"),
+        executable=True,
+        comment="#",
+        check=("python3", "-m", "py_compile", "__PATH__"),
+        formatter=("black",),
+    ),
+    "typer": TemplateSpec(
+        name="typer",
+        label="Typer + Loguru + Rich parallel CLI",
+        ext=".py",
+        body=PYTHON_TYPER,
+        default_desc="A parallel file-processing CLI built with Typer, Loguru, and Rich.",
+        flag=("-t", "--typer"),
+        executable=True,
+        comment="#",
+        check=("python3", "-m", "py_compile", "__PATH__"),
+        formatter=("black",),
+    ),
+    "sh": TemplateSpec(
+        name="sh",
+        label="POSIX shell script",
+        ext=".sh",
+        body=SHELL_SH,
+        default_desc="A POSIX shell script.",
+        flag=("-s", "--sh"),
+        escape=esc_shell,
+        executable=True,
+        comment="#",
+        check=("sh", "-n", "__PATH__"),
+        formatter=("shfmt", "-w"),
+    ),
+    "zsh": TemplateSpec(
+        name="zsh",
+        label="Zsh script",
+        ext=".zsh",
+        body=SHELL_ZSH,
+        default_desc="A zsh script.",
+        flag=("-z", "--zsh"),
+        escape=esc_shell,
+        executable=True,
+        comment="#",
+        check=("zsh", "-n", "__PATH__"),
+        formatter=("shfmt", "-w", "-ln", "zsh"),
+    ),
+    "rust": TemplateSpec(
+        name="rust",
+        label="Rust single-file (rustc)",
+        ext=".rs",
+        body=RUST,
+        default_desc="A Rust single-file utility.",
+        flag=("-r", "--rust"),
+        comment="//",
+        check=("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "__PATH__"),
+        formatter=("rustfmt",),
+    ),
+    "js": TemplateSpec(
+        name="js",
+        label="Node.js ESM (.mjs)",
+        ext=".mjs",
+        body=JS_MJS,
+        default_desc="A Node.js ESM script.",
+        flag=("-j", "--js"),
+        comment="//",
+        check=("node", "--check", "__PATH__"),
+        formatter=("prettier", "--write"),
+    ),
+    "cjs": TemplateSpec(
+        name="cjs",
+        label="Node.js CommonJS (.cjs)",
+        ext=".cjs",
+        body=JS_CJS,
+        default_desc="A Node.js CommonJS script.",
+        flag=("--cjs",),
+        comment="//",
+        check=("node", "--check", "__PATH__"),
+        formatter=("prettier", "--write"),
+    ),
+    "ts": TemplateSpec(
+        name="ts",
+        label="TypeScript",
+        ext=".ts",
+        body=TS,
+        default_desc="A TypeScript script.",
+        flag=("-T", "--ts"),
+        comment="//",
+        formatter=("prettier", "--write"),
+    ),
+    "html": TemplateSpec(
+        name="html",
+        label="HTML5 page",
+        ext=".html",
+        body=HTML,
+        default_desc="A minimal HTML5 page.",
+        flag=("-w", "--html"),
+        escape=esc_html,
+        comment="<!--",
+        formatter=("prettier", "--write"),
+    ),
+    "css": TemplateSpec(
+        name="css",
+        label="Modern CSS",
+        ext=".css",
+        body=CSS,
+        default_desc="A modern CSS stylesheet.",
+        flag=("-y", "--css"),
+        comment="/*",
+        formatter=("prettier", "--write"),
+    ),
+    "c": TemplateSpec(
+        name="c",
+        label="C program",
+        ext=".c",
+        body=C_LANG,
+        default_desc="A C program.",
+        flag=("-C", "--c-lang"),
+        comment="/*",
+        check=("gcc", "-fsyntax-only", "__PATH__"),
+        formatter=("clang-format", "-i"),
+    ),
+    "cpp": TemplateSpec(
+        name="cpp",
+        label="C++17 program",
+        ext=".cpp",
+        body=CPP,
+        default_desc="A modern C++ command-line utility.",
+        flag=("-c", "--cpp"),
+        comment="//",
+        check=("g++", "-std=c++17", "-fsyntax-only", "__PATH__"),
+        formatter=("clang-format", "-i"),
+    ),
+    "go": TemplateSpec(
+        name="go",
+        label="Go program",
+        ext=".go",
+        body=GO,
+        default_desc="A Go command-line utility.",
+        flag=("-G", "--go"),
+        comment="//",
+        check=("gofmt", "-e", "__PATH__"),
+        formatter=("gofmt", "-w"),
+    ),
+    "kotlin": TemplateSpec(
+        name="kotlin",
+        label="Kotlin program",
+        ext=".kt",
+        body=KOTLIN,
+        default_desc="A Kotlin program.",
+        flag=("-k", "--kotlin"),
+        comment="//",
+    ),
+    "lua": TemplateSpec(
+        name="lua",
+        label="Lua script",
+        ext=".lua",
+        body=LUA,
+        default_desc="A Lua script.",
+        flag=("-L", "--lua"),
+        executable=True,
+        comment="--",
+        check=("luac", "-p", "__PATH__"),
+    ),
+    "ruby": TemplateSpec(
+        name="ruby",
+        label="Ruby script",
+        ext=".rb",
+        body=RUBY,
+        default_desc="A Ruby script.",
+        flag=("-b", "--ruby"),
+        executable=True,
+        comment="#",
+        check=("ruby", "-c", "__PATH__"),
+    ),
+    "java": TemplateSpec(
+        name="java",
+        label="Java program",
+        ext=".java",
+        body=JAVA,
+        default_desc="A Java program.",
+        flag=("-J", "--java"),
+        comment="//",
+    ),
+    "sql": TemplateSpec(
+        name="sql",
+        label="SQL script",
+        ext=".sql",
+        body=SQL,
+        default_desc="A SQL script.",
+        flag=("--sql",),
+        escape=esc_sql,
+        comment="--",
+    ),
+    "tex": TemplateSpec(
+        name="tex",
+        label="LaTeX document",
+        ext=".tex",
+        body=TEX,
+        default_desc="A LaTeX document.",
+        flag=("-x", "--tex"),
+        escape=esc_tex,
+        comment="%",
+    ),
+    "markdown": TemplateSpec(
+        name="markdown",
+        label="Markdown document",
+        ext=".md",
+        body=MARKDOWN,
+        default_desc="A Markdown document.",
+        flag=("-m", "--md"),
+        comment="<!--",
+    ),
+    "nix": TemplateSpec(
+        name="nix",
+        label="Nix shell expression",
+        ext=".nix",
+        body=NIX,
+        default_desc="A Nix shell expression.",
+        flag=("--nix",),
+        comment="#",
+    ),
+    "json": TemplateSpec(
+        name="json",
+        label="JSON document",
+        ext=".json",
+        body=JSON_TPL,
+        default_desc="A JSON document.",
+        flag=("--json",),
+        escape=esc_json,
+        check=("python3", "-m", "json.tool", "__PATH__"),
+    ),
+    "yaml": TemplateSpec(
+        name="yaml",
+        label="YAML document",
+        ext=".yaml",
+        body=YAML,
+        default_desc="A YAML document.",
+        flag=("--yaml",),
+        comment="#",
+        check=("python3", "-c", "import sys,yaml;yaml.safe_load(open(sys.argv[1]))", "__PATH__"),
+    ),
+    "toml": TemplateSpec(
+        name="toml",
+        label="TOML document",
+        ext=".toml",
+        body=TOML,
+        default_desc="A TOML document.",
+        flag=("--toml",),
+        comment="#",
+        check=("python3", "-c", "import sys,tomllib;tomllib.load(open(sys.argv[1],'rb'))", "__PATH__"),
+    ),
+    "ini": TemplateSpec(
+        name="ini",
+        label="INI config",
+        ext=".ini",
+        body=INI,
+        default_desc="An INI configuration file.",
+        flag=("--ini",),
+        comment=";",
+    ),
+    "makefile": TemplateSpec(
+        name="makefile",
+        label="Makefile",
+        ext="",
+        body=MAKEFILE,
+        default_desc="A Makefile.",
+        flag=("--makefile",),
+        exact_names=("Makefile", "makefile", "GNUmakefile"),
+        comment="#",
+    ),
+    "dockerfile": TemplateSpec(
+        name="dockerfile",
+        label="Dockerfile",
+        ext="",
+        body=DOCKERFILE,
+        default_desc="A Dockerfile.",
+        flag=("--dockerfile",),
+        exact_names=("Dockerfile", "Containerfile"),
+        comment="#",
+    ),
+    "gitignore": TemplateSpec(
+        name="gitignore",
+        label=".gitignore",
+        ext="",
+        body=GITIGNORE,
+        default_desc="A .gitignore file.",
+        flag=("--gitignore",),
+        exact_names=(".gitignore", ".gitignore.template"),
+        comment="#",
+    ),
+    "editorconfig": TemplateSpec(
+        name="editorconfig",
+        label=".editorconfig",
+        ext="",
+        body=EDITORCONFIG,
+        default_desc="An .editorconfig file.",
+        flag=("--editorconfig",),
+        exact_names=(".editorconfig",),
+        comment="#",
+    ),
+    "license": TemplateSpec(
+        name="license",
+        label="LICENSE file",
+        ext="",
+        body=LICENSE_TPL,
+        default_desc="A LICENSE file.",
+        flag=("--license-file",),
+        exact_names=("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING"),
+        comment="#",
+    ),
+}
 
-EXT_MAP: dict[str, str] = {".py": "python", ".sh": "sh", ".bash": "sh", ".zsh": "zsh", ".rs": "rust", ".js": "js", ".mjs": "js", ".cjs": "cjs", ".ts": "ts", ".html": "html", ".htm": "html", ".css": "css", ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".lua": "lua", ".rb": "ruby", ".java": "java", ".sql": "sql", ".tex": "tex", ".md": "markdown", ".markdown": "markdown", ".nix": "nix", ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml", ".ini": "ini"}
+EXT_MAP: dict[str, str] = {
+    ".py": "python",
+    ".sh": "sh",
+    ".bash": "sh",
+    ".zsh": "zsh",
+    ".rs": "rust",
+    ".js": "js",
+    ".mjs": "js",
+    ".cjs": "cjs",
+    ".ts": "ts",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".go": "go",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".lua": "lua",
+    ".rb": "ruby",
+    ".java": "java",
+    ".sql": "sql",
+    ".tex": "tex",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".nix": "nix",
+    ".json": "json",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".ini": "ini",
+}
 
 EXACT_NAMES: dict[str, str] = {}
 for _name, _spec in TEMPLATES.items():
@@ -803,6 +1207,7 @@ def pascal_case(s: str) -> str:
 
 def get_git_config(key: str) -> str | None:
     import subprocess
+
     if shutil.which("git") is None:
         return None
     try:
@@ -816,6 +1221,7 @@ def get_git_config(key: str) -> str | None:
 
 def run_cmd(cmd: Sequence[str], cwd: Path | None = None) -> tuple[bool, str]:
     import subprocess
+
     if shutil.which(cmd[0]) is None:
         return True, f"skipped (not found): {cmd[0]}"
     try:
@@ -847,7 +1253,9 @@ def replace_shebang(content: str, new_shebang: str) -> str:
 
 
 def strip_todos(content: str) -> str:
-    return "\n".join(line for line in content.splitlines() if "TODO:" not in line) + ("\n" if content.endswith("\n") else "")
+    return "\n".join(line for line in content.splitlines() if "TODO:" not in line) + (
+        "\n" if content.endswith("\n") else ""
+    )
 
 
 # ===========================================================================
@@ -867,7 +1275,11 @@ def resolve_template(args: argparse.Namespace, target: Path) -> TemplateSpec:
     if suffix in EXT_MAP:
         return TEMPLATES[EXT_MAP[suffix]]
 
-    _die(f"cannot infer a template from '{target.name}'. " "Pass a template flag, use --template NAME, or add an extension. " "Run with -l to see all templates.")
+    _die(
+        f"cannot infer a template from '{target.name}'. "
+        "Pass a template flag, use --template NAME, or add an extension. "
+        "Run with -l to see all templates."
+    )
     msg = "unreachable"
     raise AssertionError(msg)
 
@@ -894,7 +1306,9 @@ def _resolve_target(args: argparse.Namespace, spec: TemplateSpec) -> Path:
 # ===========================================================================
 def _print_diff(path: Path, old: str, new: str) -> None:
 
-    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path) + " (new)")
+    diff = difflib.unified_diff(
+        old.splitlines(keepends=True), new.splitlines(keepends=True), fromfile=str(path), tofile=str(path) + " (new)"
+    )
     sys.stderr.writelines(diff)
 
 
@@ -977,6 +1391,7 @@ def _maybe_format(spec: TemplateSpec, path: Path, quiet: bool) -> None:
 
 def _maybe_git(path: Path, quiet: bool) -> None:
     import subprocess
+
     if shutil.which("git") is None:
         return
     d = path.resolve().parent
@@ -995,6 +1410,7 @@ def _maybe_git(path: Path, quiet: bool) -> None:
 
 def _maybe_hook(hook: str, path: Path, quiet: bool) -> None:
     import subprocess
+
     result = subprocess.run(hook, shell=True, cwd=path.resolve().parent, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"post-hook failed (exit {result.returncode}):\n{result.stderr}", file=sys.stderr)
@@ -1004,6 +1420,7 @@ def _maybe_hook(hook: str, path: Path, quiet: bool) -> None:
 
 def _open_path(path: Path, is_dir: bool) -> None:
     import subprocess
+
     if is_dir:
         opener = shutil.which("open") or shutil.which("xdg-open") or shutil.which("explorer")
         target = path.resolve().parent
@@ -1026,7 +1443,15 @@ def list_templates(as_json: bool) -> None:
     if as_json:
         data: list[dict[str, Any]] = []
         for spec in TEMPLATES.values():
-            data.append({"name": spec.name, "label": spec.label, "extension": spec.ext, "flags": list(spec.flag), "exact_names": list(spec.exact_names), "executable": spec.executable, "default_description": spec.default_desc})
+            data.append({
+                "name": spec.name,
+                "label": spec.label,
+                "extension": spec.ext,
+                "flags": list(spec.flag),
+                "exact_names": list(spec.exact_names),
+                "executable": spec.executable,
+                "default_description": spec.default_desc,
+            })
         print(json_mod.dumps(data, indent=2))
         return
 
@@ -1047,9 +1472,25 @@ def list_templates(as_json: bool) -> None:
 # CLI
 # ===========================================================================
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="initer.py", description="Generate a new source/config file from a built-in template.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=("Examples:\n" "  initer.py app.py               # Python argparse (auto)\n" "  initer.py app.py -t            # Typer variant\n" "  initer.py lib.rs               # Rust\n" "  initer.py index.html           # HTML5\n" "  initer.py Makefile             # exact-name match\n" "  initer.py foo -r               # Rust, appends .rs\n" "  initer.py -l                   # list all\n"))
+    parser = argparse.ArgumentParser(
+        prog="initer.py",
+        description="Generate a new source/config file from a built-in template.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  initer.py app.py               # Python argparse (auto)\n"
+            "  initer.py app.py -t            # Typer variant\n"
+            "  initer.py lib.rs               # Rust\n"
+            "  initer.py index.html           # HTML5\n"
+            "  initer.py Makefile             # exact-name match\n"
+            "  initer.py foo -r               # Rust, appends .rs\n"
+            "  initer.py -l                   # list all\n"
+        ),
+    )
 
-    parser.add_argument("filename", type=Path, nargs="?", help="Target filename. Extension or exact name selects the template.")
+    parser.add_argument(
+        "filename", type=Path, nargs="?", help="Target filename. Extension or exact name selects the template."
+    )
 
     # --- template selection (mutually exclusive, all optional) ---
     tmpl = parser.add_mutually_exclusive_group()
@@ -1083,9 +1524,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-A", "--author", default=None, help="Author name (default: git config).")
     parser.add_argument("-e", "--email", default=None, help="Author email (default: git config).")
     parser.add_argument("--year", type=int, default=None, help="Copyright year.")
-    parser.add_argument("-E", "--date", default=None, metavar="YYYY-MM-DD", help="Creation date (for reproducible output).")
-    parser.add_argument("--var", action="append", default=[], metavar="KEY=VALUE", help="Extra template variable (repeatable).")
-    parser.add_argument("--license", default=None, metavar="SPDX", help="SPDX license identifier injected as header (and used by LICENSE template).")
+    parser.add_argument(
+        "-E", "--date", default=None, metavar="YYYY-MM-DD", help="Creation date (for reproducible output)."
+    )
+    parser.add_argument(
+        "--var", action="append", default=[], metavar="KEY=VALUE", help="Extra template variable (repeatable)."
+    )
+    parser.add_argument(
+        "--license",
+        default=None,
+        metavar="SPDX",
+        help="SPDX license identifier injected as header (and used by LICENSE template).",
+    )
     parser.add_argument("-I", "--title", default=None, help="Document title (HTML/Markdown).")
     parser.add_argument("--lang", default="en", help="HTML lang attribute (default: en).")
     parser.add_argument("-O", "--no-timestamp", action="store_true", help="Omit the creation date from templates.")
@@ -1169,12 +1619,27 @@ def _build_tokens(args: argparse.Namespace, target: Path, spec: TemplateSpec) ->
     if license_text is None:
         license_text = LICENSE_TEXTS[DEFAULT_LICENSE]
         if spec.name == "license":
-            print(f"warning: no bundled text for '{license_name}'; using MIT text. Add it to LICENSE_TEXTS if needed.", file=sys.stderr)
+            print(
+                f"warning: no bundled text for '{license_name}'; using MIT text. Add it to LICENSE_TEXTS if needed.",
+                file=sys.stderr,
+            )
     license_text = license_text.replace("@@YEAR@@", str(year)).replace("@@AUTHOR@@", author or "<author>")
 
     # Apply per-template escaping
     esc = spec.escape
-    tokens: dict[str, str] = {"DESCRIPTION": esc(description), "DATE": date_str, "YEAR": str(year), "AUTHOR": esc(author), "EMAIL": esc(email), "TITLE": esc(title), "LANG": lang, "FILENAME": target.name, "STEM": esc(target.stem), "CLASSNAME": pascal_case(target.stem), "LICENSE_TEXT": license_text}
+    tokens: dict[str, str] = {
+        "DESCRIPTION": esc(description),
+        "DATE": date_str,
+        "YEAR": str(year),
+        "AUTHOR": esc(author),
+        "EMAIL": esc(email),
+        "TITLE": esc(title),
+        "LANG": lang,
+        "FILENAME": target.name,
+        "STEM": esc(target.stem),
+        "CLASSNAME": pascal_case(target.stem),
+        "LICENSE_TEXT": license_text,
+    }
     tokens.update(extra)  # user vars are NOT escaped — caller's responsibility
     return tokens
 
@@ -1212,7 +1677,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 body = Path(args.template_file).read_text(encoding="utf-8")
             except OSError as exc:
                 _die(f"cannot read --template-file: {exc}")
-        spec = TemplateSpec(name="custom", label="custom template", ext="", body=body, default_desc="", escape=esc_generic, comment="#")
+        spec = TemplateSpec(
+            name="custom", label="custom template", ext="", body=body, default_desc="", escape=esc_generic, comment="#"
+        )
     else:
         spec = resolve_template(args, target)
 
@@ -1235,7 +1702,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Optional SPDX license header injection
     if args.license:
-        content = inject_license(content, args.license, spec.comment, int(tokens["YEAR"]) if tokens.get("YEAR") else 0, tokens.get("AUTHOR", ""))
+        content = inject_license(
+            content,
+            args.license,
+            spec.comment,
+            int(tokens["YEAR"]) if tokens.get("YEAR") else 0,
+            tokens.get("AUTHOR", ""),
+        )
 
     quiet = args.quiet
 
@@ -1258,7 +1731,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             _open_path(target, is_dir=True)
 
     if args.as_json and not args.stdout:
-        print(json_mod.dumps({"path": str(target.resolve()), "template": spec.name, "action": action, "bytes": len(content.encode("utf-8"))}))
+        print(
+            json_mod.dumps({
+                "path": str(target.resolve()),
+                "template": spec.name,
+                "action": action,
+                "bytes": len(content.encode("utf-8")),
+            })
+        )
 
     return 0
 

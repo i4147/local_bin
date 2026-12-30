@@ -498,6 +498,7 @@ class LineSorter(LineProcessor):
     ) -> list[Path]:
         "Create sorted chunks."
         import tempfile
+
         self.log(f"External sort enabled (chunk size: {chunk_size:,} lines)")
         temp_dir = Path(tempfile.gettempdir())
         temp_files: list[Path] = []
@@ -739,6 +740,7 @@ class OutputWriter(LineProcessor):
         is_binary_stdout: bool = False,
     ) -> tuple[int, int]:
         import tempfile
+
         if self.dry_run:
             size = 0
             count = 0

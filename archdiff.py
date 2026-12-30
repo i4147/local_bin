@@ -456,6 +456,7 @@ def collect(path: Path, only: list[str], ignore: list[str]):
 
 def main() -> int:
     import subprocess
+
     args = parse_args()
     path_a, path_b = Path(args.a), Path(args.b)
     ignores = DEFAULT_IGNORES + args.ignore

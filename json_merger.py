@@ -242,6 +242,7 @@ def expand_inputs(input_specs: Sequence[str]) -> tuple[list[Path], list[tuple[Pa
 
 def new_output_path(directory: Path) -> Path:
     import secrets
+
     alphabet = string.ascii_lowercase
     while True:
         filename = "".join(secrets.choice(alphabet) for _ in range(8)) + ".json"

@@ -227,6 +227,7 @@ def _zstd_frame_size(path: Path) -> int:
 def analyze_archive(path: Path) -> dict[str, Any]:
     """Analyze archive."""
     import tarfile
+
     ext: str | None
     desc: str | None
     ext, desc = detect_archive(path)
@@ -322,6 +323,7 @@ def analyze_archive(path: Path) -> dict[str, Any]:
 def extract_archive(path: Path, dest_root: Path) -> tuple[bool, str]:
     "Extract archive."
     import tarfile
+
     ext: str | None
     ext, _ = detect_archive(path)
     dest: Path = dest_root / f"{path.name}_extracted"
@@ -462,6 +464,7 @@ _SizeHandler = Callable[[Path], tuple[int | None, str | None]]
 
 def _h_tar(path: Path) -> tuple[int | None, str | None]:
     import tarfile
+
     try:
         with tarfile.open(path, "r:*") as tf:
             sz_sum: int = 0

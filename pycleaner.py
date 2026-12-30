@@ -389,6 +389,7 @@ def _rewrite_source(source: str, unused: list[UnusedImport]) -> str:
 
 def _autoflake_one(path: Path, *, autofix: bool, diff: bool) -> None:
     import subprocess
+
     if not path.exists():
         print(f"Error: The file `{path}` does not exist.")
         return
@@ -428,6 +429,7 @@ def _autoflake_one(path: Path, *, autofix: bool, diff: bool) -> None:
 
 def _scan_zip(path: Path) -> Iterator[tuple[str, str]]:
     import zipfile
+
     try:
         with zipfile.ZipFile(path) as zf:
             for name in zf.namelist():
@@ -555,6 +557,7 @@ def _print_report(rep: _ImportReport, *, verbose: bool) -> int:
 
 def _cmd_imports(args: argparse.Namespace) -> int:
     from multiprocessing import Pool
+
     if args.backend == "autoflake":
         return _cmd_imports_autoflake(args)
     paths = [Path(p) for p in (args.paths or ["."])]
@@ -823,6 +826,7 @@ def _extract_one(item: DefItem, base: Path) -> str:
 
 def _cmd_defs(args: argparse.Namespace) -> int:
     from multiprocessing import Pool
+
     roots = [Path(p) for p in args.paths] or [Path(args.dir)]
     root = roots[0].resolve()
     files: list[Path] = []
@@ -1117,6 +1121,7 @@ def _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, s
 
 def _cmd_replace_func(args: argparse.Namespace) -> int:
     from multiprocessing import Pool
+
     roots = [Path(p) for p in args.paths] or [Path(args.dir)]
     files: list[Path] = []
     seen: set[Path] = set()

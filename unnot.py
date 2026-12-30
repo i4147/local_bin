@@ -58,6 +58,7 @@ class StripCache:
 
     def _load(self) -> None:
         from loguru import logger
+
         if not self.cache_path.is_file():
             return
         try:
@@ -244,6 +245,7 @@ def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | Non
 
 def _iter_python_files(targets: list[Path], skip_dirs: set[str]) -> list[str]:
     from loguru import logger
+
     files: list[str] = []
     seen: set[str] = set()
 
@@ -286,6 +288,7 @@ def _create_progress() -> Progress:
 def main() -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from loguru import logger
+
     parser = argparse.ArgumentParser(description="Strip Python type annotations fast with cache & resume.")
     parser.add_argument(
         "paths",

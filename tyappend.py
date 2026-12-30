@@ -148,6 +148,7 @@ def collect_files(inputs: list[str], self_path: Path) -> list[Path]:
 def run_ty(ty: str, files: list[Path]) -> dict[Path, list[str]]:
     """Run ty once over all files and group diagnostic lines by file."""
     import subprocess
+
     cwd = Path.cwd()
     result = subprocess.run(
         [ty, *TY_ARGS, *(str(f) for f in files)],

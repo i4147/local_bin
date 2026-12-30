@@ -135,6 +135,7 @@ def _validate(total: int, start: int, end: int) -> None:
 
 def _try_pypdf() -> Backend | None:
     import importlib
+
     mod = None
     name = ""
     for candidate in ("pypdf", "PyPDF2"):
@@ -166,6 +167,7 @@ def _try_pypdf() -> Backend | None:
 
 def _try_pikepdf() -> Backend | None:
     import pikepdf
+
     try:
         pass
     except ImportError:
@@ -183,6 +185,7 @@ def _try_pikepdf() -> Backend | None:
 
 def _try_pymupdf() -> Backend | None:
     import fitz
+
     try:
         pass
     except ImportError:
@@ -264,6 +267,7 @@ def _collect_pdfs(paths: "list[Path]") -> "tuple[list[Path], list[Path]]":
 def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
     import tempfile
+
     remaining, pos_start, pos_end = _extract_trailing_range(argv)
     parser = build_parser()
     args = parser.parse_args(remaining)

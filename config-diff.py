@@ -214,6 +214,7 @@ def flatten(value: Any, prefix: str = "") -> dict[str, str]:
 
 def toml_values(path: Path, selector: tuple[str, ...] | None = None) -> dict[str, str]:
     import tomllib
+
     try:
         parsed = tomllib.loads(safe_read(path))
     except (tomllib.TOMLDecodeError, OSError):
@@ -349,6 +350,7 @@ def environment_file_values(path: Path) -> dict[str, str]:
 def git_effective(home: Path, repo: Path) -> dict[str, str]:
     """Ask Git itself to resolve config and include/includeIf rules."""
     import subprocess
+
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["XDG_CONFIG_HOME"] = str(xdg_config(home))
@@ -675,6 +677,7 @@ def load_snapshot(path: str) -> dict[str, Any]:
 
 def remote_snapshot(host: str, tools: str | None) -> dict[str, Any]:
     import subprocess
+
     if not re.fullmatch(r"[A-Za-z0-9_.@:-]+", host):
         msg = "Invalid SSH host syntax."
         raise ValueError(msg)

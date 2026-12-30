@@ -337,6 +337,7 @@ def colorize(diff: str) -> str:
 
 def iter_python_files(root: Path) -> Iterator[Path]:
     from loguru import logger
+
     if root.is_file():
         yield root
         return
@@ -351,6 +352,7 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 def main() -> int:
     import multiprocessing as mp
     from loguru import logger
+
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
     parser.add_argument(
         "paths",

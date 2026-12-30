@@ -68,6 +68,7 @@ def pluralize(name: str) -> str:
 def import_model(spec: str) -> type[BaseModel]:
     """Import a Pydantic model from module:Class."""
     import importlib
+
     if ":" not in spec:
         msg = f"Model must be specified as module:Class, got {spec!r}"
         raise ValueError(msg)
@@ -84,6 +85,7 @@ class SampleGenerator:
 
     def __init__(self, seed: int, refs: str = "embedded") -> None:
         from faker import Faker
+
         self.rng = random.Random(seed)
         self.refs = refs
         try:
@@ -212,6 +214,7 @@ class SampleGenerator:
 class MockServer:
     def __init__(self, args: argparse.Namespace) -> None:
         import asyncio
+
         self.args = args
         self.generator = SampleGenerator(args.seed_value, args.refs)
         self.models: dict[str, type[BaseModel]] = {}
@@ -260,6 +263,7 @@ class MockServer:
     def _configure_middleware(self) -> None:
         import asyncio
         from fastapi.middleware.cors import CORSMiddleware
+
         args = self.args
 
         if args.cors:
@@ -374,6 +378,7 @@ class MockServer:
 
     def _register_model_routes(self) -> None:
         from fastapi.encoders import jsonable_encoder
+
         for resource, model in self.models.items():
             id_field = self._id_field(model)
 
@@ -508,6 +513,7 @@ class MockServer:
     def _register_openapi_routes(self, filename: str) -> None:
         from fastapi.encoders import jsonable_encoder
         import yaml
+
         spec = yaml.safe_load(Path(filename).read_text(encoding="utf-8"))
         if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
             msg = "OpenAPI file must contain a paths object"
@@ -657,6 +663,7 @@ class MockServer:
 
     async def _proxy_request(self, request: Request, path: str) -> Response:
         import httpx
+
         body = await request.body()
         upstream = self.args.proxy.rstrip("/") + request.url.path
         if request.url.query:
@@ -728,6 +735,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     import uvicorn
+
     args = parse_args()
     server = MockServer(args)
     uvicorn.run(server.app, host=args.host, port=args.port)

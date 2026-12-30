@@ -36,9 +36,33 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 
 
-
-
-__all__: list[str] = ["ApiChange", "ApiSnapshot", "Audience", "Category", "Change", "Commit", "GitError", "PullRequest", "PullRequestFetcher", "ReleaseNotes", "RevRange", "Version", "app", "build_release_notes", "diff_api", "extract_api", "extract_migration_section", "insert_into_changelog", "main", "parse_commit", "parse_version", "render_json", "render_markdown", "resolve_range", "snapshot_api"]
+__all__: list[str] = [
+    "ApiChange",
+    "ApiSnapshot",
+    "Audience",
+    "Category",
+    "Change",
+    "Commit",
+    "GitError",
+    "PullRequest",
+    "PullRequestFetcher",
+    "ReleaseNotes",
+    "RevRange",
+    "Version",
+    "app",
+    "build_release_notes",
+    "diff_api",
+    "extract_api",
+    "extract_migration_section",
+    "insert_into_changelog",
+    "main",
+    "parse_commit",
+    "parse_version",
+    "render_json",
+    "render_markdown",
+    "resolve_range",
+    "snapshot_api",
+]
 
 __version__: str = "2.0.0"
 APP_NAME: str = "git-changelog"
@@ -56,7 +80,38 @@ DEFAULT_PR_LOOKUPS: int = 30
 SECTION_FLOOR: int = 3
 API_SECTION_LIMIT: int = 25
 
-INSTRUCTION_CUES: tuple[str, ...] = ("use", "instead", "replace", "replaced", "rename", "renamed", "switch to", "migrate", "upgrade to", "update your", "moved to", "in favor of", "in favour of", "pass", "set", "run", "call", "install", "import", "convert", "must", "should", "need to", "needs to", "have to", "require", "requires", "required", "->", "→")
+INSTRUCTION_CUES: tuple[str, ...] = (
+    "use",
+    "instead",
+    "replace",
+    "replaced",
+    "rename",
+    "renamed",
+    "switch to",
+    "migrate",
+    "upgrade to",
+    "update your",
+    "moved to",
+    "in favor of",
+    "in favour of",
+    "pass",
+    "set",
+    "run",
+    "call",
+    "install",
+    "import",
+    "convert",
+    "must",
+    "should",
+    "need to",
+    "needs to",
+    "have to",
+    "require",
+    "requires",
+    "required",
+    "->",
+    "→",
+)
 
 logger.disable(__name__)
 
@@ -90,13 +145,60 @@ class Category(StrEnum):
 
 CATEGORY_RANK: dict[Category, int] = {category: rank for rank, category in enumerate(Category)}
 
-USER_SECTIONS: tuple[tuple[Category, str], ...] = ((Category.BREAKING, "Breaking changes"), (Category.SECURITY, "Security"), (Category.FEATURE, "New features"), (Category.FIX, "Bug fixes"), (Category.PERFORMANCE, "Performance"), (Category.OTHER, "Other changes"))
+USER_SECTIONS: tuple[tuple[Category, str], ...] = (
+    (Category.BREAKING, "Breaking changes"),
+    (Category.SECURITY, "Security"),
+    (Category.FEATURE, "New features"),
+    (Category.FIX, "Bug fixes"),
+    (Category.PERFORMANCE, "Performance"),
+    (Category.OTHER, "Other changes"),
+)
 
-INTERNAL_SECTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (("docs", "Documentation", frozenset({"docs"})), ("refactor", "Refactoring and style", frozenset({"refactor", "style"})), ("test", "Tests", frozenset({"test"})), ("build", "Build and CI", frozenset({"build", "ci"})), ("chore", "Chores", frozenset({"chore"})))
+INTERNAL_SECTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("docs", "Documentation", frozenset({"docs"})),
+    ("refactor", "Refactoring and style", frozenset({"refactor", "style"})),
+    ("test", "Tests", frozenset({"test"})),
+    ("build", "Build and CI", frozenset({"build", "ci"})),
+    ("chore", "Chores", frozenset({"chore"})),
+)
 
-KNOWN_TYPES: frozenset[str] = frozenset({"feat", "fix", "perf", "security", "deps", "docs", "refactor", "style", "test", "build", "ci", "chore", "revert"})
+KNOWN_TYPES: frozenset[str] = frozenset({
+    "feat",
+    "fix",
+    "perf",
+    "security",
+    "deps",
+    "docs",
+    "refactor",
+    "style",
+    "test",
+    "build",
+    "ci",
+    "chore",
+    "revert",
+})
 
-TYPE_ALIASES: dict[str, str] = {"feature": "feat", "features": "feat", "bug": "fix", "bugfix": "fix", "hotfix": "fix", "fixes": "fix", "fixed": "fix", "performance": "perf", "sec": "security", "dep": "deps", "dependencies": "deps", "doc": "docs", "documentation": "docs", "refactoring": "refactor", "styles": "style", "tests": "test", "testing": "test", "chores": "chore", "reverts": "revert"}
+TYPE_ALIASES: dict[str, str] = {
+    "feature": "feat",
+    "features": "feat",
+    "bug": "fix",
+    "bugfix": "fix",
+    "hotfix": "fix",
+    "fixes": "fix",
+    "fixed": "fix",
+    "performance": "perf",
+    "sec": "security",
+    "dep": "deps",
+    "dependencies": "deps",
+    "doc": "docs",
+    "documentation": "docs",
+    "refactoring": "refactor",
+    "styles": "style",
+    "tests": "test",
+    "testing": "test",
+    "chores": "chore",
+    "reverts": "revert",
+}
 
 
 def _plural(count: int, noun: str) -> str:
@@ -135,7 +237,16 @@ def _git_env() -> dict[str, str]:
 def run_git(repo: Path, args: Sequence[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
     logger.debug("$ git {}", " ".join(args))
     try:
-        proc = subprocess.run(["git", *args], cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", env=_git_env(), check=False)
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=_git_env(),
+            check=False,
+        )
     except OSError as exc:
         msg = f"cannot run git in {repo}: {exc}"
         raise GitError(msg) from exc
@@ -174,7 +285,11 @@ def resolve_commit(repo: Path, ref: str) -> str:
 
 def detect_web_url(repo: Path) -> str | None:
     proc = run_git(repo, ["remote", "get-url", "origin"], check=False)
-    match = re.match(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/:]+@)" r"(?P<host>[^/:]+)(?::\d+)?[/:](?P<path>[^:]+?)(?:\.git)?/?$", proc.stdout.strip())
+    match = re.match(
+        r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/:]+@)"
+        r"(?P<host>[^/:]+)(?::\d+)?[/:](?P<path>[^:]+?)(?:\.git)?/?$",
+        proc.stdout.strip(),
+    )
     if proc.returncode != 0 or not match or "github" not in match["host"].lower():
         return None
     return f"https://{match['host']}/{match['path']}"
@@ -184,9 +299,26 @@ def detect_web_url(repo: Path) -> str | None:
 # Versions and revision ranges
 # ---------------------------------------------------------------------------
 
-_VERSION_RE = re.compile(r"^(?P<prefix>(?:@?[A-Za-z][\w./-]*?[-/@_])?v?)" r"(?P<release>\d+(?:\.\d+)*)" r"(?:[-._]?(?P<label>dev|alpha|beta|preview|post|pre|rc|a|b|c)[-._]?(?P<number>\d*))?" r"(?:\+[\w.-]+)?$", re.IGNORECASE)
+_VERSION_RE = re.compile(
+    r"^(?P<prefix>(?:@?[A-Za-z][\w./-]*?[-/@_])?v?)"
+    r"(?P<release>\d+(?:\.\d+)*)"
+    r"(?:[-._]?(?P<label>dev|alpha|beta|preview|post|pre|rc|a|b|c)[-._]?(?P<number>\d*))?"
+    r"(?:\+[\w.-]+)?$",
+    re.IGNORECASE,
+)
 _FINAL_PHASE: int = 4
-_PHASES: dict[str, int] = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3, "post": 5}
+_PHASES: dict[str, int] = {
+    "dev": 0,
+    "a": 1,
+    "alpha": 1,
+    "b": 2,
+    "beta": 2,
+    "c": 3,
+    "rc": 3,
+    "pre": 3,
+    "preview": 3,
+    "post": 5,
+}
 
 
 @dataclass(frozen=True)
@@ -265,13 +397,19 @@ def previous_version(repo: Path, to_ref: str) -> str | None:
     candidates = list_versions(repo, merged_into=to_ref)
     if target is not None:
         end = resolve_commit(repo, to_ref)
-        candidates = [version for version in candidates if version.prefix == target.prefix and version.sort_key < target.sort_key and version.commit != end]
+        candidates = [
+            version
+            for version in candidates
+            if version.prefix == target.prefix and version.sort_key < target.sort_key and version.commit != end
+        ]
     if target is None or target.is_final:
         candidates = [v for v in candidates if v.is_final] or candidates
     return candidates[0].tag if candidates else None
 
 
-def resolve_range(repo: Path, from_ref: str | None = None, to_ref: str | None = None, *, unreleased: bool = False) -> RevRange:
+def resolve_range(
+    repo: Path, from_ref: str | None = None, to_ref: str | None = None, *, unreleased: bool = False
+) -> RevRange:
     if unreleased and (from_ref or to_ref):
         msg = "--unreleased cannot be combined with --from or --to"
         raise GitError(msg)
@@ -297,7 +435,9 @@ _FIELD: str = "\x1f"
 _RECORD: str = "\x1e"
 _LOG_FORMAT: str = _FIELD.join(["%H", "%aI", "%aN", "%aE", "%s", "%b"]) + _RECORD
 
-_HEADER_RE = re.compile(r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\n]*)\))?(?P<bang>!)?\s*:\s*" r"(?P<desc>\S.*)$")
+_HEADER_RE = re.compile(
+    r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)(?:\((?P<scope>[^()\n]*)\))?(?P<bang>!)?\s*:\s*" r"(?P<desc>\S.*)$"
+)
 _PR_SUFFIX_RE = re.compile(r"\s*\(#(?P<number>\d+)\)\s*$")
 _REF_RE = re.compile(r"(?<![\w&/])#(\d+)\b")
 _GIT_REVERT_RE = re.compile(r'^Revert\s+"(?P<subject>.+)"')
@@ -306,17 +446,47 @@ _REVERTED_PR_RE = re.compile(r"^Reverts\s+(?:[\w.-]+/[\w.-]+)?#(\d+)\b", re.MULT
 _AUTOSQUASH_RE = re.compile(r"^(?:fixup|squash|amend)! ")
 _BREAKING_RE = re.compile(r"^(?i:breaking(?:[ -]changes?)?)\s*:\s*(?P<value>.*)$")
 _CO_AUTHOR_RE = re.compile(r"^(?i:co-authored-by):\s*(?P<name>[^<]+?)\s*(?:<[^>]*>)?\s*$")
-_TRAILER_RE = re.compile(r"^(?:(?i:breaking(?:[ -]changes?)?)\s*:" r"|[A-Za-z]+(?:-[A-Za-z]+)+:(?:\s|$)" r"|(?i:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see(?:\s+also)?|related(?:\s+to)?|cc)" r"(?::(?:\s|$)|(?:\s*(?:,|and|&)?\s*(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+|@[\w-]+))+" r"\s*\.?\s*$))")
+_TRAILER_RE = re.compile(
+    r"^(?:(?i:breaking(?:[ -]changes?)?)\s*:"
+    r"|[A-Za-z]+(?:-[A-Za-z]+)+:(?:\s|$)"
+    r"|(?i:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|see(?:\s+also)?|related(?:\s+to)?|cc)"
+    r"(?::(?:\s|$)|(?:\s*(?:,|and|&)?\s*(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://\S+|@[\w-]+))+"
+    r"\s*\.?\s*$))"
+)
 
-_RELEASE_PATTERNS: tuple[re.Pattern[str], ...] = (re.compile(r"^(?:chore|build|release)\((?:release|version)\)!?:", re.IGNORECASE), re.compile(r"^\w+\((?:release|version)\)!?:.*\d+\.\d+", re.IGNORECASE), re.compile(r"^release(?:\([^)]*\))?!?:\s*v?\d", re.IGNORECASE), re.compile(r"^(?:\w+(?:\([^)]*\))?!?:\s*)?(?:prepare\s+(?:for\s+)?)?" r"(?:release|bump\s+version|version\s+bump|cut\s+release)" r"(?:\s+(?:of|to|for|from|version))*\s*:?\s*v?\d+(?:\.\d+)+", re.IGNORECASE), re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-+.]?[\w.]+)?$"))
+_RELEASE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^(?:chore|build|release)\((?:release|version)\)!?:", re.IGNORECASE),
+    re.compile(r"^\w+\((?:release|version)\)!?:.*\d+\.\d+", re.IGNORECASE),
+    re.compile(r"^release(?:\([^)]*\))?!?:\s*v?\d", re.IGNORECASE),
+    re.compile(
+        r"^(?:\w+(?:\([^)]*\))?!?:\s*)?(?:prepare\s+(?:for\s+)?)?"
+        r"(?:release|bump\s+version|version\s+bump|cut\s+release)"
+        r"(?:\s+(?:of|to|for|from|version))*\s*:?\s*v?\d+(?:\.\d+)+",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-+.]?[\w.]+)?$"),
+)
 
 _DEPENDENCY_SCOPES = frozenset({"deps", "dep", "dependencies", "dependency", "deps-dev", "dev-deps", "requirements"})
 
-_BUMP_FROM_TO_RE = re.compile(r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+from\s+" r"v?(?P<old>\d[\w.+-]*)\s+to\s+v?(?P<new>\d[\w.+-]*)", re.IGNORECASE)
-_BUMP_TO_RE = re.compile(r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+to\s+" r"v?(?P<new>\d[\w.+-]*)", re.IGNORECASE)
+_BUMP_FROM_TO_RE = re.compile(
+    r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+from\s+"
+    r"v?(?P<old>\d[\w.+-]*)\s+to\s+v?(?P<new>\d[\w.+-]*)",
+    re.IGNORECASE,
+)
+_BUMP_TO_RE = re.compile(
+    r"\b(?:bump|update|upgrade)s?\s+(?:dependency\s+|the\s+)?(?P<name>[\w@/.\[\]-]+)\s+to\s+" r"v?(?P<new>\d[\w.+-]*)",
+    re.IGNORECASE,
+)
 _ADVISORY_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b|\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
 _SECURITY_WORD_RE = re.compile(r"\bsecurity\b|\bvulnerabilit(?:y|ies)\b", re.IGNORECASE)
-_INSTRUCTION_RE = re.compile("|".join(rf"\b{re.escape(cue)}\b".replace(r"\ ", r"\s+") if cue[0].isalpha() else re.escape(cue) for cue in INSTRUCTION_CUES), re.IGNORECASE)
+_INSTRUCTION_RE = re.compile(
+    "|".join(
+        rf"\b{re.escape(cue)}\b".replace(r"\ ", r"\s+") if cue[0].isalpha() else re.escape(cue)
+        for cue in INSTRUCTION_CUES
+    ),
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -370,7 +540,23 @@ class Change:
     co_authors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"sha": self.commit.sha, "date": self.commit.date, "author": self.commit.author, "subject": self.commit.subject, "type": self.type, "scope": self.scope, "description": self.description, "category": self.category.value, "breaking": self.breaking, "breaking_notes": list(self.breaking_notes), "pr": self.pr, "refs": list(self.refs), "migration": self.migration, "migration_source": self.migration_source, "detail": self.detail}
+        return {
+            "sha": self.commit.sha,
+            "date": self.commit.date,
+            "author": self.commit.author,
+            "subject": self.commit.subject,
+            "type": self.type,
+            "scope": self.scope,
+            "description": self.description,
+            "category": self.category.value,
+            "breaking": self.breaking,
+            "breaking_notes": list(self.breaking_notes),
+            "pr": self.pr,
+            "refs": list(self.refs),
+            "migration": self.migration,
+            "migration_source": self.migration_source,
+            "detail": self.detail,
+        }
 
 
 def _range_spec(repo: Path, rev_range: RevRange) -> str:
@@ -493,8 +679,23 @@ def parse_commit(commit: Commit) -> Change:
     for number in _REF_RE.findall(f"{subject}\n{commit.body}"):
         if int(number) not in refs:
             refs.append(int(number))
-    co_authors = [match["name"].strip() for line in commit.body.splitlines() if (match := _CO_AUTHOR_RE.match(line.strip()))]
-    change = Change(commit=commit, type=type_, scope=scope, description=description, breaking=bang or bool(notes), breaking_notes=notes, pr=pr, refs=refs, dependency=detect_dependency(type_, scope, description), reverts=reverts, reverts_pr=reverts_pr, co_authors=co_authors)
+    co_authors = [
+        match["name"].strip() for line in commit.body.splitlines() if (match := _CO_AUTHOR_RE.match(line.strip()))
+    ]
+    change = Change(
+        commit=commit,
+        type=type_,
+        scope=scope,
+        description=description,
+        breaking=bang or bool(notes),
+        breaking_notes=notes,
+        pr=pr,
+        refs=refs,
+        dependency=detect_dependency(type_, scope, description),
+        reverts=reverts,
+        reverts_pr=reverts_pr,
+        co_authors=co_authors,
+    )
     change.category = _categorize(change, security=_is_security(type_, scope, subject, commit.body))
     if change.breaking:
         _note_from_text(change, commit.body, "commit message")
@@ -536,9 +737,17 @@ def cancel_reverts(changes: Sequence[Change]) -> int:
 # Migration extraction
 # ---------------------------------------------------------------------------
 
-_MIGRATION_WORDS: str = (r"(?:migration|migrating|migrate|upgrade|upgrading|how\s+to\s+(?:upgrade|migrate))" r"(?:\s+(?:notes?|guide|instructions?|path|steps))?")
-_MIGRATION_HEADING_RE = re.compile(rf"^\s{{0,3}}(?:#{{1,6}}\s+{_MIGRATION_WORDS}\s*:?" rf"|(?:\*\*|__){_MIGRATION_WORDS}\s*:?(?:\*\*|__)\s*:?)\s*$", re.IGNORECASE)
-_MIGRATION_LABEL_RE = re.compile(rf"^\s{{0,3}}(?:\*\*|__)?{_MIGRATION_WORDS}\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(?P<inline>.*)$", re.IGNORECASE)
+_MIGRATION_WORDS: str = (
+    r"(?:migration|migrating|migrate|upgrade|upgrading|how\s+to\s+(?:upgrade|migrate))"
+    r"(?:\s+(?:notes?|guide|instructions?|path|steps))?"
+)
+_MIGRATION_HEADING_RE = re.compile(
+    rf"^\s{{0,3}}(?:#{{1,6}}\s+{_MIGRATION_WORDS}\s*:?" rf"|(?:\*\*|__){_MIGRATION_WORDS}\s*:?(?:\*\*|__)\s*:?)\s*$",
+    re.IGNORECASE,
+)
+_MIGRATION_LABEL_RE = re.compile(
+    rf"^\s{{0,3}}(?:\*\*|__)?{_MIGRATION_WORDS}\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(?P<inline>.*)$", re.IGNORECASE
+)
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+\S")
 _BOLD_HEADING_RE = re.compile(r"^\s*(?:\*\*|__)[^*_]+(?:\*\*|__)\s*:?\s*$")
 _MD_BLOCK_RE = re.compile(r"^\s*(?:[-*+>|#]\s|\d+[.)]\s|```|~~~|\||<|!\[)")
@@ -582,7 +791,12 @@ def _migration_blocks(lines: Sequence[str]) -> list[tuple[int, int, str]]:
         end = index + 1
         while end < len(lines):
             follower = lines[end]
-            if not code[end] and (_MD_HEADING_RE.match(follower) or _BOLD_HEADING_RE.match(follower) or _TRAILER_RE.match(follower) or (inline and not follower.strip())):
+            if not code[end] and (
+                _MD_HEADING_RE.match(follower)
+                or _BOLD_HEADING_RE.match(follower)
+                or _TRAILER_RE.match(follower)
+                or (inline and not follower.strip())
+            ):
                 break
             collected.append(follower.rstrip())
             end += 1
@@ -619,17 +833,25 @@ def migration_guide_commits(repo: Path, rev_range: RevRange, names: Sequence[str
     if not names:
         return set()
     spec = _range_spec(repo, rev_range)
-    proc = run_git(repo, ["log", "--no-merges", "--full-history", "--format=%H", spec, "--", *_guide_pathspecs(names)], check=False)
+    proc = run_git(
+        repo, ["log", "--no-merges", "--full-history", "--format=%H", spec, "--", *_guide_pathspecs(names)], check=False
+    )
     return set(proc.stdout.split()) if proc.returncode == 0 else set()
 
 
 def migration_file_entry(repo: Path, sha: str, names: Sequence[str]) -> str | None:
     if not names:
         return None
-    proc = run_git(repo, ["show", "--no-color", "--no-ext-diff", "--format=", "--unified=0", sha, "--", *_guide_pathspecs(names)], check=False)
+    proc = run_git(
+        repo,
+        ["show", "--no-color", "--no-ext-diff", "--format=", "--unified=0", sha, "--", *_guide_pathspecs(names)],
+        check=False,
+    )
     if proc.returncode != 0:
         return None
-    added = [line[1:].rstrip() for line in proc.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    added = [
+        line[1:].rstrip() for line in proc.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")
+    ]
     note = "\n".join(line for line in added if not _MD_HEADING_RE.match(line)).strip()
     return note or None
 
@@ -648,7 +870,15 @@ class PullRequest:
 
 
 class PullRequestFetcher:
-    def __init__(self, repo: Path, *, enabled: bool = True, limit: int = DEFAULT_PR_LOOKUPS, timeout: float = 15.0, workers: int = 4) -> None:
+    def __init__(
+        self,
+        repo: Path,
+        *,
+        enabled: bool = True,
+        limit: int = DEFAULT_PR_LOOKUPS,
+        timeout: float = 15.0,
+        workers: int = 4,
+    ) -> None:
 
         self._repo = repo
         self._limit = limit
@@ -673,7 +903,17 @@ class PullRequestFetcher:
         command = ["gh", "pr", "view", str(number), "--json", "number,title,body,url"]
         logger.debug("$ {}", " ".join(command))
         try:
-            proc = subprocess.run(command, cwd=self._repo, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}, timeout=self._timeout, check=False)
+            proc = subprocess.run(
+                command,
+                cwd=self._repo,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
+                timeout=self._timeout,
+                check=False,
+            )
         except subprocess.TimeoutExpired:
             return None, f"gh did not answer within {self._timeout:g}s"
         except OSError as exc:
@@ -685,7 +925,12 @@ class PullRequestFetcher:
             return None, lines[0] if lines else f"gh exited with status {proc.returncode}"
         try:
             data = json.loads(proc.stdout)
-            pull = PullRequest(number=int(data.get("number", number)), title=str(data.get("title") or ""), body=str(data.get("body") or ""), url=str(data.get("url") or ""))
+            pull = PullRequest(
+                number=int(data.get("number", number)),
+                title=str(data.get("title") or ""),
+                body=str(data.get("body") or ""),
+                url=str(data.get("url") or ""),
+            )
         except (ValueError, AttributeError, TypeError) as exc:
             return None, f"unexpected output from gh: {exc}"
         return pull, ""
@@ -702,6 +947,7 @@ class PullRequestFetcher:
     def fetch_many(self, numbers: Sequence[int]) -> dict[int, PullRequest]:
 
         from concurrent.futures import ThreadPoolExecutor
+
         wanted = [number for number in dict.fromkeys(numbers) if number not in self._cache]
         wanted = wanted[: max(self._limit - self.lookups, 0)]
         if wanted and not self.status:
@@ -746,7 +992,13 @@ def _documents(commit: Change, target: Change) -> bool:
     return any(target.commit.sha.startswith(token) for token in _SHA_TOKEN_RE.findall(message))
 
 
-def enrich_changes(repo: Path, rev_range: RevRange, changes: Sequence[Change], fetcher: PullRequestFetcher | None, migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES) -> None:
+def enrich_changes(
+    repo: Path,
+    rev_range: RevRange,
+    changes: Sequence[Change],
+    fetcher: PullRequestFetcher | None,
+    migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES,
+) -> None:
     guides = migration_guide_commits(repo, rev_range, migration_files)
     entries: dict[str, str | None] = {}
     followups = [c for c in changes if c.commit.sha in guides and not c.cancelled and not c.breaking]
@@ -775,7 +1027,11 @@ def enrich_changes(repo: Path, rev_range: RevRange, changes: Sequence[Change], f
     if fetcher is None or not fetcher.available:
         return
     background = (Category.DEPENDENCY, Category.INTERNAL)
-    candidates = [change for change in sorted(changes, key=lambda c: CATEGORY_RANK[c.category]) if change.pr is not None and not change.cancelled and change.category not in background]
+    candidates = [
+        change
+        for change in sorted(changes, key=lambda c: CATEGORY_RANK[c.category])
+        if change.pr is not None and not change.cancelled and change.category not in background
+    ]
     pulls = fetcher.fetch_many([c.pr for c in candidates if c.pr is not None])
     for change in candidates:
         pull = pulls.get(change.pr) if change.pr is not None else None
@@ -858,7 +1114,17 @@ class ApiChange:
     aliases: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"change": self.change, "kind": self.kind, "name": self.name, "new_name": self.new_name, "old_signature": self.old_signature, "new_signature": self.new_signature, "detail": self.detail, "breaking": self.breaking, "aliases": list(self.aliases)}
+        return {
+            "change": self.change,
+            "kind": self.kind,
+            "name": self.name,
+            "new_name": self.new_name,
+            "old_signature": self.old_signature,
+            "new_signature": self.new_signature,
+            "detail": self.detail,
+            "breaking": self.breaking,
+            "aliases": list(self.aliases),
+        }
 
 
 @dataclass
@@ -893,7 +1159,9 @@ def format_signature(params: Sequence[Param]) -> str:
             parts.append("*")
             star_written = True
         parts.append(text)
-        last_positional_only = param.kind == "positional-only" and (index + 1 == len(params) or params[index + 1].kind != "positional-only")
+        last_positional_only = param.kind == "positional-only" and (
+            index + 1 == len(params) or params[index + 1].kind != "positional-only"
+        )
         if last_positional_only:
             parts.append("/")
     return f"({', '.join(parts)})"
@@ -995,7 +1263,11 @@ def _declared_all(tree: ast.Module) -> set[str] | None:
         found = True
         for sequence in ast.walk(value):
             if isinstance(sequence, ast.List | ast.Tuple | ast.Set):
-                exported.update(element.value for element in sequence.elts if isinstance(element, ast.Constant) and isinstance(element.value, str))
+                exported.update(
+                    element.value
+                    for element in sequence.elts
+                    if isinstance(element, ast.Constant) and isinstance(element.value, str)
+                )
     return exported if found and exported else None
 
 
@@ -1054,7 +1326,14 @@ def _scan_class(node: ast.ClassDef, qualname: str, module: str) -> _ClassScan:
             if decorators & {"property", "cached_property"}:
                 scan.members[item.name] = Symbol(path, "attribute", module, qualname)
             else:
-                scan.members[item.name] = Symbol(path, "method", module, qualname, _params(item.args, drop_first="staticmethod" not in decorators), _fingerprint([item.args, *_without_docstring(item.body)]))
+                scan.members[item.name] = Symbol(
+                    path,
+                    "method",
+                    module,
+                    qualname,
+                    _params(item.args, drop_first="staticmethod" not in decorators),
+                    _fingerprint([item.args, *_without_docstring(item.body)]),
+                )
         else:
             for name in _assigned_names(item):
                 if not name.startswith("_"):
@@ -1081,12 +1360,20 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
     top_level = module.split(".", maxsplit=1)[0]
     for node in _statements(tree.body):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            scan.names[node.name] = Symbol(f"{module}.{node.name}", "function", module, params=_params(node.args, drop_first=False), fingerprint=_fingerprint([node.args, *_without_docstring(node.body)]))
+            scan.names[node.name] = Symbol(
+                f"{module}.{node.name}",
+                "function",
+                module,
+                params=_params(node.args, drop_first=False),
+                fingerprint=_fingerprint([node.args, *_without_docstring(node.body)]),
+            )
         elif isinstance(node, ast.ClassDef):
             qualname = f"{module}.{node.name}"
             details = _scan_class(node, qualname, module)
             scan.classes[node.name] = details
-            scan.names[node.name] = Symbol(qualname, "class", module, params=details.init, fingerprint=_fingerprint(_without_docstring(node.body)))
+            scan.names[node.name] = Symbol(
+                qualname, "class", module, params=details.init, fingerprint=_fingerprint(_without_docstring(node.body))
+            )
         elif isinstance(node, ast.ImportFrom):
             origin = _import_source(package, node.level, node.module)
             if origin is None:
@@ -1115,7 +1402,11 @@ def _scan_module(module: str, source: str | bytes, *, is_package: bool) -> _Modu
 def _public_names(scan: _ModuleScan) -> set[str]:
     if scan.exported is not None:
         return set(scan.exported)
-    return {name for name, symbol in scan.names.items() if not name.startswith("_") and (symbol.kind != "import" or name in scan.reexports)}
+    return {
+        name
+        for name, symbol in scan.names.items()
+        if not name.startswith("_") and (symbol.kind != "import" or name in scan.reexports)
+    }
 
 
 def _expand_star_imports(scans: dict[str, _ModuleScan]) -> None:
@@ -1169,7 +1460,9 @@ def _lookup(scans: dict[str, _ModuleScan], module: str, dotted: str) -> Symbol |
     return _lookup(scans, found.qualname, rest) if found.kind == "module" else None
 
 
-def _class_api(scans: dict[str, _ModuleScan], module: str, name: str, seen: frozenset[str] = frozenset()) -> tuple[dict[str, Symbol], tuple[Param, ...] | None]:
+def _class_api(
+    scans: dict[str, _ModuleScan], module: str, name: str, seen: frozenset[str] = frozenset()
+) -> tuple[dict[str, Symbol], tuple[Param, ...] | None]:
     details = scans[module].classes.get(name)
     if details is None:
         return {}, None
@@ -1194,6 +1487,7 @@ def is_public_module(module: str) -> bool:
 def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
 
     import dataclasses
+
     snapshot = ApiSnapshot()
     for scan in scans.values():
         if not is_public_module(scan.name):
@@ -1216,9 +1510,13 @@ def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
             params = found.params
             if found.kind == "class":
                 members, params = _class_api(scans, found.module, found.name)
-            snapshot.symbols[path] = dataclasses.replace(found, qualname=path, module=scan.name, params=params, origin=found.qualname)
+            snapshot.symbols[path] = dataclasses.replace(
+                found, qualname=path, module=scan.name, params=params, origin=found.qualname
+            )
             for member_name, member in members.items():
-                snapshot.symbols[f"{path}.{member_name}"] = dataclasses.replace(member, qualname=f"{path}.{member_name}", module=scan.name, parent=path, origin=member.qualname)
+                snapshot.symbols[f"{path}.{member_name}"] = dataclasses.replace(
+                    member, qualname=f"{path}.{member_name}", module=scan.name, parent=path, origin=member.qualname
+                )
     return snapshot
 
 
@@ -1248,6 +1546,7 @@ def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
 
     import tarfile
     import tempfile
+
     repo = repository_root(repo)
     command = ["git", "archive", "--format=tar", resolve_commit(repo, ref), "--", "*.py"]
     logger.debug("$ {}", " ".join(command))
@@ -1402,7 +1701,11 @@ def _match_renames(removed: dict[str, Symbol], added: dict[str, Symbol]) -> dict
         if origin in pairs or not head.params:
             continue
         place = (head.kind, head.module, head.parent, head.params)
-        scored = [(difflib.SequenceMatcher(None, head.name, other.name).ratio(), new_origin) for new_origin, other in new_heads.items() if new_origin not in taken and (other.kind, other.module, other.parent, other.params) == place]
+        scored = [
+            (difflib.SequenceMatcher(None, head.name, other.name).ratio(), new_origin)
+            for new_origin, other in new_heads.items()
+            if new_origin not in taken and (other.kind, other.module, other.parent, other.params) == place
+        ]
         best = max(scored, default=None)
         if best is not None and best[0] >= 0.6:
             pairs[origin] = best[1]
@@ -1429,6 +1732,7 @@ def _a(kind: str) -> str:
 def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
 
     import dataclasses
+
     removed = {path: s for path, s in old.symbols.items() if path not in new.symbols}
     added = {path: s for path, s in new.symbols.items() if path not in old.symbols}
     still: dict[str, str] = {}
@@ -1470,7 +1774,15 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
             if symbol.params is not None and successor.params is not None:
                 breaking, compatible = compare_params(symbol.params, successor.params)
                 notes = [*breaking, *compatible]
-            change = ApiChange("renamed", symbol.kind, path, successor.qualname, symbol.signature, successor.signature, "; ".join(notes))
+            change = ApiChange(
+                "renamed",
+                symbol.kind,
+                path,
+                successor.qualname,
+                symbol.signature,
+                successor.signature,
+                "; ".join(notes),
+            )
             entries.append((("renamed", symbol.definition, successor.definition), change))
             continue
         else:
@@ -1481,18 +1793,35 @@ def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
         if before.kind in _OPAQUE_KINDS or after.kind in _OPAQUE_KINDS:
             continue
         if before.kind != after.kind:
-            change = ApiChange("changed", after.kind, path, detail=f"was {_a(before.kind)}, is now {_a(after.kind)}", breaking={before.kind, after.kind} == {"method", "attribute"})
+            change = ApiChange(
+                "changed",
+                after.kind,
+                path,
+                detail=f"was {_a(before.kind)}, is now {_a(after.kind)}",
+                breaking={before.kind, after.kind} == {"method", "attribute"},
+            )
         elif before.params is not None and after.params is not None:
             breaking, compatible = compare_params(before.params, after.params)
             if not breaking and not compatible:
                 continue
-            change = ApiChange("changed", after.kind, path, None, before.signature, after.signature, "; ".join([*breaking, *compatible]), breaking=bool(breaking))
+            change = ApiChange(
+                "changed",
+                after.kind,
+                path,
+                None,
+                before.signature,
+                after.signature,
+                "; ".join([*breaking, *compatible]),
+                breaking=bool(breaking),
+            )
         else:
             continue
         entries.append((("changed", before.definition), change))
     new_modules = new.modules - old.modules
     for module in sorted(new_modules):
-        members = [s for s in added.values() if s.module == module and s.parent is None and s.qualname not in renamed_to]
+        members = [
+            s for s in added.values() if s.module == module and s.parent is None and s.qualname not in renamed_to
+        ]
         if members:
             change = ApiChange("added", "module", module, detail=_names_preview(members), breaking=False)
             entries.append((("added", "module", module), change))
@@ -1618,7 +1947,9 @@ def allocate_budget(sizes: Sequence[int], budget: int, floor: int = SECTION_FLOO
 
 def build_sections(changes: Sequence[Change], audience: Audience, max_items: int) -> list[Section]:
     grouped = {category: [c for c in changes if c.category is category] for category in Category}
-    sections = [Section(category.value, title, grouped[category]) for category, title in USER_SECTIONS if grouped[category]]
+    sections = [
+        Section(category.value, title, grouped[category]) for category, title in USER_SECTIONS if grouped[category]
+    ]
     if max_items > 0:
         protected = {Category.BREAKING.value, Category.SECURITY.value}
         fixed = sum(len(s.items) for s in sections if s.key in protected)
@@ -1638,7 +1969,17 @@ def build_sections(changes: Sequence[Change], audience: Audience, max_items: int
     return [section for section in sections if section.items or section.omitted]
 
 
-def build_release_notes(repo: Path, rev_range: RevRange, *, audience: Audience = Audience.USERS, max_items: int | None = None, fetcher: PullRequestFetcher | None = None, api: bool = True, api_paths: Sequence[str] = (), migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES) -> ReleaseNotes:
+def build_release_notes(
+    repo: Path,
+    rev_range: RevRange,
+    *,
+    audience: Audience = Audience.USERS,
+    max_items: int | None = None,
+    fetcher: PullRequestFetcher | None = None,
+    api: bool = True,
+    api_paths: Sequence[str] = (),
+    migration_files: Sequence[str] = DEFAULT_MIGRATION_FILES,
+) -> ReleaseNotes:
     notes = ReleaseNotes(range=rev_range, audience=audience, web_url=detect_web_url(repo))
     for commit in read_commits(repo, rev_range):
         if is_release_commit(commit.subject):
@@ -1656,7 +1997,13 @@ def build_release_notes(repo: Path, rev_range: RevRange, *, audience: Audience =
     notes.sections = build_sections(notes.active, audience, max_items)
     dependencies = [c for c in notes.active if c.category is Category.DEPENDENCY]
     notes.dependencies = DependencySummary(dependencies) if dependencies else None
-    logger.info("{}: {} commits, {} shown in {} sections", rev_range.spec, len(notes.changes), sum(len(section.items) for section in notes.sections), len(notes.sections))
+    logger.info(
+        "{}: {} commits, {} shown in {} sections",
+        rev_range.spec,
+        len(notes.changes),
+        sum(len(section.items) for section in notes.sections),
+        len(notes.sections),
+    )
     return notes
 
 
@@ -1666,7 +2013,9 @@ def build_release_notes(repo: Path, rev_range: RevRange, *, audience: Audience =
 
 
 def mailmap_hints(changes: Sequence[Change]) -> list[str]:
-    commits: Counter[tuple[str, str]] = Counter((change.commit.author, change.commit.email.lower()) for change in changes)
+    commits: Counter[tuple[str, str]] = Counter(
+        (change.commit.author, change.commit.email.lower()) for change in changes
+    )
     identities = list(commits)
     leader = list(range(len(identities)))
 
@@ -1698,7 +2047,14 @@ def mailmap_hints(changes: Sequence[Change]) -> list[str]:
     return sorted(hints)
 
 
-_CATEGORY_NOUNS: tuple[tuple[Category, str], ...] = ((Category.BREAKING, "breaking change"), (Category.SECURITY, "security fix"), (Category.FEATURE, "new feature"), (Category.FIX, "bug fix"), (Category.PERFORMANCE, "performance improvement"), (Category.OTHER, "other change"))
+_CATEGORY_NOUNS: tuple[tuple[Category, str], ...] = (
+    (Category.BREAKING, "breaking change"),
+    (Category.SECURITY, "security fix"),
+    (Category.FEATURE, "new feature"),
+    (Category.FIX, "bug fix"),
+    (Category.PERFORMANCE, "performance improvement"),
+    (Category.OTHER, "other change"),
+)
 _API_VERBS: dict[str, str] = {"removed": "Removed", "renamed": "Renamed", "changed": "Changed", "added": "Added"}
 _DETAILED_CATEGORIES: tuple[Any, ...] = (Category.BREAKING, Category.SECURITY, Category.FEATURE)
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
@@ -1804,7 +2160,13 @@ def _api_lines(notes: ReleaseNotes) -> list[str]:
         return []
     limit = len(listed) if everything else API_SECTION_LIMIT
     start = notes.range.from_ref or "the first commit"
-    lines = ["### How do I upgrade?", "", f"Public Python API changes between {start} and {notes.range.to_ref}:", "", *(f"- {describe_api_change(change)}" for change in listed[:limit])]
+    lines = [
+        "### How do I upgrade?",
+        "",
+        f"Public Python API changes between {start} and {notes.range.to_ref}:",
+        "",
+        *(f"- {describe_api_change(change)}" for change in listed[:limit]),
+    ]
     if len(listed) > limit:
         more = _plural(len(listed) - limit, "more API change")
         lines.append(f"- ...and {more} (`{APP_NAME} --api-diff {start}..{notes.range.to_ref}` lists all).")
@@ -1814,7 +2176,10 @@ def _api_lines(notes: ReleaseNotes) -> list[str]:
 def _intro(notes: ReleaseNotes) -> str:
     since = notes.range.since
     counts = notes.counts()
-    background = [_plural(counts[Category.INTERNAL], "internal change") if counts[Category.INTERNAL] else "", _plural(counts[Category.DEPENDENCY], "dependency update") if counts[Category.DEPENDENCY] else ""]
+    background = [
+        _plural(counts[Category.INTERNAL], "internal change") if counts[Category.INTERNAL] else "",
+        _plural(counts[Category.DEPENDENCY], "dependency update") if counts[Category.DEPENDENCY] else "",
+    ]
     background = [part for part in background if part]
     if not notes.active:
         return f"No changes {since}."
@@ -1873,14 +2238,25 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
     reverted = [change for change in notes.cancelled if change.reverted_by]
     if reverted:
         lines.extend(["### Reverted before release", ""])
-        lines.extend(f"- {_escape_markdown(change.commit.subject)} - {change.commit.short}, " f"reverted by {(change.reverted_by or '')[:7]}" for change in reverted)
+        lines.extend(
+            f"- {_escape_markdown(change.commit.subject)} - {change.commit.short}, "
+            f"reverted by {(change.reverted_by or '')[:7]}"
+            for change in reverted
+        )
         lines.append("")
     contributors = notes.contributors()
     if contributors:
         lines.extend(["### Contributors", "", ", ".join(contributors), ""])
     hints = mailmap_hints(notes.changes)
     if hints:
-        lines.extend(["_Some people appear under several identities. Adding these lines to `.mailmap` merges them:_", "", "```", *hints, "```", ""])
+        lines.extend([
+            "_Some people appear under several identities. Adding these lines to `.mailmap` merges them:_",
+            "",
+            "```",
+            *hints,
+            "```",
+            "",
+        ])
     remarks = []
     if notes.release_commits:
         remarks.append(f"{_plural(notes.release_commits, 'release commit')} left out")
@@ -1897,7 +2273,38 @@ def _maintainer_footer(notes: ReleaseNotes) -> list[str]:
 def render_json(notes: ReleaseNotes) -> str:
 
     counts = notes.counts()
-    payload = {"title": notes.range.title, "from": notes.range.from_ref, "to": notes.range.to_ref, "date": notes.range.date, "audience": notes.audience.value, "summary": _intro(notes), "user_facing": notes.user_facing, "counts": {category.value: counts[category] for category in Category}, "reverted_before_release": sum(1 for change in notes.cancelled if change.reverted_by), "sections": [{"key": section.key, "title": section.title, "omitted": section.omitted, "items": [change.to_dict() for change in section.items]} for section in notes.sections], "dependencies": ({"total": len(notes.dependencies.changes), "major": notes.dependencies.major, "headline": notes.dependencies.headline} if notes.dependencies else None), "api_changes": [change.to_dict() for change in notes.api_changes], "missing_migration_notes": [change.to_dict() for change in notes.missing_migrations], "contributors": notes.contributors()}
+    payload = {
+        "title": notes.range.title,
+        "from": notes.range.from_ref,
+        "to": notes.range.to_ref,
+        "date": notes.range.date,
+        "audience": notes.audience.value,
+        "summary": _intro(notes),
+        "user_facing": notes.user_facing,
+        "counts": {category.value: counts[category] for category in Category},
+        "reverted_before_release": sum(1 for change in notes.cancelled if change.reverted_by),
+        "sections": [
+            {
+                "key": section.key,
+                "title": section.title,
+                "omitted": section.omitted,
+                "items": [change.to_dict() for change in section.items],
+            }
+            for section in notes.sections
+        ],
+        "dependencies": (
+            {
+                "total": len(notes.dependencies.changes),
+                "major": notes.dependencies.major,
+                "headline": notes.dependencies.headline,
+            }
+            if notes.dependencies
+            else None
+        ),
+        "api_changes": [change.to_dict() for change in notes.api_changes],
+        "missing_migration_notes": [change.to_dict() for change in notes.missing_migrations],
+        "contributors": notes.contributors(),
+    }
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
@@ -1912,6 +2319,7 @@ def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str
 def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table:
 
     from rich.text import Text
+
     table = Table(title=Text(f"Public API changes: {old_ref}..{new_ref}"), title_justify="left", header_style="bold")
     for column in ("Change", "Kind", "Symbol", "Now", "Details"):
         table.add_column(column, overflow="fold")
@@ -1923,22 +2331,43 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
         details = [change.detail.replace("`", "") or ("" if change.breaking else "compatible")]
         if change.aliases:
             details.append(f"also {', '.join(change.aliases)}")
-        table.add_row(Text(change.change, style=styles[change.change] if change.breaking else "green"), Text(change.kind), Text(change.name + change.old_signature), Text(now or "-"), Text("; ".join(detail for detail in details if detail)))
+        table.add_row(
+            Text(change.change, style=styles[change.change] if change.breaking else "green"),
+            Text(change.kind),
+            Text(change.name + change.old_signature),
+            Text(now or "-"),
+            Text("; ".join(detail for detail in details if detail)),
+        )
     return table
 
 
 def check_table(missing: Sequence[Change]) -> Table:
 
     from rich.text import Text
+
     table = Table(title=Text("Breaking changes without a migration note"), title_justify="left", header_style="bold")
     for column in ("Commit", "Subject", "PR", "Author"):
         table.add_column(column, overflow="fold")
     for change in missing:
-        table.add_row(Text(change.commit.short, style="red"), Text(change.commit.subject), Text(f"#{change.pr}" if change.pr is not None else "-"), Text(change.commit.author))
+        table.add_row(
+            Text(change.commit.short, style="red"),
+            Text(change.commit.subject),
+            Text(f"#{change.pr}" if change.pr is not None else "-"),
+            Text(change.commit.author),
+        )
     return table
 
 
-CHECK_ADVICE: str = ("Say what users must do, in one of these places:\n" "  * a `BREAKING CHANGE:` footer that gives an instruction\n" '    (e.g. "BREAKING CHANGE: `--fast` is gone; use `--quick` instead"),\n' "  * a `Migration:` paragraph in the commit message or a `## Migration`\n" "    section in the pull-request description,\n" "  * an entry in MIGRATION.md in the same commit.\n" "Already merged? Edit the pull-request description, or add the MIGRATION.md\n" 'entry in a new commit that names the change ("docs: migration note for #123").')
+CHECK_ADVICE: str = (
+    "Say what users must do, in one of these places:\n"
+    "  * a `BREAKING CHANGE:` footer that gives an instruction\n"
+    '    (e.g. "BREAKING CHANGE: `--fast` is gone; use `--quick` instead"),\n'
+    "  * a `Migration:` paragraph in the commit message or a `## Migration`\n"
+    "    section in the pull-request description,\n"
+    "  * an entry in MIGRATION.md in the same commit.\n"
+    "Already merged? Edit the pull-request description, or add the MIGRATION.md\n"
+    'entry in a new commit that names the change ("docs: migration note for #123").'
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1994,7 +2423,10 @@ def insert_into_changelog(path: Path, block_id: str, markdown: str, *, replace: 
         return "replaced"
     marker = _marker_line(CHANGELOG_MARKER).search(text)
     if marker is None:
-        msg = f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases " f"should be inserted (nothing was written)"
+        msg = (
+            f"{path} has no '{CHANGELOG_MARKER}' line; add it where new releases "
+            f"should be inserted (nothing was written)"
+        )
         raise GitError(msg)
     position = _after_line_break(text, marker.end())
     if block_id != UNRELEASED_ID:
@@ -2039,6 +2471,7 @@ def _fail(message: str) -> typer.Exit:
 
     from rich.console import Console
     from rich.text import Text
+
     Console(stderr=True).print(Text(f"error: {message}", style="bold red"), soft_wrap=True)
     return typer.Exit(EXIT_ERROR)
 
@@ -2047,6 +2480,7 @@ def _emit(text: str, output_format: OutputFormat) -> None:
 
     from rich.console import Console
     from rich.markdown import Markdown
+
     if output_format is OutputFormat.TERM:
         Console().print(Markdown(text))
     else:
@@ -2056,6 +2490,7 @@ def _emit(text: str, output_format: OutputFormat) -> None:
 def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: OutputFormat) -> None:
 
     from rich.console import Console
+
     old_ref, separator, new_ref = spec.partition("..")
     new_ref = new_ref.lstrip(".")
     if not separator or not old_ref or not new_ref:
@@ -2065,7 +2500,13 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
     resolve_commit(repo, new_ref)
     changes, skipped = api_diff(repo, old_ref, new_ref, paths)
     if output_format is OutputFormat.JSON:
-        payload = {"from": old_ref, "to": new_ref, "breaking": sum(1 for change in changes if change.breaking), "changes": [change.to_dict() for change in changes], "skipped": skipped}
+        payload = {
+            "from": old_ref,
+            "to": new_ref,
+            "breaking": sum(1 for change in changes if change.breaking),
+            "changes": [change.to_dict() for change in changes],
+            "skipped": skipped,
+        }
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
     elif output_format is OutputFormat.TERM and changes:
         Console().print(api_table(changes, old_ref, new_ref))
@@ -2077,16 +2518,27 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
 
     from rich.console import Console
     from rich.text import Text
+
     missing = notes.missing_migrations
     breaking = [change for change in notes.active if change.breaking]
     undeclared = notes.breaking_api_changes if not breaking else []
     if output_format is OutputFormat.JSON:
-        payload = {"ok": not missing, "range": notes.range.spec, "breaking_changes": len(breaking), "missing_migration_notes": [change.to_dict() for change in missing], "undeclared_api_breaks": [change.to_dict() for change in undeclared]}
+        payload = {
+            "ok": not missing,
+            "range": notes.range.spec,
+            "breaking_changes": len(breaking),
+            "missing_migration_notes": [change.to_dict() for change in missing],
+            "undeclared_api_breaks": [change.to_dict() for change in undeclared],
+        }
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_CHECK_FAILED if missing else EXIT_OK
     console = Console()
     if undeclared:
-        text = (f"warning: {_plural(len(undeclared), 'public API change')} can break callers, " f"but no commit in {notes.range.spec} is marked as breaking " f"(`{APP_NAME} --api-diff` shows them).")
+        text = (
+            f"warning: {_plural(len(undeclared), 'public API change')} can break callers, "
+            f"but no commit in {notes.range.spec} is marked as breaking "
+            f"(`{APP_NAME} --api-diff` shows them)."
+        )
         console.print(Text(text, style="yellow"), soft_wrap=True)
     if not missing:
         if breaking:
@@ -2105,10 +2557,93 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
 
 
 @app.command()
-def changelog(repo: Annotated[Path, typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory")] = Path(), from_ref: Annotated[str | None, typer.Option("--from", "-f", help="Start of the range (exclusive).", show_default="previous version tag")] = None, to_ref: Annotated[str | None, typer.Option("--to", "-t", help="End of the range (inclusive).", show_default="HEAD")] = None, unreleased: Annotated[bool, typer.Option("--unreleased", "-u", help="Everything after the latest release tag.")] = False, audience: Annotated[Audience, typer.Option("--audience", "-a", case_sensitive=False, help="Who the notes are for.")] = Audience.USERS, output_format: Annotated[OutputFormat, typer.Option("--format", "-F", case_sensitive=False, help="Output format.")] = OutputFormat.MD, check: Annotated[bool, typer.Option("--check", "-c", help="Exit 1 when a breaking change lacks a migration note (for CI).")] = False, api_diff_range: Annotated[str | None, typer.Option("--api-diff", "-A", metavar="OLD..NEW", help="Only diff the public Python API.")] = None, write: Annotated[Path | None, typer.Option("--write", metavar="FILE", help=f"Insert the notes into FILE below '{CHANGELOG_MARKER}' instead of printing them.")] = None, replace: Annotated[bool, typer.Option("--replace", help="With --write: regenerate an entry that already exists.")] = False, max_items: Annotated[int | None, typer.Option("--max-items", min=0, help="Noise budget: maximum number of bullets (0 = unlimited).", show_default=f"{DEFAULT_USER_BUDGET} for users, unlimited for maintainers")] = None, offline: Annotated[bool, typer.Option("--offline", envvar="GIT_CHANGELOG_OFFLINE", help="Never call `gh` for pull-request descriptions.")] = False, pr_limit: Annotated[int, typer.Option("--pr-limit", min=0, help="Read at most this many pull-request descriptions, most important changes first.")] = DEFAULT_PR_LOOKUPS, api: Annotated[bool, typer.Option("--api/--no-api", help="Include the public API diff in the notes.")] = True, api_path: Annotated[list[str] | None, typer.Option("--api-path", metavar="PATH", help="Limit the API diff to PATH, relative to the repository root (repeatable).")] = None, migration_file: Annotated[list[str] | None, typer.Option("--migration-file", metavar="NAME", help="File whose additions count as migration notes (repeatable).", show_default=", ".join(DEFAULT_MIGRATION_FILES))] = None, verbose: Annotated[int, typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug).")] = 0, version: Annotated[bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version.")] = False) -> None:
+def changelog(
+    repo: Annotated[
+        Path, typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory")
+    ] = Path(),
+    from_ref: Annotated[
+        str | None,
+        typer.Option("--from", "-f", help="Start of the range (exclusive).", show_default="previous version tag"),
+    ] = None,
+    to_ref: Annotated[
+        str | None, typer.Option("--to", "-t", help="End of the range (inclusive).", show_default="HEAD")
+    ] = None,
+    unreleased: Annotated[
+        bool, typer.Option("--unreleased", "-u", help="Everything after the latest release tag.")
+    ] = False,
+    audience: Annotated[
+        Audience, typer.Option("--audience", "-a", case_sensitive=False, help="Who the notes are for.")
+    ] = Audience.USERS,
+    output_format: Annotated[
+        OutputFormat, typer.Option("--format", "-F", case_sensitive=False, help="Output format.")
+    ] = OutputFormat.MD,
+    check: Annotated[
+        bool, typer.Option("--check", "-c", help="Exit 1 when a breaking change lacks a migration note (for CI).")
+    ] = False,
+    api_diff_range: Annotated[
+        str | None, typer.Option("--api-diff", "-A", metavar="OLD..NEW", help="Only diff the public Python API.")
+    ] = None,
+    write: Annotated[
+        Path | None,
+        typer.Option(
+            "--write",
+            metavar="FILE",
+            help=f"Insert the notes into FILE below '{CHANGELOG_MARKER}' instead of printing them.",
+        ),
+    ] = None,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="With --write: regenerate an entry that already exists.")
+    ] = False,
+    max_items: Annotated[
+        int | None,
+        typer.Option(
+            "--max-items",
+            min=0,
+            help="Noise budget: maximum number of bullets (0 = unlimited).",
+            show_default=f"{DEFAULT_USER_BUDGET} for users, unlimited for maintainers",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline", envvar="GIT_CHANGELOG_OFFLINE", help="Never call `gh` for pull-request descriptions."
+        ),
+    ] = False,
+    pr_limit: Annotated[
+        int,
+        typer.Option(
+            "--pr-limit", min=0, help="Read at most this many pull-request descriptions, most important changes first."
+        ),
+    ] = DEFAULT_PR_LOOKUPS,
+    api: Annotated[bool, typer.Option("--api/--no-api", help="Include the public API diff in the notes.")] = True,
+    api_path: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--api-path",
+            metavar="PATH",
+            help="Limit the API diff to PATH, relative to the repository root (repeatable).",
+        ),
+    ] = None,
+    migration_file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--migration-file",
+            metavar="NAME",
+            help="File whose additions count as migration notes (repeatable).",
+            show_default=", ".join(DEFAULT_MIGRATION_FILES),
+        ),
+    ] = None,
+    verbose: Annotated[
+        int, typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug).")
+    ] = 0,
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version.")
+    ] = False,
+) -> None:
 
     from rich.console import Console
     from rich.text import Text
+
     del version
     configure_logging(verbose)
     try:
@@ -2117,7 +2652,16 @@ def changelog(repo: Annotated[Path, typer.Option("--repo", "-C", help="Repositor
             _run_api_diff(repo, api_diff_range, api_path or [], output_format)
             return
         rev_range = resolve_range(repo, from_ref, to_ref, unreleased=unreleased)
-        notes = build_release_notes(repo, rev_range, audience=audience, max_items=max_items, fetcher=PullRequestFetcher(repo, enabled=not offline, limit=pr_limit), api=api, api_paths=api_path or [], migration_files=migration_file or DEFAULT_MIGRATION_FILES)
+        notes = build_release_notes(
+            repo,
+            rev_range,
+            audience=audience,
+            max_items=max_items,
+            fetcher=PullRequestFetcher(repo, enabled=not offline, limit=pr_limit),
+            api=api,
+            api_paths=api_path or [],
+            migration_files=migration_file or DEFAULT_MIGRATION_FILES,
+        )
         if check:
             raise typer.Exit(_run_check(notes, output_format))
         if write is not None:

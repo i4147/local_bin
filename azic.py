@@ -228,6 +228,7 @@ class LocalImportResolver(ast.NodeTransformer):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | None:
         from loguru import logger
+
         tail: ModuleKey = tuple(node.module.split(".")) if node.module else ()
         relative = bool(node.level)
         if relative:
@@ -258,6 +259,7 @@ class LocalImportResolver(ast.NodeTransformer):
 
     def visit_Import(self, node: ast.Import) -> ast.AST | None:
         from loguru import logger
+
         kept: list[ast.alias] = []
         for alias in node.names:
             parts: ModuleKey = tuple(alias.name.split("."))
@@ -295,6 +297,7 @@ class NameRewriter(ast.NodeTransformer):
 
     def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
         from loguru import logger
+
         value = node.value
         if isinstance(value, ast.Name) and value.id in self.info.modules and isinstance(node.ctx, ast.Load):
             resolved = resolve_name(self.infos, self.info.modules[value.id], node.attr, self.final)
@@ -552,6 +555,7 @@ class LoggingTransformer(ast.NodeTransformer):
 
 def fail(msg: str) -> NoReturn:
     from loguru import logger
+
     logger.error(msg)
     raise SystemExit(msg)
 
@@ -569,6 +573,7 @@ def unique_path(path: Path) -> Path:
 
 def parse_source(src: str, filename: str) -> ast.Module:
     from loguru import logger
+
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -764,6 +769,7 @@ def module_prefix(info: ModuleInfo) -> str:
 
 def plan_renames(modules: list[ModuleInfo]) -> Renames:
     from loguru import logger
+
     groups: dict[str, list[tuple[ModuleInfo, ast.stmt]]] = {}
     taken: set[str] = set()
     for info in modules:
@@ -814,6 +820,7 @@ def resolve_name(
 
 def apply_renames(info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames) -> None:
     from loguru import logger
+
     rewrite: dict[str, str] = {}
     for node in info.tree.body:
         if isinstance(node, DEFINITION_NODES):
@@ -1021,6 +1028,7 @@ def render_module(body: list[ast.stmt]) -> str:
 
 def refactor(modules: list[ModuleInfo], output: Path, root_name: str) -> None:
     from loguru import logger
+
     started = time.perf_counter()
     logger.info("Merging {} module(s) into {}", len(modules), output)
     index: dict[ModuleKey, ModuleInfo] = {info.key: info for info in modules}
@@ -1090,6 +1098,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     from loguru import logger
+
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.merged_file is not None and args.input is not None:

@@ -17,7 +17,6 @@ import sys
 from typing import Sequence
 
 
-
 # ---------------------------------------------------------------------------
 # Exit codes
 # ---------------------------------------------------------------------------
@@ -124,12 +123,14 @@ class AnalysisResult:
 def normalize_name(name: str) -> str:
     """Normalize a distribution name per Python packaging rules."""
     from packaging.utils import canonicalize_name
+
     return canonicalize_name(name)
 
 
 def is_marker_active(marker_text: str | None) -> tuple[bool, str | None]:
     """Evaluate a marker against the current process or target subprocess."""
     from packaging.markers import Marker
+
     if marker_text is None:
         return True, None
 
@@ -146,6 +147,7 @@ def get_environment_markers(python_executable: str) -> dict[str, str]:
     interpreter.
     """
     import subprocess
+
     code = r"""
 import json
 import os
@@ -221,6 +223,7 @@ def read_installed_distributions(python_executable: str) -> dict[str, Distributi
     interpreter is queried using an argument-array subprocess.
     """
     import subprocess
+
     if python_executable == sys.executable:
         return read_installed_distributions_current()
 
@@ -321,6 +324,7 @@ print(json.dumps(records))
 def read_installed_distributions_current() -> dict[str, DistributionInfo]:
     from importlib import metadata
     from packaging.requirements import Requirement
+
     graph: dict[str, DistributionInfo] = {}
 
     for dist in metadata.distributions():
@@ -376,6 +380,7 @@ def read_installed_distributions_current() -> dict[str, DistributionInfo]:
 
 def parse_requirement_text(text: str, source: str) -> tuple[list[DirectDeclaration], list[str]]:
     from packaging.requirements import Requirement
+
     declarations: list[DirectDeclaration] = []
     warnings: list[str] = []
 
@@ -431,6 +436,7 @@ def read_requirements_txt(directory: Path) -> tuple[list[DirectDeclaration], lis
 
 def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[str]]:
     import tomllib
+
     path = directory / "pyproject.toml"
     if not path.is_file():
         return [], []

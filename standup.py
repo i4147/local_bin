@@ -119,6 +119,7 @@ def is_ignored(relative_path: str, patterns: list[str]) -> bool:
 
 def remote_info(repo_path: Path) -> tuple[str | None, str | None, str | None]:
     from urllib.parse import urlsplit
+
     remote = git_text(repo_path, "remote", "get-url", "origin")
     if not remote:
         return None, None, None
@@ -376,6 +377,7 @@ def load_state(path: Path) -> dict[str, list[str]]:
 
 def save_state(path: Path, state: dict[str, list[str]]) -> None:
     import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".standup-state-", dir=path.parent)
     try:
@@ -416,6 +418,7 @@ def render_json(sections: dict[str, list[Item]]) -> str:
 
 def main() -> int:
     import concurrent.futures
+
     parser = argparse.ArgumentParser(
         prog="standup", description="Summarize your recent work across local Git repositories."
     )

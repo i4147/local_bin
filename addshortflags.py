@@ -999,6 +999,7 @@ def _run_sequential(files: list[str], opts: ScanOptions) -> list[FileResult]:
 
 def _run_parallel(files: list[str], opts: ScanOptions, workers: int) -> list[FileResult]:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     results: list[FileResult] = []
     executor = ProcessPoolExecutor(max_workers=workers)
     try:

@@ -156,6 +156,7 @@ class ArchiveError(Exception):
 
 def _need(module_name: str, pip_name: str):
     import importlib
+
     try:
         return importlib.import_module(module_name)
     except ImportError:
@@ -231,6 +232,7 @@ def decompress(codec: str, data: Any):
 
 def tar_entries(path: str | None = None, data: Any = None):
     import tarfile
+
     try:
         if path is not None:
             tf = tarfile.open(path, "r:*")
@@ -245,6 +247,7 @@ def tar_entries(path: str | None = None, data: Any = None):
 
 def zip_entries(path: str) -> list[tuple[bool,]]:
     import zipfile
+
     with zipfile.ZipFile(path) as z:
         return [(i.filename, i.is_dir(), i.file_size) for i in z.infolist()]
 
@@ -415,6 +418,7 @@ def collect_archives(paths: list[str]) -> list[str]:
 
 def main() -> int:
     import zipfile
+
     parser = argparse.ArgumentParser(description="Show the folder tree inside an archive.")
     parser.add_argument(
         "archives", nargs="*", help="archive path(s); directories are scanned recursively (default: current directory)"

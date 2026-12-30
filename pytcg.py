@@ -58,6 +58,7 @@ LANGUAGES = {
 
 def get_clipboard():
     import subprocess
+
     try:
         result = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, check=True)
         return result.stdout
@@ -158,6 +159,7 @@ def archive_name(path):
 
 def save_atomically(path, content):
     import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
 
     temp_path = None

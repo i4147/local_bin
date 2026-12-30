@@ -330,6 +330,7 @@ def parse_int_list(value: str | Sequence[int] | None) -> frozenset[int]:
 def parse_http_date(value: str | None) -> float | None:
 
     from email.utils import parsedate_to_datetime
+
     if not value:
         return None
     try:
@@ -361,6 +362,7 @@ def format_duration(seconds: float) -> str:
 def url_host(url: str) -> str | None:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     try:
         return urlparse(url).hostname
     except ValueError:
@@ -370,6 +372,7 @@ def url_host(url: str) -> str | None:
 def url_basename(url: str) -> str:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     path = urlparse(url).path
     return unquote(path.rsplit("/", 1)[-1])
 
@@ -377,6 +380,7 @@ def url_basename(url: str) -> str:
 def sanitize_filename(name: str, *, fallback: str = "download", max_length: int = MAX_FILENAME) -> str:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     if not name:
         return fallback
     name = unquote(str(name))
@@ -402,6 +406,7 @@ def sanitize_filename(name: str, *, fallback: str = "download", max_length: int 
 def filename_from_url(url: str, *, fallback: str = "download") -> str:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     base = url_basename(url)
     if not base:
         host = url_host(url) or "download"
@@ -414,6 +419,7 @@ def filename_from_url(url: str, *, fallback: str = "download") -> str:
 def content_disposition_filename(header: str | None) -> str | None:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     if not header:
         return None
     match = re.search(r"filename\*\s*=\s*([^;]+)", header, re.IGNORECASE)
@@ -436,6 +442,7 @@ def content_disposition_filename(header: str | None) -> str | None:
 def validate_url(url: str, *, allow_extra_schemes: bool = False) -> str:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     text = (url or "").strip()
     if not text:
         msg = "empty URL"
@@ -1693,6 +1700,7 @@ def render_template(template: str, values: Mapping[str, Any]) -> str:
 def template_values(url: str, filename: str, index: int, size: int | None) -> dict[str, Any]:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     stem, dot, ext = filename.rpartition(".")
     if not dot:
         stem, ext = filename, ""
@@ -2414,6 +2422,7 @@ class Crawler:
     def _allowed(self, url: str, root_host: str | None) -> bool:
 
         from urllib.parse import unquote, urljoin, urlparse
+
         if (urlparse(url).scheme or "").lower() not in ALLOWED_SCHEMES:
             return False
         return not (root_host and (url_host(url) or "") != root_host)
@@ -2432,6 +2441,7 @@ class Crawler:
     def discover(self, seeds: Sequence[str]) -> list[str]:
 
         from urllib.parse import unquote, urljoin, urlparse
+
         if self.settings.mirror:
             self.level = max(self.level, 5)
 
@@ -2561,6 +2571,7 @@ def _config_from_argv(argv: Sequence[str]) -> Path | None:
 def _load_config(argv: Sequence[str]) -> dict[str, Any]:
 
     import tomllib
+
     path = _config_from_argv(argv)
     data: dict[str, Any] = {}
     if path is not None:
@@ -2620,6 +2631,7 @@ def _install_interrupt(flag: InterruptFlag) -> Callable[[], None]:
 def _read_input(sources: Sequence[str], input_format: str, base_url: str | None) -> list[str]:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     urls: list[str] = []
     for source in sources:
         if source == "-":
@@ -3020,6 +3032,7 @@ def main(
 ) -> None:
 
     from urllib.parse import unquote, urljoin, urlparse
+
     if version:
         typer.echo(f"wget2-single {__version__}")
         raise typer.Exit(EXIT_OK)

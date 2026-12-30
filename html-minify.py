@@ -38,6 +38,7 @@ class FileResult(NamedTuple):
 def minify_file(job: tuple[str, str]) -> FileResult:
     """Minify file."""
     import tempfile
+
     binary, filename = job
     path = Path(filename)
 
@@ -157,6 +158,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     "Run the command-line interface."
     from concurrent.futures import ProcessPoolExecutor
+
     args = parse_args()
 
     if args.workers < 1:

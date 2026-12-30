@@ -138,6 +138,7 @@ def _preset(name: str) -> set[str]:
 def _setup_logging(log_path_override: str | None = None, level: str = "DEBUG") -> None:
     """Configure loguru: a debug log file plus stderr fallback."""
     from loguru import logger
+
     logger.remove()
     if log_path_override is not None and log_path_override == "":
         logger.add(sys.stderr, level=level if level != "DEBUG" else "WARNING", format="{message}")
@@ -746,6 +747,7 @@ def _should_color(color_mode: str, is_stdout: bool) -> bool:
 
 def _load_config(path: str | None, no_config: bool) -> dict[str, Any]:
     from loguru import logger
+
     if no_config:
         return {}
     target: Path | None = None
@@ -820,6 +822,7 @@ def _env_int(name: str) -> int | None:
 def subprocess_run(cmd: list[str], **kwargs: Any) -> Any:
 
     import subprocess
+
     return subprocess.run(cmd, capture_output=True, check=False, **kwargs)
 
 
@@ -1711,6 +1714,7 @@ def emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None
 
 def _atomic_write(path: Path, data: bytes) -> None:
     import tempfile
+
     fd, tmp = tempfile.mkstemp(prefix=".pyrg_", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1924,6 +1928,7 @@ def _search_quiet(
     threads: int,
 ) -> bool:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     base_job = Job(
         path="",
         cwd=str(cwd),
@@ -2611,6 +2616,7 @@ def _pyrg_command(
     """
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from loguru import logger
+
     if version_flag:
         print(f"pyrg {__version__}")
         raise SystemExit(0)

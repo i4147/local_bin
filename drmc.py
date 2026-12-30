@@ -30,8 +30,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 
-
-
 __version__ = "3.0.0"
 
 _COOKIE_RE = re.compile(rb"coding[:=]\s*[-\w.]+")
@@ -69,19 +67,25 @@ class _CommentRemover(cst.CSTTransformer):
         if not self.strip_all:
             for row, line in enumerate(node.header[:2]):
                 comment = line.comment
-                if comment is not None and ((row == 0 and comment.value.startswith("#!")) or _COOKIE_RE.search(comment.value.encode("utf-8"))):
+                if comment is not None and (
+                    (row == 0 and comment.value.startswith("#!")) or _COOKIE_RE.search(comment.value.encode("utf-8"))
+                ):
                     self._header_comments.add(id(comment))
         return True
 
     def _keep(self, comment: cst.Comment) -> bool:
         return not self.strip_all and bool(id(comment) in self._header_comments or _DIRECTIVE_RE.match(comment.value))
 
-    def leave_EmptyLine(self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine) -> cst.EmptyLine | cst.RemovalSentinel:
+    def leave_EmptyLine(
+        self, original_node: cst.EmptyLine, updated_node: cst.EmptyLine
+    ) -> cst.EmptyLine | cst.RemovalSentinel:
         if original_node.comment is not None and not self._keep(original_node.comment):
             return cst.RemoveFromParent()
         return updated_node
 
-    def leave_TrailingWhitespace(self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace) -> cst.TrailingWhitespace:
+    def leave_TrailingWhitespace(
+        self, original_node: cst.TrailingWhitespace, updated_node: cst.TrailingWhitespace
+    ) -> cst.TrailingWhitespace:
         if original_node.comment is not None and not self._keep(original_node.comment):
             return updated_node.with_changes(comment=None, whitespace=cst.SimpleWhitespace(""))
         return updated_node
@@ -116,7 +120,12 @@ class _DocstringRemover(cst.CSTTransformer):
             return suite
         if not self._is_docstring(first.body[0]):
             return suite
-        if (len(first.body) == 1 and len(suite.body) > 1 and first.trailing_whitespace.comment is None and not (isinstance(suite.body[1], cst.SimpleStatementLine) and self._is_docstring(suite.body[1].body[0]))):
+        if (
+            len(first.body) == 1
+            and len(suite.body) > 1
+            and first.trailing_whitespace.comment is None
+            and not (isinstance(suite.body[1], cst.SimpleStatementLine) and self._is_docstring(suite.body[1].body[0]))
+        ):
             rest = list(suite.body[1:])
             next_stmt = rest[0]
             assert isinstance(next_stmt, (cst.SimpleStatementLine, cst.BaseCompoundStatement))
@@ -134,10 +143,18 @@ class _DocstringRemover(cst.CSTTransformer):
         if not self._is_docstring(first.body[0]):
             return updated_node
         if len(first.body) > 1:
-            remaining = ([cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]] if self._is_docstring(first.body[1]) else list(first.body[1:]))
+            remaining = (
+                [cst.Pass(semicolon=first.body[0].semicolon), *first.body[1:]]
+                if self._is_docstring(first.body[1])
+                else list(first.body[1:])
+            )
             replacement = first.with_changes(body=remaining)
             return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
-        next_is_string = (len(updated_node.body) > 1 and isinstance(updated_node.body[1], cst.SimpleStatementLine) and self._is_docstring(updated_node.body[1].body[0]))
+        next_is_string = (
+            len(updated_node.body) > 1
+            and isinstance(updated_node.body[1], cst.SimpleStatementLine)
+            and self._is_docstring(updated_node.body[1].body[0])
+        )
         if next_is_string:
             replacement = first.with_changes(body=[cst.Pass()])
             return updated_node.with_changes(body=[replacement, *updated_node.body[1:]])
@@ -158,7 +175,10 @@ class _BlankLineRemover(cst.CSTTransformer):
 
     def on_leave(self, original_node: cst.CSTNode, updated_node: cst.CSTNode) -> cst.CSTNode:
         if isinstance(updated_node, cst.Module):
-            return updated_node.with_changes(header=[line for line in updated_node.header if line.comment is not None], footer=[line for line in updated_node.footer if line.comment is not None])
+            return updated_node.with_changes(
+                header=[line for line in updated_node.header if line.comment is not None],
+                footer=[line for line in updated_node.footer if line.comment is not None],
+            )
         if isinstance(updated_node, cst.IndentedBlock):
             return updated_node.with_changes(footer=[line for line in updated_node.footer if line.comment is not None])
         if hasattr(updated_node, "leading_lines"):
@@ -173,7 +193,9 @@ class _BlankLineRemover(cst.CSTTransformer):
 # ---------------------------------------------------------------------------
 
 
-def _strip_source(source: str, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool, strip_all: bool) -> str:
+def _strip_source(
+    source: str, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool, strip_all: bool
+) -> str:
     ast.parse(source)  # validate input
     module = cst.parse_module(source)
     if strip_docstrings:
@@ -188,16 +210,29 @@ def _strip_source(source: str, strip_comments: bool, strip_docstrings: bool, rem
 
 
 class Stripper:
-    def __init__(self, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool = False, strip_all: bool = False) -> None:
+    def __init__(
+        self, strip_comments: bool, strip_docstrings: bool, remove_blank_lines: bool = False, strip_all: bool = False
+    ) -> None:
         self.strip_comments = strip_comments or strip_all
         self.strip_docstrings = strip_docstrings or strip_all
         self.strip_all = strip_all
         self.remove_blank_lines = remove_blank_lines
 
     def strip(self, source: str) -> str:
-        return _strip_source(source, self.strip_comments, self.strip_docstrings, self.remove_blank_lines, self.strip_all)
+        return _strip_source(
+            source, self.strip_comments, self.strip_docstrings, self.remove_blank_lines, self.strip_all
+        )
 
-    def strip_file(self, path: Path, *, dryrun: bool = False, backup: bool = False, show_diff: bool = False, preserve_mtime: bool = False, no_fsync: bool = False) -> StripFileResult:
+    def strip_file(
+        self,
+        path: Path,
+        *,
+        dryrun: bool = False,
+        backup: bool = False,
+        show_diff: bool = False,
+        preserve_mtime: bool = False,
+        no_fsync: bool = False,
+    ) -> StripFileResult:
         started = perf_counter()
         result = StripFileResult(path)
         try:
@@ -246,6 +281,7 @@ class Stripper:
     @staticmethod
     def _atomic_write(path: Path, data: bytes, original: bytes, *, no_fsync: bool = False) -> None:
         import tempfile
+
         mode = stat.S_IMODE(path.stat().st_mode)
         fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
         temp = Path(name)
@@ -273,7 +309,9 @@ class Stripper:
 
 def make_diff(before: str, after: str, name: str) -> str:
     output: list[str] = []
-    for line in difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{name}", tofile=f"b/{name}"):
+    for line in difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True), fromfile=f"a/{name}", tofile=f"b/{name}"
+    ):
         output.append(line)
         if not line.endswith("\n"):
             output.append("\n\\ No newline at end of file\n")
@@ -301,7 +339,35 @@ def create_backup(path: Path, original: bytes, *, no_fsync: bool = False) -> Pat
 # File discovery
 # ---------------------------------------------------------------------------
 
-SKIP_DIRS: frozenset[str] = frozenset({".git", ".hg", ".svn", ".bzr", ".venv", "venv", "env", ".env", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".tox", ".nox", ".ipynb_checkpoints", "build", "dist", "out", "target", ".eggs", "site-packages", ".idea", ".vscode", "htmlcov", "coverage"})
+SKIP_DIRS: frozenset[str] = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    ".bzr",
+    ".venv",
+    "venv",
+    "env",
+    ".env",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".cache",
+    ".tox",
+    ".nox",
+    ".ipynb_checkpoints",
+    "build",
+    "dist",
+    "out",
+    "target",
+    ".eggs",
+    "site-packages",
+    ".idea",
+    ".vscode",
+    "htmlcov",
+    "coverage",
+})
 
 
 def is_skip_dir(path: Path) -> bool:
@@ -320,6 +386,7 @@ class DiscoveryIssue:
 
 def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIssue] | None) -> None:
     from loguru import logger
+
     error = f"{type(exc).__name__}: {exc}"
     if issues is not None:
         issues.append(DiscoveryIssue(path, error))
@@ -333,7 +400,9 @@ def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool:
         relative = path.relative_to(root).as_posix()
     except ValueError:
         return True
-    return any(fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+    return any(
+        fnmatch.fnmatchcase(path.name, pattern) or fnmatch.fnmatchcase(relative, pattern) for pattern in patterns
+    )
 
 
 def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bool:
@@ -368,7 +437,13 @@ def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bo
     return re.fullmatch(r"(?:python|pypy)(?:[23](?:\.\d+)*)?", interpreter) is not None
 
 
-def pathlib_walk_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozenset(), excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None = None) -> Iterator[Path]:
+def pathlib_walk_files(
+    root_dir: Path,
+    *,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
+) -> Iterator[Path]:
     if has_symlink_component(root_dir) or is_skip_dir(root_dir) or root_dir.name in exclude_dirs:
         return
     pending = [root_dir]
@@ -393,13 +468,24 @@ def pathlib_walk_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozens
             record_discovery_error(directory, exc, issues)
 
 
-def iter_python_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozenset(), excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None = None) -> Iterator[Path]:
+def iter_python_files(
+    root_dir: Path,
+    *,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
+) -> Iterator[Path]:
     root_dir = root_dir.expanduser().absolute()
     if has_symlink_component(root_dir):
         return
     mode = root_dir.stat().st_mode
     if stat.S_ISREG(mode):
-        if (not is_skip_dir(root_dir.parent) and root_dir.parent.name not in exclude_dirs and not is_excluded(root_dir, root_dir.parent, excludes) and is_python_file(root_dir, issues)):
+        if (
+            not is_skip_dir(root_dir.parent)
+            and root_dir.parent.name not in exclude_dirs
+            and not is_excluded(root_dir, root_dir.parent, excludes)
+            and is_python_file(root_dir, issues)
+        ):
             yield root_dir
         return
     if not stat.S_ISDIR(mode):
@@ -412,7 +498,13 @@ def iter_python_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozense
             yield path
 
 
-def iter_input_files(inputs: Iterable[Path], *, exclude_dirs: frozenset[str] = frozenset(), excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None = None) -> Iterator[Path]:
+def iter_input_files(
+    inputs: Iterable[Path],
+    *,
+    exclude_dirs: frozenset[str] = frozenset(),
+    excludes: tuple[str, ...] = (),
+    issues: list[DiscoveryIssue] | None = None,
+) -> Iterator[Path]:
     seen: set[Path] = set()
     for input_path in inputs:
         try:
@@ -469,7 +561,14 @@ def process_file(task: Task) -> StripFileResult:
     path, options = task.path, task.options
     try:
         stripper = get_worker_stripper(options)
-        result = stripper.strip_file(path, dryrun=options.dryrun, backup=options.backup, show_diff=options.diff, preserve_mtime=options.preserve_mtime, no_fsync=options.no_fsync)
+        result = stripper.strip_file(
+            path,
+            dryrun=options.dryrun,
+            backup=options.backup,
+            show_diff=options.diff,
+            preserve_mtime=options.preserve_mtime,
+            no_fsync=options.no_fsync,
+        )
     except Exception as exc:
         result = StripFileResult(path, error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc())
     result.elapsed = perf_counter() - started
@@ -497,7 +596,9 @@ def run_tasks(tasks: list[Task], workers: int, chunksize: int | None = None) -> 
 # ---------------------------------------------------------------------------
 
 
-def format_result_line(console: Console, idx: int, total: int, fname: str, saved: int, *, is_error: bool = False) -> Text:
+def format_result_line(
+    console: Console, idx: int, total: int, fname: str, saved: int, *, is_error: bool = False
+) -> Text:
     prefix = f"[{idx}/{total}]"
     prefix_w = len(f"[{total}/{total}]")
     gap = 4
@@ -536,30 +637,88 @@ def format_result_line(console: Console, idx: int, total: int, fname: str, saved
 
 def main() -> int:
     from loguru import logger
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("inputs", nargs="*", type=Path, metavar="PATH", help="Files/directories to process (default: current directory recursively)")
+    parser.add_argument(
+        "inputs",
+        nargs="*",
+        type=Path,
+        metavar="PATH",
+        help="Files/directories to process (default: current directory recursively)",
+    )
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("-c", action="store_true", help="Strip comments; keep directives and headers")
     parser.add_argument("-d", action="store_true", help="Strip function/class docstrings; keep module docstrings")
-    parser.add_argument("-a", "--all", action="store_true", help="Strip ALL comments and docstrings, including module docs, headers and directives")
-    parser.add_argument("--remove-blank-lines", action="store_true", help="Remove blank lines outside strings (usable alone)")
-    parser.add_argument("-j", "--jobs", "--workers", dest="workers", type=int, default=4, help="Worker count (default: 4)")
+    parser.add_argument(
+        "-a",
+        "--all",
+        action="store_true",
+        help="Strip ALL comments and docstrings, including module docs, headers and directives",
+    )
+    parser.add_argument(
+        "--remove-blank-lines", action="store_true", help="Remove blank lines outside strings (usable alone)"
+    )
+    parser.add_argument(
+        "-j", "--jobs", "--workers", dest="workers", type=int, default=4, help="Worker count (default: 4)"
+    )
     parser.add_argument("--chunksize", type=int, help="Pool batch size (default: adaptive, up to 64)")
-    parser.add_argument("--exclude-dir", action="append", default=[], metavar="NAME", help="Additional directory basename to prune (repeatable)")
-    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Exclude a basename or path relative to each input directory (repeatable)")
-    parser.add_argument("--exclude-ext", action="append", default=[], metavar="EXT", help="Exclude files with the given extension (repeatable, dot optional)")
+    parser.add_argument(
+        "--exclude-dir",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Additional directory basename to prune (repeatable)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Exclude a basename or path relative to each input directory (repeatable)",
+    )
+    parser.add_argument(
+        "--exclude-ext",
+        action="append",
+        default=[],
+        metavar="EXT",
+        help="Exclude files with the given extension (repeatable, dot optional)",
+    )
     parser.add_argument("--max-size", type=int, metavar="BYTES", help="Skip files larger than BYTES bytes")
     parser.add_argument("--report-json", type=Path, metavar="PATH", help="Write an atomic machine-readable run report")
-    parser.add_argument("--error-log", type=Path, default=Path("strip_python.errors.log"), help="Error log with tracebacks (default: strip_python.errors.log; created only on error)")
+    parser.add_argument(
+        "--error-log",
+        type=Path,
+        default=Path("strip_python.errors.log"),
+        help="Error log with tracebacks (default: strip_python.errors.log; created only on error)",
+    )
     parser.add_argument("--diff", action="store_true", help="Show unified diffs; combine with --dryrun to preview only")
-    parser.add_argument("--backup", action="store_true", help="Save originals as NAME.bak; refuse to overwrite existing backups")
-    parser.add_argument("--dryrun", "--dry-run", action="store_true", help="Preview changes without writing files or backups")
-    parser.add_argument("--check", action="store_true", help="Like --dryrun, but exit status is 1 if any file would change")
-    parser.add_argument("--preserve-mtime", action="store_true", help="Restore original modification time after writing")
-    parser.add_argument("--no-fsync", action="store_true", help="Skip fsync (useful on Termux / FUSE / network filesystems)")
-    parser.add_argument("--follow-symlinks", action="store_true", help="Resolve top-level input symlinks (nested symlinks are still refused)")
+    parser.add_argument(
+        "--backup", action="store_true", help="Save originals as NAME.bak; refuse to overwrite existing backups"
+    )
+    parser.add_argument(
+        "--dryrun", "--dry-run", action="store_true", help="Preview changes without writing files or backups"
+    )
+    parser.add_argument(
+        "--check", action="store_true", help="Like --dryrun, but exit status is 1 if any file would change"
+    )
+    parser.add_argument(
+        "--preserve-mtime", action="store_true", help="Restore original modification time after writing"
+    )
+    parser.add_argument(
+        "--no-fsync", action="store_true", help="Skip fsync (useful on Termux / FUSE / network filesystems)"
+    )
+    parser.add_argument(
+        "--follow-symlinks",
+        action="store_true",
+        help="Resolve top-level input symlinks (nested symlinks are still refused)",
+    )
     parser.add_argument("--log-file", type=Path, help="Also append DEBUG-level Loguru logs to this file")
-    parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="WARNING", help="Console log level (default: WARNING)")
+    parser.add_argument(
+        "--log-level",
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        default="WARNING",
+        help="Console log level (default: WARNING)",
+    )
     args = parser.parse_intermixed_args()
 
     if args.check:
@@ -581,9 +740,24 @@ def main() -> int:
     log_format = "<level>{level: <7}</level> | {message}"
     logger.add(sys.stderr, level=args.log_level, format=log_format)
     try:
-        logger.add(args.error_log, level="ERROR", encoding="utf-8", delay=True, rotation="5 MB", retention=3, diagnose=False, format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}")
+        logger.add(
+            args.error_log,
+            level="ERROR",
+            encoding="utf-8",
+            delay=True,
+            rotation="5 MB",
+            retention=3,
+            diagnose=False,
+            format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}",
+        )
         if args.log_file is not None:
-            logger.add(args.log_file, level="DEBUG", encoding="utf-8", diagnose=False, format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}")
+            logger.add(
+                args.log_file,
+                level="DEBUG",
+                encoding="utf-8",
+                diagnose=False,
+                format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}\n{extra[traceback]}",
+            )
     except (OSError, ValueError) as exc:
         logger.exception("Cannot configure log output: {}", exc)
         return 1
@@ -616,8 +790,16 @@ def main() -> int:
                 excludes_list.append(f"*.{ext}")
         excludes = tuple(excludes_list)
 
-        paths = sorted(iter_input_files(inputs, exclude_dirs=frozenset(args.exclude_dir), excludes=excludes, issues=discovery_issues))
-        outputs = {Path(output).absolute() for output in (args.error_log, args.log_file, args.report_json) if output is not None}
+        paths = sorted(
+            iter_input_files(
+                inputs, exclude_dirs=frozenset(args.exclude_dir), excludes=excludes, issues=discovery_issues
+            )
+        )
+        outputs = {
+            Path(output).absolute()
+            for output in (args.error_log, args.log_file, args.report_json)
+            if output is not None
+        }
         paths = [path for path in paths if path not in outputs]
         if args.max_size is not None:
             filtered: list[Path] = []
@@ -636,7 +818,17 @@ def main() -> int:
         logger.exception("File discovery failed: {}", exc)
         return 1
 
-    options = FileOptions(comments=args.c, docstrings=args.d, blank_lines=args.remove_blank_lines, strip_all=args.all, dryrun=args.dryrun, backup=args.backup, diff=args.diff, preserve_mtime=args.preserve_mtime, no_fsync=args.no_fsync)
+    options = FileOptions(
+        comments=args.c,
+        docstrings=args.d,
+        blank_lines=args.remove_blank_lines,
+        strip_all=args.all,
+        dryrun=args.dryrun,
+        backup=args.backup,
+        diff=args.diff,
+        preserve_mtime=args.preserve_mtime,
+        no_fsync=args.no_fsync,
+    )
     tasks = [Task(path, options) for path in paths]
 
     if args.all:
@@ -658,7 +850,9 @@ def main() -> int:
             if result.error:
                 errors += 1
                 console.print(format_result_line(console, idx, total, result.path.name, 0, is_error=True))
-                logger.bind(traceback=result.traceback, file_path=str(result.path)).error("{}: {}", result.path.name, result.error)
+                logger.bind(traceback=result.traceback, file_path=str(result.path)).error(
+                    "{}: {}", result.path.name, result.error
+                )
             else:
                 total_saved += result.saved
                 changed += int(result.modified)
@@ -671,7 +865,22 @@ def main() -> int:
 
     if args.report_json is not None:
         try:
-            write_json_report(args.report_json, {"version": __version__, "dryrun": options.dryrun, "check": args.check, "discovered": len(paths), "processed": idx, "complete": idx == total, "changed": changed, "errors": errors, "source_bytes_reduced": total_saved, "elapsed_seconds": perf_counter() - started, "discovery_errors": [{"path": str(issue.path), "error": issue.error} for issue in discovery_issues]})
+            write_json_report(
+                args.report_json,
+                {
+                    "version": __version__,
+                    "dryrun": options.dryrun,
+                    "check": args.check,
+                    "discovered": len(paths),
+                    "processed": idx,
+                    "complete": idx == total,
+                    "changed": changed,
+                    "errors": errors,
+                    "source_bytes_reduced": total_saved,
+                    "elapsed_seconds": perf_counter() - started,
+                    "discovery_errors": [{"path": str(issue.path), "error": issue.error} for issue in discovery_issues],
+                },
+            )
         except Exception as exc:
             errors += 1
             logger.exception("Cannot write JSON report {}: {}", args.report_json, exc)
@@ -694,6 +903,7 @@ def main() -> int:
 
 def write_json_report(path: Path, report: dict[str, object]) -> None:
     import tempfile
+
     data = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
@@ -710,6 +920,7 @@ def write_json_report(path: Path, report: dict[str, object]) -> None:
 
 def entrypoint() -> int:
     from loguru import logger
+
     try:
         return main()
     except KeyboardInterrupt:

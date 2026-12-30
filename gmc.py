@@ -567,6 +567,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
     """Scan vfs directory."""
 
     import zipfile
+
     vfs = panel.vfs
     assert vfs is not None
     entries: list[FileEntry] = [FileEntry(name="..", path=vfs.archive_path, kind=FileKind.PARENT, is_dir_like=True)]
@@ -688,6 +689,7 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
     """Read vfs bytes."""
 
     import zipfile
+
     if vfs.archive_kind == "zip":
         with zipfile.ZipFile(vfs.archive_path, "r") as zf, zf.open(member_name, "r") as fp:
             return fp.read(max_bytes) if max_bytes is not None else fp.read()
@@ -707,6 +709,7 @@ def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> No
     """Extract vfs member."""
 
     import zipfile
+
     if entry.vfs_member is None:
         return
     if vfs.archive_kind == "zip":
@@ -2444,6 +2447,7 @@ class MidnightCommander:
         """Run shell command."""
 
         import subprocess
+
         stripped = cmd.strip()
         if not stripped:
             return
@@ -2476,6 +2480,7 @@ class MidnightCommander:
         """Open subshell."""
 
         import subprocess
+
         if self.config.nosubshell:
             lines = self.last_command_output.splitlines() if self.last_command_output else ["Subshell disabled (-u)."]
             modal_message(self.canvas, "Command Output", lines)

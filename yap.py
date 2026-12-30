@@ -318,6 +318,7 @@ def clean_python_code(source: str, config: Config, is_notebook_cell: bool = Fals
 
     from autoflake import fix_code
     from isort import code as isort_code
+
     if config.respect_fmt_off and _has_fmt_off(source):
         return source
     formatted = source
@@ -410,6 +411,7 @@ def clear_ipynb_output(ipynb_file_path: Path) -> None:
     """Clear ipynb output."""
 
     from subprocess import run
+
     run(
         ("jupyter", "nbconvert", "--ClearOutputPreprocessor.enabled=True", "--inplace", str(ipynb_file_path)),
         check=True,
@@ -448,6 +450,7 @@ def clean_ipynb(ipynb_file_path: Path, config: Config):
     """Clean ipynb."""
 
     from multiprocessing.dummy import Pool
+
     if config.clear_output:
         try:
             clear_ipynb_output(ipynb_file_path)
@@ -581,6 +584,7 @@ def find_config_file(start: Path) -> Path | None:
 def _git_changed_files(rev: str, root: Path) -> list[Path]:
 
     from subprocess import run
+
     try:
         result = run(
             ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", rev],
@@ -606,6 +610,7 @@ def run_doctor() -> None:
     import black as _black
     import isort as _isort
     from rich.table import Table
+
     table = Table(title="clean-py doctor")
     table.add_column("Component")
     table.add_column("Version")
@@ -624,6 +629,7 @@ def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
     """Run linters."""
 
     from subprocess import run
+
     rc = 0
     for path in paths:
         for linter in linters:
@@ -854,6 +860,7 @@ def main(
     import tempfile
     from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
     from rich.table import Table
+
     if linters is None:
         linters = []
     if exclude is None:

@@ -132,6 +132,7 @@ class CtypesVerifier:
 
     def verify_with_symbols(self, path: Path) -> tuple[bool, dict]:
         import subprocess
+
         can_load, msg = self.verify_so_file(path)
         symbol_info = {"can_load": can_load, "message": msg, "has_symbols": False, "symbol_count": 0}
         if not can_load:

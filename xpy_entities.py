@@ -522,6 +522,7 @@ def find_python_files(
 def read_zip_members(path: Path) -> Iterator[tuple[str, str]]:
 
     import zipfile
+
     try:
         with zipfile.ZipFile(path, "r") as zf:
             for info in zf.infolist():
@@ -725,6 +726,7 @@ def _filter_entities(
 def cmd_extract(args: argparse.Namespace) -> int:
 
     from concurrent.futures import ProcessPoolExecutor
+
     if args.backend not in (None, "libcst"):
         log.warning("[warn] --backend is deprecated; libcst is always used")
     roots = [p.resolve() for p in (args.paths or [Path.cwd()])]

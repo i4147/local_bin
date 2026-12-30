@@ -212,6 +212,7 @@ def choose_subtitle(subtitles: list[str]) -> str:
 def compute_subtitle_score(video_detail: dict[str, Any], subname: str, match_episode: bool = True) -> int:
     "Compute subtitle score."
     from guessit import guessit
+
     video_name: str = video_detail["title"].lower()
     season: str = str(video_detail.get("season"))
     episode: str = str(video_detail.get("episode"))
@@ -281,6 +282,7 @@ def get_file_list(data: bytes, datatype: str) -> dict[str, Any]:
     "Return file list."
     import zipfile
     import rarfile
+
     sub_buff: BytesIO = BytesIO(data)
     file_handler: Any
     if datatype == ".7z":
@@ -339,6 +341,7 @@ class P7ZIP:
 
     def namelist(self) -> list[str]:
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             file_path: str = str(Path(tmp_dir).joinpath("archive.7z"))
             with open(file_path, "wb") as f:
@@ -352,6 +355,7 @@ class P7ZIP:
 
     def read(self, name: str) -> bytes:
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             file_path: str = str(Path(tmp_dir).joinpath("archive.7z"))
             with open(file_path, "wb") as f:
@@ -377,6 +381,7 @@ class Video:
     def __init__(self, video_path: str | Path, sub_store_path: str = "", identifier: str = "") -> None:
         "Initialize the instance state from the supplied arguments."
         from guessit import guessit
+
         self.name: str
         self.type: str
         self.name, self.type = (str(Path(Path(video_path).name).with_suffix("")), Path(Path(video_path).name).suffix)
@@ -412,6 +417,7 @@ class Downloader:
     def get_keywords(cls, video: Video) -> list[str]:
         "Return keywords."
         from urllib.parse import quote, urljoin
+
         keywords: list[str] = []
         info_dict: dict[str, Any] = video.info
         title: str = info_dict["title"]
@@ -467,6 +473,7 @@ class ZimukuDownloader(Downloader):
 
         from urllib.parse import quote, urljoin
         from bs4 import BeautifulSoup, Tag
+
         def _get_archive_dowload_link(sub_page_link: str) -> str:
             r = session.get(sub_page_link)
             bs_obj = BeautifulSoup(r.text, "html.parser")
@@ -519,6 +526,7 @@ class ZimukuDownloader(Downloader):
 
     def _parse_shooter_episode_page(self, session: requests.Session, title: str, link: str) -> dict[str, Any]:
         from bs4 import BeautifulSoup, Tag
+
         sub: dict[str, Any] = {}
         r = session.get(link)
         bs_obj = BeautifulSoup(r.text, "html.parser")
@@ -553,6 +561,7 @@ class ZimukuDownloader(Downloader):
         from urllib.parse import quote, urljoin
         from bs4 import BeautifulSoup, Tag
         from guessit import guessit
+
         print("Searching ZIMUKU...", end="\r")
         keywords: list[str] = self.get_keywords(video)
         info_dict: dict[str, Any] = video.info
@@ -659,6 +668,7 @@ class ZimuzuDownloader(Downloader):
     def get_subtitles(self, video: Video, sub_num: int = 5) -> dict[str, Any]:
         "Return subtitles."
         from bs4 import BeautifulSoup, Tag
+
         print("Searching ZIMUZU...", end="\r")
         keywords: list[str] = Downloader.get_keywords(video)
         keyword: str = " ".join(keywords)
@@ -703,6 +713,7 @@ class ZimuzuDownloader(Downloader):
     ) -> tuple[str | None, bytes | None, str]:
         "Download file."
         from bs4 import BeautifulSoup, Tag
+
         s: requests.Session = requests.session()
         header: dict[str, str] = Downloader.header.copy()
         r = s.get(sub_url, headers=Downloader.header)
@@ -855,6 +866,7 @@ class GetSubtitles:
     def get_search_results(self, video: Video) -> dict[str, Any]:
         "Return search results."
         from requests import exceptions
+
         results: dict[str, Any] = OrderedDict()
         for i, downloader in enumerate(self.downloader):
             try:
@@ -992,6 +1004,7 @@ class GetSubtitles:
 
     def start(self) -> dict[str, Any]:
         import rarfile
+
         videos: list[Video] = self.get_videos(self.arg_name)
         for i, video in enumerate(videos):
             self.s_error = ""

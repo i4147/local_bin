@@ -216,6 +216,7 @@ def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]:
     """Return 0-indexed, half-open [start, end) ranges of lines *added* in
     `file` relative to `git_ref`. Returns None if git fails."""
     import subprocess
+
     try:
         result = subprocess.run(
             ["git", "diff", "--unified=0", git_ref, "--", str(file)],
@@ -374,6 +375,7 @@ BLACK_CONFIG_KEYS: set[str] = {
 def validate_config(path: Path) -> None:
     """Warn about likely typos in pyproject.toml [tool.black]."""
     import tomllib
+
     if not path.exists():
         return
     try:

@@ -401,6 +401,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     "Run the command-line interface."
     from multiprocessing import Pool
+
     parser = _build_parser()
     args: argparse.Namespace = parser.parse_args()
     archives: list[Path]

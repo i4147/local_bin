@@ -386,6 +386,7 @@ def parse_duration(value: str) -> int:
 
 def load_config(path: Path) -> dict[str, Any]:
     import tomllib
+
     try:
         config = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -501,6 +502,7 @@ def apply_config_tags(args: argparse.Namespace, config: dict[str, Any]) -> list[
 
 def command_scan(args: argparse.Namespace, root: Path) -> int:
     import statistics
+
     config = load_config(Path(args.config)) if args.config else load_config(root / ".todo-age.toml")
     tags = apply_config_tags(args, config)
     cache = load_cache(root / ".todo-age-cache.json")

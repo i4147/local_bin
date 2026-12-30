@@ -241,6 +241,7 @@ def process_chain(pid: int, limit: int = 20) -> list[dict[str, Any]]:
 
 def git_info(cwd: str | None) -> dict[str, Any] | None:
     import subprocess
+
     if not cwd:
         return None
     try:
@@ -281,6 +282,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 
 def docker_info(port: int) -> dict[str, Any]:
     from urllib.parse import quote
+
     path = os.environ.get("DOCKER_HOST", "")
     if path.startswith("unix://"):
         socket_path = path.removeprefix("unix://")
@@ -505,6 +507,7 @@ def terminate_process_group(row: dict[str, Any], timeout: float, yes: bool) -> b
 
 def main() -> int:
     import subprocess
+
     parser = argparse.ArgumentParser(prog="whyport", description="Show what owns a local port, and why.")
     parser.add_argument("port", nargs="?", type=int, help="port number (1–65535)")
     parser.add_argument("--all", action="store_true", help="show all listening/bound ports")

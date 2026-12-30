@@ -79,7 +79,6 @@ import time
 from typing import TYPE_CHECKING, Any, TypeVar
 
 
-
 _T = TypeVar("_T")
 _R = TypeVar("_R")
 
@@ -195,6 +194,7 @@ LOG = logger
 def _try_import(name: str) -> ModuleType | None:
     """Import *name* and return the module, or ``None`` when unavailable."""
     import importlib
+
     try:
         return importlib.import_module(name)
     except Exception:  # pragma: no cover - depends on environment
@@ -491,6 +491,7 @@ def _excluded(path: Path, root: Path, exclude: Sequence[str]) -> bool:
 def _run_jobs(job: Callable[[_T], _R], items: Sequence[_T], workers: int) -> list[_R]:
     """Map *job* over *items*, in-process when a single worker is enough."""
     from concurrent.futures import ProcessPoolExecutor
+
     if not items:
         return []
     if workers <= 1 or len(items) == 1:
@@ -626,6 +627,7 @@ def compress_bytes_lzma(
     container: ``[4B chunk count][8B length + chunk]...`` (all big-endian).
     """
     from concurrent.futures import ProcessPoolExecutor
+
     if len(data) < LZMA_CHUNK_THRESHOLD:
         return _lzma_alone_chunk((data, preset, extreme))
     chunks = [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]
@@ -1296,6 +1298,7 @@ def _rich_report(results: Sequence[FileResult], root: Path, *, mode: str, elapse
     from rich.panel import Panel
     from rich.table import Table
     from rich.text import Text
+
     rich = _try_import("rich")
     assert rich is not None
 

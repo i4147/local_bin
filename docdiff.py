@@ -679,6 +679,7 @@ def render_markdown(changes: list[Change]) -> str:
 def git(*args: str) -> str:
 
     import subprocess
+
     result = subprocess.run(["git", *args], check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return result.stdout
 
@@ -709,6 +710,7 @@ def check_cli_commands(changes: list[Change], cli: str) -> list[dict[str, str]]:
     """Best-effort check of changed shell commands against CLI help output."""
 
     import subprocess
+
     try:
         result = subprocess.run(
             [cli, "--help"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10
@@ -760,6 +762,7 @@ def _pair_markdown_dirs(old_root: Path, new_root: Path) -> list:
 def main(argv: list[str] | None = None) -> int:
 
     import subprocess
+
     parser = argparse.ArgumentParser(
         prog="doc-diff", description="Compare Markdown instructions, not just Markdown lines."
     )

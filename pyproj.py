@@ -327,6 +327,7 @@ class ProjectConfig:
 
 def run(cmd: list[str], cwd: Path, *, quiet: bool = False) -> None:
     import subprocess
+
     if not quiet:
         print(f"$ {' '.join(cmd)}")
     subprocess.run(cmd, cwd=cwd, check=True)
@@ -334,6 +335,7 @@ def run(cmd: list[str], cwd: Path, *, quiet: bool = False) -> None:
 
 def git_quiet(cmd: list[str], cwd: Path) -> str:
     import subprocess
+
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -923,6 +925,7 @@ def check_pypi_availability(name: str) -> bool:
 def check_git_clean(cwd: Path) -> None:
     "Check git clean."
     import subprocess
+
     try:
         out = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=cwd, capture_output=True, text=True)
     except FileNotFoundError:
@@ -969,6 +972,7 @@ def scaffold_project(cfg: ProjectConfig, *, force: bool, dry_run: bool, quiet: b
 
 def git_init_and_push(cfg: ProjectConfig, root: Path, remote_url: str, quiet: bool) -> None:
     import subprocess
+
     if cfg.git_user_name:
         run(["git", "config", "user.name", cfg.git_user_name], cwd=root, quiet=quiet)
     if cfg.git_user_email:
@@ -1038,6 +1042,7 @@ def replace_content(root: Path, old: str, new: str) -> list[Path]:
 
 def do_rename(args: argparse.Namespace) -> int:
     import tomllib
+
     if args.pkgname:
         root = Path.cwd() / args.pkgname
         if not root.is_dir():
@@ -1161,6 +1166,7 @@ CONFIG_KEYS: Final[dict[str, Any]] = {
 def load_config_file(path: Path, profile: str | None) -> dict[str, Any]:
     "Load config file."
     import tomllib
+
     if not path.exists():
         return {}
     with path.open("rb") as f:
@@ -1379,6 +1385,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
     from dotenv import load_dotenv
+
     args: argparse.Namespace = parse_args(argv if argv is not None else sys.argv[1:])
 
     if args.no_dotenv:

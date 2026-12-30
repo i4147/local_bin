@@ -273,6 +273,7 @@ _TSPACK_NAMES: dict[str, str] = {
 def load_language(ext: str) -> Any:
 
     import importlib
+
     if ext not in _EXTENSION_TO_MODULE:
         raise UnsupportedExtensionError(ext)
     tspack_name = _TSPACK_NAMES.get(ext)
@@ -293,6 +294,7 @@ def load_language(ext: str) -> Any:
 def parse(source: str, language: Any) -> Any:
 
     from tree_sitter import Language, Parser
+
     if not isinstance(language, Language):
         language = Language(language)
     parser = Parser(language)
@@ -577,6 +579,7 @@ def _process_files_parallel(
 ) -> list[FileResult]:
 
     from concurrent.futures import ThreadPoolExecutor
+
     unique_files = list(dict.fromkeys(files))
     if not unique_files:
         return []

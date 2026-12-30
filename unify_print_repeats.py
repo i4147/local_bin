@@ -349,6 +349,7 @@ def process_files(
     """Process files in parallel. Returns (reports_with_matches, errors)."""
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
+
     reports: list[FileReport] = []
     errors: list[FileReport] = []
 

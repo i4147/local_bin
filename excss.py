@@ -554,6 +554,7 @@ class Fetcher:
     def __init__(self, opts: Options) -> None:
         """Initialize the instance state from the supplied arguments."""
         import http.cookiejar as _cj
+
         self.opts = opts
         self._ssl_ctx: ssl.SSLContext | None = None
         if opts.insecure:
@@ -1212,6 +1213,7 @@ class PageProcessor:
         self, refs: list[Ref], html_path: Path, page_dir: Path, edits: list[Edit], result: PageResult
     ) -> None:
         import concurrent.futures
+
         fetcher = self.fetcher
         assert fetcher is not None
         referer = html_path.as_uri() if self.opts.referer_from_page and html_path.is_absolute() else None
@@ -1539,6 +1541,7 @@ def write_checksums(assets_dir: Path) -> None:
 
 def zip_assets(assets_dir: Path) -> None:
     import zipfile
+
     zpath = assets_dir.with_suffix(".zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for p in _scandir_glob(assets_dir, "*", recursive=True):

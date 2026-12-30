@@ -52,10 +52,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
 
-
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "1.0.0"
 
@@ -85,7 +87,13 @@ class Stats:
         self.blanks += other.blanks
 
     def as_dict(self) -> dict[str, int]:
-        return {"blanks": self.blanks, "code": self.code, "comments": self.comments, "files": self.files, "lines": self.lines}
+        return {
+            "blanks": self.blanks,
+            "code": self.code,
+            "comments": self.comments,
+            "files": self.files,
+            "lines": self.lines,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,22 +360,227 @@ def _b(start: str, end: str, *, at_line_start: bool = False) -> Block:
     return Block(start, end, at_line_start)
 
 
-def _q(start: str, end: str | None = None, *, raw: bool = False, doubled: bool = False, multiline: bool = False, esc: str = "\\") -> Quote:
+def _q(
+    start: str,
+    end: str | None = None,
+    *,
+    raw: bool = False,
+    doubled: bool = False,
+    multiline: bool = False,
+    esc: str = "\\",
+) -> Quote:
     return Quote(start, end if end is not None else start, raw, doubled, multiline, esc)
 
 
 _C_LIKE = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'")))
-_PY_LIKE = Syntax(line_comment=("#",), quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'")), prefix_chars="rRbBuUfF", raw_indicator="rR")
-_JS_LIKE = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q("`", multiline=True), _q('"'), _q("'")))
+_PY_LIKE = Syntax(
+    line_comment=("#",),
+    quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'")),
+    prefix_chars="rRbBuUfF",
+    raw_indicator="rR",
+)
+_JS_LIKE = Syntax(
+    line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q("`", multiline=True), _q('"'), _q("'"))
+)
 _SHELL_LIKE = Syntax(line_comment=("#",), quotes=(_q("'", raw=True), _q('"')))
 _LISP_LIKE = Syntax(line_comment=(";",))
 _CSS_LIKE = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'")))
 _MARKUP = Syntax(block_comment=(_b("<!--", "-->"),))
 _GNULIKE = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),))
 _GNULIKE_Q = Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'")))
-_PERL_POD = tuple(_b(t, "=cut", at_line_start=True) for t in ("=pod", "=head1", "=head2", "=head3", "=head4", "=over", "=item", "=back", "=begin", "=for", "=encoding"))
+_PERL_POD = tuple(
+    _b(t, "=cut", at_line_start=True)
+    for t in ("=pod", "=head1", "=head2", "=head3", "=head4", "=over", "=item", "=back", "=begin", "=for", "=encoding")
+)
 
-LANGUAGES: dict[LanguageName, Syntax] = {"Ada": Syntax(line_comment=("--",)), "Assembly": Syntax(line_comment=(";", "#")), "Awk": Syntax(line_comment=("#",), quotes=(_q('"'),)), "BASH": _SHELL_LIKE, "Bazel": _PY_LIKE, "Batch": Syntax(line_comment=("REM", "rem", "Rem", "::")), "C": _C_LIKE, "C Header": _C_LIKE, "C++": _C_LIKE, "C#": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('@"', '"', raw=True, doubled=True, multiline=True), _q('"'), _q("'"))), "CMake": Syntax(line_comment=("#",), block_comment=(_b("#[[", "]]"),)), "Clojure": _LISP_LIKE, "CoffeeScript": Syntax(line_comment=("#",), block_comment=(_b("###", "###"),), quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'"))), "Common Lisp": _LISP_LIKE, "Crystal": Syntax(line_comment=("#",), block_comment=(_b("=begin", "=end", at_line_start=True),), quotes=(_q('"', multiline=True), _q("'"))), "CSS": Syntax(block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'"))), "D": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"), _b("/+", "+/")), nested=True, quotes=(_q("`", raw=True, multiline=True), _q('"', multiline=True), _q("'"))), "Dart": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), nested=True, quotes=(_q("'''", multiline=True, raw=True), _q('"""', multiline=True, raw=True), _q("'", multiline=True), _q('"', multiline=True)), prefix_chars="rR", raw_indicator="r"), "Dockerfile": Syntax(line_comment=("#",)), "Elixir": Syntax(line_comment=("#",), quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'"))), "Elm": Syntax(line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"', multiline=True),)), "Emacs Lisp": _LISP_LIKE, "Erlang": Syntax(line_comment=("%",), quotes=(_q('"'),)), "F#": Syntax(line_comment=("//",), block_comment=(_b("(*", "*)"),), nested=True, quotes=(_q('"""', multiline=True, raw=True), _q('"'))), "Fortran": Syntax(line_comment=("!",)), "GAS": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),)), "Go": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q("`", raw=True, multiline=True), _q('"'), _q("'"))), "GraphQL": Syntax(line_comment=("#",), quotes=(_q('"""', multiline=True), _q('"'))), "Groovy": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), nested=True, quotes=(_q("'''", multiline=True, raw=True), _q('"""', multiline=True, raw=True), _q("'"), _q('"'))), "HCL": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)), "HTML": _MARKUP, "Haskell": Syntax(line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"'), _q("'"))), "INI": Syntax(line_comment=(";", "#")), "Ignore": Syntax(line_comment=("#",)), "Java": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"""', multiline=True), _q('"'), _q("'"))), "JavaScript": _JS_LIKE, "JSON": Syntax(), "JSONC": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)), "JSX": _JS_LIKE, "Julia": Syntax(line_comment=("#",), block_comment=(_b("#=", "=#"),), nested=True, quotes=(_q('"""', multiline=True), _q('"'), _q("`"), _q("'"))), "Kotlin": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), nested=True, quotes=(_q('"""', multiline=True, raw=True), _q('"'), _q("'"))), "LESS": _CSS_LIKE, "Lua": Syntax(line_comment=("--",), block_comment=(_b("--[[", "]]"),), quotes=(_q("[[", "]]", raw=True, multiline=True), _q('"'), _q("'"))), "Makefile": Syntax(line_comment=("#",)), "Markdown": _MARKUP, "Meson": _PY_LIKE, "Mojo": _PY_LIKE, "Nim": Syntax(line_comment=("#",), block_comment=(_b("#[", "]#"),), nested=True, quotes=(_q('"""', multiline=True, raw=True), _q('"'))), "Nix": Syntax(line_comment=("#",), block_comment=(_b("/*", "*/"),), quotes=(_q("''", multiline=True, raw=True), _q('"', multiline=True))), "OCaml": Syntax(block_comment=(_b("(*", "*)"),), nested=True, quotes=(_q('"'),)), "Objective-C": _C_LIKE, "Objective-C++": _C_LIKE, "Pascal": Syntax(line_comment=("//",), block_comment=(_b("{", "}"), _b("(*", "*)"))), "Perl": Syntax(line_comment=("#",), block_comment=_PERL_POD, quotes=(_q('"'), _q("'"))), "PHP": Syntax(line_comment=("//", "#"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'"))), "Plain Text": Syntax(), "PowerShell": Syntax(line_comment=("#",), block_comment=(_b("<#", "#>"),), quotes=(_q('"', esc="`"), _q("'", raw=True))), "Protobuf": _GNULIKE_Q, "Python": _PY_LIKE, "R": Syntax(line_comment=("#",), quotes=(_q('"'), _q("'"))), "Racket": _LISP_LIKE, "ReStructuredText": Syntax(), "Ruby": Syntax(line_comment=("#",), block_comment=(_b("=begin", "=end", at_line_start=True),), quotes=(_q('"', multiline=True), _q("'"))), "Rust": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), nested=True, quotes=(_q('r###"', '"###', raw=True), _q('r##"', '"##', raw=True), _q('r#"', '"#', raw=True), _q('"', multiline=True), _q("'")), prefix_chars="rb", raw_indicator="r"), "SQL": Syntax(line_comment=("--",), block_comment=(_b("/*", "*/"),), quotes=(_q("'"), _q('"'))), "Sass": _CSS_LIKE, "SCSS": _CSS_LIKE, "Scheme": _LISP_LIKE, "Shell": _SHELL_LIKE, "Solidity": _GNULIKE_Q, "Svelte": Syntax(line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))), "Swift": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), nested=True, quotes=(_q('"""', multiline=True), _q('"'), _q("'"))), "SystemVerilog": _GNULIKE, "Tcl": Syntax(line_comment=("#",), quotes=(_q('"'),)), "Terraform": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)), "TOML": Syntax(line_comment=("#",), quotes=(_q('"""', multiline=True), _q("'''", multiline=True, raw=True), _q('"'), _q("'", raw=True))), "TSX": _JS_LIKE, "TypeScript": _JS_LIKE, "Verilog": _GNULIKE, "VHDL": Syntax(line_comment=("--",)), "Vim Script": Syntax(line_comment=('"',)), "Vue": Syntax(line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))), "XML": _MARKUP, "YAML": Syntax(line_comment=("#",), quotes=(_q("'", raw=True), _q('"'))), "Zig": Syntax(line_comment=("//",))}
+LANGUAGES: dict[LanguageName, Syntax] = {
+    "Ada": Syntax(line_comment=("--",)),
+    "Assembly": Syntax(line_comment=(";", "#")),
+    "Awk": Syntax(line_comment=("#",), quotes=(_q('"'),)),
+    "BASH": _SHELL_LIKE,
+    "Bazel": _PY_LIKE,
+    "Batch": Syntax(line_comment=("REM", "rem", "Rem", "::")),
+    "C": _C_LIKE,
+    "C Header": _C_LIKE,
+    "C++": _C_LIKE,
+    "C#": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        quotes=(_q('@"', '"', raw=True, doubled=True, multiline=True), _q('"'), _q("'")),
+    ),
+    "CMake": Syntax(line_comment=("#",), block_comment=(_b("#[[", "]]"),)),
+    "Clojure": _LISP_LIKE,
+    "CoffeeScript": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("###", "###"),),
+        quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'")),
+    ),
+    "Common Lisp": _LISP_LIKE,
+    "Crystal": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("=begin", "=end", at_line_start=True),),
+        quotes=(_q('"', multiline=True), _q("'")),
+    ),
+    "CSS": Syntax(block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'"))),
+    "D": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"), _b("/+", "+/")),
+        nested=True,
+        quotes=(_q("`", raw=True, multiline=True), _q('"', multiline=True), _q("'")),
+    ),
+    "Dart": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        nested=True,
+        quotes=(
+            _q("'''", multiline=True, raw=True),
+            _q('"""', multiline=True, raw=True),
+            _q("'", multiline=True),
+            _q('"', multiline=True),
+        ),
+        prefix_chars="rR",
+        raw_indicator="r",
+    ),
+    "Dockerfile": Syntax(line_comment=("#",)),
+    "Elixir": Syntax(
+        line_comment=("#",), quotes=(_q('"""', multiline=True), _q("'''", multiline=True), _q('"'), _q("'"))
+    ),
+    "Elm": Syntax(
+        line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"', multiline=True),)
+    ),
+    "Emacs Lisp": _LISP_LIKE,
+    "Erlang": Syntax(line_comment=("%",), quotes=(_q('"'),)),
+    "F#": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("(*", "*)"),),
+        nested=True,
+        quotes=(_q('"""', multiline=True, raw=True), _q('"')),
+    ),
+    "Fortran": Syntax(line_comment=("!",)),
+    "GAS": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),)),
+    "Go": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        quotes=(_q("`", raw=True, multiline=True), _q('"'), _q("'")),
+    ),
+    "GraphQL": Syntax(line_comment=("#",), quotes=(_q('"""', multiline=True), _q('"'))),
+    "Groovy": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        nested=True,
+        quotes=(_q("'''", multiline=True, raw=True), _q('"""', multiline=True, raw=True), _q("'"), _q('"')),
+    ),
+    "HCL": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)),
+    "HTML": _MARKUP,
+    "Haskell": Syntax(line_comment=("--",), block_comment=(_b("{-", "-}"),), nested=True, quotes=(_q('"'), _q("'"))),
+    "INI": Syntax(line_comment=(";", "#")),
+    "Ignore": Syntax(line_comment=("#",)),
+    "Java": Syntax(
+        line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"""', multiline=True), _q('"'), _q("'"))
+    ),
+    "JavaScript": _JS_LIKE,
+    "JSON": Syntax(),
+    "JSONC": Syntax(line_comment=("//",), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)),
+    "JSX": _JS_LIKE,
+    "Julia": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("#=", "=#"),),
+        nested=True,
+        quotes=(_q('"""', multiline=True), _q('"'), _q("`"), _q("'")),
+    ),
+    "Kotlin": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        nested=True,
+        quotes=(_q('"""', multiline=True, raw=True), _q('"'), _q("'")),
+    ),
+    "LESS": _CSS_LIKE,
+    "Lua": Syntax(
+        line_comment=("--",),
+        block_comment=(_b("--[[", "]]"),),
+        quotes=(_q("[[", "]]", raw=True, multiline=True), _q('"'), _q("'")),
+    ),
+    "Makefile": Syntax(line_comment=("#",)),
+    "Markdown": _MARKUP,
+    "Meson": _PY_LIKE,
+    "Mojo": _PY_LIKE,
+    "Nim": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("#[", "]#"),),
+        nested=True,
+        quotes=(_q('"""', multiline=True, raw=True), _q('"')),
+    ),
+    "Nix": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("/*", "*/"),),
+        quotes=(_q("''", multiline=True, raw=True), _q('"', multiline=True)),
+    ),
+    "OCaml": Syntax(block_comment=(_b("(*", "*)"),), nested=True, quotes=(_q('"'),)),
+    "Objective-C": _C_LIKE,
+    "Objective-C++": _C_LIKE,
+    "Pascal": Syntax(line_comment=("//",), block_comment=(_b("{", "}"), _b("(*", "*)"))),
+    "Perl": Syntax(line_comment=("#",), block_comment=_PERL_POD, quotes=(_q('"'), _q("'"))),
+    "PHP": Syntax(line_comment=("//", "#"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'), _q("'"))),
+    "Plain Text": Syntax(),
+    "PowerShell": Syntax(
+        line_comment=("#",), block_comment=(_b("<#", "#>"),), quotes=(_q('"', esc="`"), _q("'", raw=True))
+    ),
+    "Protobuf": _GNULIKE_Q,
+    "Python": _PY_LIKE,
+    "R": Syntax(line_comment=("#",), quotes=(_q('"'), _q("'"))),
+    "Racket": _LISP_LIKE,
+    "ReStructuredText": Syntax(),
+    "Ruby": Syntax(
+        line_comment=("#",),
+        block_comment=(_b("=begin", "=end", at_line_start=True),),
+        quotes=(_q('"', multiline=True), _q("'")),
+    ),
+    "Rust": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        nested=True,
+        quotes=(
+            _q('r###"', '"###', raw=True),
+            _q('r##"', '"##', raw=True),
+            _q('r#"', '"#', raw=True),
+            _q('"', multiline=True),
+            _q("'"),
+        ),
+        prefix_chars="rb",
+        raw_indicator="r",
+    ),
+    "SQL": Syntax(line_comment=("--",), block_comment=(_b("/*", "*/"),), quotes=(_q("'"), _q('"'))),
+    "Sass": _CSS_LIKE,
+    "SCSS": _CSS_LIKE,
+    "Scheme": _LISP_LIKE,
+    "Shell": _SHELL_LIKE,
+    "Solidity": _GNULIKE_Q,
+    "Svelte": Syntax(
+        line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))
+    ),
+    "Swift": Syntax(
+        line_comment=("//",),
+        block_comment=(_b("/*", "*/"),),
+        nested=True,
+        quotes=(_q('"""', multiline=True), _q('"'), _q("'")),
+    ),
+    "SystemVerilog": _GNULIKE,
+    "Tcl": Syntax(line_comment=("#",), quotes=(_q('"'),)),
+    "Terraform": Syntax(line_comment=("#", "//"), block_comment=(_b("/*", "*/"),), quotes=(_q('"'),)),
+    "TOML": Syntax(
+        line_comment=("#",),
+        quotes=(_q('"""', multiline=True), _q("'''", multiline=True, raw=True), _q('"'), _q("'", raw=True)),
+    ),
+    "TSX": _JS_LIKE,
+    "TypeScript": _JS_LIKE,
+    "Verilog": _GNULIKE,
+    "VHDL": Syntax(line_comment=("--",)),
+    "Vim Script": Syntax(line_comment=('"',)),
+    "Vue": Syntax(line_comment=("//",), block_comment=(_b("<!--", "-->"), _b("/*", "*/")), quotes=(_q('"'), _q("'"))),
+    "XML": _MARKUP,
+    "YAML": Syntax(line_comment=("#",), quotes=(_q("'", raw=True), _q('"'))),
+    "Zig": Syntax(line_comment=("//",)),
+}
 
 EXTENSIONS: dict[str, LanguageName] = {}
 
@@ -463,14 +676,57 @@ _ext("Zig", "zig")
 
 # Exact filenames (lowercased) -> language; checked before the extension so
 # that e.g. CMakeLists.txt is CMake, not Plain Text.
-FILENAMES: dict[str, LanguageName] = {"cmakelists.txt": "CMake", "dockerfile": "Dockerfile", "gnumakefile": "Makefile", "makefile": "Makefile", "meson.build": "Meson", "rakefile": "Ruby", "gemfile": "Ruby", "pkgbuild": "Shell", "jenkinsfile": "Groovy", "cargo.lock": "TOML", "poetry.lock": "TOML", "_vimrc": "Vim Script", ".bashrc": "BASH", ".bash_profile": "BASH", ".zshrc": "Shell", ".zshenv": "Shell", ".zprofile": "Shell", ".profile": "Shell", ".kshrc": "Shell", ".gitignore": "Ignore", ".gitattributes": "Ignore", ".gitmodules": "Ignore", ".clang-format": "YAML", ".babelrc": "JSONC", ".eslintrc": "JSONC", ".editorconfig": "INI"}
+FILENAMES: dict[str, LanguageName] = {
+    "cmakelists.txt": "CMake",
+    "dockerfile": "Dockerfile",
+    "gnumakefile": "Makefile",
+    "makefile": "Makefile",
+    "meson.build": "Meson",
+    "rakefile": "Ruby",
+    "gemfile": "Ruby",
+    "pkgbuild": "Shell",
+    "jenkinsfile": "Groovy",
+    "cargo.lock": "TOML",
+    "poetry.lock": "TOML",
+    "_vimrc": "Vim Script",
+    ".bashrc": "BASH",
+    ".bash_profile": "BASH",
+    ".zshrc": "Shell",
+    ".zshenv": "Shell",
+    ".zprofile": "Shell",
+    ".profile": "Shell",
+    ".kshrc": "Shell",
+    ".gitignore": "Ignore",
+    ".gitattributes": "Ignore",
+    ".gitmodules": "Ignore",
+    ".clang-format": "YAML",
+    ".babelrc": "JSONC",
+    ".eslintrc": "JSONC",
+    ".editorconfig": "INI",
+}
 
 # Filename prefixes (lowercased) -> language (Dockerfile.prod, Jenkinsfile.ci).
 FILENAME_PREFIXES: tuple[tuple[str, LanguageName], ...] = (("dockerfile", "Dockerfile"), ("jenkinsfile", "Groovy"))
 
 # Shebang substrings for extensionless scripts; order matters ("pwsh" and
 # "bash" must be tested before "sh", since they contain it).
-_SHEBANG_INTERPRETERS: tuple[tuple[str, LanguageName], ...] = (("python", "Python"), ("perl", "Perl"), ("ruby", "Ruby"), ("node", "JavaScript"), ("awk", "Awk"), ("lua", "Lua"), ("php", "PHP"), ("rscript", "R"), ("pwsh", "PowerShell"), ("powershell", "PowerShell"), ("fish", "Shell"), ("bash", "BASH"), ("zsh", "Shell"), ("ksh", "Shell"), ("sh", "Shell"))
+_SHEBANG_INTERPRETERS: tuple[tuple[str, LanguageName], ...] = (
+    ("python", "Python"),
+    ("perl", "Perl"),
+    ("ruby", "Ruby"),
+    ("node", "JavaScript"),
+    ("awk", "Awk"),
+    ("lua", "Lua"),
+    ("php", "PHP"),
+    ("rscript", "R"),
+    ("pwsh", "PowerShell"),
+    ("powershell", "PowerShell"),
+    ("fish", "Shell"),
+    ("bash", "BASH"),
+    ("zsh", "Shell"),
+    ("ksh", "Shell"),
+    ("sh", "Shell"),
+)
 
 # --------------------------------------------------------------------------- #
 # File reading and language detection
@@ -762,6 +1018,7 @@ def iter_input_files(opts: Options, exclude: ExcludePatterns | None) -> Iterator
 
 def _run_jobs(tasks: list[tuple[str, str]], opts: Options) -> list[tuple[str, str, Stats | None]]:
     from concurrent.futures import ProcessPoolExecutor
+
     if opts.jobs > 1 and len(tasks) >= 32:
         try:
             with ProcessPoolExecutor(max_workers=opts.jobs) as pool:
@@ -835,7 +1092,11 @@ def render_terminal(results: dict[str, Stats], reports: dict[str, list[tuple[str
     path_w = columns - 54
     bar = "=" * columns
     dash = "-" * columns
-    out: list[str] = [bar, f" {'Language':<{hdr_lang}} {'Files':>12} {'Lines':>12} {'Code':>12} {'Comments':>12} {'Blanks':>12}", bar]
+    out: list[str] = [
+        bar,
+        f" {'Language':<{hdr_lang}} {'Files':>12} {'Lines':>12} {'Code':>12} {'Comments':>12} {'Blanks':>12}",
+        bar,
+    ]
 
     def row(name: str, st: Stats) -> str:
         if len(name) > row_lang:  # truncate long names, tokei-style
@@ -931,20 +1192,79 @@ examples:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build arg parser."""
-    parser = argparse.ArgumentParser(description="tokei.py -- a single-file Python reimplementation of tokei (https://github.com/XAMPPRocky/tokei). Counts files, lines, code, comments and blanks, grouped by language.")
-    parser.add_argument("input", nargs="*", type=Path, metavar="PATH", help="file or directory to count (default: current directory)")
-    parser.add_argument("-f", "--files", action="store_true", default=False, help="print statistics for individual files")
-    parser.add_argument("-t", "--type", action="append", default=[], metavar="LANG", help="filter output by language type, comma separated (e.g. -t=Rust,Markdown)")
-    parser.add_argument("-e", "--exclude", action="append", default=[], metavar="PATTERN", help="ignore all files and directories matching PATTERN (gitignore semantics)")
+    parser = argparse.ArgumentParser(
+        description="tokei.py -- a single-file Python reimplementation of tokei (https://github.com/XAMPPRocky/tokei). Counts files, lines, code, comments and blanks, grouped by language."
+    )
+    parser.add_argument(
+        "input", nargs="*", type=Path, metavar="PATH", help="file or directory to count (default: current directory)"
+    )
+    parser.add_argument(
+        "-f", "--files", action="store_true", default=False, help="print statistics for individual files"
+    )
+    parser.add_argument(
+        "-t",
+        "--type",
+        action="append",
+        default=[],
+        metavar="LANG",
+        help="filter output by language type, comma separated (e.g. -t=Rust,Markdown)",
+    )
+    parser.add_argument(
+        "-e",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help="ignore all files and directories matching PATTERN (gitignore semantics)",
+    )
     parser.add_argument("--hidden", action="store_true", default=False, help="count hidden files")
-    parser.add_argument("--no-ignore", action="store_true", default=False, help="don't respect ignore files (.gitignore, .ignore, .tokeignore)")
-    parser.add_argument("-s", "--sort", choices=["files", "lines", "blanks", "code", "comments"], default=None, help="sort languages by column (default: alphabetical)")
-    parser.add_argument("-o", "--output", choices=["terminal", "json", "yaml", "toml", "csv"], default="terminal", help="output format (default: terminal)")
-    parser.add_argument("-c", "--columns", type=int, default=None, metavar="N", help="strict column width for terminal output")
-    parser.add_argument("-j", "--jobs", type=int, default=None, metavar="N", help="worker processes for counting (default: auto on big inputs)")
-    parser.add_argument("-l", "--languages", action="store_true", default=False, help="print the supported languages and their extensions")
-    parser.add_argument("-v", "--verbose", action="store_true", default=False, help="list files whose type could not be recognized")
-    parser.add_argument("--version", action="version", version=f"tokei.py {__version__} (single-file Python tokei)", help="show program's version number and exit")
+    parser.add_argument(
+        "--no-ignore",
+        action="store_true",
+        default=False,
+        help="don't respect ignore files (.gitignore, .ignore, .tokeignore)",
+    )
+    parser.add_argument(
+        "-s",
+        "--sort",
+        choices=["files", "lines", "blanks", "code", "comments"],
+        default=None,
+        help="sort languages by column (default: alphabetical)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        choices=["terminal", "json", "yaml", "toml", "csv"],
+        default="terminal",
+        help="output format (default: terminal)",
+    )
+    parser.add_argument(
+        "-c", "--columns", type=int, default=None, metavar="N", help="strict column width for terminal output"
+    )
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=None,
+        metavar="N",
+        help="worker processes for counting (default: auto on big inputs)",
+    )
+    parser.add_argument(
+        "-l",
+        "--languages",
+        action="store_true",
+        default=False,
+        help="print the supported languages and their extensions",
+    )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", default=False, help="list files whose type could not be recognized"
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"tokei.py {__version__} (single-file Python tokei)",
+        help="show program's version number and exit",
+    )
     return parser
 
 
@@ -999,7 +1319,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     jobs = args.jobs if args.jobs is not None else min(32, os.cpu_count() or 1)
-    opts = Options(paths=paths, files=args.files, types=_canonical_types(args.type, ap), exclude=list(args.exclude), hidden=args.hidden, no_ignore=args.no_ignore, sort=args.sort, output=args.output, columns=args.columns, jobs=max(jobs, 1), verbose=args.verbose)
+    opts = Options(
+        paths=paths,
+        files=args.files,
+        types=_canonical_types(args.type, ap),
+        exclude=list(args.exclude),
+        hidden=args.hidden,
+        no_ignore=args.no_ignore,
+        sort=args.sort,
+        output=args.output,
+        columns=args.columns,
+        jobs=max(jobs, 1),
+        verbose=args.verbose,
+    )
 
     results, reports, unknown = gather(opts)
 
@@ -1007,7 +1339,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.verbose:
             print(f"warn: unknown file type: {u}", file=sys.stderr)
     if unknown and not args.verbose:
-        print(f"warn: {len(unknown)} file(s) with unrecognized types were skipped (use --verbose to list them)", file=sys.stderr)
+        print(
+            f"warn: {len(unknown)} file(s) with unrecognized types were skipped (use --verbose to list them)",
+            file=sys.stderr,
+        )
 
     match opts.output:
         case "json":

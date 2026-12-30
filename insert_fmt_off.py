@@ -293,6 +293,7 @@ def colorize(diff_text: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from importlib.metadata import version as pkg_version
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "paths",

@@ -469,6 +469,7 @@ def collect_log_files(raw):
 def main(argv: list[str] | None = None) -> int:
 
     import concurrent.futures
+
     parser = argparse.ArgumentParser(prog="logslice", description="Cut a time window out of timestamped log files.")
     parser.add_argument("files", nargs="*", help="log files to read (default: current directory, recursive)")
     parser.add_argument("-s", "--since", help="inclusive start time (ISO, time-of-day, or relative duration)")

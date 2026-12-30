@@ -177,6 +177,7 @@ def read_requirements(path: Path) -> dict[str, Package]:
 
 def read_toml_lock(path: Path) -> dict[str, Package]:
     import tomllib
+
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     packages: dict[str, Package] = {}
 
@@ -329,6 +330,7 @@ def enrich(packages: dict[str, Package], installed: dict[tuple[str, str], Packag
 
 def load_policy(path: Path | None) -> tuple[str, set[str], set[str]]:
     import tomllib
+
     if path is None:
         return "unspecified", set(), set()
     data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -377,6 +379,7 @@ def github_annotation(level: str, message: str) -> None:
 
 def main() -> int:
     import tomllib
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "paths", nargs="*", type=Path, metavar="OLD NEW", help="old and new license files (alternative to --from/--to)"

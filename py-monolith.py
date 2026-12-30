@@ -237,6 +237,7 @@ class AssetFetchError(Exception):
 def default_fetcher(url: str, *, timeout: float, user_agent: str, insecure: bool, ctx: Monolith) -> FetchResult:
     """Default network fetcher built on :mod:`urllib.request`."""
     import ssl
+
     if not url.startswith(("http://", "https://", "file://", "ftp://")):
         # Bare existing file path -> file URI; otherwise assume http.
         p = Path(url)
@@ -283,6 +284,7 @@ class _Rewriter(HTMLParser):
     # -- URL helpers ------------------------------------------------------- #
     def _resolve(self, href: str) -> str:
         from urllib.parse import urljoin
+
         if not href:
             return href
         return urljoin(self._base, href)
@@ -695,6 +697,7 @@ class Monolith:
     # -- internals --------------------------------------------------------- #
     def _process(self) -> None:
         from urllib.parse import urljoin
+
         try:
             self._visited = set()
             self._visited_assets = {}
@@ -771,6 +774,7 @@ class Monolith:
 
     def _inline_iframe(self, url: str, depth: int) -> str:
         from urllib.parse import urljoin
+
         if depth >= DEPTH_LIMIT or url in self._visited:
             return ""
         self._visited.add(url)
@@ -787,6 +791,7 @@ class Monolith:
     def _process_css(self, css: str, base: str, depth: int) -> str:
         # @import (recursive)
         from urllib.parse import urljoin
+
         def import_repl(m: re.Match) -> str:
             u = m.group(1) or m.group(2)
             if not u:

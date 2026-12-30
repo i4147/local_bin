@@ -39,7 +39,6 @@ from typing import Any
 import unicodedata
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -202,6 +201,7 @@ class TextCollector(html.parser.HTMLParser):
 def extract_docx(path: Path) -> str:
     from xml.etree import ElementTree as ET
     import zipfile
+
     with zipfile.ZipFile(path) as archive:
         xml = archive.read("word/document.xml")
     root = ET.fromstring(xml)
@@ -215,6 +215,7 @@ def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> st
     import zipfile
     from PIL import ExifTags, Image
     from pypdf import PdfReader
+
     suffix = path.suffix.casefold()
 
     if suffix in {".txt", ".md", ".rst", ".csv", ".tsv", ".log", ".json", ".yaml", ".yml", ".xml"}:

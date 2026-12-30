@@ -541,6 +541,7 @@ def discover_sources() -> tuple[list[Path], list[str]]:
 
     import subprocess
     import tempfile
+
     paths: list[Path] = []
     warnings: list[str] = []
     for candidate in [Path("/etc/crontab"), *sorted(_scandir_glob(Path("/etc/cron.d"), "*"))]:

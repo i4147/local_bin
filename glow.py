@@ -1529,6 +1529,7 @@ def _taskify_html(fragment: str) -> str:
 def markdown_to_html(text: str, opts: Options) -> str:
 
     from markdown_it import MarkdownIt
+
     if opts.allow_html:
         logger.warning(
             "--allow-html is on: raw HTML (including scripts) is passed through "
@@ -1639,6 +1640,7 @@ def _code_language(pre: Any) -> str:
 def html_to_markdown_markdownify(cleaned: str, opts: Options) -> str:
 
     from markdownify import markdownify
+
     result: str = markdownify(
         cleaned,
         heading_style="ATX",
@@ -1913,6 +1915,7 @@ def render_with_rich(text: str, opts: Options) -> str:
     from rich.console import Console
     from rich.markdown import Markdown
     from rich.theme import Theme
+
     text = preprocess_for_rich(text)
 
     color = resolve_color(opts)

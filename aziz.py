@@ -770,6 +770,7 @@ class ModuleScopes:
 
 def analyze_scopes(pkg: Package) -> dict[str, ModuleScopes]:
     from libcst import metadata as md
+
     result: dict[str, ModuleScopes] = {}
     for name, mod in pkg.modules.items():
         if mod.tree is None:
@@ -902,6 +903,7 @@ class ExternalRegistry:
 
     def _available(self, module: str) -> bool:
         import importlib.util
+
         if not self.check_availability:
             return True
         root = module.split(".", maxsplit=1)[0]
@@ -1484,6 +1486,7 @@ class Renamer(cst.CSTTransformer):
 
     def _import_scopes(self) -> list[tuple[int, dict[str, "BaseRef"]]]:
         from libcst import metadata as md
+
         module = self.index.pkg.modules.get(self.module_name)
         if module is None or module.tree is None:
             return []
@@ -2392,6 +2395,7 @@ def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any]:
 
 def _read_pyproject(path: Path, meta: dict[str, Any]) -> None:
     import tomllib
+
     try:
         pass
     except ModuleNotFoundError:
@@ -3843,6 +3847,7 @@ class Emitter:
         self, module_name: str, nodes: list[cst.CSTNode]
     ) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]], dict[int, int], "Renamer"]:
         from libcst import metadata as md
+
         source = self.pkg.modules[module_name].tree
         body_order: dict[int, int] = {}
         module = cst.Module(body=nodes)
@@ -4486,6 +4491,7 @@ def verify(
     notes: list[str] | None = None,
 ) -> tuple[bool, str]:
     import tempfile
+
     origin = pkg.root
     script = VERIFY_SOURCE.format(package=pkg.name, extra=list(extra_modules))
     with tempfile.TemporaryDirectory() as tmp:
@@ -4511,6 +4517,7 @@ def verify(
 
 def verify_script(single_file: Path, pkg: Package, script: Path, python: str = sys.executable) -> tuple[bool, str]:
     import tempfile
+
     source = script.read_text(encoding="utf-8")
     origin = pkg.root
     with tempfile.TemporaryDirectory() as tmp:
@@ -4545,6 +4552,7 @@ def _short(value: Any, limit: int = 800) -> str:
 
 def _run_script(script: Path, cwd: Path, python: str, site: Path | None = None) -> dict[str, Any] | None:
     import subprocess
+
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env["PYTHONPATH"] = str(site) if site is not None else ""
@@ -4573,6 +4581,7 @@ def _normalise_paths(value: Any, base: Path) -> Any:
 
 def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -> dict[str, Any] | None:
     import subprocess
+
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     result = subprocess.run(

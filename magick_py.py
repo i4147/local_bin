@@ -31,7 +31,6 @@ import sys
 from types import SimpleNamespace
 
 
-
 QUANTUM = 255.0  # 8-bit quantum range used for all percentage math
 
 FORM_READ_CV2 = {"png", "jpg", "jpeg", "jp2", "tif", "tiff", "bmp", "ppm", "pgm", "pbm", "webp", "pfm", "sr", "ras"}
@@ -53,6 +52,7 @@ class MagickError(Exception):
 def clamp_u8(arr):
     """Clip to 0..255 with rounding (IM rounds to nearest quantum)."""
     import numpy as np
+
     a = np.asarray(arr, dtype=float)
     return np.clip(np.round(a), 0, QUANTUM).astype(np.uint8)
 
@@ -98,6 +98,7 @@ def parse_color(tok, alpha=True):
         ImageDraw,
         ImageFont,
     )
+
     s = str(tok).strip()
     low = s.lower()
     if low in ("none", "transparent"):
@@ -244,6 +245,7 @@ class Image:
 
     def __init__(self, arr, meta=None):
         import numpy as np
+
         arr = np.asarray(arr)
         if arr.ndim == 2:
             arr = arr[:, :, None]
@@ -281,6 +283,7 @@ class Image:
     # -- channel-format conversions -------------------------------------
     def to_gray(self):
         import cv2
+
         if self.c == 1:
             return self
         rgb = self.to_rgb().arr[..., ::-1]  # BGR for cv2
@@ -289,6 +292,7 @@ class Image:
 
     def to_rgb(self):
         import numpy as np
+
         if self.c == 3:
             return self
         if self.c == 1:
@@ -301,6 +305,7 @@ class Image:
 
     def to_rgba(self):
         import numpy as np
+
         if self.c == 4:
             return self
         if self.c == 1:
@@ -312,6 +317,7 @@ class Image:
 
     def add_alpha(self, opaque=True):
         import numpy as np
+
         if self.c == 4:
             return self
         rgb = np.repeat(self.arr, 3, axis=2) if self.c == 1 else self.arr
@@ -320,6 +326,7 @@ class Image:
 
     def drop_alpha(self, bg=None):
         import numpy as np
+
         if self.c != 4:
             return self
         meta = dict(self.meta)
@@ -341,6 +348,7 @@ class Image:
     @staticmethod
     def from_bgr(bgr, meta=None):
         import numpy as np
+
         bgr = np.asarray(bgr)
         if bgr.ndim == 2:
             return Image(bgr[:, :, None], meta)
@@ -355,6 +363,7 @@ class Image:
 def _pad_stack(imgs, bg=(255, 255, 255, 255)):
     """Stack images on canvas sized to max dims, alpha-aware, top-left."""
     import numpy as np
+
     h = max(i.h for i in imgs)
     w = max(i.w for i in imgs)
     bg = np.asarray(bg, np.uint8)
@@ -385,6 +394,7 @@ def get_font(size, bold=False):
         ImageDraw,
         ImageFont,
     )
+
     paths = _FONT_PATHS[1::2] if bold else _FONT_PATHS[::2] + _FONT_PATHS[1::2]
     for p in paths:
         if os.path.exists(p):
@@ -409,6 +419,7 @@ def read_image(path):
         ImageDraw,
         ImageFont,
     )
+
     if not os.path.isfile(path):
         msg = f"no such file: {path}"
         raise MagickError(msg, "notfound")
@@ -450,6 +461,7 @@ def write_image(path, img, state=None):
         ImageDraw,
         ImageFont,
     )
+
     state = state or CLIState()
     ext = ext_of(path)
     if not ext:
@@ -507,6 +519,7 @@ def create_canvas(spec, state):
     """xc:COLOR, canvas:COLOR, gradient:C1-C2, radial-gradient:C1-C2,
     solid:COLOR, tile ignored. Uses -size (state) for dimensions."""
     import numpy as np
+
     w, h = state.size or (1, 1)
     spec = spec.strip()
     if spec.startswith(("xc:", "canvas:", "solid:")):
@@ -581,6 +594,7 @@ class CLIState:
 
     def rng(self):
         import numpy as np
+
         if self.seed is None:
             return np.random.default_rng()
         return np.random.default_rng(self.seed)
@@ -619,12 +633,14 @@ def region_crop(img, state):
 
 def _interp_flag(shrink):
     import cv2
+
     return cv2.INTER_AREA if shrink else cv2.INTER_LINEAR
 
 
 def resize_image(img, geom, interp=None):
     """Resize by Geometry spec using cv2.resize."""
     import cv2
+
     w, h = geom.resize_size(img.w, img.h)
     if (w, h) == (img.w, img.h):
         return img
@@ -637,6 +653,7 @@ def resize_image(img, geom, interp=None):
 def crop_image(img, geom, state):
     """IM -crop semantics: box WxH, offsets honored with gravity."""
     import numpy as np
+
     w, h = geom.w, geom.h
     if geom.percent:  # crop by percent of image size
         f = (w or 100.0) / 100.0
@@ -670,6 +687,7 @@ def crop_image(img, geom, state):
 def extent_image(img, geom, state):
     """Pad/cut canvas to WxH keeping gravity placement, background fill."""
     import numpy as np
+
     w = int(geom.w or img.w)
     h = int(geom.h or img.h)
     if geom.percent:
@@ -691,6 +709,7 @@ def extent_image(img, geom, state):
 def trim_image(img, state):
     """Autocrop: remove borders equal (within fuzz) to the corner color."""
     import numpy as np
+
     g = img.to_gray().arr[..., 0].astype(int)
     ref = int(g[0, 0])
     diff = np.abs(g - ref) > state.fuzz
@@ -707,6 +726,7 @@ def rotate_image(img, degrees, state, expand=True):
     IM -rotate follows 'positive rotates clockwise (math negative)'."""
     import cv2
     import numpy as np
+
     rad = math.radians(-float(degrees))
     h, w = img.h, img.w
     if expand:
@@ -731,6 +751,7 @@ def shear_image(img, sx, sy, state):
     """-shear XdegxYdeg (skew); IM positive shear direction is screen-y."""
     import cv2
     import numpy as np
+
     sx, sy = float(sx), float(sy)
     h, w = img.h, img.w
     ox = abs(math.tan(math.radians(sx))) * h
@@ -748,11 +769,13 @@ def shear_image(img, sx, sy, state):
 
 def roll_image(img, dx, dy):
     import numpy as np
+
     return Image(np.roll(np.roll(img.arr, int(dx), axis=1), int(dy), axis=0), img.meta)
 
 
 def swirl_image(img, degrees):
     from skimage.transform import swirl as sk_swirl
+
     out = sk_swirl(img.arr.astype(float) / 255.0, rotation=float(degrees), strength=10, radius=max(img.w, img.h))
     return Image(clamp_u8(out * 255.0), img.meta)
 
@@ -761,6 +784,7 @@ def wave_image(img, amplitude, wavelength, state, method="sine"):
     """Vertical sine displacement of amplitude A over wavelength L."""
     import cv2
     import numpy as np
+
     A, L = float(amplitude), max(1.0, float(wavelength))
     h, w = img.h, img.w
     yy, xx = np.mgrid[0:h, 0:w]
@@ -775,6 +799,7 @@ def implode_image(img, amount):
     """IM -implode: positive pulls pixels toward center."""
     import cv2
     import numpy as np
+
     a = float(amount)
     h, w = img.h, img.w
     cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
@@ -794,6 +819,7 @@ def implode_image(img, amount):
 def spread_image(img, radius, rng):
     import cv2
     import numpy as np
+
     r = int(max(0, float(radius)))
     if r == 0:
         return img
@@ -810,6 +836,7 @@ def spread_image(img, radius, rng):
 def append_images(imgs, state, vertical=True):
     """-append / +append: stack images vertically or horizontally."""
     import numpy as np
+
     if not imgs:
         msg = "nothing to append"
         raise MagickError(msg)
@@ -833,6 +860,7 @@ def append_images(imgs, state, vertical=True):
 
 def border_image(img, w, h, color, state):
     import numpy as np
+
     out = np.empty((img.h + 2 * h, img.w + 2 * w, img.c), np.uint8)
     out[:] = color[: img.c]
     out[h : h + img.h, w : w + img.w] = img.arr
@@ -842,6 +870,7 @@ def border_image(img, w, h, color, state):
 def frame_image(img, w, h, state):
     """-frame WxH+I: 3D bevel frame using matte/border colors."""
     import numpy as np
+
     hi = state.mattecolor[:3].astype(int)
     light = np.array([min(255, hi[0] + 40), min(255, hi[1] + 40), min(255, hi[2] + 40), 255], np.uint8)[: img.c]
     dark = np.array([max(0, hi[0] - 60), max(0, hi[1] - 60), max(0, hi[2] - 60), 255], np.uint8)[: img.c]
@@ -862,6 +891,7 @@ def frame_image(img, w, h, state):
 def raise_image(img, w, h, state, raised=True):
     """-raise WxH: simple light/dark edge bevel without border fill."""
     import numpy as np
+
     H, W = img.h + 2 * h, img.w + 2 * w
     out = np.empty((H, W, img.c), np.uint8)
     out[:] = state.background[: img.c]
@@ -890,6 +920,7 @@ def modulate_image(img, bright=100, sat=100, hue=100):
     """IM -modulate BxSxH (percent, hue in degrees scale /100)."""
     import cv2
     import numpy as np
+
     b = float(bright) / 100.0
     s = float(sat) / 100.0
     hdeg = float(hue) / 100.0 * 180.0  # IM: 100% == 180 degrees
@@ -911,6 +942,7 @@ def colorspace_convert(img, target):
     """-colorspace Gray / RGB / sRGB / Rec709 / CMY(K) / HSL / HSV etc."""
     import cv2
     import numpy as np
+
     t = str(target).strip().lower()
     if t in ("gray", "grey", "grayscale", "greyscale"):
         g = img.to_gray()
@@ -971,6 +1003,7 @@ def colorspace_convert(img, target):
 
 def im_hsi(img):
     import numpy as np
+
     rgb = img.to_rgb().arr.astype(float) / 255.0
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     i = (r + g + b) / 3.0
@@ -987,6 +1020,7 @@ def im_hsi(img):
 def level_image(img, black, white, gamma):
     """-level B,W[,gamma]: scale range [black, white] to [0, quantum]."""
     import numpy as np
+
     arr = img.arr.astype(np.float32)
     if img.c == 1:
         arr = arr[..., 0]
@@ -1005,6 +1039,7 @@ def level_image(img, black, white, gamma):
 def level_colors(img, black, white, by_percent):
     """-level-colors black[,white]: remap given colors to min/max."""
     import numpy as np
+
     rgb = img.to_rgb().arr.astype(float)
     bk = np.asarray(black[:3], float)
     out = rgb
@@ -1044,6 +1079,7 @@ def negate_image(img, state, channel_only=False):
 def evaluate_op(img, op, value, state):
     """-evaluate <op> <value> on selected channels."""
     import numpy as np
+
     op = op.lower()
     arr = img.arr.astype(np.float32)
     v = float(value)
@@ -1113,6 +1149,7 @@ def parse_kernel(tok):
     'Plus[:r]', 'Square[:r]', 'Cross', 'Diagonal', 'Edge', 'Laplacian:n').
     """
     import numpy as np
+
     s = str(tok).strip()
     low = s.lower()
     # named kernels -------------------------------------------------------
@@ -1194,6 +1231,7 @@ def parse_kernel(tok):
 
 def laplacian_kernel(n):
     import numpy as np
+
     base = {
         0: np.array([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]]),
         1: np.array([[1.0, 1.0, 1.0], [1.0, -8.0, 1.0], [1.0, 1.0, 1.0]]),
@@ -1207,6 +1245,7 @@ def laplacian_kernel(n):
 
 def shape_kernel(kind, radius):
     import numpy as np
+
     r = max(0.5, float(radius))
     n = math.ceil(r * 2) + 1
     yy, xx = np.mgrid[0:n, 0:n]
@@ -1234,6 +1273,7 @@ def convolve_image(img, kernel, state, correlate=False, div=1.0, bias=0.0):
     """-convolve / -morphology convolve: 2D correlation on each channel."""
     import cv2
     import numpy as np
+
     k = np.asarray(kernel, np.float32)
     if k.ndim != 2 or k.size == 0:
         msg = "kernel must be 2D"
@@ -1262,6 +1302,7 @@ def morphology_op(img, kernel, method, state, iterations=1):
     """-morphology <method>[:iter] kernel: dilate/erode/open/close/..."""
     import cv2
     import numpy as np
+
     m = str(method).lower().split(":")[0]
     it = int(iterations or 1)
     k = np.asarray(kernel, np.float32)
@@ -1316,6 +1357,7 @@ def blur_image(img, radius, sigma):
     """-blur {radius}x{sigma}: gaussian (sigma dominates in IM)."""
     import cv2
     import numpy as np
+
     r = float(radius or 0)
     s = float(sigma or 0)
     if s <= 0 and r > 0:
@@ -1335,6 +1377,7 @@ def gaussian_blur_image(img, radius, sigma):
 def sharpen_image(img, radius, sigma):
     """-sharpen RxS: unsharp-style sharpen with gaussian blur."""
     import numpy as np
+
     blurred = blur_image(img, radius, sigma)
     arr = img.arr.astype(np.float32) * 2.0 - blurred.arr.astype(np.float32)
     return Image(clamp_u8(arr), img.meta)
@@ -1343,6 +1386,7 @@ def sharpen_image(img, radius, sigma):
 def unsharp_image(img, radius, sigma, amount, threshold):
     """-unsharp RxSxA+T."""
     import numpy as np
+
     blur = blur_image(img, radius, sigma).arr.astype(np.float32)
     arr = img.arr.astype(np.float32)
     out = arr + (arr - blur) * float(amount)
@@ -1358,6 +1402,7 @@ def adaptive_blur_image(img, radius, sigma):
 
 def canny_image(img, radius, sigma):
     import cv2
+
     edges = cv2.Canny(img.to_gray().arr[..., 0], 50, 150)
     return Image(edges[:, :, None], img.meta)
 
@@ -1366,6 +1411,7 @@ def edge_image(img):
     """-edge: Sobel magnitude on grayscale."""
     import cv2
     import numpy as np
+
     g = img.to_gray().arr[..., 0].astype(np.float32)
     kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], np.float32)
     ky = kx.T
@@ -1378,6 +1424,7 @@ def edge_image(img):
 def despeckle_image(img):
     """-despeckle: median filter x2 (IM uses tree of medians)."""
     import cv2
+
     out = img.arr.copy()
     for _ in range(2):
         for c in range(img.c):
@@ -1389,6 +1436,7 @@ def enhance_image(img):
     """-enhance: noise reduction (bilateral-lite)."""
     import cv2
     import numpy as np
+
     arr = img.arr
     out = cv2.bilateralFilter(arr if img.c in (1, 3) else arr[..., :3], 5, 50, 50)
     if img.c == 4:
@@ -1399,6 +1447,7 @@ def enhance_image(img):
 def reduce_noise_image(img, state):
     """-reduce-noise / -median: median filter."""
     import cv2
+
     arr = img.arr
     out = arr.copy()
     for c in range(img.c):
@@ -1409,6 +1458,7 @@ def reduce_noise_image(img, state):
 def emboss_image(img, radius=0.0, sigma=0.0):
     import cv2
     import numpy as np
+
     k = np.array([[-2.0, -1.0, 0.0], [-1.0, 1.0, 1.0], [0.0, 1.0, 2.0]], np.float32)
     arr = img.arr.astype(np.float32)
     out = np.empty_like(arr)
@@ -1421,6 +1471,7 @@ def kuwahara_image(img, radius=3):
     """-kuwahara radius: texture-preserving denoise, skimage-based."""
 
     from skimage.restoration import denoise_tv_chambolle
+
     arr = img.to_rgb().arr.astype(float) / 255.0
     out = denoise_tv_chambolle(arr, weight=0.05)
     return Image(clamp_u8(out * 255.0), img.meta)
@@ -1432,6 +1483,7 @@ def kuwahara_image(img, radius=3):
 def alpha_composite_op(base, overlay, op="Over", state=None):
     """Return RGBA array of overlay applied to base at same size."""
     import numpy as np
+
     b = base.to_rgba().arr.astype(np.float32)
     o = overlay.to_rgba().arr.astype(np.float32)
     ba = b[..., 3:4] / 255.0
@@ -1621,11 +1673,13 @@ def _pil_of(img):
         ImageDraw,
         ImageFont,
     )
+
     return PILImage.fromarray(img.arr.squeeze() if img.c == 1 else img.arr)
 
 
 def _from_pil(img, pil, meta=None):
     import numpy as np
+
     arr = np.asarray(pil)
     if arr.ndim == 2:
         arr = arr[:, :, None]
@@ -1640,6 +1694,7 @@ def _apply_draw(img, drawer, state, stroke_fill=None):
         ImageDraw,
         ImageFont,
     )
+
     pil = _pil_of(img).convert("RGBA" if img.c == 4 else "RGB")
     d = ImageDraw.Draw(pil)
     drawer(d)
@@ -1772,6 +1827,7 @@ def annotate_image(img, state, text, xy=None):
         ImageDraw,
         ImageFont,
     )
+
     pil = _pil_of(img).convert("RGBA" if img.c == 4 else "RGB")
     d = ImageDraw.Draw(pil)
     font = get_font(state.pointsize, bold=False)
@@ -1791,6 +1847,7 @@ def annotate_image(img, state, text, xy=None):
 def threshold_image(img, value, state, invert=False):
     """-threshold value[%]: grayscale (>= value -> white)."""
     import numpy as np
+
     if isinstance(value, str):
         v_num, pct = parse_value(value)
         v = quantize(v_num, pct)
@@ -1809,6 +1866,7 @@ def threshold_image(img, value, state, invert=False):
 
 def threshold_band(img, low, high, state):
     import numpy as np
+
     g = img.to_gray().arr[..., 0]
     lo, hi = quantize(low, False), quantize(high, False)
     out = np.where((g >= lo) & (g <= hi), 255, 0)
@@ -1818,6 +1876,7 @@ def threshold_band(img, low, high, state):
 def channel_image(img, channel):
     """-channel R/G/B/A/C/M/Y/K/O for extraction via set:..."""
     import numpy as np
+
     key = str(channel).strip().lower()
     idx = {
         "r": 0,
@@ -1853,6 +1912,7 @@ def channel_image(img, channel):
 def separate_channel(img, state):
     """-separate: extract active channel(s) as grayscale."""
     import numpy as np
+
     sel = sorted(chan_sel(img, state))
     outs = [channel_image(img, {0: "R", 1: "G", 2: "B", 3: "A"}.get(c, "R")) for c in sel]
     if len(outs) == 1:
@@ -1885,6 +1945,7 @@ def fx_eval(img, expr):
     Arithmetic per-pixel via numpy broadcasting.
     """
     import numpy as np
+
     expr = str(expr).strip()
     # normalize: allow 'p{x,y}' and 'p[x,y]'
     expr = re.sub(r"\bp\s*\{\s*([^}]*)\}", r"p(\1)", expr)
@@ -2248,12 +2309,14 @@ def fx_eval(img, expr):
 
 def _hue_of(img):
     import cv2
+
     hsv = cv2.cvtColor(img.to_rgb().bgr(), cv2.COLOR_BGR2HSV)
     return hsv[..., 0].astype(float) / 255.0
 
 
 def _sat_of(img):
     import cv2
+
     hsv = cv2.cvtColor(img.to_rgb().bgr(), cv2.COLOR_BGR2HSV)
     return hsv[..., 1].astype(float) / 255.0
 
@@ -2264,6 +2327,7 @@ def _sat_of(img):
 class Stats:
     def __init__(self, arr):
         import numpy as np
+
         a = np.asarray(arr, float).ravel()
         self.min = float(a.min()) if a.size else 0.0
         self.max = float(a.max()) if a.size else 0.0
@@ -2370,6 +2434,7 @@ import hashlib  # noqa: E402  (used by %[signature])
 
 def unique_colors(img):
     import numpy as np
+
     return int(np.unique(img.arr.reshape(-1, img.c), axis=0).shape[0])
 
 
@@ -2404,6 +2469,7 @@ def format_identify(img, fmt):
 def histogram_text(img, bins=256):
     """-histogram output: textual per-bin count."""
     import numpy as np
+
     g = img.to_gray().arr[..., 0]
     hist, _ = np.histogram(g, bins=bins, range=(0, 255))
     lines = []
@@ -2417,6 +2483,7 @@ def compare_images(a, b, metric="RMSE"):
     """compare -metric: returns (value, formatted-string, diff-image)."""
     import numpy as np
     from skimage import metrics as sk_metrics
+
     if a.c != b.c:
         a, b = a.to_rgba(), b.to_rgba()
     if (a.w, a.h) != (b.w, b.h):
@@ -2474,6 +2541,7 @@ def equalize_image(img):
     """-equalize: per-channel histogram equalization (skimage exposure)."""
     import numpy as np
     from skimage import exposure as sk_exposure  # noqa: E402
+
     arr = img.arr.astype(float) / 255.0
     out = np.empty_like(arr)
     for c in range(min(img.c, 3)):
@@ -2488,10 +2556,10 @@ def equalize_image(img):
 import contextlib
 
 
-
 def normalize_image(img):
     """-normalize: contrast stretch (min-max with 2% tail clipping)."""
     import numpy as np
+
     arr = img.arr.astype(float)
     out = arr.copy()
     for c in range(min(img.c, 3)):
@@ -2505,6 +2573,7 @@ def normalize_image(img):
 def posterize_image(img, levels):
     """-posterize: quantize each channel to N levels."""
     import numpy as np
+
     n = int(levels)
     n = max(n, 2)
     step = QUANTUM / (n - 1) if n > 1 else QUANTUM
@@ -2516,6 +2585,7 @@ def posterize_image(img, levels):
 def ordered_dither_image(img, dim=2):
     """-ordered-dither: classic Bayer threshold matrix dithering."""
     import numpy as np
+
     if dim == 2:
         bayer = np.array([[0, 2], [3, 1]], float)
     elif dim == 3:
@@ -2540,6 +2610,7 @@ def ordered_dither_image(img, dim=2):
 def add_noise_image(img, kind, attenuate, state):
     """-noise gaussian|impulse|laplacian|poisson|uniform[,attenuate]."""
     import numpy as np
+
     rng_ = state.rng()
     arr = img.arr.astype(np.float32)
     k = str(kind).lower()
@@ -2572,6 +2643,7 @@ def add_noise_image(img, kind, attenuate, state):
 def monochrome_image(img):
     """-monochrome: 1-bit dithered black/white."""
     import numpy as np
+
     g = img.to_gray().arr[..., 0].astype(float)
     h, w = g.shape
     bayer = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], float) / 16.0
@@ -2583,6 +2655,7 @@ def monochrome_image(img):
 def charcoal_image(img, radius, sigma):
     """-charcoal RxS: edge-detect + negate for a sketch effect."""
     import numpy as np
+
     edges = edge_image(img)
     inv = 255 - edges.arr[..., 0]
     if sigma and float(sigma) > 0:
@@ -2594,6 +2667,7 @@ def charcoal_image(img, radius, sigma):
 def solarize_image(img, threshold):
     """-solarize threshold: invert above threshold."""
     import numpy as np
+
     if isinstance(threshold, str):
         v, pct = parse_value(threshold)
         thr = quantize(v, pct)
@@ -2607,6 +2681,7 @@ def solarize_image(img, threshold):
 def swizzle_image(img, spec):
     """-channel RxGxB or -swizzle BGR: reorder channels."""
     import numpy as np
+
     s = str(spec).upper()
     if re.fullmatch(r"[RGBAKOCMY]+", s):
         toks = list(s)  # 'BGR' -> B,G,R
@@ -2628,6 +2703,7 @@ def swizzle_image(img, spec):
 def tint_image(img, color):
     """-tint: multiply RGB by a tint, preserve alpha."""
     import numpy as np
+
     t = np.asarray(parse_color(color)[:3], float) / 255.0
     rgb = img.to_rgb().arr.astype(float) / 255.0
     out = rgb * t[None, None] * 255.0
@@ -2639,6 +2715,7 @@ def tint_image(img, color):
 def colorize_image(img, fill, opacity):
     """-colorize 50% color: blend a flat color over the image."""
     import numpy as np
+
     o, _ = parse_value(opacity) if opacity is not None else (35.0, True)
     f = parse_color(fill)
     arr = img.to_rgb().arr.astype(float)
@@ -2656,6 +2733,7 @@ def opaque_image(img, color):
 def transparent_image(img, color, state, invert=False):
     """-transparent COLOR: set matching pixels' alpha to 0."""
     import numpy as np
+
     target = parse_color(color)[: img.c]
     diff = np.abs(img.arr.astype(int) - target.astype(int)).sum(axis=-1) <= state.fuzz * img.c + 0.0001 * img.c
     out = img.to_rgba().arr.copy()
@@ -2669,6 +2747,7 @@ def transparent_image(img, color, state, invert=False):
 def replace_color(img, old_color, new_color, opaque=False, state=None):
     """Flood-style color replacement (non-flood, whole-image)."""
     import numpy as np
+
     state = state or CLIState()
     old = parse_color(old_color)[: img.c]
     diff = np.abs(img.arr.astype(int) - old.astype(int)).sum(axis=-1) <= state.fuzz * img.c
@@ -2687,6 +2766,7 @@ def floodfill_paint(img, target_color, fill_color, x, y, border=None, state=None
     """-draw 'color x,y floodfill' semantics: contiguity fill."""
     import numpy as np
     from skimage.measure import label as sk_measure_label  # noqa: E402
+
     state = state or CLIState()
     x, y = int(x), int(y)
     if not (0 <= x < img.w and 0 <= y < img.h):
@@ -2704,8 +2784,6 @@ def floodfill_paint(img, target_color, fill_color, x, y, border=None, state=None
     if img.c == 4 and parse_color(fill_color)[3] < 255:
         out[region, 3] = parse_color(fill_color)[3]
     return Image(out, img.meta)
-
-
 
 
 # ----------------------------------------------------------- option parser
@@ -2808,6 +2886,7 @@ def _norm_opt(tok):
 
 def load_input(tok, state):
     import numpy as np
+
     if tok.startswith(("xc:", "canvas:", "gradient:", "radial-gradient:", "solid:")):
         return create_canvas(tok, state)
     if tok == "null:":
@@ -2987,6 +3066,7 @@ def op_resize(imgs, st, state):
 
 def op_scale(imgs, st, state):
     import cv2
+
     g = Geometry(st.next("-scale geometry"))
 
     def f(im):
@@ -3001,6 +3081,7 @@ def op_scale(imgs, st, state):
 
 def op_sample(imgs, st, state):
     import numpy as np
+
     g = Geometry(st.next("-sample geometry"))
 
     def f(im):
@@ -3041,11 +3122,13 @@ def op_repagen(imgs, st, state):
 
 def op_flip(imgs, st, state):
     import numpy as np
+
     stack_apply(imgs, lambda im: Image(np.flipud(im.arr), im.meta))
 
 
 def op_flop(imgs, st, state):
     import numpy as np
+
     stack_apply(imgs, lambda im: Image(np.fliplr(im.arr), im.meta))
 
 
@@ -3107,11 +3190,13 @@ def op_roll(imgs, st, state):
 
 def op_transpose(imgs, st, state):
     import numpy as np
+
     stack_apply(imgs, lambda im: Image(np.transpose(im.arr, (1, 0, 2)).copy(), im.meta))
 
 
 def op_transverse(imgs, st, state):
     import numpy as np
+
     stack_apply(
         imgs,
         lambda im: Image(
@@ -3361,6 +3446,7 @@ def op_transparent_color(imgs, st, state):
 
 def op_alpha(imgs, st, state):
     import numpy as np
+
     action = str(st.next("-alpha action")).strip().lower()
     if action in ("on", "set", "opaque"):
         stack_apply(imgs, lambda im: im.add_alpha(opaque=True))
@@ -3391,6 +3477,7 @@ def op_alpha(imgs, st, state):
 
 def op_chop(imgs, st, state):
     import numpy as np
+
     g = Geometry(st.next("-chop geometry"))
 
     def f(im):
@@ -3459,6 +3546,7 @@ def op_coalesce(imgs, st, state):
 
 def op_flatten(imgs, st, state):
     import numpy as np
+
     if not imgs:
         msg = "no images to flatten"
         raise MagickError(msg)
@@ -3989,6 +4077,7 @@ def cmd_mogrify(argv):
     dry probe pass over a throwaway single dummy image to count them.
     """
     import numpy as np
+
     state = CLIState()
     files = []
     opt_args = []
@@ -4119,6 +4208,7 @@ def cmd_montage(argv):
 def montage_images(imgs, state):
     """Tile images on a grid per -tile WxH and -geometry."""
     import numpy as np
+
     tile = str(state.tile or "1x").lower()
     parts = tile.split("x")
     cols = int(parts[0]) if parts[0] else 1
@@ -4166,6 +4256,7 @@ def montage_images(imgs, state):
 def cmd_compare(argv):
     """compare [-metric M] A B [diff]"""
     import numpy as np
+
     metric = "RMSE"
     files = []
     i = 0

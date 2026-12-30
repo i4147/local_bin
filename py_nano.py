@@ -362,6 +362,7 @@ class NanoPythonEditor:
 
     def run_python(self) -> None:
         import subprocess
+
         if not self.filename:
             self.save()
         if not self.filename:

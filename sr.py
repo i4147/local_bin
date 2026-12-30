@@ -34,23 +34,86 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __version__: str = "2.0.0"
 
 # ---------------------------------------------------------------- constants
 
-IGNORE_DIRS = frozenset({"autom4te.cache", "blib", "_build", ".bzr", ".cdv", "cover_db", "CVS", "_darcs", "~.dep", "~.dot", ".git", ".hg", "~.nib", ".pc", "~.plst", "RCS", "SCCS", "_sgbak", ".svn"})
+IGNORE_DIRS = frozenset({
+    "autom4te.cache",
+    "blib",
+    "_build",
+    ".bzr",
+    ".cdv",
+    "cover_db",
+    "CVS",
+    "_darcs",
+    "~.dep",
+    "~.dot",
+    ".git",
+    ".hg",
+    "~.nib",
+    ".pc",
+    "~.plst",
+    "RCS",
+    "SCCS",
+    "_sgbak",
+    ".svn",
+})
 
 IGNORE_FILE_PATTERNS = tuple(re.compile(p) for p in (r"~$", r"#.+#$", r"[._].*\.swp$", r"core\.\d+$", r"\.pyc$"))
 
 BACKUP_RE = re.compile(r"\.\d{3}~$")
 DEFAULT_OUTPUT_LIMIT: int = 320
 
-FILE_TYPES: dict[str, list[str]] = {"actionscript": [".as", ".mxml"], "asm": [".asm", ".s"], "batch": [".bat", ".cmd"], "cc": [".c", ".h", ".xs"], "cfmx": [".cfc", ".cfm", ".cfml"], "cpp": [".cpp", ".cc", ".cxx", ".m", ".hpp", ".hh", ".h", ".hxx"], "csharp": [".cs"], "css": [".css"], "elisp": [".el"], "erlang": [".erl"], "fortran": [".f", ".f77", ".f90", ".f95", ".f03", ".for", ".ftn", ".fpp"], "haskell": [".hs", ".lhs"], "hh": [".h"], "html": [".htm", ".html", ".shtml", ".xhtml"], "java": [".java", ".properties"], "js": [".js"], "jsp": [".jsp", ".jspx", ".jhtm", ".jhtml"], "lisp": [".lisp", ".lsp"], "lua": [".lua"], "mason": [".mas", ".mhtml", ".mpl", ".mtxt"], "objc": [".m", ".h"], "objcpp": [".mm", ".h"], "ocaml": [".ml", ".mli"], "parrot": [".pir", ".pasm", ".pmc", ".ops", ".pod", ".pg", ".tg"], "perl": [".pl", ".pm", ".pod", ".t"], "php": [".php", ".phpt", ".php3", ".php4", ".php5"], "plone": [".pt", ".cpt", ".metadata", ".cpy"], "python": [".py"], "ruby": [".rb", ".rhtml", ".rjs", ".rxml", ".erb"], "scheme": [".scm"], "shell": [".sh", ".bash", ".csh", ".tcsh", ".ksh", ".zsh"], "smalltalk": [".st"], "sql": [".sql", ".ctl"], "tcl": [".tcl", ".itcl", ".itk"], "tex": [".tex", ".cls", ".sty"], "tt": [".tt", ".tt2", ".ttml"], "vb": [".bas", ".cls", ".frm", ".ctl", ".vb", ".resx"], "vim": [".vim"], "xml": [".xml", ".dtd", ".xslt", ".ent"], "yaml": [".yaml", ".yml"]}
+FILE_TYPES: dict[str, list[str]] = {
+    "actionscript": [".as", ".mxml"],
+    "asm": [".asm", ".s"],
+    "batch": [".bat", ".cmd"],
+    "cc": [".c", ".h", ".xs"],
+    "cfmx": [".cfc", ".cfm", ".cfml"],
+    "cpp": [".cpp", ".cc", ".cxx", ".m", ".hpp", ".hh", ".h", ".hxx"],
+    "csharp": [".cs"],
+    "css": [".css"],
+    "elisp": [".el"],
+    "erlang": [".erl"],
+    "fortran": [".f", ".f77", ".f90", ".f95", ".f03", ".for", ".ftn", ".fpp"],
+    "haskell": [".hs", ".lhs"],
+    "hh": [".h"],
+    "html": [".htm", ".html", ".shtml", ".xhtml"],
+    "java": [".java", ".properties"],
+    "js": [".js"],
+    "jsp": [".jsp", ".jspx", ".jhtm", ".jhtml"],
+    "lisp": [".lisp", ".lsp"],
+    "lua": [".lua"],
+    "mason": [".mas", ".mhtml", ".mpl", ".mtxt"],
+    "objc": [".m", ".h"],
+    "objcpp": [".mm", ".h"],
+    "ocaml": [".ml", ".mli"],
+    "parrot": [".pir", ".pasm", ".pmc", ".ops", ".pod", ".pg", ".tg"],
+    "perl": [".pl", ".pm", ".pod", ".t"],
+    "php": [".php", ".phpt", ".php3", ".php4", ".php5"],
+    "plone": [".pt", ".cpt", ".metadata", ".cpy"],
+    "python": [".py"],
+    "ruby": [".rb", ".rhtml", ".rjs", ".rxml", ".erb"],
+    "scheme": [".scm"],
+    "shell": [".sh", ".bash", ".csh", ".tcsh", ".ksh", ".zsh"],
+    "smalltalk": [".st"],
+    "sql": [".sql", ".ctl"],
+    "tcl": [".tcl", ".itcl", ".itk"],
+    "tex": [".tex", ".cls", ".sty"],
+    "tt": [".tt", ".tt2", ".ttml"],
+    "vb": [".bas", ".cls", ".frm", ".ctl", ".vb", ".resx"],
+    "vim": [".vim"],
+    "xml": [".xml", ".dtd", ".xslt", ".ent"],
+    "yaml": [".yaml", ".yml"],
+}
 
 # ------------------------------------------------------------------ config
 
@@ -349,6 +412,7 @@ def _search_file_json(path: Path, cfg: Config) -> tuple[int, bool]:
 def replace_file(path: Path, cfg: Config, console: Console) -> int:
     import tempfile
     from rich.prompt import Confirm
+
     try:
         with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
             data = f.read()
@@ -430,29 +494,66 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(prog="sr", description="Recursively search and replace in files.")
     parser.add_argument("args", nargs="*", help="Pattern [and target paths] (pattern optional if -s given)")
-    parser.add_argument("-s", "--search", default=None, help="Pattern to search for (if omitted, first positional is used)")
+    parser.add_argument(
+        "-s", "--search", default=None, help="Pattern to search for (if omitted, first positional is used)"
+    )
     parser.add_argument("-r", "--replace", default=None, help="Replacement string (enables replace mode)")
     parser.add_argument("-e", "--eliminate", default=None, help="Skip lines matching this pattern")
     parser.add_argument("-i", "--ignore-case", action="store_true", help="Case-insensitive matching")
     parser.add_argument("-E", "--literal", action="store_true", help="Treat pattern as a literal string (no regex)")
-    parser.add_argument("-w", "--word-regexp", action="store_true", help=r"Match whole words only (wraps pattern in \b)")
-    parser.add_argument("--invert-match", dest="invert", action="store_true", help="Select non-matching lines (like grep -v)")
-    parser.add_argument("-l", "--output-limit", type=int, default=None, help=f"Max line length before truncating (default: {DEFAULT_OUTPUT_LIMIT})")
-    parser.add_argument("-n", "--filenames", "--files-with-matches", dest="filenames", action="store_true", help="Print only names of files containing matches")
+    parser.add_argument(
+        "-w", "--word-regexp", action="store_true", help=r"Match whole words only (wraps pattern in \b)"
+    )
+    parser.add_argument(
+        "--invert-match", dest="invert", action="store_true", help="Select non-matching lines (like grep -v)"
+    )
+    parser.add_argument(
+        "-l",
+        "--output-limit",
+        type=int,
+        default=None,
+        help=f"Max line length before truncating (default: {DEFAULT_OUTPUT_LIMIT})",
+    )
+    parser.add_argument(
+        "-n",
+        "--filenames",
+        "--files-with-matches",
+        dest="filenames",
+        action="store_true",
+        help="Print only names of files containing matches",
+    )
     parser.add_argument("-c", "--count", action="store_true", help="Print match count per file")
-    parser.add_argument("-q", "--quiet", action="store_true", help="No output; exit code indicates whether matches were found")
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", help="No output; exit code indicates whether matches were found"
+    )
     parser.add_argument("-o", "--only-matching", action="store_true", help="Print only the matching part of each line")
     parser.add_argument("-C", "--context", type=int, default=None, help="Show N lines of context around matches")
     parser.add_argument("-B", "--before-context", type=int, default=None, help="Show N lines before matches")
     parser.add_argument("-A", "--after-context", type=int, default=None, help="Show N lines after matches")
     parser.add_argument("-m", "--max-count", type=int, default=None, help="Stop after N matches per file")
-    parser.add_argument("-x", "--exclude", action="append", default=[], help="Skip files/dirs matching this regex (repeatable)")
-    parser.add_argument("--exclude-dir", action="append", default=[], help="Skip directories with this name (repeatable)")
-    parser.add_argument("-t", "--include-type", "--type", dest="include_type", action="append", default=[], help="Only process files of this type (repeatable)")
-    parser.add_argument("-T", "--exclude-type", action="append", default=[], help="Skip files of this type (repeatable)")
+    parser.add_argument(
+        "-x", "--exclude", action="append", default=[], help="Skip files/dirs matching this regex (repeatable)"
+    )
+    parser.add_argument(
+        "--exclude-dir", action="append", default=[], help="Skip directories with this name (repeatable)"
+    )
+    parser.add_argument(
+        "-t",
+        "--include-type",
+        "--type",
+        dest="include_type",
+        action="append",
+        default=[],
+        help="Only process files of this type (repeatable)",
+    )
+    parser.add_argument(
+        "-T", "--exclude-type", action="append", default=[], help="Skip files of this type (repeatable)"
+    )
     parser.add_argument("-f", "--flags", default=None, help="Extra regex flags as letters, e.g. 'ims'")
     parser.add_argument("-b", "--backup", action="store_true", help="Save .NNN~ backup before replacing")
-    parser.add_argument("--dry-run", "--explain", dest="dry_run", action="store_true", help="Show what would change, don't modify files")
+    parser.add_argument(
+        "--dry-run", "--explain", dest="dry_run", action="store_true", help="Show what would change, don't modify files"
+    )
     parser.add_argument("--interactive", action="store_true", help="Prompt before modifying each file")
     parser.add_argument("--ignore-file", type=Path, default=None, help="Load glob patterns from this file")
     parser.add_argument("--no-ignore", action="store_true", help="Don't use built-in ignore lists")
@@ -464,13 +565,56 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--color", default="auto", help="Color mode: auto|always|never")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose diagnostics")
     parser.add_argument("-V", "--version", action="version", version=f"sr {__version__}", help="Show version and exit")
-    parser.add_argument("--help-types", "--list-types", dest="help_types", action="store_true", help="List available file types and exit")
+    parser.add_argument(
+        "--help-types",
+        "--list-types",
+        dest="help_types",
+        action="store_true",
+        help="List available file types and exit",
+    )
     return parser
 
 
-def main(args: list[str] | None = None, search: str | None = None, replace: str | None = None, eliminate: str | None = None, ignore_case: bool = False, literal: bool = False, word_regexp: bool = False, invert: bool = False, output_limit: int | None = None, filenames: bool = False, count: bool = False, quiet: bool = False, only_matching: bool = False, context: int | None = None, before_context: int | None = None, after_context: int | None = None, max_count: int | None = None, exclude: list[str] | None = None, exclude_dir: list[str] | None = None, include_type: list[str] | None = None, exclude_type: list[str] | None = None, flags: str | None = None, backup: bool = False, dry_run: bool = False, interactive: bool = False, ignore_file: Path | None = None, no_ignore: bool = False, hidden: bool = False, follow: bool = False, max_depth: int | None = None, json_output: bool = False, stats: bool = False, color: str = "auto", verbose: bool = False, help_types: bool = False) -> None:
+def main(
+    args: list[str] | None = None,
+    search: str | None = None,
+    replace: str | None = None,
+    eliminate: str | None = None,
+    ignore_case: bool = False,
+    literal: bool = False,
+    word_regexp: bool = False,
+    invert: bool = False,
+    output_limit: int | None = None,
+    filenames: bool = False,
+    count: bool = False,
+    quiet: bool = False,
+    only_matching: bool = False,
+    context: int | None = None,
+    before_context: int | None = None,
+    after_context: int | None = None,
+    max_count: int | None = None,
+    exclude: list[str] | None = None,
+    exclude_dir: list[str] | None = None,
+    include_type: list[str] | None = None,
+    exclude_type: list[str] | None = None,
+    flags: str | None = None,
+    backup: bool = False,
+    dry_run: bool = False,
+    interactive: bool = False,
+    ignore_file: Path | None = None,
+    no_ignore: bool = False,
+    hidden: bool = False,
+    follow: bool = False,
+    max_depth: int | None = None,
+    json_output: bool = False,
+    stats: bool = False,
+    color: str = "auto",
+    verbose: bool = False,
+    help_types: bool = False,
+) -> None:
     "Run the command-line interface."
     from rich.table import Table
+
     exclude = exclude or []
     exclude_dir = exclude_dir or []
     include_type = include_type or []
@@ -550,7 +694,34 @@ def main(args: list[str] | None = None, search: str | None = None, replace: str 
         raise SystemExit(2)
 
     # ---- Build config ----
-    cfg = Config(mode="replace" if replace is not None else "search", search=search_re, eliminate=eliminate_re, replace=replace, filenames=filenames, explain=dry_run, backup=backup, interactive=interactive, output_limit=output_limit if output_limit is not None else DEFAULT_OUTPUT_LIMIT, targets=[Path(t) for t in target_strs], exclude_patterns=[_compile_or_die(p) for p in exclude], exclude_dirs=set(exclude_dir), ignore_file_patterns=_load_ignore_file(ignore_file) if ignore_file else [], no_ignore=no_ignore, hidden=hidden, follow=follow, max_depth=max_depth, max_count=max_count, before_context=before_context or context or 0, after_context=after_context or context or 0, only_matching=only_matching, invert=invert, quiet=quiet, count=count, json_output=json_output, stats=stats)
+    cfg = Config(
+        mode="replace" if replace is not None else "search",
+        search=search_re,
+        eliminate=eliminate_re,
+        replace=replace,
+        filenames=filenames,
+        explain=dry_run,
+        backup=backup,
+        interactive=interactive,
+        output_limit=output_limit if output_limit is not None else DEFAULT_OUTPUT_LIMIT,
+        targets=[Path(t) for t in target_strs],
+        exclude_patterns=[_compile_or_die(p) for p in exclude],
+        exclude_dirs=set(exclude_dir),
+        ignore_file_patterns=_load_ignore_file(ignore_file) if ignore_file else [],
+        no_ignore=no_ignore,
+        hidden=hidden,
+        follow=follow,
+        max_depth=max_depth,
+        max_count=max_count,
+        before_context=before_context or context or 0,
+        after_context=after_context or context or 0,
+        only_matching=only_matching,
+        invert=invert,
+        quiet=quiet,
+        count=count,
+        json_output=json_output,
+        stats=stats,
+    )
 
     for t in include_type:
         if t not in FILE_TYPES:
@@ -583,7 +754,16 @@ def main(args: list[str] | None = None, search: str | None = None, replace: str 
 
     if cfg.stats:
         if cfg.json_output:
-            print(json.dumps({"summary": {"files_scanned": total_files, "files_matched": matched_files, "total_matches": total_matches}}), file=sys.stderr)
+            print(
+                json.dumps({
+                    "summary": {
+                        "files_scanned": total_files,
+                        "files_matched": matched_files,
+                        "total_matches": total_matches,
+                    }
+                }),
+                file=sys.stderr,
+            )
         else:
             table = Table(title="Summary", show_header=False)
             table.add_column("Metric", style="cyan")

@@ -419,6 +419,7 @@ def _find_long_lines(formatted_bytes: bytes, encoding: str, max_line_length: int
 
 def _atomic_write(path: Path, data: bytes) -> None:
     import tempfile
+
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -631,6 +632,7 @@ def _run_stdin_mode(config: FormatterConfig, stdout_color: bool, stderr_color: b
 
 def main(argv: Sequence[str] | None = None) -> int:
     import concurrent.futures
+
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     stdout_color = _supports_color(sys.stdout, args.color)

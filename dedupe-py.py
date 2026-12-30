@@ -312,6 +312,7 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     """Return whether refactor single file."""
 
     import astor
+
     try:
         source_code: str = file_path.read_text(encoding="utf-8")
         tree: ast.Module = ast.parse(source_code)
@@ -353,6 +354,7 @@ def print_report(repeated: list[dict[str, Any]]) -> None:
     "Print report."
 
     from rich.table import Table
+
     table = Table(title="Duplicated Definitions")
     table.add_column("Type", style="cyan")
     table.add_column("Name", style="magenta")

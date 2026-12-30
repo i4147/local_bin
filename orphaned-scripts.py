@@ -570,6 +570,7 @@ def find_replacements(repo: Path, scripts: list[Script]) -> list[tuple[str, str,
 def git_history(repo: Path, scripts: list[Script]) -> dict[str, list[dict[str, str]]]:
     """Collect history in one read-only git invocation; no shell is used."""
     import subprocess
+
     if not (repo / ".git").exists():
         return {}
     paths = [s.rel for s in scripts]

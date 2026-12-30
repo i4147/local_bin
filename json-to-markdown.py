@@ -451,6 +451,7 @@ def _write_streaming_table(
 ) -> None:
 
     import tempfile
+
     schema: dict[str, set[str]] = {}
     columns = requested_columns
     width_values: list[int] = []

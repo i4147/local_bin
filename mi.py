@@ -174,6 +174,7 @@ class Imp:
     # one alias of one import statement
     def __init__(self, node, alias):
         from libcst.helpers import get_full_name_for_node
+
         self.node = node
         self.alias = alias
         self.full = alias.evaluated_name
@@ -238,6 +239,7 @@ class Collector(cst.CSTVisitor):
 
     def visit_Call(self, node):
         from libcst.helpers import get_full_name_for_node
+
         name = get_full_name_for_node(node.func) or ""
         if name in DYNAMIC_CALLS:
             self.dynamic = True
@@ -268,6 +270,7 @@ class Info:
     def __init__(self, source, scan_strings=False):
         from libcst.helpers import get_full_name_for_node
         from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
+
         wrapper = MetadataWrapper(cst.parse_module(source))
         self.tree = wrapper.module
         self.scopes = wrapper.resolve(ScopeProvider)
@@ -310,6 +313,7 @@ class Info:
     def guarded(self, node):
         # conditional or class-level import: never treated as removable
         from libcst.helpers import get_full_name_for_node
+
         for child, parent in self.ancestors(node):
             if isinstance(parent, cst.FunctionDef):
                 return False
@@ -329,6 +333,7 @@ class Info:
 
     def outer_function(self, scope):
         from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
+
         found = None
         while scope is not None and scope is not self.global_scope:
             if isinstance(scope, FunctionScope) and isinstance(scope.node, cst.FunctionDef):
@@ -660,6 +665,7 @@ def process(job):
 
 def run_jobs(jobs, workers):
     from concurrent.futures import ProcessPoolExecutor
+
     done = 0
     if workers > 1 and len(jobs) > 1:
         try:
@@ -692,6 +698,7 @@ def excluded(path, root, excludes):
 
 def scan_project(roots):
     from libcst.helpers import get_full_name_for_node
+
     constraints, local = {}, set()
     seen = set()
     for root in roots:
@@ -721,6 +728,7 @@ def scan_project(roots):
 
 def atomic_write(path, data, mode):
     import tempfile
+
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as stream:

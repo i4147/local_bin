@@ -48,6 +48,7 @@ class ExportError(Exception):
 def parse_jsonpath(expression: str, document: Any) -> list[Any]:
     """Evaluate JSONPath, using jsonpath-ng when installed and a small fallback otherwise."""
     from jsonpath_ng.ext import parse
+
     expression = expression.strip()
     if not expression:
         msg = "JSONPath expressions cannot be empty"
@@ -182,6 +183,7 @@ def csv_value(value: Any, excel_safe: bool, max_cell_bytes: int) -> str:
 
 def link_header_next(header: str | None, current_url: str) -> str | None:
     from urllib.parse import urljoin
+
     if not header:
         return None
 
@@ -222,6 +224,7 @@ def link_header_next(header: str | None, current_url: str) -> str | None:
 
 def retry_delay(value: str | None) -> float | None:
     from email.utils import parsedate_to_datetime
+
     if not value:
         return None
     try:
@@ -256,6 +259,7 @@ class RateLimiter:
 
     async def wait(self) -> None:
         import asyncio
+
         if not self.interval:
             return
         now = time.monotonic()
@@ -301,6 +305,7 @@ class APIExporter:
 
     async def fetch(self, client: httpx.AsyncClient, state: RequestState) -> Page:
         import asyncio
+
         attempts = 0
         while True:
             await self.limiter.wait()
@@ -355,6 +360,7 @@ class APIExporter:
 
     def next_state(self, page: Page, state: RequestState, page_number: int, record_count: int) -> RequestState | None:
         from urllib.parse import urljoin
+
         mode = self.args.paginate
         params = dict(state.params)
 
@@ -604,6 +610,7 @@ class APIExporter:
 
 def load_config(path: str | None) -> dict[str, Any]:
     import yaml
+
     if not path:
         return {}
     try:
@@ -716,6 +723,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> int:
     import asyncio
+
     try:
         args = parse_args()
         logging.basicConfig(

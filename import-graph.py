@@ -20,7 +20,6 @@ import sys
 from typing import Any, Iterable
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -279,6 +278,7 @@ def parse_imports(source: str, path: Path, modules: dict[str, Path]) -> tuple[li
 
 def load_config(root: Path) -> tuple[list[str], set[str]]:
     import tomllib
+
     config_path = root / "pyproject.toml"
     if not config_path.exists():
         return [], set()
@@ -305,6 +305,7 @@ def grimp_edges(root: Path, modules: dict[str, Path]) -> set[tuple[str, str]]:
     """Use Grimp when installed; callers retain AST edges as the fallback."""
 
     import grimp
+
     parent = str(root.parent)
     sys.path.insert(0, parent)
     try:
@@ -464,6 +465,7 @@ def shortest_cycles(nodes: Iterable[str], edges: set[tuple[str, str]]) -> list[l
 
 def churn_counts(root: Path, since: str, warnings: list[str]) -> dict[str, int]:
     import subprocess
+
     try:
         repo = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
@@ -582,6 +584,7 @@ def cluster_importers(target: str, edges: set[tuple[str, str]], modules: dict[st
 
 def make_report(analysis: Analysis, since: str, layers: list[str]) -> dict[str, Any]:
     import subprocess
+
     modules, edges = analysis.modules, analysis.edges
     incoming: dict[str, set[str]] = defaultdict(set)
     outgoing: dict[str, set[str]] = defaultdict(set)

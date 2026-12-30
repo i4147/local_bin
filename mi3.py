@@ -283,6 +283,7 @@ def subset_import(original: SmallImport, aliases: Iterable[cst.ImportAlias], *, 
 @lru_cache(maxsize=None)
 def _modules_in(directory: Path) -> frozenset[str]:
     from loguru import logger
+
     names: set[str] = set()
     try:
         for entry in directory.iterdir():
@@ -622,6 +623,7 @@ def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, 
 
 def _write_atomic(path: Path, data: bytes, original: os.stat_result) -> None:
     import tempfile
+
     target = path.resolve(strict=True)
     if original.st_nlink > 1:
         msg = f"Cannot atomically replace hard-linked file: {path}"
@@ -677,6 +679,7 @@ def _process_one(path: Path, *, dry_run: bool, include_diff: bool, third_party_o
 
 def process_file(path: Path, *, third_party_only: bool = False) -> FileResult:
     from loguru import logger
+
     result = _process_one(path, dry_run=False, include_diff=False, third_party_only=third_party_only)
     if result.error is not None:
         logger.error("Failed {}: {}", path, result.error)
@@ -693,6 +696,7 @@ def discover_files(
     paths: list[Path], state: DiscoveryState, extra_excludes: frozenset[str] = frozenset()
 ) -> Iterator[Path]:
     from loguru import logger
+
     excluded = SKIP_DIRS | extra_excludes
 
     def unique(path: Path) -> Iterator[Path]:
@@ -739,6 +743,7 @@ def discover_files(
 
 def _configure_logging(mode: ColorMode) -> None:
     from loguru import logger
+
     logger.remove()
     logger.add(
         sys.stderr,
@@ -752,6 +757,7 @@ def _configure_logging(mode: ColorMode) -> None:
 class LoggingArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         from loguru import logger
+
         logger.error("Argument error: {}", message)
         self.print_usage(sys.stderr)
         raise SystemExit(2)
@@ -826,6 +832,7 @@ def build_parser() -> LoggingArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from loguru import logger
+
     _configure_logging("auto")
     args = build_parser().parse_intermixed_args(argv)
     raw_paths = cast("list[Path]", args.paths)

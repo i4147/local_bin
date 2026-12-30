@@ -188,6 +188,7 @@ def config_files() -> list[Path]:
 
 def load_projects() -> dict[str, dict[str, Any]]:
     import tomllib
+
     projects: dict[str, dict[str, Any]] = {}
 
     for path in config_files():
@@ -314,6 +315,7 @@ def setup_digest(directory: Path) -> str:
 
 def run_setup(cfg: dict[str, Any], state: dict[str, Any], env: dict[str, str]) -> None:
     import subprocess
+
     command = cfg["hooks"].get("setup")
     if not command:
         return
@@ -432,6 +434,7 @@ def docker_base(cfg: dict[str, Any], service: dict[str, Any]) -> list[str]:
 
 def docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set[str]:
     import subprocess
+
     command = docker_base(cfg, service) + ["ps", "--services", "--filter", "status=running"]
     try:
         result = subprocess.run(
@@ -452,6 +455,7 @@ def start_docker_service(
     cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any]
 ) -> None:
     import subprocess
+
     compose_name = str(service["service"])
     running = docker_running_services(cfg, service)
     if compose_name in running:
@@ -485,6 +489,7 @@ def start_process_service(
     cfg: dict[str, Any], service_name: str, service: dict[str, Any], state: dict[str, Any], env: dict[str, str]
 ) -> None:
     import subprocess
+
     entry = project_state(state, cfg["name"])
     services = entry.setdefault("services", {})
     record = services.get(service_name, {})
@@ -632,6 +637,7 @@ def prepare_project(cfg: dict[str, Any], state: dict[str, Any], no_services: boo
 
 def git_branch(directory: Path) -> str | None:
     import subprocess
+
     try:
         result = subprocess.run(
             ["git", "-C", str(directory), "branch", "--show-current"],
@@ -648,6 +654,7 @@ def git_branch(directory: Path) -> str | None:
 
 def down_project(name: str, cfg: dict[str, Any], state: dict[str, Any]) -> None:
     import subprocess
+
     entry = project_state(state, name)
     records = entry.get("services", {})
     docker_groups: dict[tuple[str, str], list[tuple[str, dict[str, Any]]]] = {}

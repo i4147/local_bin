@@ -67,6 +67,7 @@ class LanguageDetector:
         import langid
         from lingua import LanguageDetectorBuilder
         import py3langid
+
         self.backend = backend
         self._detector: Any
         if backend == "langdetect":
@@ -236,6 +237,7 @@ def _live_view(scanned: int, total: int, findings: list[Finding]) -> Group:
     """Build the refreshable progress text and recent-findings table."""
     from rich.table import Table
     from rich.text import Text
+
     heading = Text(f"Scanned {scanned}/{total} files · {len(findings)} non-English lines found", style="bold")
     table = Table(show_header=True, header_style="bold cyan", expand=True, box=None, padding=(0, 1))
     table.add_column("Location", no_wrap=True, overflow="ellipsis", max_width=32)
@@ -262,6 +264,7 @@ def scan_files(
 ) -> tuple[list[Finding], int, int, int]:
     """Scan files and update Rich Live immediately whenever a finding appears."""
     from rich.live import Live
+
     findings: list[Finding] = []
     scanned_lines = 0
     unreadable = 0
@@ -370,6 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Detect non-English lines under the given paths and save a JSON report."""
     from rich.text import Text
+
     args = build_parser().parse_args(argv)
     paths: list[Path] = args.paths
     backend: Backend = cast("Backend", args.backend)

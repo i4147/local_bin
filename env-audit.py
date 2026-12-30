@@ -470,6 +470,7 @@ def scan_ci(root: Path) -> dict[str, set[str]]:
 
 def _git_tracked(root: Path, path: Path) -> bool:
     import subprocess
+
     try:
         relative = path.resolve().relative_to(root.resolve())
         result = subprocess.run(
@@ -672,6 +673,7 @@ def _is_suppressed(root: Path, finding: Finding) -> bool:
 
 def _load_config(root: Path) -> dict[str, Any]:
     import tomllib
+
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
         return {}

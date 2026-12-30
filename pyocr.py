@@ -181,6 +181,7 @@ class Box:
         "Return xml tag."
 
         import xml.dom.minidom
+
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocrx_word")
         span_tag.setAttribute(
@@ -264,6 +265,7 @@ class LineBox:
         "Return xml tag."
 
         import xml.dom.minidom
+
         span_tag = parent_doc.createElement("span")
         span_tag.setAttribute("class", "ocr_line")
         span_tag.setAttribute(
@@ -637,6 +639,7 @@ class WordBoxBuilder(BaseBuilder):
         "Write file."
 
         import xml.dom.minidom
+
         impl = xml.dom.minidom.getDOMImplementation()
         newdoc = impl.createDocument(None, "root", None)
         file_descriptor.write(_XHTML_HEADER)
@@ -691,6 +694,7 @@ class LineBoxBuilder(BaseBuilder):
         "Write file."
 
         import xml.dom.minidom
+
         impl = xml.dom.minidom.getDOMImplementation()
         newdoc = impl.createDocument(None, "root", None)
         file_descriptor.write(_XHTML_HEADER)
@@ -770,6 +774,7 @@ g_version = None
 
 def _set_environment() -> None:
     import subprocess
+
     global g_subprocess_startup_info
     global g_creation_flags
 
@@ -822,6 +827,7 @@ def tess_detect_orientation(image: Any, lang: str | None = None) -> dict:
 
     import subprocess
     import tempfile
+
     _set_environment()
     with tempfile.TemporaryDirectory() as tmpdir:
         command = [TESSERACT_CMD, "input.bmp", "stdout", psm_parameter(), "0"]
@@ -882,6 +888,7 @@ def tess_run_tesseract(
 ) -> tuple:
 
     import subprocess
+
     _set_environment()
     command = [TESSERACT_CMD, input_filename, output_filename_base]
     if lang is not None:
@@ -916,6 +923,7 @@ class ReOpenableTempfile:
         "Initialize the instance state from the supplied arguments."
 
         import tempfile
+
         self.name = None
         with tempfile.NamedTemporaryFile(prefix="tess_", suffix=suffix, delete=False) as fp:
             self.name = fp.name
@@ -937,6 +945,7 @@ class ReOpenableTempfile:
 def tess_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
 
     import tempfile
+
     if builder is None:
         builder = TextBuilder()
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -977,6 +986,7 @@ def tess_is_available() -> bool:
 def tess_get_available_languages() -> list:
 
     import subprocess
+
     _set_environment()
     proc = subprocess.Popen(
         [TESSERACT_CMD, "--list-langs"],
@@ -996,6 +1006,7 @@ def tess_get_available_languages() -> list:
 
 def tess_get_version(set_env: bool = True) -> tuple[int, int, int]:
     import subprocess
+
     global g_version
 
     if g_version is not None:
@@ -1689,12 +1700,14 @@ def cun_get_available_builders() -> list:
 def _cun_temp_file(suffix: str):
 
     import tempfile
+
     return tempfile.NamedTemporaryFile(prefix="cuneiform_", suffix=suffix)
 
 
 def cun_image_to_string(image: Any, lang: str | None = None, builder: BaseBuilder | None = None) -> Any:
 
     import subprocess
+
     if builder is None:
         builder = TextBuilder()
     if "digits" in builder.tesseract_configs:
@@ -1733,6 +1746,7 @@ def cun_is_available() -> bool:
 def cun_get_available_languages():
 
     import subprocess
+
     proc = subprocess.Popen([CUNEIFORM_CMD, "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert proc.stdout is not None
     output = proc.stdout.read().decode("utf-8")
@@ -1752,6 +1766,7 @@ def cun_get_available_languages():
 def cun_get_version() -> tuple[int, int, int] | None:
 
     import subprocess
+
     proc = subprocess.Popen([CUNEIFORM_CMD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert proc.stdout is not None
     output = proc.stdout.read().decode("utf-8")
@@ -1860,6 +1875,7 @@ def _collect_images(paths: list[str]) -> list[Path]:
 
 def _load_image(path: str | Path) -> Any:
     from PIL import Image
+
     try:
         pass
     except ImportError:

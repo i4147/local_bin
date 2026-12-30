@@ -196,6 +196,7 @@ def collect_html_files(paths) -> list:
 
 def main() -> None:
     from multiprocessing import Pool
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "paths",

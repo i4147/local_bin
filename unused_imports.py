@@ -165,6 +165,7 @@ exit status:
 def atomic_write(path: Path | str, data: bytes) -> None:
     """Write *data* to *path* atomically (write-temp, fsync, os.replace)."""
     import tempfile
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -1109,6 +1110,7 @@ def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Ana
 
 def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResult]:
     from multiprocessing import Pool
+
     if cfg.workers <= 1:
         _worker_init(cfg)
         yield from map(worker_analyze, pending)

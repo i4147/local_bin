@@ -28,8 +28,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
 
 
-
-
 Kind: TypeAlias = Literal["sh", "zsh"]
 Direction: TypeAlias = Literal["auto", "sh2zsh", "zsh2sh"]
 Subs: TypeAlias = tuple[tuple["re.Pattern[str]", str], ...]
@@ -39,17 +37,71 @@ ZSH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/zsh"
 SH_SHEBANG: Final[str] = f"#!{PREFIX}/bin/bash"
 ZSH_PROLOGUE_LINES: Final[tuple[str, ...]] = ("setopt SH_WORD_SPLIT GLOB_SUBST", "unsetopt NOMATCH")
 MAX_FILE_SIZE: Final[int] = 2 * 1024 * 1024
-SKIP_DIRS: Final[frozenset[str]] = frozenset({".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".ruff_cache"})
-KINDS_BY_DIRECTION: Final[dict[Direction, frozenset[Kind]]] = {"sh2zsh": frozenset({"sh"}), "zsh2sh": frozenset({"zsh"}), "auto": frozenset({"sh", "zsh"})}
+SKIP_DIRS: Final[frozenset[str]] = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".ruff_cache",
+})
+KINDS_BY_DIRECTION: Final[dict[Direction, frozenset[Kind]]] = {
+    "sh2zsh": frozenset({"sh"}),
+    "zsh2sh": frozenset({"zsh"}),
+    "auto": frozenset({"sh", "zsh"}),
+}
 # `**` is native in zsh
 
-BASH_TO_ZSH: Final[dict[str, str]] = {"nullglob": "NULL_GLOB", "dotglob": "GLOB_DOTS", "nocaseglob": "NO_CASE_GLOB", "extglob": "KSH_GLOB", "globstar": ""}
-ZSH_TO_BASH: Final[dict[str, str]] = {"NULLGLOB": "nullglob", "GLOBDOTS": "dotglob", "NOCASEGLOB": "nocaseglob", "KSHGLOB": "extglob"}
-SHOPT_RE: Final = re.compile(r"^(?P<indent>[ \t]*)shopt[ \t]+-(?P<flag>[su])[ \t]+" r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$")
-SETOPT_RE: Final = re.compile(r"^(?P<indent>[ \t]*)(?P<cmd>setopt|unsetopt)[ \t]+" r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$")
-SH_TO_ZSH_SUBS: Final[Subs] = ((re.compile(r"\bdeclare\s+-A\b"), "typeset -A"), (re.compile(r"\bdeclare\s+-a\b"), "typeset -a"), (re.compile(r"\bdeclare\s+-i\b"), "typeset -i"), (re.compile(r"\btype\s+-P\b"), "whence -p"))
-ZSH_TO_SH_SUBS: Final[Subs] = ((re.compile(r"\btypeset\s+-A\b"), "declare -A"), (re.compile(r"\btypeset\s+-a\b"), "declare -a"), (re.compile(r"\btypeset\s+-i\b"), "declare -i"), (re.compile(r"\bwhence\s+-p\b"), "type -P"))
-BASH_ONLY_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(re.compile(p) for p in (r"\bshopt\b", r"\bmapfile\b", r"\breadarray\b", r"\bcompgen\b", r"\bexport\s+-f\b", r"\bdeclare\s+-n\b", r"\btype\s+-P\b", r"\bread\s+[^\n]*\s-p\s", r"\$\{![^}]+\}"))
+BASH_TO_ZSH: Final[dict[str, str]] = {
+    "nullglob": "NULL_GLOB",
+    "dotglob": "GLOB_DOTS",
+    "nocaseglob": "NO_CASE_GLOB",
+    "extglob": "KSH_GLOB",
+    "globstar": "",
+}
+ZSH_TO_BASH: Final[dict[str, str]] = {
+    "NULLGLOB": "nullglob",
+    "GLOBDOTS": "dotglob",
+    "NOCASEGLOB": "nocaseglob",
+    "KSHGLOB": "extglob",
+}
+SHOPT_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]*)shopt[ \t]+-(?P<flag>[su])[ \t]+"
+    r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$"
+)
+SETOPT_RE: Final = re.compile(
+    r"^(?P<indent>[ \t]*)(?P<cmd>setopt|unsetopt)[ \t]+"
+    r"(?P<opts>[A-Za-z_]+(?:[ \t]+[A-Za-z_]+)*)[ \t]*(?P<tail>#.*)?$"
+)
+SH_TO_ZSH_SUBS: Final[Subs] = (
+    (re.compile(r"\bdeclare\s+-A\b"), "typeset -A"),
+    (re.compile(r"\bdeclare\s+-a\b"), "typeset -a"),
+    (re.compile(r"\bdeclare\s+-i\b"), "typeset -i"),
+    (re.compile(r"\btype\s+-P\b"), "whence -p"),
+)
+ZSH_TO_SH_SUBS: Final[Subs] = (
+    (re.compile(r"\btypeset\s+-A\b"), "declare -A"),
+    (re.compile(r"\btypeset\s+-a\b"), "declare -a"),
+    (re.compile(r"\btypeset\s+-i\b"), "declare -i"),
+    (re.compile(r"\bwhence\s+-p\b"), "type -P"),
+)
+BASH_ONLY_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
+    re.compile(p)
+    for p in (
+        r"\bshopt\b",
+        r"\bmapfile\b",
+        r"\breadarray\b",
+        r"\bcompgen\b",
+        r"\bexport\s+-f\b",
+        r"\bdeclare\s+-n\b",
+        r"\btype\s+-P\b",
+        r"\bread\s+[^\n]*\s-p\s",
+        r"\$\{![^}]+\}",
+    )
+)
 
 
 class Log:
@@ -343,6 +395,7 @@ def rewrite_zsh_to_sh(text: str) -> str:
 # --------------------------------------------------------------------------- #
 def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
     import tempfile
+
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -360,8 +413,11 @@ def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
 
 def find_git_root(start: Path) -> Path | None:
     import subprocess
+
     try:
-        result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=start, text=True, capture_output=True, check=False)
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=start, text=True, capture_output=True, check=False
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     output = result.stdout.strip()
@@ -370,8 +426,11 @@ def find_git_root(start: Path) -> Path | None:
 
 def git_move(root: Path, source: Path, dest: Path) -> bool:
     import subprocess
+
     try:
-        result = subprocess.run(["git", "-C", str(root), "mv", "--", str(source), str(dest)], capture_output=True, check=False)
+        result = subprocess.run(
+            ["git", "-C", str(root), "mv", "--", str(source), str(dest)], capture_output=True, check=False
+        )
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
@@ -379,10 +438,15 @@ def git_move(root: Path, source: Path, dest: Path) -> bool:
 
 def list_repo_files(root: Path, use_git: bool, excludes: Sequence[str]) -> list[Path]:
     import subprocess
+
     if not use_git:
         return list(iter_entries(root, excludes))
     try:
-        listed = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"], capture_output=True, check=True).stdout
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            capture_output=True,
+            check=True,
+        ).stdout
     except (OSError, subprocess.SubprocessError) as error:
         msg = f"could not enumerate repository files: {error}"
         raise RuntimeError(msg) from error
@@ -409,7 +473,16 @@ def build_plans(scripts: Sequence[Script], kinds: frozenset[Kind], log: Log) -> 
             log.warning(f"skipping {script.path}: {error}")
             continue
         converted = rewrite_sh_to_zsh(text) if script.kind == "sh" else rewrite_zsh_to_sh(text)
-        plans.append(Plan(source=script.path, dest=migration_target(script.path, script.kind), kind=script.kind, original=original, new=converted.encode("utf-8"), mode=mode))
+        plans.append(
+            Plan(
+                source=script.path,
+                dest=migration_target(script.path, script.kind),
+                kind=script.kind,
+                original=original,
+                new=converted.encode("utf-8"),
+                mode=mode,
+            )
+        )
     return plans
 
 
@@ -480,7 +553,10 @@ def drop_ambiguous(maps: RefMaps, repo_files: Iterable[Path], plans: Sequence[Pl
     ambiguous = {f.name for f in repo_files if f.name in wanted and os.path.realpath(f) not in source_real}
     for name in sorted(ambiguous):
         log.warning(f"not rewriting references to '{name}': another file shares that name")
-    return RefMaps({k: v for k, v in maps.named.items() if k not in ambiguous}, {k: v for k, v in maps.bare.items() if k not in ambiguous})
+    return RefMaps(
+        {k: v for k, v in maps.named.items() if k not in ambiguous},
+        {k: v for k, v in maps.bare.items() if k not in ambiguous},
+    )
 
 
 def build_patterns(maps: RefMaps) -> list[tuple[re.Pattern[str], dict[str, str]]]:
@@ -507,7 +583,9 @@ def apply_patterns(text: str, patterns: Sequence[tuple[re.Pattern[str], dict[str
     return text
 
 
-def rewrite_references(files: Iterable[Path], patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]], opts: Options, *, dry_run: bool) -> int:
+def rewrite_references(
+    files: Iterable[Path], patterns: Sequence[tuple[re.Pattern[str], dict[str, str]]], opts: Options, *, dry_run: bool
+) -> int:
     if not patterns:
         return 0
     self_path = Path(__file__).resolve()
@@ -556,7 +634,9 @@ def rollback(done: Sequence[tuple[Plan, bool]], git_root: Path | None, log: Log)
             log.warning(f"rollback failed for {plan.source}: {error}")
 
 
-def migrate(opts: Options, scripts: Sequence[Script], links: Sequence[Path], base_dir: Path, *, dry_run: bool) -> MigrationResult:
+def migrate(
+    opts: Options, scripts: Sequence[Script], links: Sequence[Path], base_dir: Path, *, dry_run: bool
+) -> MigrationResult:
     log = opts.log
     plans = build_plans(scripts, KINDS_BY_DIRECTION[opts.direction], log)
     result = MigrationResult(scripts=len(plans))
@@ -636,6 +716,7 @@ def find_bash_only_syntax(path: Path, text: str) -> list[str]:
 
 def run_syntax_check(task: tuple[str, Path, str]) -> list[str]:
     import subprocess
+
     interpreter, path, shell_name = task
     try:
         result = subprocess.run([interpreter, "-n", str(path)], text=True, capture_output=True, check=False)
@@ -649,6 +730,7 @@ def run_syntax_check(task: tuple[str, Path, str]) -> list[str]:
 
 def validate_syntax(scripts: Sequence[Script], jobs: int, log: Log) -> list[str]:
     from concurrent.futures import ThreadPoolExecutor
+
     zsh = shutil.which("zsh")
     bash = shutil.which("bash")
     tasks: list[tuple[str, Path, str]] = []
@@ -723,19 +805,43 @@ def check(opts: Options, scripts: Sequence[Script], links: Sequence[Path]) -> tu
 # CLI
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=("Convert .sh files to .zsh and vice versa in Termux. " "Extensionless scripts with Bash/sh or Zsh shebangs are supported."), epilog="Examples:\n  shconv -d sh2zsh --dry-run ~/bin\n  shconv -d sh2zsh --apply --git-mv .\n  shconv -d sh2zsh --check .", formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=(
+            "Convert .sh files to .zsh and vice versa in Termux. "
+            "Extensionless scripts with Bash/sh or Zsh shebangs are supported."
+        ),
+        epilog="Examples:\n  shconv -d sh2zsh --dry-run ~/bin\n  shconv -d sh2zsh --apply --git-mv .\n  shconv -d sh2zsh --check .",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("paths", nargs="*", default=["."], help="Files or directories (default: .).")
-    parser.add_argument("-d", "--direction", choices=("auto", "sh2zsh", "zsh2sh"), default="auto", help="Conversion direction; auto swaps Bash/sh and Zsh scripts.")
+    parser.add_argument(
+        "-d",
+        "--direction",
+        choices=("auto", "sh2zsh", "zsh2sh"),
+        default="auto",
+        help="Conversion direction; auto swaps Bash/sh and Zsh scripts.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("-w", "--write", dest="mode", action="store_const", const="apply", help="Perform the migration.")
-    mode.add_argument("-c", "--check", dest="mode", action="store_const", const="check", help="Verify the tree (default).")
-    mode.add_argument("-n", "--dry-run", dest="mode", action="store_const", const="dry-run", help="Show what --apply would do.")
+    mode.add_argument(
+        "-c", "--check", dest="mode", action="store_const", const="check", help="Verify the tree (default)."
+    )
+    mode.add_argument(
+        "-n", "--dry-run", dest="mode", action="store_const", const="dry-run", help="Show what --apply would do."
+    )
     parser.set_defaults(mode="check")
-    parser.add_argument("-x", "--exclude", action="append", metavar="GLOB", help="Skip matching names/paths (repeatable).")
+    parser.add_argument(
+        "-x", "--exclude", action="append", metavar="GLOB", help="Skip matching names/paths (repeatable)."
+    )
     parser.add_argument("-g", "--git-mv", action="store_true", help="Use `git mv` for tracked files to keep history.")
     parser.add_argument("-N", "--no-refs", action="store_true", help="Do not rewrite references to renamed scripts.")
     parser.add_argument("-r", "--refs-root", metavar="DIR", help="Rewrite references under DIR (for non-git trees).")
-    parser.add_argument("-b", "--bare-refs", action="store_true", help="Also rewrite references to extensionless scripts (only after a '/').")
+    parser.add_argument(
+        "-b",
+        "--bare-refs",
+        action="store_true",
+        help="Also rewrite references to extensionless scripts (only after a '/').",
+    )
     parser.add_argument("-o", "--no-symlinks", action="store_true", help="Do not retarget symlinks.")
     parser.add_argument("-O", "--no-syntax-check", action="store_true", help="Skip `zsh -n` / `bash -n` in --check.")
     parser.add_argument("-m", "--max-size", type=int, default=MAX_FILE_SIZE, metavar="BYTES", help="Skip larger files.")
@@ -747,7 +853,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def build_options(args: argparse.Namespace) -> Options:
     refs_root = Path(str(args.refs_root)).expanduser().resolve() if args.refs_root else None
-    return Options(paths=tuple(cast("list[str]", args.paths)), direction=cast("Direction", args.direction), excludes=tuple(cast("list[str]", args.exclude or [])), max_size=int(args.max_size), jobs=int(args.jobs), refs=not bool(args.no_refs), bare_refs=bool(args.bare_refs), refs_root=refs_root, symlinks=not bool(args.no_symlinks), git_mv=bool(args.git_mv), syntax=not bool(args.no_syntax_check), log=Log(verbose=bool(args.verbose), quiet=bool(args.quiet)))
+    return Options(
+        paths=tuple(cast("list[str]", args.paths)),
+        direction=cast("Direction", args.direction),
+        excludes=tuple(cast("list[str]", args.exclude or [])),
+        max_size=int(args.max_size),
+        jobs=int(args.jobs),
+        refs=not bool(args.no_refs),
+        bare_refs=bool(args.bare_refs),
+        refs_root=refs_root,
+        symlinks=not bool(args.no_symlinks),
+        git_mv=bool(args.git_mv),
+        syntax=not bool(args.no_syntax_check),
+        log=Log(verbose=bool(args.verbose), quiet=bool(args.quiet)),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -770,7 +889,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         verb = "Would migrate" if dry_run else "Migrated"
         verbs = "update" if dry_run else "updated"
         rewrite = "rewrite" if dry_run else "rewrote"
-        opts.log.info(f"{verb} {result.scripts} script(s), {verbs} {result.links} symlink(s), " f"and {rewrite} references in {result.references} file(s).")
+        opts.log.info(
+            f"{verb} {result.scripts} script(s), {verbs} {result.links} symlink(s), "
+            f"and {rewrite} references in {result.references} file(s)."
+        )
         for failure in result.failures:
             print(f"ERROR: {failure}", file=sys.stderr)
         return 1 if result.failures else 0

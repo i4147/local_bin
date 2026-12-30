@@ -142,6 +142,7 @@ def collect_files(inputs: list[str], self_path: Path) -> list[Path]:
 def run_ruff(ruff: str, path: Path) -> str:
     """Run ruff on a single file and return its combined output."""
     import subprocess
+
     result = subprocess.run(
         [ruff, *RUFF_ARGS, str(path)],
         capture_output=True,

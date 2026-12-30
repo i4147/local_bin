@@ -294,6 +294,7 @@ def _get_table(parent: Any, key: str) -> Table | None:
 def _ensure_table(parent: Any, key: str, *, super_table: bool = False) -> Table:
     """Return ``parent[key]`` as a Table, creating it if it does not exist."""
     import tomlkit
+
     existing = parent.get(key)
     if isinstance(existing, Table):
         return existing
@@ -405,6 +406,7 @@ def _convert_hatch_version(document: Any, opts: ConvertOptions, diags: list[Diag
       the build requirements, otherwise ``None``.
     """
     import tomlkit
+
     project = _get_table(document, "project")
     if project is None:
         return False, None
@@ -755,6 +757,7 @@ def _apply_version_file(document: Any, hatch: Table, opts: ConvertOptions, diags
 
 def _write_manifest(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> None:
     import tomlkit
+
     document = tomlkit.parse(original)
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
@@ -785,6 +788,7 @@ def _write_manifest(pyproject_path: Path, original: str, diags: list[Diagnostic]
 
 def _write_nox(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> None:
     import tomlkit
+
     document = tomlkit.parse(original)
     tool = _get_table(document, "tool")
     hatch = tool.get("hatch") if isinstance(tool, Table) else None
@@ -838,6 +842,7 @@ def _write_nox(pyproject_path: Path, original: str, diags: list[Diagnostic]) -> 
 def _validate_toml(text: str) -> None:
     import tomlkit
     from validate_pyproject.api import Validator
+
     try:
         pass
     except ImportError as exc:
@@ -850,6 +855,7 @@ def _validate_toml(text: str) -> None:
 def _build_check(source_dir: Path, converted_pyproject: str) -> None:
     import subprocess
     import tempfile
+
     try:
         pass
     except ImportError as exc:
@@ -889,6 +895,7 @@ def _backup(target: Path) -> Path:
 
 def _atomic_write(target: Path, content: str, *, preserve_mode: bool, preserve_mtime: bool) -> None:
     import tempfile
+
     st = target.stat() if target.exists() else None
     mode = st.st_mode if st else None
     atime = st.st_atime if st else None
@@ -918,6 +925,7 @@ def _atomic_write(target: Path, content: str, *, preserve_mode: bool, preserve_m
 def convert_document(original_text: str, opts: ConvertOptions) -> tuple[str, list[Diagnostic], bool]:
     """Convert TOML text. Returns ``(new_text, diagnostics, changed)``."""
     import tomlkit
+
     document = tomlkit.parse(original_text)
     diags: list[Diagnostic] = []
 
@@ -1108,6 +1116,7 @@ def run(paths: Sequence[Path], opts: ConvertOptions) -> int:
 
 def _apply_config(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     import tomlkit
+
     if args.config is None:
         return
     cfg_path: Path = args.config

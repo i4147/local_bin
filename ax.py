@@ -27,10 +27,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 
-
-
 logger.remove()
-logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
+)
 
 __project__ = "auto_extract"
 __version__: str = "0.1.3"
@@ -79,6 +81,7 @@ def extract_domain(url: str) -> tuple[str, str]:
     "Extract domain."
 
     from tldextract import tldextract
+
     tld = tldextract.extract(url)
     name = ".".join([x for x in (tld.subdomain, tld.domain, tld.suffix) if x])
     protocol = url.split("//", 1)[0]
@@ -89,6 +92,7 @@ def extract_links(tree: Any, domain: str, only_this_domain: bool = True) -> list
     "Extract links."
 
     from urllib.parse import urljoin
+
     links = tree.xpath("//a/@href")
     links = [urljoin(domain, x) for x in links]
     if only_this_domain:
@@ -109,6 +113,7 @@ def get_language(tree: Any, domain: str | None = None, lang_default: str = "en")
     "Return language."
 
     import langdetect
+
     lang = None
     if lang is None and "lang" in tree.attrib:
         lang = tree.attrib["lang"]
@@ -175,7 +180,11 @@ def get_meta_titles(tree: Any) -> list[str]:
     res: list[str] = []
     head = tree.find("head")
     if head is not None:
-        for xp in [".//title/text()", './/meta[contains(@name, "title")]/@content', './/meta[contains(@property, "title")]/@content']:
+        for xp in [
+            ".//title/text()",
+            './/meta[contains(@name, "title")]/@content',
+            './/meta[contains(@property, "title")]/@content',
+        ]:
             res.extend(head.xpath(xp))
     return res
 
@@ -240,6 +249,7 @@ def general_ok_img(img_candidate: Any, original_url: str, wrong_imgs: list[str])
     """Return whether general ok img."""
 
     from urllib.parse import urljoin
+
     link = None
     if img_candidate.tag == "img":
         if "src" not in img_candidate.attrib:
@@ -272,10 +282,13 @@ def dimensions_ok(img_candidate: Any) -> bool:
     return True
 
 
-def get_images(tree: Any, original_url: str, title_index: int | None, wrong_atts: list[str] | None = None) -> list[str] | None:
+def get_images(
+    tree: Any, original_url: str, title_index: int | None, wrong_atts: list[str] | None = None
+) -> list[str] | None:
     "Return images."
 
     from urllib.parse import urljoin
+
     if title_index is None:
         return None
     if wrong_atts is None:
@@ -321,6 +334,7 @@ def extract_jsonld(tree: Any) -> list[Any]:
     "Extract jsonld."
 
     import ujson as json
+
     results = []
     for script in tree.xpath('//script[@type="application/ld+json"]/text()'):
         try:
@@ -329,7 +343,6 @@ def extract_jsonld(tree: Any) -> list[Any]:
             try:
                 data = json.loads(HTML_OR_JS_COMMENTLINE.sub("", script))
             except ValueError:
-
                 try:
                     data = j.loads(script)
                 except j.JSONDecodeError:
@@ -348,8 +361,8 @@ def edge_distance(i: int, lower: int, upper: int) -> int:
 def different(text: str, title: str, date_str: str, simple: bool = True) -> bool:
     """Return whether different."""
     from pyxdameraulevenshtein import damerau_levenshtein_distance
-    if not simple:
 
+    if not simple:
         return damerau_levenshtein_distance(text, title) > 3 and damerau_levenshtein_distance(text, date_str) > 3
     text = text.strip()
     title = title.strip()
@@ -362,6 +375,7 @@ def get_content(response_body: bytes, title: str, language: str, url: str) -> tu
 
     import lxml.html
     from metadate import parse_date
+
     language = language if language in lang_to_stoplist else "en"
     stoplist = lang_to_stoplist[language]
     good_inds = []
@@ -399,7 +413,9 @@ def get_content(response_body: bytes, title: str, language: str, url: str) -> tu
         date_text = date_text or "NOTGONNAMATCH"
         texts = [texts[x] for x in good_inds]
         first_ind = min(good_inds)
-        body = "\n".join([x.text for x in texts if not x.is_boilerplate and x.num_ > first_ind and different(x.text, title, date_text)])
+        body = "\n".join([
+            x.text for x in texts if not x.is_boilerplate and x.num_ > first_ind and different(x.text, title, date_text)
+        ])
     return date, body
 
 
@@ -411,6 +427,7 @@ class Article:
         "Initialize the instance state from the supplied arguments."
 
         from lxml.html import fromstring
+
         self.response_body = response_body
         self.tree = fromstring(response_body)
         self.url = response_url
@@ -492,6 +509,7 @@ class Article:
     def microdata(self) -> Any:
 
         from extruct.w3cmicrodata import MicrodataExtractor
+
         me = MicrodataExtractor()
         return me.extract_items(self.tree, self.url)
 
@@ -505,7 +523,11 @@ class Article:
         response = session.get(url)
         return cls(response.content, url)
 
-    def to_dict(self, keys: Iterable[str] = ("title", "publish_date", "url", "id", "article_text", "code", "links", "image"), skip_if_empty: bool = False) -> dict:
+    def to_dict(
+        self,
+        keys: Iterable[str] = ("title", "publish_date", "url", "id", "article_text", "code", "links", "image"),
+        skip_if_empty: bool = False,
+    ) -> dict:
         """Convert to dict."""
         return {x: getattr(self, x) for x in keys if getattr(self, x) or skip_if_empty}
 
@@ -550,7 +572,73 @@ def make_regex(x: Any) -> re.Pattern:
     return x
 
 
-block_list: list[str] = ["#", "/@", "/#", "/tag", "/api", "\\.pdf", "/job", "/faq", "/.pdf", "/home", "/feed", "/devs", "/team", "[?]m=", "lang=", "/page", "/sign", "/terms", "/login", "/[?]m=", "/trend", "/about", "/stats", "/brand", "/logout", "/author", "/tagged", "/latest", "[?]cat=", "/people", "/upload", "/comment", "/careers", "careers[.]", "/welcome", "/support", "/privacy", "/keyword", "/sitemap", "/[?]cat=", "/contact", "irc:///", "/archive", "/tutorial", "/follower", "/support/", "/category", "/trending", "/register", "/download", "/newsfeed", "/wp-login", "/password", "/community", "/following", "/categories", "/docs/following", "/search", "/label", "{{", "/getting-started", "/profile", "/channel/", "/video/", "/videos/"]
+block_list: list[str] = [
+    "#",
+    "/@",
+    "/#",
+    "/tag",
+    "/api",
+    "\\.pdf",
+    "/job",
+    "/faq",
+    "/.pdf",
+    "/home",
+    "/feed",
+    "/devs",
+    "/team",
+    "[?]m=",
+    "lang=",
+    "/page",
+    "/sign",
+    "/terms",
+    "/login",
+    "/[?]m=",
+    "/trend",
+    "/about",
+    "/stats",
+    "/brand",
+    "/logout",
+    "/author",
+    "/tagged",
+    "/latest",
+    "[?]cat=",
+    "/people",
+    "/upload",
+    "/comment",
+    "/careers",
+    "careers[.]",
+    "/welcome",
+    "/support",
+    "/privacy",
+    "/keyword",
+    "/sitemap",
+    "/[?]cat=",
+    "/contact",
+    "irc:///",
+    "/archive",
+    "/tutorial",
+    "/follower",
+    "/support/",
+    "/category",
+    "/trending",
+    "/register",
+    "/download",
+    "/newsfeed",
+    "/wp-login",
+    "/password",
+    "/community",
+    "/following",
+    "/categories",
+    "/docs/following",
+    "/search",
+    "/label",
+    "{{",
+    "/getting-started",
+    "/profile",
+    "/channel/",
+    "/video/",
+    "/videos/",
+]
 iso2_countries: str = r"/(af|ax|al|dz|as|ad|ao|aq|ag|ag|ar|am|aw|au|at|az|bs|bh|bd|bb|by|be|bz|bj|bm|bt|bo|ba|bw|bv|br|vg|bn|bg|bf|bi|ko|kh|cm|ca|cv|ky|cf|td|cl|cn|hk|mo|cx|cc|cc|co|km|ck|cr|ci|hr|cu|cy|cz|dk|dj|dm|do|ec|eg|sv|gq|er|ee|et|fk|fk|fo|fj|fi|fr|gf|pf|ga|gm|ge|de|gh|gi|gr|gl|gd|gp|gu|gt|gg|gn|gw|gy|ht|hm|va|va|hn|hu|is|in|id|ir|iq|ie|im|il|it|jm|jp|je|jo|kz|ke|ki|kr|kw|kg|la|lv|lb|ls|lr|ly|li|lt|lu|mk|mg|mw|my|mv|ml|mt|mh|mq|mr|mu|yt|mx|fm|md|mc|mn|me|ms|ma|mz|mm|nr|np|nl|an|nc|nz|ni|ne|ng|nu|nf|mp|no|om|pk|pw|ps|pa|pg|py|pe|ph|pn|pl|pt|pr|qa|ro|ru|rw|bl|sh|kn|lc|mf|pm|vc|ws|sm|st|sa|sn|rs|sc|sl|sg|sk|si|sb|so|za|gs|gs|ss|es|lk|sd|sr|sj|sj|sz|se|ch|sy|tw|tj|tz|th|tl|tg|tk|to|tt|tt|tn|tr|tm|tc|tv|tw|ug|ua|ae|uy|uz|vu|ve|vn|vn|vi|wf|wf|eh|xh|ye|zm|zw|zh)([/.?_-]|$)"
 iso2_countries_re = re.compile(iso2_countries)
 
@@ -564,7 +652,13 @@ def should_be_blocked(url: str) -> bool:
 
 
 class Storage:
-    def __init__(self, project_name: str, send_initially: bool = False, root: str = "~/.tradex", notify: Callable[[list[Article]], None] | None = lambda articles : None) -> None:
+    def __init__(
+        self,
+        project_name: str,
+        send_initially: bool = False,
+        root: str = "~/.tradex",
+        notify: Callable[[list[Article]], None] | None = lambda articles: None,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.root = root
         self.project_name = project_name
@@ -673,7 +767,20 @@ class UpfrontRobotFileParser(urllib.robotparser.RobotFileParser):
 
 
 class Crawler:
-    def __init__(self, seed_urls: Any, name: str, info_type: str, all_required_regexes: list | None = None, any_exclude_regexes: list | None = None, url_xpath: str = "//a/@href", remove_query_param: bool = True, get_id: Callable[[str], str] = remove_hash_after_last_dash, notify: Callable[[list[Article], Crawler], None] = lambda articles, crawler : None, add_query_param_nonce: bool = False, auto_detect_fn: Callable | None = None) -> None:
+    def __init__(
+        self,
+        seed_urls: Any,
+        name: str,
+        info_type: str,
+        all_required_regexes: list | None = None,
+        any_exclude_regexes: list | None = None,
+        url_xpath: str = "//a/@href",
+        remove_query_param: bool = True,
+        get_id: Callable[[str], str] = remove_hash_after_last_dash,
+        notify: Callable[[list[Article], Crawler], None] = lambda articles, crawler: None,
+        add_query_param_nonce: bool = False,
+        auto_detect_fn: Callable | None = None,
+    ) -> None:
         "Initialize the instance state from the supplied arguments."
         self.user_agent = "Upfrontbot/1.0 (+https://www.upfront.ai/)"
         self.headers = {"User-Agent": self.user_agent}
@@ -714,6 +821,7 @@ class Crawler:
         "Return robo parser domain."
 
         from urllib.parse import urljoin
+
         rp = UpfrontRobotFileParser()
         robot_url = urljoin(domain, "robots.txt")
         rp.set_url(robot_url)
@@ -762,6 +870,7 @@ class Crawler:
     def view_tree(self) -> None:
 
         import lxml.html
+
         for seed_url in self.seed_urls:
             content = self.get(seed_url)
             if content is not None:
@@ -777,6 +886,7 @@ class Crawler:
         "Return links."
 
         import lxml.html
+
         links: dict[str, str] = {}
         self.seed_error = 0
         for seed_url, domain in zip(self.seed_urls, self.domains):
@@ -839,7 +949,14 @@ class MediumCrawler(Crawler):
         "Initialize the instance state from the supplied arguments."
         pages = pages if isinstance(pages, list) else [pages]
         seed_urls = [f"https://medium.com/{page}/latest" for page in pages]
-        super().__init__(seed_urls=seed_urls, name=f"medium_{name}", any_exclude_regexes=["/about", "/archive", "/welcome", "/tagged", "/trending"], all_required_regexes=[re_count("/", 4, 4)], *args, **kwargs)
+        super().__init__(
+            seed_urls=seed_urls,
+            name=f"medium_{name}",
+            any_exclude_regexes=["/about", "/archive", "/welcome", "/tagged", "/trending"],
+            all_required_regexes=[re_count("/", 4, 4)],
+            *args,
+            **kwargs,
+        )
 
 
 class SteemitCrawler(Crawler):
@@ -847,7 +964,14 @@ class SteemitCrawler(Crawler):
         "Initialize the instance state from the supplied arguments."
         pages = pages if isinstance(pages, list) else [pages]
         seed_urls = [f"https://steemit.com/{page}" for page in pages]
-        super().__init__(seed_urls=seed_urls, name=f"medium_{name}", all_required_regexes=[re_count("/", 5, 5)], any_exclude_regexes=["#"], *args, **kwargs)
+        super().__init__(
+            seed_urls=seed_urls,
+            name=f"medium_{name}",
+            all_required_regexes=[re_count("/", 5, 5)],
+            any_exclude_regexes=["#"],
+            *args,
+            **kwargs,
+        )
 
 
 VIEW_HTML: str = """
@@ -874,6 +998,7 @@ def view_html(x: str) -> None:
 
     import tempfile
     import webbrowser
+
     with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False) as f:
         f.write(x)
         f.flush()
@@ -885,6 +1010,7 @@ def main() -> None:
     "Run the command-line interface."
 
     from pprint import pprint
+
     pprint(test_url(sys.argv[1]))
 
 

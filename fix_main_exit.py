@@ -163,6 +163,7 @@ class MainGuardTransformer(cst.CSTTransformer):
 
     def _is_main_guard(self, node: cst.If) -> bool:
         import libcst.matchers as m
+
         return m.matches(
             node.test,
             m.Comparison(
@@ -178,6 +179,7 @@ class MainGuardTransformer(cst.CSTTransformer):
 
     def _is_sys_exit_main(self, node: cst.SimpleStatementLine) -> bool:
         import libcst.matchers as m
+
         if len(node.body) != 1:
             return False
         stmt = node.body[0]
@@ -306,6 +308,7 @@ def process_one_file(path: Path, dry_run: bool, make_backup: bool) -> ProcessRes
 
 def collect_python_files(paths: Iterable[Path]) -> list[Path]:
     from loguru import logger
+
     files: list[Path] = []
     for p in paths:
         p = p.resolve()
@@ -342,6 +345,7 @@ def main() -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from loguru import logger
     from rich.text import Text
+
     parser = build_parser()
     args = parser.parse_args()
 

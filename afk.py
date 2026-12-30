@@ -167,6 +167,7 @@ class Style:
 
 def setup_logging(debug: bool = False, log_file: Path | None = None) -> None:
     from loguru import logger
+
     logger.remove()
     logger.add(
         sys.stderr,
@@ -188,6 +189,7 @@ def get_style(enabled: bool = True) -> Style:
 
 def atomic_write(path: Path, data: bytes) -> None:
     import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
@@ -493,6 +495,7 @@ class ImportRemover(cst.CSTTransformer):
 
 def transform_source(source: str, plans: Any):
     from loguru import logger
+
     try:
         module = cst.parse_module(source)
         remover = ImportRemover(plans)
@@ -539,6 +542,7 @@ def excluded(path: Path, root: Path, patterns: Iterable[Any]) -> bool:
 
 def discover_files(targets: list[Any], patterns: Any):
     from loguru import logger
+
     seen = set()
     for target in targets:
         if target.is_file():
@@ -623,6 +627,7 @@ class AnalysisCache:
 
     def __init__(self, path: Path) -> None:
         from loguru import logger
+
         self.path = path
         self.entries = {}
         self.dirty = False
@@ -668,6 +673,7 @@ class AnalysisCache:
 
     def save(self) -> None:
         from loguru import logger
+
         if not self.path or not self.dirty:
             return
 
@@ -688,6 +694,7 @@ class AnalysisCache:
 class UndoJournal:
     def __init__(self, path: Path) -> None:
         from loguru import logger
+
         self.path = path
         self.sessions = []
         if path.is_file():
@@ -711,6 +718,7 @@ class UndoJournal:
 
 def apply_results(results: list[Any], cfg: Any, cache: dict[str, Any]):
     from loguru import logger
+
     journal = UndoJournal(Path(cfg.state_dir) / UNDO_FILE)
     records = []
     backup_root = None
@@ -765,6 +773,7 @@ def apply_results(results: list[Any], cfg: Any, cache: dict[str, Any]):
 
 def undo(cfg: Any, cache: dict[str, Any]) -> int:
     from loguru import logger
+
     journal = UndoJournal(Path(cfg.state_dir) / UNDO_FILE)
     if not journal.sessions:
         logger.warning("Nothing to undo")
@@ -910,6 +919,7 @@ def json_report(results: list[Any], summary: Any) -> str:
 def scan(cfg: Any, targets: list[Any]) -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from loguru import logger
+
     style = get_style()
     files = sorted(discover_files(targets, cfg.excludes))
     if not files:
@@ -1010,6 +1020,7 @@ def build_parser():
 
 def main(argv: list[str] | None = None):
     from loguru import logger
+
     parser = build_parser()
     args = parser.parse_args(argv)
 

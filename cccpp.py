@@ -120,6 +120,7 @@ def get_parser(ext: str):
     from tree_sitter import Language, Parser
     import tree_sitter_c
     import tree_sitter_cpp
+
     if ext not in _PARSERS:
         if ext not in ALL_EXTS:
             msg = f"Unsupported extension: {ext}"
@@ -289,6 +290,7 @@ def iter_cc_files(paths: list[Path]) -> Iterator[Path]:
 def _run_batch(files: list[Path], base: Path) -> tuple[int, int, int]:
 
     from multiprocessing import Pool
+
     total_comments = 0
     files_changed = 0
     errors = 0

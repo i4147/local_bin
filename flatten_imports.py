@@ -388,6 +388,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ProcessPoolExecutor
+
     args = _build_parser().parse_args(argv)
     paths = args.paths or ["."]
 

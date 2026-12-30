@@ -416,6 +416,7 @@ class Annotator(cst.CSTTransformer):
 
     def _need_imports(self, type_str: str) -> None:
         from libcst.codemod.visitors import AddImportsVisitor
+
         for name in ("Optional", "Any"):
             if re.search(rf"\b{name}\b", type_str):
                 AddImportsVisitor.add_needed_import(self.context, "typing", name)
@@ -639,6 +640,7 @@ class Result:
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     import tempfile
+
     target = path.resolve()
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
@@ -656,6 +658,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
 
 def process_file(path: Path, opts: Options) -> Result:
     from libcst.codemod.visitors import AddImportsVisitor
+
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -811,6 +814,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     import multiprocessing as mp
+
     args = build_parser().parse_args(argv)
     files = collect_files(args.paths)
     if not files:

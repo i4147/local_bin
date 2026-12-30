@@ -559,6 +559,7 @@ class Result:
 
 def write_atomic(path: Path, data: bytes) -> None:
     import tempfile
+
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -620,6 +621,7 @@ def is_excluded(path: Path, root: Path, patterns: list) -> bool:
 
 def collect(paths: list, excludes: list = ()) -> list:
     from loguru import logger
+
     me = Path(__file__).resolve()
     found = {}
     for root in paths:
@@ -719,6 +721,7 @@ class Reporter:
 
     def __enter__(self) -> Self:
         from loguru import logger
+
         logger.remove()
         logger.add(self.args.log, level="ERROR", delay=True, rotation="1 MB")
         self.plain_sink = logger.add(sys.stderr, level="INFO", format=LOG_FORMAT, filter=self._allow)
@@ -727,6 +730,7 @@ class Reporter:
     def start(self, total: int) -> None:
         """Swap in the progress bar once the file count is known."""
         from loguru import logger
+
         self.total = total
         if not self.args.progress:
             return
@@ -768,6 +772,7 @@ class Reporter:
 
     def result(self, r: Result) -> None:
         from loguru import logger
+
         self.done += 1
         if self.progress is not None:
             state = "error" if r.error else ("changed" if r.changed else "ok")
@@ -802,6 +807,7 @@ class Reporter:
 
     def summary(self) -> None:
         from loguru import logger
+
         if self.interrupted:
             logger.warning("interrupted after {} of {} files", self.done, self.total)
         msg = "{} files, {} {}, {} errors"
@@ -815,6 +821,7 @@ class Reporter:
 def run(jobs: list, workers: int, reporter: Reporter) -> None:
     """Process jobs, reporting each result the moment it arrives."""
     import multiprocessing as mp
+
     pool = None
     try:
         if workers == 1:

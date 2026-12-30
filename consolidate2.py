@@ -53,7 +53,6 @@ import types
 from typing import Any, Optional, Sequence, Union
 
 
-
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
     """Yield existing paths below *root* matching the glob *pattern*.
 
@@ -282,6 +281,7 @@ class Config:
     def load(cls, path: str | Path) -> "Config":
         import tomllib
         import toml
+
         p = Path(path)
         if not p.exists():
             msg = f"config file not found: {p}"
@@ -1441,6 +1441,7 @@ class Pinliner:
 
     def _compile_pyc(self, info: ModuleInfo, code: str) -> bytes:
         import py_compile
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp) / "m.py"
             tmp_path.write_text(code, encoding="utf-8")
@@ -1592,6 +1593,7 @@ class Pinliner:
         configured entry point (or ``main()``).
         """
         import zipfile
+
         cfg = self.cfg
         graph = self.graph
         assert graph is not None
@@ -1621,6 +1623,7 @@ class Pinliner:
     def _emit_wheel(self, out_path: Path) -> Path:
         """Build a wheel that installs the single file as the package."""
         import zipfile
+
         cfg = self.cfg
         graph = self.graph
         assert graph is not None
@@ -1671,6 +1674,7 @@ class Pinliner:
     def _test_after(self, out: Path) -> None:
 
         import subprocess
+
         snippet = self.cfg.test_after
         code = textwrap.dedent(snippet).strip()
         cmd = [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(out.parent)!r}); {code}"]

@@ -692,6 +692,7 @@ def _parse_entry_spec(spec: str, script_name: str, pkg_name: str) -> EntryPointS
 def discover_entry_points(package_dir: Path, pkg_name: str) -> list[EntryPointSpec]:
     """Discover console_scripts from pyproject.toml, setup.cfg, setup.py, or dist-info."""
     import tomllib
+
     entries: list[EntryPointSpec] = []
     search_roots = [package_dir.parent]
     if package_dir.parent.name == "src":
@@ -2423,6 +2424,7 @@ def consolidate_package(
     """Consolidate a Python package into a single self-contained file and write atomically."""
 
     import tempfile
+
     def emit(stage: str, level: str, message: str, **extra: object) -> None:
         if progress_cb is not None:
             payload: dict[str, object] = {"stage": stage, "level": level, "message": message}
@@ -2847,6 +2849,7 @@ def verify_consolidated_file(output_path: Path, pkg_name: str, expected_data_pat
     """Verify compiled syntax and isolated runtime import of the consolidated file."""
     import subprocess
     import tempfile
+
     source = output_path.read_text(encoding="utf-8")
     # 1. Syntax & bytecode compilation check
     compile(source, str(output_path), "exec")

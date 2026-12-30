@@ -495,6 +495,7 @@ class _PathMatcher:
     def __init__(self, patterns: Sequence[str], gitignore_style: bool) -> None:
         "Initialize the instance state from the supplied arguments."
         from pathspec.gitignore import GitIgnoreSpec
+
         cleaned = [p for p in patterns if p.strip() and not p.strip().startswith("#")]
         self._simple: _SimpleGitignore | None = None
         self._spec: Any = None
@@ -982,6 +983,7 @@ def _run_mp_pool(
 ) -> list[WorkerResult]:
 
     import multiprocessing
+
     results: list[WorkerResult] = []
     pool = multiprocessing.Pool(processes=workers)
     worker = functools.partial(process_file, cfg=cfg)
@@ -1032,6 +1034,7 @@ def _run_joblib(
     paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
     from joblib import Parallel, delayed
+
     try:
         pass
     except ImportError as error:
@@ -1076,6 +1079,7 @@ def process_files(
         Console as RichConsole,
     )
     from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+
     pending: list[FileEntry] = []
     results: list[WorkerResult] = []
     cache_hits = 0
@@ -1979,6 +1983,7 @@ def _filter_baseline(groups: list[DuplicateGroup], baseline: set[tuple[str, ...]
 
 def _changed_since_paths(roots: Sequence[Path], ref: str) -> set[str] | None:
     import subprocess
+
     changed: set[str] = set()
     repositories = 0
     commands = (
@@ -2141,6 +2146,7 @@ def _print_groups_rich(groups: Sequence[DuplicateGroup]) -> bool:
         Console as RichConsole,
     )
     from rich.table import Table
+
     try:
         pass
     except ImportError:
@@ -2430,6 +2436,7 @@ def _quarantine_target(directory: Path, path: Path) -> Path:
 
 def _delete_one(path: Path, entry: FileEntry | None, args: argparse.Namespace, record: dict[str, Any]) -> str | None:
     from send2trash import send2trash
+
     guard_error = _guard_unchanged(path, entry)
     if guard_error is not None:
         record["error"] = guard_error
@@ -2788,6 +2795,7 @@ def _emit_outcome(outcome: ScanOutcome, args: argparse.Namespace) -> None:
 
 def _watch(args: argparse.Namespace) -> int:
     from watchdog.observers import Observer
+
     try:
         pass
     except ImportError:

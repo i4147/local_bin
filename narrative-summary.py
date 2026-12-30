@@ -201,6 +201,7 @@ def add(
 
 def parse_file(filename: str) -> tuple[str, Any]:
     import tomllib
+
     path = Path(filename)
     try:
         raw = path.read_text(encoding="utf-8")

@@ -94,6 +94,7 @@ def file_size(path: Path) -> int:
 def read_only_connection(path: Path, *, immutable: bool = True) -> sqlite3.Connection:
     """Open a database read-only, with a URI-escaped absolute path."""
     from urllib.parse import quote
+
     absolute = path.resolve()
     uri = f"file:{quote(absolute.as_posix(), safe='/')}?mode=ro"
     if immutable:

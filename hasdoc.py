@@ -364,6 +364,7 @@ def scan_all(
 
     import multiprocessing as mp
     from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
+
     results: dict[Path, FileReport] = {}
 
     if workers == 1 or len(files) == 1:
@@ -503,6 +504,7 @@ def render_rich_reports(reports: Sequence[FileReport], console: Console, show_sp
     """Render rich reports."""
     from rich.panel import Panel
     from rich.table import Table
+
     dirty_reports = [r for r in reports if r.errors or r.actionable_findings or (show_special and r.special_findings)]
 
     if not quiet:
@@ -581,6 +583,7 @@ def emit_json(reports: Sequence[FileReport], show_special: bool) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface."""
     from loguru import logger
+
     args = parse_args(argv)
 
     logger.remove()

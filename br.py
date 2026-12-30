@@ -235,6 +235,7 @@ class ParallelBrotliCompressor:
         "Initialize the instance state from the supplied arguments."
 
         from multiprocessing import Pool, cpu_count
+
         if not 0 <= quality <= 11:
             msg = "quality must be between 0 and 11"
             raise ValueError(msg)
@@ -251,6 +252,7 @@ class ParallelBrotliCompressor:
         """Compress file."""
 
         from multiprocessing import Pool, cpu_count
+
         in_path: Path = Path(input_path)
         out_path: Path = Path(output_path)
         total_size: int = in_path.stat().st_size
@@ -297,6 +299,7 @@ class ParallelBrotliCompressor:
         """Compress bytes."""
 
         import tempfile
+
         with tempfile.NamedTemporaryFile(delete=False) as tmp_in:
             tmp_in.write(data)
             tmp_in_path: str = tmp_in.name
@@ -407,6 +410,7 @@ def decompress_with_parallel(
 ) -> tuple[int, str | None]:
 
     import tempfile
+
     tmp_path: Path | None = None
     target: Path
     if output_path is None:
@@ -435,6 +439,7 @@ def decompress_with_parallel(
 def tar_directory(directory: Path, output_path: Path, delete_original: bool = False) -> tuple[int, bool]:
 
     import tarfile
+
     try:
         with tarfile.open(output_path, "w") as tar:
             tar.add(directory, arcname=directory.name)
@@ -566,6 +571,7 @@ def untar_file(tar_path: Path, extract_dir: Path, delete_tar: bool = False) -> b
     """Return whether untar file."""
 
     import tarfile
+
     try:
         with tarfile.open(tar_path, "r") as tar:
             try:

@@ -359,6 +359,7 @@ def find_archives(directory: str = ".") -> list[Path]:
 def main() -> None:
 
     from multiprocessing import Pool
+
     parser = argparse.ArgumentParser(
         description="Extract archive files in place (recursively handles nested archives)."
     )

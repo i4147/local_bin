@@ -351,6 +351,7 @@ def _extract_keys_from_dockerfile(content: str) -> set[str]:
 def check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]:
     "Check secrets."
     import subprocess
+
     findings: list[Finding] = []
     if not env_path.exists():
         return findings

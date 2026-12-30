@@ -588,6 +588,7 @@ def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> 
 
     import py_compile
     import tempfile
+
     name, path = pkg["name"], pkg["path"]
     n = 0
     ok = True
@@ -633,6 +634,7 @@ def build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> 
 def build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool, int]:
 
     import tempfile
+
     name, path = pkg["name"], pkg["path"]
     n = 0
     out_dir = os.path.dirname(out_zip)
@@ -657,6 +659,7 @@ def test_zip_import(zip_path: str, name: str) -> Optional[str]:
 
     import subprocess
     import tempfile
+
     zip_path = os.path.abspath(zip_path)
     code = (
         "import sys, importlib\n"
@@ -784,6 +787,7 @@ def _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files:
 def revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_run: bool = False) -> bool:
 
     import tempfile
+
     name = pkg["name"]
     zip_path = pkg["path"]
     if pkg.get("pyc_only") and not force_pyc:

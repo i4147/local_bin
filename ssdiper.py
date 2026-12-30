@@ -12,7 +12,6 @@ import sys
 import time
 
 
-
 # ---------------------------------------------------------------------------
 # ssdeep binding: official package if present, else ctypes on libfuzzy
 # ---------------------------------------------------------------------------
@@ -50,6 +49,7 @@ class _Ssdeep:
 
     def __init__(self):
         import ssdeep as _pkg
+
         try:
             self._pkg = _pkg
             self._mode = "package"

@@ -1352,6 +1352,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     if sys.version_info < (3, 14):
         print(
             f"Warning: designed for Python 3.14+ (running {sys.version.split()[0]}).",

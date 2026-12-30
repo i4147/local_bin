@@ -280,6 +280,7 @@ class ASTStripper:
     @staticmethod
     def _atomic_write(path: Path, data: bytes, original: bytes, *, no_fsync: bool = False) -> None:
         import tempfile
+
         mode = stat.S_IMODE(path.stat().st_mode)
         fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
         temp = Path(name)
@@ -410,6 +411,7 @@ class TSStripper(ASTStripper):
     ) -> None:
         import tree_sitter
         import tree_sitter_python
+
         super().__init__(strip_comments, strip_docstrings, remove_blank_lines, strip_all)
         try:
             self._parser = tspack.get_parser("python")
@@ -767,6 +769,7 @@ class DiscoveryIssue:
 
 def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIssue] | None) -> None:
     from loguru import logger
+
     error = f"{type(exc).__name__}: {exc}"
     if issues is not None:
         issues.append(DiscoveryIssue(path, error))
@@ -958,6 +961,7 @@ def _run_pool_operation(pool: MpPool, operation: str, tasks: list[Task], chunk: 
 def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | None = None) -> Iterator[StripFileResult]:
     import concurrent.futures as cf
     from joblib import Parallel, delayed
+
     if not tasks:
         return
     workers = min(workers, len(tasks))
@@ -1015,6 +1019,7 @@ def run_tasks(tasks: list[Task], method: str, workers: int, chunksize: int | Non
 
 def write_json_report(path: Path, report: dict[str, object]) -> None:
     import tempfile
+
     data = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
@@ -1057,6 +1062,7 @@ def main() -> int:
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn
     from rich.text import Text
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "inputs",
@@ -1459,6 +1465,7 @@ def main() -> int:
 
 def entrypoint() -> int:
     from loguru import logger
+
     try:
         return main()
     except KeyboardInterrupt:

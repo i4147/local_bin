@@ -176,6 +176,7 @@ def walk_files(root: Path, *, suffixes: set[str] | None = None):
 
 def parse_toml(path: Path) -> dict[str, Any]:
     import tomllib
+
     try:
         return tomllib.loads(read_text(path))
     except (tomllib.TOMLDecodeError, ValueError):
@@ -338,6 +339,7 @@ def migration_info(root: Path) -> tuple[str | None, int]:
 
 def main_data(root: Path) -> dict[str, Any]:
     import importlib.machinery
+
     projects = pyprojects(root)
     root_project = root / "pyproject.toml"
     data = parse_toml(root_project) if root_project.is_file() else {}

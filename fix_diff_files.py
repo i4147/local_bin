@@ -106,6 +106,7 @@ SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python"
 
 def process_file(path: Path) -> tuple[Path, int, Optional[str]]:
     from secrets import randbelow
+
     try:
         text = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError) as exc:

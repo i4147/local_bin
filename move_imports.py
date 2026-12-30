@@ -313,6 +313,7 @@ def read(path: Path) -> tuple[str, str]:
 
 def atomic_write(path: Path, data: bytes) -> None:
     import tempfile
+
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -376,6 +377,7 @@ def confirm(path: Path) -> bool:
 
 def clipboard(text: str) -> None:
     import subprocess
+
     try:
         subprocess.run(["termux-clipboard-set"], input=text.encode(), check=True, timeout=10)
         print("Diff copied to clipboard.", file=sys.stderr)

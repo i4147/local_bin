@@ -224,6 +224,7 @@ class _EmbeddedBlock:
 def _make_parser(language_key: str) -> Parser:
     """Create a parser for a supported grammar across tree-sitter API versions."""
     import importlib
+
     try:
         return tspack.get_parser(language_key)
     except (ImportError, LookupError):
@@ -630,6 +631,7 @@ def find_files(inputs: list[Path]) -> list[Path]:
 def build_table(results: list[ProcessResult], total: int, width: int) -> Table:
     """Build the terminal-width-adaptive Rich progress table."""
     from rich.text import Text
+
     table = Table(show_header=False, box=None, padding=(0, 1), expand=True, width=width)
     index_width = len(f"[{max(total, 1)}/{max(total, 1)}]")
     table.add_column("index", justify="right", no_wrap=True, width=index_width)
@@ -653,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command line and exit non-zero when any file failed."""
     from rich.console import Console
     from rich.live import Live
+
     args = build_parser().parse_args(argv)
     check: bool = args.check
     paths: list[Path] = args.paths

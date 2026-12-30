@@ -271,6 +271,7 @@ def main():
     from concurrent.futures import ProcessPoolExecutor
     from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
     from rich.text import Text
+
     parser = argparse.ArgumentParser(
         description="Inspect and fix nested imports in Python files.",
         epilog=(

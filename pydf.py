@@ -102,6 +102,7 @@ def get_terminal_width_resize() -> int | None:
     """Return terminal width resize."""
 
     import subprocess
+
     status, output = subprocess.getstatusoutput("resize")
     if status != 0:
         return None
@@ -237,6 +238,7 @@ def get_all_mountpoints(mountfile: str | list[str]) -> dict[str, tuple[str, str,
     """Return all mountpoints."""
 
     import subprocess
+
     dummy_result = {"/": ("/", "", [])}
     f = None
     if isinstance(mountfile, str):

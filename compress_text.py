@@ -308,6 +308,7 @@ def xz_decoder(path: Path) -> Codec:
 def ppmd_encoder(level: int, size: int) -> Codec:
 
     import pyppmd
+
     mem = min(max(16 << 20, size), 256 << 20)
     enc = pyppmd.Ppmd7Encoder(level, mem)
     header = PPMD_HEADER.pack(PPMD_MAGIC, level, mem, size)
@@ -317,6 +318,7 @@ def ppmd_encoder(level: int, size: int) -> Codec:
 def ppmd_decoder(path: Path) -> Codec:
 
     import pyppmd
+
     with path.open("rb") as f:
         magic, order, mem, _ = PPMD_HEADER.unpack(f.read(PPMD_HEADER.size))
     if magic != PPMD_MAGIC:
@@ -358,6 +360,7 @@ def compress_7z(src: Path, dst: Path, level: int, report: Reporter) -> None:
     """Compress 7z."""
 
     import py7zr
+
     filters = [{"id": py7zr.FILTER_LZMA2, "preset": level}]
     report(0, None, force=True)
     with py7zr.SevenZipFile(dst, "w", filters=filters) as z:
@@ -368,6 +371,7 @@ def verify_output(job: Job, path: Path, report: Reporter) -> bool:
     "Verify output."
     import tempfile
     import py7zr
+
     expected = job.digest
     if expected is None:
         msg = "no digest available for verification"
@@ -445,6 +449,7 @@ def drain(
 def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result]:
     "Run jobs."
     import multiprocessing as mp
+
     ctx = mp.get_context("spawn")
     q: MPQueue[Message] = ctx.Queue()
     tasks: dict[str, TaskID] = {
@@ -501,6 +506,7 @@ def ensure_space(directory: Path, needed: int) -> None:
 def build_tar(folder: Path, dest: Path, root_name: str, console: Console) -> list[str]:
     "Build tar."
     import tarfile
+
     entries = sorted(_scandir_glob(folder, "*", recursive=True))
     total = 0
     for p in entries:
@@ -539,6 +545,7 @@ def build_tar(folder: Path, dest: Path, root_name: str, console: Console) -> lis
 def resolve_algos(requested: Sequence[str], console: Console) -> list[str]:
     "Resolve algos."
     import importlib.util
+
     wanted = [a for a in ORDER if a in set(requested)]
     available: list[str] = []
     for name in wanted:
@@ -557,6 +564,7 @@ def print_report(console: Console, results: list[Result], orig: int, wall: float
     from rich.panel import Panel
     from rich.table import Table
     from rich.text import Text
+
     ok = sorted((r for r in results if not r.error), key=lambda r: r.size)
     bad = [r for r in results if r.error]
     fastest = min(ok, key=lambda r: r.seconds).name if ok else None
@@ -620,6 +628,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int:
     import tempfile
+
     src = src.expanduser().resolve()
     if not src.exists():
         msg = f"not found: {src}"

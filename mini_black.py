@@ -201,6 +201,7 @@ class FormatCache:
 
 def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]:
     import subprocess
+
     try:
         result = subprocess.run(
             ["git", "diff", "--unified=0", git_ref, "--", str(file)],
@@ -476,6 +477,7 @@ KNOWN_KEYS = {
 
 def load_config(path: Path) -> Config:
     import tomllib
+
     cfg = Config()
     if not path.exists():
         return cfg

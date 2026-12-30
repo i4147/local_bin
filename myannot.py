@@ -126,6 +126,7 @@ app = typer.Typer(
 
 def setup_logging(verbose: bool = False) -> None:
     from loguru import logger
+
     logger.remove()
     level: Literal["DEBUG", "INFO"] = "DEBUG" if verbose else "INFO"
     logger.add(sink=lambda msg: console.print(msg, end=""), level=level, colorize=True)
@@ -160,6 +161,7 @@ def parallel_runner(
         TextColumn,
         TimeElapsedColumn,
     )
+
     workers: int = max_workers or os.cpu_count() or 4
     buffer_limit: int = max(1, max_in_flight if max_in_flight is not None else workers * 2)
     executor_cls = ThreadPoolExecutor if use_threads else ProcessPoolExecutor
@@ -215,6 +217,7 @@ def parallel_runner(
 
 def process_file(path: Path) -> Path:
     from loguru import logger
+
     logger.debug(f"Processing {path}")
     code: str = path.read_text(encoding="utf-8")
     new_code = Annotator(silent=True).run(code)
@@ -239,6 +242,7 @@ def run(
 ) -> None:
     """Walk target files and process them in parallel."""
     from loguru import logger
+
     setup_logging(verbose)
     if not targets:
         targets = [Path()]

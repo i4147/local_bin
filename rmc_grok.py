@@ -474,6 +474,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     parser = build_parser()
     args = parser.parse_args(argv)
 

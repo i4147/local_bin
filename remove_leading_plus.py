@@ -166,6 +166,7 @@ def iter_files(paths: Iterable[str]) -> Iterator[Path]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     ap = argparse.ArgumentParser(description="Remove leading '+' characters from lines of files (in place).")
     ap.add_argument("paths", nargs="*", help="files or directories to process (default: '.')")
     ap.add_argument("-j", "--jobs", type=int, default=None, help="number of worker processes (default: CPU count)")

@@ -27,10 +27,19 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 
-
-
 MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}
-IGNORED_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", "site", "build", "dist"}
+IGNORED_DIRS: set[str] = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "site",
+    "build",
+    "dist",
+}
 
 
 @dataclass(frozen=True)
@@ -59,7 +68,9 @@ def _is_markdown(path: Path) -> bool:
 
 def _read_mkdocs_config(root: Path) -> MkDocsConfig | None:
     """Read the small subset of MkDocs config needed here, without PyYAML."""
-    config_file = next((candidate for candidate in (root / "mkdocs.yml", root / "mkdocs.yaml") if candidate.is_file()), None)
+    config_file = next(
+        (candidate for candidate in (root / "mkdocs.yml", root / "mkdocs.yaml") if candidate.is_file()), None
+    )
     if config_file is None:
         return None
 
@@ -196,6 +207,7 @@ def _inside_root(path: Path, root: Path) -> bool:
 def _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None) -> list[Path]:
     """Resolve a local link to plausible source Markdown paths."""
     from urllib.parse import unquote, urlsplit
+
     decoded = unquote(link_path)
     if not decoded:
         return [source]
@@ -238,9 +250,12 @@ def _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsCon
     return candidates
 
 
-def _resolve_markdown_target(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None) -> tuple[Path | None, bool]:
+def _resolve_markdown_target(
+    source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None
+) -> tuple[Path | None, bool]:
     """Return (target, should_report_missing_target)."""
     from urllib.parse import unquote, urlsplit
+
     candidates = _candidate_paths(source, link_path, root, mkdocs)
 
     for candidate in candidates:
@@ -266,6 +281,7 @@ def _parse_markdown(path: Path, parser: MarkdownIt) -> list[Token]:
 
 def check_repository(root: Path, slug_choice: str | None = None) -> tuple[list[Problem], str]:
     from urllib.parse import unquote, urlsplit
+
     root = root.resolve()
     mkdocs = _read_mkdocs_config(root)
 
@@ -327,15 +343,27 @@ def check_repository(root: Path, slug_choice: str | None = None) -> tuple[list[P
                 normalized_headings = {heading.casefold() for heading in available}
                 if normalized_fragment not in normalized_headings:
                     relative_target = target.relative_to(root).as_posix()
-                    problems.append(Problem(source, link.line, f"heading anchor #{fragment} not found in {relative_target}"))
+                    problems.append(
+                        Problem(source, link.line, f"heading anchor #{fragment} not found in {relative_target}")
+                    )
 
     return problems, slug_name
 
 
 def main(argv: list[str] | None = None) -> int:
     arg_parser = argparse.ArgumentParser(description="Check local Markdown links and heading anchors.")
-    arg_parser.add_argument("roots", nargs="*", default=["."], help="repository or documentation director(ies) to scan (default: current directory, recursive)")
-    arg_parser.add_argument("-s", "--slug-fn", choices=("github", "mkdocs"), help="override slug algorithm; otherwise detect mkdocs.yml/mkdocs.yaml")
+    arg_parser.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        help="repository or documentation director(ies) to scan (default: current directory, recursive)",
+    )
+    arg_parser.add_argument(
+        "-s",
+        "--slug-fn",
+        choices=("github", "mkdocs"),
+        help="override slug algorithm; otherwise detect mkdocs.yml/mkdocs.yaml",
+    )
     args = arg_parser.parse_args(argv)
 
     total = 0

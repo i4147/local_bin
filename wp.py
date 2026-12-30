@@ -69,6 +69,7 @@ def verify_wheel(path: str) -> Optional[str]:
     """Return an error string if *path* is not a valid wheel, else None."""
 
     import zipfile
+
     try:
         with zipfile.ZipFile(path) as zf:
             bad = zf.testzip()
